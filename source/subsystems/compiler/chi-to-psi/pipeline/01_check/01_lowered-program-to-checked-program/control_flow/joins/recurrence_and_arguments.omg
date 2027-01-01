@@ -1,0 +1,845 @@
+// Recurrence bounds, direct argument literal intervals, common parameter
+// literal-interval factoring, and bound-consumer collection (`recurrence_and_arguments.omg`).
+//
+// Ports `source-rust/.../control_flow/joins/inference/recurrence_and_arguments.rs`
+// (`direct_intervals`, `argument_bounds`) and `inference.rs` (`bound_consumers`,
+// `extract_parameter_intervals`, `common_parameter_literal_bounds`).
+//
+// Hard invariants: ZERO `Unsafe`, ZERO fixed stack arrays, ZERO fail-open wildcards.
+
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/values/values.omg as lp_val;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public data SignedIntVal [copy] {
+    is_signed: bool8;
+    is_neg: bool8;
+    mag: u64;
+    int_type_id: u32;
+}
+
+public data DirectIntervalRow [copy] {
+    value_id: u32;
+    scalar_type_id: u32;
+    int_type_id: u32;
+    is_signed: bool8;
+    has_lower: bool8;
+    lower: SignedIntVal;
+    has_upper: bool8;
+    upper: SignedIntVal;
+}
+
+public data ParamLiteralIntervalRow [copy] {
+    param_value_id: u32;
+    scalar_type_id: u32;
+    int_type_id: u32;
+    is_signed: bool8;
+    has_lower: bool8;
+    lower: SignedIntVal;
+    has_upper: bool8;
+    upper: SignedIntVal;
+}
+
+public data ArrivalIntervalSpan [copy] {
+    start: u32;
+    len: u32;
+}
+
+public machine signed_val_zero(
+    int_type_id: u32,
+    is_signed: bool8
+) -> SignedIntVal
+    reaches none
+{
+    SignedIntVal {
+        is_signed: is_signed,
+        is_neg: false,
+        mag: 0u64,
+        int_type_id: int_type_id
+    }
+}
+
+// Strict signed/unsigned total order comparison: returns -1 (left < right),
+// 0 (left == right), +1 (left > right), or 2 (incompatible sign domains).
+public machine signed_val_cmp(
+    left: SignedIntVal,
+    right: SignedIntVal
+) -> i8
+    reaches none
+{
+    let terminal_outcome: i8 = match left.is_signed != right.is_signed {
+        true -> 2i8,
+        false ->
+            match {
+                left.is_neg && !right.is_neg -> -1i8,
+                !left.is_neg && right.is_neg -> 1i8,
+                left.is_neg && right.is_neg ->
+                    match {
+                        left.mag > right.mag -> -1i8,
+                        left.mag < right.mag -> 1i8,
+                        _ -> 0i8
+                    },
+                left.mag < right.mag -> -1i8,
+                left.mag > right.mag -> 1i8,
+                _ -> 0i8
+            }
+    };
+    terminal_outcome
+}
+
+public machine signed_val_min(
+    left: SignedIntVal,
+    right: SignedIntVal
+) -> SignedIntVal
+    reaches none
+{
+    let terminal_outcome: SignedIntVal = match signed_val_cmp(left, right) <= 0i8 {
+        true -> left,
+        false -> right
+    };
+    terminal_outcome
+}
+
+public machine signed_val_max(
+    left: SignedIntVal,
+    right: SignedIntVal
+) -> SignedIntVal
+    reaches none
+{
+    let terminal_outcome: SignedIntVal = match signed_val_cmp(left, right) >= 0i8 {
+        true -> left,
+        false -> right
+    };
+    terminal_outcome
+}
+
+// Tightens `< c` into `<= c - 1` when `c` can be decremented without overflow.
+public machine signed_val_pred(
+    v: SignedIntVal
+) -> SignedIntVal
+    reaches none
+{
+    let terminal_outcome: SignedIntVal = match {
+        !v.is_neg && v.mag > 0u64 -> SignedIntVal {
+                is_signed: v.is_signed,
+                is_neg: false,
+                mag: v.mag - 1u64,
+                int_type_id: v.int_type_id
+            },
+        !v.is_neg && v.mag == 0u64 && v.is_signed -> SignedIntVal {
+                is_signed: true,
+                is_neg: true,
+                mag: 1u64,
+                int_type_id: v.int_type_id
+            },
+        v.is_neg && v.mag < 9223372036854775808u64 -> SignedIntVal {
+                is_signed: true,
+                is_neg: true,
+                mag: v.mag + 1u64,
+                int_type_id: v.int_type_id
+            },
+        _ -> v
+    };
+    terminal_outcome
+}
+
+public machine signed_val_can_pred(
+    v: SignedIntVal
+) -> bool8
+    reaches none
+{
+    (!v.is_neg && v.mag > 0u64) || (!v.is_neg && v.mag == 0u64 && v.is_signed) || (v.is_neg && v.mag < 9223372036854775808u64)
+}
+
+// Tightens `c < x` into `c + 1 <= x` when `c` can be incremented without overflow.
+public machine signed_val_succ(
+    v: SignedIntVal
+) -> SignedIntVal
+    reaches none
+{
+    let terminal_outcome: SignedIntVal = match {
+        v.is_neg && v.mag > 1u64 -> SignedIntVal {
+                is_signed: true,
+                is_neg: true,
+                mag: v.mag - 1u64,
+                int_type_id: v.int_type_id
+            },
+        v.is_neg && v.mag == 1u64 -> SignedIntVal {
+                is_signed: true,
+                is_neg: false,
+                mag: 0u64,
+                int_type_id: v.int_type_id
+            },
+        !v.is_neg && v.mag < 18446744073709551615u64 -> SignedIntVal {
+                is_signed: v.is_signed,
+                is_neg: false,
+                mag: v.mag + 1u64,
+                int_type_id: v.int_type_id
+            },
+        _ -> v
+    };
+    terminal_outcome
+}
+
+public machine signed_val_can_succ(
+    v: SignedIntVal
+) -> bool8
+    reaches none
+{
+    (v.is_neg && v.mag >= 1u64) || (!v.is_neg && v.mag < 18446744073709551615u64)
+}
+
+data IntLitDecode [copy] {
+    found: bool8;
+    val: SignedIntVal;
+}
+
+machine decode_int_lit_term(
+    arena: @|sa|::SymbolicPropArena,
+    term_id: u32
+) -> IntLitDecode
+    reaches none
+{
+    let lk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+    let terminal_outcome: IntLitDecode = match lk.found && lk.node.kind == |st|::SCALAR_KIND_INTEGER {
+        false -> IntLitDecode { found: false, val: signed_val_zero(0u32, false) },
+        true -> {
+            let it_lk: |sa|::IntTypeLookup = |sa|::symbolic_arena_get_int_type(arena, lk.node.a);
+            let is_signed: bool8 = it_lk.found && it_lk.row.sign == |lp_val|::SYMBOLIC_INT_SIGN_SIGNED;
+            let mag: u64 = (lk.node.b as u64) | ((lk.node.aux as u64) << 32u64);
+            let is_neg: bool8 = is_signed && (lk.node.flags & 1u16) != 0u16 && mag != 0u64;
+            IntLitDecode {
+                found: true,
+                val: SignedIntVal {
+                    is_signed: is_signed,
+                    is_neg: is_neg,
+                    mag: mag,
+                    int_type_id: lk.node.a
+                }
+            }
+        }
+    };
+    terminal_outcome
+}
+
+data ValueTermDecode [copy] {
+    found: bool8;
+    value_id: u32;
+    scalar_type_id: u32;
+}
+
+machine decode_value_term(
+    arena: @|sa|::SymbolicPropArena,
+    term_id: u32
+) -> ValueTermDecode
+    reaches none
+{
+    let lk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+    let terminal_outcome: ValueTermDecode = match lk.found && lk.node.kind == |st|::SCALAR_KIND_VALUE && lk.node.a != 0u32 {
+        true -> ValueTermDecode { found: true, value_id: lk.node.a, scalar_type_id: lk.node.b },
+        false -> ValueTermDecode { found: false, value_id: 0u32, scalar_type_id: 0u32 }
+    };
+    terminal_outcome
+}
+
+machine find_direct_interval_slot(
+    rows: @[DirectIntervalRow],
+    value_id: u32,
+    cursor: u64
+) -> u64
+    requires cursor <= rows.length
+    terminates by rows.length - cursor
+    reaches none
+{
+    let hit: bool8 = cursor < rows.length && rows[cursor].value_id == value_id;
+    transition {
+        cursor == rows.length -> rows.length,
+        hit -> cursor,
+        _ -> find_direct_interval_slot(rows, value_id, cursor + 1u64)
+    }
+}
+
+machine record_direct_bound(
+    out_rows: @mutable |dynamic_buffer|::DynamicBuffer<DirectIntervalRow>,
+    value_id: u32,
+    scalar_type_id: u32,
+    bound_val: SignedIntVal,
+    is_lower: bool8,
+    is_upper: bool8
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slot: u64 = find_direct_interval_slot(|dynamic_buffer|::as_slice::<DirectIntervalRow>(@$out_rows), value_id, 0u64);
+    let terminal_outcome: bool8 = match slot < out_rows.length {
+        false ->
+            |dynamic_buffer|::push_in_place::<DirectIntervalRow>(
+                out_rows,
+                DirectIntervalRow {
+                    value_id: value_id,
+                    scalar_type_id: scalar_type_id,
+                    int_type_id: bound_val.int_type_id,
+                    is_signed: bound_val.is_signed,
+                    has_lower: is_lower,
+                    lower: bound_val,
+                    has_upper: is_upper,
+                    upper: bound_val
+                }
+            ),
+        true -> {
+            let rmut: @mutable [DirectIntervalRow] = |dynamic_buffer|::as_mut_slice::<DirectIntervalRow>(out_rows);
+            let cur: DirectIntervalRow = rmut[slot];
+            match cur.is_signed != bound_val.is_signed {
+                true -> true,
+                false -> {
+                    let next_has_lo: bool8 = cur.has_lower || is_lower;
+                    let next_lo: SignedIntVal = match {
+                        !is_lower -> cur.lower,
+                        !cur.has_lower -> bound_val,
+                        _ -> signed_val_max(cur.lower, bound_val)
+                    };
+                    let next_has_hi: bool8 = cur.has_upper || is_upper;
+                    let next_hi: SignedIntVal = match {
+                        !is_upper -> cur.upper,
+                        !cur.has_upper -> bound_val,
+                        _ -> signed_val_min(cur.upper, bound_val)
+                    };
+                    rmut[slot] = DirectIntervalRow {
+                        value_id: cur.value_id,
+                        scalar_type_id: cur.scalar_type_id,
+                        int_type_id: cur.int_type_id,
+                        is_signed: cur.is_signed,
+                        has_lower: next_has_lo,
+                        lower: next_lo,
+                        has_upper: next_has_hi,
+                        upper: next_hi
+                    };
+                    true
+                }
+            }
+        }
+    };
+    terminal_outcome
+}
+
+// Mirrors `recurrence_and_arguments.rs::direct_intervals` + `argument_bounds`:
+// extracts tight closed literal intervals `[lower, upper]` for every scalar value
+// directly bounded by `facts` (`==`, `<=`, `<` in either orientation).
+public machine collect_direct_argument_intervals(
+    arena: @|sa|::SymbolicPropArena,
+    facts: @[u32],
+    out_rows: @mutable |dynamic_buffer|::DynamicBuffer<DirectIntervalRow>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    walk(arena, facts, out_rows, 0u64)
+
+    machine walk(
+        arena: @|sa|::SymbolicPropArena,
+        facts: @[u32],
+        out_rows: @mutable |dynamic_buffer|::DynamicBuffer<DirectIntervalRow>,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= facts.length
+        terminates by facts.length - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        transition cursor == facts.length {
+            true -> true,
+            false -> step_fact(arena, facts, out_rows, cursor)
+        }
+
+        machine step_fact(
+            arena: @|sa|::SymbolicPropArena,
+            facts: @[u32],
+            out_rows: @mutable |dynamic_buffer|::DynamicBuffer<DirectIntervalRow>,
+            cursor: u64
+        ) -> bool8
+            requires cursor < facts.length
+            terminates by facts.length - cursor
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, facts[cursor]);
+            let step_ok: bool8 = match !pl.found {
+                true -> true,
+                false -> {
+                    let n: |sa|::PropositionNode = pl.node;
+                    match n.kind == |sa|::PROP_NODE_EQUAL || n.kind == |sa|::PROP_NODE_LESS_OR_EQUAL || n.kind == |sa|::PROP_NODE_LESS_THAN {
+                        false -> true,
+                        true -> {
+                            let lv: ValueTermDecode = decode_value_term(arena, n.a);
+                            let rv: ValueTermDecode = decode_value_term(arena, n.b);
+                            let ll: IntLitDecode = decode_int_lit_term(arena, n.a);
+                            let rl: IntLitDecode = decode_int_lit_term(arena, n.b);
+                            match {
+                                lv.found && rl.found ->
+                                    match {
+                                        n.kind == |sa|::PROP_NODE_EQUAL -> record_direct_bound(out_rows, lv.value_id, lv.scalar_type_id, rl.val, true, true),
+                                        n.kind == |sa|::PROP_NODE_LESS_OR_EQUAL ->
+                                            record_direct_bound(out_rows, lv.value_id, lv.scalar_type_id, rl.val, false, true),
+                                        signed_val_can_pred(rl.val) ->
+                                            record_direct_bound(out_rows, lv.value_id, lv.scalar_type_id, signed_val_pred(rl.val), false, true),
+                                        _ -> true
+                                    },
+                                ll.found && rv.found ->
+                                    match {
+                                        n.kind == |sa|::PROP_NODE_EQUAL -> record_direct_bound(out_rows, rv.value_id, rv.scalar_type_id, ll.val, true, true),
+                                        n.kind == |sa|::PROP_NODE_LESS_OR_EQUAL ->
+                                            record_direct_bound(out_rows, rv.value_id, rv.scalar_type_id, ll.val, true, false),
+                                        signed_val_can_succ(ll.val) ->
+                                            record_direct_bound(out_rows, rv.value_id, rv.scalar_type_id, signed_val_succ(ll.val), true, false),
+                                        _ -> true
+                                    },
+                                _ -> true
+                            }
+                        }
+                    }
+                }
+            };
+            transition !step_ok {
+                true -> false,
+                false -> walk(arena, facts, out_rows, cursor + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `inference.rs::extract_parameter_intervals`:
+// extracts `[lower, upper]` literal intervals for each parameter in `param_value_ids`
+// from an arrival's flat fact list.
+machine collect_order_only_intervals(
+    arena: @|sa|::SymbolicPropArena,
+    facts: @[u32],
+    out_rows: @mutable |dynamic_buffer|::DynamicBuffer<DirectIntervalRow>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    walk(arena, facts, out_rows, 0u64)
+
+    machine walk(
+        arena: @|sa|::SymbolicPropArena,
+        facts: @[u32],
+        out_rows: @mutable |dynamic_buffer|::DynamicBuffer<DirectIntervalRow>,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= facts.length
+        terminates by facts.length - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        transition cursor == facts.length {
+            true -> true,
+            false -> step_fact(arena, facts, out_rows, cursor)
+        }
+
+        machine step_fact(
+            arena: @|sa|::SymbolicPropArena,
+            facts: @[u32],
+            out_rows: @mutable |dynamic_buffer|::DynamicBuffer<DirectIntervalRow>,
+            cursor: u64
+        ) -> bool8
+            requires cursor < facts.length
+            terminates by facts.length - cursor
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, facts[cursor]);
+            let step_ok: bool8 = match !pl.found {
+                true -> true,
+                false -> {
+                    let n: |sa|::PropositionNode = pl.node;
+                    match n.kind == |sa|::PROP_NODE_LESS_OR_EQUAL || n.kind == |sa|::PROP_NODE_LESS_THAN {
+                        false -> true,
+                        true -> {
+                            let lv: ValueTermDecode = decode_value_term(arena, n.a);
+                            let rv: ValueTermDecode = decode_value_term(arena, n.b);
+                            let ll: IntLitDecode = decode_int_lit_term(arena, n.a);
+                            let rl: IntLitDecode = decode_int_lit_term(arena, n.b);
+                            match {
+                                lv.found && rl.found ->
+                                    match {
+                                        n.kind == |sa|::PROP_NODE_LESS_OR_EQUAL ->
+                                            record_direct_bound(out_rows, lv.value_id, lv.scalar_type_id, rl.val, false, true),
+                                        signed_val_can_pred(rl.val) ->
+                                            record_direct_bound(out_rows, lv.value_id, lv.scalar_type_id, signed_val_pred(rl.val), false, true),
+                                        _ -> true
+                                    },
+                                ll.found && rv.found ->
+                                    match {
+                                        n.kind == |sa|::PROP_NODE_LESS_OR_EQUAL ->
+                                            record_direct_bound(out_rows, rv.value_id, rv.scalar_type_id, ll.val, true, false),
+                                        signed_val_can_succ(ll.val) ->
+                                            record_direct_bound(out_rows, rv.value_id, rv.scalar_type_id, signed_val_succ(ll.val), true, false),
+                                        _ -> true
+                                    },
+                                _ -> true
+                            }
+                        }
+                    }
+                }
+            };
+            transition !step_ok {
+                true -> false,
+                false -> walk(arena, facts, out_rows, cursor + 1u64)
+            }
+        }
+    }
+}
+
+public machine extract_parameter_intervals(
+    arena: @|sa|::SymbolicPropArena,
+    param_value_ids: @[u32],
+    arrival_facts: @[u32],
+    out_intervals: @mutable |dynamic_buffer|::DynamicBuffer<ParamLiteralIntervalRow>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let terminal_outcome: bool8 = match |dynamic_buffer|::allocate::<DirectIntervalRow>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> false,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as direct_init } -> {
+            mutable direct: |dynamic_buffer|::DynamicBuffer<DirectIntervalRow> = move direct_init;
+            let ok_c: bool8 = collect_order_only_intervals(arena, arrival_facts, @mutable direct);
+            let ok_e: bool8 = ok_c && filter_for_params(|dynamic_buffer|::as_slice::<DirectIntervalRow>(@direct), param_value_ids, out_intervals, 0u64);
+            |dynamic_buffer|::release::<DirectIntervalRow>(move direct);
+            ok_e
+        }
+    };
+    terminal_outcome
+
+    machine filter_for_params(
+        direct: @[DirectIntervalRow],
+        param_value_ids: @[u32],
+        out_intervals: @mutable |dynamic_buffer|::DynamicBuffer<ParamLiteralIntervalRow>,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= param_value_ids.length
+        terminates by param_value_ids.length - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        transition cursor == param_value_ids.length {
+            true -> true,
+            false -> step_p(direct, param_value_ids, out_intervals, cursor)
+        }
+
+        machine step_p(
+            direct: @[DirectIntervalRow],
+            param_value_ids: @[u32],
+            out_intervals: @mutable |dynamic_buffer|::DynamicBuffer<ParamLiteralIntervalRow>,
+            cursor: u64
+        ) -> bool8
+            requires cursor < param_value_ids.length
+            terminates by param_value_ids.length - cursor
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let pid: u32 = param_value_ids[cursor];
+            let slot: u64 = find_direct_interval_slot(direct, pid, 0u64);
+            let ok_one: bool8 = match slot < direct.length && (direct[slot].has_lower || direct[slot].has_upper) {
+                false -> true,
+                true -> {
+                    let r: DirectIntervalRow = direct[slot];
+                    |dynamic_buffer|::push_in_place::<ParamLiteralIntervalRow>(
+                        out_intervals,
+                        ParamLiteralIntervalRow {
+                            param_value_id: r.value_id,
+                            scalar_type_id: r.scalar_type_id,
+                            int_type_id: r.int_type_id,
+                            is_signed: r.is_signed,
+                            has_lower: r.has_lower,
+                            lower: r.lower,
+                            has_upper: r.has_upper,
+                            upper: r.upper
+                        }
+                    )
+                }
+            };
+            transition !ok_one {
+                true -> false,
+                false -> filter_for_params(direct, param_value_ids, out_intervals, cursor + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `inference.rs::common_parameter_literal_bounds`:
+// factors the tightest shared `[min(lower), max(upper)]` literal interval for each
+// integer join parameter when EVERY reachable arrival supplies a compatible bound.
+// Emits top-level `lower <= param` and/or `param <= upper` (or `param == c` when equal)
+// so `fit_inferred_predicate` never drops them under disjunction budget pressure.
+public machine common_parameter_literal_bounds(
+    arena: @mutable |sa|::SymbolicPropArena,
+    all_intervals: @[ParamLiteralIntervalRow],
+    arrival_spans: @[ArrivalIntervalSpan],
+    out_props: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let terminal_outcome: bool8 = match arrival_spans.length < 2u64 {
+        true -> true,
+        false -> {
+            let first: ArrivalIntervalSpan = arrival_spans[0u64];
+            let f_start: u64 = first.start as u64;
+            let f_len: u64 = first.len as u64;
+            match f_start <= all_intervals.length && f_len <= all_intervals.length - f_start {
+                false -> true,
+                true -> walk_first_params(arena, all_intervals, arrival_spans, f_start, f_len, out_props, 0u64)
+            }
+        }
+    };
+    terminal_outcome
+
+    machine find_param_in_span(
+        rows: @[ParamLiteralIntervalRow],
+        start: u64,
+        len: u64,
+        param_value_id: u32,
+        offset: u64
+    ) -> u64
+        requires start <= rows.length && len <= rows.length - start && offset <= len
+        terminates by len - offset
+        reaches none
+    {
+        let hit: bool8 = offset < len && rows[start + offset].param_value_id == param_value_id;
+        transition {
+            offset == len -> rows.length,
+            hit -> start + offset,
+            _ -> find_param_in_span(rows, start, len, param_value_id, offset + 1u64)
+        }
+    }
+
+    machine merge_across_arrivals(
+        all_intervals: @[ParamLiteralIntervalRow],
+        arrival_spans: @[ArrivalIntervalSpan],
+        acc: ParamLiteralIntervalRow,
+        arr_idx: u64
+    ) -> ParamLiteralIntervalRow
+        requires arr_idx <= arrival_spans.length
+        terminates by arrival_spans.length - arr_idx
+        reaches none
+    {
+        transition arr_idx == arrival_spans.length || (!acc.has_lower && !acc.has_upper) {
+            true -> acc,
+            false -> merge_one(all_intervals, arrival_spans, acc, arr_idx)
+        }
+
+        machine merge_one(
+            all_intervals: @[ParamLiteralIntervalRow],
+            arrival_spans: @[ArrivalIntervalSpan],
+            acc: ParamLiteralIntervalRow,
+            arr_idx: u64
+        ) -> ParamLiteralIntervalRow
+            requires arr_idx < arrival_spans.length
+            terminates by arrival_spans.length - arr_idx
+            reaches none
+        {
+            let sp: ArrivalIntervalSpan = arrival_spans[arr_idx];
+            let s_start: u64 = sp.start as u64;
+            let s_len: u64 = sp.len as u64;
+            let found_idx: u64 = match s_start <= all_intervals.length && s_len <= all_intervals.length - s_start {
+                true -> find_param_in_span(all_intervals, s_start, s_len, acc.param_value_id, 0u64),
+                false -> all_intervals.length
+            };
+            let next_acc: ParamLiteralIntervalRow = match found_idx < all_intervals.length {
+                false ->
+                    ParamLiteralIntervalRow {
+                        param_value_id: acc.param_value_id,
+                        scalar_type_id: acc.scalar_type_id,
+                        int_type_id: acc.int_type_id,
+                        is_signed: acc.is_signed,
+                        has_lower: false,
+                        lower: acc.lower,
+                        has_upper: false,
+                        upper: acc.upper
+                    },
+                true -> {
+                    let cur: ParamLiteralIntervalRow = all_intervals[found_idx];
+                    let sign_ok: bool8 = cur.is_signed == acc.is_signed && cur.int_type_id == acc.int_type_id;
+                    let keep_lo: bool8 = sign_ok && acc.has_lower && cur.has_lower;
+                    let keep_hi: bool8 = sign_ok && acc.has_upper && cur.has_upper;
+                    ParamLiteralIntervalRow {
+                        param_value_id: acc.param_value_id,
+                        scalar_type_id: acc.scalar_type_id,
+                        int_type_id: acc.int_type_id,
+                        is_signed: acc.is_signed,
+                        has_lower: keep_lo,
+                        lower: match keep_lo {
+                            true -> signed_val_min(acc.lower, cur.lower),
+                            false -> acc.lower
+                        },
+                        has_upper: keep_hi,
+                        upper: match keep_hi {
+                            true -> signed_val_max(acc.upper, cur.upper),
+                            false -> acc.upper
+                        }
+                    }
+                }
+            };
+            merge_across_arrivals(all_intervals, arrival_spans, next_acc, arr_idx + 1u64)
+        }
+    }
+
+    machine walk_first_params(
+        arena: @mutable |sa|::SymbolicPropArena,
+        all_intervals: @[ParamLiteralIntervalRow],
+        arrival_spans: @[ArrivalIntervalSpan],
+        f_start: u64,
+        f_len: u64,
+        out_props: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        offset: u64
+    ) -> bool8
+        requires arrival_spans.length >= 2u64 && f_start <= all_intervals.length && f_len <= all_intervals.length - f_start && offset <= f_len
+        terminates by f_len - offset
+        reaches |virtual_memory|::OsPageMemory
+    {
+        transition offset == f_len {
+            true -> true,
+            false -> emit_one_param(arena, all_intervals, arrival_spans, f_start, f_len, out_props, offset)
+        }
+
+        machine emit_one_param(
+            arena: @mutable |sa|::SymbolicPropArena,
+            all_intervals: @[ParamLiteralIntervalRow],
+            arrival_spans: @[ArrivalIntervalSpan],
+            f_start: u64,
+            f_len: u64,
+            out_props: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+            offset: u64
+        ) -> bool8
+            requires arrival_spans.length >= 2u64 && f_start <= all_intervals.length && f_len <= all_intervals.length - f_start && offset < f_len
+            terminates by f_len - offset
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let seed: ParamLiteralIntervalRow = all_intervals[f_start + offset];
+            let merged: ParamLiteralIntervalRow = merge_across_arrivals(all_intervals, arrival_spans, seed, 1u64);
+            let step_ok: bool8 = match !merged.has_lower && !merged.has_upper {
+                true -> true,
+                false -> {
+                    let p_term: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, merged.param_value_id, merged.scalar_type_id);
+                    let lo_ok: bool8 = match merged.has_lower && p_term != |sa|::SYMBOLIC_NONE {
+                        false -> true,
+                        true -> {
+                            let lo_t: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, merged.int_type_id, merged.lower.mag, merged.lower.is_neg);
+                            let lo_p: u32 = match lo_t != |sa|::SYMBOLIC_NONE {
+                                true -> |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, lo_t, p_term),
+                                false -> |sa|::SYMBOLIC_NONE
+                            };
+                            lo_p != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(out_props, lo_p)
+                        }
+                    };
+                    let hi_ok: bool8 = match lo_ok && merged.has_upper && p_term != |sa|::SYMBOLIC_NONE {
+                        false -> lo_ok,
+                        true -> {
+                            let hi_t: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, merged.int_type_id, merged.upper.mag, merged.upper.is_neg);
+                            let hi_p: u32 = match hi_t != |sa|::SYMBOLIC_NONE {
+                                true -> |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, p_term, hi_t),
+                                false -> |sa|::SYMBOLIC_NONE
+                            };
+                            hi_p != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(out_props, hi_p)
+                        }
+                    };
+                    hi_ok
+                }
+            };
+            transition !step_ok {
+                true -> false,
+                false -> walk_first_params(arena, all_intervals, arrival_spans, f_start, f_len, out_props, offset + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `inference.rs::bound_consumers`:
+// collects every `ValueId` directly referenced inside comparison/order/equality
+// propositions so argument-bound inference prioritizes values consumed by bounds.
+public machine collect_bound_consumers(
+    arena: @|sa|::SymbolicPropArena,
+    props: @[u32],
+    out_value_ids: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    walk(arena, props, out_value_ids, 0u64)
+
+    machine push_unique(
+        buf: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        v: u32
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let present: bool8 = scan(|dynamic_buffer|::as_slice::<u32>(@$buf), v, 0u64);
+        let terminal_outcome: bool8 = match present || v == 0u32 {
+            true -> true,
+            false -> |dynamic_buffer|::push_in_place::<u32>(buf, v)
+        };
+        terminal_outcome
+
+        machine scan(
+            s: @[u32],
+            target: u32,
+            idx: u64
+        ) -> bool8
+            requires idx <= s.length
+            terminates by s.length - idx
+            reaches none
+        {
+            let hit: bool8 = idx < s.length && s[idx] == target;
+            transition {
+                idx == s.length -> false,
+                hit -> true,
+                _ -> scan(s, target, idx + 1u64)
+            }
+        }
+    }
+
+    machine walk(
+        arena: @|sa|::SymbolicPropArena,
+        props: @[u32],
+        out_value_ids: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= props.length
+        terminates by props.length - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        transition cursor == props.length {
+            true -> true,
+            false -> step(arena, props, out_value_ids, cursor)
+        }
+
+        machine step(
+            arena: @|sa|::SymbolicPropArena,
+            props: @[u32],
+            out_value_ids: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+            cursor: u64
+        ) -> bool8
+            requires cursor < props.length
+            terminates by props.length - cursor
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, props[cursor]);
+            let step_ok: bool8 = match !pl.found {
+                true -> true,
+                false -> {
+                    let n: |sa|::PropositionNode = pl.node;
+                    match n.kind == |sa|::PROP_NODE_EQUAL || n.kind == |sa|::PROP_NODE_LESS_THAN || n.kind == |sa|::PROP_NODE_LESS_OR_EQUAL {
+                        false -> true,
+                        true -> {
+                            let lv: ValueTermDecode = decode_value_term(arena, n.a);
+                            let rv: ValueTermDecode = decode_value_term(arena, n.b);
+                            let ok1: bool8 = match lv.found {
+                                true -> push_unique(out_value_ids, lv.value_id),
+                                false -> true
+                            };
+                            match ok1 && rv.found {
+                                true -> push_unique(out_value_ids, rv.value_id),
+                                false -> ok1
+                            }
+                        }
+                    }
+                }
+            };
+            transition !step_ok {
+                true -> false,
+                false -> walk(arena, props, out_value_ids, cursor + 1u64)
+            }
+        }
+    }
+}

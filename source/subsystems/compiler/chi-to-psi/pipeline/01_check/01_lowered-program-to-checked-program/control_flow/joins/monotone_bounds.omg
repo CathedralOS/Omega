@@ -1,0 +1,563 @@
+// Monotone input-parameter bound inference (`monotone_bounds.omg`).
+//
+// Ports `source-rust/.../control_flow/joins/inference/monotone_bounds.rs` 1:1:
+// computes fixed-point `(lower: input <= v, upper: v <= input)` flags over
+// unsigned/signed add, subtract, unsigned high-copy (`shr`/`div`), view-length
+// provenance, and join-parameter arrival forwarding, emitting:
+//   - `param == input`  when both `lower && upper` hold
+//   - `input <= param`  when only `lower` holds
+//   - `param <= input`  when only `upper` holds
+//
+// Hard invariants: ZERO `Unsafe`, ZERO fixed stack arrays, ZERO fail-open wildcards.
+
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public const MONO_OP_UNSIGNED_ADD: u8 = 0u8;
+public const MONO_OP_SIGNED_ADD: u8 = 1u8;
+public const MONO_OP_UNSIGNED_SUB: u8 = 2u8;
+public const MONO_OP_SIGNED_SUB: u8 = 3u8;
+public const MONO_OP_UNSIGNED_HI_COPY: u8 = 4u8;
+public const MONO_OP_VIEW_LENGTH: u8 = 5u8;
+public const MONO_OP_COPY: u8 = 6u8;
+
+public const MONO_SLOT_NONE: u32 = 4294967295u32;
+
+public data MonotoneOpRow [copy] {
+    kind: u8;
+    result_slot: u32;
+    left_slot: u32;
+    right_slot: u32;
+    extra_left_slot: u32;
+    extra_right_slot: u32;
+    flag_a: bool8;
+    flag_b: bool8;
+    flag_c: bool8;
+    flag_d: bool8;
+    formal_place_id: u64;
+    exact: bool8;
+}
+
+public data MonotoneJoinArgRow [copy] {
+    param_slot: u32;
+    arg_slot: u32;
+}
+
+public data MonotoneEvalPair [copy] {
+    is_lower: bool8;
+    is_upper: bool8;
+}
+
+public data MonotoneEntryRow [copy] {
+    input_value_id: u32;
+    scalar_type_id: u32;
+    formal_view_place_id: u64;
+    slot_offset: u32;
+    slot_count: u32;
+}
+
+public data MonotoneInputBounds [linear] {
+    entries: |dynamic_buffer|::DynamicBuffer<MonotoneEntryRow>;
+    lower_flags: |dynamic_buffer|::DynamicBuffer<u8>;
+    upper_flags: |dynamic_buffer|::DynamicBuffer<u8>;
+}
+
+public data MonotoneInputBoundsCreateOutcome {
+    case Ok(bounds: MonotoneInputBounds);
+    case Failed;
+}
+
+public machine monotone_bounds_create(
+) -> MonotoneInputBoundsCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let terminal_outcome: MonotoneInputBoundsCreateOutcome = match |dynamic_buffer|::allocate::<MonotoneEntryRow>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> MonotoneInputBoundsCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as entries } ->
+            match |dynamic_buffer|::allocate::<u8>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<MonotoneEntryRow>(move entries);
+                    MonotoneInputBoundsCreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as lower_flags } ->
+                    match |dynamic_buffer|::allocate::<u8>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<MonotoneEntryRow>(move entries);
+                            |dynamic_buffer|::release::<u8>(move lower_flags);
+                            MonotoneInputBoundsCreateOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as upper_flags } ->
+                            MonotoneInputBoundsCreateOutcome::Ok {
+                                bounds: MonotoneInputBounds {
+                                    entries: move entries,
+                                    lower_flags: move lower_flags,
+                                    upper_flags: move upper_flags
+                                }
+                            }
+                    }
+            }
+    };
+    terminal_outcome
+}
+
+public machine monotone_bounds_release(
+    bounds: MonotoneInputBounds
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { entries, lower_flags, upper_flags } = move bounds;
+    |dynamic_buffer|::release::<MonotoneEntryRow>(move entries);
+    |dynamic_buffer|::release::<u8>(move lower_flags);
+    |dynamic_buffer|::release::<u8>(move upper_flags);
+}
+
+public machine monotone_bounds_clear(
+    bounds: @mutable MonotoneInputBounds
+)
+    reaches none
+{
+    |dynamic_buffer|::clear::<MonotoneEntryRow>(@mutable bounds.entries);
+    |dynamic_buffer|::clear::<u8>(@mutable bounds.lower_flags);
+    |dynamic_buffer|::clear::<u8>(@mutable bounds.upper_flags);
+}
+
+machine flag_at(
+    flags: @[u8],
+    slot: u32
+) -> bool8
+    reaches none
+{
+    slot != MONO_SLOT_NONE && (slot as u64) < flags.length && flags[slot as u64] != 0u8
+}
+
+// Mirrors `monotone_bounds.rs::MonotoneOp::eval` exhaustively (fail-closed on unknown kind).
+public machine eval_monotone_op(
+    op: MonotoneOpRow,
+    lower: @[u8],
+    upper: @[u8],
+    formal_view_place_id: u64
+) -> MonotoneEvalPair
+    reaches none
+{
+    let terminal_outcome: MonotoneEvalPair = match {
+        op.kind == MONO_OP_UNSIGNED_ADD ->
+            // flag_a=left_zero, flag_b=right_zero, extra_left_slot=left_diff_minuend, extra_right_slot=right_diff_minuend
+            MonotoneEvalPair {
+                is_lower: flag_at(lower, op.left_slot) || flag_at(lower, op.right_slot),
+                is_upper: (flag_at(upper, op.left_slot) && op.flag_b) || (flag_at(upper, op.right_slot) && op.flag_a) || flag_at(upper, op.extra_left_slot)
+                    || flag_at(upper, op.extra_right_slot)
+            },
+        op.kind == MONO_OP_SIGNED_ADD ->
+            // flag_a=left_nonneg, flag_b=right_nonneg, flag_c=left_nonpos, flag_d=right_nonpos
+            MonotoneEvalPair {
+                is_lower: (flag_at(lower, op.left_slot) && op.flag_b) || (flag_at(lower, op.right_slot) && op.flag_a),
+                is_upper: (flag_at(upper, op.left_slot) && op.flag_d) || (flag_at(upper, op.right_slot) && op.flag_c)
+            },
+        op.kind == MONO_OP_UNSIGNED_SUB ->
+            // flag_b=right_zero
+            MonotoneEvalPair {
+                is_lower: flag_at(lower, op.left_slot) && op.flag_b,
+                is_upper: flag_at(upper, op.left_slot)
+            },
+        op.kind == MONO_OP_SIGNED_SUB ->
+            // flag_d=right_nonpos, flag_b=right_nonneg
+            MonotoneEvalPair {
+                is_lower: flag_at(lower, op.left_slot) && op.flag_d,
+                is_upper: flag_at(upper, op.left_slot) && op.flag_b
+            },
+        op.kind == MONO_OP_UNSIGNED_HI_COPY -> MonotoneEvalPair { is_lower: false, is_upper: flag_at(upper, op.left_slot) },
+        op.kind == MONO_OP_VIEW_LENGTH ->
+            match formal_view_place_id != 0u64 && op.formal_place_id == formal_view_place_id {
+                true -> MonotoneEvalPair { is_lower: op.exact, is_upper: true },
+                false -> MonotoneEvalPair { is_lower: false, is_upper: false }
+            },
+        op.kind == MONO_OP_COPY -> MonotoneEvalPair {
+                is_lower: flag_at(lower, op.left_slot),
+                is_upper: flag_at(upper, op.left_slot)
+            },
+        _ -> MonotoneEvalPair { is_lower: false, is_upper: false }
+    };
+    terminal_outcome
+}
+
+// Solves the greatest fixed point for one input seed (`input_slot`, `input_value_id`,
+// `scalar_type_id`, `formal_view_place_id`) over `ops` and `join_args` (where a join
+// parameter `p` holds `lower` iff EVERY arrival edge supplying `p` holds `lower`, and
+// holds `upper` iff EVERY arrival edge supplying `p` holds `upper` â€” greatest fixed point
+// initialized optimistically to `1` for join parameters and `0` for non-join values,
+// matching `monotone_bounds.rs::compute`!).
+public machine monotone_bounds_compute_entry(
+    bounds: @mutable MonotoneInputBounds,
+    value_count: u64,
+    input_slot: u32,
+    input_value_id: u32,
+    scalar_type_id: u32,
+    formal_view_place_id: u64,
+    is_join_param: @[u8],
+    ops: @[MonotoneOpRow],
+    join_args: @[MonotoneJoinArgRow]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let terminal_outcome: bool8 = match value_count == 0u64 || (input_slot as u64) >= value_count {
+        true -> true,
+        false -> {
+            let slot_offset: u64 = bounds.lower_flags.length;
+            let new_len: u64 = slot_offset +| value_count;
+            let grew: bool8 = |dynamic_buffer|::resize_fill_in_place::<u8>(@mutable bounds.lower_flags, new_len, 0u8) && |dynamic_buffer|::resize_fill_in_place::<u8>(
+                @mutable bounds.upper_flags,
+                new_len,
+                0u8
+            );
+            match !grew || slot_offset > 4294967295u64 || value_count > 4294967295u64 {
+                true -> false,
+                false -> {
+                    let lo_all: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable bounds.lower_flags);
+                    let hi_all: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable bounds.upper_flags);
+                    match slot_offset <= lo_all.length && value_count <= lo_all.length - slot_offset && slot_offset <= hi_all.length && value_count <= hi_all.length - slot_offset {
+                        false -> false,
+                        true -> {
+                            let lo_slice: @mutable [u8] = @mutable lo_all[slot_offset..(slot_offset + value_count)];
+                            let hi_slice: @mutable [u8] = @mutable hi_all[slot_offset..(slot_offset + value_count)];
+                            init_gfp_flags(lo_slice, hi_slice, is_join_param, input_slot, 0u64);
+                            let rounds: u64 = value_count *| 2u64 +| 4u64;
+                            run_gfp_rounds(lo_slice, hi_slice, is_join_param, input_slot, formal_view_place_id, ops, join_args, rounds);
+                            |dynamic_buffer|::push_in_place::<MonotoneEntryRow>(
+                                @mutable bounds.entries,
+                                MonotoneEntryRow {
+                                    input_value_id: input_value_id,
+                                    scalar_type_id: scalar_type_id,
+                                    formal_view_place_id: formal_view_place_id,
+                                    slot_offset: slot_offset as u32,
+                                    slot_count: value_count as u32
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    };
+    terminal_outcome
+
+    machine init_gfp_flags(
+        lo: @mutable [u8],
+        hi: @mutable [u8],
+        is_join_param: @[u8],
+        input_slot: u32,
+        cursor: u64
+    )
+        requires cursor <= lo.length && lo.length == hi.length
+        terminates by lo.length - cursor
+        reaches none
+    {
+        transition cursor == lo.length {
+            true -> {},
+            false -> init_step(lo, hi, is_join_param, input_slot, cursor)
+        }
+
+        machine init_step(
+            lo: @mutable [u8],
+            hi: @mutable [u8],
+            is_join_param: @[u8],
+            input_slot: u32,
+            cursor: u64
+        )
+            requires cursor < lo.length && lo.length == hi.length
+            terminates by lo.length - cursor
+            reaches none
+        {
+            let is_seed: bool8 = cursor == (input_slot as u64);
+            let is_jp: bool8 = cursor < is_join_param.length && is_join_param[cursor] != 0u8;
+            let init_v: u8 = match is_seed || is_jp {
+                true -> 1u8,
+                false -> 0u8
+            };
+            lo[cursor] = init_v;
+            hi[cursor] = init_v;
+            init_gfp_flags(lo, hi, is_join_param, input_slot, cursor + 1u64)
+        }
+    }
+
+    machine eval_ops_pass(
+        lo: @mutable [u8],
+        hi: @mutable [u8],
+        formal_view_place_id: u64,
+        ops: @[MonotoneOpRow],
+        cursor: u64,
+        changed: bool8
+    ) -> bool8
+        requires cursor <= ops.length && lo.length == hi.length
+        terminates by ops.length - cursor
+        reaches none
+    {
+        transition cursor == ops.length {
+            true -> changed,
+            false -> eval_one_op(lo, hi, formal_view_place_id, ops, cursor, changed)
+        }
+
+        machine eval_one_op(
+            lo: @mutable [u8],
+            hi: @mutable [u8],
+            formal_view_place_id: u64,
+            ops: @[MonotoneOpRow],
+            cursor: u64,
+            changed: bool8
+        ) -> bool8
+            requires cursor < ops.length && lo.length == hi.length
+            terminates by ops.length - cursor
+            reaches none
+        {
+            let op: MonotoneOpRow = ops[cursor];
+            let step_changed: bool8 = match (op.result_slot as u64) < lo.length {
+                false -> false,
+                true -> {
+                    let res: MonotoneEvalPair = eval_monotone_op(op, @$lo, @$hi, formal_view_place_id);
+                    let r_slot: u64 = op.result_slot as u64;
+                    let new_lo: u8 = match res.is_lower {
+                        true -> 1u8,
+                        false -> 0u8
+                    };
+                    let new_hi: u8 = match res.is_upper {
+                        true -> 1u8,
+                        false -> 0u8
+                    };
+                    let diff: bool8 = lo[r_slot] != new_lo || hi[r_slot] != new_hi;
+                    lo[r_slot] = new_lo;
+                    hi[r_slot] = new_hi;
+                    diff
+                }
+            };
+            eval_ops_pass(lo, hi, formal_view_place_id, ops, cursor + 1u64, changed || step_changed)
+        }
+    }
+
+    machine intersect_join_args_pass(
+        lo: @mutable [u8],
+        hi: @mutable [u8],
+        join_args: @[MonotoneJoinArgRow],
+        cursor: u64,
+        changed: bool8
+    ) -> bool8
+        requires cursor <= join_args.length && lo.length == hi.length
+        terminates by join_args.length - cursor
+        reaches none
+    {
+        transition cursor == join_args.length {
+            true -> changed,
+            false -> intersect_one(lo, hi, join_args, cursor, changed)
+        }
+
+        machine intersect_one(
+            lo: @mutable [u8],
+            hi: @mutable [u8],
+            join_args: @[MonotoneJoinArgRow],
+            cursor: u64,
+            changed: bool8
+        ) -> bool8
+            requires cursor < join_args.length && lo.length == hi.length
+            terminates by join_args.length - cursor
+            reaches none
+        {
+            let edge: MonotoneJoinArgRow = join_args[cursor];
+            let p_slot: u64 = edge.param_slot as u64;
+            let step_changed: bool8 = match p_slot < lo.length {
+                false -> false,
+                true -> {
+                    let arg_lo: bool8 = flag_at(@$lo, edge.arg_slot);
+                    let arg_hi: bool8 = flag_at(@$hi, edge.arg_slot);
+                    let drop_lo: bool8 = lo[p_slot] != 0u8 && !arg_lo;
+                    let drop_hi: bool8 = hi[p_slot] != 0u8 && !arg_hi;
+                    match drop_lo {
+                        true -> {
+                            lo[p_slot] = 0u8;
+                        },
+                        false -> {}
+                    };
+                    match drop_hi {
+                        true -> {
+                            hi[p_slot] = 0u8;
+                        },
+                        false -> {}
+                    };
+                    drop_lo || drop_hi
+                }
+            };
+            intersect_join_args_pass(lo, hi, join_args, cursor + 1u64, changed || step_changed)
+        }
+    }
+
+    machine run_gfp_rounds(
+        lo: @mutable [u8],
+        hi: @mutable [u8],
+        is_join_param: @[u8],
+        input_slot: u32,
+        formal_view_place_id: u64,
+        ops: @[MonotoneOpRow],
+        join_args: @[MonotoneJoinArgRow],
+        remaining: u64
+    )
+        requires lo.length == hi.length
+        terminates by remaining
+        reaches none
+    {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> gfp_step(lo, hi, is_join_param, input_slot, formal_view_place_id, ops, join_args, remaining)
+        }
+
+        machine gfp_step(
+            lo: @mutable [u8],
+            hi: @mutable [u8],
+            is_join_param: @[u8],
+            input_slot: u32,
+            formal_view_place_id: u64,
+            ops: @[MonotoneOpRow],
+            join_args: @[MonotoneJoinArgRow],
+            remaining: u64
+        )
+            requires remaining > 0u64 && lo.length == hi.length
+            terminates by remaining
+            reaches none
+        {
+            let c1: bool8 = eval_ops_pass(lo, hi, formal_view_place_id, ops, 0u64, false);
+            let c2: bool8 = intersect_join_args_pass(lo, hi, join_args, 0u64, c1);
+            let seed_idx: u64 = input_slot as u64;
+            match seed_idx < lo.length && seed_idx < hi.length {
+                true -> {
+                    lo[seed_idx] = 1u8;
+                    hi[seed_idx] = 1u8;
+                },
+                false -> {}
+            };
+            transition !c2 {
+                true -> {},
+                false -> run_gfp_rounds(lo, hi, is_join_param, input_slot, formal_view_place_id, ops, join_args, remaining - 1u64)
+            }
+        }
+    }
+}
+
+public data MonotoneParamSpec [copy] {
+    value_id: u32;
+    slot: u32;
+    scalar_type_id: u32;
+}
+
+// Mirrors `monotone_bounds.rs::bounds_for`:
+// emits `param == input`, `input <= param`, or `param <= input` for every
+// join parameter in `params` matching an inferred entry in `bounds`.
+public machine monotone_bounds_for(
+    arena: @mutable |sa|::SymbolicPropArena,
+    bounds: @MonotoneInputBounds,
+    params: @[MonotoneParamSpec],
+    out_props: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let entries: @[MonotoneEntryRow] = |dynamic_buffer|::as_slice::<MonotoneEntryRow>(@bounds.entries);
+    let lo_all: @[u8] = |dynamic_buffer|::as_slice::<u8>(@bounds.lower_flags);
+    let hi_all: @[u8] = |dynamic_buffer|::as_slice::<u8>(@bounds.upper_flags);
+    walk_params(arena, entries, lo_all, hi_all, params, out_props, 0u64)
+
+    machine walk_entries(
+        arena: @mutable |sa|::SymbolicPropArena,
+        entries: @[MonotoneEntryRow],
+        lo_all: @[u8],
+        hi_all: @[u8],
+        param: MonotoneParamSpec,
+        out_props: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        e_idx: u64
+    ) -> bool8
+        requires e_idx <= entries.length
+        terminates by entries.length - e_idx
+        reaches |virtual_memory|::OsPageMemory
+    {
+        transition e_idx == entries.length {
+            true -> true,
+            false -> emit_one_entry(arena, entries, lo_all, hi_all, param, out_props, e_idx)
+        }
+
+        machine emit_one_entry(
+            arena: @mutable |sa|::SymbolicPropArena,
+            entries: @[MonotoneEntryRow],
+            lo_all: @[u8],
+            hi_all: @[u8],
+            param: MonotoneParamSpec,
+            out_props: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+            e_idx: u64
+        ) -> bool8
+            requires e_idx < entries.length
+            terminates by entries.length - e_idx
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let e: MonotoneEntryRow = entries[e_idx];
+            let step_ok: bool8 = match param.scalar_type_id == e.scalar_type_id && param.value_id != e.input_value_id && (param.slot as u64) < (e.slot_count as u64) {
+                false -> true,
+                true -> {
+                    let flat_idx: u64 = (e.slot_offset as u64) +| (param.slot as u64);
+                    let has_lo: bool8 = flat_idx < lo_all.length && lo_all[flat_idx] != 0u8;
+                    let has_hi: bool8 = flat_idx < hi_all.length && hi_all[flat_idx] != 0u8;
+                    match !has_lo && !has_hi {
+                        true -> true,
+                        false -> {
+                            let p_term: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, param.value_id, param.scalar_type_id);
+                            let i_term: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, e.input_value_id, e.scalar_type_id);
+                            let prop_id: u32 = match {
+                                p_term == |sa|::SYMBOLIC_NONE || i_term == |sa|::SYMBOLIC_NONE -> |sa|::SYMBOLIC_NONE,
+                                has_lo && has_hi -> |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, p_term, i_term),
+                                has_lo -> |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, i_term, p_term),
+                                _ -> |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, p_term, i_term)
+                            };
+                            prop_id != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(out_props, prop_id)
+                        }
+                    }
+                }
+            };
+            transition !step_ok {
+                true -> false,
+                false -> walk_entries(arena, entries, lo_all, hi_all, param, out_props, e_idx + 1u64)
+            }
+        }
+    }
+
+    machine walk_params(
+        arena: @mutable |sa|::SymbolicPropArena,
+        entries: @[MonotoneEntryRow],
+        lo_all: @[u8],
+        hi_all: @[u8],
+        params: @[MonotoneParamSpec],
+        out_props: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        p_idx: u64
+    ) -> bool8
+        requires p_idx <= params.length
+        terminates by params.length - p_idx
+        reaches |virtual_memory|::OsPageMemory
+    {
+        transition p_idx == params.length {
+            true -> true,
+            false -> step_param(arena, entries, lo_all, hi_all, params, out_props, p_idx)
+        }
+
+        machine step_param(
+            arena: @mutable |sa|::SymbolicPropArena,
+            entries: @[MonotoneEntryRow],
+            lo_all: @[u8],
+            hi_all: @[u8],
+            params: @[MonotoneParamSpec],
+            out_props: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+            p_idx: u64
+        ) -> bool8
+            requires p_idx < params.length
+            terminates by params.length - p_idx
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let ok_one: bool8 = walk_entries(arena, entries, lo_all, hi_all, params[p_idx], out_props, 0u64);
+            transition !ok_one {
+                true -> false,
+                false -> walk_params(arena, entries, lo_all, hi_all, params, out_props, p_idx + 1u64)
+            }
+        }
+    }
+}

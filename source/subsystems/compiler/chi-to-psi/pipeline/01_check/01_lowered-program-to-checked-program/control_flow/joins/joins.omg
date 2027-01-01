@@ -21,6 +21,12 @@ use {lowered_program_names}/lowered_program_ir.omg as lp_ir;
 use {lowered_program_names}/proofs/obligations.omg as lp_obl;
 use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
 use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use description_helpers.omg as dhelp;
+use forwarded_views.omg as fviews;
+use monotone_bounds.omg as mbounds;
+use recurrence_and_arguments.omg as rec_args;
+use weakening.omg as weak;
+use {lowered_program_names}/values/bindings.omg as lp_bind;
 use {lowered_program_names}/values/values.omg as lp_val;
 use {stage06_storage_bindings}/entry_reads.omg as sb_entry_reads;
 use {stage06_storage_bindings}/held.omg as sb_held;
@@ -108,6 +114,8 @@ public data BlockPredicateRow [copy] {
     has_row: bool8;
     required_prop_id: u32;
     weakened_count: u32;
+    trial_previous_prop_id: u32;
+    trial_active: bool8;
 }
 
 public data BlockPredicateLookup [copy] {
@@ -151,7 +159,9 @@ machine block_predicate_row_empty(
         knowledge_row_id: 0u32,
         has_row: false,
         required_prop_id: |sa|::SYMBOLIC_NONE,
-        weakened_count: 0u32
+        weakened_count: 0u32,
+        trial_previous_prop_id: |sa|::SYMBOLIC_NONE,
+        trial_active: false
     }
 }
 
@@ -258,7 +268,9 @@ public machine block_predicates_record_authored(
                         knowledge_row_id: knowledge_row_id,
                         has_row: knowledge_row_id != 0u32,
                         required_prop_id: predicate_prop_id,
-                        weakened_count: 0u32
+                        weakened_count: 0u32,
+                        trial_previous_prop_id: |sa|::SYMBOLIC_NONE,
+                        trial_active: false
                     };
                     true
                 }
@@ -274,7 +286,9 @@ public machine block_predicates_record_authored(
                     knowledge_row_id: knowledge_row_id,
                     has_row: knowledge_row_id != 0u32,
                     required_prop_id: predicate_prop_id,
-                    weakened_count: 0u32
+                    weakened_count: 0u32,
+                    trial_previous_prop_id: |sa|::SYMBOLIC_NONE,
+                    trial_active: false
                 }
             )
     };
@@ -308,7 +322,9 @@ public machine block_predicates_record_inferred(
                                 knowledge_row_id: knowledge_row_id,
                                 has_row: knowledge_row_id != 0u32,
                                 required_prop_id: prev.required_prop_id,
-                                weakened_count: prev.weakened_count
+                                weakened_count: prev.weakened_count,
+                                trial_previous_prop_id: |sa|::SYMBOLIC_NONE,
+                                trial_active: false
                             };
                             true
                         }
@@ -325,7 +341,9 @@ public machine block_predicates_record_inferred(
                     knowledge_row_id: knowledge_row_id,
                     has_row: knowledge_row_id != 0u32,
                     required_prop_id: |sa|::SYMBOLIC_NONE,
-                    weakened_count: 0u32
+                    weakened_count: 0u32,
+                    trial_previous_prop_id: |sa|::SYMBOLIC_NONE,
+                    trial_active: false
                 }
             )
     };
@@ -355,7 +373,9 @@ public machine block_predicates_record_required(
                         knowledge_row_id: prev.knowledge_row_id,
                         has_row: prev.has_row,
                         required_prop_id: required_prop_id,
-                        weakened_count: prev.weakened_count
+                        weakened_count: prev.weakened_count,
+                        trial_previous_prop_id: prev.trial_previous_prop_id,
+                        trial_active: prev.trial_active
                     };
                     true
                 }
@@ -363,6 +383,90 @@ public machine block_predicates_record_required(
         }
     };
     outcome
+}
+
+// Records a recurrence-bound trial predicate on an inferred block while saving
+// `previous_prop_id` so Stage 1 of the 7-stage weakening cascade can cleanly
+// narrow or revert the trial on arrival failure without touching authored rows.
+public machine block_predicates_record_recurrence_trial(
+    preds: @mutable BlockPredicates,
+    block_id: u32,
+    trial_prop_id: u32,
+    previous_prop_id: u32,
+    knowledge_row_id: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let existing: BlockPredicateLookup = block_predicates_get(@$preds, block_id);
+    let terminal_outcome: bool8 = match existing.found {
+        false -> false,
+        true ->
+            match existing.row.origin == PRED_ORIGIN_AUTHORED {
+                true -> false,
+                false -> {
+                    let rows_mut: @mutable [BlockPredicateRow] = |dynamic_buffer|::as_mut_slice::<BlockPredicateRow>(@mutable preds.predicates);
+                    match existing.index < rows_mut.length {
+                        false -> false,
+                        true -> {
+                            let prev: BlockPredicateRow = rows_mut[existing.index];
+                            rows_mut[existing.index] = BlockPredicateRow {
+                                block_id: prev.block_id,
+                                origin: PRED_ORIGIN_INFERRED,
+                                predicate_prop_id: trial_prop_id,
+                                knowledge_row_id: knowledge_row_id,
+                                has_row: knowledge_row_id != 0u32,
+                                required_prop_id: prev.required_prop_id,
+                                weakened_count: prev.weakened_count,
+                                trial_previous_prop_id: previous_prop_id,
+                                trial_active: true
+                            };
+                            true
+                        }
+                    }
+                }
+            }
+    };
+    terminal_outcome
+}
+
+// Wires `propose_recurrence_bounds_from_ensures` into `BlockPredicates`:
+// proposes candidate non-strict recurrence bounds for an inferred block and
+// records a reversible recurrence trial if the predicate strengthened.
+public machine block_predicates_try_recurrence_bounds(
+    arena: @mutable |sa|::SymbolicPropArena,
+    preds: @mutable BlockPredicates,
+    block_id: u32,
+    ensures_prop_id: u32,
+    input_term: u32,
+    header_param_term: u32,
+    result_value_id: u32,
+    result_root_place: u64,
+    atom_budget: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let existing: BlockPredicateLookup = block_predicates_get(@$preds, block_id);
+    let terminal_outcome: bool8 = match !existing.found || existing.row.origin == PRED_ORIGIN_AUTHORED {
+        true -> false,
+        false -> {
+            let prev_id: u32 = existing.row.predicate_prop_id;
+            let proposed: u32 = propose_recurrence_bounds_from_ensures(
+                arena,
+                ensures_prop_id,
+                input_term,
+                header_param_term,
+                result_value_id,
+                result_root_place,
+                prev_id,
+                atom_budget
+            );
+            match proposed == |sa|::SYMBOLIC_NONE || proposed == prev_id {
+                true -> false,
+                false -> block_predicates_record_recurrence_trial(preds, block_id, proposed, prev_id, existing.row.knowledge_row_id)
+            }
+        }
+    };
+    terminal_outcome
 }
 
 public machine block_predicates_record_edge_arm_hint(
@@ -1660,6 +1764,184 @@ public machine join_combine_arrivals(
     outcome
 }
 
+// Matrix 6B.17 (`scope.rs::joined_predicate_with_arm_map`):
+// identical factored semantics to `join_combine_arrivals`, plus populates
+// `out_arm_map` with each arrival's exact 0-based positional index in the
+// resulting disjunction (or `U32_UPPER_BOUND` when residuals collapsed to
+// `Truth` or fewer than 2 arrivals).
+public machine joined_predicate_with_arm_map(
+    arena: @mutable |sa|::SymbolicPropArena,
+    arrivals: @[u32],
+    out_arm_map: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<u32>(out_arm_map);
+    let terminal_outcome: u32 = match {
+        arrivals.length == 0u64 -> |sa|::symbolic_arena_intern_truth(arena),
+        arrivals.length == 1u64 -> {
+            _ = |dynamic_buffer|::push_in_place::<u32>(out_arm_map, U32_UPPER_BOUND);
+            arrivals[0u64]
+        },
+        _ ->
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as common_init } ->
+                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move common_init);
+                            |sa|::SYMBOLIC_NONE
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as scratch_init } -> {
+                            mutable common: |dynamic_buffer|::DynamicBuffer<u32> = move common_init;
+                            mutable scratch: |dynamic_buffer|::DynamicBuffer<u32> = move scratch_init;
+                            let ok: bool8 = join_collect_conjuncts(@$arena, arrivals[0u64], @mutable common) && intersect_all_arrivals_step(
+                                @$arena,
+                                arrivals,
+                                1u64,
+                                @mutable common,
+                                @mutable scratch
+                            );
+                            let res: u32 = match !ok {
+                                true -> |sa|::SYMBOLIC_NONE,
+                                false -> {
+                                    |dynamic_buffer|::clear::<u32>(@mutable scratch);
+                                    let common_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@common);
+                                    match collect_residuals_step(arena, arrivals, common_ro, 0u64, @mutable scratch) {
+                                        false -> |sa|::SYMBOLIC_NONE,
+                                        true -> {
+                                            let res_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@scratch);
+                                            let truth_id: u32 = |sa|::symbolic_arena_intern_truth(arena);
+                                            let any_truth: bool8 = u32_slice_contains(res_ro, truth_id, 0u64);
+                                            match any_truth {
+                                                true -> {
+                                                    _ = fill_none_arms(out_arm_map, arrivals.length);
+                                                    join_intern_conjunction(arena, |dynamic_buffer|::as_slice::<u32>(@common))
+                                                },
+                                                false -> {
+                                                    let disj: u32 = join_intern_disjunction(arena, res_ro);
+                                                    let disj_lk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@$arena, disj);
+                                                    _ = record_positional_arms(@$arena, res_ro, disj_lk, out_arm_map, 0u64);
+                                                    match |dynamic_buffer|::push_in_place::<u32>(@mutable common, disj) {
+                                                        false -> |sa|::SYMBOLIC_NONE,
+                                                        true -> join_intern_conjunction(arena, |dynamic_buffer|::as_slice::<u32>(@common))
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            };
+                            |dynamic_buffer|::release::<u32>(move scratch);
+                            |dynamic_buffer|::release::<u32>(move common);
+                            res
+                        }
+                    }
+            }
+    };
+    terminal_outcome
+
+    machine fill_none_arms(
+        out_arm_map: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+        reaches |virtual_memory|::OsPageMemory
+    {
+        transition remaining == 0u64 {
+            true -> true,
+            false -> step_none(out_arm_map, remaining)
+        }
+
+        machine step_none(
+            out_arm_map: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+            remaining: u64
+        ) -> bool8
+            requires remaining > 0u64
+            terminates by remaining
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let pushed: bool8 = |dynamic_buffer|::push_in_place::<u32>(out_arm_map, U32_UPPER_BOUND);
+            transition !pushed {
+                true -> false,
+                false -> fill_none_arms(out_arm_map, remaining - 1u64)
+            }
+        }
+    }
+
+    machine find_arm_index(
+        arena: @|sa|::SymbolicPropArena,
+        disj_node: |sa|::PropositionNode,
+        target_arm: u32,
+        cursor: u32
+    ) -> u32
+        requires cursor <= disj_node.b
+        terminates by disj_node.b - cursor
+        reaches none
+    {
+        transition cursor == disj_node.b {
+            true -> U32_UPPER_BOUND,
+            false -> step_find(arena, disj_node, target_arm, cursor)
+        }
+
+        machine step_find(
+            arena: @|sa|::SymbolicPropArena,
+            disj_node: |sa|::PropositionNode,
+            target_arm: u32,
+            cursor: u32
+        ) -> u32
+            requires cursor < disj_node.b
+            terminates by disj_node.b - cursor
+            reaches none
+        {
+            let m: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, disj_node, cursor);
+            transition m.found && m.handle == target_arm {
+                true -> cursor,
+                false -> find_arm_index(arena, disj_node, target_arm, cursor + 1u32)
+            }
+        }
+    }
+
+    machine record_positional_arms(
+        arena: @|sa|::SymbolicPropArena,
+        residuals: @[u32],
+        disj_lk: |sa|::PropNodeLookup,
+        out_arm_map: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= residuals.length
+        terminates by residuals.length - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        transition cursor == residuals.length {
+            true -> true,
+            false -> step_rec(arena, residuals, disj_lk, out_arm_map, cursor)
+        }
+
+        machine step_rec(
+            arena: @|sa|::SymbolicPropArena,
+            residuals: @[u32],
+            disj_lk: |sa|::PropNodeLookup,
+            out_arm_map: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+            cursor: u64
+        ) -> bool8
+            requires cursor < residuals.length
+            terminates by residuals.length - cursor
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let arm_idx: u32 = match disj_lk.found && disj_lk.node.kind == |sa|::PROP_NODE_DISJUNCTION {
+                true -> find_arm_index(arena, disj_lk.node, residuals[cursor], 0u32),
+                false -> U32_UPPER_BOUND
+            };
+            let pushed: bool8 = |dynamic_buffer|::push_in_place::<u32>(out_arm_map, arm_idx);
+            transition !pushed {
+                true -> false,
+                false -> record_positional_arms(arena, residuals, disj_lk, out_arm_map, cursor + 1u64)
+            }
+        }
+    }
+}
+
 data BudgetFitOutcome [copy] {
     ok: bool8;
     used_atoms: u32;
@@ -2471,6 +2753,203 @@ public machine weaken_recurrence_trial(
     outcome
 }
 
+// Matrix 6B.17 (`scope.rs::available_place` + `contains_structural_proposition`):
+// checks that every scalar value in `prop_id` is in `allowed_values` AND every
+// storage scalar (`SCALAR_KIND_STRUCTURAL_READ`, `VIEW_EXTENT`, `INTEGER_FIELD`,
+// `BOOLEAN_FIELD`, `IEEE_FLOAT_FIELD`) references a root place available at
+// `target_block_slot` under `idom`, with all `PROJ_INDEX` index terms in scope.
+public machine join_prop_in_scope_with_places(
+    arena: @|sa|::SymbolicPropArena,
+    place_nodes: @[|lp_bind|::PlaceNode],
+    place_owners: @[|dhelp|::PlaceOwnerRow],
+    idom: @[u32],
+    target_block_slot: u32,
+    allowed_values: @[u32],
+    prop_id: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match !join_prop_values_in_scope(arena, prop_id, allowed_values) {
+        true -> false,
+        false ->
+            match |dynamic_buffer|::allocate::<ScopeWalkItem>(8u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as st_init } -> {
+                    mutable stack: |dynamic_buffer|::DynamicBuffer<ScopeWalkItem> = move st_init;
+                    let pushed: bool8 = |dynamic_buffer|::push_in_place::<ScopeWalkItem>(
+                        @mutable stack,
+                        ScopeWalkItem { kind: SCOPE_WALK_PROP, handle: prop_id }
+                    );
+                    let budget: u64 = sat_add_u64(|sa|::symbolic_arena_prop_len(arena), |sa|::symbolic_arena_scalar_len(arena)) +| 32u64;
+                    let ok: bool8 = pushed && walk_places_loop(
+                        arena,
+                        place_nodes,
+                        place_owners,
+                        idom,
+                        target_block_slot,
+                        allowed_values,
+                        @mutable stack,
+                        budget
+                    );
+                    |dynamic_buffer|::release::<ScopeWalkItem>(move stack);
+                    ok
+                }
+            }
+    };
+    outcome
+
+    machine push_read_step_indices(
+        arena: @|sa|::SymbolicPropArena,
+        cold_row: |sa|::ScalarColdRow,
+        stack: @mutable |dynamic_buffer|::DynamicBuffer<ScopeWalkItem>,
+        cursor: u32
+    ) -> bool8
+        requires cursor <= cold_row.span_len
+        terminates by cold_row.span_len - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        transition cursor == cold_row.span_len {
+            true -> true,
+            false -> step_r(arena, cold_row, stack, cursor)
+        }
+
+        machine step_r(
+            arena: @|sa|::SymbolicPropArena,
+            cold_row: |sa|::ScalarColdRow,
+            stack: @mutable |dynamic_buffer|::DynamicBuffer<ScopeWalkItem>,
+            cursor: u32
+        ) -> bool8
+            requires cursor < cold_row.span_len
+            terminates by cold_row.span_len - cursor
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let rl: |sa|::ReadStepLookup = |sa|::symbolic_arena_read_step_at(arena, cold_row, cursor);
+            let ok: bool8 = match !rl.found {
+                true -> false,
+                false ->
+                    match rl.row.proj_kind == |st|::PROJ_INDEX {
+                        false -> true,
+                        true -> |dynamic_buffer|::push_in_place::<ScopeWalkItem>(stack, ScopeWalkItem { kind: SCOPE_WALK_SCALAR, handle: rl.row.index_term_id })
+                    }
+            };
+            transition !ok {
+                true -> false,
+                false -> push_read_step_indices(arena, cold_row, stack, cursor + 1u32)
+            }
+        }
+    }
+
+    machine walk_places_loop(
+        arena: @|sa|::SymbolicPropArena,
+        place_nodes: @[|lp_bind|::PlaceNode],
+        place_owners: @[|dhelp|::PlaceOwnerRow],
+        idom: @[u32],
+        target_block_slot: u32,
+        allowed_values: @[u32],
+        stack: @mutable |dynamic_buffer|::DynamicBuffer<ScopeWalkItem>,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+        reaches |virtual_memory|::OsPageMemory
+    {
+        transition stack.length == 0u64 {
+            true -> true,
+            false -> step_or_stop(arena, place_nodes, place_owners, idom, target_block_slot, allowed_values, stack, remaining)
+        }
+
+        machine step_or_stop(
+            arena: @|sa|::SymbolicPropArena,
+            place_nodes: @[|lp_bind|::PlaceNode],
+            place_owners: @[|dhelp|::PlaceOwnerRow],
+            idom: @[u32],
+            target_block_slot: u32,
+            allowed_values: @[u32],
+            stack: @mutable |dynamic_buffer|::DynamicBuffer<ScopeWalkItem>,
+            remaining: u64
+        ) -> bool8
+            requires stack.length > 0u64
+            terminates by remaining
+            reaches |virtual_memory|::OsPageMemory
+        {
+            transition remaining == 0u64 {
+                true -> false,
+                false -> pop_and_check(arena, place_nodes, place_owners, idom, target_block_slot, allowed_values, stack, remaining)
+            }
+        }
+
+        machine pop_and_check(
+            arena: @|sa|::SymbolicPropArena,
+            place_nodes: @[|lp_bind|::PlaceNode],
+            place_owners: @[|dhelp|::PlaceOwnerRow],
+            idom: @[u32],
+            target_block_slot: u32,
+            allowed_values: @[u32],
+            stack: @mutable |dynamic_buffer|::DynamicBuffer<ScopeWalkItem>,
+            remaining: u64
+        ) -> bool8
+            requires stack.length > 0u64 && remaining > 0u64
+            terminates by remaining
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let top: u64 = stack.length - 1u64;
+            let item: ScopeWalkItem = |dynamic_buffer|::as_slice::<ScopeWalkItem>(@$stack)[top];
+            |dynamic_buffer|::truncate::<ScopeWalkItem>(stack, top);
+            let ok: bool8 = match item.kind == SCOPE_WALK_PROP {
+                true -> {
+                    let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, item.handle);
+                    match !pl.found {
+                        true -> false,
+                        false -> {
+                            let n: |sa|::PropositionNode = pl.node;
+                            match {
+                                n.kind == |sa|::PROP_NODE_EQUAL || n.kind == |sa|::PROP_NODE_LESS_THAN || n.kind == |sa|::PROP_NODE_LESS_OR_EQUAL ->
+                                    |dynamic_buffer|::push_in_place::<ScopeWalkItem>(stack, ScopeWalkItem { kind: SCOPE_WALK_SCALAR, handle: n.a })
+                                        && |dynamic_buffer|::push_in_place::<ScopeWalkItem>(stack, ScopeWalkItem { kind: SCOPE_WALK_SCALAR, handle: n.b }),
+                                n.kind == |sa|::PROP_NODE_CONJUNCTION || n.kind == |sa|::PROP_NODE_DISJUNCTION -> push_scope_prop_members(arena, n, stack, 0u32),
+                                n.kind == |sa|::PROP_NODE_IMPLICATION ->
+                                    |dynamic_buffer|::push_in_place::<ScopeWalkItem>(stack, ScopeWalkItem { kind: SCOPE_WALK_PROP, handle: n.a })
+                                        && |dynamic_buffer|::push_in_place::<ScopeWalkItem>(stack, ScopeWalkItem { kind: SCOPE_WALK_PROP, handle: n.b }),
+                                _ -> true
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, item.handle);
+                    match !sl.found {
+                        true -> false,
+                        false -> {
+                            let sn: |sa|::ScalarTermNode = sl.node;
+                            match {
+                                sn.kind == |st|::SCALAR_KIND_VALUE -> u32_slice_contains(allowed_values, sn.a, 0u64),
+                                sn.kind == |st|::SCALAR_KIND_STRUCTURAL_READ -> {
+                                    let cl: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, sn.a);
+                                    cl.found && |dhelp|::available_place_in_table(place_nodes, place_owners, idom, target_block_slot, cl.row.primary_id)
+                                        && push_read_step_indices(arena, cl.row, stack, 0u32)
+                                },
+                                sn.kind == |st|::SCALAR_KIND_VIEW_EXTENT || sn.kind == |st|::SCALAR_KIND_INTEGER_FIELD || sn.kind == |st|::SCALAR_KIND_BOOLEAN_FIELD || sn.kind == |st|::SCALAR_KIND_IEEE_FLOAT_FIELD -> {
+                                    let cl: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, sn.a);
+                                    cl.found && |dhelp|::available_place_in_table(place_nodes, place_owners, idom, target_block_slot, cl.row.primary_id)
+                                },
+                                is_unary_scalar_for_scope(sn.kind) ->
+                                    |dynamic_buffer|::push_in_place::<ScopeWalkItem>(stack, ScopeWalkItem { kind: SCOPE_WALK_SCALAR, handle: sn.a }),
+                                is_binary_scalar_for_scope(sn.kind) ->
+                                    |dynamic_buffer|::push_in_place::<ScopeWalkItem>(stack, ScopeWalkItem { kind: SCOPE_WALK_SCALAR, handle: sn.a })
+                                        && |dynamic_buffer|::push_in_place::<ScopeWalkItem>(stack, ScopeWalkItem { kind: SCOPE_WALK_SCALAR, handle: sn.b }),
+                                _ -> true
+                            }
+                        }
+                    }
+                }
+            };
+            transition !ok {
+                true -> false,
+                false -> walk_places_loop(arena, place_nodes, place_owners, idom, target_block_slot, allowed_values, stack, remaining - 1u64)
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Simultaneous parameter substitution (`arrival_goal` from `inference/arrival_goals.rs`).
 // ---------------------------------------------------------------------------
@@ -2505,6 +2984,148 @@ machine lookup_substitution(
 const RW_OP_EXPAND: u8 = 0u8;
 const RW_OP_BUILD_BINARY: u8 = 1u8;
 const RW_OP_BUILD_UNARY: u8 = 2u8;
+const RW_OP_BUILD_STRUCTURAL_READ: u8 = 3u8;
+
+machine push_structural_read_index_frames(
+    arena: @|sa|::SymbolicPropArena,
+    cold_row: |sa|::ScalarColdRow,
+    work: @mutable |dynamic_buffer|::DynamicBuffer<ScalarRewriteFrame>,
+    remaining: u32
+) -> bool8
+    requires remaining <= cold_row.span_len
+    terminates by remaining
+    reaches |virtual_memory|::OsPageMemory
+{
+    transition remaining == 0u32 {
+        true -> true,
+        false -> step(arena, cold_row, work, remaining)
+    }
+
+    machine step(
+        arena: @|sa|::SymbolicPropArena,
+        cold_row: |sa|::ScalarColdRow,
+        work: @mutable |dynamic_buffer|::DynamicBuffer<ScalarRewriteFrame>,
+        remaining: u32
+    ) -> bool8
+        requires remaining > 0u32 && remaining <= cold_row.span_len
+        terminates by remaining
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let offset: u32 = remaining - 1u32;
+        let rl: |sa|::ReadStepLookup = |sa|::symbolic_arena_read_step_at(arena, cold_row, offset);
+        let ok: bool8 = match !rl.found {
+            true -> false,
+            false ->
+                match rl.row.proj_kind == |st|::PROJ_INDEX {
+                    false -> true,
+                    true ->
+                        |dynamic_buffer|::push_in_place::<ScalarRewriteFrame>(
+                            work,
+                            ScalarRewriteFrame {
+                                op_kind: RW_OP_EXPAND,
+                                term_id: rl.row.index_term_id,
+                                node_kind: 0u8,
+                                orig_a: 0u32,
+                                orig_b: 0u32,
+                                aux: 0u32,
+                                orig_flags: 0u16
+                            }
+                        )
+                }
+        };
+        transition !ok {
+            true -> false,
+            false -> push_structural_read_index_frames(arena, cold_row, work, offset)
+        }
+    }
+}
+
+machine count_structural_read_index_steps(
+    arena: @|sa|::SymbolicPropArena,
+    cold_row: |sa|::ScalarColdRow,
+    cursor: u32,
+    acc: u64
+) -> u64
+    requires cursor <= cold_row.span_len
+    terminates by cold_row.span_len - cursor
+    reaches none
+{
+    transition cursor == cold_row.span_len {
+        true -> acc,
+        false -> step(arena, cold_row, cursor, acc)
+    }
+
+    machine step(
+        arena: @|sa|::SymbolicPropArena,
+        cold_row: |sa|::ScalarColdRow,
+        cursor: u32,
+        acc: u64
+    ) -> u64
+        requires cursor < cold_row.span_len
+        terminates by cold_row.span_len - cursor
+        reaches none
+    {
+        let rl: |sa|::ReadStepLookup = |sa|::symbolic_arena_read_step_at(arena, cold_row, cursor);
+        let inc: u64 = match rl.found && rl.row.proj_kind == |st|::PROJ_INDEX {
+            true -> 1u64,
+            false -> 0u64
+        };
+        count_structural_read_index_steps(arena, cold_row, cursor + 1u32, acc +| inc)
+    }
+}
+
+machine rebuild_structural_read_steps(
+    arena: @|sa|::SymbolicPropArena,
+    cold_row: |sa|::ScalarColdRow,
+    rewritten_indices: @[u32],
+    cursor: u32,
+    idx_pos: u64,
+    changed: bool8,
+    out_steps: @mutable |dynamic_buffer|::DynamicBuffer<|sa|::ReadStepRow>
+) -> bool8
+    requires cursor <= cold_row.span_len
+    terminates by cold_row.span_len - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    transition cursor == cold_row.span_len {
+        true -> changed,
+        false -> step(arena, cold_row, rewritten_indices, cursor, idx_pos, changed, out_steps)
+    }
+
+    machine step(
+        arena: @|sa|::SymbolicPropArena,
+        cold_row: |sa|::ScalarColdRow,
+        rewritten_indices: @[u32],
+        cursor: u32,
+        idx_pos: u64,
+        changed: bool8,
+        out_steps: @mutable |dynamic_buffer|::DynamicBuffer<|sa|::ReadStepRow>
+    ) -> bool8
+        requires cursor < cold_row.span_len
+        terminates by cold_row.span_len - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let rl: |sa|::ReadStepLookup = |sa|::symbolic_arena_read_step_at(arena, cold_row, cursor);
+        let is_idx: bool8 = rl.found && rl.row.proj_kind == |st|::PROJ_INDEX;
+        let new_idx: u32 = match is_idx && idx_pos < rewritten_indices.length {
+            true -> rewritten_indices[idx_pos],
+            false -> rl.row.index_term_id
+        };
+        let step_changed: bool8 = is_idx && new_idx != rl.row.index_term_id;
+        let next_row: |sa|::ReadStepRow = |sa|::ReadStepRow {
+            proj_kind: rl.row.proj_kind,
+            path_seg_kind: rl.row.path_seg_kind,
+            payload: rl.row.payload,
+            index_term_id: new_idx
+        };
+        _ = |dynamic_buffer|::push_in_place::<|sa|::ReadStepRow>(out_steps, next_row);
+        let next_pos: u64 = match is_idx {
+            true -> idx_pos +| 1u64,
+            false -> idx_pos
+        };
+        rebuild_structural_read_steps(arena, cold_row, rewritten_indices, cursor + 1u32, next_pos, changed || step_changed, out_steps)
+    }
+}
 
 data ScalarRewriteFrame [copy] {
     op_kind: u8;
@@ -2611,7 +3232,76 @@ machine rewrite_scalar_worklist_loop(
                                                     orig_flags: 0u16
                                                 }
                                             ),
+                                        n.kind == |st|::SCALAR_KIND_STRUCTURAL_READ -> {
+                                            let cl: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(@$arena, n.a);
+                                            match !cl.found {
+                                                true -> |dynamic_buffer|::push_in_place::<u32>(results, frame.term_id),
+                                                false ->
+                                                    |dynamic_buffer|::push_in_place::<ScalarRewriteFrame>(
+                                                        work,
+                                                        ScalarRewriteFrame {
+                                                            op_kind: RW_OP_BUILD_STRUCTURAL_READ,
+                                                            term_id: frame.term_id,
+                                                            node_kind: n.kind,
+                                                            orig_a: n.a,
+                                                            orig_b: cl.row.span_len,
+                                                            aux: 0u32,
+                                                            orig_flags: 0u16
+                                                        }
+                                                    ) && push_structural_read_index_frames(@$arena, cl.row, work, cl.row.span_len)
+                                            }
+                                        },
                                         _ -> |dynamic_buffer|::push_in_place::<u32>(results, frame.term_id)
+                                    }
+                                }
+                            }
+                        },
+                        frame.op_kind == RW_OP_BUILD_STRUCTURAL_READ -> {
+                            let cl: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(@$arena, frame.orig_a);
+                            match !cl.found {
+                                true -> |dynamic_buffer|::push_in_place::<u32>(results, frame.term_id),
+                                false -> {
+                                    let idx_cnt: u64 = count_structural_read_index_steps(@$arena, cl.row, 0u32, 0u64);
+                                    match idx_cnt > results.length {
+                                        true -> false,
+                                        false ->
+                                            match idx_cnt == 0u64 {
+                                                true -> |dynamic_buffer|::push_in_place::<u32>(results, frame.term_id),
+                                                false -> {
+                                                    let base: u64 = results.length - idx_cnt;
+                                                    match |dynamic_buffer|::allocate::<|sa|::ReadStepRow>(cl.row.span_len as u64) {
+                                                        |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as steps_init } -> {
+                                                            mutable steps_buf: |dynamic_buffer|::DynamicBuffer<|sa|::ReadStepRow> = move steps_init;
+                                                            let rslice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$results);
+                                                            let idx_slice: @[u32] = @rslice[base..(base + idx_cnt)];
+                                                            let changed: bool8 = rebuild_structural_read_steps(
+                                                                @$arena,
+                                                                cl.row,
+                                                                idx_slice,
+                                                                0u32,
+                                                                0u64,
+                                                                false,
+                                                                @mutable steps_buf
+                                                            );
+                                                            |dynamic_buffer|::truncate::<u32>(results, base);
+                                                            let built: u32 = match !changed {
+                                                                true -> frame.term_id,
+                                                                false ->
+                                                                    |sa|::symbolic_arena_intern_scalar_structural_read(
+                                                                        arena,
+                                                                        cl.row.sub_tag,
+                                                                        cl.row.primary_id,
+                                                                        cl.row.secondary_id,
+                                                                        |dynamic_buffer|::as_slice::<|sa|::ReadStepRow>(@steps_buf)
+                                                                    )
+                                                            };
+                                                            |dynamic_buffer|::release::<|sa|::ReadStepRow>(move steps_buf);
+                                                            built != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(results, built)
+                                                        }
+                                                    }
+                                                }
+                                            }
                                     }
                                 }
                             }
@@ -2697,7 +3387,8 @@ machine rewrite_scalar_term(
                 false -> replacement
             }
         },
-        !is_unary_scalar_for_scope(leaf_lookup.node.kind) && !is_binary_scalar_for_scope(leaf_lookup.node.kind) -> term_id,
+        !is_unary_scalar_for_scope(leaf_lookup.node.kind) && !is_binary_scalar_for_scope(leaf_lookup.node.kind) && leaf_lookup.node.kind != |st|::SCALAR_KIND_STRUCTURAL_READ ->
+            term_id,
         _ ->
             match |dynamic_buffer|::allocate::<ScalarRewriteFrame>(0u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> term_id,
@@ -4497,13 +5188,151 @@ public machine describe_edge_arrival_facts_with_substs(
                             |dynamic_buffer|::release::<u32>(move facts);
                             match raw_conj == |sa|::SYMBOLIC_NONE {
                                 true -> |sa|::SYMBOLIC_NONE,
-                                false -> join_project(arena, raw_conj, allowed_values)
+                                false -> {
+                                    let pruned_conj: u32 = prune_arrival_facts_with_literals(arena, raw_conj);
+                                    join_project(arena, pruned_conj, allowed_values)
+                                }
                             }
                         }
                     }
             }
     };
     outcome
+}
+
+// Matrix 6B.15 (`description.rs::prune_disjunction_with_literals`):
+// extracts top-level literal equalities from an arrival conjunction and prunes
+// contradicted arms out of any disjunction conjuncts before projection.
+public machine prune_arrival_facts_with_literals(
+    arena: @mutable |sa|::SymbolicPropArena,
+    raw_conj: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let terminal_outcome: u32 = match raw_conj == |sa|::SYMBOLIC_NONE {
+        true -> |sa|::SYMBOLIC_NONE,
+        false ->
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> raw_conj,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as conjs_init } ->
+                    match |dynamic_buffer|::allocate::<|dhelp|::LiteralEqualityRow>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move conjs_init);
+                            raw_conj
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as lits_init } ->
+                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<|dhelp|::LiteralEqualityRow>(move lits_init);
+                                    |dynamic_buffer|::release::<u32>(move conjs_init);
+                                    raw_conj
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as out_init } -> {
+                                    mutable conjs: |dynamic_buffer|::DynamicBuffer<u32> = move conjs_init;
+                                    mutable lits: |dynamic_buffer|::DynamicBuffer<|dhelp|::LiteralEqualityRow> = move lits_init;
+                                    mutable out: |dynamic_buffer|::DynamicBuffer<u32> = move out_init;
+                                    let ok_c: bool8 = join_collect_conjuncts(@$arena, raw_conj, @mutable conjs);
+                                    let ok_l: bool8 = ok_c && gather_lits(@$arena, |dynamic_buffer|::as_slice::<u32>(@conjs), @mutable lits, 0u64);
+                                    let res: u32 = match !ok_l || lits.length == 0u64 {
+                                        true -> raw_conj,
+                                        false -> {
+                                            let false_id: u32 = |sa|::symbolic_arena_intern_falsehood(arena);
+                                            let has_false: bool8 = prune_all(
+                                                arena,
+                                                |dynamic_buffer|::as_slice::<u32>(@conjs),
+                                                |dynamic_buffer|::as_slice::<|dhelp|::LiteralEqualityRow>(@lits),
+                                                false_id,
+                                                @mutable out,
+                                                0u64
+                                            );
+                                            match has_false {
+                                                true -> false_id,
+                                                false -> join_intern_conjunction(arena, |dynamic_buffer|::as_slice::<u32>(@out))
+                                            }
+                                        }
+                                    };
+                                    |dynamic_buffer|::release::<u32>(move out);
+                                    |dynamic_buffer|::release::<|dhelp|::LiteralEqualityRow>(move lits);
+                                    |dynamic_buffer|::release::<u32>(move conjs);
+                                    res
+                                }
+                            }
+                    }
+            }
+    };
+    terminal_outcome
+
+    machine gather_lits(
+        arena: @|sa|::SymbolicPropArena,
+        conjs: @[u32],
+        lits: @mutable |dynamic_buffer|::DynamicBuffer<|dhelp|::LiteralEqualityRow>,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= conjs.length
+        terminates by conjs.length - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        transition cursor == conjs.length {
+            true -> true,
+            false -> step_l(arena, conjs, lits, cursor)
+        }
+
+        machine step_l(
+            arena: @|sa|::SymbolicPropArena,
+            conjs: @[u32],
+            lits: @mutable |dynamic_buffer|::DynamicBuffer<|dhelp|::LiteralEqualityRow>,
+            cursor: u64
+        ) -> bool8
+            requires cursor < conjs.length
+            terminates by conjs.length - cursor
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let ok: bool8 = |dhelp|::extract_literal_equality(arena, conjs[cursor], lits);
+            transition !ok {
+                true -> false,
+                false -> gather_lits(arena, conjs, lits, cursor + 1u64)
+            }
+        }
+    }
+
+    machine prune_all(
+        arena: @mutable |sa|::SymbolicPropArena,
+        conjs: @[u32],
+        lits: @[|dhelp|::LiteralEqualityRow],
+        false_id: u32,
+        out: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= conjs.length
+        terminates by conjs.length - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        transition cursor == conjs.length {
+            true -> false,
+            false -> step(arena, conjs, lits, false_id, out, cursor)
+        }
+
+        machine step(
+            arena: @mutable |sa|::SymbolicPropArena,
+            conjs: @[u32],
+            lits: @[|dhelp|::LiteralEqualityRow],
+            false_id: u32,
+            out: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+            cursor: u64
+        ) -> bool8
+            requires cursor < conjs.length
+            terminates by conjs.length - cursor
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let pruned: u32 = |dhelp|::prune_disjunction_with_literals(arena, lits, conjs[cursor]);
+            let is_false: bool8 = pruned == false_id && false_id != |sa|::SYMBOLIC_NONE;
+            _ = |dynamic_buffer|::push_in_place::<u32>(out, pruned);
+            transition is_false {
+                true -> true,
+                false -> prune_all(arena, conjs, lits, false_id, out, cursor + 1u64)
+            }
+        }
+    }
 }
 
 public machine describe_edge_arrival_facts(
@@ -9052,6 +9881,193 @@ machine collect_block_arrival_descriptions(
     outcome
 }
 
+// Factors `arrivals` via `joined_predicate_with_arm_map`, attaches top-level
+// `common_parameter_literal_bounds` across all arrivals (so `fit_inferred_predicate`
+// never drops shared parameter bounds under disjunction budget pressure), and
+// fits within `atom_budget`.
+machine combine_and_fit_block_arrivals(
+    arena: @mutable |sa|::SymbolicPropArena,
+    arrivals: @[u32],
+    param_value_ids: @[u32],
+    atom_budget: u32,
+    out_arm_map: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let raw_joined: u32 = joined_predicate_with_arm_map(arena, arrivals, out_arm_map);
+    let terminal_outcome: u32 = match raw_joined == |sa|::SYMBOLIC_NONE {
+        true -> |sa|::SYMBOLIC_NONE,
+        false -> {
+            let enriched: u32 = match arrivals.length >= 2u64 && param_value_ids.length > 0u64 {
+                false -> raw_joined,
+                true -> attach_common_param_bounds(arena, arrivals, param_value_ids, raw_joined)
+            };
+            fit_inferred_predicate(arena, enriched, atom_budget)
+        }
+    };
+    terminal_outcome
+
+    machine attach_common_param_bounds(
+        arena: @mutable |sa|::SymbolicPropArena,
+        arrivals: @[u32],
+        param_value_ids: @[u32],
+        base_prop: u32
+    ) -> u32
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let terminal_outcome: u32 = match |dynamic_buffer|::allocate::<|rec_args|::ParamLiteralIntervalRow>(0u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> base_prop,
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as all_iv_init } ->
+                match |dynamic_buffer|::allocate::<|rec_args|::ArrivalIntervalSpan>(arrivals.length) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<|rec_args|::ParamLiteralIntervalRow>(move all_iv_init);
+                        base_prop
+                    },
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as spans_init } ->
+                        match |dynamic_buffer|::allocate::<u32>(0u64) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                |dynamic_buffer|::release::<|rec_args|::ArrivalIntervalSpan>(move spans_init);
+                                |dynamic_buffer|::release::<|rec_args|::ParamLiteralIntervalRow>(move all_iv_init);
+                                base_prop
+                            },
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as extra_init } -> {
+                                mutable all_iv: |dynamic_buffer|::DynamicBuffer<|rec_args|::ParamLiteralIntervalRow> = move all_iv_init;
+                                mutable spans: |dynamic_buffer|::DynamicBuffer<|rec_args|::ArrivalIntervalSpan> = move spans_init;
+                                mutable extra: |dynamic_buffer|::DynamicBuffer<u32> = move extra_init;
+                                let ok_g: bool8 = collect_all_arrival_ivs(@$arena, arrivals, param_value_ids, @mutable all_iv, @mutable spans, 0u64);
+                                let ok_b: bool8 = ok_g && |rec_args|::common_parameter_literal_bounds(
+                                    arena,
+                                    |dynamic_buffer|::as_slice::<|rec_args|::ParamLiteralIntervalRow>(@all_iv),
+                                    |dynamic_buffer|::as_slice::<|rec_args|::ArrivalIntervalSpan>(@spans),
+                                    @mutable extra
+                                );
+                                let merged: u32 = match !ok_b || extra.length == 0u64 {
+                                    true -> base_prop,
+                                    false -> {
+                                        let extra_conj: u32 = join_intern_conjunction(arena, |dynamic_buffer|::as_slice::<u32>(@extra));
+                                        let pair: [u32; 2] = [base_prop, extra_conj];
+                                        let next: u32 = join_intern_conjunction(arena, @pair[..]);
+                                        match next == |sa|::SYMBOLIC_NONE {
+                                            true -> base_prop,
+                                            false -> next
+                                        }
+                                    }
+                                };
+                                |dynamic_buffer|::release::<u32>(move extra);
+                                |dynamic_buffer|::release::<|rec_args|::ArrivalIntervalSpan>(move spans);
+                                |dynamic_buffer|::release::<|rec_args|::ParamLiteralIntervalRow>(move all_iv);
+                                merged
+                            }
+                        }
+                }
+        };
+        terminal_outcome
+    }
+
+    machine collect_all_arrival_ivs(
+        arena: @|sa|::SymbolicPropArena,
+        arrivals: @[u32],
+        param_value_ids: @[u32],
+        all_iv: @mutable |dynamic_buffer|::DynamicBuffer<|rec_args|::ParamLiteralIntervalRow>,
+        spans: @mutable |dynamic_buffer|::DynamicBuffer<|rec_args|::ArrivalIntervalSpan>,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= arrivals.length
+        terminates by arrivals.length - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        transition cursor == arrivals.length {
+            true -> true,
+            false -> step(arena, arrivals, param_value_ids, all_iv, spans, cursor)
+        }
+
+        machine step(
+            arena: @|sa|::SymbolicPropArena,
+            arrivals: @[u32],
+            param_value_ids: @[u32],
+            all_iv: @mutable |dynamic_buffer|::DynamicBuffer<|rec_args|::ParamLiteralIntervalRow>,
+            spans: @mutable |dynamic_buffer|::DynamicBuffer<|rec_args|::ArrivalIntervalSpan>,
+            cursor: u64
+        ) -> bool8
+            requires cursor < arrivals.length
+            terminates by arrivals.length - cursor
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let step_ok: bool8 = match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as facts_init } -> {
+                    mutable facts: |dynamic_buffer|::DynamicBuffer<u32> = move facts_init;
+                    let start: u64 = all_iv.length;
+                    let ok: bool8 = join_collect_conjuncts(arena, arrivals[cursor], @mutable facts) && |rec_args|::extract_parameter_intervals(
+                        arena,
+                        param_value_ids,
+                        |dynamic_buffer|::as_slice::<u32>(@facts),
+                        all_iv
+                    ) && |dynamic_buffer|::push_in_place::<|rec_args|::ArrivalIntervalSpan>(
+                        spans,
+                        |rec_args|::ArrivalIntervalSpan {
+                            start: clamp_u64_to_u32(start),
+                            len: clamp_u64_to_u32(all_iv.length -| start)
+                        }
+                    );
+                    |dynamic_buffer|::release::<u32>(move facts);
+                    ok
+                }
+            };
+            transition !step_ok {
+                true -> false,
+                false -> collect_all_arrival_ivs(arena, arrivals, param_value_ids, all_iv, spans, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine record_block_arm_hints_from_map(
+    preds: @mutable BlockPredicates,
+    arrivals: @[JoinArrivalEdgeRow],
+    block_id: u32,
+    arm_map: @[u32],
+    arrival_cursor: u64,
+    arm_slot: u64
+) -> bool8
+    requires arrival_cursor <= arrivals.length
+    terminates by arrivals.length - arrival_cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    transition arrival_cursor == arrivals.length {
+        true -> true,
+        false -> step(preds, arrivals, block_id, arm_map, arrival_cursor, arm_slot)
+    }
+
+    machine step(
+        preds: @mutable BlockPredicates,
+        arrivals: @[JoinArrivalEdgeRow],
+        block_id: u32,
+        arm_map: @[u32],
+        arrival_cursor: u64,
+        arm_slot: u64
+    ) -> bool8
+        requires arrival_cursor < arrivals.length
+        terminates by arrivals.length - arrival_cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let arr: JoinArrivalEdgeRow = arrivals[arrival_cursor];
+        let is_target: bool8 = arr.target_block == block_id;
+        let ok: bool8 = match is_target && arm_slot < arm_map.length && arm_map[arm_slot] != U32_UPPER_BOUND {
+            true -> block_predicates_record_edge_arm_hint(preds, block_id, arr.edge_id, arm_map[arm_slot], |sa|::SYMBOLIC_NONE),
+            false -> true
+        };
+        let next_slot: u64 = match is_target {
+            true -> arm_slot +| 1u64,
+            false -> arm_slot
+        };
+        transition !ok {
+            true -> false,
+            false -> record_block_arm_hints_from_map(preds, arrivals, block_id, arm_map, arrival_cursor + 1u64, next_slot)
+        }
+    }
+}
+
 machine infer_blocks_step(
     arena: @mutable |sa|::SymbolicPropArena,
     plan: @mutable JoinPlan,
@@ -9082,38 +10098,8 @@ machine infer_blocks_step(
                         false ->
                             match |dynamic_buffer|::allocate::<u32>(0u64) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> JOIN_ERR_ALLOC,
-                                |dynamic_buffer|::CreateOutcome::Ok { buffer as arr_init } -> {
-                                    mutable arr_descs: |dynamic_buffer|::DynamicBuffer<u32> = move arr_init;
-                                    let collected: bool8 = collect_block_arrival_descriptions(
-                                        arena,
-                                        plan,
-                                        dom_index,
-                                        idom,
-                                        spec,
-                                        0u64,
-                                        0u32,
-                                        @mutable arr_descs
-                                    );
-                                    let combined: u32 = match collected {
-                                        false -> |sa|::SYMBOLIC_NONE,
-                                        true -> {
-                                            let raw_joined: u32 = join_combine_arrivals(arena, |dynamic_buffer|::as_slice::<u32>(@arr_descs));
-                                            match raw_joined == |sa|::SYMBOLIC_NONE {
-                                                true -> |sa|::SYMBOLIC_NONE,
-                                                false -> fit_inferred_predicate(arena, raw_joined, atom_budget)
-                                            }
-                                        }
-                                    };
-                                    |dynamic_buffer|::release::<u32>(move arr_descs);
-                                    match combined == |sa|::SYMBOLIC_NONE {
-                                        true -> JOIN_ERR_ALLOC,
-                                        false ->
-                                            match block_predicates_record_inferred(@mutable plan.predicates, spec.block_id, combined, 0u32) {
-                                                true -> JOIN_OK,
-                                                false -> JOIN_ERR_ALLOC
-                                            }
-                                    }
-                                }
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as arr_init } ->
+                                    infer_one_block_plain(arena, plan, dom_index, idom, spec, atom_budget, move arr_init)
                             }
                     };
                     match step_status != JOIN_OK {
@@ -9125,6 +10111,90 @@ machine infer_blocks_step(
         }
     };
     outcome
+
+    machine infer_one_block_plain(
+        ar: @mutable |sa|::SymbolicPropArena,
+        pl: @mutable JoinPlan,
+        d_idx: @DominanceRowIndex,
+        idoms: @[u32],
+        spec: JoinBlockSpecRow,
+        budget: u32,
+        arr_init: |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable arr_descs: |dynamic_buffer|::DynamicBuffer<u32> = move arr_init;
+        let combined: u32 = compute_combined_plain(ar, pl, d_idx, idoms, spec, budget, @mutable arr_descs);
+        |dynamic_buffer|::release::<u32>(move arr_descs);
+        finish_record_plain(pl, spec.block_id, combined)
+    }
+
+    machine finish_record_plain(
+        pl: @mutable JoinPlan,
+        block_id: u32,
+        combined: u32
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let out: u8 = match combined == |sa|::SYMBOLIC_NONE {
+            true -> JOIN_ERR_ALLOC,
+            false ->
+                match block_predicates_record_inferred(@mutable pl.predicates, block_id, combined, 0u32) {
+                    true -> JOIN_OK,
+                    false -> JOIN_ERR_ALLOC
+                }
+        };
+        out
+    }
+
+    machine compute_combined_plain(
+        ar: @mutable |sa|::SymbolicPropArena,
+        pl: @mutable JoinPlan,
+        d_idx: @DominanceRowIndex,
+        idoms: @[u32],
+        spec: JoinBlockSpecRow,
+        budget: u32,
+        arr_descs: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> u32
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let collected: bool8 = collect_block_arrival_descriptions(ar, pl, d_idx, idoms, spec, 0u64, 0u32, arr_descs);
+        let outcome: u32 = match !collected {
+            true -> |sa|::SYMBOLIC_NONE,
+            false ->
+                match |dynamic_buffer|::allocate::<u32>(arr_descs.length) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as am_init } -> {
+                        mutable arm_map: |dynamic_buffer|::DynamicBuffer<u32> = move am_init;
+                        let a_start: u64 = spec.allowed_val_start as u64;
+                        let a_len: u64 = spec.allowed_val_len as u64;
+                        let pool_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@pl.allowed_val_pool);
+                        let allowed_ro: @[u32] = match a_start <= pool_ro.length && a_len <= pool_ro.length - a_start {
+                            true -> @pool_ro[a_start..(a_start + a_len)],
+                            false -> @pool_ro[0u64..0u64]
+                        };
+                        let fitted: u32 = combine_and_fit_block_arrivals(
+                            ar,
+                            |dynamic_buffer|::as_slice::<u32>(@$arr_descs),
+                            allowed_ro,
+                            budget,
+                            @mutable arm_map
+                        );
+                        _ = record_block_arm_hints_from_map(
+                            @mutable pl.predicates,
+                            |dynamic_buffer|::as_slice::<JoinArrivalEdgeRow>(@pl.arrivals),
+                            spec.block_id,
+                            |dynamic_buffer|::as_slice::<u32>(@arm_map),
+                            0u64,
+                            0u64
+                        );
+                        |dynamic_buffer|::release::<u32>(move arm_map);
+                        fitted
+                    }
+                }
+        };
+        outcome
+    }
 }
 
 // In-place O(k log k) RPO ordering of `plan.blocks` so authored predicates are
@@ -9357,9 +10427,13 @@ machine filter_provable_conjuncts_step(
                 true -> 2u8,
                 false -> {
                     let direct_ok: bool8 = join_state_proves_goal(@$arena, base_state, goal, arm_hint);
-                    let proved: bool8 = match direct_ok {
+                    let local_ok: bool8 = match direct_ok {
                         true -> true,
                         false -> single_goal_unit_proved(@$arena, goal, premises, arm_hint)
+                    };
+                    let proved: bool8 = match local_ok {
+                        true -> true,
+                        false -> |weak|::escalate_goal_to_prover(arena, premises, goal)
                     };
                     match proved {
                         false -> filter_provable_conjuncts_step(arena, conjuncts, substs, premises, base_state, arm_hint, cursor + 1u64, out_kept, true),
@@ -9385,6 +10459,127 @@ machine filter_provable_conjuncts_step(
         }
     };
     outcome
+}
+
+machine count_block_arrivals(
+    arrivals: @[JoinArrivalEdgeRow],
+    block_id: u32,
+    cursor: u64,
+    acc: u64
+) -> u64
+    requires cursor <= arrivals.length
+    terminates by arrivals.length - cursor
+    reaches none
+{
+    let inc: u64 = match cursor < arrivals.length && arrivals[cursor].target_block == block_id {
+        true -> 1u64,
+        false -> 0u64
+    };
+    transition cursor == arrivals.length {
+        true -> acc,
+        false -> count_block_arrivals(arrivals, block_id, cursor + 1u64, acc +| inc)
+    }
+}
+
+machine collect_subst_formal_params(
+    substs: @[ParamSubstitutionRow],
+    out_params: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    cursor: u64
+) -> bool8
+    requires cursor <= substs.length
+    terminates by substs.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    transition cursor == substs.length {
+        true -> true,
+        false -> step_p(substs, out_params, cursor)
+    }
+
+    machine step_p(
+        substs: @[ParamSubstitutionRow],
+        out_params: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        cursor: u64
+    ) -> bool8
+        requires cursor < substs.length
+        terminates by substs.length - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let pushed: bool8 = |dynamic_buffer|::push_in_place::<u32>(out_params, substs[cursor].formal_value_id);
+        transition !pushed {
+            true -> false,
+            false -> collect_subst_formal_params(substs, out_params, cursor + 1u64)
+        }
+    }
+}
+
+// Unified 7-stage weakening helper for both `check_single_arrival_step` and
+// `check_single_arrival_step_with_storage` (Matrix 6B.16).
+machine compute_weakened_predicate_for_arrival(
+    arena: @mutable |sa|::SymbolicPropArena,
+    plan: @JoinPlan,
+    target_row: BlockPredicateRow,
+    arr: JoinArrivalEdgeRow,
+    top_conjs: @[u32],
+    surviving_conjs: @[u32],
+    premises_ro: @[u32],
+    arm_hint: EdgeArmHintLookup
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let arr_count: u64 = count_block_arrivals(|dynamic_buffer|::as_slice::<JoinArrivalEdgeRow>(@plan.arrivals), arr.target_block, 0u64, 0u64);
+    let sub_pool: @[ParamSubstitutionRow] = |dynamic_buffer|::as_slice::<ParamSubstitutionRow>(@plan.subst_pool);
+    let s_start: u64 = arr.subst_start as u64;
+    let s_len: u64 = arr.subst_len as u64;
+    let substs_ro: @[ParamSubstitutionRow] = match s_start <= sub_pool.length && s_len <= sub_pool.length - s_start {
+        true -> @sub_pool[s_start..(s_start + s_len)],
+        false -> @sub_pool[0u64..0u64]
+    };
+    // Stage 1: when a recurrence trial is active, first try `weaken_recurrence_trial`
+    // keeping only surviving trial bounds over `trial_previous_prop_id`.
+    let stage1_trial: u32 = match target_row.trial_active && target_row.trial_previous_prop_id != |sa|::SYMBOLIC_NONE {
+        false -> |sa|::SYMBOLIC_NONE,
+        true -> {
+            let narrowed: u32 = weaken_recurrence_trial(arena, target_row.trial_previous_prop_id, top_conjs, substs_ro, premises_ro, arm_hint);
+            match narrowed != |sa|::SYMBOLIC_NONE && narrowed != target_row.predicate_prop_id {
+                true -> narrowed,
+                false -> target_row.trial_previous_prop_id
+            }
+        }
+    };
+    let terminal_outcome: u32 = match |dynamic_buffer|::allocate::<u32>(substs_ro.length) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            let empty_p: [u32; 0] = [];
+            |weak|::select_weakened_inferred_predicate(
+                arena,
+                top_conjs,
+                surviving_conjs,
+                @empty_p[..],
+                arr_count,
+                target_row.trial_active,
+                stage1_trial,
+                target_row.predicate_prop_id,
+                target_row.required_prop_id
+            )
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as p_init } -> {
+            mutable params_buf: |dynamic_buffer|::DynamicBuffer<u32> = move p_init;
+            _ = collect_subst_formal_params(substs_ro, @mutable params_buf, 0u64);
+            let res: u32 = |weak|::select_weakened_inferred_predicate(
+                arena,
+                top_conjs,
+                surviving_conjs,
+                |dynamic_buffer|::as_slice::<u32>(@params_buf),
+                arr_count,
+                target_row.trial_active,
+                stage1_trial,
+                target_row.predicate_prop_id,
+                target_row.required_prop_id
+            );
+            |dynamic_buffer|::release::<u32>(move params_buf);
+            res
+        }
+    };
+    terminal_outcome
 }
 
 machine check_single_arrival_step(
@@ -9548,10 +10743,16 @@ machine check_single_arrival_step(
                                                                 weakened_count: acc.weakened_count
                                                             },
                                                         _ -> {
-                                                            // Weaken ONLY this inferred block's predicate to the provable subset.
-                                                            let weakened_prop: u32 = join_intern_conjunction(
+                                                            // Weaken ONLY this inferred block's predicate via the 7-stage cascade.
+                                                            let weakened_prop: u32 = compute_weakened_predicate_for_arrival(
                                                                 arena,
-                                                                |dynamic_buffer|::as_slice::<u32>(@kept_buf)
+                                                                @$plan,
+                                                                target_pred.row,
+                                                                arr,
+                                                                |dynamic_buffer|::as_slice::<u32>(@conj_buf),
+                                                                |dynamic_buffer|::as_slice::<u32>(@kept_buf),
+                                                                |dynamic_buffer|::as_slice::<u32>(@premises_buf),
+                                                                hint
                                                             );
                                                             block_predicates_clear_edge_arm_hints_for_block(@mutable plan.predicates, arr.target_block);
                                                             let rec_ok: bool8 = weakened_prop != |sa|::SYMBOLIC_NONE && block_predicates_record_inferred(
@@ -10220,7 +11421,10 @@ public machine describe_edge_arrival_facts_with_storage(
     {
         let out: u32 = match raw_conj == |sa|::SYMBOLIC_NONE {
             true -> |sa|::SYMBOLIC_NONE,
-            false -> join_project(ar, raw_conj, allowed)
+            false -> {
+                let pruned_conj: u32 = prune_arrival_facts_with_literals(ar, raw_conj);
+                join_project(ar, pruned_conj, allowed)
+            }
         };
         out
     }
@@ -10425,13 +11629,37 @@ machine infer_blocks_step_with_storage(
         let collected: bool8 = collect_block_arrival_descriptions_with_storage(prog, ar, sctx, pl, d_idx, idoms, spec, 0u64, 0u32, arr_descs);
         let outcome: u32 = match !collected {
             true -> |sa|::SYMBOLIC_NONE,
-            false -> {
-                let raw_joined: u32 = join_combine_arrivals(ar, |dynamic_buffer|::as_slice::<u32>(@$arr_descs));
-                match raw_joined == |sa|::SYMBOLIC_NONE {
-                    true -> |sa|::SYMBOLIC_NONE,
-                    false -> fit_inferred_predicate(ar, raw_joined, budget)
+            false ->
+                match |dynamic_buffer|::allocate::<u32>(arr_descs.length) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as am_init } -> {
+                        mutable arm_map: |dynamic_buffer|::DynamicBuffer<u32> = move am_init;
+                        let a_start: u64 = spec.allowed_val_start as u64;
+                        let a_len: u64 = spec.allowed_val_len as u64;
+                        let pool_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@pl.allowed_val_pool);
+                        let allowed_ro: @[u32] = match a_start <= pool_ro.length && a_len <= pool_ro.length - a_start {
+                            true -> @pool_ro[a_start..(a_start + a_len)],
+                            false -> @pool_ro[0u64..0u64]
+                        };
+                        let fitted: u32 = combine_and_fit_block_arrivals(
+                            ar,
+                            |dynamic_buffer|::as_slice::<u32>(@$arr_descs),
+                            allowed_ro,
+                            budget,
+                            @mutable arm_map
+                        );
+                        _ = record_block_arm_hints_from_map(
+                            @mutable pl.predicates,
+                            |dynamic_buffer|::as_slice::<JoinArrivalEdgeRow>(@pl.arrivals),
+                            spec.block_id,
+                            |dynamic_buffer|::as_slice::<u32>(@arm_map),
+                            0u64,
+                            0u64
+                        );
+                        |dynamic_buffer|::release::<u32>(move arm_map);
+                        fitted
+                    }
                 }
-            }
         };
         outcome
     }
@@ -10716,7 +11944,16 @@ machine check_single_arrival_step_with_storage(
                     weakened_count: acc.weakened_count
                 },
             _ -> {
-                let weakened_prop: u32 = join_intern_conjunction(ar, |dynamic_buffer|::as_slice::<u32>(@$kept_buf));
+                let weakened_prop: u32 = compute_weakened_predicate_for_arrival(
+                    ar,
+                    @$pl,
+                    target_row,
+                    arr,
+                    |dynamic_buffer|::as_slice::<u32>(@$conj_buf),
+                    |dynamic_buffer|::as_slice::<u32>(@$kept_buf),
+                    |dynamic_buffer|::as_slice::<u32>(@$premises_buf),
+                    hint
+                );
                 block_predicates_clear_edge_arm_hints_for_block(@mutable pl.predicates, arr.target_block);
                 let rec_ok: bool8 = weakened_prop != |sa|::SYMBOLIC_NONE && block_predicates_record_inferred(
                     @mutable pl.predicates,
@@ -10856,4 +12093,91 @@ public machine check_joins_fixed_point_with_storage(
 {
     let pass_bound: u64 = sat_add_u64(sat_add_u64(|sa|::symbolic_arena_prop_len(@$arena), plan.blocks.length), 8u64);
     fixed_point_loop_with_storage(program, arena, storage_ctx, plan, dom_index, idom, 0u32, 0u32, pass_bound)
+}
+
+// Matrix 6B.12: conjoins inferred forwarded-view extent bounds (`extent(p) == extent(formal)` /
+// `extent(p) <= extent(formal)`) onto an inferred block predicate within `atom_budget`.
+public machine block_predicates_conjoin_forwarded_view_extents(
+    arena: @mutable |sa|::SymbolicPropArena,
+    preds: @mutable BlockPredicates,
+    block_id: u32,
+    view_roots: @|fviews|::ForwardedViewRoots,
+    target_places: @[u64],
+    u64_int_type_id: u32,
+    use_entry_snapshot: bool8,
+    atom_budget: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let existing: BlockPredicateLookup = block_predicates_get(@$preds, block_id);
+    let outcome: bool8 = match !existing.found || existing.row.origin == PRED_ORIGIN_AUTHORED {
+        true -> false,
+        false ->
+            match |dynamic_buffer|::allocate::<u32>(target_places.length) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as props_init } -> {
+                    mutable props_buf: |dynamic_buffer|::DynamicBuffer<u32> = move props_init;
+                    let ok_e: bool8 = |fviews|::forwarded_view_extents_for(
+                        arena,
+                        view_roots,
+                        target_places,
+                        u64_int_type_id,
+                        use_entry_snapshot,
+                        @mutable props_buf
+                    );
+                    let recorded: bool8 = match !ok_e || props_buf.length == 0u64 {
+                        true -> ok_e,
+                        false -> {
+                            let added: u32 = join_intern_conjunction(arena, |dynamic_buffer|::as_slice::<u32>(@props_buf));
+                            let pair: [u32; 2] = [existing.row.predicate_prop_id, added];
+                            let merged: u32 = join_intern_conjunction(arena, @pair[..]);
+                            let fitted: u32 = fit_inferred_predicate(arena, merged, atom_budget);
+                            fitted != |sa|::SYMBOLIC_NONE && block_predicates_record_inferred(preds, block_id, fitted, existing.row.knowledge_row_id)
+                        }
+                    };
+                    |dynamic_buffer|::release::<u32>(move props_buf);
+                    recorded
+                }
+            }
+    };
+    outcome
+}
+
+// Matrix 6B.13: conjoins inferred monotone input bounds (`input <= param`, `param <= input`,
+// or `param == input`) onto an inferred block predicate within `atom_budget`.
+public machine block_predicates_conjoin_monotone_bounds(
+    arena: @mutable |sa|::SymbolicPropArena,
+    preds: @mutable BlockPredicates,
+    block_id: u32,
+    bounds: @|mbounds|::MonotoneInputBounds,
+    params: @[|mbounds|::MonotoneParamSpec],
+    atom_budget: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let existing: BlockPredicateLookup = block_predicates_get(@$preds, block_id);
+    let outcome: bool8 = match !existing.found || existing.row.origin == PRED_ORIGIN_AUTHORED {
+        true -> false,
+        false ->
+            match |dynamic_buffer|::allocate::<u32>(params.length) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as props_init } -> {
+                    mutable props_buf: |dynamic_buffer|::DynamicBuffer<u32> = move props_init;
+                    let ok_b: bool8 = |mbounds|::monotone_bounds_for(arena, bounds, params, @mutable props_buf);
+                    let recorded: bool8 = match !ok_b || props_buf.length == 0u64 {
+                        true -> ok_b,
+                        false -> {
+                            let added: u32 = join_intern_conjunction(arena, |dynamic_buffer|::as_slice::<u32>(@props_buf));
+                            let pair: [u32; 2] = [existing.row.predicate_prop_id, added];
+                            let merged: u32 = join_intern_conjunction(arena, @pair[..]);
+                            let fitted: u32 = fit_inferred_predicate(arena, merged, atom_budget);
+                            fitted != |sa|::SYMBOLIC_NONE && block_predicates_record_inferred(preds, block_id, fitted, existing.row.knowledge_row_id)
+                        }
+                    };
+                    |dynamic_buffer|::release::<u32>(move props_buf);
+                    recorded
+                }
+            }
+    };
+    outcome
 }
