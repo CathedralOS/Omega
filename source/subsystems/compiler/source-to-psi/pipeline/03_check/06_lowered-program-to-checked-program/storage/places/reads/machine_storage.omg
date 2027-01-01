@@ -648,6 +648,24 @@ machine is_mutable_ref_type(
     kind == |lp_ty|::TY_KIND_REFERENCE && (access == |lp_ty|::REF_ACCESS_MUTABLE || access == |lp_ty|::REF_ACCESS_WRITE_ONLY)
 }
 
+machine is_mutable_slice_or_array_ref_type(
+    program: @|lp_ir|::LoweredProgram,
+    type_id: u32
+) -> bool8
+    reaches none
+{
+    let is_mut: bool8 = is_mutable_ref_type(program, type_id);
+    let target_ty: u32 = match is_mut {
+        true -> |lp_ty|::type_data_a(@program.types.pool, type_id),
+        false -> 0u32
+    };
+    let target_kind: u8 = match is_mut {
+        true -> |lp_ty|::type_kind(@program.types.pool, target_ty),
+        false -> 0u8
+    };
+    is_mut && (target_kind == |lp_ty|::TY_KIND_SLICE || target_kind == |lp_ty|::TY_KIND_ARRAY)
+}
+
 machine is_shared_ref_type(
     program: @|lp_ir|::LoweredProgram,
     type_id: u32
@@ -1354,11 +1372,22 @@ machine derive_machine_stores_and_reads(
                                 match tracked.is_opaque || tracked.root == 0u64 {
                                     true -> record_unknown_write(ctx, block_slot, pos),
                                     false -> {
-                                        let dest: |s_log|::PlacePathSpan = intern_tracked_path_into_store_log(
+                                        let base_dest: |s_log|::PlacePathSpan = intern_tracked_path_into_store_log(
                                             |db|::as_slice::<|s_log|::LoggedSegment>(@scratch.tracked_segs),
                                             tracked,
                                             @mutable ctx.store_log
                                         );
+                                        let is_slice_elem_mut: bool8 = arg_inst_id > 0u32 && ((arg_inst_id - 1u32) as u64) < program.insts.length
+                                            && is_mutable_slice_or_array_ref_type(program, |lp_ir|::insts_at(program, (arg_inst_id - 1u32) as u64).type_id);
+                                        let dest: |s_log|::PlacePathSpan = match is_slice_elem_mut {
+                                            true ->
+                                                |s_log|::store_log_push_path_beneath_one(
+                                                    @mutable ctx.store_log,
+                                                    base_dest,
+                                                    |s_log|::LoggedSegment { kind: |s_log|::LOG_SEG_ANY_ELEMENT, value: 0u64, extra: 0u64 }
+                                                ),
+                                            false -> base_dest
+                                        };
                                         record_store_row(
                                             ctx,
                                             dest,
@@ -1488,9 +1517,25 @@ machine derive_machine_stores_and_reads(
                                         true -> push_place_table_path_into_log(@prog.wave_tables.places, @mutable storage_ctx.store_log, exact_id),
                                         false -> |s_log|::direct_place_path(act.id)
                                     };
-                                    let dest: |s_log|::PlacePathSpan = match from_table.root_place != 0u64 {
+                                    let base_dest: |s_log|::PlacePathSpan = match from_table.root_place != 0u64 {
                                         true -> from_table,
                                         false -> |s_log|::direct_place_path(act.id)
+                                    };
+                                    let call_arg_pos: u64 = (call_inst.arg_b as u64) +| idx;
+                                    let call_arg_inst: u32 = match idx < call_inst.imm_u64 && call_arg_pos < prog.args.length && call_arg_pos < (prog.arg_count as u64) {
+                                        true -> |lp_ir|::args_at(prog, call_arg_pos),
+                                        false -> 0u32
+                                    };
+                                    let is_slice_elem_mut: bool8 = call_arg_inst > 0u32 && ((call_arg_inst - 1u32) as u64) < prog.insts.length
+                                        && is_mutable_slice_or_array_ref_type(prog, |lp_ir|::insts_at(prog, (call_arg_inst - 1u32) as u64).type_id);
+                                    let dest: |s_log|::PlacePathSpan = match is_slice_elem_mut {
+                                        true ->
+                                            |s_log|::store_log_push_path_beneath_one(
+                                                @mutable storage_ctx.store_log,
+                                                base_dest,
+                                                |s_log|::LoggedSegment { kind: |s_log|::LOG_SEG_ANY_ELEMENT, value: 0u64, extra: 0u64 }
+                                            ),
+                                        false -> base_dest
                                     };
                                     record_store_row(
                                         storage_ctx,
@@ -1949,10 +1994,15 @@ machine derive_machine_stores_and_reads(
                                 match {
                                     base_tracked.is_opaque -> record_unknown_write(ctx, block_slot, pos),
                                     base_tracked.root != 0u64 -> {
-                                        let dest: |s_log|::PlacePathSpan = intern_tracked_path_into_store_log(
+                                        let base_dest: |s_log|::PlacePathSpan = intern_tracked_path_into_store_log(
                                             |db|::as_slice::<|s_log|::LoggedSegment>(@scratch.tracked_segs),
                                             base_tracked,
                                             @mutable ctx.store_log
+                                        );
+                                        let dest: |s_log|::PlacePathSpan = |s_log|::store_log_push_path_beneath_one(
+                                            @mutable ctx.store_log,
+                                            base_dest,
+                                            |s_log|::LoggedSegment { kind: |s_log|::LOG_SEG_ANY_ELEMENT, value: 0u64, extra: 0u64 }
                                         );
                                         record_store_row(
                                             ctx,
@@ -3257,6 +3307,73 @@ machine push_walk_item(
     }
 }
 
+machine push_watched_extent_path_segments(
+    arena: @|sa|::SymbolicPropArena,
+    root_place: u64,
+    span_start: u32,
+    span_len: u32,
+    store_log: @mutable |s_log|::StoreLog,
+    out_watched: @mutable |db|::DynamicBuffer<|s_log|::BackingSpan>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let src_segs: @[|sa|::PathSegmentRow] = |db|::as_slice::<|sa|::PathSegmentRow>(@arena.scalars.path_segments);
+    let s_start: u64 = span_start as u64;
+    let s_len: u64 = span_len as u64;
+    let outcome: bool8 = match root_place == 0u64 || s_start > src_segs.length || s_len > src_segs.length - s_start {
+        true -> false,
+        false -> {
+            let log_mark: u64 = store_log.segments.length;
+            let pushed_segs: bool8 = copy_extent_loop(src_segs, s_start, s_len, 0u64, @mutable store_log.segments);
+            let already_extent: bool8 = s_len > 0u64 && src_segs[s_start + s_len - 1u64].kind == |st|::PROJ_EXTENT;
+            let pushed_ext: bool8 = match !pushed_segs || already_extent {
+                true -> pushed_segs,
+                false ->
+                    |db|::push_in_place::<|s_log|::LoggedSegment>(
+                        @mutable store_log.segments,
+                        |s_log|::LoggedSegment { kind: |s_log|::LOG_SEG_EXTENT, value: 0u64, extra: 0u64 }
+                    )
+            };
+            let total_len: u64 = match already_extent {
+                true -> s_len,
+                false -> s_len +| 1u64
+            };
+            let path: |s_log|::PlacePathSpan = |s_log|::PlacePathSpan {
+                root_place: root_place,
+                seg_start: |sb_terms|::handle(log_mark),
+                seg_len: |sb_terms|::handle(total_len)
+            };
+            let has_rt: bool8 = |s_log|::path_has_runtime_index(|db|::as_slice::<|s_log|::LoggedSegment>(@store_log.segments), path);
+            pushed_ext && |db|::push_in_place::<|s_log|::BackingSpan>(out_watched, |s_log|::direct_backing(path, has_rt))
+        }
+    };
+    outcome
+
+    machine copy_extent_loop(
+        segs: @[|sa|::PathSegmentRow],
+        start: u64,
+        len: u64,
+        offset: u64,
+        dst: @mutable |db|::DynamicBuffer<|s_log|::LoggedSegment>
+    ) -> bool8
+        requires start <= segs.length && len <= segs.length - start && offset <= len
+        reaches |virtual_memory|::OsPageMemory
+        terminates by len - offset
+    {
+        let ok: bool8 = match offset == len {
+            true -> true,
+            false -> {
+                let enc: |s_log|::LoggedSegment = encode_path_segment_to_logged(segs[start + offset]);
+                match |db|::push_in_place::<|s_log|::LoggedSegment>(dst, enc) {
+                    false -> false,
+                    true -> copy_extent_loop(segs, start, len, offset + 1u64, dst)
+                }
+            }
+        };
+        ok
+    }
+}
+
 machine push_watched_path_segments(
     arena: @|sa|::SymbolicPropArena,
     root_place: u64,
@@ -3710,7 +3827,7 @@ machine collect_current_watched_backings(
                                             },
                                             k == |st|::SCALAR_KIND_VIEW_EXTENT -> {
                                                 let cold: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(a, sn.a);
-                                                cold.found && push_watched_path_segments(
+                                                cold.found && push_watched_extent_path_segments(
                                                     a,
                                                     cold.row.primary_id,
                                                     cold.row.span_start,
