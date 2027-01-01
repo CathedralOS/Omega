@@ -1152,3 +1152,70 @@ public machine flag() -> u64 { 1 }
         );
     }
 }
+
+#[test]
+fn structural_law_and_quotient_math_definitions_preserve_fail_closed_proofs() {
+    let package = PackageKeyIdentity::from_digest([0x64; 32]).unwrap();
+    let build = "use statements.omg as statements; machine build() {}";
+    let compile = |source: &str| {
+        compile_math_export_product(build, &[("statements.omg", source, package)], package, &[])
+    };
+
+    let peano_prelude = "use {omega}/language/core/proof/foundation.omg as proof;
+        public data Peano { case Zero; case Succ(prev: Peano); }
+        public data Pair { left: Peano; right: Peano; }
+        public machine plus(a: Peano, b: Peano) -> Peano terminates by a {
+            let out: Peano = match a {
+                Peano::Zero -> (b),
+                Peano::Succ { prev } -> Peano::Succ { prev: plus(prev, b) }
+            };
+            out
+        }
+        public machine my_zero() -> Peano { Peano::Zero }";
+
+    // Valid structural-law proposition (`: Type<0>`) and proof-carrier helper (`: Peano`)
+    // referencing checked structural-law machines.
+    compile(&format!(
+        "{peano_prelude}
+        public let same_sum(a: Pair, b: Pair): |proof|::Type<0> =
+            |proof|::Identity::<Peano>(plus(a.left, b.right), plus(b.left, a.right));
+        public let pair_sum(p: Pair): Peano = plus(p.left, p.right);"
+    ))
+    .expect("checked structural-law proposition and proof-carrier definition must compile");
+
+    // Fail-closed: a Type<0> proposition calling a runtime bool8 machine must still refuse.
+    let bad_prop = compile(
+        "use {omega}/language/core/proof/foundation.omg as proof;
+         public machine flag() -> bool8 { true }
+         let bad_prop(): |proof|::Type<0> = |proof|::Identity::<bool8>(flag(), true);",
+    )
+    .err()
+    .expect("Type<0> proposition referencing runtime machine flag must fail closed");
+    assert!(
+        bad_prop
+            .iter()
+            .any(|error| error.message.contains("machine `flag`")
+                && error.message.contains("checked mathematical meaning")),
+        "{bad_prop:?}"
+    );
+
+    // Fail-closed (#31034): a kernel Identity proof calling a Peano machine (directly or via a helper) must refuse.
+    for proof_case in [
+        "public let bad_eq(): |proof|::Identity::<Peano>(Peano::Zero, Peano::Succ { prev: Peano::Zero }) =
+            |proof|::reflexivity(my_zero());",
+        "let wrap(): Peano = my_zero();
+         public let bad_eq(): |proof|::Identity::<Peano>(Peano::Zero, Peano::Succ { prev: Peano::Zero }) =
+            |proof|::reflexivity(wrap());",
+    ] {
+        let errors = compile(&format!("{peano_prelude}\n{proof_case}"))
+            .err()
+            .expect("kernel Identity proof referencing Peano machine must fail closed");
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.message.contains("`bad_eq`")
+                    && error.message.contains("machine `my_zero`")),
+            "{proof_case}: {errors:?}"
+        );
+    }
+}
