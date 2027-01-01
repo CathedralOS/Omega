@@ -218,7 +218,7 @@ public data TrailBoundsView [copy] {
 
 public data TrailSlotMeta [linear] {
     offsets: |dynamic_buffer|::DynamicBuffer<u32>;
-    slot_offsets: |dynamic_buffer|::DynamicBuffer<u32>;
+    synthetic_offsets: |dynamic_buffer|::DynamicBuffer<u32>;
     slot_value_ids: |dynamic_buffer|::DynamicBuffer<u32>;
     slot_int_types: |dynamic_buffer|::DynamicBuffer<|sa|::IntTypeRow>;
     slot_kind: |dynamic_buffer|::DynamicBuffer<u8>;
@@ -235,9 +235,14 @@ public data TrailBoundSoA [linear] {
     bound_undo: |dynamic_buffer|::DynamicBuffer<BoundUndo>;
 }
 
+public data TrailClassMember [copy] {
+    rank: u32;
+    next: u32;
+}
+
 public data TrailUfSoA [linear] {
     uf_parent: |dynamic_buffer|::DynamicBuffer<u32>;
-    uf_rank: |dynamic_buffer|::DynamicBuffer<u32>;
+    members: |dynamic_buffer|::DynamicBuffer<TrailClassMember>;
     uf_edge_premise: |dynamic_buffer|::DynamicBuffer<u32>;
     uf_undo: |dynamic_buffer|::DynamicBuffer<UfUndo>;
 }
@@ -268,6 +273,7 @@ public data TrailLogicSoA [linear] {
     unequal_heads: |dynamic_buffer|::DynamicBuffer<u32>;
     cast_defs: |dynamic_buffer|::DynamicBuffer<CastDef>;
     cases: |dynamic_buffer|::DynamicBuffer<CaseEntry>;
+    case_positions: |dynamic_buffer|::DynamicBuffer<u64>;
     contradictions: |dynamic_buffer|::DynamicBuffer<ContradictionMark>;
 }
 
@@ -404,14 +410,14 @@ machine slot_meta_create(
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as slot_kind } -> {
                     let {
                         first as offsets,
-                        second as slot_offsets,
+                        second as synthetic_offsets,
                         third as slot_value_ids,
                         fourth as slot_int_types
                     } = move quad;
                     SlotMetaOutcome::Ok {
                         val: TrailSlotMeta {
                             offsets: move offsets,
-                            slot_offsets: move slot_offsets,
+                            synthetic_offsets: move synthetic_offsets,
                             slot_value_ids: move slot_value_ids,
                             slot_int_types: move slot_int_types,
                             slot_kind: move slot_kind
@@ -430,7 +436,7 @@ machine slot_meta_release(
 {
     let {
         offsets,
-        slot_offsets,
+        synthetic_offsets,
         slot_value_ids,
         slot_int_types,
         slot_kind
@@ -438,7 +444,7 @@ machine slot_meta_release(
     |dynamic_buffer|::release::<u8>(move slot_kind);
     |dynamic_buffer|::release::<|sa|::IntTypeRow>(move slot_int_types);
     |dynamic_buffer|::release::<u32>(move slot_value_ids);
-    |dynamic_buffer|::release::<u32>(move slot_offsets);
+    |dynamic_buffer|::release::<u32>(move synthetic_offsets);
     |dynamic_buffer|::release::<u32>(move offsets);
 }
 
@@ -525,19 +531,19 @@ machine uf_soa_create(
 ) -> UfSoAOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: UfSoAOutcome = match alloc_quad::<u32, u32, u32, UfUndo>() {
+    let outcome: UfSoAOutcome = match alloc_quad::<u32, TrailClassMember, u32, UfUndo>() {
         QuadBufOutcome::Failed -> UfSoAOutcome::Failed,
         QuadBufOutcome::Ok { quad } -> {
             let {
                 first as uf_parent,
-                second as uf_rank,
+                second as members,
                 third as uf_edge_premise,
                 fourth as uf_undo
             } = move quad;
             UfSoAOutcome::Ok {
                 val: TrailUfSoA {
                     uf_parent: move uf_parent,
-                    uf_rank: move uf_rank,
+                    members: move members,
                     uf_edge_premise: move uf_edge_premise,
                     uf_undo: move uf_undo
                 }
@@ -552,10 +558,10 @@ machine uf_soa_release(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let { uf_parent, uf_rank, uf_edge_premise, uf_undo } = move uf;
+    let { uf_parent, members, uf_edge_premise, uf_undo } = move uf;
     |dynamic_buffer|::release::<UfUndo>(move uf_undo);
     |dynamic_buffer|::release::<u32>(move uf_edge_premise);
-    |dynamic_buffer|::release::<u32>(move uf_rank);
+    |dynamic_buffer|::release::<TrailClassMember>(move members);
     |dynamic_buffer|::release::<u32>(move uf_parent);
 }
 
@@ -709,41 +715,52 @@ machine logic_soa_create(
                     LogicSoAOutcome::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as cases } ->
-                    match |dynamic_buffer|::allocate::<ContradictionMark>(0u64) {
+                    match |dynamic_buffer|::allocate::<u64>(0u64) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
                             |dynamic_buffer|::release::<CaseEntry>(move cases);
                             release_quad::<BoolDef, GuardEdge, u32, CastDef>(move q2);
                             release_quad::<u8, u32, BoolValUndo, u32>(move q1);
                             LogicSoAOutcome::Failed
                         },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as contradictions } -> {
-                            let {
-                                first as bool_val,
-                                second as bool_source,
-                                third as bool_undo,
-                                fourth as bool_heads
-                            } = move q1;
-                            let {
-                                first as bool_defs,
-                                second as guard_edges,
-                                third as unequal_heads,
-                                fourth as cast_defs
-                            } = move q2;
-                            LogicSoAOutcome::Ok {
-                                val: TrailLogicSoA {
-                                    bool_val: move bool_val,
-                                    bool_source: move bool_source,
-                                    bool_undo: move bool_undo,
-                                    bool_heads: move bool_heads,
-                                    bool_defs: move bool_defs,
-                                    guard_edges: move guard_edges,
-                                    unequal_heads: move unequal_heads,
-                                    cast_defs: move cast_defs,
-                                    cases: move cases,
-                                    contradictions: move contradictions
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as case_positions } ->
+                            match |dynamic_buffer|::allocate::<ContradictionMark>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u64>(move case_positions);
+                                    |dynamic_buffer|::release::<CaseEntry>(move cases);
+                                    release_quad::<BoolDef, GuardEdge, u32, CastDef>(move q2);
+                                    release_quad::<u8, u32, BoolValUndo, u32>(move q1);
+                                    LogicSoAOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as contradictions } -> {
+                                    let {
+                                        first as bool_val,
+                                        second as bool_source,
+                                        third as bool_undo,
+                                        fourth as bool_heads
+                                    } = move q1;
+                                    let {
+                                        first as bool_defs,
+                                        second as guard_edges,
+                                        third as unequal_heads,
+                                        fourth as cast_defs
+                                    } = move q2;
+                                    LogicSoAOutcome::Ok {
+                                        val: TrailLogicSoA {
+                                            bool_val: move bool_val,
+                                            bool_source: move bool_source,
+                                            bool_undo: move bool_undo,
+                                            bool_heads: move bool_heads,
+                                            bool_defs: move bool_defs,
+                                            guard_edges: move guard_edges,
+                                            unequal_heads: move unequal_heads,
+                                            cast_defs: move cast_defs,
+                                            cases: move cases,
+                                            case_positions: move case_positions,
+                                            contradictions: move contradictions
+                                        }
+                                    }
                                 }
                             }
-                        }
                     }
             }
         }
@@ -766,8 +783,10 @@ machine logic_soa_release(
         unequal_heads,
         cast_defs,
         cases,
+        case_positions,
         contradictions
     } = move logic;
+    |dynamic_buffer|::release::<u64>(move case_positions);
     |dynamic_buffer|::release::<ContradictionMark>(move contradictions);
     |dynamic_buffer|::release::<CaseEntry>(move cases);
     |dynamic_buffer|::release::<CastDef>(move cast_defs);
@@ -1465,7 +1484,7 @@ public machine trail_pop_watermark(
                         let parent_idx: u64 = undo.parent as u64;
                         let parents: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable state.uf.uf_parent);
                         let edges: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable state.uf.uf_edge_premise);
-                        let ranks: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable state.uf.uf_rank);
+                        let ranks: @mutable [TrailClassMember] = |dynamic_buffer|::as_mut_slice::<TrailClassMember>(@mutable state.uf.members);
                         match child_idx < parents.length && child_idx < edges.length {
                             true -> {
                                 parents[child_idx] = undo.child;
@@ -1475,7 +1494,8 @@ public machine trail_pop_watermark(
                         };
                         match parent_idx < ranks.length {
                             true -> {
-                                ranks[parent_idx] = undo.rank;
+                                ranks[parent_idx].rank = undo.rank;
+                                splice_members(ranks, child_idx, parent_idx);
                             },
                             false -> {}
                         };
@@ -1695,7 +1715,7 @@ public machine trail_begin(
     // never leak into the new trail!
     |dynamic_buffer|::clear::<u32>(@mutable state.slots.offsets);
     let ok_off: bool8 = |dynamic_buffer|::resize_fill_in_place::<u32>(@mutable state.slots.offsets, value_count +| 1u64, TRAIL_NONE);
-    |dynamic_buffer|::clear::<u32>(@mutable state.slots.slot_offsets);
+    |dynamic_buffer|::clear::<u32>(@mutable state.slots.synthetic_offsets);
     |dynamic_buffer|::clear::<u32>(@mutable state.slots.slot_value_ids);
     |dynamic_buffer|::clear::<|sa|::IntTypeRow>(@mutable state.slots.slot_int_types);
     |dynamic_buffer|::clear::<u8>(@mutable state.slots.slot_kind);
@@ -1710,7 +1730,7 @@ public machine trail_begin(
     |dynamic_buffer|::clear::<BoundUndo>(@mutable state.bounds.bound_undo);
 
     |dynamic_buffer|::clear::<u32>(@mutable state.uf.uf_parent);
-    |dynamic_buffer|::clear::<u32>(@mutable state.uf.uf_rank);
+    |dynamic_buffer|::clear::<TrailClassMember>(@mutable state.uf.members);
     |dynamic_buffer|::clear::<u32>(@mutable state.uf.uf_edge_premise);
     |dynamic_buffer|::clear::<UfUndo>(@mutable state.uf.uf_undo);
 
@@ -1737,6 +1757,7 @@ public machine trail_begin(
     |dynamic_buffer|::clear::<BoolDef>(@mutable state.logic.bool_defs);
     |dynamic_buffer|::clear::<GuardEdge>(@mutable state.logic.guard_edges);
     |dynamic_buffer|::clear::<CastDef>(@mutable state.logic.cast_defs);
+    |dynamic_buffer|::clear::<u64>(@mutable state.logic.case_positions);
     |dynamic_buffer|::clear::<CaseEntry>(@mutable state.logic.cases);
     |dynamic_buffer|::clear::<ContradictionMark>(@mutable state.logic.contradictions);
 
@@ -1868,13 +1889,10 @@ public machine trail_register_term(
             true -> i128_to_i64_clamped(ci.upper),
             false -> 9223372036854775807i64
         };
-        let ok1: bool8 = |dynamic_buffer|::push_in_place::<u32>(@mutable state.slots.slot_offsets, slot_tag) && |dynamic_buffer|::push_in_place::<u32>(
-            @mutable state.slots.slot_value_ids,
-            slot_tag
-        ) && |dynamic_buffer|::push_in_place::<|sa|::IntTypeRow>(@mutable state.slots.slot_int_types, int_ty) && |dynamic_buffer|::push_in_place::<u8>(
-            @mutable state.slots.slot_kind,
-            kind_byte
-        );
+        let ok1: bool8 = |dynamic_buffer|::push_in_place::<u32>(@mutable state.slots.slot_value_ids, slot_tag) && |dynamic_buffer|::push_in_place::<|sa|::IntTypeRow>(
+            @mutable state.slots.slot_int_types,
+            int_ty
+        ) && |dynamic_buffer|::push_in_place::<u8>(@mutable state.slots.slot_kind, kind_byte);
         let ok2: bool8 = ok1 && |dynamic_buffer|::push_in_place::<u64>(@mutable state.bounds.u64_lo, u_lo) && |dynamic_buffer|::push_in_place::<u64>(
             @mutable state.bounds.u64_hi,
             u_hi
@@ -1885,9 +1903,9 @@ public machine trail_register_term(
             @mutable state.bounds.best_hi,
             TRAIL_NONE
         );
-        let ok3: bool8 = ok2 && |dynamic_buffer|::push_in_place::<u32>(@mutable state.uf.uf_parent, new_slot) && |dynamic_buffer|::push_in_place::<u32>(
-            @mutable state.uf.uf_rank,
-            0u32
+        let ok3: bool8 = ok2 && |dynamic_buffer|::push_in_place::<u32>(@mutable state.uf.uf_parent, new_slot) && |dynamic_buffer|::push_in_place::<TrailClassMember>(
+            @mutable state.uf.members,
+            TrailClassMember { rank: 0u32, next: new_slot }
         ) && |dynamic_buffer|::push_in_place::<u32>(@mutable state.uf.uf_edge_premise, TRAIL_NONE) && |dynamic_buffer|::push_in_place::<u32>(
             @mutable state.arith.inc_defs,
             TRAIL_NONE
@@ -1947,23 +1965,6 @@ public machine trail_register_term(
         outcome
     }
 
-    machine find_synthetic_slot(
-        ids: @[u32],
-        target: u32,
-        cursor: u64,
-        limit: u64
-    ) -> u32
-        requires limit <= ids.length && cursor <= limit
-        terminates by limit - cursor
-        reaches none
-    {
-        transition {
-            cursor >= limit -> TRAIL_NONE,
-            ids[cursor] == target -> u64_to_u32_clamped(cursor),
-            _ -> find_synthetic_slot(ids, target, cursor + 1u64, limit)
-        }
-    }
-
     machine register_synthetic_slot(
         state: @mutable DominatorTrailState,
         synthetic_id: u32,
@@ -1972,13 +1973,34 @@ public machine trail_register_term(
     ) -> u32
         reaches |virtual_memory|::OsPageMemory
     {
-        let count: u64 = |dynamic_buffer|::len::<u32>(@state.slots.slot_value_ids);
-        let existing: u32 = find_synthetic_slot(|dynamic_buffer|::as_slice::<u32>(@state.slots.slot_value_ids), synthetic_id, 0u64, count);
-        let outcome: u32 = match existing != TRAIL_NONE {
-            true -> existing,
-            false -> push_new_slot(state, synthetic_id, int_ty, ci)
+        let index: u64 = (synthetic_id & 2147483647u32) as u64;
+        let ready: bool8 = index < state.slots.synthetic_offsets.length || |dynamic_buffer|::resize_fill_in_place::<u32>(
+            @mutable state.slots.synthetic_offsets,
+            index +| 1u64,
+            TRAIL_NONE
+        );
+        let existing: u32 = slice_get_u32_or(|dynamic_buffer|::as_slice::<u32>(@state.slots.synthetic_offsets), index, TRAIL_NONE);
+        let result: u32 = match {
+            !ready -> {
+                state.overflowed = true;
+                TRAIL_NONE
+            },
+            existing != TRAIL_NONE -> existing,
+            _ -> {
+                let slot: u32 = push_new_slot(state, synthetic_id, int_ty, ci);
+                let offsets: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable state.slots.synthetic_offsets);
+                match index < offsets.length {
+                    true -> {
+                        offsets[index] = slot;
+                    },
+                    false -> {
+                        state.overflowed = true;
+                    }
+                };
+                slot
+            }
         };
-        outcome
+        result
     }
 }
 
@@ -2026,14 +2048,14 @@ machine trail_uf_union(
     match ra == rb || ra == TRAIL_NONE || rb == TRAIL_NONE {
         true -> {},
         false -> {
-            let ranks_s: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.uf.uf_rank);
+            let ranks_s: @[TrailClassMember] = |dynamic_buffer|::as_slice::<TrailClassMember>(@state.uf.members);
             let ra_idx: u64 = ra as u64;
             let rb_idx: u64 = rb as u64;
             match ra_idx < ranks_s.length && rb_idx < ranks_s.length {
                 false -> {},
                 true -> {
-                    let rank_a: u32 = ranks_s[ra_idx];
-                    let rank_b: u32 = ranks_s[rb_idx];
+                    let rank_a: u32 = ranks_s[ra_idx].rank;
+                    let rank_b: u32 = ranks_s[rb_idx].rank;
                     let child: u32 = match rank_a < rank_b {
                         true -> ra,
                         false -> rb
@@ -2057,11 +2079,12 @@ machine trail_uf_union(
                         false -> {
                             let parents_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable state.uf.uf_parent);
                             let edges_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable state.uf.uf_edge_premise);
-                            let ranks_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable state.uf.uf_rank);
+                            let ranks_mut: @mutable [TrailClassMember] = |dynamic_buffer|::as_mut_slice::<TrailClassMember>(@mutable state.uf.members);
                             let c_idx: u64 = child as u64;
                             let p_idx: u64 = parent as u64;
                             match c_idx < parents_mut.length && c_idx < edges_mut.length {
                                 true -> {
+                                    splice_members(ranks_mut, c_idx, p_idx);
                                     parents_mut[c_idx] = parent;
                                     edges_mut[c_idx] = source_id;
                                 },
@@ -2069,7 +2092,7 @@ machine trail_uf_union(
                             };
                             match rank_a == rank_b && p_idx < ranks_mut.length {
                                 true -> {
-                                    ranks_mut[p_idx] = old_rank +| 1u32;
+                                    ranks_mut[p_idx].rank = old_rank +| 1u32;
                                 },
                                 false -> {}
                             };
@@ -2453,137 +2476,173 @@ machine trail_slot_for_term_ro(
         false ->
             match {
                 looked.node.kind == |st|::SCALAR_KIND_VALUE -> trail_slot_for_value(state, looked.node.a),
-                is_atomic_leaf && term_id != 0u32 && term_id < 2147483648u32 -> {
-                    let count: u64 = |dynamic_buffer|::len::<u32>(@state.slots.slot_value_ids);
-                    let synthetic: u32 = 2147483648u32 | term_id;
-                    find_synthetic(|dynamic_buffer|::as_slice::<u32>(@state.slots.slot_value_ids), synthetic, 0u64, count)
-                },
+                is_atomic_leaf && term_id != 0u32 && term_id < 2147483648u32 ->
+                    slice_get_u32_or(|dynamic_buffer|::as_slice::<u32>(@state.slots.synthetic_offsets), term_id as u64, TRAIL_NONE),
                 _ -> TRAIL_NONE
             }
     };
     outcome
+}
 
-    machine find_synthetic(
-        ids: @[u32],
-        target: u32,
-        cursor: u64,
-        limit: u64
-    ) -> u32
-        requires limit <= ids.length && cursor <= limit
-        terminates by limit - cursor
-        reaches none
-    {
-        transition {
-            cursor >= limit -> TRAIL_NONE,
-            ids[cursor] == target -> u64_to_u32_clamped(cursor),
-            _ -> find_synthetic(ids, target, cursor + 1u64, limit)
+// Each union splices two circular member lists. Swapping the same successors
+// in reverse undo order restores both lists without another log entry.
+machine splice_members(
+    members: @mutable [TrailClassMember],
+    child: u64,
+    parent: u64
+)
+    reaches none
+{
+    match child < members.length && parent < members.length {
+        true -> {
+            let successor: u32 = members[child].next;
+            members[child].next = members[parent].next;
+            members[parent].next = successor;
+        },
+        false -> {}
+    };
+}
+
+data RelationCursor [copy] {
+    root: u32;
+    member: u32;
+    watch: u32;
+}
+
+data RelationStep [copy] {
+    next: RelationCursor;
+    destination: u32;
+    strict: bool8;
+}
+
+machine outgoing_relations(
+    state: @DominatorTrailState,
+    root: u32
+) -> RelationCursor
+    reaches none
+{
+    let head: u32 = slice_get_u32_or(|dynamic_buffer|::as_slice::<u32>(@state.watch.watch_heads), root as u64, TRAIL_NONE);
+    RelationCursor { root: root, member: root, watch: head }
+}
+
+// Visit only class members and their watches. Both endpoints have watches,
+// so validate direction against the requested signedness table.
+machine next_relation(
+    state: @DominatorTrailState,
+    cursor: RelationCursor,
+    is_signed: bool8,
+    remaining: u64
+) -> RelationStep
+    terminates by remaining
+    reaches none
+{
+    let watches: @[TrailWatch] = |dynamic_buffer|::as_slice::<TrailWatch>(@state.watch.watches);
+    let members: @[TrailClassMember] = |dynamic_buffer|::as_slice::<TrailClassMember>(@state.uf.members);
+    let index: u64 = cursor.watch as u64;
+    let slot: u64 = cursor.member as u64;
+    let end: RelationStep = RelationStep { next: cursor, destination: TRAIL_NONE, strict: false };
+    let result: RelationStep = match {
+        remaining == 0u64 || slot >= members.length -> end,
+        cursor.watch == TRAIL_NONE -> {
+            let member: u32 = members[slot].next;
+            let head: u32 = slice_get_u32_or(|dynamic_buffer|::as_slice::<u32>(@state.watch.watch_heads), member as u64, TRAIL_NONE);
+            match member == cursor.root {
+                true -> end,
+                false -> next_relation(state, RelationCursor { root: cursor.root, member: member, watch: head }, is_signed, remaining - 1u64)
+            }
+        },
+        index >= watches.length -> end,
+        _ -> {
+            let dependency: TrailWatch = watches[index];
+            let next: RelationCursor = RelationCursor {
+                root: cursor.root,
+                member: cursor.member,
+                watch: dependency.previous
+            };
+            match dependency.dep_kind != DEP_RELATION {
+                true -> next_relation(state, next, is_signed, remaining - 1u64),
+                false -> {
+                    let edge: RelEdgeView = match is_signed {
+                        true -> rel_edge_read(@state.arith.rel_i64, dependency.dep_index as u64),
+                        false -> rel_edge_read(@state.arith.rel_u64, dependency.dep_index as u64)
+                    };
+                    match edge.valid && edge.left == cursor.member {
+                        true -> RelationStep {
+                                next: next,
+                                destination: trail_uf_root(state, edge.right),
+                                strict: edge.strict
+                            },
+                        false -> next_relation(state, next, is_signed, remaining - 1u64)
+                    }
+                }
+            }
         }
-    }
+    };
+    result
 }
 
 machine trail_rel_hop1_ro(
     state: @DominatorTrailState,
-    cur_root: u32,
-    target_root: u32,
+    cursor: RelationCursor,
+    target: u32,
     is_signed: bool8,
     need_strict: bool8,
-    edge_idx: u64,
-    edge_count: u64
+    remaining: u64
 ) -> bool8
-    requires edge_idx <= edge_count
-    terminates by edge_count - edge_idx
+    terminates by remaining
     reaches none
 {
-    let outcome: bool8 = match edge_idx >= edge_count {
-        true -> false,
-        false -> {
-            let edge: RelEdgeView = match is_signed {
-                true -> rel_edge_read(@state.arith.rel_i64, edge_idx),
-                false -> rel_edge_read(@state.arith.rel_u64, edge_idx)
-            };
-            let hit: bool8 = edge.valid && trail_uf_root(state, edge.left) == cur_root && trail_uf_root(state, edge.right) == target_root && (!need_strict
-                || edge.strict);
-            match hit {
-                true -> true,
-                false -> trail_rel_hop1_ro(state, cur_root, target_root, is_signed, need_strict, edge_idx + 1u64, edge_count)
-            }
-        }
+    let step: RelationStep = next_relation(state, cursor, is_signed, state.watch.watches.length +| state.watch.watch_heads.length);
+    let result: bool8 = match {
+        remaining == 0u64 || step.destination == TRAIL_NONE -> false,
+        step.destination == target && (!need_strict || step.strict) -> true,
+        _ -> trail_rel_hop1_ro(state, step.next, target, is_signed, need_strict, remaining - 1u64)
     };
-    outcome
+    result
 }
 
 machine trail_rel_hop2_ro(
     state: @DominatorTrailState,
-    cur_root: u32,
-    target_root: u32,
+    cursor: RelationCursor,
+    target: u32,
     is_signed: bool8,
     need_strict: bool8,
-    edge_idx: u64,
-    edge_count: u64
+    remaining: u64
 ) -> bool8
-    requires edge_idx <= edge_count
-    terminates by edge_count - edge_idx
+    terminates by remaining
     reaches none
 {
-    let outcome: bool8 = match edge_idx >= edge_count {
-        true -> false,
-        false -> {
-            let edge: RelEdgeView = match is_signed {
-                true -> rel_edge_read(@state.arith.rel_i64, edge_idx),
-                false -> rel_edge_read(@state.arith.rel_u64, edge_idx)
-            };
-            let hit: bool8 = match edge.valid && trail_uf_root(state, edge.left) == cur_root {
-                false -> false,
-                true -> {
-                    let next_root: u32 = trail_uf_root(state, edge.right);
-                    let still_need_strict: bool8 = need_strict && !edge.strict;
-                    next_root != cur_root && trail_rel_hop1_ro(state, next_root, target_root, is_signed, still_need_strict, 0u64, edge_count)
-                }
-            };
-            match hit {
-                true -> true,
-                false -> trail_rel_hop2_ro(state, cur_root, target_root, is_signed, need_strict, edge_idx + 1u64, edge_count)
-            }
-        }
+    let step: RelationStep = next_relation(state, cursor, is_signed, state.watch.watches.length +| state.watch.watch_heads.length);
+    let result: bool8 = match {
+        remaining == 0u64 || step.destination == TRAIL_NONE -> false,
+        step.destination == target && (!need_strict || step.strict) -> true,
+        step.destination != cursor.root && trail_rel_hop1_ro(state, outgoing_relations(state, step.destination), target, is_signed, need_strict && !step.strict, state.watch.watches.length) ->
+            true,
+        _ -> trail_rel_hop2_ro(state, step.next, target, is_signed, need_strict, remaining - 1u64)
     };
-    outcome
+    result
 }
 
 machine trail_rel_hop3_ro(
     state: @DominatorTrailState,
-    cur_root: u32,
-    target_root: u32,
+    cursor: RelationCursor,
+    target: u32,
     is_signed: bool8,
     need_strict: bool8,
-    edge_idx: u64,
-    edge_count: u64
+    remaining: u64
 ) -> bool8
-    requires edge_idx <= edge_count
-    terminates by edge_count - edge_idx
+    terminates by remaining
     reaches none
 {
-    let outcome: bool8 = match edge_idx >= edge_count {
-        true -> false,
-        false -> {
-            let edge: RelEdgeView = match is_signed {
-                true -> rel_edge_read(@state.arith.rel_i64, edge_idx),
-                false -> rel_edge_read(@state.arith.rel_u64, edge_idx)
-            };
-            let hit: bool8 = match edge.valid && trail_uf_root(state, edge.left) == cur_root {
-                false -> false,
-                true -> {
-                    let next_root: u32 = trail_uf_root(state, edge.right);
-                    let still_need_strict: bool8 = need_strict && !edge.strict;
-                    next_root != cur_root && trail_rel_hop2_ro(state, next_root, target_root, is_signed, still_need_strict, 0u64, edge_count)
-                }
-            };
-            match hit {
-                true -> true,
-                false -> trail_rel_hop3_ro(state, cur_root, target_root, is_signed, need_strict, edge_idx + 1u64, edge_count)
-            }
-        }
+    let step: RelationStep = next_relation(state, cursor, is_signed, state.watch.watches.length +| state.watch.watch_heads.length);
+    let result: bool8 = match {
+        remaining == 0u64 || step.destination == TRAIL_NONE -> false,
+        step.destination == target && (!need_strict || step.strict) -> true,
+        step.destination != cursor.root && trail_rel_hop2_ro(state, outgoing_relations(state, step.destination), target, is_signed, need_strict && !step.strict, state.watch.watches.length) ->
+            true,
+        _ -> trail_rel_hop3_ro(state, step.next, target, is_signed, need_strict, remaining - 1u64)
     };
-    outcome
+    result
 }
 
 machine trail_rel_exists_ro(
@@ -2591,26 +2650,22 @@ machine trail_rel_exists_ro(
     from_slot: u32,
     to_slot: u32,
     is_signed: bool8,
-    need_strict: bool8,
-    max_depth: u32
+    need_strict: bool8
 ) -> bool8
     reaches none
 {
     let start_root: u32 = trail_uf_root(state, from_slot);
     let target_root: u32 = trail_uf_root(state, to_slot);
     let edge_count: u64 = match is_signed {
-        true -> |dynamic_buffer|::len::<u32>(@state.arith.rel_i64.left),
-        false -> |dynamic_buffer|::len::<u32>(@state.arith.rel_u64.left)
+        true -> state.arith.rel_i64.left.length,
+        false -> state.arith.rel_u64.left.length
     };
-    let outcome: bool8 = match {
+    let result: bool8 = match {
         !need_strict && start_root == target_root -> true,
-        max_depth == 0u32 || edge_count == 0u64 -> false,
-        trail_rel_hop1_ro(state, start_root, target_root, is_signed, need_strict, 0u64, edge_count) -> true,
-        max_depth >= 2u32 && trail_rel_hop2_ro(state, start_root, target_root, is_signed, need_strict, 0u64, edge_count) -> true,
-        max_depth >= 3u32 && trail_rel_hop3_ro(state, start_root, target_root, is_signed, need_strict, 0u64, edge_count) -> true,
-        _ -> false
+        edge_count == 0u64 -> false,
+        _ -> trail_rel_hop3_ro(state, outgoing_relations(state, start_root), target_root, is_signed, need_strict, state.watch.watches.length)
     };
-    outcome
+    result
 }
 
 machine trail_push_rel_edge(
@@ -2887,14 +2942,14 @@ machine tighten_disequality(
             let r_bv: TrailBoundsView = trail_slot_bounds(@$state, r_slot);
             match l_bv.valid && r_bv.valid && l_bv.is_signed == r_bv.is_signed {
                 true -> {
-                    match trail_rel_exists_ro(@$state, l_slot, r_slot, l_bv.is_signed, false, 4u32) {
+                    match trail_rel_exists_ro(@$state, l_slot, r_slot, l_bv.is_signed, false) {
                         true -> {
                             trail_push_rel_edge(state, l_slot, r_slot, l_bv.is_signed, 0u64, source_id, true);
                             propagate_strict_edge_to_inc_defs(state, l_slot, r_slot, l_bv.is_signed, source_id);
                         },
                         false -> {}
                     };
-                    match trail_rel_exists_ro(@$state, r_slot, l_slot, l_bv.is_signed, false, 4u32) {
+                    match trail_rel_exists_ro(@$state, r_slot, l_slot, l_bv.is_signed, false) {
                         true -> {
                             trail_push_rel_edge(state, r_slot, l_slot, l_bv.is_signed, 0u64, source_id, true);
                             propagate_strict_edge_to_inc_defs(state, r_slot, l_slot, l_bv.is_signed, source_id);
@@ -4692,71 +4747,67 @@ machine ingest_case_entry(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let cases_s: @[CaseEntry] = |dynamic_buffer|::as_slice::<CaseEntry>(@state.logic.cases);
-    let already_present: bool8 = has_same_case(cases_s, subject_id, case_id, 0u64);
-    let conflict: bool8 = !already_present && has_other_case(cases_s, subject_id, case_id, 0u64);
+    let existing: CaseLookup = lookup_case(@state.logic, subject_id);
     match {
-        already_present -> {},
-        conflict -> record_contradiction(state, source_id),
+        existing.found && existing.case_id == case_id -> {},
+        existing.found -> record_contradiction(state, source_id),
         _ -> {
-            let ok: bool8 = |dynamic_buffer|::push_in_place::<CaseEntry>(
-                @mutable state.logic.cases,
-                CaseEntry { subject_id: subject_id, case_id: case_id, source: source_id }
+            let index: u64 = subject_id as u64;
+            let position: u64 = state.logic.cases.length;
+            let ready: bool8 = index < state.logic.case_positions.length || |dynamic_buffer|::resize_fill_in_place::<u64>(
+                @mutable state.logic.case_positions,
+                index +| 1u64,
+                U64_CASE_NONE
             );
-            match !ok {
-                true -> {
+            let positions: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable state.logic.case_positions);
+            match ready && index < positions.length && |dynamic_buffer|::push_in_place::<CaseEntry>(
+                    @mutable state.logic.cases,
+                    CaseEntry { subject_id: subject_id, case_id: case_id, source: source_id }
+                ) {
+                false -> {
                     state.overflowed = true;
                 },
-                false -> propagate_seen_disjunctions(state, arena, source_id)
+                true -> {
+                    positions[index] = position;
+                    propagate_seen_disjunctions(state, arena, source_id);
+                }
             };
         }
     };
+}
 
-    machine has_same_case(
-        rows: @[CaseEntry],
-        subject_id: u32,
-        case_id: u64,
-        entry_index: u64
-    ) -> bool8
-        requires entry_index <= rows.length
-        terminates by rows.length - entry_index
-        reaches none
-    {
-        let outcome: bool8 = match entry_index >= rows.length {
-            true -> false,
-            false -> {
-                let row: CaseEntry = rows[entry_index];
-                match row.subject_id == subject_id && row.case_id == case_id {
-                    true -> true,
-                    false -> has_same_case(rows, subject_id, case_id, entry_index + 1u64)
-                }
-            }
-        };
-        outcome
-    }
+const U64_CASE_NONE: u64 = 18446744073709551615u64;
 
-    machine has_other_case(
-        rows: @[CaseEntry],
-        subject_id: u32,
-        case_id: u64,
-        entry_index: u64
-    ) -> bool8
-        requires entry_index <= rows.length
-        terminates by rows.length - entry_index
-        reaches none
-    {
-        let outcome: bool8 = match entry_index >= rows.length {
-            true -> false,
-            false -> {
-                let row: CaseEntry = rows[entry_index];
-                match row.subject_id == subject_id && row.case_id != case_id {
-                    true -> true,
-                    false -> has_other_case(rows, subject_id, case_id, entry_index + 1u64)
-                }
-            }
-        };
-        outcome
-    }
+public data CaseLookup [copy] {
+    found: bool8;
+    case_id: u64;
+    source: u32;
+}
+
+// Only one case can be active for each subject. Pop truncates the dense
+// rows. Check both length and identity before trusting a recycled position.
+machine lookup_case(
+    logic: @TrailLogicSoA,
+    subject_id: u32
+) -> CaseLookup
+    reaches none
+{
+    let positions: @[u64] = |dynamic_buffer|::as_slice::<u64>(@logic.case_positions);
+    let rows: @[CaseEntry] = |dynamic_buffer|::as_slice::<CaseEntry>(@logic.cases);
+    let index: u64 = subject_id as u64;
+    let position: u64 = match index < positions.length {
+        true -> positions[index],
+        false -> U64_CASE_NONE
+    };
+    let result: CaseLookup = match position < rows.length && rows[position].subject_id == subject_id {
+        true -> CaseLookup {
+                found: true,
+                case_id: rows[position].case_id,
+                source: rows[position].source
+            },
+        false -> CaseLookup { found: false, case_id: 0u64, source: 0u32 }
+    };
+    result
 }
 
 machine ingest_single_prop(
@@ -5060,7 +5111,7 @@ public machine prop_is_refuted_now(
                 pnode.kind == |sa|::PROP_NODE_FALSEHOOD -> true,
                 pnode.kind == |sa|::PROP_NODE_CASE -> {
                     let cid: u64 = (pnode.b as u64) | ((pnode.aux as u64) << 32u64);
-                    case_contradicts(|dynamic_buffer|::as_slice::<CaseEntry>(@state.logic.cases), pnode.a, cid, 0u64)
+                    case_contradicts(@state.logic, pnode.a, cid)
                 },
                 pnode.kind == |sa|::PROP_NODE_EQUAL -> {
                     let la: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, pnode.a);
@@ -5079,24 +5130,7 @@ public machine prop_is_refuted_now(
                         }
                     }
                 },
-                pnode.kind == |sa|::PROP_NODE_LESS_THAN -> {
-                    let l_iv: TrailBoundsView = term_bounds_view(state, arena, pnode.a);
-                    let r_iv: TrailBoundsView = term_bounds_view(state, arena, pnode.b);
-                    let l_slot: u32 = trail_slot_for_term_ro(state, arena, pnode.a);
-                    let r_slot: u32 = trail_slot_for_term_ro(state, arena, pnode.b);
-                    let rel_refutes: bool8 = l_slot != TRAIL_NONE && r_slot != TRAIL_NONE && l_iv.valid && r_iv.valid && l_iv.is_signed == r_iv.is_signed
-                        && trail_rel_exists_ro(state, r_slot, l_slot, l_iv.is_signed, false, 4u32);
-                    (pnode.a == pnode.b) || (l_iv.valid && r_iv.valid && l_iv.lower >= r_iv.upper) || rel_refutes
-                },
-                pnode.kind == |sa|::PROP_NODE_LESS_OR_EQUAL -> {
-                    let l_iv: TrailBoundsView = term_bounds_view(state, arena, pnode.a);
-                    let r_iv: TrailBoundsView = term_bounds_view(state, arena, pnode.b);
-                    let l_slot: u32 = trail_slot_for_term_ro(state, arena, pnode.a);
-                    let r_slot: u32 = trail_slot_for_term_ro(state, arena, pnode.b);
-                    let rel_refutes: bool8 = l_slot != TRAIL_NONE && r_slot != TRAIL_NONE && l_iv.valid && r_iv.valid && l_iv.is_signed == r_iv.is_signed
-                        && trail_rel_exists_ro(state, r_slot, l_slot, l_iv.is_signed, true, 4u32);
-                    (l_iv.valid && r_iv.valid && l_iv.lower > r_iv.upper) || rel_refutes
-                },
+                pnode.kind == |sa|::PROP_NODE_LESS_THAN || pnode.kind == |sa|::PROP_NODE_LESS_OR_EQUAL -> order_refuted(state, arena, pnode),
                 pnode.kind == |sa|::PROP_NODE_CONJUNCTION -> any_conjunct_refuted(state, arena, pnode, 0u32),
                 _ -> false
             }
@@ -5105,24 +5139,38 @@ public machine prop_is_refuted_now(
     outcome
 
     machine case_contradicts(
-        rows: @[CaseEntry],
+        logic: @TrailLogicSoA,
         subject_id: u32,
-        case_id: u64,
-        entry_index: u64
+        case_id: u64
     ) -> bool8
-        requires entry_index <= rows.length
-        terminates by rows.length - entry_index
         reaches none
     {
-        let outcome: bool8 = match entry_index >= rows.length {
-            true -> false,
-            false ->
-                match rows[entry_index].subject_id == subject_id && rows[entry_index].case_id != case_id {
-                    true -> true,
-                    false -> case_contradicts(rows, subject_id, case_id, entry_index + 1u64)
-                }
+        let known: CaseLookup = lookup_case(logic, subject_id);
+        known.found && known.case_id != case_id
+    }
+
+    machine order_refuted(
+        state: @DominatorTrailState,
+        arena: @|sa|::SymbolicPropArena,
+        node: |sa|::PropositionNode
+    ) -> bool8
+        reaches none
+    {
+        let strict: bool8 = node.kind == |sa|::PROP_NODE_LESS_THAN;
+        let left: TrailBoundsView = term_bounds_view(state, arena, node.a);
+        let right: TrailBoundsView = term_bounds_view(state, arena, node.b);
+        let result: bool8 = match {
+            strict && node.a == node.b -> true,
+            !left.valid || !right.valid -> false,
+            left.lower > right.upper || (strict && left.lower == right.upper) -> true,
+            left.is_signed != right.is_signed -> false,
+            _ -> {
+                let from_slot: u32 = trail_slot_for_term_ro(state, arena, node.b);
+                let to_slot: u32 = trail_slot_for_term_ro(state, arena, node.a);
+                from_slot != TRAIL_NONE && to_slot != TRAIL_NONE && trail_rel_exists_ro(state, from_slot, to_slot, left.is_signed, !strict)
+            }
         };
-        outcome
+        result
     }
 
     machine any_conjunct_refuted(
@@ -5150,7 +5198,7 @@ public machine prop_is_refuted_now(
                                     ml.node.kind == |sa|::PROP_NODE_FALSEHOOD -> true,
                                     ml.node.kind == |sa|::PROP_NODE_CASE -> {
                                         let cid: u64 = (ml.node.b as u64) | ((ml.node.aux as u64) << 32u64);
-                                        case_contradicts(|dynamic_buffer|::as_slice::<CaseEntry>(@state.logic.cases), ml.node.a, cid, 0u64)
+                                        case_contradicts(@state.logic, ml.node.a, cid)
                                     },
                                     ml.node.kind == |sa|::PROP_NODE_EQUAL -> {
                                         let la: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, ml.node.a);
@@ -5168,24 +5216,8 @@ public machine prop_is_refuted_now(
                                         let iv_disjoint: bool8 = l_iv.valid && r_iv.valid && (l_iv.upper < r_iv.lower || r_iv.upper < l_iv.lower);
                                         bool_conflict || trail_has_unequal_guard(state, ml.node.a, ml.node.b) != 0u32 || iv_disjoint
                                     },
-                                    ml.node.kind == |sa|::PROP_NODE_LESS_THAN -> {
-                                        let l_iv: TrailBoundsView = term_bounds_view(state, arena, ml.node.a);
-                                        let r_iv: TrailBoundsView = term_bounds_view(state, arena, ml.node.b);
-                                        let l_slot: u32 = trail_slot_for_term_ro(state, arena, ml.node.a);
-                                        let r_slot: u32 = trail_slot_for_term_ro(state, arena, ml.node.b);
-                                        let rel_refutes: bool8 = l_slot != TRAIL_NONE && r_slot != TRAIL_NONE && l_iv.valid && r_iv.valid && l_iv.is_signed == r_iv.is_signed
-                                            && trail_rel_exists_ro(state, r_slot, l_slot, l_iv.is_signed, false, 4u32);
-                                        (ml.node.a == ml.node.b) || (l_iv.valid && r_iv.valid && l_iv.lower >= r_iv.upper) || rel_refutes
-                                    },
-                                    ml.node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL -> {
-                                        let l_iv: TrailBoundsView = term_bounds_view(state, arena, ml.node.a);
-                                        let r_iv: TrailBoundsView = term_bounds_view(state, arena, ml.node.b);
-                                        let l_slot: u32 = trail_slot_for_term_ro(state, arena, ml.node.a);
-                                        let r_slot: u32 = trail_slot_for_term_ro(state, arena, ml.node.b);
-                                        let rel_refutes: bool8 = l_slot != TRAIL_NONE && r_slot != TRAIL_NONE && l_iv.valid && r_iv.valid && l_iv.is_signed == r_iv.is_signed
-                                            && trail_rel_exists_ro(state, r_slot, l_slot, l_iv.is_signed, true, 4u32);
-                                        (l_iv.valid && r_iv.valid && l_iv.lower > r_iv.upper) || rel_refutes
-                                    },
+                                    ml.node.kind == |sa|::PROP_NODE_LESS_THAN || ml.node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL ->
+                                        order_refuted(state, arena, ml.node),
                                     _ -> false
                                 }
                         }
@@ -6072,29 +6104,6 @@ machine trail_find_math_rel_path(
     }
 }
 
-machine find_case_match(
-    rows: @[CaseEntry],
-    subject_id: u32,
-    case_id: u64,
-    entry_index: u64
-) -> u32
-    requires entry_index <= rows.length
-    terminates by rows.length - entry_index
-    reaches none
-{
-    let outcome: u32 = match entry_index >= rows.length {
-        true -> 0u32,
-        false -> {
-            let row: CaseEntry = rows[entry_index];
-            match row.subject_id == subject_id && row.case_id == case_id {
-                true -> row.source,
-                false -> find_case_match(rows, subject_id, case_id, entry_index + 1u64)
-            }
-        }
-    };
-    outcome
-}
-
 machine is_compound_scalar_term(
     arena: @|sa|::SymbolicPropArena,
     term_id: u32
@@ -6494,7 +6503,11 @@ machine query_atomic_goal(
             pnode.kind == |sa|::PROP_NODE_LESS_OR_EQUAL -> query_order(state, arena, pnode.a, pnode.b, false),
             pnode.kind == |sa|::PROP_NODE_CASE -> {
                 let cid: u64 = (pnode.b as u64) | ((pnode.aux as u64) << 32u64);
-                let hit: u32 = find_case_match(|dynamic_buffer|::as_slice::<CaseEntry>(@state.logic.cases), pnode.a, cid, 0u64);
+                let known: CaseLookup = lookup_case(@state.logic, pnode.a);
+                let hit: u32 = match known.found && known.case_id == cid {
+                    true -> known.source,
+                    false -> 0u32
+                };
                 match hit != 0u32 {
                     true -> TrailQueryResult {
                             proved: true,

@@ -16,6 +16,7 @@
 //   seeded retry loops.
 
 use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {omega}/language/core/numeric/integer.omg;
 use {lowered_program_names}/control_flow/edges.omg as lp_edges;
 use {lowered_program_names}/lowered_program_ir.omg as lp_ir;
 use {lowered_program_names}/proofs/obligations.omg as lp_obl;
@@ -4736,9 +4737,95 @@ data JoinTermBoolBinding [copy] {
     holds: bool8;
 }
 
-data JoinTermDefBinding [copy] {
-    left_term: u32;
+// One entry per scalar term. The two bits are independent so contradictory
+// bindings survive closure. Append links in fact order for deterministic output.
+public data JoinTermEntry [copy] {
+    epoch: u32;
+    truths: u8;
+    first: u64;
+    last: u64;
+}
+
+public data JoinDefinition [copy] {
     right_term: u32;
+    next: u64;
+}
+
+public data JoinDefinitions [linear] {
+    entries: |dynamic_buffer|::DynamicBuffer<JoinTermEntry>;
+    rows: |dynamic_buffer|::DynamicBuffer<JoinDefinition>;
+    epoch: u32;
+}
+
+data DefinitionsOutcome {
+    case Ok(buffer: JoinDefinitions);
+    case Failed;
+}
+
+machine definitions_create(
+) -> DefinitionsOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let result: DefinitionsOutcome = match |dynamic_buffer|::allocate::<JoinTermEntry>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> DefinitionsOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as entries } ->
+            match |dynamic_buffer|::allocate::<JoinDefinition>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<JoinTermEntry>(move entries);
+                    DefinitionsOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as rows } ->
+                    DefinitionsOutcome::Ok {
+                        buffer: JoinDefinitions { entries: move entries, rows: move rows, epoch: 1u32 }
+                    }
+            }
+    };
+    result
+}
+
+machine definitions_release(
+    defs: JoinDefinitions
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { entries, rows, epoch } = move defs;
+    |dynamic_buffer|::release::<JoinDefinition>(move rows);
+    |dynamic_buffer|::release::<JoinTermEntry>(move entries);
+}
+
+machine definitions_clear(
+    defs: @mutable JoinDefinitions
+)
+    reaches none
+{
+    |dynamic_buffer|::clear::<JoinDefinition>(@mutable defs.rows);
+    match defs.epoch == 4294967295u32 {
+        true -> {
+            |dynamic_buffer|::clear::<JoinTermEntry>(@mutable defs.entries);
+            defs.epoch = 1u32;
+        },
+        false -> {
+            defs.epoch = defs.epoch + 1u32;
+        }
+    };
+}
+
+machine prepare_term(
+    defs: @mutable JoinDefinitions,
+    index: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let empty: JoinTermEntry = JoinTermEntry { epoch: defs.epoch, truths: 0u8, first: 0u64, last: 0u64 };
+    let ready: bool8 = index < defs.entries.length || |dynamic_buffer|::resize_fill_in_place::<JoinTermEntry>(@mutable defs.entries, index +| 1u64, empty);
+    let entries: @mutable [JoinTermEntry] = |dynamic_buffer|::as_mut_slice::<JoinTermEntry>(@mutable defs.entries);
+    match index < entries.length && entries[index].epoch != defs.epoch {
+        true -> {
+            entries[index] = empty;
+        },
+        false -> {}
+    };
+    ready && index < entries.length
 }
 
 data JoinRelRow [copy] {
@@ -4938,54 +5025,95 @@ machine join_push_unique_u32(
     outcome
 }
 
-machine join_term_bool_contains(
-    bindings: @[JoinTermBoolBinding],
-    term_id: u32,
-    holds: bool8,
-    cursor: u64
-) -> bool8
-    requires cursor <= bindings.length
-    terminates by bindings.length - cursor
+machine truth_bit(
+    holds: bool8
+) -> u8
     reaches none
 {
-    let outcome: bool8 = match cursor >= bindings.length {
-        true -> false,
-        false ->
-            match bindings[cursor].term_id == term_id && bindings[cursor].holds == holds {
-                true -> true,
-                false -> join_term_bool_contains(bindings, term_id, holds, cursor + 1u64)
-            }
+    let bit: u8 = match holds {
+        true -> 1u8,
+        false -> 2u8
     };
-    outcome
+    bit
+}
+
+machine join_term_bool_contains(
+    defs: @JoinDefinitions,
+    term_id: u32,
+    holds: bool8
+) -> bool8
+    reaches none
+{
+    let entries: @[JoinTermEntry] = |dynamic_buffer|::as_slice::<JoinTermEntry>(@defs.entries);
+    let index: u64 = term_id as u64;
+    index < entries.length && entries[index].epoch == defs.epoch && (entries[index].truths & truth_bit(holds)) != 0u8
 }
 
 machine join_push_bool_binding(
+    defs: @mutable JoinDefinitions,
     bindings: @mutable |dynamic_buffer|::DynamicBuffer<JoinTermBoolBinding>,
     term_id: u32,
     holds: bool8
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let slice: @[JoinTermBoolBinding] = |dynamic_buffer|::as_slice::<JoinTermBoolBinding>(@$bindings);
-    let outcome: bool8 = match term_id == |sa|::SYMBOLIC_NONE || join_term_bool_contains(slice, term_id, holds, 0u64) {
-        true -> true,
-        false -> |dynamic_buffer|::push_in_place::<JoinTermBoolBinding>(bindings, JoinTermBoolBinding { term_id: term_id, holds: holds })
+    let index: u64 = term_id as u64;
+    let result: bool8 = match {
+        term_id == |sa|::SYMBOLIC_NONE -> true,
+        !prepare_term(defs, index) -> false,
+        _ -> {
+            let entries: @mutable [JoinTermEntry] = |dynamic_buffer|::as_mut_slice::<JoinTermEntry>(@mutable defs.entries);
+            let bit: u8 = truth_bit(holds);
+            match {
+                index >= entries.length -> false,
+                (entries[index].truths & bit) != 0u8 -> true,
+                !|dynamic_buffer|::push_in_place::<JoinTermBoolBinding>(bindings, JoinTermBoolBinding { term_id: term_id, holds: holds }) -> false,
+                _ -> {
+                    entries[index].truths = entries[index].truths | bit;
+                    true
+                }
+            }
+        }
     };
-    outcome
+    result
 }
 
 machine join_push_def_binding(
-    defs: @mutable |dynamic_buffer|::DynamicBuffer<JoinTermDefBinding>,
+    defs: @mutable JoinDefinitions,
     left_term: u32,
     right_term: u32
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: bool8 = match left_term == |sa|::SYMBOLIC_NONE || right_term == |sa|::SYMBOLIC_NONE || left_term == right_term {
-        true -> true,
-        false -> |dynamic_buffer|::push_in_place::<JoinTermDefBinding>(defs, JoinTermDefBinding { left_term: left_term, right_term: right_term })
+    let index: u64 = left_term as u64;
+    let result: bool8 = match {
+        left_term == |sa|::SYMBOLIC_NONE || right_term == |sa|::SYMBOLIC_NONE || left_term == right_term -> true,
+        !prepare_term(defs, index) -> false,
+        !|dynamic_buffer|::push_in_place::<JoinDefinition>(@mutable defs.rows, JoinDefinition { right_term: right_term, next: 0u64 }) -> false,
+        _ -> {
+            let entries: @mutable [JoinTermEntry] = |dynamic_buffer|::as_mut_slice::<JoinTermEntry>(@mutable defs.entries);
+            let rows: @mutable [JoinDefinition] = |dynamic_buffer|::as_mut_slice::<JoinDefinition>(@mutable defs.rows);
+            match index < entries.length {
+                false -> false,
+                true -> {
+                    let last: u64 = entries[index].last;
+                    entries[index].last = rows.length;
+                    match {
+                        last == 0u64 -> {
+                            entries[index].first = rows.length;
+                            true
+                        },
+                        last < rows.length -> {
+                            rows[last - 1u64].next = rows.length;
+                            true
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        }
     };
-    outcome
+    result
 }
 
 machine join_flatten_fact_list(
@@ -5015,7 +5143,7 @@ machine join_collect_bool_and_defs_step(
     facts: @[u32],
     cursor: u64,
     bools: @mutable |dynamic_buffer|::DynamicBuffer<JoinTermBoolBinding>,
-    defs: @mutable |dynamic_buffer|::DynamicBuffer<JoinTermDefBinding>
+    defs: @mutable JoinDefinitions
 ) -> bool8
     requires cursor <= facts.length
     terminates by facts.length - cursor
@@ -5031,10 +5159,10 @@ machine join_collect_bool_and_defs_step(
                     let left_b: JoinBoolLitLookup = join_scalar_bool_literal(arena, pl.node.a);
                     let right_b: JoinBoolLitLookup = join_scalar_bool_literal(arena, pl.node.b);
                     match right_b.found && !left_b.found {
-                        true -> join_push_bool_binding(bools, pl.node.a, right_b.value),
+                        true -> join_push_bool_binding(defs, bools, pl.node.a, right_b.value),
                         false ->
                             match left_b.found && !right_b.found {
-                                true -> join_push_bool_binding(bools, pl.node.b, left_b.value),
+                                true -> join_push_bool_binding(defs, bools, pl.node.b, left_b.value),
                                 false ->
                                     match !left_b.found && !right_b.found {
                                         true -> join_push_def_binding(defs, pl.node.a, pl.node.b) && join_push_def_binding(defs, pl.node.b, pl.node.a),
@@ -5056,36 +5184,34 @@ machine join_collect_bool_and_defs_step(
 // Propagates known truth values across `defs` (`v == expr`) and `BooleanNot`/`BooleanEqual`
 // up to a bounded number of closure passes so chained negated guards decode cleanly.
 machine join_propagate_defs_for_binding(
-    defs: @[JoinTermDefBinding],
-    term_id: u32,
+    defs: @mutable JoinDefinitions,
+    link: u64,
     holds: bool8,
-    cursor: u64,
+    remaining: u64,
     bools: @mutable |dynamic_buffer|::DynamicBuffer<JoinTermBoolBinding>
 ) -> bool8
-    requires cursor <= defs.length
-    terminates by defs.length - cursor
+    terminates by remaining
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: bool8 = match cursor >= defs.length {
-        true -> true,
-        false -> {
-            let d: JoinTermDefBinding = defs[cursor];
-            let pushed: bool8 = match d.left_term == term_id {
-                false -> true,
-                true -> join_push_bool_binding(bools, d.right_term, holds)
-            };
+    let rows: @[JoinDefinition] = |dynamic_buffer|::as_slice::<JoinDefinition>(@defs.rows);
+    let result: bool8 = match {
+        link == 0u64 -> true,
+        remaining == 0u64 || link > rows.length -> false,
+        _ -> {
+            let row: JoinDefinition = rows[link - 1u64];
+            let pushed: bool8 = join_push_bool_binding(defs, bools, row.right_term, holds);
             match pushed {
                 false -> false,
-                true -> join_propagate_defs_for_binding(defs, term_id, holds, cursor + 1u64, bools)
+                true -> join_propagate_defs_for_binding(defs, row.next, holds, remaining - 1u64, bools)
             }
         }
     };
-    outcome
+    result
 }
 
 machine join_close_bool_bindings_step(
     arena: @|sa|::SymbolicPropArena,
-    defs: @[JoinTermDefBinding],
+    defs: @mutable JoinDefinitions,
     cursor: u64,
     limit: u64,
     bools: @mutable |dynamic_buffer|::DynamicBuffer<JoinTermBoolBinding>
@@ -5102,13 +5228,22 @@ machine join_close_bool_bindings_step(
                 true -> true,
                 false -> {
                     let binding: JoinTermBoolBinding = b_slice[cursor];
-                    let def_ok: bool8 = join_propagate_defs_for_binding(defs, binding.term_id, binding.holds, 0u64, bools);
+                    let entries: @[JoinTermEntry] = |dynamic_buffer|::as_slice::<JoinTermEntry>(@defs.entries);
+                    let index: u64 = binding.term_id as u64;
+                    let count: u64 = defs.rows.length;
+                    let def_ok: bool8 = index < entries.length && entries[index].epoch == defs.epoch && join_propagate_defs_for_binding(
+                        defs,
+                        entries[index].first,
+                        binding.holds,
+                        count,
+                        bools
+                    );
                     let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, binding.term_id);
                     let struct_ok: bool8 = match def_ok && sl.found {
                         false -> def_ok,
                         true ->
                             match sl.node.kind == |st|::SCALAR_KIND_BOOLEAN_NOT {
-                                true -> join_push_bool_binding(bools, sl.node.a, !binding.holds),
+                                true -> join_push_bool_binding(defs, bools, sl.node.a, !binding.holds),
                                 false ->
                                     match sl.node.kind == |st|::SCALAR_KIND_BOOLEAN_EQUAL {
                                         false -> true,
@@ -5118,6 +5253,7 @@ machine join_close_bool_bindings_step(
                                             match rb.found && !lb.found {
                                                 true ->
                                                     join_push_bool_binding(
+                                                        defs,
                                                         bools,
                                                         sl.node.a,
                                                         match binding.holds {
@@ -5129,6 +5265,7 @@ machine join_close_bool_bindings_step(
                                                     match lb.found && !rb.found {
                                                         true ->
                                                             join_push_bool_binding(
+                                                                defs,
                                                                 bools,
                                                                 sl.node.b,
                                                                 match binding.holds {
@@ -5156,8 +5293,9 @@ machine join_close_bool_bindings_step(
 
 machine join_close_bool_bindings(
     arena: @|sa|::SymbolicPropArena,
-    defs: @[JoinTermDefBinding],
+    defs: @mutable JoinDefinitions,
     bools: @mutable |dynamic_buffer|::DynamicBuffer<JoinTermBoolBinding>,
+    start: u64,
     passes_remaining: u64
 ) -> bool8
     terminates by passes_remaining
@@ -5167,13 +5305,14 @@ machine join_close_bool_bindings(
         true -> true,
         false -> {
             let before_len: u64 = bools.length;
-            let ok: bool8 = join_close_bool_bindings_step(arena, defs, 0u64, before_len, bools);
+            // Definitions are frozen. Only the previous pass's additions need propagation.
+            let ok: bool8 = start <= before_len && join_close_bool_bindings_step(arena, defs, start, before_len, bools);
             match !ok {
                 true -> false,
                 false ->
                     match bools.length == before_len {
                         true -> true,
-                        false -> join_close_bool_bindings(arena, defs, bools, passes_remaining - 1u64)
+                        false -> join_close_bool_bindings(arena, defs, bools, before_len, passes_remaining - 1u64)
                     }
             }
         }
@@ -5340,7 +5479,7 @@ machine join_collect_param_and_alias_substs(
     arena: @mutable |sa|::SymbolicPropArena,
     substs: @[ParamSubstitutionRow],
     allowed_values: @[u32],
-    bools: @[JoinTermBoolBinding],
+    bools: @JoinDefinitions,
     cursor: u64,
     out_facts: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
     out_reverse: @mutable |dynamic_buffer|::DynamicBuffer<ParamSubstitutionRow>
@@ -5383,8 +5522,8 @@ machine join_collect_param_and_alias_substs(
                     // guard == literal in the path facts and rename it to the
                     // result too, so literal pruning survives scope projection.
                     let fixed_guard: bool8 = visible && substs.length == 1u64;
-                    let holds: bool8 = fixed_guard && join_term_bool_contains(bools, row.actual_term_id, true, 0u64);
-                    let decided: bool8 = holds || (fixed_guard && join_term_bool_contains(bools, row.actual_term_id, false, 0u64));
+                    let holds: bool8 = fixed_guard && join_term_bool_contains(bools, row.actual_term_id, true);
+                    let decided: bool8 = holds || (fixed_guard && join_term_bool_contains(bools, row.actual_term_id, false));
                     let argument: u32 = match decided {
                         true -> |sa|::symbolic_arena_intern_scalar_bool(arena, holds),
                         false -> row.actual_term_id
@@ -5716,7 +5855,7 @@ data ExpandArrivalWork [linear] {
     fact_index: |ridx|::JoinNodeHashTable;
     flat_facts: |dynamic_buffer|::DynamicBuffer<u32>;
     bools: |dynamic_buffer|::DynamicBuffer<JoinTermBoolBinding>;
-    defs: |dynamic_buffer|::DynamicBuffer<JoinTermDefBinding>;
+    defs: JoinDefinitions;
     rev_substs: |dynamic_buffer|::DynamicBuffer<ParamSubstitutionRow>;
     rewritten: |dynamic_buffer|::DynamicBuffer<u32>;
 }
@@ -5943,16 +6082,16 @@ machine expand_arrival_work_create(
                     ExpandArrivalWorkOutcome::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as bools } ->
-                    match |dynamic_buffer|::allocate::<JoinTermDefBinding>(0u64) {
-                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                    match definitions_create() {
+                        DefinitionsOutcome::Failed -> {
                             |dynamic_buffer|::release::<JoinTermBoolBinding>(move bools);
                             |dynamic_buffer|::release::<u32>(move flat_facts);
                             ExpandArrivalWorkOutcome::Failed
                         },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as defs } ->
+                        DefinitionsOutcome::Ok { buffer as defs } ->
                             match |dynamic_buffer|::allocate::<ParamSubstitutionRow>(0u64) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                                    |dynamic_buffer|::release::<JoinTermDefBinding>(move defs);
+                                    definitions_release(move defs);
                                     |dynamic_buffer|::release::<JoinTermBoolBinding>(move bools);
                                     |dynamic_buffer|::release::<u32>(move flat_facts);
                                     ExpandArrivalWorkOutcome::Failed
@@ -5961,7 +6100,7 @@ machine expand_arrival_work_create(
                                     match |dynamic_buffer|::allocate::<u32>(0u64) {
                                         |dynamic_buffer|::CreateOutcome::Failed -> {
                                             |dynamic_buffer|::release::<ParamSubstitutionRow>(move rev_substs);
-                                            |dynamic_buffer|::release::<JoinTermDefBinding>(move defs);
+                                            definitions_release(move defs);
                                             |dynamic_buffer|::release::<JoinTermBoolBinding>(move bools);
                                             |dynamic_buffer|::release::<u32>(move flat_facts);
                                             ExpandArrivalWorkOutcome::Failed
@@ -5971,7 +6110,7 @@ machine expand_arrival_work_create(
                                                 JoinRewriteScratchOutcome::Failed -> {
                                                     |dynamic_buffer|::release::<u32>(move rewritten);
                                                     |dynamic_buffer|::release::<ParamSubstitutionRow>(move rev_substs);
-                                                    |dynamic_buffer|::release::<JoinTermDefBinding>(move defs);
+                                                    definitions_release(move defs);
                                                     |dynamic_buffer|::release::<JoinTermBoolBinding>(move bools);
                                                     |dynamic_buffer|::release::<u32>(move flat_facts);
                                                     ExpandArrivalWorkOutcome::Failed
@@ -5982,7 +6121,7 @@ machine expand_arrival_work_create(
                                                             join_rewrite_scratch_release(move rewrite);
                                                             |dynamic_buffer|::release::<u32>(move rewritten);
                                                             |dynamic_buffer|::release::<ParamSubstitutionRow>(move rev_substs);
-                                                            |dynamic_buffer|::release::<JoinTermDefBinding>(move defs);
+                                                            definitions_release(move defs);
                                                             |dynamic_buffer|::release::<JoinTermBoolBinding>(move bools);
                                                             |dynamic_buffer|::release::<u32>(move flat_facts);
                                                             ExpandArrivalWorkOutcome::Failed
@@ -6027,7 +6166,7 @@ machine expand_arrival_work_release(
     |ridx|::node_ht_release(move fact_index);
     |dynamic_buffer|::release::<u32>(move rewritten);
     |dynamic_buffer|::release::<ParamSubstitutionRow>(move rev_substs);
-    |dynamic_buffer|::release::<JoinTermDefBinding>(move defs);
+    definitions_release(move defs);
     |dynamic_buffer|::release::<JoinTermBoolBinding>(move bools);
     |dynamic_buffer|::release::<u32>(move flat_facts);
 }
@@ -6063,7 +6202,7 @@ machine run_expand_arrival_work(
     };
     let closed_ok: bool8 = match bd_ok {
         false -> false,
-        true -> join_close_bool_bindings(@$arena, |dynamic_buffer|::as_slice::<JoinTermDefBinding>(@work.defs), @mutable work.bools, 8u64)
+        true -> join_close_bool_bindings(@$arena, @mutable work.defs, @mutable work.bools, 0u64, 8u64)
     };
     let dec_ok: bool8 = match closed_ok {
         false -> false,
@@ -6084,7 +6223,7 @@ machine run_expand_arrival_work(
                 arena,
                 substs,
                 allowed_values,
-                |dynamic_buffer|::as_slice::<JoinTermBoolBinding>(@work.bools),
+                @work.defs,
                 0u64,
                 @mutable work.flat_facts,
                 @mutable work.rev_substs
@@ -6341,7 +6480,7 @@ data JoinCompoundNode [copy] {
 data JoinRelState [linear] {
     atoms: |dynamic_buffer|::DynamicBuffer<u32>;
     bools: |dynamic_buffer|::DynamicBuffer<JoinTermBoolBinding>;
-    defs: |dynamic_buffer|::DynamicBuffer<JoinTermDefBinding>;
+    defs: JoinDefinitions;
     rels: |dynamic_buffer|::DynamicBuffer<JoinRelRow>;
     nodes: |dynamic_buffer|::DynamicBuffer<u32>;
     eq_comp: |dynamic_buffer|::DynamicBuffer<u32>;
@@ -6377,16 +6516,16 @@ machine join_rel_state_create(
                     JoinRelStateOutcome::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as bools } ->
-                    match |dynamic_buffer|::allocate::<JoinTermDefBinding>(0u64) {
-                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                    match definitions_create() {
+                        DefinitionsOutcome::Failed -> {
                             |dynamic_buffer|::release::<JoinTermBoolBinding>(move bools);
                             |dynamic_buffer|::release::<u32>(move atoms);
                             JoinRelStateOutcome::Failed
                         },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as defs } ->
+                        DefinitionsOutcome::Ok { buffer as defs } ->
                             match |dynamic_buffer|::allocate::<JoinRelRow>(0u64) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                                    |dynamic_buffer|::release::<JoinTermDefBinding>(move defs);
+                                    definitions_release(move defs);
                                     |dynamic_buffer|::release::<JoinTermBoolBinding>(move bools);
                                     |dynamic_buffer|::release::<u32>(move atoms);
                                     JoinRelStateOutcome::Failed
@@ -6401,7 +6540,7 @@ machine join_rel_state_create(
     machine create_part2(
         atoms: |dynamic_buffer|::DynamicBuffer<u32>,
         bools: |dynamic_buffer|::DynamicBuffer<JoinTermBoolBinding>,
-        defs: |dynamic_buffer|::DynamicBuffer<JoinTermDefBinding>,
+        defs: JoinDefinitions,
         rels: |dynamic_buffer|::DynamicBuffer<JoinRelRow>
     ) -> JoinRelStateOutcome
         reaches |virtual_memory|::OsPageMemory
@@ -6409,7 +6548,7 @@ machine join_rel_state_create(
         let outcome: JoinRelStateOutcome = match |dynamic_buffer|::allocate::<u32>(0u64) {
             |dynamic_buffer|::CreateOutcome::Failed -> {
                 |dynamic_buffer|::release::<JoinRelRow>(move rels);
-                |dynamic_buffer|::release::<JoinTermDefBinding>(move defs);
+                definitions_release(move defs);
                 |dynamic_buffer|::release::<JoinTermBoolBinding>(move bools);
                 |dynamic_buffer|::release::<u32>(move atoms);
                 JoinRelStateOutcome::Failed
@@ -6419,7 +6558,7 @@ machine join_rel_state_create(
                     |dynamic_buffer|::CreateOutcome::Failed -> {
                         |dynamic_buffer|::release::<u32>(move nodes);
                         |dynamic_buffer|::release::<JoinRelRow>(move rels);
-                        |dynamic_buffer|::release::<JoinTermDefBinding>(move defs);
+                        definitions_release(move defs);
                         |dynamic_buffer|::release::<JoinTermBoolBinding>(move bools);
                         |dynamic_buffer|::release::<u32>(move atoms);
                         JoinRelStateOutcome::Failed
@@ -6430,7 +6569,7 @@ machine join_rel_state_create(
                                 |dynamic_buffer|::release::<u32>(move eq_comp);
                                 |dynamic_buffer|::release::<u32>(move nodes);
                                 |dynamic_buffer|::release::<JoinRelRow>(move rels);
-                                |dynamic_buffer|::release::<JoinTermDefBinding>(move defs);
+                                definitions_release(move defs);
                                 |dynamic_buffer|::release::<JoinTermBoolBinding>(move bools);
                                 |dynamic_buffer|::release::<u32>(move atoms);
                                 JoinRelStateOutcome::Failed
@@ -6442,7 +6581,7 @@ machine join_rel_state_create(
                                         |dynamic_buffer|::release::<u32>(move eq_comp);
                                         |dynamic_buffer|::release::<u32>(move nodes);
                                         |dynamic_buffer|::release::<JoinRelRow>(move rels);
-                                        |dynamic_buffer|::release::<JoinTermDefBinding>(move defs);
+                                        definitions_release(move defs);
                                         |dynamic_buffer|::release::<JoinTermBoolBinding>(move bools);
                                         |dynamic_buffer|::release::<u32>(move atoms);
                                         JoinRelStateOutcome::Failed
@@ -6468,7 +6607,7 @@ machine join_rel_state_create(
     machine create_part3(
         atoms: |dynamic_buffer|::DynamicBuffer<u32>,
         bools: |dynamic_buffer|::DynamicBuffer<JoinTermBoolBinding>,
-        defs: |dynamic_buffer|::DynamicBuffer<JoinTermDefBinding>,
+        defs: JoinDefinitions,
         rels: |dynamic_buffer|::DynamicBuffer<JoinRelRow>,
         nodes: |dynamic_buffer|::DynamicBuffer<u32>,
         eq_comp: |dynamic_buffer|::DynamicBuffer<u32>,
@@ -6484,7 +6623,7 @@ machine join_rel_state_create(
                 |dynamic_buffer|::release::<u32>(move eq_comp);
                 |dynamic_buffer|::release::<u32>(move nodes);
                 |dynamic_buffer|::release::<JoinRelRow>(move rels);
-                |dynamic_buffer|::release::<JoinTermDefBinding>(move defs);
+                definitions_release(move defs);
                 |dynamic_buffer|::release::<JoinTermBoolBinding>(move bools);
                 |dynamic_buffer|::release::<u32>(move atoms);
                 JoinRelStateOutcome::Failed
@@ -6498,7 +6637,7 @@ machine join_rel_state_create(
                         |dynamic_buffer|::release::<u32>(move eq_comp);
                         |dynamic_buffer|::release::<u32>(move nodes);
                         |dynamic_buffer|::release::<JoinRelRow>(move rels);
-                        |dynamic_buffer|::release::<JoinTermDefBinding>(move defs);
+                        definitions_release(move defs);
                         |dynamic_buffer|::release::<JoinTermBoolBinding>(move bools);
                         |dynamic_buffer|::release::<u32>(move atoms);
                         JoinRelStateOutcome::Failed
@@ -6513,7 +6652,7 @@ machine join_rel_state_create(
                                 |dynamic_buffer|::release::<u32>(move eq_comp);
                                 |dynamic_buffer|::release::<u32>(move nodes);
                                 |dynamic_buffer|::release::<JoinRelRow>(move rels);
-                                |dynamic_buffer|::release::<JoinTermDefBinding>(move defs);
+                                definitions_release(move defs);
                                 |dynamic_buffer|::release::<JoinTermBoolBinding>(move bools);
                                 |dynamic_buffer|::release::<u32>(move atoms);
                                 JoinRelStateOutcome::Failed
@@ -6529,7 +6668,7 @@ machine join_rel_state_create(
                                         |dynamic_buffer|::release::<u32>(move eq_comp);
                                         |dynamic_buffer|::release::<u32>(move nodes);
                                         |dynamic_buffer|::release::<JoinRelRow>(move rels);
-                                        |dynamic_buffer|::release::<JoinTermDefBinding>(move defs);
+                                        definitions_release(move defs);
                                         |dynamic_buffer|::release::<JoinTermBoolBinding>(move bools);
                                         |dynamic_buffer|::release::<u32>(move atoms);
                                         JoinRelStateOutcome::Failed
@@ -6559,7 +6698,7 @@ machine join_rel_state_create(
     machine create_part4(
         atoms: |dynamic_buffer|::DynamicBuffer<u32>,
         bools: |dynamic_buffer|::DynamicBuffer<JoinTermBoolBinding>,
-        defs: |dynamic_buffer|::DynamicBuffer<JoinTermDefBinding>,
+        defs: JoinDefinitions,
         rels: |dynamic_buffer|::DynamicBuffer<JoinRelRow>,
         nodes: |dynamic_buffer|::DynamicBuffer<u32>,
         eq_comp: |dynamic_buffer|::DynamicBuffer<u32>,
@@ -6583,7 +6722,7 @@ machine join_rel_state_create(
                 |dynamic_buffer|::release::<u32>(move eq_comp);
                 |dynamic_buffer|::release::<u32>(move nodes);
                 |dynamic_buffer|::release::<JoinRelRow>(move rels);
-                |dynamic_buffer|::release::<JoinTermDefBinding>(move defs);
+                definitions_release(move defs);
                 |dynamic_buffer|::release::<JoinTermBoolBinding>(move bools);
                 |dynamic_buffer|::release::<u32>(move atoms);
                 JoinRelStateOutcome::Failed
@@ -6601,7 +6740,7 @@ machine join_rel_state_create(
                         |dynamic_buffer|::release::<u32>(move eq_comp);
                         |dynamic_buffer|::release::<u32>(move nodes);
                         |dynamic_buffer|::release::<JoinRelRow>(move rels);
-                        |dynamic_buffer|::release::<JoinTermDefBinding>(move defs);
+                        definitions_release(move defs);
                         |dynamic_buffer|::release::<JoinTermBoolBinding>(move bools);
                         |dynamic_buffer|::release::<u32>(move atoms);
                         JoinRelStateOutcome::Failed
@@ -6620,7 +6759,7 @@ machine join_rel_state_create(
                                 |dynamic_buffer|::release::<u32>(move eq_comp);
                                 |dynamic_buffer|::release::<u32>(move nodes);
                                 |dynamic_buffer|::release::<JoinRelRow>(move rels);
-                                |dynamic_buffer|::release::<JoinTermDefBinding>(move defs);
+                                definitions_release(move defs);
                                 |dynamic_buffer|::release::<JoinTermBoolBinding>(move bools);
                                 |dynamic_buffer|::release::<u32>(move atoms);
                                 JoinRelStateOutcome::Failed
@@ -6640,7 +6779,7 @@ machine join_rel_state_create(
                                         |dynamic_buffer|::release::<u32>(move eq_comp);
                                         |dynamic_buffer|::release::<u32>(move nodes);
                                         |dynamic_buffer|::release::<JoinRelRow>(move rels);
-                                        |dynamic_buffer|::release::<JoinTermDefBinding>(move defs);
+                                        definitions_release(move defs);
                                         |dynamic_buffer|::release::<JoinTermBoolBinding>(move bools);
                                         |dynamic_buffer|::release::<u32>(move atoms);
                                         JoinRelStateOutcome::Failed
@@ -6661,7 +6800,7 @@ machine join_rel_state_create(
                                                 |dynamic_buffer|::release::<u32>(move eq_comp);
                                                 |dynamic_buffer|::release::<u32>(move nodes);
                                                 |dynamic_buffer|::release::<JoinRelRow>(move rels);
-                                                |dynamic_buffer|::release::<JoinTermDefBinding>(move defs);
+                                                definitions_release(move defs);
                                                 |dynamic_buffer|::release::<JoinTermBoolBinding>(move bools);
                                                 |dynamic_buffer|::release::<u32>(move atoms);
                                                 JoinRelStateOutcome::Failed
@@ -6737,7 +6876,7 @@ machine join_rel_state_release(
     |dynamic_buffer|::release::<u32>(move eq_comp);
     |dynamic_buffer|::release::<u32>(move nodes);
     |dynamic_buffer|::release::<JoinRelRow>(move rels);
-    |dynamic_buffer|::release::<JoinTermDefBinding>(move defs);
+    definitions_release(move defs);
     |dynamic_buffer|::release::<JoinTermBoolBinding>(move bools);
     |dynamic_buffer|::release::<u32>(move atoms);
 }
@@ -6749,7 +6888,7 @@ machine join_rel_state_clear(
 {
     |dynamic_buffer|::clear::<u32>(@mutable state.atoms);
     |dynamic_buffer|::clear::<JoinTermBoolBinding>(@mutable state.bools);
-    |dynamic_buffer|::clear::<JoinTermDefBinding>(@mutable state.defs);
+    definitions_clear(@mutable state.defs);
     |dynamic_buffer|::clear::<JoinRelRow>(@mutable state.rels);
     |dynamic_buffer|::clear::<u32>(@mutable state.nodes);
     |dynamic_buffer|::clear::<u32>(@mutable state.eq_comp);
@@ -7120,7 +7259,7 @@ machine join_ingest_bools_into_rels(
                 false -> {
                     let binding: JoinTermBoolBinding = b_slice[cursor];
                     // Contradiction if both `t == true` and `t == false` are derived!
-                    match join_term_bool_contains(b_slice, binding.term_id, !binding.holds, 0u64) {
+                    match join_term_bool_contains(@state.defs, binding.term_id, !binding.holds) {
                         true -> {
                             state.has_contradiction = true;
                         },
@@ -7455,6 +7594,7 @@ data JoinEdgeHeads [copy] {
 }
 data JoinEdgeLink [copy] {
     row: u64;
+    mask: u64;
     previous: u64;
 }
 data JoinEdgeIndex [linear] {
@@ -7515,13 +7655,33 @@ machine link_join_edge(
                 true -> heads[node].different,
                 false -> heads[node].order
             };
-            let ok: bool8 = |dynamic_buffer|::push_in_place::<JoinEdgeLink>(@mutable index.links, JoinEdgeLink { row: row, previous: prior });
-            match different {
+            // Rows arrive in increasing order. Coalesce each source's rows
+            // in a word once, leaving disequality links individually addressable.
+            let links: @mutable [JoinEdgeLink] = |dynamic_buffer|::as_mut_slice::<JoinEdgeLink>(@mutable index.links);
+            let mask: u64 = 1u64 << (row & 63u64);
+            let ok: bool8 = match !different && prior > 0u64 && prior <= links.length && (links[prior - 1u64].row >> 6u64) == (row >> 6u64) {
                 true -> {
-                    heads[node].different = index.links.length;
+                    links[prior - 1u64].mask = links[prior - 1u64].mask | mask;
+                    true
                 },
                 false -> {
-                    heads[node].order = index.links.length;
+                    let pushed: bool8 = |dynamic_buffer|::push_in_place::<JoinEdgeLink>(
+                        @mutable index.links,
+                        JoinEdgeLink { row: row, mask: mask, previous: prior }
+                    );
+                    match pushed {
+                        true ->
+                            match different {
+                                true -> {
+                                    heads[node].different = index.links.length;
+                                },
+                                false -> {
+                                    heads[node].order = index.links.length;
+                                }
+                            },
+                        false -> {}
+                    };
+                    pushed
                 }
             };
             ok
@@ -7605,7 +7765,7 @@ machine schedule_join_edges(
             let word: u64 = (edge.row >> 6u64) + 2u64;
             match word < pending.length {
                 true -> {
-                    pending[word] = pending[word] | (1u64 << (edge.row & 63u64));
+                    pending[word] = pending[word] | edge.mask;
                     match edge.row < pending[0u64] {
                         true -> {
                             pending[0u64] = edge.row;
@@ -7614,7 +7774,7 @@ machine schedule_join_edges(
                     };
                     match edge.row >= pending[1u64] {
                         true -> {
-                            pending[1u64] = edge.row +| 1u64;
+                            pending[1u64] = (edge.row | 63u64) +| 1u64;
                         },
                         false -> {}
                     };
@@ -7684,14 +7844,19 @@ machine join_relax_rel_edges_step(
             let bit: u64 = 1u64 << (cursor & 63u64);
             match {
                 word >= pending.length -> changed,
-                pending[word] == 0u64 -> {
-                    let advance: u64 = 64u64 - (cursor & 63u64);
-                    match advance >= rels.length - cursor {
+                (pending[word] & bit) == 0u64 -> {
+                    // Earlier bits were rescheduled for the next sweep.
+                    let offset: u64 = cursor & 63u64;
+                    let later: u64 = pending[word] >> offset;
+                    let advance: u64 = match later == 0u64 {
+                        true -> 64u64 - offset,
+                        false -> |integer|::trailing_zeros_u64(later)
+                    };
+                    match advance == 0u64 || advance >= rels.length - cursor {
                         true -> changed,
                         false -> join_relax_rel_edges_step(stamp, edges, pending, rels, cursor + advance, reach, changed)
                     }
                 },
-                (pending[word] & bit) == 0u64 -> join_relax_rel_edges_step(stamp, edges, pending, rels, cursor + 1u64, reach, changed),
                 _ -> {
                     pending[word] = pending[word] ^ bit;
                     let row: JoinRelRow = rels[cursor];
@@ -10286,11 +10451,13 @@ machine join_state_has_ne_rel(
             false -> {
                 let edge: JoinEdgeLink = match {
                     indexed && cursor <= links.length -> links[cursor - 1u64],
-                    !indexed && remaining <= ne_idxs.length -> JoinEdgeLink {
+                    !indexed && remaining <= ne_idxs.length ->
+                        JoinEdgeLink {
                             row: ne_idxs[ne_idxs.length - remaining] as u64,
+                            mask: 0u64,
                             previous: remaining - 1u64
                         },
-                    _ -> JoinEdgeLink { row: rels.length, previous: 0u64 }
+                    _ -> JoinEdgeLink { row: rels.length, mask: 0u64, previous: 0u64 }
                 };
                 let ridx_u: u64 = edge.row;
                 let hit: bool8 = match ridx_u < rels.length {
@@ -11123,7 +11290,7 @@ machine populate_join_rel_state(
     };
     let bd_ok: bool8 = match bd_collect_ok {
         false -> false,
-        true -> join_close_bool_bindings(arena, |dynamic_buffer|::as_slice::<JoinTermDefBinding>(@state.defs), @mutable state.bools, 8u64)
+        true -> join_close_bool_bindings(arena, @mutable state.defs, @mutable state.bools, 0u64, 8u64)
     };
     let atoms_len: u64 = state.atoms.length;
     let atoms_ok: bool8 = match bd_ok {
@@ -11180,10 +11347,9 @@ machine join_state_proves_bool_term_depth(
     terminates by fuel
     reaches |virtual_memory|::OsPageMemory
 {
-    let b_slice: @[JoinTermBoolBinding] = |dynamic_buffer|::as_slice::<JoinTermBoolBinding>(@state.bools);
     let outcome: bool8 = match {
         fuel == 0u32 -> false,
-        join_term_bool_contains(b_slice, term_id, expected, 0u64) -> true,
+        join_term_bool_contains(@state.defs, term_id, expected) -> true,
         _ -> {
             let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
             match sl.found {
@@ -15145,7 +15311,7 @@ machine run_expand_arrival_work_with_storage(
         @mutable work.bools,
         @mutable work.defs
     );
-    let closed_ok: bool8 = bd_ok && join_close_bool_bindings(@$arena, |dynamic_buffer|::as_slice::<JoinTermDefBinding>(@work.defs), @mutable work.bools, 8u64);
+    let closed_ok: bool8 = bd_ok && join_close_bool_bindings(@$arena, @mutable work.defs, @mutable work.bools, 0u64, 8u64);
     let dec_ok: bool8 = closed_ok && join_emit_decoded_bool_facts(
         @mutable work.rewrite.flatten.seen,
         arena,
@@ -15158,7 +15324,7 @@ machine run_expand_arrival_work_with_storage(
         arena,
         substs,
         allowed_values,
-        |dynamic_buffer|::as_slice::<JoinTermBoolBinding>(@work.bools),
+        @work.defs,
         0u64,
         @mutable work.flat_facts,
         @mutable work.rev_substs

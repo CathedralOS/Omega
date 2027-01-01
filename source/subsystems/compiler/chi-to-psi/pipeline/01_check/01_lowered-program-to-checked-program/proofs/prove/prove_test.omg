@@ -452,8 +452,15 @@ public machine test_disequality_case_images_and_join_twins()
                     require_true(!|trail|::trail_query(@mutable state, @arena, p_x_le_255).proved);
                     |trail|::trail_pop_watermark(@mutable state, mark_unsettled);
 
+                    let sibling: u32 = |sa|::symbolic_arena_intern_case_subject(@mutable arena, 43u64, @empty_path[..]);
+                    let sibling_case: u32 = |sa|::symbolic_arena_intern_case_membership(@mutable arena, sibling, 2u64);
+                    |trail|::trail_assume_row(@mutable state, @arena, 6u32, sibling_case, false);
+                    require_true(|trail|::trail_query(@mutable state, @arena, sibling_case).proved);
+                    |trail|::trail_pop_watermark(@mutable state, mark_unsettled);
+
                     // Positive twin AFTER asserting `Case(s, 1)`: arm 0 (`Case(s, 2)`) is refuted -> arm 1 (`x <= 255`) holds!
                     |trail|::trail_assume_row(@mutable state, @arena, 7u32, p_case1, false);
+                    require_true(!|trail|::prop_is_refuted_now(@state, @arena, sibling_case));
                     |trail|::trail_assume_row(@mutable state, @arena, 8u32, p_disj, false);
                     require_true(|trail|::trail_query(@mutable state, @arena, p_case1).proved);
                     require_true(!|trail|::trail_query(@mutable state, @arena, p_case2).proved);
@@ -2255,4 +2262,103 @@ public machine test_nonval_order_and_negated_eq_stream_verify_twins()
             }
         }
     };
+}
+
+public machine benchmark_refutation()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    run_refutation_chain(50000u32);
+}
+
+public machine test_refutation_chain()
+    satisfies ProveTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    run_refutation_chain(1u32);
+}
+
+machine run_refutation_chain(
+    iterations: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
+            mutable arena: |sa|::SymbolicPropArena = move arena_init;
+            match |trail|::trail_create() {
+                |trail|::DominatorTrailCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move arena);
+                    crash Trap;
+                },
+                |trail|::DominatorTrailCreateOutcome::Ok { state as state_init } -> {
+                    mutable state: |trail|::DominatorTrailState = move state_init;
+
+                    let u64_sc: u32 = intern_u64_scalar(@mutable arena);
+                    require_true(|trail|::trail_begin(@mutable state, 140u64, 256u64, 256u64));
+                    add_chain(@mutable state, @mutable arena, u64_sc, 128u32);
+                    let first: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 1u32, u64_sc);
+                    let fourth: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 4u32, u64_sc);
+                    let fifth: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 5u32, u64_sc);
+                    let alias: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 130u32, u64_sc);
+                    let distant: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, fifth, first);
+                    let strict: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, fourth, alias);
+                    let equality: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, first, alias);
+                    let parts: [u32; 2] = [distant, strict];
+                    let goal: u32 = |sa|::symbolic_arena_intern_conjunction(@mutable arena, @parts[..]);
+                    require_true(!|trail|::prop_is_refuted_now(@state, @arena, goal));
+                    let mark: |trail|::TrailWatermark = |trail|::trail_push_watermark(@state);
+                    |trail|::trail_assume_row(@mutable state, @arena, 129u32, equality, false);
+                    repeat_refutation(@state, @arena, goal, iterations);
+                    |trail|::trail_pop_watermark(@mutable state, mark);
+                    require_true(!|trail|::prop_is_refuted_now(@state, @arena, goal));
+                    |trail|::trail_release(move state);
+                    |sa|::symbolic_arena_release(move arena);
+                }
+            }
+        }
+    };
+
+    machine add_chain(
+        state: @mutable |trail|::DominatorTrailState,
+        arena: @mutable |sa|::SymbolicPropArena,
+        scalar: u32,
+        remaining: u32
+    )
+        terminates by remaining
+        reaches |virtual_memory|::OsPageMemory
+    {
+        match remaining > 0u32 {
+            true -> {
+                let lower: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, remaining, scalar);
+                let upper: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, remaining +| 1u32, scalar);
+                let edge: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, lower, upper);
+                |trail|::trail_assume_row(state, @$arena, remaining, edge, false);
+                add_chain(state, arena, scalar, remaining - 1u32)
+            },
+            false -> {}
+        };
+    }
+
+    machine repeat_refutation(
+        state: @|trail|::DominatorTrailState,
+        arena: @|sa|::SymbolicPropArena,
+        goal: u32,
+        remaining: u32
+    )
+        terminates by remaining
+        reaches none
+        crashes? Trap
+    {
+        require_true(|trail|::prop_is_refuted_now(state, arena, goal));
+        transition remaining > 1u32 {
+            true -> repeat_refutation(state, arena, goal, remaining - 1u32),
+            false -> {}
+        }
+    }
 }
