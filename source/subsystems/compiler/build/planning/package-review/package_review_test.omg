@@ -448,6 +448,15 @@ public machine test_critical_audit_service_policy()
     );
     expect(merged.status == |policy_and_preparations|::AUDIT_MERGE_OK && merged.count == 2u64 && output_ids[0u64] == 10u64 && output_ids[1u64] == 20u64);
 
+    let reversed: [|policy_and_preparations|::CriticalAuditRegistration; 3] = [incoming_ok[1], incoming_ok[0], incoming_ok[1]];
+    let canonical: |policy_and_preparations|::AuditMergeResult = |policy_and_preparations|::merge_critical_audit_services(
+        @existing[..0u64],
+        0u64,
+        @reversed[..],
+        @mutable output_ids[..2u64]
+    );
+    expect(canonical.status == |policy_and_preparations|::AUDIT_MERGE_OK && canonical.count == 2u64 && output_ids[0] == 10u64 && output_ids[1] == 20u64);
+
     let dependency_attempt: [|policy_and_preparations|::CriticalAuditRegistration; 1] = [|policy_and_preparations|::CriticalAuditRegistration { service_identity_id: 30u64, is_boundary_trait: true, is_resolved: true, is_root_activation: false }];
     expect(|policy_and_preparations|::merge_critical_audit_services(@existing[..], 1u64, @dependency_attempt[..], @mutable output_ids[..]).status == |policy_and_preparations|::AUDIT_MERGE_ERR_NOT_ROOT);
 

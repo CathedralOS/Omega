@@ -52,6 +52,8 @@ const HALF_U64_LIMIT: u64 = 4611686018427387900u64;
 const BRIDGE_INSPECTION_TOKEN: u64 = 1u64;
 
 public data LockAuditReportOutcome [copy] {
+    complete: bool8;
+    requires_decision: bool8;
     status: u8;
     detail_code: u64;
     missing_target_id: u64;
@@ -134,6 +136,8 @@ machine fail_outcome(
     reaches none
 {
     LockAuditReportOutcome {
+        complete: false,
+        requires_decision: false,
         status: status,
         detail_code: detail_code,
         missing_target_id: missing_target_id,
@@ -2200,6 +2204,8 @@ machine audit_selected_targets_loop(
     let outcome: LockAuditReportOutcome = match target_cursor < selected_count {
         false ->
             LockAuditReportOutcome {
+                complete: false,
+                requires_decision: false,
                 status: LOCK_AUDIT_OK,
                 detail_code: 0u64,
                 missing_target_id: 0u64,
@@ -2383,6 +2389,8 @@ machine audit_omega_lock_v4_in_workspace(
                                                         true -> fail_outcome(LOCK_AUDIT_ERR_FINISH_INSPECTION, finish_res.status as u64, 0u64),
                                                         false ->
                                                             LockAuditReportOutcome {
+                                                                complete: finish_res.complete,
+                                                                requires_decision: finish_res.requires_decision,
                                                                 status: LOCK_AUDIT_OK,
                                                                 detail_code: 0u64,
                                                                 missing_target_id: 0u64,
@@ -2437,93 +2445,216 @@ public machine audit_omega_lock_v4(
     outcome
 }
 
-// Renders a canonical missing-lock inspection report through `inspect_driver`
-// (`package_report_render`) so missing-lock CLI audits share one canonical renderer.
+// Without a lock, run the same selection and report transaction for
+// every requested target. The host is used only for an omitted selection.
 public machine audit_missing_lock_report(
     scratch: @mutable |inspect_driver|::InspectDriverScratch,
-    target_identity: @[u8],
+    requested_ids: @[u64],
+    host_id: u64,
     include_details: bool8,
     max_report_bytes: u64
 ) -> LockAuditReportOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: LockAuditReportOutcome = match |dynamic_buffer|::allocate_zeroed::<u8>(INITIAL_RENDER_POOL_CAPACITY) {
+    let result: LockAuditReportOutcome = match |dynamic_buffer|::allocate_zeroed::<u8>(INITIAL_RENDER_POOL_CAPACITY) {
         |dynamic_buffer|::CreateOutcome::Failed -> fail_outcome(LOCK_AUDIT_ERR_ALLOCATION, 0u64, 0u64),
         |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_pool } -> {
             mutable pool: |dynamic_buffer|::DynamicBuffer<u8> = move raw_pool;
-            mutable pool_used: u64 = 0u64;
-            mutable target_span: |rendering|::TextSpan = empty_span();
-            mutable reason_span: |rendering|::TextSpan = empty_span();
-            let effective_target: @[u8] = match target_identity.length > 0u64 {
-                true -> target_identity,
-                false -> "all"
+            let host: [u64; 1] = [host_id];
+            let selected: @[u64] = match requested_ids.length == 0u64 {
+                true -> @host [..],
+                false -> requested_ids
             };
-            let built_ok: bool8 = pool_append_bytes(@mutable pool, @mutable pool_used, effective_target, @mutable target_span) && pool_append_bytes(
-                @mutable pool,
-                @mutable pool_used,
-                "omega.lock is absent; fresh unaccepted inspection requires review",
-                @mutable reason_span
-            );
-            let pool_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@pool);
-            let result: LockAuditReportOutcome = match !built_ok || pool_used > pool_slice.length {
-                true -> fail_outcome(LOCK_AUDIT_ERR_ALLOCATION, 0u64, 0u64),
-                false -> {
-                    let report_input: |package_report_render|::PackageInspectionReportInput = |package_report_render|::PackageInspectionReportInput {
-                        target_identity: target_span,
-                        has_accepted: false,
-                        accepted_target_matches: false,
-                        accepted_graph: empty_graph_summary(),
-                        has_fresh: false,
-                        requires_review: false,
-                        fresh_graph: empty_graph_summary(),
-                        has_unavailable: true,
-                        unavailable_reason: reason_span,
-                        verbose: include_details
-                    };
-                    let empty_nodes: [|package_report_render|::GraphPackageNode; 0] = [];
-                    let empty_edges: [|package_report_render|::GraphEdgeRow; 0] = [];
-                    let empty_steps: [|package_report_render|::InspectionPathStep; 0] = [];
-                    let empty_acc_occ: [|package_report_render|::AcceptedOccurrenceRow; 0] = [];
-                    let empty_hist: [|package_report_render|::AcceptedHistoricalRow; 0] = [];
-                    let empty_fresh: [|package_report_render|::FreshReviewOccurrenceRow; 0] = [];
-                    let empty_stages: [|package_report_render|::PreparationStageRow; 0] = [];
-                    let empty_reach: [|package_report_render|::PreparationReachEntry; 0] = [];
-                    let empty_settled: [|rendering|::TextSpan; 0] = [];
-                    let empty_sealed: [|package_report|::SealedOutputEntry; 0] = [];
-                    let rendered: |package_report_render|::PackageInspectionReportResult = |inspect_driver|::driver_render_package_report(
-                        scratch,
-                        report_input,
-                        @empty_nodes[..],
-                        @empty_edges[..],
-                        @empty_steps[..],
-                        @empty_acc_occ[..],
-                        @empty_hist[..],
-                        @empty_fresh[..],
-                        @empty_stages[..],
-                        @empty_reach[..],
-                        @empty_settled[..],
-                        @empty_sealed[..],
-                        @pool_slice[0u64..pool_used],
-                        max_report_bytes
+            let outcome: LockAuditReportOutcome = match |dynamic_buffer|::allocate_zeroed::<|inspect_packages|::TargetIdentityEntry>(selected.length) {
+                |dynamic_buffer|::CreateOutcome::Failed -> fail_outcome(LOCK_AUDIT_ERR_ALLOCATION, 0u64, 0u64),
+                |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+                    mutable targets: |dynamic_buffer|::DynamicBuffer<|inspect_packages|::TargetIdentityEntry> = move buffer;
+                    mutable used: u64 = 0u64;
+                    mutable reason: |rendering|::TextSpan = empty_span();
+                    let populated: bool8 = pool_append_bytes(
+                        @mutable pool,
+                        @mutable used,
+                        "omega.lock is absent; fresh unaccepted inspection requires review",
+                        @mutable reason
+                    ) && collect_targets(
+                        selected,
+                        |dynamic_buffer|::as_mut_slice::<|inspect_packages|::TargetIdentityEntry>(@mutable targets),
+                        @mutable pool,
+                        @mutable used,
+                        0u64
                     );
-                    match rendered.status != |package_report|::REPORT_OK {
-                        true -> fail_outcome(LOCK_AUDIT_ERR_RENDER, rendered.status as u64, 0u64),
-                        false ->
-                            LockAuditReportOutcome {
-                                status: LOCK_AUDIT_OK,
-                                detail_code: 0u64,
-                                missing_target_id: 0u64,
-                                targets_rendered: 1u64,
-                                packages_seen: 0u64,
-                                occurrences_seen: 0u64,
-                                report_len: rendered.written_bytes
+                    let bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@pool);
+                    let entries: @[|inspect_packages|::TargetIdentityEntry] = |dynamic_buffer|::as_slice::<|inspect_packages|::TargetIdentityEntry>(@targets);
+                    let report: LockAuditReportOutcome = match populated && used <= bytes.length && entries.length == selected.length && entries.length > 0u64 {
+                        false -> fail_outcome(LOCK_AUDIT_ERR_BEGIN_INSPECTION, 0u64, 0u64),
+                        true -> {
+                            let absent: [|inspect_packages|::TargetIdentityEntry; 0] = [];
+                            let digest: [u8; 32] = zero_value::<[u8; 32]>();
+                            let root: |inspect_packages|::RootSourceRequestSummary = zero_value::<|inspect_packages|::RootSourceRequestSummary>();
+                            let begin: |inspect_packages|::BeginInspectionResult = |inspect_driver|::driver_begin_package_inspection(
+                                scratch,
+                                BRIDGE_INSPECTION_TOKEN,
+                                include_details,
+                                true,
+                                @digest,
+                                false,
+                                @digest,
+                                entries,
+                                false,
+                                @absent[..],
+                                false,
+                                @root,
+                                empty_span(),
+                                @digest,
+                                false,
+                                entries[0u64],
+                                max_report_bytes,
+                                @bytes[..used]
+                            );
+                            match begin.status == |inspect_packages|::INSPECT_OK {
+                                false -> fail_outcome(LOCK_AUDIT_ERR_BEGIN_INSPECTION, begin.status as u64, begin.offending_target_id as u64),
+                                true -> review_unlocked_targets(scratch, @bytes[..used], reason, include_details, begin.target_count, 0u64)
                             }
-                    }
+                        }
+                    };
+                    |dynamic_buffer|::release::<|inspect_packages|::TargetIdentityEntry>(move targets);
+                    report
                 }
             };
             |dynamic_buffer|::release::<u8>(move pool);
-            result
+            outcome
         }
     };
-    outcome
+    result
+
+    machine collect_targets(
+        ids: @[u64],
+        entries: @mutable [|inspect_packages|::TargetIdentityEntry],
+        pool: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        used: @mutable u64,
+        index: u64
+    ) -> bool8
+        requires index <= ids.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by ids.length - index
+    {
+        let appended: bool8 = match index < ids.length && index < entries.length {
+            false -> false,
+            true -> {
+                let target: u64 = ids[index];
+                let identity: @[u8] = |lockfile_wire|::target_profile_identity_bytes(target);
+                mutable span: |rendering|::TextSpan = empty_span();
+                match target != |lockfile_wire|::TARGET_NONE && target <= |lockfile_wire|::LAST_TARGET_ID && identity.length > 0u64 && pool_append_bytes(
+                        pool,
+                        used,
+                        identity,
+                        @mutable span
+                    ) {
+                    false -> false,
+                    true -> {
+                        entries[index] = |inspect_packages|::TargetIdentityEntry { target_id: target as u32, identity_span: span };
+                        true
+                    }
+                }
+            }
+        };
+        transition index < ids.length && appended {
+            true -> collect_targets(ids, entries, pool, used, index + 1u64),
+            false -> index == ids.length
+        }
+    }
+}
+
+machine review_unlocked_targets(
+    scratch: @mutable |inspect_driver|::InspectDriverScratch,
+    pool: @[u8],
+    reason: |rendering|::TextSpan,
+    include_details: bool8,
+    count: u64,
+    index: u64
+) -> LockAuditReportOutcome
+    requires index <= count
+    reaches |virtual_memory|::OsPageMemory
+    terminates by count - index
+{
+    mutable target: |inspect_packages|::TargetIdentityEntry = zero_value::<|inspect_packages|::TargetIdentityEntry>();
+    let outcome: LockAuditReportOutcome = match {
+        index == count -> {
+            let digest: [u8; 32] = zero_value::<[u8; 32]>();
+            let finished: |inspect_packages|::PackageInspectionOutcome = |inspect_driver|::driver_finish_package_inspection(scratch, @digest, false, @digest);
+            match finished.status == |inspect_packages|::INSPECT_OK {
+                true ->
+                    LockAuditReportOutcome {
+                        status: LOCK_AUDIT_OK,
+                        complete: finished.complete,
+                        requires_decision: finished.requires_decision,
+                        targets_rendered: count,
+                        report_len: finished.report_len,
+                        ..
+                    },
+                false -> fail_outcome(LOCK_AUDIT_ERR_FINISH_INSPECTION, finished.status as u64, 0u64)
+            }
+        },
+        !load_selected_target_entry(scratch, index, @mutable target) -> fail_outcome(LOCK_AUDIT_ERR_BEGIN_INSPECTION, 0u64, 0u64),
+        _ -> {
+            let review: |inspect_packages|::TargetSourcesReviewInput = |inspect_packages|::TargetSourcesReviewInput {
+                target: target,
+                sources_available: false,
+                sources_identity_token: BRIDGE_INSPECTION_TOKEN,
+                has_accepted_baseline: false,
+                local_graph_matches: false,
+                fresh_review_succeeded: false,
+                target_requires_decision: false,
+                unavailable_reason_span: reason,
+                has_explicit_unavailable_reason: true
+            };
+            let report_input: |package_report_render|::PackageInspectionReportInput = |package_report_render|::PackageInspectionReportInput {
+                target_identity: target.identity_span,
+                has_accepted: false,
+                accepted_target_matches: false,
+                accepted_graph: empty_graph_summary(),
+                has_fresh: false,
+                requires_review: false,
+                fresh_graph: empty_graph_summary(),
+                has_unavailable: true,
+                unavailable_reason: reason,
+                verbose: include_details
+            };
+            let empty_nodes: [|package_report_render|::GraphPackageNode; 0] = [];
+            let empty_edges: [|package_report_render|::GraphEdgeRow; 0] = [];
+            let empty_steps: [|package_report_render|::InspectionPathStep; 0] = [];
+            let empty_acc_occ: [|package_report_render|::AcceptedOccurrenceRow; 0] = [];
+            let empty_hist: [|package_report_render|::AcceptedHistoricalRow; 0] = [];
+            let empty_fresh: [|package_report_render|::FreshReviewOccurrenceRow; 0] = [];
+            let empty_stages: [|package_report_render|::PreparationStageRow; 0] = [];
+            let empty_reach: [|package_report_render|::PreparationReachEntry; 0] = [];
+            let empty_settled: [|rendering|::TextSpan; 0] = [];
+            let empty_sealed: [|package_report|::SealedOutputEntry; 0] = [];
+            let rendered: |inspect_packages|::ReviewTargetResult = |inspect_driver|::driver_review_package_inspection_target(
+                scratch,
+                @review,
+                report_input,
+                @empty_nodes[..],
+                @empty_edges[..],
+                @empty_steps[..],
+                @empty_acc_occ[..],
+                @empty_hist[..],
+                @empty_fresh[..],
+                @empty_stages[..],
+                @empty_reach[..],
+                @empty_settled[..],
+                @empty_sealed[..],
+                pool
+            );
+
+            match rendered.status == |inspect_packages|::INSPECT_OK {
+                true -> LockAuditReportOutcome { status: LOCK_AUDIT_OK, .. },
+                false -> fail_outcome(LOCK_AUDIT_ERR_RENDER, rendered.render_status as u64, 0u64)
+            }
+        }
+    };
+    transition index < count && outcome.status == LOCK_AUDIT_OK {
+        true -> review_unlocked_targets(scratch, pool, reason, include_details, count, index + 1u64),
+        false -> outcome
+    }
 }

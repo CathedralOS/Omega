@@ -1679,11 +1679,12 @@ public machine pm_review_audit_omega_lock_v4(
 
 public machine pm_review_audit_missing_lock(
     scratch: @mutable |pm_insp_drv|::InspectDriverScratch,
-    target_identity: @[u8],
+    requested_ids: @[u64],
+    host_id: u64,
     include_details: bool8,
     max_report_bytes: u64
 ) -> |pm_lock_audit|::LockAuditReportOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    |pm_lock_audit|::audit_missing_lock_report(scratch, target_identity, include_details, max_report_bytes)
+    |pm_lock_audit|::audit_missing_lock_report(scratch, requested_ids, host_id, include_details, max_report_bytes)
 }

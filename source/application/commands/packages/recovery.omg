@@ -2555,9 +2555,8 @@ public data AuditSnapshot [copy] {
     case Pending;
     case Journal(length: u64);
     case MissingBuild(has_lock: bool8);
-    case MissingLock;
     case NeedsStorage(required: u64);
-    case Ready(length: u64);
+    case Ready(has_lock: bool8, lock_length: u64, build_length: u64);
 }
 
 // No reader creates the state directory. Recheck its absence after reading
@@ -2596,7 +2595,11 @@ machine audit_pair<'path>(
         _ -> {
             let build: |custody|::HostStatOutcome = blocks? |custody|::stat_path(lease.root, "build.omg", false);
             let lock: Observation = blocks? observe(lease.root, "omega.lock", buffer);
-            let current: |custody|::HostStatOutcome = blocks? |custody|::stat_path(lease.root, "build.omg", false);
+            // Retain the observed pair together. An absent lock differs from an empty file.
+            let declaration: Observation = match lock.ok && lock.length <= buffer.length {
+                true -> blocks? observe(lease.root, "build.omg", @mutable buffer[lock.length..]),
+                false -> Observation { ok: false, .. }
+            };
             let journal: |custody|::HostStatOutcome = blocks? |custody|::stat_path(lease.root, "build/package-manager/pending", false);
             let valid: bool8 = blocks? unchanged(lease);
             match {
@@ -2604,10 +2607,16 @@ machine audit_pair<'path>(
                 !missing(journal) -> AuditSnapshot::Pending,
                 regular(lock.info) && lock.info.size_bytes > buffer.length -> AuditSnapshot::NeedsStorage { required: lock.info.size_bytes },
                 !lock.ok -> AuditSnapshot::Unavailable,
-                missing(build) && missing(current) -> AuditSnapshot::MissingBuild { has_lock: lock.present },
-                !regular(build) || !same(build, current) || build.size_bytes != current.size_bytes -> AuditSnapshot::Unavailable,
-                !lock.present -> AuditSnapshot::MissingLock,
-                _ -> AuditSnapshot::Ready { length: lock.length }
+                missing(build) && missing(declaration.info) -> AuditSnapshot::MissingBuild { has_lock: lock.present },
+                !regular(build) || !same(build, declaration.info) || build.size_bytes != declaration.info.size_bytes -> AuditSnapshot::Unavailable,
+                lock.length > buffer.length || build.size_bytes > 18446744073709551615u64 - lock.length -> AuditSnapshot::Unavailable,
+                build.size_bytes > buffer.length - lock.length -> AuditSnapshot::NeedsStorage { required: lock.length + build.size_bytes },
+                !declaration.ok || !declaration.present -> AuditSnapshot::Unavailable,
+                _ -> AuditSnapshot::Ready {
+                        has_lock: lock.present,
+                        lock_length: lock.length,
+                        build_length: declaration.length
+                    }
             }
         }
     };

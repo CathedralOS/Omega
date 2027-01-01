@@ -598,7 +598,8 @@ public machine enforce_live_product_policies(
     buffers: @|tickets|::ActivationBuffers,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     lowered: @|ir|::LoweredProgram,
-    verdict_admitted: bool8
+    verdict_admitted: bool8,
+    audit_ids: @mutable [u64]
 ) -> LivePolicyOutcome
     reaches |virtual_memory|::OsPageMemory
 {
@@ -620,7 +621,7 @@ public machine enforce_live_product_policies(
                     let pool: @[u8] = @host.service_paths[..host.service_bytes];
                     let audit_outcome: LivePolicyOutcome = match !has_audits {
                         true -> LivePolicyOutcome::Admitted { audit_count: 0u64, exclusion_count: 0u64 },
-                        false -> enforce_audits_dynamic(is_root_activation, host, buffers, pool, audit_spans, resolved)
+                        false -> enforce_audits_dynamic(is_root_activation, host, buffers, pool, audit_spans, resolved, audit_ids)
                     };
                     match audit_outcome {
                         LivePolicyOutcome::Admitted { audit_count,.. } ->
@@ -641,7 +642,8 @@ public machine enforce_live_product_policies(
         buffers: @|tickets|::ActivationBuffers,
         pool: @[u8],
         recorded: @[|paths|::PathSpan],
-        resolved: @|symbols|::ResolvedSyntaxSideTable
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        audit_ids: @mutable [u64]
     ) -> LivePolicyOutcome
         reaches |virtual_memory|::OsPageMemory
     {
@@ -653,14 +655,12 @@ public machine enforce_live_product_policies(
             |dynamic_buffer|::CreateOutcome::Failed -> LivePolicyOutcome::Capacity,
             |dynamic_buffer|::CreateOutcome::Ok { buffer as regs_raw } -> {
                 mutable regs_buf: |dynamic_buffer|::DynamicBuffer<|review_policy|::CriticalAuditRegistration> = move regs_raw;
-                let result: LivePolicyOutcome = match |dynamic_buffer|::allocate_zeroed::<u64>(alloc_count) {
-                    |dynamic_buffer|::CreateOutcome::Failed -> LivePolicyOutcome::Capacity,
-                    |dynamic_buffer|::CreateOutcome::Ok { buffer as ids_raw } -> {
-                        mutable ids_buf: |dynamic_buffer|::DynamicBuffer<u64> = move ids_raw;
-                        let regs_mut: @mutable [|review_policy|::CriticalAuditRegistration] = |dynamic_buffer|::as_mut_slice::<|review_policy|::CriticalAuditRegistration>(@mutable regs_buf);
-                        let _audit_built: bool8 = build_audit_registrations(pool, recorded, resolved, is_root_activation, regs_mut, 0u64);
-                        let regs_view: @[|review_policy|::CriticalAuditRegistration] = |dynamic_buffer|::as_slice::<|review_policy|::CriticalAuditRegistration>(@regs_buf);
-                        let ids_mut: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable ids_buf);
+                let regs_mut: @mutable [|review_policy|::CriticalAuditRegistration] = |dynamic_buffer|::as_mut_slice::<|review_policy|::CriticalAuditRegistration>(@mutable regs_buf);
+                let built: bool8 = recorded.length <= regs_mut.length && build_audit_registrations(pool, recorded, resolved, is_root_activation, regs_mut, 0u64);
+                let regs_view: @[|review_policy|::CriticalAuditRegistration] = |dynamic_buffer|::as_slice::<|review_policy|::CriticalAuditRegistration>(@regs_buf);
+                let result: LivePolicyOutcome = match built && recorded.length <= regs_view.length && recorded.length <= audit_ids.length {
+                    false -> LivePolicyOutcome::Capacity,
+                    true -> {
                         let empty_existing: [u64; 0] = [];
                         let verdict: |review_policy|::AuditMergeResult = enforce_root_audit_services(
                             is_root_activation,
@@ -669,14 +669,12 @@ public machine enforce_live_product_policies(
                             @empty_existing[..],
                             0u64,
                             @regs_view[..recorded.length],
-                            ids_mut
+                            audit_ids
                         );
-                        let merged: LivePolicyOutcome = match verdict.status == |review_policy|::AUDIT_MERGE_OK {
+                        match verdict.status == |review_policy|::AUDIT_MERGE_OK {
                             true -> LivePolicyOutcome::Admitted { audit_count: verdict.count, exclusion_count: 0u64 },
                             false -> LivePolicyOutcome::AuditServiceRefused { status: verdict.status, failing_index: verdict.failing_index }
-                        };
-                        |dynamic_buffer|::release::<u64>(move ids_buf);
-                        merged
+                        }
                     }
                 };
                 |dynamic_buffer|::release::<|review_policy|::CriticalAuditRegistration>(move regs_buf);

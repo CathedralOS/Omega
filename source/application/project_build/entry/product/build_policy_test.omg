@@ -524,20 +524,33 @@ public machine test_live_product_policy_enforcement_and_crash_twins(
         check(|tickets|::dispatch(@mutable host, @mutable buffers.session_buffers.activation, owner, aud_sel, |tickets|::Arguments::Unsigned { ticket: 1u64 }) in |tickets|::Result::Unit);
         check(|tickets|::finish(@mutable host, @mutable buffers.session_buffers.activation, owner, true) in |tickets|::Completion::Returned);
 
+        mutable audit_ids: [u64; 1];
         let admitted: |policy|::LivePolicyOutcome = |policy|::enforce_live_product_policies(
             true,
             @host,
             @buffers.session_buffers.activation,
             resolved,
             lowered,
-            true
+            true,
+            @mutable audit_ids[..]
         );
         check(
             match admitted {
-                |policy|::LivePolicyOutcome::Admitted { audit_count, exclusion_count } -> audit_count == 1u64 && exclusion_count == 1u64,
+                |policy|::LivePolicyOutcome::Admitted { audit_count, exclusion_count } -> audit_count == 1u64 && exclusion_count == 1u64 && audit_ids[0] == 1u64,
                 _ -> false
             }
         );
+
+        let undersized: |policy|::LivePolicyOutcome = |policy|::enforce_live_product_policies(
+            true,
+            @host,
+            @buffers.session_buffers.activation,
+            resolved,
+            lowered,
+            true,
+            @mutable audit_ids[..0u64]
+        );
+        check(undersized in |policy|::LivePolicyOutcome::Capacity);
 
         // 2. Negative twin (AUD3-11): child Build declaring `audit_service` fails closed with NOT_ROOT.
         let child_audit: |policy|::LivePolicyOutcome = |policy|::enforce_child_audit_policy(@host, @buffers.session_buffers.activation);
@@ -566,7 +579,8 @@ public machine test_live_product_policy_enforcement_and_crash_twins(
             @buffers.session_buffers.activation,
             resolved,
             lowered,
-            true
+            true,
+            @mutable audit_ids[..]
         );
         check(
             match refused_excl {
@@ -594,7 +608,8 @@ public machine test_live_product_policy_enforcement_and_crash_twins(
             @buffers.session_buffers.activation,
             resolved,
             lowered,
-            true
+            true,
+            @mutable audit_ids[..]
         );
         check(
             match refused_audit {

@@ -1786,8 +1786,8 @@ machine test_lock_audit_bridge_positive_and_negative_twins()
                 |inspect_packages|::INSPECT_MAXIMUM_REPORT_BYTES
             );
             let all_bytes: @[u8] = |inspect_driver|::inspect_scratch_report_bytes(@scratch);
-            let pos_all_ok: bool8 = all_res.status == |lock_audit_bridge|::LOCK_AUDIT_OK && all_res.targets_rendered == 2u64 && all_res.packages_seen == 4u64
-                && all_res.occurrences_seen == 2u64 && all_res.report_len == all_bytes.length && contains_bytes(
+            let pos_all_ok: bool8 = !all_res.complete && !all_res.requires_decision && all_res.status == |lock_audit_bridge|::LOCK_AUDIT_OK && all_res.targets_rendered == 2u64
+                && all_res.packages_seen == 4u64 && all_res.occurrences_seen == 2u64 && all_res.report_len == all_bytes.length && contains_bytes(
                 all_bytes,
                 "target omega.target-profile.v1:linux_x86_64\n"
             ) && contains_bytes(all_bytes, "target omega.target-profile.v1:macos_arm64\n") && contains_bytes(all_bytes, "policy-summary:") && contains_bytes(
@@ -1809,24 +1809,56 @@ machine test_lock_audit_bridge_positive_and_negative_twins()
                 |inspect_packages|::INSPECT_MAXIMUM_REPORT_BYTES
             );
             let filt_bytes: @[u8] = |inspect_driver|::inspect_scratch_report_bytes(@scratch);
-            let pos_filt_ok: bool8 = filt_res.status == |lock_audit_bridge|::LOCK_AUDIT_OK && filt_res.targets_rendered == 1u64 && filt_res.packages_seen == 2u64
-                && filt_res.occurrences_seen == 1u64 && contains_bytes(filt_bytes, "target omega.target-profile.v1:macos_arm64\n") && !contains_bytes(
+            let pos_filt_ok: bool8 = !filt_res.complete && !filt_res.requires_decision && filt_res.status == |lock_audit_bridge|::LOCK_AUDIT_OK
+                && filt_res.targets_rendered == 1u64 && filt_res.packages_seen == 2u64 && filt_res.occurrences_seen == 1u64 && contains_bytes(
                 filt_bytes,
-                "target omega.target-profile.v1:linux_x86_64\n"
-            ) && !contains_bytes(filt_bytes, "policy-summary:");
+                "target omega.target-profile.v1:macos_arm64\n"
+            ) && !contains_bytes(filt_bytes, "target omega.target-profile.v1:linux_x86_64\n") && !contains_bytes(filt_bytes, "policy-summary:");
 
             // Positive 3: missing-lock canonical report via package_report_render.
             let missing_res: |lock_audit_bridge|::LockAuditReportOutcome = |lock_audit_bridge|::audit_missing_lock_report(
                 @mutable scratch,
-                "omega.target-profile.v1:linux_x86_64",
+                @empty_req[..],
+                |lockfile_wire|::TARGET_LINUX_X86_64,
                 false,
                 |inspect_packages|::INSPECT_MAXIMUM_REPORT_BYTES
             );
             let missing_bytes: @[u8] = |inspect_driver|::inspect_scratch_report_bytes(@scratch);
-            let pos_missing_ok: bool8 = missing_res.status == |lock_audit_bridge|::LOCK_AUDIT_OK && missing_res.targets_rendered == 1u64 && contains_bytes(
+            let pos_missing_ok: bool8 = !missing_res.complete && !missing_res.requires_decision && missing_res.status == |lock_audit_bridge|::LOCK_AUDIT_OK
+                && missing_res.targets_rendered == 1u64 && contains_bytes(missing_bytes, "target omega.target-profile.v1:linux_x86_64\n") && contains_bytes(
                 missing_bytes,
-                "target omega.target-profile.v1:linux_x86_64\n"
-            ) && contains_bytes(missing_bytes, "fresh-analysis unavailable:") && contains_bytes(missing_bytes, "accepted none\naccepted-policy none\n");
+                "fresh-analysis unavailable:"
+            ) && contains_bytes(missing_bytes, "accepted none\naccepted-policy none\n");
+
+            let requested: [u64; 2] = [
+                |lockfile_wire|::TARGET_MACOS_ARM64,
+                |lockfile_wire|::TARGET_LINUX_X86_64
+            ];
+            let multiple: |lock_audit_bridge|::LockAuditReportOutcome = |lock_audit_bridge|::audit_missing_lock_report(
+                @mutable scratch,
+                @requested[..],
+                |lockfile_wire|::TARGET_WINDOWS_X86_64,
+                false,
+                |inspect_packages|::INSPECT_MAXIMUM_REPORT_BYTES
+            );
+            let sections: @[u8] = |inspect_driver|::inspect_scratch_report_bytes(@scratch);
+            require_true(multiple.status == |lock_audit_bridge|::LOCK_AUDIT_OK && !multiple.complete && multiple.targets_rendered == 2u64 && multiple.report_len == sections.length
+                && contains_bytes(sections, "target omega.target-profile.v1:linux_x86_64\n") && contains_bytes(
+                sections,
+                "target omega.target-profile.v1:macos_arm64\n"
+            ) && !contains_bytes(sections, "target all\n"));
+            let duplicates: [u64; 2] = [
+                |lockfile_wire|::TARGET_MACOS_ARM64,
+                |lockfile_wire|::TARGET_MACOS_ARM64
+            ];
+            let duplicate: |lock_audit_bridge|::LockAuditReportOutcome = |lock_audit_bridge|::audit_missing_lock_report(
+                @mutable scratch,
+                @duplicates[..],
+                |lockfile_wire|::TARGET_LINUX_X86_64,
+                false,
+                |inspect_packages|::INSPECT_MAXIMUM_REPORT_BYTES
+            );
+            require_true(duplicate.status == |lock_audit_bridge|::LOCK_AUDIT_ERR_BEGIN_INSPECTION && duplicate.detail_code == (|inspect_packages|::INSPECT_ERR_DUPLICATE_TARGET as u64));
 
             // Negative twin 1: malformed/truncated omega.lock -> LOCK_AUDIT_ERR_INVALID_LOCK.
             let neg_invalid: |lock_audit_bridge|::LockAuditReportOutcome = |lock_audit_bridge|::audit_omega_lock_v4(

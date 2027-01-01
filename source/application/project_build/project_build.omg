@@ -459,6 +459,7 @@ machine set_child_library_zero(
 }
 
 public data BuildBuffers [linear] {
+    product_audit_ids: |dynamic_buffer|::DynamicBuffer<u64>;
     directories: |mapped|::Installation;
     root_session: |installed|::SessionBuffers;
     child_session: |installed|::SessionBuffers;
@@ -1029,30 +1030,57 @@ machine allocate_child_package_closures(
                     BuildBuffersOutcome::Failed
                 },
                 |packages|::ClosureBuffersOutcome::Ok { buffers as child_dep_packages } ->
-                    BuildBuffersOutcome::Ok {
-                        buffers: BuildBuffers {
-                            directories: |mapped|::Installation::Absent,
-                            root_session: move root_session,
-                            child_session: move child_session,
-                            child_manifest: move child_manifest,
-                            child_plan: move child_plan,
-                            product_manifest: move product_manifest,
-                            product_plan: move product_plan,
-                            subject_manifest: move subject_manifest,
-                            subject_plan: move subject_plan,
-                            cursor_spellings: move cursor_spellings,
-                            bundled_buffers: move bundled_buffers,
-                            child_scopes: move child_scopes,
-                            build_prelude: move build_prelude,
-                            child_selections: move child_selections,
-                            child_slots: move child_slots,
-                            child_candidates: move child_candidates,
-                            product_providers: move product_providers,
-                            child_nested_host: move child_nested_host,
-                            child_query_trace: move child_query_trace,
-                            child_packages: move child_packages,
-                            child_dep_packages: move child_dep_packages
-                        }
+                    match |dynamic_buffer|::allocate::<u64>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |packages|::release_closure_buffers(move child_dep_packages);
+                            |packages|::release_closure_buffers(move child_packages);
+                            |tracked|::release_trace_buffers(move child_query_trace);
+                            |requests|::release_host_buffers(move child_nested_host);
+                            |returned_providers|::release_buffers(move product_providers);
+                            |children|::workspace_release(move child_candidates);
+                            release_child_slot_buffers(move child_slots);
+                            |child_selections|::retained_release(move child_selections);
+                            |build_sources|::release_build_prelude(move build_prelude);
+                            |scope|::release_buffers(move child_scopes);
+                            |bundled|::release_workspace_buffers(move bundled_buffers);
+                            |dynamic_buffer|::release::<u8>(move cursor_spellings);
+                            |planner|::release_dynamic_plan_buffers(move subject_plan);
+                            |planner|::release_dynamic_manifest_buffers(move subject_manifest);
+                            |planner|::release_dynamic_plan_buffers(move product_plan);
+                            |planner|::release_dynamic_manifest_buffers(move product_manifest);
+                            |planner|::release_dynamic_plan_buffers(move child_plan);
+                            |planner|::release_dynamic_manifest_buffers(move child_manifest);
+                            |installed|::release_session_buffers(move child_session);
+                            |installed|::release_session_buffers(move root_session);
+                            BuildBuffersOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as product_audit_ids } ->
+                            BuildBuffersOutcome::Ok {
+                                buffers: BuildBuffers {
+                                    product_audit_ids: move product_audit_ids,
+                                    directories: |mapped|::Installation::Absent,
+                                    root_session: move root_session,
+                                    child_session: move child_session,
+                                    child_manifest: move child_manifest,
+                                    child_plan: move child_plan,
+                                    product_manifest: move product_manifest,
+                                    product_plan: move product_plan,
+                                    subject_manifest: move subject_manifest,
+                                    subject_plan: move subject_plan,
+                                    cursor_spellings: move cursor_spellings,
+                                    bundled_buffers: move bundled_buffers,
+                                    child_scopes: move child_scopes,
+                                    build_prelude: move build_prelude,
+                                    child_selections: move child_selections,
+                                    child_slots: move child_slots,
+                                    child_candidates: move child_candidates,
+                                    product_providers: move product_providers,
+                                    child_nested_host: move child_nested_host,
+                                    child_query_trace: move child_query_trace,
+                                    child_packages: move child_packages,
+                                    child_dep_packages: move child_dep_packages
+                                }
+                            }
                     }
             }
     };
@@ -1081,6 +1109,7 @@ public machine release_build_buffers(
     reaches |virtual_memory|::OsPageMemory
 {
     let {
+        product_audit_ids,
         directories,
         root_session,
         child_session,
@@ -1103,6 +1132,7 @@ public machine release_build_buffers(
         child_packages,
         child_dep_packages
     } = move buffers;
+    |dynamic_buffer|::release::<u64>(move product_audit_ids);
     |mapped|::finish(move directories);
     |packages|::release_closure_buffers(move child_dep_packages);
     |packages|::release_closure_buffers(move child_packages);
@@ -7201,7 +7231,7 @@ machine prepare_after_admission(
                             product.machine_id = 0;
                             false
                         },
-                        !admit_build_policies(command, root_display, @execution.dependencies.host.roots, @buffers.root_session.activation, product_checked) -> {
+                        !admit_build_policies(command, root_display, @execution.dependencies.host.roots, @buffers.root_session.activation, product_checked, @mutable buffers.product_audit_ids) -> {
                             product.machine_id = 0;
                             false
                         },
@@ -7226,20 +7256,34 @@ machine admit_build_policies(
     path: @[u8],
     host: @|tickets|::Activation,
     activation_buffers: @|tickets|::ActivationBuffers,
-    product_checked: @|frontend|::Stage06Workspace
+    product_checked: @|frontend|::Stage06Workspace,
+    audit_ids: @mutable |dynamic_buffer|::DynamicBuffer<u64>
 ) -> bool8
     reaches |process|::StandardError + |virtual_memory|::OsPageMemory
 {
-    let verdict: |build_policy|::LivePolicyOutcome = |build_policy|::enforce_live_product_policies(
-        true,
-        host,
-        activation_buffers,
-        @product_checked.resolved,
-        @product_checked.lowered,
-        product_checked.verdict.admitted
-    );
+    |dynamic_buffer|::clear::<u64>(audit_ids);
+    let required: u64 = |tickets|::service_audit_paths_slice(activation_buffers).length;
+    let verdict: |build_policy|::LivePolicyOutcome = match |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(audit_ids, required) {
+        false -> |build_policy|::LivePolicyOutcome::Capacity,
+        true ->
+            |build_policy|::enforce_live_product_policies(
+                true,
+                host,
+                activation_buffers,
+                @product_checked.resolved,
+                @product_checked.lowered,
+                product_checked.verdict.admitted,
+                |dynamic_buffer|::as_mut_slice::<u64>(audit_ids)
+            )
+    };
+    let count: u64 = match verdict {
+        |build_policy|::LivePolicyOutcome::Admitted { audit_count,.. } -> audit_count,
+        _ -> 0u64
+    };
+    |dynamic_buffer|::truncate::<u64>(audit_ids, count);
+    let retained: bool8 = count == |dynamic_buffer|::len::<u64>(audit_ids);
     transition verdict {
-        |build_policy|::LivePolicyOutcome::Admitted { .. } -> true,
+        |build_policy|::LivePolicyOutcome::Admitted { .. } -> retained,
         |build_policy|::LivePolicyOutcome::AuditServiceRefused { .. } ->
             fail_child(command, path, "Build::audit_service requires a resolved boundary trait declared on the root Application Build"),
         |build_policy|::LivePolicyOutcome::ServiceExclusionRefused { .. } -> fail_child(command, path, "Product violates an executed Build behavior exclusion"),

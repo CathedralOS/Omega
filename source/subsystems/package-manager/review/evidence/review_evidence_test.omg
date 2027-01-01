@@ -155,13 +155,15 @@ machine make_public_callable_summary(
         supply: |baseline|::CALLABLE_SUPPLY_CHECKED_BODY,
         target_context_id: 1u64,
         has_declared_reach: true,
-        declared_reach_start: 0u64,
-        declared_reach_len: 2u64,
+        published_reach_start: 0u64,
+        published_reach_len: 2u64,
         has_realized_reach: true,
         realized_reach_start: 2u64,
         realized_reach_len: 1u64,
         concrete_reach_start: 3u64,
         concrete_reach_len: 1u64,
+        indirect_reach_start: 0u64,
+        indirect_reach_len: 0u64,
         type_param_start: 0u64,
         type_param_len: 2u64,
         signature_hash: 111u64,
@@ -899,13 +901,15 @@ public machine test_baseline_validation_external_and_capabilities(
         supply: |baseline|::CALLABLE_SUPPLY_EXTERNAL_REALIZATION,
         target_context_id: 1u64,
         has_declared_reach: false,
-        declared_reach_start: 0u64,
-        declared_reach_len: 0u64,
+        published_reach_start: 0u64,
+        published_reach_len: 0u64,
         has_realized_reach: false,
         realized_reach_start: 0u64,
         realized_reach_len: 0u64,
         concrete_reach_start: 0u64,
         concrete_reach_len: 0u64,
+        indirect_reach_start: 0u64,
+        indirect_reach_len: 0u64,
         type_param_start: 0u64,
         type_param_len: 0u64,
         signature_hash: 333u64,
@@ -1084,16 +1088,18 @@ public machine test_baseline_semantic_demands_assumptions_and_audits(
         service_id: 77u64
     };
     let new_audits: [u64; 3] = [20u64, 20u64, 99u64];
+    mutable exposed: [bool8; 3];
     let apply_outcome: |baseline|::AuditApplyResult = |baseline|::apply_service_audit_policy(
         @callables[..],
         @service_pool[..],
         @new_audits[..],
+        @mutable exposed[..],
         @mutable dangerous_buffer[..],
         2u64,
         @mutable slack_buffer[..],
         1u64
     );
-    assert_true(apply_outcome.dangerous_count == 2u64 && apply_outcome.slack_count == 1u64);
+    assert_true(apply_outcome.ok && apply_outcome.dangerous_count == 2u64 && apply_outcome.slack_count == 1u64);
     assert_true(dangerous_buffer[0].class == |baseline|::DANGEROUS_CLASS_FILESYSTEM && dangerous_buffer[1].class == |baseline|::DANGEROUS_CLASS_CONSUMER_AUDIT
         && dangerous_buffer[1].service_id == 20u64);
     assert_true(slack_buffer[0].class == |baseline|::DANGEROUS_CLASS_CONSUMER_AUDIT && slack_buffer[0].callable_id == 100u64 && slack_buffer[0].service_id == 20u64);
@@ -2127,4 +2133,94 @@ public machine test_membership_worklist_with_scratch_exceeds_128_frames(
         "25:callback-static-parameter4:Host1:0",
         @mutable sufficient_stack[..]
     ) == |text_encoder|::MEM_OK);
+}
+
+// Declassification is a registered service identity, like every other
+// ConsumerAudit service. Inferred and indirect exposure never create slack.
+public machine test_declassification_policy(
+    _buffers: @mutable ReviewEvidenceTestBufs
+)
+    satisfies ReviewEvidenceTests::run
+    crashes? Trap
+{
+    let declassification: u64 = 20u64;
+    let pool: [u64; 3] = [10u64, declassification, 30u64];
+    let registrations: [u64; 3] = [10u64, declassification, 30u64];
+    mutable first: |baseline|::CallableSummary = make_public_callable_summary(100u64);
+    first.realized_reach_len = 0u64;
+    first.concrete_reach_len = 0u64;
+    first.concrete_reach_start = 0u64;
+    mutable second: |baseline|::CallableSummary = first;
+    second.identity_id = 200u64;
+    mutable inferred: |baseline|::CallableSummary = first;
+    inferred.identity_id = 300u64;
+    inferred.has_declared_reach = false;
+    inferred.indirect_reach_start = 2u64;
+    inferred.indirect_reach_len = 1u64;
+    let callables: [|baseline|::CallableSummary; 3] = [first, second, inferred];
+    mutable exposed: [bool8; 3];
+    mutable dangers: [|baseline|::DangerousAuthorityRow; 4];
+    mutable unused: [|baseline|::DangerousAuthoritySlackRow; 4];
+    dangers[0] = |baseline|::DangerousAuthorityRow {
+        class: |baseline|::DANGEROUS_CLASS_NETWORK,
+        service_id: 10u64
+    };
+    let report: |baseline|::AuditApplyResult = |baseline|::apply_service_audit_policy(
+        @callables[..],
+        @pool[..],
+        @registrations[..],
+        @mutable exposed[..],
+        @mutable dangers[..],
+        1u64,
+        @mutable unused[..],
+        0u64
+    );
+    assert_true(report.ok && report.dangerous_count == 4u64 && report.slack_count == 4u64);
+    assert_true(dangers[1].service_id == declassification && dangers[2].service_id == 30u64 && dangers[3].class == |baseline|::DANGEROUS_CLASS_NETWORK);
+    assert_true(unused[1].callable_id == 100u64 && unused[1].service_id == declassification && unused[2].callable_id == 200u64);
+    assert_true(|baseline|::validate_dangerous_capabilities_and_slack(@callables[..], @pool[..], @registrations[..], @dangers[..], @unused[..]) == |baseline|::BASELINE_OK);
+    let inferred_only: |baseline|::AuditApplyResult = |baseline|::apply_service_audit_policy(
+        @callables[2u64..],
+        @pool[..],
+        @registrations[1u64..],
+        @mutable exposed[..],
+        @mutable dangers[..],
+        0u64,
+        @mutable unused[..],
+        0u64
+    );
+    assert_true(inferred_only.ok && inferred_only.dangerous_count == 2u64 && inferred_only.slack_count == 0u64);
+    let no_release: |baseline|::AuditApplyResult = |baseline|::apply_service_audit_policy(
+        @callables[..0u64],
+        @pool[..],
+        @registrations[..],
+        @mutable exposed[..],
+        @mutable dangers[..],
+        2u64,
+        @mutable unused[..],
+        0u64
+    );
+    assert_true(no_release.ok && no_release.dangerous_count == 0u64 && no_release.slack_count == 0u64);
+    let missing_capability: |baseline|::AuditApplyResult = |baseline|::apply_service_audit_policy(
+        @callables[..],
+        @pool[..],
+        @registrations[..],
+        @mutable exposed[..],
+        @mutable dangers[..2u64],
+        0u64,
+        @mutable unused[..],
+        0u64
+    );
+    assert_true(!missing_capability.ok);
+    let missing_slack: |baseline|::AuditApplyResult = |baseline|::apply_service_audit_policy(
+        @callables[..],
+        @pool[..],
+        @registrations[..],
+        @mutable exposed[..],
+        @mutable dangers[..],
+        0u64,
+        @mutable unused[..3u64],
+        0u64
+    );
+    assert_true(!missing_slack.ok);
 }

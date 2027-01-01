@@ -1624,3 +1624,111 @@ public machine test_policy_row_versions_and_requirement_uniqueness()
     );
     assert_true(duplicate_result.status == |flat_declaration_uniqueness|::DECL_ERR_DUPLICATE && !duplicate_result.fast_path);
 }
+
+// One value of every wire kind exercises all components of the baseline.
+// Tags 27 and 28 are deliberately out of declaration order.
+public machine test_complete_policy_projection()
+    satisfies EvidenceExtraTests::run
+    crashes? Trap
+{
+    let activation: |policy_rows_encoding|::Activation = |policy_rows_encoding|::Activation { package: 7u64, target: 1u8 };
+    mutable policy: |policy_rows_encoding|::PackagePolicyBaseline = |policy_rows_encoding|::PackagePolicyBaseline {
+        schema_version: |policy_rows|::PACKAGE_POLICY_BASELINE_VERSION,
+        package: 7u64,
+        target: 1u8,
+        public_api: |policy_rows_encoding|::PublicApi {
+            traits: 1u64,
+            conformances: 1u64,
+            domains: 1u64,
+            restricted_issuance_domains: 1u64,
+            propositions: 1u64,
+            consts: 1u64,
+            operators: 1u64,
+            data_decls: 1u64,
+            type_aliases: 1u64,
+            mathematical_definitions: 1u64
+        },
+        callables: |policy_rows_encoding|::Callables { activation: activation, count: 1u64 },
+        selected_providers: activation,
+        terminal_permissions: |policy_rows_encoding|::TerminalPermissions { activation: activation, services: 1u64, permissions: 1u64 },
+        representation: |policy_rows_encoding|::Representation {
+            activation: activation,
+            declarations: 1u64,
+            producer_availability: 1u64,
+            selected_availability: 1u64,
+            demands: 1u64
+        },
+        native_bindings: 1u64,
+        external_supplies: 1u64,
+        dangerous_capabilities: 1u64,
+        slack_uses: 1u64,
+        semantic_dependencies: 1u64,
+        boundary_applications: 1u64,
+        service_audits: 1u64,
+        restricted_build_requests: 1u64,
+        component_assumptions: 1u64
+    };
+    let limits: |policy_rows_encoding|::RowLimits = |policy_rows_encoding|::RowLimits {
+        maximum_rows: 29u64,
+        maximum_owned_bytes: 4096u64,
+        maximum_sequence_elements: 29u64,
+        row_slot_bytes: 48u64
+    };
+    mutable values: [|policy_rows_encoding|::EncodedValue; 29];
+    initialize(@mutable values[..], 0u64);
+    mutable rows: [|policy_rows_encoding|::ProjectedRow; 29];
+    mutable builder: |policy_rows_encoding|::RowSliceBuilder;
+    assert_true(|policy_rows_encoding|::build_package_policy_baseline(@policy, @values[..], false, limits, @mutable builder, @mutable rows[..]) == |policy_rows_encoding|::ERR_OK);
+    assert_true(builder.row_count == 29u64 && builder.sequence_elements == 29u64);
+    assert_true(rows[8].initial && !rows[8].audit && rows[11].initial && !rows[11].audit);
+    assert_true(rows[18].initial && rows[18].audit && !rows[19].initial && rows[19].audit);
+    assert_true(rows[27].kind == |policy_rows|::ROW_KIND_PUBLIC_MATHEMATICAL_DEFINITION && rows[28].kind == |policy_rows|::ROW_KIND_DOMAIN_ISSUANCE);
+    values[8].callable_supply = |baseline_validation|::CALLABLE_SUPPLY_EXTERNAL_REALIZATION;
+    assert_true(|policy_rows_encoding|::build_package_policy_baseline(@policy, @values[..], true, limits, @mutable builder, @mutable rows[..9u64]) == |policy_rows_encoding|::ERR_OK);
+    assert_true(builder.row_count == 9u64 && builder.sequence_elements == 9u64 && rows[0].audit && rows[0].initial);
+    assert_true(rows[8].kind == |policy_rows|::ROW_KIND_DOMAIN_ISSUANCE && !rows[8].initial && !rows[8].audit);
+    values[8].callable_supply = |baseline_validation|::CALLABLE_SUPPLY_CHECKED_BODY;
+    assert_true(|policy_rows_encoding|::build_package_policy_baseline(@policy, @values[..], true, limits, @mutable builder, @mutable rows[..8u64]) == |policy_rows_encoding|::ERR_OK);
+    assert_true(builder.row_count == 8u64 && rows[0].kind == |policy_rows|::ROW_KIND_TERMINAL_PERMISSION);
+    values[8].callable_supply = 255u8;
+    assert_true(|policy_rows_encoding|::build_package_policy_baseline(@policy, @values[..], true, limits, @mutable builder, @mutable rows[..]) == |policy_rows_encoding|::ERR_INVALID_SUPPLY);
+    values[8].callable_supply = |baseline_validation|::CALLABLE_SUPPLY_ADMISSION_CLAIM;
+    values[23].emitted_binary = 2u64;
+    assert_true(|policy_rows_encoding|::build_package_policy_baseline(@policy, @values[..], true, limits, @mutable builder, @mutable rows[..]) == |policy_rows_encoding|::ERR_SIZE_MISMATCH);
+    values[23].emitted_binary = 1u64;
+    policy.selected_providers.target = 2u8;
+    assert_true(|policy_rows_encoding|::build_package_policy_baseline(@policy, @values[..], false, limits, @mutable builder, @mutable rows[..]) == |policy_rows_encoding|::ERR_COMPONENT_MISMATCH);
+    policy.selected_providers = activation;
+    assert_true(|policy_rows_encoding|::build_package_policy_baseline(@policy, @values[..28u64], true, limits, @mutable builder, @mutable rows[..]) == |policy_rows_encoding|::ERR_PROJECTION_COUNT_MISMATCH);
+    policy.schema_version = 0u16;
+    assert_true(|policy_rows_encoding|::build_package_policy_baseline(@policy, @values[..], false, limits, @mutable builder, @mutable rows[..]) == |policy_rows_encoding|::ERR_INVALID_SCHEMA);
+
+    machine initialize(
+        values: @mutable [|policy_rows_encoding|::EncodedValue],
+        index: u64
+    )
+        requires index <= values.length && values.length <= 29u64
+        terminates by values.length - index
+    {
+        match index < values.length {
+            false -> {},
+            true -> {
+                values[index] = |policy_rows_encoding|::EncodedValue {
+                    kind: index as u8,
+                    callable_supply: |baseline_validation|::CALLABLE_SUPPLY_ADMISSION_CLAIM,
+                    key_id: 0u64,
+                    key_bytes: 0u64,
+                    measured_binary: 1u64,
+                    emitted_binary: 1u64,
+                    measured_text: 1u64,
+                    emitted_text: 1u64,
+                    elements_used: 1u64
+                };
+            }
+        };
+        transition index < values.length {
+            true -> initialize(values, index + 1u64),
+            false -> {}
+        }
+    }
+}

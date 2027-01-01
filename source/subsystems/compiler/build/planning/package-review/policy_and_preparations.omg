@@ -6,6 +6,7 @@
 // Pure package-policy activation validation, authority/declaration inventory
 // screening, representation target projection, and preparation stage checks.
 
+use {compiler_foundation}/numerics/slice_ordering.omg as ordering;
 use {compiler_build_inputs_source_consumption}/checked_sources.omg as checked;
 
 public const MODULE_INVENTORY_OK: u8 = 0u8;
@@ -1260,33 +1261,44 @@ machine merge_audit_loop(
     ensures result.count <= output.length
     terminates by incoming.length - index
 {
-    let outcome: AuditMergeResult = match index < incoming.length {
-        false -> AuditMergeResult { status: AUDIT_MERGE_OK, count: written, failing_index: 0u64 },
-        true -> {
-            let registration: CriticalAuditRegistration = incoming[index];
-            let validation_status: u8 = validate_critical_audit_registration(registration);
-            match validation_status != AUDIT_MERGE_OK {
-                true -> AuditMergeResult { status: validation_status, count: 0u64, failing_index: index },
-                false ->
-                    match u64_present(@output[0u64..written], written, registration.service_identity_id, 0u64) {
-                        true -> merge_audit_loop(incoming, output, index + 1u64, written),
-                        false ->
-                            match written == output.length {
-                                true -> AuditMergeResult {
-                                        status: AUDIT_MERGE_ERR_CAPACITY,
-                                        count: 0u64,
-                                        failing_index: index
-                                    },
-                                false -> {
-                                    output[written] = registration.service_identity_id;
-                                    merge_audit_loop(incoming, output, index + 1u64, written + 1u64)
-                                }
-                            }
-                    }
-            }
-        }
+    // With one slot per registration, collect once and canonicalize once.
+    // A full destination may still contain duplicate identities.
+    let count: u64 = match index == incoming.length || written == output.length {
+        true -> |ordering|::sort_and_dedup_u64_prefix(output, written),
+        false -> written
     };
-    outcome
+    let status: u8 = match index < incoming.length {
+        true -> validate_critical_audit_registration(incoming[index]),
+        false -> AUDIT_MERGE_OK
+    };
+    let next: AuditMergeResult = match {
+        index >= incoming.length -> AuditMergeResult { status: AUDIT_MERGE_OK, count: count, failing_index: 0u64 },
+        status != AUDIT_MERGE_OK -> AuditMergeResult { status: status, count: 0u64, failing_index: index },
+        count < output.length -> {
+            output[count] = incoming[index].service_identity_id;
+            AuditMergeResult {
+                status: AUDIT_MERGE_OK,
+                count: count + 1u64,
+                failing_index: 0u64
+            }
+        },
+        count == output.length && |ordering|::binary_search_u64_index_prefix(output, count, incoming[index].service_identity_id).found ->
+            AuditMergeResult { status: AUDIT_MERGE_OK, count: count, failing_index: 0u64 },
+        _ -> AuditMergeResult {
+                status: AUDIT_MERGE_ERR_CAPACITY,
+                count: 0u64,
+                failing_index: index
+            }
+    };
+    transition {
+        next.count > output.length -> AuditMergeResult {
+                status: AUDIT_MERGE_ERR_CAPACITY,
+                count: 0u64,
+                failing_index: index
+            },
+        index < incoming.length && next.status == AUDIT_MERGE_OK -> merge_audit_loop(incoming, output, index + 1u64, next.count),
+        _ -> next
+    }
 }
 
 /// Computes the idempotent union of core/prior critical audit services and
