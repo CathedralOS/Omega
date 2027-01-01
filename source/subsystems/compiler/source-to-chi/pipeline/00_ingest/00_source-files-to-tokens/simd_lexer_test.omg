@@ -803,7 +803,7 @@ machine simd_lexer_fast_path_and_dirty_count_twins(
     crashes? Trap
 {
     let s_ops: [u8; 164] = "let a = 0u64..10u64; let b = 0u64..=9u64; let c = x << 2; let d = x <<% 3; let e = x <<| 4; let f = x <<! 5; let g = 0.5; let h = 1e5; let k = 0x1a; let z = 12345; ";
-    let s_kws: [u8; 166] = "transition capability calling_convention calling_conventio2 abcdefghijklmnopqr transition_id capability_id r2 rr rb r\"raw\" r#\"raw2\"# // comment line\nlet ok = 1u64;   ";
+    let s_kws: [u8; 166] = "transition capability calling_convention calling_conventio2 abcdefghijklmnopqr transition_id capability_id r2 rr rb r = \"raw\" r#raw2 // comment line\nlet ok = 1u64;   ";
     let s_edge_num: [u8; 165] = "let a = b + c; let d = e + f; let g = h + i; let j = k + 999999999.5 + 42 + 7; x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x ";
     let s_single_op: [u8; 167] = "alpha::beta + gamma + delta + epsilon + zeta + eta + theta + iota -> kappa == lambda != mu >= nu && xi || omicron; let n1 = 10; let n2 = 20; let n3 = 30; let n4 = 40; ";
 
@@ -1253,4 +1253,94 @@ public machine simd_lexer_contiguous_workspace_slab_parity(
         @mutable _lens[..]
     );
     require_true(!drain_0.err && soa_0.ok && soa_0.count == (drain_0.tokens_yielded as u64) && soa_0.count > 0u64);
+}
+
+// Stage 00 F.1 parity twins: `outside_lexical_profile` and raw-string (`r"`, `r###"`)
+// rejection across scalar/SIMD cursor paths and cross-chunk boundaries, matching
+// `source-rust/.../00_source-files-to-tokens/src/bitmask_index.rs:723,1054`.
+public machine simd_lexer_raw_string_and_lexical_profile_twins(
+    _ts: @mutable |bounded|::TokenStream,
+    _kinds: @mutable [u8; 512],
+    _starts: @mutable [u32; 512],
+    _lens: @mutable [u32; 512]
+)
+    satisfies SimdLexerTests::run
+    crashes? Trap
+{
+    // Positive twin 1: `r` separated by space before `"` is a normal identifier + string.
+    let valid_r: @[u8] = "let r = \"hello\";";
+    let drain_valid: |ingest|::TokenCursor = |cur00|::cursor_drain_count(valid_r, 0u64, valid_r.length);
+    let soa_valid: |cur00|::CompactLexResult = |cur00|::lex_compact_soa(
+        valid_r,
+        0u64,
+        valid_r.length,
+        @mutable _kinds[..],
+        @mutable _starts[..],
+        @mutable _lens[..]
+    );
+    require_true(!drain_valid.err && soa_valid.ok && soa_valid.count == (drain_valid.tokens_yielded as u64));
+    require_true(|cur00|::classify_outside_lexical_profile_at(valid_r, 4u64, valid_r.length).status == |cur00|::CURSOR_STATUS_OK);
+
+    // Positive twin 2: multi-char identifier ending in `r` before `"` (`str"hi"`) is NOT a raw string.
+    let valid_str: @[u8] = "str\"hi\"";
+    let raw_after_str: |cur00|::RawStringMatch = |cur00|::raw_string_at_quote_or_hash(valid_str, 3u64, valid_str.length);
+    require_true(!raw_after_str.matched);
+
+    // Positive twin 3: `r#ident` without opening `"` is NOT a raw string prefix.
+    let valid_hash: @[u8] = "r#ident";
+    require_true(|cur00|::raw_quote_end(valid_hash, 1u64, valid_hash.length) == 0u64);
+    require_true(!|cur00|::raw_string_at_identifier(valid_hash, 0u64, valid_hash.length).matched);
+
+    // Negative twin 1: `r"hello"` fails closed in cursor_drain_count, lex_compact_soa, and cursor_next.
+    let raw_plain: @[u8] = "r\"hello\"";
+    let drain_raw: |ingest|::TokenCursor = |cur00|::cursor_drain_count(raw_plain, 0u64, raw_plain.length);
+    let soa_raw: |cur00|::CompactLexResult = |cur00|::lex_compact_soa(
+        raw_plain,
+        0u64,
+        raw_plain.length,
+        @mutable _kinds[..],
+        @mutable _starts[..],
+        @mutable _lens[..]
+    );
+    mutable cur_raw: |ingest|::TokenCursor = |cur00|::cursor_init(raw_plain);
+    _ = |cur00|::cursor_next(raw_plain, @mutable cur_raw);
+    let cls_raw: |lex00|::LexResult = |cur00|::classify_outside_lexical_profile_at(raw_plain, 0u64, raw_plain.length);
+    require_true(drain_raw.err && drain_raw.err_pos == 0u64);
+    require_true(!soa_raw.ok && soa_raw.err_pos == 0u64);
+    require_true(cur_raw.err && cur_raw.err_pos == 0u64);
+    require_true(cls_raw.status == |cur00|::CURSOR_STATUS_OUTSIDE_LEXICAL_PROFILE && cls_raw.span_start == 0u64 && cls_raw.span_end == 2u64);
+
+    // Negative twin 2: `r###"hello"###` fails closed with exact `[0..5)` span.
+    let raw_hashed: @[u8] = "r###\"hello\"###";
+    let drain_hashed: |ingest|::TokenCursor = |cur00|::cursor_drain_count(raw_hashed, 0u64, raw_hashed.length);
+    let soa_hashed: |cur00|::CompactLexResult = |cur00|::lex_compact_soa(
+        raw_hashed,
+        0u64,
+        raw_hashed.length,
+        @mutable _kinds[..],
+        @mutable _starts[..],
+        @mutable _lens[..]
+    );
+    let cls_hashed: |lex00|::LexResult = |cur00|::classify_outside_lexical_profile_at(raw_hashed, 0u64, raw_hashed.length);
+    require_true(drain_hashed.err && drain_hashed.err_pos == 0u64);
+    require_true(!soa_hashed.ok && soa_hashed.err_pos == 0u64);
+    require_true(cls_hashed.status == |cur00|::CURSOR_STATUS_OUTSIDE_LEXICAL_PROFILE && cls_hashed.span_start == 0u64 && cls_hashed.span_end == 5u64);
+
+    // Negative twin 3: cross-chunk boundary (`r` at byte 63, `##"hi"##` starting at byte 64).
+    let cross_slice: @[u8] = "                                                               r##\"hi\"##        ";
+    let drain_cross: |ingest|::TokenCursor = |cur00|::cursor_drain_count(cross_slice, 0u64, cross_slice.length);
+    let soa_cross: |cur00|::CompactLexResult = |cur00|::lex_compact_soa(
+        cross_slice,
+        0u64,
+        cross_slice.length,
+        @mutable _kinds[..],
+        @mutable _starts[..],
+        @mutable _lens[..]
+    );
+    let cls_cross_hash: |lex00|::LexResult = |cur00|::classify_outside_lexical_profile_at(cross_slice, 64u64, cross_slice.length);
+    let cls_cross_quote: |lex00|::LexResult = |cur00|::classify_outside_lexical_profile_at(cross_slice, 66u64, cross_slice.length);
+    require_true(drain_cross.err && drain_cross.err_pos == 63u64);
+    require_true(!soa_cross.ok && soa_cross.err_pos == 63u64);
+    require_true(cls_cross_hash.status == |cur00|::CURSOR_STATUS_OUTSIDE_LEXICAL_PROFILE && cls_cross_hash.span_start == 63u64 && cls_cross_hash.span_end == 67u64);
+    require_true(cls_cross_quote.status == |cur00|::CURSOR_STATUS_OUTSIDE_LEXICAL_PROFILE && cls_cross_quote.span_start == 63u64 && cls_cross_quote.span_end == 67u64);
 }

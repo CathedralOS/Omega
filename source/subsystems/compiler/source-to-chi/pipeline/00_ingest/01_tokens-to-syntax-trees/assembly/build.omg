@@ -1,5 +1,8 @@
+use assembly_contracts_test.omg as test;
+
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage01_assembly_and_signatures" };
+    _ = builder.tests.group::<|test|::Stage01AssemblyContractsTests::run>();
 }

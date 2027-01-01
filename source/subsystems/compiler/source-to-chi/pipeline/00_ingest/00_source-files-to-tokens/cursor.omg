@@ -25,6 +25,167 @@ public data CompactLexResult [copy] {
     overflow: bool8;
 }
 
+public const CURSOR_STATUS_OK: u8 = |lexer|::OK;
+public const CURSOR_STATUS_OUTSIDE_LEXICAL_PROFILE: u8 = |lexer|::OUTSIDE_LEXICAL_PROFILE;
+
+public data RawStringMatch [copy] {
+    matched: bool8;
+    span_start: u64;
+    span_end: u64;
+}
+
+// Mirrors `bitmask_index.rs::ByteScanner::raw_quote_end`:
+// starting right after `r`, skips zero or more `#` bytes and returns `quote_pos + 1`
+// when immediately followed by `"`, or `0` otherwise.
+public machine raw_quote_end(
+    source: @[u8],
+    position: u64,
+    end: u64
+) -> u64
+    requires position <= end, end <= source.length
+    ensures result == 0u64 || (result > position && result <= end)
+    terminates by end - position
+{
+    transition {
+        position < end && source[position] == 35u8 -> raw_quote_end(source, position + 1u64, end),
+        position < end && source[position] == 34u8 -> position + 1u64,
+        _ -> 0u64
+    }
+}
+
+// Mirrors `bitmask_index.rs:713-753` forward check when scanning an identifier starting at `start`:
+// rejects standalone `r"` or `r###"` raw-string prefixes with exact `[start..quote+1)` span.
+public machine raw_string_at_identifier(
+    source: @[u8],
+    start: u64,
+    end: u64
+) -> RawStringMatch
+    requires start < end, end <= source.length
+{
+    let outcome: RawStringMatch = match source[start] == 114u8 {
+        false -> RawStringMatch { matched: false, span_start: start, span_end: start },
+        true -> {
+            let raw_end: u64 = raw_quote_end(source, start + 1u64, end);
+            match raw_end != 0u64 {
+                true -> RawStringMatch { matched: true, span_start: start, span_end: raw_end },
+                false -> RawStringMatch { matched: false, span_start: start, span_end: start }
+            }
+        }
+    };
+    outcome
+}
+
+machine walk_back_hashes(
+    source: @[u8],
+    position: u64
+) -> u64
+    requires position <= source.length
+    ensures result <= position
+    terminates by position
+{
+    transition {
+        position > 0u64 && source[position - 1u64] == 35u8 -> walk_back_hashes(source, position - 1u64),
+        _ -> position
+    }
+}
+
+// Mirrors `bitmask_index.rs:714-753` and `bitmask_index.rs:1046-1060` backward/cross-chunk check
+// at `"` or `#`: detects a preceding standalone `r#*` raw-string prefix even when `r` was
+// scanned in an earlier chunk or fast path.
+public machine raw_string_at_quote_or_hash(
+    source: @[u8],
+    position: u64,
+    end: u64
+) -> RawStringMatch
+    requires position < end, end <= source.length
+{
+    let byte: u8 = source[position];
+    let outcome: RawStringMatch = match {
+        byte == 34u8 && position > 0u64 && (source[position - 1u64] == 114u8 || source[position - 1u64] == 35u8) -> {
+            let raw_start: u64 = walk_back_hashes(source, position);
+            let is_standalone_r: bool8 = raw_start > 0u64 && source[raw_start - 1u64] == 114u8 && (raw_start == 1u64 || !(|ftab|::BYTE_CLASS[source[raw_start - 2u64] as u64] == |ftab|::CLASS_IDENTIFIER
+                || |ftab|::BYTE_CLASS[source[raw_start - 2u64] as u64] == |ftab|::CLASS_DIGIT));
+            match is_standalone_r {
+                true -> RawStringMatch {
+                        matched: true,
+                        span_start: raw_start - 1u64,
+                        span_end: position + 1u64
+                    },
+                false -> RawStringMatch { matched: false, span_start: position, span_end: position }
+            }
+        },
+        byte == 35u8 && position > 0u64 && source[position - 1u64] == 114u8 && (position == 1u64 || !(|ftab|::BYTE_CLASS[source[position - 2u64] as u64] == |ftab|::CLASS_IDENTIFIER || |ftab|::BYTE_CLASS[source[position - 2u64] as u64] == |ftab|::CLASS_DIGIT)) -> {
+            let raw_end: u64 = raw_quote_end(source, position, end);
+            match raw_end != 0u64 {
+                true -> RawStringMatch {
+                        matched: true,
+                        span_start: position - 1u64,
+                        span_end: raw_end
+                    },
+                false -> RawStringMatch { matched: false, span_start: position, span_end: position }
+            }
+        },
+        _ -> RawStringMatch { matched: false, span_start: position, span_end: position }
+    };
+    outcome
+}
+
+// Mirrors `bitmask_index.rs:723, 748, 760, 1055`: classifies a raw-string prefix or
+// outside-lexical-profile byte at `position` into `OUTSIDE_LEXICAL_PROFILE` with the exact
+// `[r..quote+1)` or `[position..utf8_char_end)` span.
+public machine classify_outside_lexical_profile_at(
+    source: @[u8],
+    position: u64,
+    end: u64
+) -> |lexer|::LexResult
+    requires position <= end, end <= source.length
+{
+    let outcome: |lexer|::LexResult = match position < end {
+        false -> |lexer|::LexResult {
+                status: CURSOR_STATUS_OK,
+                span_start: position,
+                span_end: position
+            },
+        true -> {
+            let raw_ident: RawStringMatch = raw_string_at_identifier(source, position, end);
+            match raw_ident.matched {
+                true -> |lexer|::LexResult {
+                        status: CURSOR_STATUS_OUTSIDE_LEXICAL_PROFILE,
+                        span_start: raw_ident.span_start,
+                        span_end: raw_ident.span_end
+                    },
+                false -> {
+                    let raw_qh: RawStringMatch = raw_string_at_quote_or_hash(source, position, end);
+                    match raw_qh.matched {
+                        true -> |lexer|::LexResult {
+                                status: CURSOR_STATUS_OUTSIDE_LEXICAL_PROFILE,
+                                span_start: raw_qh.span_start,
+                                span_end: raw_qh.span_end
+                            },
+                        false -> {
+                            let byte_class: u8 = |ftab|::BYTE_CLASS[source[position] as u64];
+                            match byte_class == 7u8 {
+                                true ->
+                                    |lexer|::LexResult {
+                                        status: CURSOR_STATUS_OUTSIDE_LEXICAL_PROFILE,
+                                        span_start: position,
+                                        span_end: |quoted_literals|::character_end(@source[..end], position)
+                                    },
+                                false -> |lexer|::LexResult {
+                                        status: CURSOR_STATUS_OK,
+                                        span_start: position,
+                                        span_end: position
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 public machine cursor_init_range(
     start: u64,
     end: u64
@@ -109,8 +270,25 @@ machine scan_one_raw(
                 let byte_class: u8 = |ftab|::BYTE_CLASS[byte as u64];
                 match {
                     byte_class == |ftab|::CLASS_WHITESPACE -> skip_trivia(source, index + 1u64, end),
-                    byte_class == |ftab|::CLASS_IDENTIFIER -> finish_ident(source, index, |scan_cc|::identifier_end(source, index + 1u64, end)),
-                    byte_class >= |lex|::TOK_LBRACE as u8 -> ok_step(byte_class as u16, index, index + 1u64),
+                    byte_class == |ftab|::CLASS_IDENTIFIER -> {
+                        let raw_match: RawStringMatch = raw_string_at_identifier(source, index, end);
+                        match raw_match.matched {
+                            true -> fail_step(raw_match.span_start),
+                            false -> finish_ident(source, index, |scan_cc|::identifier_end(source, index + 1u64, end))
+                        }
+                    },
+                    byte_class >= |lex|::TOK_LBRACE as u8 -> {
+                        match byte == 35u8 {
+                            true -> {
+                                let raw_hash: RawStringMatch = raw_string_at_quote_or_hash(source, index, end);
+                                match raw_hash.matched {
+                                    true -> fail_step(raw_hash.span_start),
+                                    false -> ok_step(byte_class as u16, index, index + 1u64)
+                                }
+                            },
+                            false -> ok_step(byte_class as u16, index, index + 1u64)
+                        }
+                    },
                     byte_class == |ftab|::CLASS_PUNCTUATION -> scan_punctuation(source, index, end),
                     byte_class == |ftab|::CLASS_DIGIT -> scan_number(source, index, end),
                     byte_class == |ftab|::CLASS_SLASH ->
@@ -151,7 +329,13 @@ machine scan_one_raw(
                             },
                             _ -> ok_step(|lex|::TOK_SLASH, index, index + 1u64)
                         },
-                    byte_class == |ftab|::CLASS_QUOTE -> scan_quoted(source, index, end),
+                    byte_class == |ftab|::CLASS_QUOTE -> {
+                        let raw_quote: RawStringMatch = raw_string_at_quote_or_hash(source, index, end);
+                        match raw_quote.matched {
+                            true -> fail_step(raw_quote.span_start),
+                            false -> scan_quoted(source, index, end)
+                        }
+                    },
                     byte_class == |ftab|::CLASS_TICK -> scan_tick(source, index, index + 1u64, end),
                     _ -> fail_step(index)
                 }
@@ -240,8 +424,25 @@ machine scan_one_raw_avx2(
                 let byte_class: u8 = |ftab|::BYTE_CLASS[byte as u64];
                 match {
                     byte_class == |ftab|::CLASS_WHITESPACE -> skip_trivia(source, index + 1u64, end),
-                    byte_class == |ftab|::CLASS_IDENTIFIER -> finish_ident(source, index, |scan_cc|::identifier_end(source, index + 1u64, end)),
-                    byte_class >= |lex|::TOK_LBRACE as u8 -> ok_step(byte_class as u16, index, index + 1u64),
+                    byte_class == |ftab|::CLASS_IDENTIFIER -> {
+                        let raw_match: RawStringMatch = raw_string_at_identifier(source, index, end);
+                        match raw_match.matched {
+                            true -> fail_step(raw_match.span_start),
+                            false -> finish_ident(source, index, |scan_cc|::identifier_end(source, index + 1u64, end))
+                        }
+                    },
+                    byte_class >= |lex|::TOK_LBRACE as u8 -> {
+                        match byte == 35u8 {
+                            true -> {
+                                let raw_hash: RawStringMatch = raw_string_at_quote_or_hash(source, index, end);
+                                match raw_hash.matched {
+                                    true -> fail_step(raw_hash.span_start),
+                                    false -> ok_step(byte_class as u16, index, index + 1u64)
+                                }
+                            },
+                            false -> ok_step(byte_class as u16, index, index + 1u64)
+                        }
+                    },
                     byte_class == |ftab|::CLASS_PUNCTUATION -> scan_punctuation(source, index, end),
                     byte_class == |ftab|::CLASS_DIGIT -> scan_number(source, index, end),
                     byte_class == |ftab|::CLASS_SLASH ->
@@ -282,7 +483,13 @@ machine scan_one_raw_avx2(
                             },
                             _ -> ok_step(|lex|::TOK_SLASH, index, index + 1u64)
                         },
-                    byte_class == |ftab|::CLASS_QUOTE -> scan_quoted(source, index, end),
+                    byte_class == |ftab|::CLASS_QUOTE -> {
+                        let raw_quote: RawStringMatch = raw_string_at_quote_or_hash(source, index, end);
+                        match raw_quote.matched {
+                            true -> fail_step(raw_quote.span_start),
+                            false -> scan_quoted(source, index, end)
+                        }
+                    },
                     byte_class == |ftab|::CLASS_TICK -> scan_tick(source, index, index + 1u64, end),
                     _ -> fail_step(index)
                 }
@@ -1197,17 +1404,21 @@ machine packed_run_avx2(
                     }
                 },
             direct == RAW_IDENT ->
-                match out_len < capacity {
-                    false -> CompactLexResult { ok: false, count: out_len, err_pos: position, overflow: true },
-                    true -> {
-                        let width: u64 = next - position;
-                        kinds[out_len] = |lex|::TOK_IDENT as u8;
-                        |bytes|::store_u64_le(packed_spans, out_len * 8u64, (position % 4294967296u64) | ((width % 4294967296u64) <<% 32u64));
-                        match rest != 0u64 {
-                            true -> win_step(source, origin, next, end, kinds, packed_spans, capacity, out_len + 1u64, rest, raw_pair),
-                            false -> refill(source, next, end, kinds, packed_spans, capacity, out_len + 1u64, raw_pair)
+                match next == position + 1u64 && (word & 255u64) == 114u8 && (source[next] == 34u8 || source[next] == 35u8) {
+                    true -> fallback_step(source, position, end, kinds, packed_spans, capacity, out_len, raw_pair),
+                    false ->
+                        match out_len < capacity {
+                            false -> CompactLexResult { ok: false, count: out_len, err_pos: position, overflow: true },
+                            true -> {
+                                let width: u64 = next - position;
+                                kinds[out_len] = |lex|::TOK_IDENT as u8;
+                                |bytes|::store_u64_le(packed_spans, out_len * 8u64, (position % 4294967296u64) | ((width % 4294967296u64) <<% 32u64));
+                                match rest != 0u64 {
+                                    true -> win_step(source, origin, next, end, kinds, packed_spans, capacity, out_len + 1u64, rest, raw_pair),
+                                    false -> refill(source, next, end, kinds, packed_spans, capacity, out_len + 1u64, raw_pair)
+                                }
+                            }
                         }
-                    }
                 },
             direct == RAW_CHECK_KW ->
                 match out_len < capacity {
