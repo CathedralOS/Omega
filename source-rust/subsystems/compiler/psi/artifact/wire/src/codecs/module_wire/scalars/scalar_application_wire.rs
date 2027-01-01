@@ -14,17 +14,10 @@ wire_enum! {
     }
 }
 
-pub(crate) fn encode(
-    writer: &mut Writer,
-    applications: &ScalarApplications,
-) -> Result<(), CodecError> {
-    encode_with_names(writer, applications, None)
-}
-
 pub(crate) fn encode_with_names(
     writer: &mut Writer,
     applications: &ScalarApplications,
-    local_names: Option<&[bool]>,
+    encoding: super::super::proof_scope_wire::Encoding<'_>,
 ) -> Result<(), CodecError> {
     writer.len("scalar applications", applications.declarations().len())?;
     for application in applications.declarations() {
@@ -54,14 +47,14 @@ pub(crate) fn encode_with_names(
         }
     }
     super::super::scalar_condition_wire::encode(writer, &applications.conditions)?;
-    super::super::proof_scope_wire::encode_with_names(
-        writer,
-        &applications.proof_scope,
-        local_names,
-    )
+    super::super::proof_scope_wire::encode_with_names(writer, &applications.proof_scope, encoding)
 }
 
-pub(crate) fn decode(reader: &mut Reader<'_>) -> Result<ScalarApplications, CodecError> {
+pub(crate) fn decode(
+    reader: &mut Reader<'_>,
+    identities: &terminal_psi::TerminalIdentityTable,
+    account: &mut crate::LoadAccount,
+) -> Result<ScalarApplications, CodecError> {
     let mut applications = ScalarApplications::default();
     for _ in 0..reader.count()? {
         let declaration = match reader.u8()? {
@@ -82,6 +75,6 @@ pub(crate) fn decode(reader: &mut Reader<'_>) -> Result<ScalarApplications, Code
             .map_err(CodecError::MalformedStructuralFoundation)?;
     }
     applications.conditions = super::super::scalar_condition_wire::decode(reader)?;
-    applications.proof_scope = super::super::proof_scope_wire::decode(reader)?;
+    applications.proof_scope = super::super::proof_scope_wire::decode(reader, identities, account)?;
     Ok(applications)
 }

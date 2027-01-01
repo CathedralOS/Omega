@@ -9,8 +9,8 @@
 // not test leaf computation or machine-code decoding here.
 
 // The checked-in Psi fixture (`checked.psi`, SHA-256
-// `7357f105fc3f17fdc7febbc61f007c477b264b7e40cd3852888429defaf5e4e3`) was captured
-// with the release CLI at format marker 343 (PSIOEVD format marker 3). From the worktree root with
+// `69a49ed82532a79f1be2d50a92035018fc3b0c7b813b2215f0c68eaa00e985dd`) was captured
+// with the release CLI at format marker 344 (PSIOEVD format marker 3). From the worktree root with
 // `OMEGA_LIBRARY_ROOT="$PWD/source/library"`, run
 // `omega --emit-psi build/calls.psi source-rust/subsystems/compiler/psi-to-code/tests/fixtures/physical_publication/positive/call_paths/main.omg`
 // and set `OMEGA_CHECKED_CALL_PSI` to the output path for an additional replay.

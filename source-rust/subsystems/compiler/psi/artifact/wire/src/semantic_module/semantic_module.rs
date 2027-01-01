@@ -120,7 +120,8 @@ pub(crate) const MAGIC: &[u8; 8] = b"PSITERM\0";
 // Marker 341 encodes `ScalarSecrecy` on scalar declarations/results, boundary secret parameter indices, and secret operation tags 161..=164.
 // Marker 342 shares path prefixes and uses package handles inside nested identities.
 // Marker 343 expands uniform ID width directories to 6 bytes (24 families) covering all typed IDs in `MACHINES`, `BLOCKS`, and `OPERATIONS`.
-pub const FORMAT_MARKER: u32 = 343;
+// Marker 344 shares evaluation names and package custody with proof callable headers.
+pub const FORMAT_MARKER: u32 = 344;
 // The PSITERM header reserves two bytes before the vocabulary marker.
 pub(crate) const WIRE_FORMAT_MARKER: u16 = {
     assert!(FORMAT_MARKER <= u16::MAX as u32);

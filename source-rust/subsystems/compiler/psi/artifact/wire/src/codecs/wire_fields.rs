@@ -731,8 +731,8 @@ optional_packages! {
 }
 
 pub(crate) struct Custody;
-impl Field<semantic_vocabulary::compiler_evaluation::DeclarationCustody> for Custody {
-    fn write(
+impl Custody {
+    pub(crate) fn write_tag(
         writer: &mut Writer,
         value: &semantic_vocabulary::compiler_evaluation::DeclarationCustody,
     ) -> Result<(), CodecError> {
@@ -744,7 +744,18 @@ impl Field<semantic_vocabulary::compiler_evaluation::DeclarationCustody> for Cus
             DeclarationCustody::Missing => 4,
             DeclarationCustody::ToolchainContract => 5,
         });
-        if let DeclarationCustody::Package(package) = value {
+        Ok(())
+    }
+}
+impl Field<semantic_vocabulary::compiler_evaluation::DeclarationCustody> for Custody {
+    fn write(
+        writer: &mut Writer,
+        value: &semantic_vocabulary::compiler_evaluation::DeclarationCustody,
+    ) -> Result<(), CodecError> {
+        Self::write_tag(writer, value)?;
+        if let semantic_vocabulary::compiler_evaluation::DeclarationCustody::Package(package) =
+            value
+        {
             ProviderPackage::write(writer, &Some(*package))?;
         }
         Ok(())
@@ -752,9 +763,17 @@ impl Field<semantic_vocabulary::compiler_evaluation::DeclarationCustody> for Cus
     fn read(
         reader: &mut Reader<'_>,
     ) -> Result<semantic_vocabulary::compiler_evaluation::DeclarationCustody, CodecError> {
+        Self::read_tag(reader.u8()?, || ProviderPackage::read(reader))
+    }
+}
+impl Custody {
+    pub(crate) fn read_tag(
+        tag: u8,
+        package: impl FnOnce() -> Result<Option<semantic_vocabulary::PackageKeyIdentity>, CodecError>,
+    ) -> Result<semantic_vocabulary::compiler_evaluation::DeclarationCustody, CodecError> {
         use semantic_vocabulary::compiler_evaluation::DeclarationCustody;
-        Ok(match reader.u8()? {
-            1 => DeclarationCustody::Package(ProviderPackage::read(reader)?.ok_or(
+        Ok(match tag {
+            1 => DeclarationCustody::Package(package()?.ok_or(
                 CodecError::MalformedStructuralFoundation(
                     "compiler-evaluation package custody is absent",
                 ),

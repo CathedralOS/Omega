@@ -55,8 +55,6 @@ use terminal_psi::AssemblyLinearDisposal;
 delegated_fields! {
     ScalarQualifications: terminal_psi::ScalarQualificationCatalog
         => super::super::scalar_qualification_wire::encode, super::super::scalar_qualification_wire::decode;
-    ScalarApplications: terminal_psi::ScalarApplications
-        => scalar_application_wire::encode, scalar_application_wire::decode;
     AccessViewPlan: terminal_psi::TerminalAccessViewPlan
         => access_view_plan_wire::encode, access_view_plan_wire::decode;
     AccessLifecycle: terminal_psi::TerminalAccessLifecyclePlan
@@ -111,7 +109,11 @@ macro_rules! proof_field {
         }
     }};
     ($writer:ident, $names:ident, scalar_applications, $value:ident, $codec:ty) => {
-        scalar_application_wire::encode_with_names($writer, $value, Some(&$names))?
+        scalar_application_wire::encode_with_names(
+            $writer,
+            $value,
+            proof_scope_wire::Encoding::Digest(&$names),
+        )?
     };
     ($writer:ident, $names:ident, $field:ident, $value:ident, $codec:ty) => {
         <$codec as Field<_>>::write($writer, $value)?
@@ -121,24 +123,34 @@ macro_rules! proof_field {
 // Identity columns alone restore package coordinates under the load account.
 // Keep the column list authoritative for both machine representations.
 macro_rules! write_column_field {
-    (IDENTITIES, $writer:expr, $value:ident, $codec:ty) => {
+    (scalar_applications, $writer:expr, $value:ident, $codec:ty, $module:ident) => {
+        scalar_application_wire::encode_with_names(
+            $writer,
+            $value,
+            proof_scope_wire::Encoding::Wire(&$module.identities),
+        )
+    };
+    (identities, $writer:expr, $value:ident, $codec:ty, $module:ident) => {
         package_owners::write($writer, $value.entries())
     };
-    ($table:ident, $writer:expr, $value:ident, $codec:ty) => {
+    ($field:ident, $writer:expr, $value:ident, $codec:ty, $module:ident) => {
         <$codec as Field<_>>::write($writer, $value)
     };
 }
 macro_rules! read_column_field {
-    (IDENTITIES, $reader:expr, $account:ident, $codec:ty) => {
+    (scalar_applications, $reader:expr, $account:ident, $codec:ty, $names:ident) => {
+        scalar_application_wire::decode($reader, &$names, $account)
+    };
+    (identities, $reader:expr, $account:ident, $codec:ty, $names:ident) => {
         read_identities($reader, $account)
     };
-    ($table:ident, $reader:expr, $account:ident, $codec:ty) => {
+    ($field:ident, $reader:expr, $account:ident, $codec:ty, $names:ident) => {
         <$codec as Field<_>>::read($reader)
     };
 }
 
 macro_rules! module_wire_record {
-    ($model:ident $layout:tt; $vocabulary:ident, $machines:ident, $wave_bodies:ident; $($table:ident $field:ident: $codec:ty,)*) => {
+    ($model:ident $layout:tt; $vocabulary:ident, $machines:ident, $wave_bodies:ident, $names:ident; $($table:ident $field:ident: $codec:ty,)*) => {
         struct Module;
         impl Module {
             fn write_column(
@@ -150,7 +162,7 @@ macro_rules! module_wire_record {
                 let mut writer = Writer::default();
                 $(
                     if columns::$table == target_column {
-                        write_column_field!($table, &mut writer, $field, $codec)?;
+                        write_column_field!($field, &mut writer, $field, $codec, module)?;
                     }
                 )*
                 Ok(writer.finish_with_integer_types())
@@ -186,7 +198,7 @@ macro_rules! module_wire_record {
                 let $model $layout = module;
                 let _ = ($vocabulary, $wave_bodies);
                 $(
-                    write_column_field!($table, &mut tables[columns::$table], $field, $codec)?;
+                    write_column_field!($field, &mut tables[columns::$table], $field, $codec, module)?;
                     tables[columns::$table].clear();
                 )*
                 tables[MACHINES].len("machines", $machines.len())?;
@@ -208,7 +220,7 @@ macro_rules! module_wire_record {
                 $vocabulary: VocabularyMarker,
                 account: &mut crate::LoadAccount,
             ) -> Result<$model, CodecError> {
-                $(let $field = read_column_field!($table, &mut tables[columns::$table], account, $codec)?;)*
+                $(let $field = read_column_field!($field, &mut tables[columns::$table], account, $codec, $names)?;)*
                 let count = tables[MACHINES].count()? as usize;
                 let $machines = columns::rows(
                     tables, MACHINES, count, crate::machine_wire::read_machine_row,
@@ -222,7 +234,7 @@ macro_rules! module_wire_record {
                 $vocabulary: VocabularyMarker,
                 account: &mut crate::LoadAccount,
             ) -> Result<$model, CodecError> {
-                $(let $field = read_column_field!($table, &mut tables[columns::$table], account, $codec)?;)*
+                $(let $field = read_column_field!($field, &mut tables[columns::$table], account, $codec, $names)?;)*
                 let count = tables[MACHINES].count()? as usize;
                 if count > tables[MACHINES].remaining() {
                     return Err(CodecError::UnexpectedEnd);
@@ -339,7 +351,7 @@ module_wire_record! {
             native_layouts,
         },
     };
-    vocabulary_marker, machines, wave_bodies;
+    vocabulary_marker, machines, wave_bodies, identities;
     DECLARATIONS entry: Optional<callable_wire::Callable>,
     IDENTITIES identities: Identities,
     PROOFS theorem_parameters: List<theorem_parameter_wire::Parameter>,
