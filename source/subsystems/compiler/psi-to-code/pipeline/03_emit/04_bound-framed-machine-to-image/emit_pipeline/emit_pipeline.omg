@@ -958,6 +958,7 @@ public machine emit_streamed_function_with_storage(
 // by `machine_id` in O(N log N), patches cross-function calls, verifies physical
 // stack demand, and emits the container with retained PE unwind tables.
 public machine link_streamed_image_with_storage(
+    identifier: @[u8],
     literal_bytes: @[u8],
     unwind: @mutable |hosted_image|::HostedUnwindTables,
     text_store: @mutable [u8],
@@ -996,6 +997,7 @@ public machine link_streamed_image_with_storage(
             failed_emit(EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile),
         _ ->
             |hosted_image|::link_streamed_hosted_image(
+                identifier,
                 literal_bytes,
                 unwind,
                 @mutable text_store[..hosted_capacity],

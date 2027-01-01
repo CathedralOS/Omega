@@ -411,6 +411,7 @@ public machine link_streamed_hosted_image(
                                         |dynamic_buffer|::as_slice::<|pe_unwind|::FrameProtocolStep>(@unwind.prologues),
                                         |dynamic_buffer|::as_slice::<|pe_unwind|::FrameProtocolStep>(@unwind.epilogues),
                                         |dynamic_buffer|::as_slice::<u32>(@unwind.offsets),
+                                        "",
                                         signature_scratch,
                                         container_scratch,
                                         image_output
@@ -567,6 +568,7 @@ machine finish_hosted_image_batch(
                                                 unwind_steps,
                                                 epilogue_steps,
                                                 epilogue_offsets,
+                                                "",
                                                 signature_scratch,
                                                 container_scratch,
                                                 image_output

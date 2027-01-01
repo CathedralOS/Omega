@@ -635,7 +635,7 @@ machine run_canonical_native_pipeline_with_stage_validators(
     let no_import_entries: [|publication|::ExternalImportEntry; 0] = [];
     let no_import_bytes: [u8; 0] = [];
     run_canonical_native_pipeline_with_imports_and_stage_validators(
-        |components|::Product::Executable,
+        |components|::Product::Executable { identifier: "" },
         literal_bytes,
         input,
         @no_import_entries[..],
@@ -687,7 +687,7 @@ machine run_canonical_native_pipeline_with_imports(
     mutable no_frames: [RetainedFixedFrameBody; 0];
     mutable no_facts: [RetainedFactTransportBody; 0];
     run_canonical_native_pipeline_with_imports_and_stage_validators(
-        |components|::Product::Executable,
+        |components|::Product::Executable { identifier: "" },
         literal_bytes,
         input,
         import_entries,
@@ -878,7 +878,7 @@ machine run_canonical_native_pipeline_with_checked_psi(
     mutable no_frames: [RetainedFixedFrameBody; 0];
     mutable no_facts: [RetainedFactTransportBody; 0];
     run_canonical_native_pipeline_with_checked_psi_and_stage_validators(
-        |components|::Product::Executable,
+        |components|::Product::Executable { identifier: "" },
         literal_bytes,
         input,
         import_entries,
@@ -3674,8 +3674,9 @@ machine link_product(
                 contributors,
                 image_output
             ),
-        |components|::Product::Executable ->
+        |components|::Product::Executable { identifier } ->
             |stage04_emit|::link_streamed_image_with_storage(
+                identifier,
                 literal_bytes,
                 unwind_tables,
                 text_bytes,

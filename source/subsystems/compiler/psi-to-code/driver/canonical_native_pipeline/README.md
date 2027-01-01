@@ -5,12 +5,27 @@ The verified-program entry in `psiart_to_canonical_native.omg` takes a
 entry is `canonical_native_pipeline.compile_product`. Both routes consume the
 request once and use the canonical streamed compiler and native proof gate.
 
-## Wave 4 handoff
+## Native publication
 
-The application and facade still submit executable builds. Forward the selected
-product from `application_image.omg` through `facade/publication/native_image.omg`
-to `compile_program_into_mapped_slice_with_stage_validators`. Keep the checked
-program, selected target and export collection together. For a shared library,
+The facade passes the selected `components.Request` through the driver to
+`compile_program_into_mapped_slice_with_stage_validators`. The application
+submits an executable with the borrowed Apple identifier. Both Mach-O link
+paths read the identifier back from the emitted CodeDirectory before returning
+a successful image prefix.
+
+The saved and in-memory bridges check retained import rows, names, parameter
+kinds and boundary IDs before adding the target process exit. For hosted
+exits, the driver checks each completion against that slot with
+`provider_admission.runtime_publication.verify_host_provisions`. This checks
+the exit binding only. The caller still needs to supply reviewed authority,
+closure and runtime publication evidence for full admission.
+
+## Wave 5 export selection
+
+`source/application/project_build/planning/child_selections.omg` must retain
+`Locator::Export` in `capture_natives` before the application can submit a
+shared request. Keep the checked program, selected target and export
+collection together. For a shared library,
 use the entry machine and proof roots selected by
 `published_application.collect_shared_library_exports`, including private
 callback targets and the data-only anchor. Pass the live resolution prefix

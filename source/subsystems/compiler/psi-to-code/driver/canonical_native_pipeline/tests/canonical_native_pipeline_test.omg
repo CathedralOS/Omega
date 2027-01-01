@@ -1,3 +1,6 @@
+use {admit_native_pipeline}/external_imports.omg as import_storage;
+use provider_checks.omg;
+use {image_macho}/code_signature.omg;
 use {admit_published_application}/published_application.omg as published;
 use components.omg;
 use {backend_target}/image/shared_library.omg as shared;
@@ -3023,4 +3026,130 @@ public machine shared_refusals()
     require_ok(!shared_fixture(@mutable bufs, linux, arch, 0, 9, 1048576).admitted);
     require_ok(!shared_fixture(@mutable bufs, linux, arch, 0, 8, 1).admitted);
     require_ok(!shared_fixture(@mutable bufs, |target_profile_mod|::PROFILE_WINDOWS_X64, arch, 0, 8, 1048576).admitted);
+}
+
+public trait AppleSigningTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+public machine executable_signing_identifiers()
+    satisfies AppleSigningTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable bufs: SharedBuffers;
+    check_identifier(@mutable bufs, |target_profile_mod|::PROFILE_MACOS_X64, |abstract_ir|::TARGET_ARCH_X86_64, "", "omega-program");
+    let authored: @[u8] = "com.omega.window-app";
+    check_identifier(@mutable bufs, |target_profile_mod|::PROFILE_MACOS_ARM64, |abstract_ir|::TARGET_ARCH_AARCH64, authored, authored);
+}
+
+machine check_identifier(
+    bufs: @mutable SharedBuffers,
+    profile: u8,
+    arch: u8,
+    identifier: @[u8],
+    expected: @[u8]
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    seed_constant_add_input(
+        @mutable bufs.input_program,
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        @mutable bufs.ad_types[..],
+        arch
+    );
+    let result_image: |driver|::CanonicalNativeResult = |driver|::compile_product(
+        |components|::Request::Executable { identifier: identifier },
+        "",
+        @mutable bufs.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        profile,
+        all_opt_selections(),
+        @mutable bufs.pipeline_workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(result_image.admitted && result_image.image_byte_length <= bufs.image_output.length);
+    let image: @[u8] = @bufs.image_output[..result_image.image_byte_length];
+    let signed: |code_signature|::IdentifierSpanResult = |code_signature|::parse_code_signature_identifier(image);
+    require_ok(signed.found && signed.start <= image.length && signed.len <= image.length - signed.start && |target_profile_mod|::bytes_eq(
+        @image[signed.start..signed.start + signed.len],
+        expected
+    ));
+}
+
+public trait ProviderWiringTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+public machine verify_completion_binding()
+    satisfies ProviderWiringTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let profile: u8 = |target_profile_mod|::PROFILE_MACOS_ARM64;
+    let scalar: u8 = |publication|::EXTERNAL_PARAM_SCALAR;
+    require_ok(|provider_checks|::exit_binding(profile, 8, 9, 0, 0, scalar));
+    require_ok(|provider_checks|::exit_binding(profile, 8, 9, 3, 3, scalar));
+    require_ok(!|provider_checks|::exit_binding(profile, 8, 9, 3, 2, scalar));
+    require_ok(!|provider_checks|::exit_binding(profile, 0, 9, 3, 3, scalar));
+    require_ok(!|provider_checks|::exit_binding(profile, 8, 0, 3, 3, scalar));
+    require_ok(!|provider_checks|::exit_binding(profile, 8, 9, 3, 3, 0));
+    require_ok(!|provider_checks|::exit_binding(255, 8, 9, 3, 3, scalar));
+}
+
+public machine verify_retained_imports_and_exit()
+    satisfies ProviderWiringTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let profile: u8 = |target_profile_mod|::PROFILE_LINUX_X64;
+    let kinds: [u8; 1] = [|publication|::EXTERNAL_PARAM_SCALAR];
+    let blocks: [|scalar_body|::ScalarBlock; 1] = [|scalar_body|::ScalarBlock { exit: |scalar_body|::ScalarExit::ExternalCompletion { edge: 1, boundary: 2, value: 1 },.. }];
+    let ok: bool8 = match |psiart_bridge|::allocate_imports() {
+        |psiart_bridge|::ExternalImportsOutcome::Failed -> false,
+        |psiart_bridge|::ExternalImportsOutcome::Ok { imports as raw } -> {
+            mutable imports: |psiart_bridge|::ExternalImports = move raw;
+            let inserted: bool8 = |psiart_bridge|::register_linux_syscall_kinds(@mutable imports, 7, @kinds[..], 3);
+            let checked: bool8 = match |import_storage|::clone_external_import_storage(@imports.storage) {
+                |import_storage|::ExternalImportStorageOutcome::Failed -> false,
+                |import_storage|::ExternalImportStorageOutcome::Ok { storage } -> {
+                    mutable retained: |import_storage|::ExternalImportStorage = move storage;
+                    let valid: bool8 = inserted && |provider_checks|::retained_imports(profile, @imports.storage, @retained) && !|provider_checks|::retained_imports(
+                        |target_profile_mod|::PROFILE_MACOS_ARM64,
+                        @imports.storage,
+                        @retained
+                    ) && |import_storage|::complete_imports_dynamic(@mutable retained, profile, true) && !|provider_checks|::retained_imports(
+                        profile,
+                        @imports.storage,
+                        @retained
+                    ) && |provider_checks|::completed_exits(profile, 1, @retained, @blocks[..], 1) && !|provider_checks|::completed_exits(
+                        profile,
+                        0,
+                        @retained,
+                        @blocks[..],
+                        1
+                    );
+                    |import_storage|::release_external_import_storage(move retained);
+                    valid
+                }
+            };
+            |psiart_bridge|::release_imports(move imports);
+            checked
+        }
+    };
+    require_ok(ok);
 }

@@ -13,6 +13,7 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "canonical_native_pipeline" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../verification/provider_admission" }));
     let vm_services: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../pipeline/03_emit/04_bound-framed-machine-to-image/image-macho" }));
     _ = |dependency|::add(
@@ -96,6 +97,8 @@ machine build(
     _ = builder.tests.group::<|saved_psi_wasm_tests|::SavedPsiToWasmTests::run, |saved_psi_wasm_tests|::with_saved_psi_wasm_bufs>();
     _ = builder.tests.group::<|record_test|::RecordFieldTests::run, |record_test|::with_record_field_bufs>();
     _ = builder.tests.group::<|integer_test|::TrappingIntegerTests::run, |integer_test|::with_integer_bufs>();
+    _ = builder.tests.group::<|test|::ProviderWiringTests::run>();
+    _ = builder.tests.group::<|test|::AppleSigningTests::run>();
     _ = builder.tests.group::<|test|::SharedLibraryTests::run>();
     _ = builder.tests.group::<|test|::CanonicalNativePipelineTests::run, |test|::with_canonical_native_bufs>();
     _ = builder.tests.group::<|test|::CanonicalNativeEntrypointsTests::run, |test|::with_canonical_native_bufs>();

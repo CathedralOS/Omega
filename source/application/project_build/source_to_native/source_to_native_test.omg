@@ -1,3 +1,4 @@
+use {product_publication}/apple.omg;
 use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {compiler_facade}/publication/installed_publication.omg as publication_api;
@@ -86,6 +87,14 @@ public machine with_source_to_native_bufs<const Test: SourceToNativeTestFn>()
 }
 
 public trait SourceToNativeTests {
+    machine apple_bundle(
+        front_workspace: @mutable |frontend|::Stage06Workspace,
+        projection_buf: @mutable |installed|::InstalledProjection,
+        buffers: @mutable SourceToNativeTestBuffers
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+
     machine hosted_certificates(
         front_workspace: @mutable |frontend|::Stage06Workspace,
         projection_buf: @mutable |installed|::InstalledProjection,
@@ -1296,6 +1305,7 @@ public machine test_hosted_proof_certificates(
         @mutable buffers.application_workspace.publication
     );
     let certified: |application|::Outcome = |application|::finish_staged_application(
+        "",
         staged,
         slot,
         true,
@@ -2297,4 +2307,43 @@ public machine test_saved_execution_verification_full_module_and_tamper(
             };
         }
     }
+}
+
+public machine test_staged_apple_image_matches_bundle_identifier(
+    front_workspace: @mutable |frontend|::Stage06Workspace,
+    projection_buf: @mutable |installed|::InstalledProjection,
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    satisfies SourceToNativeTests::apple_bundle
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let identifier: @[u8] = "com.omega.window-app";
+    let slot: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_MACOS_ARM64);
+    require_ok(|frontend|::parse_through_check_text("machine main() {}", front_workspace) in |frontend|::ParseThroughCheckResult::Complete);
+    let staged: |frontend|::ApplicationPublication = |frontend|::stage_checked_application(
+        "main",
+        slot.owner,
+        front_workspace,
+        @mutable buffers.application_workspace.publication
+    );
+    let product: |application|::Outcome = |application|::finish_staged_application(
+        identifier,
+        staged,
+        slot,
+        false,
+        front_workspace,
+        projection_buf,
+        @mutable buffers.application_workspace,
+        @mutable buffers.artifact_buf[..],
+        @mutable buffers.image_output[..]
+    );
+    let size: u64 = match product {
+        |application|::Outcome::Ready { length,.. } -> length,
+        _ -> 0u64
+    };
+    require_ok(size > 0 && size <= buffers.image_output.length);
+    let image: @[u8] = @buffers.image_output[..size];
+    require_ok(|apple|::signature_matches(image, identifier));
+    require_ok(!|apple|::signature_matches(image, "com.omega.other-app"));
 }

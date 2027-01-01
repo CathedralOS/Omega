@@ -11124,6 +11124,7 @@ machine emit_source_with_emission(
                                         false -> workspace
                                     };
                                     let product: |executable|::Outcome = |executable|::finish_staged_application(
+                                        "",
                                         staged,
                                         slot,
                                         true,
@@ -11304,6 +11305,7 @@ machine emit_native_source(
                 false -> |executable|::VALIDATOR_MASK_NONE
             };
             let product: |executable|::Outcome = |executable|::finish_staged_application(
+                identifier,
                 staged,
                 slot,
                 false,

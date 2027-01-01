@@ -1479,6 +1479,7 @@ public machine emit_container(
         @empty_steps[..],
         @empty_epi_steps[..],
         @empty_epi_offs[..],
+        "",
         signature_scratch,
         container_scratch,
         image_output
@@ -1572,6 +1573,7 @@ public machine emit_container_with_unwind(
     prologue_steps: @[|pe_unwind|::FrameProtocolStep],
     epilogue_steps: @[|pe_unwind|::FrameProtocolStep],
     epilogue_offsets: @[u32],
+    identifier: @[u8],
     signature_scratch: @mutable [u8],
     container_scratch: @mutable [u8],
     image_output: @mutable [u8]
@@ -1689,10 +1691,16 @@ public machine emit_container_with_unwind(
             let macho_arch: u8 = |macho_isa|::macho_isa_from_format(native_target.object_format, native_target.architecture);
             let macho_platform: u8 = |target_profile_mod|::profile_macho_platform(selected_profile);
             let libsystem_path: [u8; MACHO_LIBSYSTEM_LEN] = imports.darwin.library;
-            let signature_identifier: [u8; 17] = "omega.stage04.img";
+            // Direct executables without application metadata use the Rust executable leaf.
+            let signature_identifier: @[u8] = match identifier.length == 0 {
+                true -> "omega-program",
+                false -> identifier
+            };
             let import_count: u64 = imports.count;
             let call_count: u64 = workspace.slot_call_count;
             match {
+                signature_identifier.length == 0u64 || signature_identifier.length > |macho_sig|::CODE_LIMIT_U32 ->
+                    |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, signature_identifier.length, selected_profile),
                 !|macho_isa|::macho_platform_is_supported(macho_arch, macho_platform) ->
                     |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile),
                 import_count > import_entries.length || imports.name_len > import_names.length || call_count > slot_calls.length || (call_count > 0u64 && import_count == 0u64) || (import_count > 0u64 && native_target.architecture != |target_profile_mod|::ARCH_X86_64 && native_target.architecture != |target_profile_mod|::ARCH_AARCH64) ->
@@ -1905,7 +1913,7 @@ public machine emit_container_with_unwind(
                                                                                 symbol_s_start,
                                                                                 symbol_s_end,
                                                                                 symbol_count_output,
-                                                                                @signature_identifier[..],
+                                                                                signature_identifier,
                                                                                 macho_arch,
                                                                                 macho_platform,
                                                                                 selected_profile,
@@ -1995,13 +2003,13 @@ public machine emit_container_with_unwind(
                         symtab_slice,
                         strtab_slice,
                         symbol_counts.nsyms,
-                        @signature_identifier[..],
+                        signature_identifier,
                         macho_arch,
                         macho_platform,
                         image_output
                     );
                     match {
-                        emitted.status == |macho_emit|::EMIT_OK ->
+                        emitted.status == |macho_emit|::EMIT_OK && signed_identifier_matches(@image_output[..], emitted.bytes_written, signature_identifier) ->
                             |pipeline|::EmittedNativeImage {
                                 admitted: true,
                                 status: |pipeline|::EMIT_OK,
@@ -2025,6 +2033,25 @@ public machine emit_container_with_unwind(
         _ -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile)
     };
     outcome
+}
+
+machine signed_identifier_matches(
+    output: @[u8],
+    written: u64,
+    expected: @[u8]
+) -> bool8 {
+    let ok: bool8 = match written == 0 || written > output.length {
+        true -> false,
+        false -> {
+            let bytes: @[u8] = @output[..written];
+            let span: |macho_sig|::IdentifierSpanResult = |macho_sig|::parse_code_signature_identifier(bytes);
+            span.found && span.start <= bytes.length && span.len <= bytes.length - span.start && |target_profile_mod|::bytes_eq(
+                @bytes[span.start..span.start + span.len],
+                expected
+            )
+        }
+    };
+    ok
 }
 
 machine emit_macho_checked(
@@ -2089,7 +2116,7 @@ machine emit_macho_checked(
                 image_output
             );
             match {
-                emitted.status == |macho_emit|::EMIT_OK ->
+                emitted.status == |macho_emit|::EMIT_OK && signed_identifier_matches(@image_output[..], emitted.bytes_written, signature_identifier) ->
                     |pipeline|::EmittedNativeImage {
                         admitted: true,
                         status: |pipeline|::EMIT_OK,

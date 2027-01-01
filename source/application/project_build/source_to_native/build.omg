@@ -9,6 +9,7 @@ machine build(
     let vm_reach: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
     let system_dependency: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     _ = |dependency|::add(builder, system_dependency, @vm_reach[..]);
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/publication" }));
     let facade_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/facade" });
     _ = |dependency|::add(builder, facade_dependency, @vm_reach[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/facade/installed_entry" }), @vm_reach[..]);
@@ -32,6 +33,7 @@ machine build(
     _ = builder.tests.group::<|tests|::SourceToNativeTests::run, |tests|::with_source_to_native_bufs>();
     _ = builder.tests.group::<|tests|::SourceToNativeTests::portable_batch, |tests|::with_source_to_native_bufs>();
     _ = builder.tests.group::<|tests|::SourceToNativeTests::hosted_certificates, |tests|::with_source_to_native_bufs>();
+    _ = builder.tests.group::<|tests|::SourceToNativeTests::apple_bundle, |tests|::with_source_to_native_bufs>();
     _ = builder.tests.group::<|tests|::SavedLocalStorageTests::run, |tests|::with_source_to_native_bufs>();
     _ = builder.tests.group::<|tests|::SavedIdentityTests::run, |tests|::with_source_to_native_bufs>();
     _ = builder.tests.group::<|tests|::PsiRoundTripTests::run, |tests|::with_source_to_native_bufs>();
