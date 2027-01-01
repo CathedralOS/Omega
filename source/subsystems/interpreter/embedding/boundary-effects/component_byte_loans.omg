@@ -1,0 +1,275 @@
+// Scoped component byte-array loans and original-residence writeback tracking.
+// 1:1 port of `source-rust/subsystems/interpreter/memory/component_byte_loans.rs`
+// and `embedding/boundary_effects/` writeback discipline (Matrix T.19).
+
+public const COMPONENT_LOAN_OK: u8 = 0u8;
+public const COMPONENT_LOAN_ERR_OUT_OF_BOUNDS: u8 = 1u8;
+public const COMPONENT_LOAN_ERR_OVERLAP: u8 = 2u8;
+public const COMPONENT_LOAN_ERR_DUPLICATE_ROOT: u8 = 3u8;
+public const COMPONENT_LOAN_ERR_NOT_FOUND: u8 = 4u8;
+public const COMPONENT_LOAN_ERR_IMMUTABLE_WRITEBACK: u8 = 5u8;
+public const COMPONENT_LOAN_ERR_CAPACITY: u8 = 6u8;
+public const COMPONENT_LOAN_ERR_LENGTH_MISMATCH: u8 = 7u8;
+
+public data ComponentByteLoanWindow [copy] {
+    active: bool8;
+    root_id: u64;
+    backing_id: u64;
+    offset: u64;
+    length: u64;
+    mutable_access: bool8;
+    has_first_address: bool8;
+    first_address: u64;
+    writeback_committed: bool8;
+}
+
+public data ComponentLoanOutcome [copy] {
+    status: u8;
+    slot_index: u64;
+    has_first_address: bool8;
+    first_address: u64;
+}
+
+machine half_open_overlap(
+    a_start: u64,
+    a_len: u64,
+    b_start: u64,
+    b_len: u64
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match a_len == 0u64 || b_len == 0u64 {
+        true -> false,
+        false ->
+            match a_start < b_start {
+                true -> a_len > b_start - a_start,
+                false -> b_len > a_start - b_start
+            }
+    };
+    outcome
+}
+
+machine scan_loan_conflicts(
+    loans: @[ComponentByteLoanWindow],
+    root_id: u64,
+    backing_id: u64,
+    offset: u64,
+    length: u64,
+    mutable_access: bool8,
+    index: u64
+) -> u8
+    requires index <= loans.length
+    terminates by loans.length - index
+    reaches none
+{
+    let conflict: u8 = match index == loans.length {
+        true -> COMPONENT_LOAN_OK,
+        false -> {
+            let row: ComponentByteLoanWindow = loans[index];
+            match !row.active {
+                true -> COMPONENT_LOAN_OK,
+                false ->
+                    match {
+                        row.root_id == root_id -> COMPONENT_LOAN_ERR_DUPLICATE_ROOT,
+                        row.backing_id == backing_id && (row.mutable_access || mutable_access) && half_open_overlap(row.offset, row.length, offset, length) ->
+                            COMPONENT_LOAN_ERR_OVERLAP,
+                        _ -> COMPONENT_LOAN_OK
+                    }
+            }
+        }
+    };
+    transition {
+        index == loans.length -> COMPONENT_LOAN_OK,
+        conflict != COMPONENT_LOAN_OK -> conflict,
+        _ -> scan_loan_conflicts(loans, root_id, backing_id, offset, length, mutable_access, index + 1u64)
+    }
+}
+
+machine find_free_loan_slot(
+    loans: @[ComponentByteLoanWindow],
+    index: u64
+) -> u64
+    requires index <= loans.length
+    terminates by loans.length - index
+    reaches none
+{
+    let is_free: bool8 = match index < loans.length {
+        true -> !loans[index].active,
+        false -> false
+    };
+    transition {
+        index == loans.length -> loans.length,
+        is_free -> index,
+        _ -> find_free_loan_slot(loans, index + 1u64)
+    }
+}
+
+machine find_active_loan_slot(
+    loans: @[ComponentByteLoanWindow],
+    root_id: u64,
+    index: u64
+) -> u64
+    requires index <= loans.length
+    terminates by loans.length - index
+    reaches none
+{
+    let is_match: bool8 = match index < loans.length {
+        true -> loans[index].active && loans[index].root_id == root_id,
+        false -> false
+    };
+    transition {
+        index == loans.length -> loans.length,
+        is_match -> index,
+        _ -> find_active_loan_slot(loans, root_id, index + 1u64)
+    }
+}
+
+// Lend an admitted subrange `[offset, offset + length)` of `backing_id` to a
+// child component root `root_id`, preserving caller-side element-0 address
+// identity and refusing out-of-bounds windows, duplicate roots, or overlapping
+// mutable loans (`component_byte_loans.rs`).
+public machine lend_component_byte_window(
+    loans: @mutable [ComponentByteLoanWindow],
+    root_id: u64,
+    backing_id: u64,
+    backing_length: u64,
+    has_backing_address: bool8,
+    backing_base_address: u64,
+    offset: u64,
+    length: u64,
+    mutable_access: bool8
+) -> ComponentLoanOutcome
+    reaches none
+{
+    let outcome: ComponentLoanOutcome = match offset > backing_length || length > backing_length - offset {
+        true -> ComponentLoanOutcome {
+                status: COMPONENT_LOAN_ERR_OUT_OF_BOUNDS,
+                slot_index: 0u64,
+                has_first_address: false,
+                first_address: 0u64
+            },
+        false -> {
+            let conflict: u8 = scan_loan_conflicts(@loans[..], root_id, backing_id, offset, length, mutable_access, 0u64);
+            match conflict != COMPONENT_LOAN_OK {
+                true -> ComponentLoanOutcome {
+                        status: conflict,
+                        slot_index: 0u64,
+                        has_first_address: false,
+                        first_address: 0u64
+                    },
+                false -> {
+                    let free_slot: u64 = find_free_loan_slot(@loans[..], 0u64);
+                    match free_slot >= loans.length {
+                        true -> ComponentLoanOutcome {
+                                status: COMPONENT_LOAN_ERR_CAPACITY,
+                                slot_index: 0u64,
+                                has_first_address: false,
+                                first_address: 0u64
+                            },
+                        false -> {
+                            let addr_ok: bool8 = has_backing_address && length > 0u64 && offset <= 18446744073709551615u64 - backing_base_address;
+                            let first_addr: u64 = match addr_ok {
+                                true -> backing_base_address + offset,
+                                false -> 0u64
+                            };
+                            loans[free_slot] = ComponentByteLoanWindow {
+                                active: true,
+                                root_id: root_id,
+                                backing_id: backing_id,
+                                offset: offset,
+                                length: length,
+                                mutable_access: mutable_access,
+                                has_first_address: addr_ok,
+                                first_address: first_addr,
+                                writeback_committed: false
+                            };
+                            ComponentLoanOutcome {
+                                status: COMPONENT_LOAN_OK,
+                                slot_index: free_slot,
+                                has_first_address: addr_ok,
+                                first_address: first_addr
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine loan_copy_done()
+    reaches none
+{
+}
+
+machine copy_window_bytes(
+    dst: @mutable [u8],
+    dst_off: u64,
+    src: @[u8],
+    src_off: u64,
+    len: u64
+)
+    requires dst_off <= dst.length && len <= dst.length - dst_off && src_off <= src.length && len <= src.length - src_off
+    terminates by len
+    reaches none
+{
+    match len > 0u64 {
+        true -> {
+            dst[dst_off] = src[src_off];
+        },
+        false -> {}
+    };
+    transition len > 0u64 && dst_off < dst.length && src_off < src.length {
+        true -> copy_window_bytes(dst, dst_off + 1u64, src, src_off + 1u64, len - 1u64),
+        false -> loan_copy_done()
+    }
+}
+
+// Write modified component bytes back to original residence and release the
+// scoped loan. Fails closed on unknown root, immutable loan, or bounds mismatch.
+public machine writeback_and_release_component_byte_loan(
+    loans: @mutable [ComponentByteLoanWindow],
+    root_id: u64,
+    original_backing: @mutable [u8],
+    returned_bytes: @[u8]
+) -> u8
+    reaches none
+{
+    let slot: u64 = find_active_loan_slot(@loans[..], root_id, 0u64);
+    let outcome: u8 = match slot >= loans.length {
+        true -> COMPONENT_LOAN_ERR_NOT_FOUND,
+        false -> {
+            let row: ComponentByteLoanWindow = loans[slot];
+            match {
+                !row.mutable_access -> COMPONENT_LOAN_ERR_IMMUTABLE_WRITEBACK,
+                returned_bytes.length != row.length -> COMPONENT_LOAN_ERR_LENGTH_MISMATCH,
+                row.offset > original_backing.length || row.length > original_backing.length - row.offset -> COMPONENT_LOAN_ERR_OUT_OF_BOUNDS,
+                _ -> {
+                    copy_window_bytes(original_backing, row.offset, returned_bytes, 0u64, row.length);
+                    loans[slot].active = false;
+                    loans[slot].writeback_committed = true;
+                    COMPONENT_LOAN_OK
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine release_shared_component_byte_loan(
+    loans: @mutable [ComponentByteLoanWindow],
+    root_id: u64
+) -> u8
+    reaches none
+{
+    let slot: u64 = find_active_loan_slot(@loans[..], root_id, 0u64);
+    let outcome: u8 = match slot >= loans.length {
+        true -> COMPONENT_LOAN_ERR_NOT_FOUND,
+        false -> {
+            loans[slot].active = false;
+            COMPONENT_LOAN_OK
+        }
+    };
+    outcome
+}

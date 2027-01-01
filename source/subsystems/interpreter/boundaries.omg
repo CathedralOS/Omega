@@ -83,6 +83,20 @@ public const HOST_BOUNDARY_ARGS_WIN_GET_A: u8 = 58u8;
 public const HOST_BOUNDARY_ARGS_WIN_GET_W: u8 = 59u8;
 public const HOST_BOUNDARY_ARGS_WIN_COPY_A: u8 = 60u8;
 public const HOST_BOUNDARY_ARGS_WIN_COPY_W: u8 = 61u8;
+public const HOST_BOUNDARY_PROCESS_GETPID: u8 = 62u8;
+public const HOST_BOUNDARY_PROCESS_GETPGID: u8 = 63u8;
+public const HOST_BOUNDARY_PROCESS_ONLINE_PROCESSORS: u8 = 64u8;
+public const HOST_BOUNDARY_PROGRAM_LAUNCH_SPAWN: u8 = 65u8;
+public const HOST_BOUNDARY_PROGRAM_LAUNCH_WAIT: u8 = 66u8;
+public const HOST_BOUNDARY_NET_SOCKET: u8 = 67u8;
+public const HOST_BOUNDARY_NET_BIND: u8 = 68u8;
+public const HOST_BOUNDARY_NET_SEND_DATAGRAM: u8 = 69u8;
+public const HOST_BOUNDARY_NET_RECV_DATAGRAM: u8 = 70u8;
+public const HOST_BOUNDARY_NET_CLOSE: u8 = 71u8;
+public const HOST_BOUNDARY_MAPPED_FS_OPEN: u8 = 72u8;
+public const HOST_BOUNDARY_MAPPED_FS_MAP: u8 = 73u8;
+public const HOST_BOUNDARY_MAPPED_FS_UNMAP: u8 = 74u8;
+public const HOST_BOUNDARY_MAPPED_FS_SYNC: u8 = 75u8;
 
 public machine is_filesystem_host_kind(
     host_kind: u8
@@ -106,6 +120,38 @@ public machine is_process_arguments_host_kind(
     reaches none
 {
     host_kind >= HOST_BOUNDARY_ARGS_LINUX_OPENAT && host_kind <= HOST_BOUNDARY_ARGS_WIN_COPY_W
+}
+
+public machine is_process_host_kind(
+    host_kind: u8
+) -> bool8
+    reaches none
+{
+    host_kind >= HOST_BOUNDARY_PROCESS_GETPID && host_kind <= HOST_BOUNDARY_PROCESS_ONLINE_PROCESSORS
+}
+
+public machine is_program_launch_host_kind(
+    host_kind: u8
+) -> bool8
+    reaches none
+{
+    host_kind == HOST_BOUNDARY_PROGRAM_LAUNCH_SPAWN || host_kind == HOST_BOUNDARY_PROGRAM_LAUNCH_WAIT
+}
+
+public machine is_network_host_kind(
+    host_kind: u8
+) -> bool8
+    reaches none
+{
+    host_kind >= HOST_BOUNDARY_NET_SOCKET && host_kind <= HOST_BOUNDARY_NET_CLOSE
+}
+
+public machine is_mapped_filesystem_host_kind(
+    host_kind: u8
+) -> bool8
+    reaches none
+{
+    host_kind >= HOST_BOUNDARY_MAPPED_FS_OPEN && host_kind <= HOST_BOUNDARY_MAPPED_FS_SYNC
 }
 
 public const HOST_C_NUMERIC_NONE: u8 = 0u8;

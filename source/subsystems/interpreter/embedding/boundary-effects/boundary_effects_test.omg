@@ -1,5 +1,6 @@
 use boundary_effects_support_test.omg as test_support;
 use crash_and_loans.omg;
+use component_byte_loans.omg;
 
 public trait InterpreterEmbeddingBoundaryEffectsTests {
     machine run()
@@ -246,4 +247,118 @@ public machine test_scalar_loans_restoration_restrictions_and_owner_selection()
     );
     |test_support|::require_true(selected_presentation.status == |crash_and_loans|::SCALAR_LOAN_OK && !selected_presentation.uses_qualification_owner
         && selected_presentation.opaque_identity == 77u64);
+}
+
+// Positive and fail-closed negative twins for component byte-array loans and
+// original-residence writeback (`component_byte_loans.omg`, Matrix T.19).
+public machine test_component_byte_loans_and_writeback_twins()
+    satisfies InterpreterEmbeddingBoundaryEffectsTests::run
+    crashes? Trap
+{
+    mutable loans: [|component_byte_loans|::ComponentByteLoanWindow; 4];
+    mutable backing: [u8; 8] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8];
+
+    // Positive 1: Lend mutable window [2..6) and disjoint shared window [6..8).
+    let mut_loan: |component_byte_loans|::ComponentLoanOutcome = |component_byte_loans|::lend_component_byte_window(
+        @mutable loans[..],
+        101u64,
+        1u64,
+        8u64,
+        true,
+        4096u64,
+        2u64,
+        4u64,
+        true
+    );
+    |test_support|::require_true(mut_loan.status == |component_byte_loans|::COMPONENT_LOAN_OK && mut_loan.has_first_address && mut_loan.first_address == 4098u64);
+
+    let sh_loan: |component_byte_loans|::ComponentLoanOutcome = |component_byte_loans|::lend_component_byte_window(
+        @mutable loans[..],
+        102u64,
+        1u64,
+        8u64,
+        true,
+        4096u64,
+        6u64,
+        2u64,
+        false
+    );
+    |test_support|::require_true(sh_loan.status == |component_byte_loans|::COMPONENT_LOAN_OK && sh_loan.first_address == 4102u64);
+
+    // Positive 2: Second overlapping shared loan on [6..8) is admitted.
+    let sh_loan2: |component_byte_loans|::ComponentLoanOutcome = |component_byte_loans|::lend_component_byte_window(
+        @mutable loans[..],
+        103u64,
+        1u64,
+        8u64,
+        true,
+        4096u64,
+        6u64,
+        2u64,
+        false
+    );
+    |test_support|::require_true(sh_loan2.status == |component_byte_loans|::COMPONENT_LOAN_OK);
+
+    // Negative 1: Overlapping loan against active mutable window [2..6) fails closed.
+    let overlap_err: |component_byte_loans|::ComponentLoanOutcome = |component_byte_loans|::lend_component_byte_window(
+        @mutable loans[..],
+        104u64,
+        1u64,
+        8u64,
+        true,
+        4096u64,
+        5u64,
+        2u64,
+        false
+    );
+    |test_support|::require_true(overlap_err.status == |component_byte_loans|::COMPONENT_LOAN_ERR_OVERLAP);
+
+    // Negative 2: Duplicate active root_id fails closed.
+    let dup_err: |component_byte_loans|::ComponentLoanOutcome = |component_byte_loans|::lend_component_byte_window(
+        @mutable loans[..],
+        101u64,
+        2u64,
+        8u64,
+        false,
+        0u64,
+        0u64,
+        2u64,
+        false
+    );
+    |test_support|::require_true(dup_err.status == |component_byte_loans|::COMPONENT_LOAN_ERR_DUPLICATE_ROOT);
+
+    // Negative 3: Out-of-bounds window fails closed.
+    let oob_err: |component_byte_loans|::ComponentLoanOutcome = |component_byte_loans|::lend_component_byte_window(
+        @mutable loans[..],
+        105u64,
+        1u64,
+        8u64,
+        false,
+        0u64,
+        6u64,
+        4u64,
+        false
+    );
+    |test_support|::require_true(oob_err.status == |component_byte_loans|::COMPONENT_LOAN_ERR_OUT_OF_BOUNDS);
+
+    // Negative 4: Attempting writeback on an immutable shared loan fails closed.
+    let two_bytes: [u8; 2] = [90u8, 91u8];
+    |test_support|::require_true(|component_byte_loans|::writeback_and_release_component_byte_loan(
+        @mutable loans[..],
+        102u64,
+        @mutable backing[..],
+        @two_bytes[..]
+    ) == |component_byte_loans|::COMPONENT_LOAN_ERR_IMMUTABLE_WRITEBACK);
+
+    // Positive 3: Mutable writeback updates original residence [2..6) and releases loan.
+    let modified: [u8; 4] = [30u8, 40u8, 50u8, 60u8];
+    |test_support|::require_true(|component_byte_loans|::writeback_and_release_component_byte_loan(
+        @mutable loans[..],
+        101u64,
+        @mutable backing[..],
+        @modified[..]
+    ) == |component_byte_loans|::COMPONENT_LOAN_OK);
+    |test_support|::require_true(backing[1u64] == 2u8 && backing[2u64] == 30u8 && backing[5u64] == 60u8 && backing[6u64] == 7u8);
+    |test_support|::require_true(|component_byte_loans|::release_shared_component_byte_loan(@mutable loans[..], 102u64) == |component_byte_loans|::COMPONENT_LOAN_OK);
+    |test_support|::require_true(|component_byte_loans|::release_shared_component_byte_loan(@mutable loans[..], 103u64) == |component_byte_loans|::COMPONENT_LOAN_OK);
 }
