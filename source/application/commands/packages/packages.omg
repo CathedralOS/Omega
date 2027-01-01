@@ -1889,26 +1889,39 @@ machine admit_audit_inventory(
 {
     let host: u8 = |hosted|::HostTarget::profile();
     let windows: bool8 = host == |profile|::PROFILE_WINDOWS_X64 || host == |profile|::PROFILE_WINDOWS_ARM64;
-    let admitted: bool8 = match allocate_bytes_buffer(root.length +| 10u64 +| INITIAL_AUDIT_PATH_BYTES) {
+    let admitted: bool8 = match allocate_bytes_buffer(root.length +| 10u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> false,
-        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
-            mutable paths: |dynamic_buffer|::DynamicBuffer<u8> = move buffer;
-            let bytes: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable paths);
-            let accepted: bool8 = match root.length < bytes.length && 10u64 <= bytes.length - root.length {
-                false -> false,
-                true -> {
-                    copy_bytes_at(bytes, 0u64, root, 0u64);
-                    copy_bytes_at(bytes, root.length, "/build.omg", 0u64);
-                    let end: u64 = root.length + 10u64;
-                    let entry: @[u8] = @bytes[..end];
-                    let parts: |entry_path|::StagedEntry = |entry_path|::staged_entry(entry, windows);
-                    let canonical: @mutable [u8] = @mutable bytes[end..];
-                    let prepared: |staged|::Preparation = blocks? |staged|::prepare(parts, entry, windows, canonical);
-                    let result: |selected_inputs|::Admission = blocks? |selected_inputs|::admit(inputs, prepared, canonical, |selected_inputs|::Mode::Build);
-                    (result in |selected_inputs|::Admission::Selected) && (prepared in |staged|::Preparation::Ready)
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as entry_buffer } -> {
+            mutable entry_paths: |dynamic_buffer|::DynamicBuffer<u8> = move entry_buffer;
+            let accepted: bool8 = match allocate_bytes_buffer(INITIAL_AUDIT_PATH_BYTES) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as canonical_buffer } -> {
+                    mutable canonical_paths: |dynamic_buffer|::DynamicBuffer<u8> = move canonical_buffer;
+                    let entry_bytes: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable entry_paths);
+                    let canonical: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable canonical_paths);
+                    let ok: bool8 = match root.length < entry_bytes.length && 10u64 <= entry_bytes.length - root.length {
+                        false -> false,
+                        true -> {
+                            copy_bytes_at(entry_bytes, 0u64, root, 0u64);
+                            copy_bytes_at(entry_bytes, root.length, "/build.omg", 0u64);
+                            let end: u64 = root.length + 10u64;
+                            let entry: @[u8] = @entry_bytes[..end];
+                            let parts: |entry_path|::StagedEntry = |entry_path|::staged_entry(entry, windows);
+                            let prepared: |staged|::Preparation = blocks? |staged|::prepare(parts, entry, windows, canonical);
+                            let result: |selected_inputs|::Admission = blocks? |selected_inputs|::admit(
+                                inputs,
+                                prepared,
+                                canonical,
+                                |selected_inputs|::Mode::Build
+                            );
+                            (result in |selected_inputs|::Admission::Selected) && (prepared in |staged|::Preparation::Ready)
+                        }
+                    };
+                    |dynamic_buffer|::release::<u8>(move canonical_paths);
+                    ok
                 }
             };
-            |dynamic_buffer|::release::<u8>(move paths);
+            |dynamic_buffer|::release::<u8>(move entry_paths);
             accepted
         }
     };
