@@ -10,6 +10,9 @@ use {stage06_proof_known}/facts.omg;
 use {stage06_proof_known}/limbs.omg;
 use {stage06_proof_known}/terms.omg;
 use {stage06_proof_known}/transport.omg as substitution;
+use {stage06_proof_ordering}/premise_index.omg as postings;
+use {stage06_proof_ordering}/order.omg as solver;
+use {stage06_proof_ordering}/comparison.omg;
 use affine.omg;
 use {stage06_proof_known}/evaluation.omg;
 use {compiler_foundation}/semantic-records/scalars/integer_types.omg as integers;
@@ -1005,6 +1008,173 @@ public data IntegerAffineBound [copy] {
     within_carrier: bool8;
 }
 
+// The source facts and their translated forms share a lifetime. Equality
+// lists preserve source order. Direction and bound lists run newest first.
+public data SearchIndex [linear] {
+    links: |db|::DynamicBuffer<|postings|::Link>;
+    cursors: |db|::DynamicBuffer<u64>;
+    premises: |solver|::IndexedFacts;
+    comparison: |comparison|::ComparisonScratch;
+}
+
+data SearchIndexOutcome {
+    case Ok(index: SearchIndex);
+    case Failed;
+}
+
+machine try_create_index(
+) -> SearchIndexOutcome
+    reaches |vm|::OsPageMemory
+{
+    let outcome: SearchIndexOutcome = match |solver|::create_facts() {
+        |solver|::IndexedFactsOutcome::Failed -> SearchIndexOutcome::Failed,
+        |solver|::IndexedFactsOutcome::Ok { buffer as premises } ->
+            match |comparison|::comparison_scratch_create() {
+                |comparison|::ComparisonScratchCreateOutcome::Failed -> {
+                    |solver|::release_facts(move premises);
+                    SearchIndexOutcome::Failed
+                },
+                |comparison|::ComparisonScratchCreateOutcome::Ok { scratch as comparison } ->
+                    match |db|::allocate::<|postings|::Link>(0u64) {
+                        |db|::CreateOutcome::Failed -> {
+                            |solver|::release_facts(move premises);
+                            |comparison|::comparison_scratch_release(move comparison);
+                            SearchIndexOutcome::Failed
+                        },
+                        |db|::CreateOutcome::Ok { buffer as links } ->
+                            match |db|::allocate::<u64>(0u64) {
+                                |db|::CreateOutcome::Failed -> {
+                                    |db|::release::<|postings|::Link>(move links);
+                                    |solver|::release_facts(move premises);
+                                    |comparison|::comparison_scratch_release(move comparison);
+                                    SearchIndexOutcome::Failed
+                                },
+                                |db|::CreateOutcome::Ok { buffer as cursors } ->
+                                    SearchIndexOutcome::Ok {
+                                        index: SearchIndex {
+                                            links: move links,
+                                            cursors: move cursors,
+                                            premises: move premises,
+                                            comparison: move comparison
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine create_index(
+) -> SearchIndex
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    let result: SearchIndex = match try_create_index() {
+        SearchIndexOutcome::Failed -> {
+            crash Trap;
+        },
+        SearchIndexOutcome::Ok { index } -> move index
+    };
+    result
+}
+
+machine release_index(
+    index: SearchIndex
+)
+    reaches |vm|::OsPageMemory
+{
+    let { links, cursors, premises, comparison } = move index;
+    |db|::release::<|postings|::Link>(move links);
+    |db|::release::<u64>(move cursors);
+    |solver|::release_facts(move premises);
+    |comparison|::comparison_scratch_release(move comparison);
+}
+
+machine equality_key(
+    term: u32
+) -> u64 {
+    (term as u64) * 4u64
+}
+
+machine atom_key(
+    atom: u64
+) -> u64 {
+    (atom *% 4u64) | 1u64
+}
+
+const WIDE_PREMISES: u64 = 2u64;
+
+// Parallel forms have identical atom sequences, even when negated.
+// Coefficients, strictness and constants are checked by the proof rule.
+machine direction_key(
+    forms: @|affine|::NormalForms,
+    form: |affine|::Form,
+    remaining: u64,
+    hash: u64
+) -> u64
+    terminates by remaining
+{
+    let column: |affine|::Coefficient = |affine|::item(forms, form, remaining -| 1u64);
+    transition remaining == 0u64 {
+        true -> (hash *% 4u64) | 3u64,
+        false -> direction_key(forms, form, remaining - 1u64, (hash ^ column.atom) *% 1099511628211u64)
+    }
+}
+
+machine index_source_equalities(
+    storage: @|arena|::SymbolicPropArena,
+    sources: @[u32],
+    links: @mutable |db|::DynamicBuffer<|postings|::Link>,
+    remaining: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+    terminates by remaining
+{
+    let saved: bool8 = match remaining > 0u64 && remaining <= sources.length {
+        false -> false,
+        true -> {
+            let row: u64 = remaining - 1u64;
+            let lookup: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, sources[row]);
+            lookup.found && (lookup.node.kind != |arena|::PROP_NODE_EQUAL || lookup.node.a == lookup.node.b || (|postings|::prepend(
+                links,
+                equality_key(lookup.node.a),
+                row
+            ) && |postings|::prepend(links, equality_key(lookup.node.b), row)))
+        }
+    };
+    transition {
+        remaining == 0u64 -> true,
+        !saved -> false,
+        _ -> index_source_equalities(storage, sources, links, remaining - 1u64)
+    }
+}
+
+machine index_distance(
+    cache: @mutable OrderScratch,
+    distance: |affine|::Form
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let row: u64 = cache.orders.length;
+    let key: u64 = direction_key(@cache.forms, distance, distance.length, distance.length);
+    let saved: bool8 = |postings|::prepend(@mutable cache.index.links, key, row);
+    let first: u64 = |affine|::item(@cache.forms, distance, 0u64).atom;
+    let second: u64 = |affine|::item(@cache.forms, distance, 1u64).atom;
+    let outcome: bool8 = match {
+        !saved -> false,
+        distance.length > 2u64 -> |postings|::prepend(@mutable cache.index.links, WIDE_PREMISES, row),
+        distance.length == 0u64 -> true,
+        _ ->
+            |postings|::prepend(@mutable cache.index.links, atom_key(first), row) && (distance.length == 1u64 || |postings|::prepend(
+                @mutable cache.index.links,
+                atom_key(second),
+                row
+            ))
+    };
+    outcome
+}
+
 public data OrderScratch [linear] {
     scalar_bounds: |db|::DynamicBuffer<IntegerAffineBound>;
     math_bounds: |db|::DynamicBuffer<IntegerAffineBound>;
@@ -1017,6 +1187,7 @@ public data OrderScratch [linear] {
     active_maths: |db|::DynamicBuffer<u32>;
     work_scalars: |db|::DynamicBuffer<u64>;
     work_maths: |db|::DynamicBuffer<u64>;
+    index: SearchIndex;
     orders: |db|::DynamicBuffer<TranslatedOrderFact>;
     inputs: |db|::DynamicBuffer<u32>;
     sources: |db|::DynamicBuffer<u32>;
@@ -1068,6 +1239,7 @@ public machine create_order_scratch(
         active_maths: |facts|::empty::<u32>(),
         work_scalars: |facts|::empty::<u64>(),
         work_maths: |facts|::empty::<u64>(),
+        index: create_index(),
         orders: |facts|::empty::<TranslatedOrderFact>(),
         inputs: |facts|::empty::<u32>(),
         sources: |facts|::empty::<u32>(),
@@ -1100,6 +1272,7 @@ public machine release_order_scratch(
         active_maths,
         work_scalars,
         work_maths,
+        index,
         orders,
         inputs,
         sources,
@@ -1123,6 +1296,7 @@ public machine release_order_scratch(
     |db|::release::<u32>(move active_scalars);
     |db|::release::<u32>(move active_maths);
     |db|::release::<u64>(move work_scalars);
+    release_index(move index);
     |db|::release::<u64>(move work_maths);
     |affine|::release_normal_forms(move forms);
     |paths|::release_order_graph(move graph);
@@ -1156,6 +1330,9 @@ public machine clear_order_scratch(
     |db|::clear::<u32>(@mutable storage.sources);
     |affine|::clear_normal_forms(@mutable storage.forms);
     |paths|::clear_order_graph(@mutable storage.graph);
+    storage.index.premises.ready = false;
+    |db|::clear::<|postings|::Link>(@mutable storage.index.links);
+    |db|::clear::<u64>(@mutable storage.index.cursors);
     storage.prepared = false;
     storage.value_index_ready = false;
     storage.sparse_bounds_ready = false;
@@ -1189,6 +1366,10 @@ public machine trim_order_scratch(
     |facts|::trim_column::<u32>(@mutable storage.active_maths, |tables|::PROVER_RETAINED_EXACT_TRIM);
     |facts|::trim_column::<u64>(@mutable storage.work_scalars, |tables|::PROVER_RETAINED_EXACT_TRIM);
     |facts|::trim_column::<u64>(@mutable storage.work_maths, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<|postings|::Link>(@mutable storage.index.links, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<u64>(@mutable storage.index.cursors, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<|solver|::OrderFactRow>(@mutable storage.index.premises.rows, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<|postings|::Link>(@mutable storage.index.premises.links, |tables|::PROVER_RETAINED_EXACT_TRIM);
     |facts|::trim_column::<TranslatedOrderFact>(@mutable storage.orders, |tables|::PROVER_RETAINED_EXACT_TRIM);
     |facts|::trim_column::<u32>(@mutable storage.inputs, |tables|::PROVER_RETAINED_EXACT_TRIM);
     |facts|::trim_column::<u32>(@mutable storage.sources, |tables|::PROVER_RETAINED_EXACT_TRIM);
@@ -1470,7 +1651,10 @@ machine record_order(
         row.strict,
         row.equality,
         index
-    ) && project_three_term_unsigned_edges(cache, row, index) && |db|::push_in_place::<TranslatedOrderFact>(@mutable cache.orders, row));
+    ) && project_three_term_unsigned_edges(cache, row, index) && index_distance(cache, row.distance) && |db|::push_in_place::<TranslatedOrderFact>(
+        @mutable cache.orders,
+        row
+    ));
     ok
 }
 
@@ -1528,7 +1712,14 @@ public machine build_translated_order_facts(
     reaches |vm|::OsPageMemory
 {
     clear_order_scratch(cache);
-    let ready: bool8 = context.ready && collect_translated_orders(storage, context, scratch, cache, 0u64, context.facts.length);
+    let ready: bool8 = context.ready && |postings|::reset(@mutable cache.index.links, context.facts.length) && collect_translated_orders(
+        storage,
+        context,
+        scratch,
+        cache,
+        0u64,
+        context.facts.length
+    ) && index_source_equalities(@$storage, |db|::as_slice::<u32>(@cache.sources), @mutable cache.index.links, cache.sources.length);
     cache.prepared = ready;
     ready
 }
@@ -1595,21 +1786,20 @@ public machine prepare_mathematical_order_translation(
 machine translated_direction(
     forms: @|affine|::NormalForms,
     orders: @[TranslatedOrderFact],
+    links: @[|postings|::Link],
     goal: TranslatedOrderFact,
     reverse: bool8,
-    remaining: u64
+    cursor: u64
 ) -> bool8
-    terminates by remaining
+    terminates by cursor
 {
-    let current: TranslatedOrderFact = match remaining > 0u64 && remaining <= orders.length {
-        true -> orders[remaining - 1u64],
-        false -> TranslatedOrderFact { .. }
-    };
-    let holds: bool8 = prepare_mathematical_order_translation(forms, current, goal, reverse);
+    let row: u64 = |postings|::position(links, cursor);
+    let holds: bool8 = row < orders.length && prepare_mathematical_order_translation(forms, orders[row], goal, reverse);
+    let next: u64 = |postings|::following(links, cursor);
     transition {
-        remaining == 0u64 || remaining > orders.length -> false,
         holds -> true,
-        _ -> translated_direction(forms, orders, goal, reverse, remaining - 1u64)
+        next == 0u64 || next >= cursor -> false,
+        _ -> translated_direction(forms, orders, links, goal, reverse, next)
     }
 }
 
@@ -1748,13 +1938,10 @@ machine translation_holds(
     goal: TranslatedOrderFact
 ) -> bool8 {
     let orders: @[TranslatedOrderFact] = |db|::as_slice::<TranslatedOrderFact>(@cache.orders);
-    let direct: bool8 = goal.distance.valid && translated_direction(@cache.forms, orders, goal, false, orders.length) && (!goal.equality || translated_direction(
-        @cache.forms,
-        orders,
-        goal,
-        true,
-        orders.length
-    ));
+    let links: @[|postings|::Link] = |db|::as_slice::<|postings|::Link>(@cache.index.links);
+    let head: u64 = |postings|::first(links, direction_key(@cache.forms, goal.distance, goal.distance.length, goal.distance.length));
+    let direct: bool8 = goal.distance.valid && head != 0u64 && translated_direction(@cache.forms, orders, links, goal, false, head) && (!goal.equality
+        || translated_direction(@cache.forms, orders, links, goal, true, head));
     let constant_holds: bool8 = match {
         goal.equality -> goal.distance.constant == 0i64,
         goal.strict -> goal.distance.constant > 0i64,
@@ -4364,6 +4551,76 @@ machine forms_share_atom(
     left.valid && right.valid && forms_share_atom_step(forms, left, right, 0u64)
 }
 
+// Merge the wide-premise list and the lists for both endpoint supports.
+// Advancing every cursor tied at the last row visits a premise only once,
+// in exactly the reverse order used by the proof search.
+machine add_atom_lists(
+    cache: @mutable OrderScratch,
+    form: |affine|::Form,
+    remaining: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+    terminates by remaining
+{
+    let atom: u64 = |affine|::item(@cache.forms, form, remaining -| 1u64).atom;
+    let head: u64 = |postings|::first(|db|::as_slice::<|postings|::Link>(@cache.index.links), atom_key(atom));
+    let saved: bool8 = !form.valid || remaining == 0u64 || head == 0u64 || |db|::push_in_place::<u64>(@mutable cache.index.cursors, head);
+    transition {
+        !form.valid || remaining == 0u64 -> true,
+        !saved -> false,
+        _ -> add_atom_lists(cache, form, remaining - 1u64)
+    }
+}
+
+machine start_bound_lists(
+    cache: @mutable OrderScratch,
+    left: |affine|::Form,
+    right: |affine|::Form
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    |db|::clear::<u64>(@mutable cache.index.cursors);
+    let wide: u64 = |postings|::first(|db|::as_slice::<|postings|::Link>(@cache.index.links), WIDE_PREMISES);
+    (wide == 0u64 || |db|::push_in_place::<u64>(@mutable cache.index.cursors, wide)) && add_atom_lists(cache, left, left.length) && add_atom_lists(
+        cache,
+        right,
+        right.length
+    )
+}
+
+machine newest_bound(
+    links: @[|postings|::Link],
+    cursors: @mutable [u64],
+    limit: u64,
+    best: u64,
+    remaining: u64
+) -> u64
+    terminates by remaining
+{
+    let newest: u64 = match remaining > 0u64 && remaining <= cursors.length {
+        false -> best,
+        true -> {
+            let slot: u64 = remaining - 1u64;
+            let cursor: u64 = cursors[slot];
+            let current: u64 = |postings|::position(links, cursor);
+            let next: u64 = match current == limit {
+                true -> |postings|::following(links, cursor),
+                false -> cursor
+            };
+            cursors[slot] = next;
+            let row: u64 = |postings|::position(links, next);
+            match row < limit && row >= best {
+                true -> row + 1u64,
+                false -> best
+            }
+        }
+    };
+    transition remaining == 0u64 {
+        true -> newest,
+        false -> newest_bound(links, cursors, limit, newest, remaining - 1u64)
+    }
+}
+
 machine affine_premise_bound_proves(
     storage: @|arena|::SymbolicPropArena,
     cache: @mutable OrderScratch,
@@ -4391,7 +4648,17 @@ machine affine_premise_bound_proves(
             let direct_dist_b: IntegerAffineBound = graph_reduced_bound(storage, cache, goal_dist, false);
             let direct_ok: bool8 = goal_dist.valid && form_proves_nonnegative(direct_dist_b, strict_relation(node.kind));
             |db|::truncate::<|affine|::Coefficient>(@mutable cache.forms.coefficients, saved_dist_len);
-            direct_ok || scan_orders(storage, cache, node, domain, lhs_form, rhs_form, left_bound, right_bound, cache.orders.length)
+            direct_ok || (start_bound_lists(cache, lhs_form, rhs_form) && scan_orders(
+                storage,
+                cache,
+                node,
+                domain,
+                lhs_form,
+                rhs_form,
+                left_bound,
+                right_bound,
+                cache.orders.length
+            ))
         }
     };
     outcome
@@ -4410,10 +4677,18 @@ machine affine_premise_bound_proves(
         reaches |vm|::OsPageMemory
         terminates by remaining
     {
-        let res: bool8 = match remaining == 0u64 || remaining > cache.orders.length {
+        let count: u64 = cache.index.cursors.length;
+        let selected: u64 = newest_bound(
+            |db|::as_slice::<|postings|::Link>(@cache.index.links),
+            |db|::as_mut_slice::<u64>(@mutable cache.index.cursors),
+            remaining,
+            0u64,
+            count
+        );
+        let res: bool8 = match selected == 0u64 || selected > remaining || selected > cache.orders.length {
             true -> false,
             false -> {
-                let idx: u64 = remaining - 1u64;
+                let idx: u64 = selected - 1u64;
                 let premise: TranslatedOrderFact = |db|::as_slice::<TranslatedOrderFact>(@cache.orders)[idx];
                 let premise_relevant: bool8 = premise.distance.valid && (premise.distance.length > 2u64 || forms_share_atom(
                     @cache.forms,
@@ -4446,7 +4721,7 @@ machine affine_premise_bound_proves(
                 );
                 match ok_pos || ok_neg {
                     true -> true,
-                    false -> scan_orders(storage, cache, node, domain, lhs_form, rhs_form, left_bound, right_bound, remaining - 1u64)
+                    false -> scan_orders(storage, cache, node, domain, lhs_form, rhs_form, left_bound, right_bound, selected - 1u64)
                 }
             }
         };
@@ -4520,6 +4795,7 @@ machine floor_allows_equal_term_order(
 
 machine find_eq_partner_in_facts(
     storage: @|arena|::SymbolicPropArena,
+    links: @[|postings|::Link],
     fact_rows: @[|facts|::Fact],
     target: u32,
     avoid: u32,
@@ -4527,13 +4803,14 @@ machine find_eq_partner_in_facts(
     cursor: u64,
     fallback: u32
 ) -> u32
-    requires cursor <= fact_rows.length
-    terminates by fact_rows.length - cursor
+    terminates by cursor
 {
-    let res: u32 = match cursor == fact_rows.length {
+    let row: u64 = |postings|::position(links, cursor);
+    let next: u64 = |postings|::following(links, cursor);
+    let res: u32 = match row >= fact_rows.length {
         true -> fallback,
         false -> {
-            let plk: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, fact_rows[cursor].proposition);
+            let plk: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, fact_rows[row].proposition);
             let cand: u32 = match plk.found && plk.node.kind == |arena|::PROP_NODE_EQUAL {
                 false -> 0u32,
                 true ->
@@ -4544,19 +4821,26 @@ machine find_eq_partner_in_facts(
                     }
             };
             match cand == 0u32 {
-                true -> find_eq_partner_in_facts(storage, fact_rows, target, avoid, prefer_arith, cursor + 1u64, fallback),
+                true ->
+                    match next > 0u64 && next < cursor {
+                        true -> find_eq_partner_in_facts(storage, links, fact_rows, target, avoid, prefer_arith, next, fallback),
+                        false -> fallback
+                    },
                 false -> {
                     let clk: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, cand);
                     let is_a: bool8 = clk.found && (clk.node.kind == |kinds|::SCALAR_KIND_EXACT_ADD || clk.node.kind == |kinds|::SCALAR_KIND_EXACT_SUBTRACT
                         || clk.node.kind == |kinds|::SCALAR_KIND_EXACT_MULTIPLY);
-                    match prefer_arith && is_a {
+                    match !prefer_arith || is_a {
                         true -> cand,
                         false -> {
                             let next_fb: u32 = match fallback == 0u32 {
                                 true -> cand,
                                 false -> fallback
                             };
-                            find_eq_partner_in_facts(storage, fact_rows, target, avoid, prefer_arith, cursor + 1u64, next_fb)
+                            match next > 0u64 && next < cursor {
+                                true -> find_eq_partner_in_facts(storage, links, fact_rows, target, avoid, prefer_arith, next, next_fb),
+                                false -> next_fb
+                            }
                         }
                     }
                 }
@@ -4568,6 +4852,7 @@ machine find_eq_partner_in_facts(
 
 machine resolve_scalar_arith_def(
     storage: @|arena|::SymbolicPropArena,
+    links: @[|postings|::Link],
     fact_rows: @[|facts|::Fact],
     term_id: u32,
     prev_id: u32,
@@ -4581,10 +4866,10 @@ machine resolve_scalar_arith_def(
         is_arith -> term_id,
         hops == 0u64 || !lk.found -> term_id,
         _ -> {
-            let next_t: u32 = find_eq_partner_in_facts(storage, fact_rows, term_id, prev_id, true, 0u64, 0u32);
+            let next_t: u32 = find_eq_partner_in_facts(storage, links, fact_rows, term_id, prev_id, true, |postings|::first(links, equality_key(term_id)), 0u32);
             match next_t == 0u32 || next_t == term_id {
                 true -> term_id,
-                false -> resolve_scalar_arith_def(storage, fact_rows, next_t, term_id, hops - 1u64)
+                false -> resolve_scalar_arith_def(storage, links, fact_rows, next_t, term_id, hops - 1u64)
             }
         }
     };
@@ -4643,7 +4928,17 @@ machine scalar_bound_strictly_positive(
     let outcome: bool8 = match direct || hops == 0u64 {
         true -> direct,
         false -> {
-            let next_t: u32 = find_eq_partner_in_facts(storage, fact_rows, term_id, prev_id, false, 0u64, 0u32);
+            let links: @[|postings|::Link] = |db|::as_slice::<|postings|::Link>(@cache.index.links);
+            let next_t: u32 = find_eq_partner_in_facts(
+                storage,
+                links,
+                fact_rows,
+                term_id,
+                prev_id,
+                false,
+                |postings|::first(links, equality_key(term_id)),
+                0u32
+            );
             match next_t == 0u32 || next_t == term_id {
                 true -> false,
                 false -> scalar_bound_strictly_positive(storage, cache, fact_rows, next_t, term_id, hops - 1u64)
@@ -4702,7 +4997,17 @@ machine floor_terms_le_via_right(
     let outcome: bool8 = match direct || hops_r == 0u64 {
         true -> direct,
         false -> {
-            let next_r: u32 = find_eq_partner_in_facts(storage, fact_rows, right_term, prev_r, false, 0u64, 0u32);
+            let links: @[|postings|::Link] = |db|::as_slice::<|postings|::Link>(@cache.index.links);
+            let next_r: u32 = find_eq_partner_in_facts(
+                storage,
+                links,
+                fact_rows,
+                right_term,
+                prev_r,
+                false,
+                |postings|::first(links, equality_key(right_term)),
+                0u32
+            );
             match next_r == 0u32 || next_r == right_term {
                 true -> false,
                 false -> floor_terms_le_via_right(storage, cache, fact_rows, left_term, next_r, right_term, hops_r - 1u64)
@@ -4727,7 +5032,17 @@ machine floor_terms_le_chained(
     let outcome: bool8 = match direct || hops_l == 0u64 {
         true -> direct,
         false -> {
-            let next_l: u32 = find_eq_partner_in_facts(storage, fact_rows, left_term, prev_l, false, 0u64, 0u32);
+            let links: @[|postings|::Link] = |db|::as_slice::<|postings|::Link>(@cache.index.links);
+            let next_l: u32 = find_eq_partner_in_facts(
+                storage,
+                links,
+                fact_rows,
+                left_term,
+                prev_l,
+                false,
+                |postings|::first(links, equality_key(left_term)),
+                0u32
+            );
             match next_l == 0u32 || next_l == left_term {
                 true -> false,
                 false -> floor_terms_le_chained(storage, cache, fact_rows, next_l, right_term, left_term, hops_l - 1u64)
@@ -4820,7 +5135,7 @@ machine floor_strict_offset_proves(
         false -> domain == |facts|::MATH && floor_correlated_subtract_proves(storage, context, cache, node),
         true -> {
             let fact_rows: @[|facts|::Fact] = |db|::as_slice::<|facts|::Fact>(@context.facts);
-            let rhs_def: u32 = resolve_scalar_arith_def(storage, fact_rows, node.b, 0u32, 8u64);
+            let rhs_def: u32 = resolve_scalar_arith_def(storage, |db|::as_slice::<|postings|::Link>(@cache.index.links), fact_rows, node.b, 0u32, 8u64);
             let rhs_lk: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, rhs_def);
             let add_ok: bool8 = rhs_lk.found && rhs_lk.node.kind == |kinds|::SCALAR_KIND_EXACT_ADD && scalar_bound_strictly_positive(
                 storage,
@@ -4833,7 +5148,7 @@ machine floor_strict_offset_proves(
             match add_ok {
                 true -> true,
                 false -> {
-                    let lhs_def: u32 = resolve_scalar_arith_def(storage, fact_rows, node.a, 0u32, 8u64);
+                    let lhs_def: u32 = resolve_scalar_arith_def(storage, |db|::as_slice::<|postings|::Link>(@cache.index.links), fact_rows, node.a, 0u32, 8u64);
                     let lhs_lk: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, lhs_def);
                     lhs_lk.found && lhs_lk.node.kind == |kinds|::SCALAR_KIND_EXACT_SUBTRACT && scalar_bound_strictly_positive(
                         storage,
@@ -4869,7 +5184,7 @@ machine unsigned_multiply_monotonicity_proves(
             match domain == |facts|::SCALAR {
                 true -> {
                     let fact_rows: @[|facts|::Fact] = |db|::as_slice::<|facts|::Fact>(@context.facts);
-                    let rhs_def: u32 = resolve_scalar_arith_def(storage, fact_rows, node.b, 0u32, 8u64);
+                    let rhs_def: u32 = resolve_scalar_arith_def(storage, |db|::as_slice::<|postings|::Link>(@cache.index.links), fact_rows, node.b, 0u32, 8u64);
                     let rhs_lk: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, rhs_def);
                     match rhs_lk.found && rhs_lk.node.kind == |kinds|::SCALAR_KIND_EXACT_MULTIPLY {
                         false -> false,
@@ -5283,6 +5598,7 @@ data OrderAuxBuffers [linear] {
     active_maths: |db|::DynamicBuffer<u32>;
     work_scalars: |db|::DynamicBuffer<u64>;
     work_maths: |db|::DynamicBuffer<u64>;
+    index: SearchIndex;
 }
 
 data OrderAuxBuffersOutcome {
@@ -5317,25 +5633,36 @@ machine try_create_order_aux_buffers(
                                     |facts|::release_quad::<u32, u32, u32, u32>(move q_u32);
                                     OrderAuxBuffersOutcome::Failed
                                 },
-                                |db|::CreateOutcome::<u64>::Ok { buffer as work_maths } -> {
-                                    let {
-                                        first as scalar_bound_epochs,
-                                        second as math_bound_epochs,
-                                        third as value_head_epochs,
-                                        fourth as active_scalars
-                                    } = move q_u32;
-                                    OrderAuxBuffersOutcome::Ok {
-                                        aux: OrderAuxBuffers {
-                                            scalar_bound_epochs: move scalar_bound_epochs,
-                                            math_bound_epochs: move math_bound_epochs,
-                                            value_head_epochs: move value_head_epochs,
-                                            active_scalars: move active_scalars,
-                                            active_maths: move active_maths,
-                                            work_scalars: move work_scalars,
-                                            work_maths: move work_maths
+                                |db|::CreateOutcome::<u64>::Ok { buffer as work_maths } ->
+                                    match try_create_index() {
+                                        SearchIndexOutcome::Failed -> {
+                                            |db|::release::<u64>(move work_maths);
+                                            |db|::release::<u64>(move work_scalars);
+                                            |db|::release::<u32>(move active_maths);
+                                            |facts|::release_quad::<u32, u32, u32, u32>(move q_u32);
+                                            OrderAuxBuffersOutcome::Failed
+                                        },
+                                        SearchIndexOutcome::Ok { index } -> {
+                                            let {
+                                                first as scalar_bound_epochs,
+                                                second as math_bound_epochs,
+                                                third as value_head_epochs,
+                                                fourth as active_scalars
+                                            } = move q_u32;
+                                            OrderAuxBuffersOutcome::Ok {
+                                                aux: OrderAuxBuffers {
+                                                    scalar_bound_epochs: move scalar_bound_epochs,
+                                                    math_bound_epochs: move math_bound_epochs,
+                                                    value_head_epochs: move value_head_epochs,
+                                                    active_scalars: move active_scalars,
+                                                    active_maths: move active_maths,
+                                                    work_scalars: move work_scalars,
+                                                    work_maths: move work_maths,
+                                                    index: move index
+                                                }
+                                            }
                                         }
                                     }
-                                }
                             }
                     }
             }
@@ -5414,7 +5741,8 @@ public machine try_create_order_scratch(
                                                                 active_scalars,
                                                                 active_maths,
                                                                 work_scalars,
-                                                                work_maths
+                                                                work_maths,
+                                                                index
                                                             } = move aux;
                                                             OrderScratchCreateOutcome::Ok {
                                                                 scratch: OrderScratch {
@@ -5429,6 +5757,7 @@ public machine try_create_order_scratch(
                                                                     active_maths: move active_maths,
                                                                     work_scalars: move work_scalars,
                                                                     work_maths: move work_maths,
+                                                                    index: move index,
                                                                     orders: move orders,
                                                                     inputs: move inputs,
                                                                     sources: move sources,

@@ -10,6 +10,7 @@
 
 use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
 use {stage06_proof_ordering}/comparison.omg as cmp;
+use {stage06_proof_ordering}/premise_index.omg as postings;
 use {stage06_proof_ordering}/order.omg as ord;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
@@ -74,7 +75,7 @@ public data ProverScratchPool [linear] {
     batch: |tb|::TrailBatch;
     cmp_scratch: |cmp|::ComparisonScratch;
     exact_table: DirtyExactTable;
-    active_facts: |dynamic_buffer|::DynamicBuffer<|ord|::OrderFactRow>;
+    active_facts: |ord|::IndexedFacts;
     escalation_work: |dynamic_buffer|::DynamicBuffer<EscalationFrame>;
     trim_count: u64;
     trail_hits: u64;
@@ -448,18 +449,18 @@ public machine prover_pool_create(
                                     ProverScratchPoolCreateOutcome::Failed
                                 },
                                 DirtyExactTableCreateOutcome::Ok { table as exact_table } ->
-                                    match |dynamic_buffer|::allocate::<|ord|::OrderFactRow>(0u64) {
-                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    match |ord|::create_facts() {
+                                        |ord|::IndexedFactsOutcome::Failed -> {
                                             dirty_exact_table_release(move exact_table);
                                             |cmp|::comparison_scratch_release(move cmp_scratch);
                                             |tb|::trail_batch_release(move batch);
                                             |trail|::trail_release(move trail_state);
                                             ProverScratchPoolCreateOutcome::Failed
                                         },
-                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as active_facts } ->
+                                        |ord|::IndexedFactsOutcome::Ok { buffer as active_facts } ->
                                             match |dynamic_buffer|::allocate::<EscalationFrame>(0u64) {
                                                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                                                    |dynamic_buffer|::release::<|ord|::OrderFactRow>(move active_facts);
+                                                    |ord|::release_facts(move active_facts);
                                                     dirty_exact_table_release(move exact_table);
                                                     |cmp|::comparison_scratch_release(move cmp_scratch);
                                                     |tb|::trail_batch_release(move batch);
@@ -510,7 +511,7 @@ public machine prover_pool_release(
         unproved_count as _
     } = move pool;
     |dynamic_buffer|::release::<EscalationFrame>(move escalation_work);
-    |dynamic_buffer|::release::<|ord|::OrderFactRow>(move active_facts);
+    |ord|::release_facts(move active_facts);
     dirty_exact_table_release(move exact_table);
     |cmp|::comparison_scratch_release(move cmp_scratch);
     |tb|::trail_batch_release(move batch);
@@ -568,13 +569,15 @@ public machine prover_pool_reset_and_trim(
         false -> dirty_exact_table_clear(@mutable pool.exact_table)
     };
 
-    let t1: bool8 = trim_buffer_if_over::<|ord|::OrderFactRow>(@mutable pool.active_facts, PROVER_RETAINED_VEC_TRIM);
+    pool.active_facts.ready = false;
+    let trimmed_links: bool8 = trim_buffer_if_over::<|postings|::Link>(@mutable pool.active_facts.links, PROVER_RETAINED_VEC_TRIM);
+    let t1: bool8 = trim_buffer_if_over::<|ord|::OrderFactRow>(@mutable pool.active_facts.rows, PROVER_RETAINED_VEC_TRIM);
     let t2: bool8 = trim_buffer_if_over::<EscalationFrame>(@mutable pool.escalation_work, PROVER_RETAINED_VEC_TRIM);
     let t3: bool8 = trim_buffer_if_over::<|cmp|::RelationNode>(@mutable pool.cmp_scratch.bfs_nodes, PROVER_RETAINED_VEC_TRIM);
     let t4: bool8 = trim_buffer_if_over::<u8>(@mutable pool.cmp_scratch.visited_bits, PROVER_RETAINED_MAP_SLOT_TRIM);
     let t5: bool8 = trim_buffer_if_over::<|ord|::EvalFrame>(@mutable pool.cmp_scratch.order_scratch.eval_frames, PROVER_RETAINED_VEC_TRIM);
     let t6: bool8 = trim_buffer_if_over::<|ord|::ExactInterval>(@mutable pool.cmp_scratch.order_scratch.eval_values, PROVER_RETAINED_VEC_TRIM);
-    match t1 || t2 || t3 || t4 || t5 || t6 {
+    match trimmed_links || t1 || t2 || t3 || t4 || t5 || t6 {
         true -> {
             pool.trim_count = pool.trim_count +| 1u64;
         },
@@ -611,7 +614,8 @@ public machine prover_pop_scope(
     reaches none
 {
     |trail|::trail_pop_watermark(@mutable pool.trail_state, mark);
-    |dynamic_buffer|::truncate::<|ord|::OrderFactRow>(@mutable pool.active_facts, saved_fact_len);
+    pool.active_facts.ready = false;
+    |dynamic_buffer|::truncate::<|ord|::OrderFactRow>(@mutable pool.active_facts.rows, saved_fact_len);
     |tb|::trail_batch_truncate_assumed(@mutable pool.batch, saved_fact_len);
     dirty_exact_table_clear(@mutable pool.exact_table);
 }
@@ -625,8 +629,9 @@ public machine prover_assume_row(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
+    pool.active_facts.ready = false;
     let ok_fact: bool8 = |dynamic_buffer|::push_in_place::<|ord|::OrderFactRow>(
-        @mutable pool.active_facts,
+        @mutable pool.active_facts.rows,
         |ord|::OrderFactRow { prop_id: prop_id, source_id: row_id, is_axiom: is_axiom }
     );
     let ok_batch: bool8 = ok_fact && |tb|::trail_batch_record_assumed(@mutable pool.batch, row_id, prop_id, is_axiom);
@@ -674,8 +679,10 @@ machine discharge_atomic_or_order(
                     },
                 false -> {
                     // 3. Escalate ordering/comparison misses to `ordering/{comparison, order}`.
-                    let facts_slice: @[|ord|::OrderFactRow] = |dynamic_buffer|::as_slice::<|ord|::OrderFactRow>(@pool.active_facts);
-                    let cmp_res: |cmp|::ComparisonOutcome = |cmp|::compare_goal(arena, facts_slice, goal_prop_id, @mutable pool.cmp_scratch);
+                    let cmp_res: |cmp|::ComparisonOutcome = match |ord|::prepare_facts(arena, @mutable pool.active_facts) {
+                        true -> |cmp|::compare_goal(arena, @pool.active_facts, goal_prop_id, @mutable pool.cmp_scratch),
+                        false -> |cmp|::cmp_outcome_unproved()
+                    };
                     match cmp_res.proved {
                         true ->
                             ProverOutcome {
@@ -778,7 +785,7 @@ public machine prover_discharge_goal(
         reaches |virtual_memory|::OsPageMemory
     {
         let root_mark: |trail|::TrailWatermark = |trail|::trail_push_watermark(@pool.trail_state);
-        let root_facts: u64 = |dynamic_buffer|::len::<|ord|::OrderFactRow>(@pool.active_facts);
+        let root_facts: u64 = |dynamic_buffer|::len::<|ord|::OrderFactRow>(@pool.active_facts.rows);
         |dynamic_buffer|::clear::<EscalationFrame>(@mutable pool.escalation_work);
         let pushed: bool8 = |dynamic_buffer|::push_in_place::<EscalationFrame>(
             @mutable pool.escalation_work,
@@ -913,7 +920,7 @@ public machine prover_discharge_goal(
                                                     },
                                                     pl.node.kind == |sa|::PROP_NODE_IMPLICATION -> {
                                                         let sub_mark: |trail|::TrailWatermark = |trail|::trail_push_watermark(@pool.trail_state);
-                                                        let sub_facts: u64 = |dynamic_buffer|::len::<|ord|::OrderFactRow>(@pool.active_facts);
+                                                        let sub_facts: u64 = |dynamic_buffer|::len::<|ord|::OrderFactRow>(@pool.active_facts.rows);
                                                         let assumed: bool8 = prover_assume_row(
                                                             pool,
                                                             arena,

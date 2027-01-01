@@ -14,6 +14,7 @@
 // Every loop uses strict tail-call `match` and ZII `DynamicBuffer<T>` stacks
 // (zero fixed capacity arrays, zero `MAX_*`, zero non-tail recursion, fail closed on overflow/unknown tags).
 
+use premise_index.omg as postings;
 use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
 use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
 use {lowered_program_names}/values/values.omg as lp_val;
@@ -619,7 +620,7 @@ public machine scalar_is_value_id(
 }
 
 // ---------------------------------------------------------------------------
-// Fact lookup helpers over `@[OrderFactRow]`.
+// Fact lookup helpers over `@IndexedFacts`.
 // ---------------------------------------------------------------------------
 
 public machine fact_source_or_index(
@@ -639,30 +640,313 @@ public machine fact_source_or_index(
     outcome
 }
 
+// Keep the original rows intact. Witness IDs (including implicit one-based
+// indices) always refer to that span, never to positions in a posting list.
+public data IndexedFacts [linear] {
+    rows: |dynamic_buffer|::DynamicBuffer<OrderFactRow>;
+    links: |dynamic_buffer|::DynamicBuffer<|postings|::Link>;
+    ready: bool8;
+}
+
+public data IndexedFactsOutcome {
+    case Ok(buffer: IndexedFacts);
+    case Failed;
+}
+
+public machine create_facts(
+) -> IndexedFactsOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let result: IndexedFactsOutcome = match |dynamic_buffer|::allocate::<OrderFactRow>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> IndexedFactsOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as rows } ->
+            match |dynamic_buffer|::allocate::<|postings|::Link>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<OrderFactRow>(move rows);
+                    IndexedFactsOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as links } ->
+                    IndexedFactsOutcome::Ok {
+                        buffer: IndexedFacts { rows: move rows, links: move links, ready: false }
+                    }
+            }
+    };
+    result
+}
+
+public machine release_facts(
+    facts: IndexedFacts
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { rows, links, ready as _ } = move facts;
+    |dynamic_buffer|::release::<OrderFactRow>(move rows);
+    |dynamic_buffer|::release::<|postings|::Link>(move links);
+}
+
+const PROP: u64 = 1u64;
+const SCALAR_PAIR: u64 = 2u64;
+const MATH_PAIR: u64 = 3u64;
+const DEFINITION: u64 = 4u64;
+const SCALAR_TERM: u64 = 5u64;
+const SCALAR_VALUE: u64 = 6u64;
+const MATH_TERM: u64 = 7u64;
+const MATH_VALUE: u64 = 8u64;
+
+machine key(
+    domain: u64,
+    term: u32
+) -> u64 {
+    (domain *% 4294967296u64) | (term as u64)
+}
+
+// Collisions only add candidates. The relation check still compares both
+// operands, direction, domain and strictness against the original proposition.
+machine pair(
+    domain: u64,
+    left: u32,
+    right: u32
+) -> u64 {
+    // Reserve the high bit so second-pass pair entries cannot precede a first-pass definition or proposition.
+    ((key(domain, left) *% 1099511628211u64) ^ (right as u64)) | 9223372036854775808u64
+}
+
+machine math_key(
+    arena: @|sa|::SymbolicPropArena,
+    term: u32
+) -> u64 {
+    let value: u32 = math_term_value_id(arena, term);
+    transition value == 0u32 {
+        true -> key(MATH_TERM, term),
+        false -> key(MATH_VALUE, value)
+    }
+}
+
+machine add_target(
+    arena: @|sa|::SymbolicPropArena,
+    facts: @mutable IndexedFacts,
+    row: u64,
+    term: u32,
+    math: bool8
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match math {
+        true -> |postings|::prepend(@mutable facts.links, math_key(arena, term), row),
+        false -> {
+            let scalar: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term);
+            |postings|::prepend(@mutable facts.links, key(SCALAR_TERM, term), row) && (!scalar.found || scalar.node.kind != |st|::SCALAR_KIND_VALUE
+                || |postings|::prepend(@mutable facts.links, key(SCALAR_VALUE, scalar.node.a), row))
+        }
+    };
+    outcome
+}
+
+// Cover exactly the expression depths inspected by the offset matchers:
+// the expression itself, its immediate additive operands and (for scalar
+// values only) one selected definition with its additive operands.
+machine add_expression(
+    arena: @|sa|::SymbolicPropArena,
+    facts: @mutable IndexedFacts,
+    row: u64,
+    term: u32,
+    math: bool8
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let direct: bool8 = add_target(arena, facts, row, term, math);
+    let outcome: bool8 = match math {
+        true -> {
+            let lookup: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, term);
+            let add: bool8 = lookup.node.kind == |st|::MATH_KIND_ADD;
+            direct && (!lookup.found || (!add && lookup.node.kind != |st|::MATH_KIND_SUBTRACT) || (add_target(arena, facts, row, lookup.node.a, true)
+                && (!add || add_target(arena, facts, row, lookup.node.b, true))))
+        },
+        false -> {
+            let lookup: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term);
+            let add: bool8 = lookup.node.kind == |st|::SCALAR_KIND_EXACT_ADD;
+            direct && (!lookup.found || (!add && lookup.node.kind != |st|::SCALAR_KIND_EXACT_SUBTRACT) || (add_target(arena, facts, row, lookup.node.a, false)
+                && (!add || add_target(arena, facts, row, lookup.node.b, false))))
+        }
+    };
+    outcome
+}
+
+machine add_endpoint(
+    arena: @|sa|::SymbolicPropArena,
+    facts: @mutable IndexedFacts,
+    row: u64,
+    term: u32,
+    math: bool8
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let definition: TermDefLookup = match math {
+        true -> TermDefLookup { .. },
+        false -> find_value_definition(arena, @$facts, term)
+    };
+    add_expression(arena, facts, row, term, math) && (!definition.found || add_expression(arena, facts, row, definition.rhs_term_id, false))
+}
+
+// Value-to-value equalities cannot define a value here. Exclude them at
+// construction so a star of aliases cannot make preparation quadratic.
+machine add_definition(
+    arena: @|sa|::SymbolicPropArena,
+    facts: @mutable IndexedFacts,
+    row: u64,
+    term: u32,
+    candidate: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let lookup: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, candidate);
+    !lookup.found || lookup.node.kind == |st|::SCALAR_KIND_VALUE || |postings|::prepend(@mutable facts.links, key(DEFINITION, term), row)
+}
+
+machine index_rows(
+    arena: @|sa|::SymbolicPropArena,
+    facts: @mutable IndexedFacts,
+    definitions: bool8,
+    remaining: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    terminates by remaining
+{
+    let saved: bool8 = match remaining > 0u64 && remaining <= facts.rows.length {
+        false -> false,
+        true -> {
+            let row: u64 = remaining - 1u64;
+            let prop: u32 = |dynamic_buffer|::as_slice::<OrderFactRow>(@facts.rows)[row].prop_id;
+            let lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, prop);
+            let node: |sa|::PropositionNode = lookup.node;
+            let equal: bool8 = node.kind == |sa|::PROP_NODE_EQUAL;
+            let math: bool8 = node.kind == |sa|::PROP_NODE_MATH_EQUAL || node.kind == |sa|::PROP_NODE_MATH_LESS_THAN || node.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL;
+            let scalar: bool8 = equal || node.kind == |sa|::PROP_NODE_LESS_THAN || node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL;
+            let domain: u64 = match math {
+                true -> MATH_PAIR,
+                false -> SCALAR_PAIR
+            };
+            match {
+                definitions ->
+                    |postings|::prepend(@mutable facts.links, key(PROP, prop), row) && (!lookup.found || !equal || (add_definition(
+                        arena,
+                        facts,
+                        row,
+                        node.a,
+                        node.b
+                    ) && add_definition(arena, facts, row, node.b, node.a))),
+                !lookup.found || (!scalar && !math) -> true,
+                _ ->
+                    |postings|::prepend(@mutable facts.links, pair(domain, node.a, node.b), row) && (!(equal || node.kind == |sa|::PROP_NODE_MATH_EQUAL)
+                        || |postings|::prepend(@mutable facts.links, pair(domain, node.b, node.a), row)) && add_endpoint(arena, facts, row, node.a, math)
+                        && add_endpoint(arena, facts, row, node.b, math)
+            }
+        }
+    };
+    transition {
+        remaining == 0u64 -> true,
+        !saved -> false,
+        _ -> index_rows(arena, facts, definitions, remaining - 1u64)
+    }
+}
+
+public machine prepare_facts(
+    arena: @|sa|::SymbolicPropArena,
+    facts: @mutable IndexedFacts
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let count: u64 = facts.rows.length;
+    let ready: bool8 = facts.ready || (|postings|::reset(@mutable facts.links, count) && index_rows(arena, facts, true, count) && index_rows(
+        arena,
+        facts,
+        false,
+        count
+    ));
+    facts.ready = ready;
+    ready
+}
+
+// Construct a self-contained premise span for callers with slice fixtures.
+public machine indexed_facts(
+    arena: @|sa|::SymbolicPropArena,
+    rows: @[OrderFactRow]
+) -> IndexedFacts
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let result: IndexedFacts = match create_facts() {
+        IndexedFactsOutcome::Failed -> {
+            crash Trap;
+        },
+        IndexedFactsOutcome::Ok { buffer } -> {
+            mutable facts: IndexedFacts = move buffer;
+            match append_rows(@mutable facts.rows, rows, 0u64) && prepare_facts(arena, @mutable facts) {
+                true -> move facts,
+                false -> {
+                    release_facts(move facts);
+                    crash Trap;
+                }
+            }
+        }
+    };
+    result
+
+    machine append_rows(
+        output: @mutable |dynamic_buffer|::DynamicBuffer<OrderFactRow>,
+        rows: @[OrderFactRow],
+        cursor: u64
+    ) -> bool8
+        requires cursor <= rows.length
+        terminates by rows.length - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let saved: bool8 = cursor < rows.length && |dynamic_buffer|::push_in_place::<OrderFactRow>(output, rows[cursor]);
+        transition {
+            cursor == rows.length -> true,
+            !saved -> false,
+            _ -> append_rows(output, rows, cursor + 1u64)
+        }
+    }
+}
+
+machine first_fact(
+    facts: @IndexedFacts,
+    query: u64
+) -> u64 {
+    |postings|::first(|dynamic_buffer|::as_slice::<|postings|::Link>(@facts.links), query)
+}
+
 public machine find_direct_prop_fact(
-    facts: @[OrderFactRow],
+    facts: @IndexedFacts,
     target_prop_id: u32
 ) -> u32
     reaches none
 {
-    scan(facts, target_prop_id, 0u64)
+    scan(facts, target_prop_id, first_fact(facts, key(PROP, target_prop_id)))
 
     machine scan(
-        facts: @[OrderFactRow],
+        facts: @IndexedFacts,
         target_prop_id: u32,
-        entry_index: u64
+        cursor: u64
     ) -> u32
-        requires entry_index <= facts.length
-        terminates by facts.length - entry_index
+        terminates by cursor
         reaches none
     {
-        let outcome: u32 = match entry_index >= facts.length {
+        let links: @[|postings|::Link] = |dynamic_buffer|::as_slice::<|postings|::Link>(@facts.links);
+        let entry_index: u64 = |postings|::position(links, cursor);
+        let next: u64 = |postings|::following(links, cursor);
+        let outcome: u32 = match entry_index >= facts.rows.length {
             true -> 0u32,
             false -> {
-                let row: OrderFactRow = facts[entry_index];
+                let row: OrderFactRow = |dynamic_buffer|::as_slice::<OrderFactRow>(@facts.rows)[entry_index];
                 match row.prop_id == target_prop_id {
                     true -> fact_source_or_index(row.source_id, entry_index),
-                    false -> scan(facts, target_prop_id, entry_index + 1u64)
+                    false ->
+                        match next < cursor {
+                            true -> scan(facts, target_prop_id, next),
+                            false -> 0u32
+                        }
                 }
             }
         };
@@ -672,31 +956,33 @@ public machine find_direct_prop_fact(
 
 public machine find_scalar_order_fact(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[OrderFactRow],
+    facts: @IndexedFacts,
     left_term: u32,
     right_term: u32,
     strict: bool8
 ) -> u32
     reaches none
 {
-    scan(arena, facts, left_term, right_term, strict, 0u64)
+    scan(arena, facts, left_term, right_term, strict, first_fact(facts, pair(SCALAR_PAIR, left_term, right_term)))
 
     machine scan(
         arena: @|sa|::SymbolicPropArena,
-        facts: @[OrderFactRow],
+        facts: @IndexedFacts,
         left_term: u32,
         right_term: u32,
         strict: bool8,
-        entry_index: u64
+        cursor: u64
     ) -> u32
-        requires entry_index <= facts.length
-        terminates by facts.length - entry_index
+        terminates by cursor
         reaches none
     {
-        let outcome: u32 = match entry_index >= facts.length {
+        let links: @[|postings|::Link] = |dynamic_buffer|::as_slice::<|postings|::Link>(@facts.links);
+        let entry_index: u64 = |postings|::position(links, cursor);
+        let next: u64 = |postings|::following(links, cursor);
+        let outcome: u32 = match entry_index >= facts.rows.length {
             true -> 0u32,
             false -> {
-                let row: OrderFactRow = facts[entry_index];
+                let row: OrderFactRow = |dynamic_buffer|::as_slice::<OrderFactRow>(@facts.rows)[entry_index];
                 let prop_looked: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, row.prop_id);
                 let matched: bool8 = match prop_looked.found {
                     false -> false,
@@ -713,7 +999,11 @@ public machine find_scalar_order_fact(
                 };
                 match matched {
                     true -> fact_source_or_index(row.source_id, entry_index),
-                    false -> scan(arena, facts, left_term, right_term, strict, entry_index + 1u64)
+                    false ->
+                        match next < cursor {
+                            true -> scan(arena, facts, left_term, right_term, strict, next),
+                            false -> 0u32
+                        }
                 }
             }
         };
@@ -723,31 +1013,33 @@ public machine find_scalar_order_fact(
 
 public machine find_math_order_fact(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[OrderFactRow],
+    facts: @IndexedFacts,
     left_math: u32,
     right_math: u32,
     strict: bool8
 ) -> u32
     reaches none
 {
-    scan(arena, facts, left_math, right_math, strict, 0u64)
+    scan(arena, facts, left_math, right_math, strict, first_fact(facts, pair(MATH_PAIR, left_math, right_math)))
 
     machine scan(
         arena: @|sa|::SymbolicPropArena,
-        facts: @[OrderFactRow],
+        facts: @IndexedFacts,
         left_math: u32,
         right_math: u32,
         strict: bool8,
-        entry_index: u64
+        cursor: u64
     ) -> u32
-        requires entry_index <= facts.length
-        terminates by facts.length - entry_index
+        terminates by cursor
         reaches none
     {
-        let outcome: u32 = match entry_index >= facts.length {
+        let links: @[|postings|::Link] = |dynamic_buffer|::as_slice::<|postings|::Link>(@facts.links);
+        let entry_index: u64 = |postings|::position(links, cursor);
+        let next: u64 = |postings|::following(links, cursor);
+        let outcome: u32 = match entry_index >= facts.rows.length {
             true -> 0u32,
             false -> {
-                let row: OrderFactRow = facts[entry_index];
+                let row: OrderFactRow = |dynamic_buffer|::as_slice::<OrderFactRow>(@facts.rows)[entry_index];
                 let prop_looked: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, row.prop_id);
                 let matched: bool8 = match prop_looked.found {
                     false -> false,
@@ -764,7 +1056,11 @@ public machine find_math_order_fact(
                 };
                 match matched {
                     true -> fact_source_or_index(row.source_id, entry_index),
-                    false -> scan(arena, facts, left_math, right_math, strict, entry_index + 1u64)
+                    false ->
+                        match next < cursor {
+                            true -> scan(arena, facts, left_math, right_math, strict, next),
+                            false -> 0u32
+                        }
                 }
             }
         };
@@ -774,27 +1070,29 @@ public machine find_math_order_fact(
 
 public machine find_value_definition(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[OrderFactRow],
+    facts: @IndexedFacts,
     value_term_id: u32
 ) -> TermDefLookup
     reaches none
 {
-    scan(arena, facts, value_term_id, 0u64)
+    scan(arena, facts, value_term_id, first_fact(facts, key(DEFINITION, value_term_id)))
 
     machine scan(
         arena: @|sa|::SymbolicPropArena,
-        facts: @[OrderFactRow],
+        facts: @IndexedFacts,
         value_term_id: u32,
-        entry_index: u64
+        cursor: u64
     ) -> TermDefLookup
-        requires entry_index <= facts.length
-        terminates by facts.length - entry_index
+        terminates by cursor
         reaches none
     {
-        let outcome: TermDefLookup = match entry_index >= facts.length {
+        let links: @[|postings|::Link] = |dynamic_buffer|::as_slice::<|postings|::Link>(@facts.links);
+        let entry_index: u64 = |postings|::position(links, cursor);
+        let next: u64 = |postings|::following(links, cursor);
+        let outcome: TermDefLookup = match entry_index >= facts.rows.length {
             true -> TermDefLookup { found: false, rhs_term_id: 0u32, source_id: 0u32 },
             false -> {
-                let row: OrderFactRow = facts[entry_index];
+                let row: OrderFactRow = |dynamic_buffer|::as_slice::<OrderFactRow>(@facts.rows)[entry_index];
                 let prop_looked: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, row.prop_id);
                 let def_rhs: u32 = match prop_looked.found && prop_looked.node.kind == |sa|::PROP_NODE_EQUAL {
                     false -> 0u32,
@@ -817,7 +1115,11 @@ public machine find_value_definition(
                             rhs_term_id: def_rhs,
                             source_id: fact_source_or_index(row.source_id, entry_index)
                         },
-                    false -> scan(arena, facts, value_term_id, entry_index + 1u64)
+                    false ->
+                        match next < cursor {
+                            true -> scan(arena, facts, value_term_id, next),
+                            false -> TermDefLookup { .. }
+                        }
                 }
             }
         };
@@ -1094,7 +1396,7 @@ machine scalar_exact_offset_direct(
 
 machine scalar_exact_offset_from(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[OrderFactRow],
+    facts: @IndexedFacts,
     expr_id: u32,
     target_term_id: u32,
     match_by_value_id: bool8,
@@ -1269,29 +1571,31 @@ machine tighten_lower_shifted(
 
 machine refine_scalar_direct_facts(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[OrderFactRow],
+    facts: @IndexedFacts,
     term_id: u32,
     base_iv: ExactInterval
 ) -> ExactInterval
     reaches none
 {
-    scan(arena, facts, term_id, base_iv, 0u64)
+    scan(arena, facts, term_id, base_iv, first_fact(facts, key(SCALAR_TERM, term_id)))
 
     machine scan(
         arena: @|sa|::SymbolicPropArena,
-        facts: @[OrderFactRow],
+        facts: @IndexedFacts,
         term_id: u32,
         acc: ExactInterval,
-        entry_index: u64
+        cursor: u64
     ) -> ExactInterval
-        requires entry_index <= facts.length
-        terminates by facts.length - entry_index
+        terminates by cursor
         reaches none
     {
-        let outcome: ExactInterval = match entry_index >= facts.length {
+        let links: @[|postings|::Link] = |dynamic_buffer|::as_slice::<|postings|::Link>(@facts.links);
+        let entry_index: u64 = |postings|::position(links, cursor);
+        let next: u64 = |postings|::following(links, cursor);
+        let outcome: ExactInterval = match entry_index >= facts.rows.length {
             true -> acc,
             false -> {
-                let row: OrderFactRow = facts[entry_index];
+                let row: OrderFactRow = |dynamic_buffer|::as_slice::<OrderFactRow>(@facts.rows)[entry_index];
                 let src: u32 = fact_source_or_index(row.source_id, entry_index);
                 let prop_looked: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, row.prop_id);
                 let next_acc: ExactInterval = match prop_looked.found {
@@ -1353,7 +1657,10 @@ machine refine_scalar_direct_facts(
                         }
                     }
                 };
-                scan(arena, facts, term_id, next_acc, entry_index + 1u64)
+                match next < cursor {
+                    true -> scan(arena, facts, term_id, next_acc, next),
+                    false -> next_acc
+                }
             }
         };
         outcome
@@ -1362,29 +1669,31 @@ machine refine_scalar_direct_facts(
 
 machine refine_math_value_from_scalar_facts(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[OrderFactRow],
+    facts: @IndexedFacts,
     value_id: u32,
     base_iv: ExactInterval
 ) -> ExactInterval
     reaches none
 {
-    scan(arena, facts, value_id, base_iv, 0u64)
+    scan(arena, facts, value_id, base_iv, first_fact(facts, key(SCALAR_VALUE, value_id)))
 
     machine scan(
         arena: @|sa|::SymbolicPropArena,
-        facts: @[OrderFactRow],
+        facts: @IndexedFacts,
         value_id: u32,
         acc: ExactInterval,
-        entry_index: u64
+        cursor: u64
     ) -> ExactInterval
-        requires entry_index <= facts.length
-        terminates by facts.length - entry_index
+        terminates by cursor
         reaches none
     {
-        let outcome: ExactInterval = match entry_index >= facts.length {
+        let links: @[|postings|::Link] = |dynamic_buffer|::as_slice::<|postings|::Link>(@facts.links);
+        let entry_index: u64 = |postings|::position(links, cursor);
+        let next: u64 = |postings|::following(links, cursor);
+        let outcome: ExactInterval = match entry_index >= facts.rows.length {
             true -> acc,
             false -> {
-                let row: OrderFactRow = facts[entry_index];
+                let row: OrderFactRow = |dynamic_buffer|::as_slice::<OrderFactRow>(@facts.rows)[entry_index];
                 let src: u32 = fact_source_or_index(row.source_id, entry_index);
                 let prop_looked: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, row.prop_id);
                 let next_acc: ExactInterval = match prop_looked.found {
@@ -1446,7 +1755,10 @@ machine refine_math_value_from_scalar_facts(
                         }
                     }
                 };
-                scan(arena, facts, value_id, next_acc, entry_index + 1u64)
+                match next < cursor {
+                    true -> scan(arena, facts, value_id, next_acc, next),
+                    false -> next_acc
+                }
             }
         };
         outcome
@@ -1455,29 +1767,31 @@ machine refine_math_value_from_scalar_facts(
 
 machine refine_math_direct_facts(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[OrderFactRow],
+    facts: @IndexedFacts,
     math_id: u32,
     base_iv: ExactInterval
 ) -> ExactInterval
     reaches none
 {
-    scan(arena, facts, math_id, base_iv, 0u64)
+    scan(arena, facts, math_id, base_iv, first_fact(facts, math_key(arena, math_id)))
 
     machine scan(
         arena: @|sa|::SymbolicPropArena,
-        facts: @[OrderFactRow],
+        facts: @IndexedFacts,
         math_id: u32,
         acc: ExactInterval,
-        entry_index: u64
+        cursor: u64
     ) -> ExactInterval
-        requires entry_index <= facts.length
-        terminates by facts.length - entry_index
+        terminates by cursor
         reaches none
     {
-        let outcome: ExactInterval = match entry_index >= facts.length {
+        let links: @[|postings|::Link] = |dynamic_buffer|::as_slice::<|postings|::Link>(@facts.links);
+        let entry_index: u64 = |postings|::position(links, cursor);
+        let next: u64 = |postings|::following(links, cursor);
+        let outcome: ExactInterval = match entry_index >= facts.rows.length {
             true -> acc,
             false -> {
-                let row: OrderFactRow = facts[entry_index];
+                let row: OrderFactRow = |dynamic_buffer|::as_slice::<OrderFactRow>(@facts.rows)[entry_index];
                 let src: u32 = fact_source_or_index(row.source_id, entry_index);
                 let prop_looked: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, row.prop_id);
                 let next_acc: ExactInterval = match prop_looked.found {
@@ -1539,7 +1853,10 @@ machine refine_math_direct_facts(
                         }
                     }
                 };
-                scan(arena, facts, math_id, next_acc, entry_index + 1u64)
+                match next < cursor {
+                    true -> scan(arena, facts, math_id, next_acc, next),
+                    false -> next_acc
+                }
             }
         };
         outcome
@@ -1567,7 +1884,7 @@ machine carrier_bounds(
 
 machine scalar_leaf_interval(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[OrderFactRow],
+    facts: @IndexedFacts,
     term_id: u32
 ) -> ExactInterval
     reaches none
@@ -1593,7 +1910,7 @@ machine scalar_leaf_interval(
 
 machine eval_interval_worklist(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[OrderFactRow],
+    facts: @IndexedFacts,
     root_domain: u8,
     root_id: u32,
     scratch: @mutable OrderScratch
@@ -1830,7 +2147,7 @@ machine eval_interval_worklist(
 
     machine step_eval(
         arena: @|sa|::SymbolicPropArena,
-        facts: @[OrderFactRow],
+        facts: @IndexedFacts,
         scratch: @mutable OrderScratch,
         budget: u32
     ) -> ExactInterval
@@ -1949,7 +2266,7 @@ machine eval_interval_worklist(
 
     machine expand_frame(
         arena: @|sa|::SymbolicPropArena,
-        facts: @[OrderFactRow],
+        facts: @IndexedFacts,
         scratch: @mutable OrderScratch,
         frame: EvalFrame
     ) -> bool8
@@ -2141,7 +2458,7 @@ machine eval_interval_worklist(
 
 public machine scalar_term_interval(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[OrderFactRow],
+    facts: @IndexedFacts,
     term_id: u32,
     scratch: @mutable OrderScratch
 ) -> ExactInterval
@@ -2152,7 +2469,7 @@ public machine scalar_term_interval(
 
 public machine math_term_interval(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[OrderFactRow],
+    facts: @IndexedFacts,
     math_id: u32,
     scratch: @mutable OrderScratch
 ) -> ExactInterval
@@ -2167,7 +2484,7 @@ public machine math_term_interval(
 
 machine math_operand_to_scalar(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[OrderFactRow],
+    facts: @IndexedFacts,
     math_id: u32
 ) -> u32
     reaches none
@@ -2186,18 +2503,21 @@ machine math_operand_to_scalar(
 
     machine find_value_scalar_term_in_facts(
         arena: @|sa|::SymbolicPropArena,
-        facts: @[OrderFactRow],
+        facts: @IndexedFacts,
         value_id: u32,
         entry_index: u64
     ) -> u32
-        requires entry_index <= facts.length
-        terminates by facts.length - entry_index
+        requires entry_index <= facts.rows.length
+        terminates by facts.rows.length - entry_index
         reaches none
     {
-        let outcome: u32 = match entry_index >= facts.length {
+        let outcome: u32 = match entry_index >= facts.rows.length {
             true -> 0u32,
             false -> {
-                let prop_looked: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, facts[entry_index].prop_id);
+                let prop_looked: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(
+                    arena,
+                    |dynamic_buffer|::as_slice::<OrderFactRow>(@facts.rows)[entry_index].prop_id
+                );
                 let found_term: u32 = match prop_looked.found && (prop_looked.node.kind == |sa|::PROP_NODE_EQUAL || prop_looked.node.kind == |sa|::PROP_NODE_LESS_THAN
                         || prop_looked.node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL) {
                     false -> 0u32,
@@ -2220,7 +2540,7 @@ machine math_operand_to_scalar(
 
 public machine carrier_order(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[OrderFactRow],
+    facts: @IndexedFacts,
     goal_prop_id: u32
 ) -> OrderProofOutcome
     reaches none
@@ -2281,7 +2601,7 @@ public machine carrier_order(
 
 public machine strict_sum_bound(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[OrderFactRow],
+    facts: @IndexedFacts,
     sum_math_id: u32,
     limit_math_id: u32,
     scratch: @mutable OrderScratch
@@ -2293,7 +2613,7 @@ public machine strict_sum_bound(
 
 machine strict_sum_bound_with_mode(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[OrderFactRow],
+    facts: @IndexedFacts,
     sum_math_id: u32,
     limit_math_id: u32,
     strict_goal: bool8,
@@ -2316,19 +2636,19 @@ machine strict_sum_bound_with_mode(
 
     machine has_negated_scalar_eq(
         arena: @|sa|::SymbolicPropArena,
-        facts: @[OrderFactRow],
+        facts: @IndexedFacts,
         left_s: u32,
         right_s: u32,
         cursor: u64
     ) -> bool8
-        requires cursor <= facts.length
-        terminates by facts.length - cursor
+        requires cursor <= facts.rows.length
+        terminates by facts.rows.length - cursor
         reaches none
     {
-        let res: bool8 = match cursor >= facts.length {
+        let res: bool8 = match cursor >= facts.rows.length {
             true -> false,
             false -> {
-                let row: OrderFactRow = facts[cursor];
+                let row: OrderFactRow = |dynamic_buffer|::as_slice::<OrderFactRow>(@facts.rows)[cursor];
                 let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, row.prop_id);
                 let hit: bool8 = match pl.found && pl.node.kind == |sa|::PROP_NODE_IMPLICATION {
                     false -> false,
@@ -2350,7 +2670,7 @@ machine strict_sum_bound_with_mode(
 
     machine high_covers_goal(
         arena: @|sa|::SymbolicPropArena,
-        facts: @[OrderFactRow],
+        facts: @IndexedFacts,
         high_scalar: u32,
         limit_scalar: u32,
         add_iv: ExactInterval,
@@ -2389,7 +2709,7 @@ machine strict_sum_bound_with_mode(
 
     machine try_operand(
         arena: @|sa|::SymbolicPropArena,
-        facts: @[OrderFactRow],
+        facts: @IndexedFacts,
         operand_math: u32,
         addend_math: u32,
         limit_math: u32,
@@ -2425,7 +2745,7 @@ machine strict_sum_bound_with_mode(
 
     machine scan_second_hop(
         arena: @|sa|::SymbolicPropArena,
-        facts: @[OrderFactRow],
+        facts: @IndexedFacts,
         mid_scalar: u32,
         first_strict: bool8,
         lim_scalar: u32,
@@ -2435,14 +2755,14 @@ machine strict_sum_bound_with_mode(
         scratch: @mutable OrderScratch,
         cursor: u64
     ) -> bool8
-        requires cursor <= facts.length
-        terminates by facts.length - cursor
+        requires cursor <= facts.rows.length
+        terminates by facts.rows.length - cursor
         reaches |virtual_memory|::OsPageMemory
     {
-        let res: bool8 = match cursor >= facts.length {
+        let res: bool8 = match cursor >= facts.rows.length {
             true -> false,
             false -> {
-                let row: OrderFactRow = facts[cursor];
+                let row: OrderFactRow = |dynamic_buffer|::as_slice::<OrderFactRow>(@facts.rows)[cursor];
                 let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, row.prop_id);
                 let hit: bool8 = match pl.found && pl.node.a == mid_scalar {
                     false -> false,
@@ -2467,7 +2787,7 @@ machine strict_sum_bound_with_mode(
 
     machine scan_strict_upper(
         arena: @|sa|::SymbolicPropArena,
-        facts: @[OrderFactRow],
+        facts: @IndexedFacts,
         op_scalar: u32,
         lim_scalar: u32,
         add_iv: ExactInterval,
@@ -2476,14 +2796,14 @@ machine strict_sum_bound_with_mode(
         scratch: @mutable OrderScratch,
         entry_index: u64
     ) -> OrderProofOutcome
-        requires entry_index <= facts.length
-        terminates by facts.length - entry_index
+        requires entry_index <= facts.rows.length
+        terminates by facts.rows.length - entry_index
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: OrderProofOutcome = match entry_index >= facts.length {
+        let outcome: OrderProofOutcome = match entry_index >= facts.rows.length {
             true -> order_outcome_unproved(),
             false -> {
-                let row: OrderFactRow = facts[entry_index];
+                let row: OrderFactRow = |dynamic_buffer|::as_slice::<OrderFactRow>(@facts.rows)[entry_index];
                 let prop_looked: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, row.prop_id);
                 let ok: bool8 = match prop_looked.found && prop_looked.node.a == op_scalar {
                     false -> false,
@@ -2515,7 +2835,7 @@ machine strict_sum_bound_with_mode(
 
 machine prove_math_subgoal_order(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[OrderFactRow],
+    facts: @IndexedFacts,
     left_math: u32,
     right_math: u32,
     strict: bool8,
@@ -2568,7 +2888,7 @@ machine prove_math_subgoal_order(
 
 public machine strict_difference_descent(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[OrderFactRow],
+    facts: @IndexedFacts,
     goal_prop_id: u32,
     scratch: @mutable OrderScratch
 ) -> OrderProofOutcome
@@ -2613,7 +2933,7 @@ public machine strict_difference_descent(
 
 public machine difference_pair_order(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[OrderFactRow],
+    facts: @IndexedFacts,
     goal_prop_id: u32,
     scratch: @mutable OrderScratch
 ) -> OrderProofOutcome
@@ -2673,7 +2993,7 @@ public machine difference_pair_order(
 
 public machine bounded_addend_order(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[OrderFactRow],
+    facts: @IndexedFacts,
     goal_prop_id: u32,
     scratch: @mutable OrderScratch
 ) -> OrderProofOutcome
@@ -2745,7 +3065,7 @@ public machine bounded_addend_order(
 
 public machine bounded_product_order(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[OrderFactRow],
+    facts: @IndexedFacts,
     goal_prop_id: u32,
     scratch: @mutable OrderScratch
 ) -> OrderProofOutcome
@@ -2792,7 +3112,7 @@ public machine bounded_product_order(
 
 public machine exact_arithmetic_order(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[OrderFactRow],
+    facts: @IndexedFacts,
     goal_prop_id: u32,
     scratch: @mutable OrderScratch
 ) -> OrderProofOutcome
@@ -2918,7 +3238,7 @@ public machine exact_arithmetic_order(
 
 public machine order_through_cast(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[OrderFactRow],
+    facts: @IndexedFacts,
     goal_prop_id: u32
 ) -> OrderProofOutcome
     reaches none
@@ -2967,7 +3287,7 @@ data CastChainStep [copy] {
 
 machine peel_monotone_cast_chain(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[OrderFactRow],
+    facts: @IndexedFacts,
     term_id: u32,
     first_source: u32,
     budget: u32
@@ -3037,7 +3357,7 @@ machine peel_monotone_cast_chain(
 
 public machine mathematical_bound_order(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[OrderFactRow],
+    facts: @IndexedFacts,
     goal_prop_id: u32,
     scratch: @mutable OrderScratch
 ) -> OrderProofOutcome
@@ -3094,7 +3414,7 @@ machine is_exact_unfoldable_scalar_op(
 
 machine can_unfold_exact_operand(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[OrderFactRow],
+    facts: @IndexedFacts,
     term_id: u32,
     hops: u32
 ) -> bool8
@@ -3145,7 +3465,7 @@ machine can_unfold_exact_operand(
 
 machine resolve_exact_scalar_def(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[OrderFactRow],
+    facts: @IndexedFacts,
     term_id: u32,
     hops: u32
 ) -> TermDefLookup
@@ -3235,7 +3555,7 @@ machine combine_exact_mul_intervals(
 
 machine unfolded_scalar_interval_step(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[OrderFactRow],
+    facts: @IndexedFacts,
     term_id: u32,
     scratch: @mutable OrderScratch
 ) -> ExactInterval
@@ -3331,7 +3651,7 @@ machine unfolded_scalar_interval_step(
 
 machine unfolded_scalar_interval(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[OrderFactRow],
+    facts: @IndexedFacts,
     term_id: u32,
     depth: u32,
     scratch: @mutable OrderScratch
@@ -3416,7 +3736,7 @@ machine unfolded_scalar_interval(
 
 machine prove_scalar_subgoal_order(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[OrderFactRow],
+    facts: @IndexedFacts,
     left_term: u32,
     right_term: u32,
     strict: bool8,
@@ -3459,7 +3779,7 @@ machine prove_scalar_subgoal_order(
 
 machine try_unfolded_exact_depth(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[OrderFactRow],
+    facts: @IndexedFacts,
     left_term: u32,
     right_term: u32,
     strict: bool8,
@@ -3543,7 +3863,7 @@ machine try_unfolded_exact_depth(
 
 public machine unfolded_arithmetic_order(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[OrderFactRow],
+    facts: @IndexedFacts,
     goal_prop_id: u32,
     scratch: @mutable OrderScratch
 ) -> OrderProofOutcome
@@ -3584,7 +3904,7 @@ public machine unfolded_arithmetic_order(
 
 machine prove_product_le_terms(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[OrderFactRow],
+    facts: @IndexedFacts,
     part_id: u32,
     prod_id: u32,
     scratch: @mutable OrderScratch
@@ -3668,7 +3988,7 @@ machine prove_product_le_terms(
 
 machine summand_product_order_terms(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[OrderFactRow],
+    facts: @IndexedFacts,
     left_math: u32,
     right_math: u32,
     scratch: @mutable OrderScratch
@@ -3692,7 +4012,7 @@ machine summand_product_order_terms(
 
     machine try_summand_split(
         arena: @|sa|::SymbolicPropArena,
-        facts: @[OrderFactRow],
+        facts: @IndexedFacts,
         left_math: u32,
         prod_term: u32,
         rest_right: u32,
@@ -3749,7 +4069,7 @@ machine summand_product_order_terms(
 
 public machine summand_product_order(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[OrderFactRow],
+    facts: @IndexedFacts,
     goal_prop_id: u32,
     scratch: @mutable OrderScratch
 ) -> OrderProofOutcome
@@ -3858,7 +4178,7 @@ machine math_term_has_product(
 
 public machine product_premise_order(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[OrderFactRow],
+    facts: @IndexedFacts,
     goal_prop_id: u32,
     scratch: @mutable OrderScratch
 ) -> OrderProofOutcome
@@ -3873,20 +4193,20 @@ public machine product_premise_order(
 
     machine scan_premises(
         arena: @|sa|::SymbolicPropArena,
-        facts: @[OrderFactRow],
+        facts: @IndexedFacts,
         left_math: u32,
         right_math: u32,
         scratch: @mutable OrderScratch,
         cursor: u64
     ) -> OrderProofOutcome
-        requires cursor <= facts.length
-        terminates by facts.length - cursor
+        requires cursor <= facts.rows.length
+        terminates by facts.rows.length - cursor
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: OrderProofOutcome = match cursor >= facts.length {
+        let outcome: OrderProofOutcome = match cursor >= facts.rows.length {
             true -> order_outcome_unproved(),
             false -> {
-                let row: OrderFactRow = facts[cursor];
+                let row: OrderFactRow = |dynamic_buffer|::as_slice::<OrderFactRow>(@facts.rows)[cursor];
                 let src: u32 = fact_source_or_index(row.source_id, cursor);
                 let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, row.prop_id);
                 let hit: OrderProofOutcome = match pl.found && pl.node.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL && pl.node.a != left_math && math_term_has_product(
@@ -3933,7 +4253,7 @@ public machine product_premise_order(
 
 public machine mathematical_transitive_order(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[OrderFactRow],
+    facts: @IndexedFacts,
     goal_prop_id: u32,
     scratch: @mutable OrderScratch
 ) -> OrderProofOutcome
@@ -3955,21 +4275,21 @@ public machine mathematical_transitive_order(
 
     machine scan_mid(
         arena: @|sa|::SymbolicPropArena,
-        facts: @[OrderFactRow],
+        facts: @IndexedFacts,
         left_math: u32,
         right_math: u32,
         need_strict: bool8,
         scratch: @mutable OrderScratch,
         cursor: u64
     ) -> OrderProofOutcome
-        requires cursor <= facts.length
-        terminates by facts.length - cursor
+        requires cursor <= facts.rows.length
+        terminates by facts.rows.length - cursor
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: OrderProofOutcome = match cursor >= facts.length {
+        let outcome: OrderProofOutcome = match cursor >= facts.rows.length {
             true -> order_outcome_unproved(),
             false -> {
-                let row: OrderFactRow = facts[cursor];
+                let row: OrderFactRow = |dynamic_buffer|::as_slice::<OrderFactRow>(@facts.rows)[cursor];
                 let src: u32 = fact_source_or_index(row.source_id, cursor);
                 let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, row.prop_id);
                 let step_mid: u32 = match pl.found {
@@ -4006,7 +4326,7 @@ public machine mathematical_transitive_order(
 
 machine unwrap_translated_exact_def(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[OrderFactRow],
+    facts: @IndexedFacts,
     math_term_id: u32
 ) -> TranslatedDefLookup
     reaches none
@@ -4058,7 +4378,7 @@ machine unwrap_translated_exact_def(
 
 public machine translated_exact_math_order(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[OrderFactRow],
+    facts: @IndexedFacts,
     goal_prop_id: u32,
     scratch: @mutable OrderScratch
 ) -> OrderProofOutcome
@@ -4116,7 +4436,7 @@ public machine translated_exact_math_order(
 
 public machine prove_order_goal(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[OrderFactRow],
+    facts: @IndexedFacts,
     goal_prop_id: u32,
     scratch: @mutable OrderScratch
 ) -> OrderProofOutcome
