@@ -61,6 +61,7 @@ use {compiler_source_to_chi}/source_to_chi_envelope.omg as frontend;
 use {backend_target}/target_profile.omg as targets;
 use {omega_source}/source_encoding.omg;
 use project_build/inputs/slab_views.omg;
+use project_build/wave_storage/wave_storage.omg;
 
 public data SourceCheck [copy] {
     case Pending;
@@ -512,6 +513,10 @@ public machine check_product_verdict(
                     mutable checker: |frontend|::Stage06Scratch = move created;
                     let admitted: bool8 = |frontend|::stage_product_waves(workspace, @mutable checker, terms);
                     |frontend|::stage06_scratch_release(move checker);
+                    match admitted && workspace.product_ready {
+                        true -> |wave_storage|::release_published_bodies(@mutable workspace.lowered.extracted_waves),
+                        false -> {}
+                    };
                     match |ir|::is_ok(@workspace.lowered) {
                         true -> stage06_verdict(source, workspace, admitted),
                         false -> lowering_verdict(source, workspace)

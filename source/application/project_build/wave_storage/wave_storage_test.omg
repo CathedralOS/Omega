@@ -1,0 +1,71 @@
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use wave_storage.omg;
+
+public trait WaveStorageTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine append_body(
+    program: @mutable |ir|::LoweredProgram,
+    argument: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    program.inst_count = 1u32;
+    program.arg_count = 1u32;
+    program.origin_suspension_words_used = 1u64;
+    program.origin_initializers_dirty_end = 1u64;
+    program.boundary_call_static_arg_count = 1u64;
+    |dynamic_buffer|::push_in_place::<|ir|::LoweredInst>(@mutable program.insts, zero_value::<|ir|::LoweredInst>()) && |dynamic_buffer|::push_in_place::<|ir|::OperationOrigin>(
+        @mutable program.origins,
+        zero_value::<|ir|::OperationOrigin>()
+    ) && |dynamic_buffer|::push_in_place::<u32>(@mutable program.args, argument) && |dynamic_buffer|::push_in_place::<u64>(
+        @mutable program.origin_suspension_bits,
+        1u64
+    ) && |dynamic_buffer|::push_in_place::<u32>(@mutable program.origin_initializers, argument) && |dynamic_buffer|::push_in_place::<|ir|::BoundaryCallStaticArg>(
+        @mutable program.boundary_call_static_args,
+        zero_value::<|ir|::BoundaryCallStaticArg>()
+    )
+}
+
+machine check_storage(
+    program: @mutable |ir|::LoweredProgram
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    program.machine_count = 2u32;
+    |ir|::begin_extracted_waves(program);
+    let sealed: bool8 = append_body(program, 1u32) && |ir|::flush_extracted_wave(program, 1u32) && append_body(program, 2u32) && |ir|::finish_extracted_waves(program)
+        && |ir|::extracted_wave_count(@$program) == 2u64 && program.extracted_waves.args.length == 2u64;
+    |wave_storage|::release_published_bodies(@mutable program.extracted_waves);
+    sealed && program.machine_count == 2u32 && !program.extracted_waves.sealed && |dynamic_buffer|::capacity::<|ir|::ExtractedWaveSpan>(@program.extracted_waves.waves) == 0u64
+        && |dynamic_buffer|::capacity::<|ir|::LoweredInst>(@program.extracted_waves.insts) == 0u64 && |dynamic_buffer|::capacity::<|ir|::OperationOrigin>(@program.extracted_waves.origins) == 0u64
+        && |dynamic_buffer|::capacity::<u32>(@program.extracted_waves.args) == 0u64 && |dynamic_buffer|::capacity::<u64>(@program.extracted_waves.origin_suspension_bits) == 0u64
+        && |dynamic_buffer|::capacity::<u32>(@program.extracted_waves.origin_initializers) == 0u64 && |dynamic_buffer|::capacity::<|ir|::BoundaryCallStaticArg>(@program.extracted_waves.boundary_call_static_args) == 0u64
+}
+
+public machine release_two_waves_and_reuse_program()
+    satisfies WaveStorageTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let passed: bool8 = match |ir|::lowered_program_create() {
+        |ir|::LoweredProgramCreateOutcome::Failed -> false,
+        |ir|::LoweredProgramCreateOutcome::Ok { program } -> {
+            mutable storage: |ir|::LoweredProgram = move program;
+            let ok: bool8 = check_storage(@mutable storage) && check_storage(@mutable storage);
+            |ir|::lowered_program_release(move storage);
+            ok
+        }
+    };
+    match passed {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}

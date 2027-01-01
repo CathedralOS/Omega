@@ -1,0 +1,35 @@
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// A later machine can read a callee from any extracted wave. Only the
+// completed product owns all published rows and can retire the input store.
+public machine release_published_bodies(
+    store: @mutable |ir|::ExtractedWaveBodies
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |ir|::extracted_wave_bodies_clear(store);
+    release_capacity::<|ir|::LoweredInst>(@mutable store.insts);
+    release_capacity::<|ir|::OperationOrigin>(@mutable store.origins);
+    release_capacity::<u64>(@mutable store.origin_suspension_bits);
+    release_capacity::<u32>(@mutable store.origin_initializers);
+    release_capacity::<u32>(@mutable store.args);
+    release_capacity::<|ir|::BoundaryCallStaticArg>(@mutable store.boundary_call_static_args);
+    release_capacity::<|ir|::ExtractedWaveSpan>(@mutable store.waves);
+}
+
+machine release_capacity<T [copy]>(
+    buffer: @mutable |dynamic_buffer|::DynamicBuffer<T>
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |dynamic_buffer|::allocate::<T>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {},
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as empty } -> {
+            let previous: |dynamic_buffer|::DynamicBuffer<T> = move $buffer;
+            $buffer = move empty;
+            |dynamic_buffer|::release::<T>(move previous);
+        }
+    };
+}

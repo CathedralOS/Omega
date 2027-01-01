@@ -1598,6 +1598,7 @@ machine check_product_with_packages<'stage, 'library>(
         slabs,
         workspace
     );
+    |page_slabs|::release_lowering_batches(slabs);
     check_lowered_product(loaded, source, logical_path, inputs, slabs, workspace)
 }
 
@@ -7757,6 +7758,7 @@ machine prepare_bound_member_with_slabs<'stage, 'library>(
         bound_pool,
         product_checked
     );
+    |page_slabs|::release_lowering_batches(page_slabs);
     let raw_prepared: |bound|::Preparation = finish_bound_member(
         loaded,
         inputs,
@@ -7958,7 +7960,7 @@ machine prepare_bound_member_with_slabs<'stage, 'library>(
     };
     // Product 00..04 frontend tables are no longer read once Stage 05/06 checking,
     // entry selection, unsafe admission, and calling-policy checks finish.
-    |page_slabs|::release_frontend_slabs(page_slabs);
+    |page_slabs|::release_selection_slabs(page_slabs);
     outcome
 }
 
@@ -10891,7 +10893,7 @@ machine check_package_with_dependencies(
                     @mutable slabs.bound_checked
                 );
                 project.bound.slot.owner = target;
-                |page_slabs|::release_frontend_slabs(@mutable slabs.query);
+                |page_slabs|::release_selection_slabs(@mutable slabs.query);
                 let checked_ok: bool8 = match check {
                     |plan_core|::SourceCheck::Finished { outcome as checked_outcome,.. } -> {
                         let problem: @[u8] = source_check_error(checked_outcome);
