@@ -578,13 +578,19 @@ machine check_negative_provider_and_native_binding_failures(
     mutable cursor: u64 = 0u64;
     let files: [|multi_lower|::MultiLowerEntry; 3] = [
         append_file_entry(@mutable arena[..], @mutable cursor, 0u32, "main.omg", "use clock.omg as clock; machine main() -> u64 { |clock|::Clock::now() }"),
-        append_file_entry(@mutable arena[..], @mutable cursor, 0u32, "clock.omg", "public boundary trait Clock { machine now() -> u64 reaches none; }"),
+        append_file_entry(
+            @mutable arena[..],
+            @mutable cursor,
+            0u32,
+            "clock.omg",
+            "public boundary trait Clock { machine now() -> u64 reaches none; } public boundary trait Other { machine now() -> u64 reaches none; }"
+        ),
         append_file_entry(
             @mutable arena[..],
             @mutable cursor,
             0u32,
             "providers.omg",
-            "use clock.omg as clock; public ClockA satisfies |clock|::Clock { machine now() -> u64 reaches none { 1u64 } } public ClockB satisfies |clock|::Clock { machine now() -> u64 reaches none { 2u64 } }"
+            "use clock.omg as clock; public ClockA satisfies |clock|::Clock { machine now() -> u64 reaches none { 1u64 } } public ClockB satisfies |clock|::Clock { machine now() -> u64 reaches none { 2u64 } } public Wrong satisfies |clock|::Other { machine now() -> u64 reaches none { 3u64 } }"
         )
     ];
     let empty_edges: [|multi_lower|::MultiLowerProductEdge; 0] = [];
@@ -598,6 +604,7 @@ machine check_negative_provider_and_native_binding_failures(
     let missing_impl_span: |multi_lower|::ManifestTextSpan = append_manifest_span(@mutable pool[..], @mutable pool_cursor, "NoSuchProvider");
     let clock_a_span: |multi_lower|::ManifestTextSpan = append_manifest_span(@mutable pool[..], @mutable pool_cursor, "ClockA");
     let clock_b_span: |multi_lower|::ManifestTextSpan = append_manifest_span(@mutable pool[..], @mutable pool_cursor, "ClockB");
+    let wrong_span: |multi_lower|::ManifestTextSpan = append_manifest_span(@mutable pool[..], @mutable pool_cursor, "Wrong");
     let missing_member_span: |multi_lower|::ManifestTextSpan = append_manifest_span(@mutable pool[..], @mutable pool_cursor, "no_such_member");
     let empty_span: |multi_lower|::ManifestTextSpan = |multi_lower|::ManifestTextSpan { start: 0u32, len: 0u32 };
 
@@ -622,6 +629,25 @@ machine check_negative_provider_and_native_binding_failures(
         lowered
     );
     |checks|::require_true(missing_prov_res.status == |multi_lower|::MULTI_LOWER_ERR_PROVIDER);
+
+    // Identical method signatures cannot substitute for trait identity.
+    let wrong_provider: [|multi_lower|::ManifestProviderSelection; 1] = [|multi_lower|::ManifestProviderSelection { owner_package: 0, subject_file_index: 1, subject_trait_name: clock_span, provider_file_index: 2, provider_name: wrong_span,.. }];
+    let wrong: |multi_lower|::MultiFileLowerSummary = |multi_lower|::prepare_multi_file_lowered(
+        |multi_lower|::CorePackage { .. },
+        @arena[..cursor],
+        @files[..],
+        @keys[..],
+        @empty_edges[..],
+        0,
+        "main",
+        @wrong_provider[..],
+        @empty_type_args[..],
+        @empty_natives[..],
+        @pool[..pool_cursor],
+        workspace,
+        lowered
+    );
+    |checks|::require_true(wrong.status == |multi_lower|::MULTI_LOWER_ERR_PROVIDER);
 
     // Duplicate conflicting provider selections -> MULTI_LOWER_ERR_PROVIDER.
     let conflicting_providers: [|multi_lower|::ManifestProviderSelection; 2] = [
@@ -680,4 +706,21 @@ machine check_negative_provider_and_native_binding_failures(
         lowered
     );
     |checks|::require_true(bad_native_res.status == |multi_lower|::MULTI_LOWER_ERR_NATIVE_BINDING);
+    let outside: [|multi_lower|::ManifestNativeBinding; 1] = [|multi_lower|::ManifestNativeBinding { file_index: 3,.. }];
+    let invalid_file: |multi_lower|::MultiFileLowerSummary = |multi_lower|::prepare_multi_file_lowered(
+        |multi_lower|::CorePackage { .. },
+        @arena[..cursor],
+        @files[..],
+        @keys[..],
+        @empty_edges[..],
+        0,
+        "main",
+        @empty_providers[..],
+        @empty_type_args[..],
+        @outside[..],
+        @pool[..pool_cursor],
+        workspace,
+        lowered
+    );
+    |checks|::require_true(invalid_file.status == |multi_lower|::MULTI_LOWER_ERR_NATIVE_BINDING);
 }

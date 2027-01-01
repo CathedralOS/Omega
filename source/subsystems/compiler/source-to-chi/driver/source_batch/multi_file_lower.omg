@@ -12,6 +12,7 @@ use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {omega_source_text}/source_text.omg;
 use {prepared_source}/prepared_syntax_side_table.omg as prep;
+use {syntax_trees_to_symbol_resolved_trees}/lookup/implementation_arguments.omg as implementations;
 use {source_admission}/custody.omg;
 use {symbol_table}/resolved_syntax_side_table.omg;
 use {symbol_table}/source_selection.omg as sources;
@@ -1638,7 +1639,8 @@ machine inject_provider_selections(
                                 @manifest_text_pool[provider_start..provider_end],
                                 |resolved_syntax_side_table|::KIND_CONFORMANCE
                             );
-                            match subject_symbol == |resolved_syntax_side_table|::SYMBOL_NONE || provider_symbol == |resolved_syntax_side_table|::SYMBOL_NONE {
+                            match subject_symbol == |resolved_syntax_side_table|::SYMBOL_NONE || provider_symbol == |resolved_syntax_side_table|::SYMBOL_NONE
+                                    || |implementations|::trait_symbol(resolved, provider_symbol) != subject_symbol {
                                 true -> MULTI_LOWER_ERR_PROVIDER,
                                 false -> {
                                     let subject_sym_slot: u64 = (subject_symbol as u64) -| 1u64;
@@ -1782,7 +1784,11 @@ machine inject_native_bindings(
                                 @resolved.names,
                                 @manifest_text_pool[member_start..member_end]
                             );
-                            let member_symbol: u32 = match trait_symbol != |resolved_syntax_side_table|::SYMBOL_NONE && member_name_id != 0u32 {
+                            let member_symbol: u32 = match trait_symbol != |resolved_syntax_side_table|::SYMBOL_NONE && member_name_id != 0u32
+                                    && (trait_symbol as u64) <= resolved.symbol_is_boundary_trait.length && |resolved_syntax_side_table|::symbol_is_boundary_trait_get(
+                                    resolved,
+                                    (trait_symbol - 1u32) as u64
+                                ) {
                                 true ->
                                     |resolved_syntax_side_table|::find_child_by_name_and_kind(
                                         resolved,
@@ -2244,6 +2250,42 @@ machine summarize_with_refusal(
     outcome
 }
 
+// An unloaded declaration is allowed. An invalid catalog or package
+// handle cannot be classified as an unused dependency.
+machine validate_selection_owners(
+    packages: u64,
+    files: u64,
+    providers: @[ManifestProviderSelection],
+    natives: @[ManifestNativeBinding],
+    index: u64
+) -> u8
+    requires index <= providers.length
+    terminates by providers.length - index
+{
+    transition {
+        index == providers.length -> validate_native_owners(packages, files, natives, 0),
+        providers[index].owner_package as u64 >= packages || providers[index].subject_file_index as u64 >= files || providers[index].provider_file_index as u64 >= files ->
+            MULTI_LOWER_ERR_PROVIDER,
+        _ -> validate_selection_owners(packages, files, providers, natives, index + 1)
+    }
+
+    machine validate_native_owners(
+        packages: u64,
+        files: u64,
+        natives: @[ManifestNativeBinding],
+        index: u64
+    ) -> u8
+        requires index <= natives.length
+        terminates by natives.length - index
+    {
+        transition {
+            index == natives.length -> MULTI_LOWER_OK,
+            natives[index].owner_package as u64 >= packages || natives[index].file_index as u64 >= files -> MULTI_LOWER_ERR_NATIVE_BINDING,
+            _ -> validate_native_owners(packages, files, natives, index + 1)
+        }
+    }
+}
+
 // Runs demand-driven Stages 00-05 summary, injects manifest-selected providers
 // and native bindings for loaded files, and selects the strict root entry
 // machine. Follow with `lower_multi_file_wave` in `[0, total_machines)` steps.
@@ -2271,20 +2313,25 @@ public machine prepare_multi_file_lowered(
     workspace.entry_machine_id = 0u64;
     workspace.entry_source_start = 0u64;
     workspace.entry_source_len = 0u64;
-    let load_status: u8 = load_catalog(
-        core,
-        source_arena,
-        files,
-        keys,
-        product_edges,
-        providers,
-        type_args,
-        entry_file_index,
-        @mutable workspace.queue,
-        @mutable workspace.entry_parsed,
-        @mutable workspace.additional,
-        @mutable workspace.scratch
-    );
+    let owners: u8 = validate_selection_owners(keys.length, files.length, providers, natives, 0);
+    let load_status: u8 = match owners == MULTI_LOWER_OK {
+        false -> owners,
+        true ->
+            load_catalog(
+                core,
+                source_arena,
+                files,
+                keys,
+                product_edges,
+                providers,
+                type_args,
+                entry_file_index,
+                @mutable workspace.queue,
+                @mutable workspace.entry_parsed,
+                @mutable workspace.additional,
+                @mutable workspace.scratch
+            )
+    };
     let loaded_count: u64 = workspace.queue.catalog.length;
     let import_count: u64 = workspace.queue.bindings.length;
     let additional_count: u64 = loaded_count -| 1u64;

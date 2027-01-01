@@ -2269,9 +2269,34 @@ public machine test_populate_record_plans_c_abi_twins()
     // Expect 12 plans total (6 hosted targets for Inner + 6 for Outer; 0 for user-owned bad_layout_ty).
     verify_populated_plans(@resolved, @typed.pool, @prepared.record_plans, inner_layout_ty, outer_layout_ty, bad_layout_ty);
 
+    // Eight singleton dimensions around the original two-element array
+    // preserve its byte geometry and exceed the former rank limit.
+    let nested: u32 = nest_arrays(@mutable typed.pool, arr_ty, 8u64);
+    |types|::sym_types_set(@mutable typed, (f_spare - 1u32) as u64, nested);
+    |prepared_table|::record_plans_reset(@mutable prepared.record_plans);
+    |record_layout_prep|::populate_record_plans(@mutable resolved, @typed, @mutable prepared);
+    verify_populated_plans(@resolved, @typed.pool, @prepared.record_plans, inner_layout_ty, outer_layout_ty, bad_layout_ty);
+
     |prepared_table|::prepared_syntax_side_table_release(move prepared);
     |types|::typed_syntax_side_table_release(move typed);
     |resolved_table|::resolved_syntax_side_table_release(move resolved);
+
+    machine nest_arrays(
+        pool: @mutable |types|::TypePool,
+        element: u32,
+        remaining: u64
+    ) -> u32
+        terminates by remaining
+    {
+        let outcome: u32 = match remaining == 0 {
+            true -> element,
+            false -> {
+                let nested: u32 = |types|::intern_array(pool, element, |types|::FixedArrayLength::Literal { value: 1 });
+                nest_arrays(pool, nested, remaining - 1)
+            }
+        };
+        outcome
+    }
 
     machine verify_populated_plans(
         resolved: @|resolved_table|::ResolvedSyntaxSideTable,
@@ -2470,7 +2495,14 @@ public machine test_cti_side_table_const_chain_and_settlement_twins()
     let array_len_sym: u32 = find_root_symbol_by_name_and_kind(@resolved, "ARRAY_LEN", |resolved_table|::KIND_CONSTANT);
     |test_helpers|::require_true(base_sym != 0u32 && double_sym != 0u32 && array_len_sym != 0u32);
     let array_type: u32 = |types|::intern_array(@mutable typed.pool, |types|::TYPE_U8, |types|::FixedArrayLength::ConstParameter { symbol: array_len_sym });
-    let extent: |cti_constants|::ArrayExtentResolution = |cti_constants|::resolve_array_extent_from_side_tables(@typed, @prepared, array_type);
+    let extent: |cti_constants|::ArrayExtentResolution = |cti_constants|::resolve_array_extent_from_side_tables(
+        @parsed.roots.tables,
+        @resolved,
+        @typed,
+        @prepared,
+        array_type,
+        |cti_constants|::ExtentPurpose::Invocation
+    );
     |test_helpers|::require_true(extent.resolved && extent.length == 4u64);
 
     let reqs: [|cti_side_table|::SideTableExecutionRequest; 2] = [
@@ -2485,16 +2517,34 @@ public machine test_cti_side_table_const_chain_and_settlement_twins()
             ..
         }
     ];
-    let vals: [|cti_side_table|::SideTableMaterializedValue; 2] = [
-        |cti_side_table|::SideTableMaterializedValue { kind: |cti_side_table|::VALUE_KIND_UINT, u64_val: 21u64, .. },
-        |cti_side_table|::SideTableMaterializedValue { kind: |cti_side_table|::VALUE_KIND_UINT, u64_val: 42u64, .. }
+    let vals: [|cti_side_table|::ExecutionResult; 2] = [
+        |cti_side_table|::ExecutionResult::Constant {
+            value: |cti_side_table|::SideTableMaterializedValue { kind: |cti_side_table|::VALUE_KIND_UINT, u64_val: 21u64, .. }
+        },
+        |cti_side_table|::ExecutionResult::Constant {
+            value: |cti_side_table|::SideTableMaterializedValue { kind: |cti_side_table|::VALUE_KIND_UINT, u64_val: 42u64, .. }
+        }
     ];
     let ordered: [u32; 2] = [0u32, 1u32];
     let rounds: [|cti_side_table|::DemandRoundRecord; 2] = [
         |cti_side_table|::DemandRoundRecord { round_index: 0u64, item_start: 0u64, item_count: 1u64 },
         |cti_side_table|::DemandRoundRecord { round_index: 1u64, item_start: 1u64, item_count: 1u64 }
     ];
+    let simultaneous: [|cti_side_table|::DemandRoundRecord; 1] = [|cti_side_table|::DemandRoundRecord { item_count: 2,.. }];
+    let before: |prepared_table|::ConstValue = |prepared_table|::get_sym_const(@prepared, base_sym);
+    let refused: |cti_side_table|::SideTableSettlementOutcome = |cti_side_table|::settle_scheduled_rounds_into_prepared(
+        @typed,
+        @mutable prepared,
+        @reqs[..],
+        @vals[..1],
+        @ordered[..],
+        @simultaneous[..],
+        1
+    );
+    |test_helpers|::require_true(!|cti_refusals|::refusal_is_ok(refused.refusal) && refused.settled_count == 0);
+    |test_helpers|::require_true(|prepared_table|::get_sym_const(@prepared, base_sym).kind == before.kind);
     let settled: |cti_side_table|::SideTableSettlementOutcome = |cti_side_table|::settle_scheduled_rounds_into_prepared(
+        @typed,
         @mutable prepared,
         @reqs[..],
         @vals[..],
@@ -2735,6 +2785,75 @@ public machine test_cti_side_table_domain_access_and_pure_call_twins()
     );
     |test_helpers|::require_true(bad_arity.status == |cti_calls|::CALL_ADMISSION_ARITY_MISMATCH);
 
+    |syntax|::parsed_text_release(move parsed);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+    |types|::typed_syntax_side_table_release(move typed);
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+}
+
+public machine test_domain_settlement_requires_a_policy_and_valid_issuance()
+    satisfies Stage04PrepFixesTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let source: @[u8] = "trait Permit {} Policy satisfies Permit {} data Seal {} domain Seal::Issued access Policy;";
+    mutable parsed: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    |test_helpers|::parse_resolve_and_type_single(source, @mutable parsed, @mutable resolved, @mutable typed);
+    |prepare|::prepare_typed_file(@parsed.roots, @resolved, @mutable typed, @mutable prepared);
+    |test_helpers|::require_true(|prepared_table|::is_ok(@prepared));
+    let holder: u32 = |resolved_table|::domain_at(@resolved, 0).symbol;
+    |test_helpers|::require_true(holder != 0);
+    let requests: [|cti_side_table|::SideTableExecutionRequest; 1] = [|cti_side_table|::SideTableExecutionRequest { kind: |cti_side_table|::REQUEST_KIND_DOMAIN_ACCESS_PLAN, holder_symbol: holder,.. }];
+    let order: [u32; 1] = [0u32];
+    let rounds: [|cti_side_table|::DemandRoundRecord; 1] = [|cti_side_table|::DemandRoundRecord { item_count: 1,.. }];
+    mutable input: |cti_domain_plans|::ReturnedAccessPlanInput = |cti_domain_plans|::ReturnedAccessPlanInput {
+        is_record: true,
+        has_issuance_field: true,
+        has_direct_read_field: true,
+        has_direct_write_field: true,
+        issuance_variant_tag: |cti_domain_plans|::ISSUANCE_RULE_ONLY,
+        ..
+    };
+    mutable values: [|cti_side_table|::ExecutionResult; 1] = [|cti_side_table|::ExecutionResult::Domain { input: input }];
+    let missing: |cti_side_table|::SideTableSettlementOutcome = |cti_side_table|::settle_scheduled_rounds_into_prepared(
+        @typed,
+        @mutable prepared,
+        @requests[..],
+        @values[..],
+        @order[..],
+        @rounds[..],
+        1
+    );
+    |test_helpers|::require_true(missing.refusal.code == |cti_refusals|::CTI_ERR_DOMAIN_SUBJECT_SCHEMA && missing.evaluated_access_plan_count == 0);
+    input.issuance_payload_count = 1;
+    values[0] = |cti_side_table|::ExecutionResult::Domain { input: input };
+    let closed: |cti_side_table|::SideTableSettlementOutcome = |cti_side_table|::settle_scheduled_rounds_into_prepared(
+        @typed,
+        @mutable prepared,
+        @requests[..],
+        @values[..],
+        @order[..],
+        @rounds[..],
+        1
+    );
+    |test_helpers|::require_true(|cti_refusals|::refusal_is_ok(closed.refusal) && closed.evaluated_access_plan_count == 1);
+    |test_helpers|::require_true(|prepared_table|::get_const_eval_state(@prepared, holder) == |cti_constants|::POLICY_ISSUANCE_RESTRICTED);
+    input.issuance_variant_tag = |cti_domain_plans|::ISSUANCE_RULE_UNRESTRICTED;
+    values[0] = |cti_side_table|::ExecutionResult::Domain { input: input };
+    let malformed: |cti_side_table|::SideTableSettlementOutcome = |cti_side_table|::settle_scheduled_rounds_into_prepared(
+        @typed,
+        @mutable prepared,
+        @requests[..],
+        @values[..],
+        @order[..],
+        @rounds[..],
+        1
+    );
+    |test_helpers|::require_true(malformed.refusal.code == |cti_refusals|::CTI_ERR_DOMAIN_SUBJECT_SCHEMA);
+    |test_helpers|::require_true(|prepared_table|::get_const_eval_state(@prepared, holder) == |cti_constants|::POLICY_ISSUANCE_RESTRICTED);
     |syntax|::parsed_text_release(move parsed);
     |prepared_table|::prepared_syntax_side_table_release(move prepared);
     |types|::typed_syntax_side_table_release(move typed);

@@ -2676,7 +2676,7 @@ machine collect_const_page_decls(
                                 symbol_id: sym,
                                 type_reference: declaration.type_reference,
                                 initializer: declaration.initializer,
-                                source_module: 0u32,
+                                source_module: resolved.active_module,
                                 declaration_index: decl_idx
                             };
                             collect_const_page_decls(roots, resolved, symbols, index + 1u64, out_decls, written + 1u64)
@@ -2711,11 +2711,6 @@ machine collect_policy_domain_decls(
                         false -> collect_policy_domain_decls(roots, resolved, symbols, index + 1u64, out_decls, written),
                         true -> {
                             let dom_sym: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |resolved_syntax_side_table|::KIND_DOMAIN);
-                            let pol_slot: u64 = (declaration.access_policy.arena_index - 1u32) as u64;
-                            let pol_sym: u32 = match pol_slot < resolved.expr_syms.length {
-                                true -> |resolved_syntax_side_table|::expr_syms_get(resolved, pol_slot),
-                                false -> 0u32
-                            };
                             let decl_idx: u32 = match index <= 0xffff_ffffu64 {
                                 true -> index as u32,
                                 false -> 0u32
@@ -2724,7 +2719,6 @@ machine collect_policy_domain_decls(
                                 domain_symbol_id: dom_sym,
                                 target_type: declaration.target_type,
                                 access_policy: declaration.access_policy,
-                                policy_symbol_id: pol_sym,
                                 declaration_index: decl_idx
                             };
                             collect_policy_domain_decls(roots, resolved, symbols, index + 1u64, out_decls, written + 1u64)

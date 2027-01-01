@@ -29,12 +29,6 @@ data PolicyMatch [copy] {
     c_abi: bool8;
 }
 
-data ArrayPeel [copy] {
-    valid: bool8;
-    leaf_type: u32;
-    rank: u64;
-}
-
 public machine populate_record_plans(
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
@@ -255,66 +249,52 @@ machine align_up_checked(
     outcome
 }
 
-machine peel_array_dims(
+// Array strides are multiples of the leaf alignment after the first
+// rounding. Only dimensions inside the innermost zero can overflow.
+// Keep checking those dimensions even when the outer size is zero.
+machine array_field_geometry(
     pool: @|types|::TypePool,
     subject: u32,
-    dims: @mutable [u64],
-    rank: u64
-) -> ArrayPeel
-    requires rank <= dims.length
-    terminates by dims.length - rank
-{
-    let outcome: ArrayPeel = match |types|::type_kind(pool, subject) != |types|::TY_KIND_ARRAY {
-        true -> ArrayPeel { valid: true, leaf_type: subject, rank: rank },
-        false ->
-            match rank == dims.length {
-                true -> ArrayPeel { .. },
-                false ->
-                    match |types|::array_length(pool, subject) {
-                        |types|::FixedArrayLength::Literal { value as count } -> {
-                            dims[rank] = count;
-                            peel_array_dims(pool, |types|::type_data_a(pool, subject), dims, rank + 1u64)
-                        },
-                        _ -> ArrayPeel { .. }
-                    }
-            }
-    };
-    outcome
-}
-
-machine fold_array_dims(
-    dims: @[u64],
-    remaining: u64,
-    current: FieldGeometry
+    leaf: FieldGeometry,
+    stride: u64,
+    size: u64,
+    empty: bool8,
+    remaining: u64
 ) -> FieldGeometry
-    requires remaining <= dims.length
     terminates by remaining
 {
-    let outcome: FieldGeometry = match {
-        !current.valid -> FieldGeometry { .. },
-        remaining == 0u64 -> current,
-        _ -> {
-            let count: u64 = dims[remaining - 1u64];
-            let stride: u64 = align_up_checked(current.byte_size, current.byte_alignment);
-            let size_ok: bool8 = stride != 0xffff_ffff_ffff_ffffu64 && (count == 0u64 || stride <= 0xffff_ffff_ffff_fffeu64 / count);
-            match !size_ok {
+    let invalid: u64 = 0xffff_ffff_ffff_ffffu64;
+    let result: FieldGeometry = match {
+        |types|::type_kind(pool, subject) != |types|::TY_KIND_ARRAY ->
+            match size == invalid {
                 true -> FieldGeometry { .. },
                 false ->
-                    fold_array_dims(
-                        dims,
-                        remaining - 1u64,
-                        FieldGeometry {
-                            valid: true,
-                            byte_size: stride *| count,
-                            byte_alignment: current.byte_alignment,
-                            kind: FIELD_KIND_REPEATED,
-                            layout_source: current.layout_source
-                        }
-                    )
+                    FieldGeometry {
+                        valid: true,
+                        byte_size: match empty {
+                            true -> 0u64,
+                            false -> size
+                        },
+                        byte_alignment: leaf.byte_alignment,
+                        kind: FIELD_KIND_REPEATED,
+                        layout_source: leaf.layout_source
+                    }
+            },
+        remaining == 0 -> FieldGeometry { .. },
+        _ ->
+            match |types|::array_length(pool, subject) {
+                |types|::FixedArrayLength::Literal { value } -> {
+                    let next_size: u64 = match {
+                        value == 0 -> stride,
+                        size > 0xffff_ffff_ffff_fffeu64 / value -> invalid,
+                        _ -> size *| value
+                    };
+                    array_field_geometry(pool, |types|::type_data_a(pool, subject), leaf, stride, next_size, empty || value == 0, remaining - 1)
+                },
+                _ -> FieldGeometry { .. }
             }
-        }
     };
-    outcome
+    result
 }
 
 machine compute_leaf_geometry(
@@ -387,14 +367,15 @@ machine compute_field_geometry(
     target_name: u32,
     subject: u32
 ) -> FieldGeometry {
-    mutable dims: [u64; 8];
-    let peeled: ArrayPeel = peel_array_dims(@typed.pool, subject, @mutable dims[..], 0u64);
-    let outcome: FieldGeometry = match !peeled.valid || peeled.rank > dims.length {
-        true -> FieldGeometry { .. },
-        false -> {
-            let direct: bool8 = peeled.rank == 0u64;
-            let leaf: FieldGeometry = compute_leaf_geometry(typed, existing_entries, target_name, peeled.leaf_type, direct);
-            fold_array_dims(@dims[..peeled.rank], peeled.rank, leaf)
+    let limit: u64 = typed.pool.count as u64;
+    let element: u32 = unwrap_array_leaf(@typed.pool, subject, limit);
+    let direct: bool8 = |types|::type_kind(@typed.pool, subject) != |types|::TY_KIND_ARRAY;
+    let leaf: FieldGeometry = compute_leaf_geometry(typed, existing_entries, target_name, element, direct);
+    let outcome: FieldGeometry = match {
+        direct || !leaf.valid -> leaf,
+        _ -> {
+            let stride: u64 = align_up_checked(leaf.byte_size, leaf.byte_alignment);
+            array_field_geometry(@typed.pool, subject, leaf, stride, stride, false, limit)
         }
     };
     outcome

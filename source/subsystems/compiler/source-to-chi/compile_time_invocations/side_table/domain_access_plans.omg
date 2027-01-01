@@ -20,7 +20,6 @@ public data DomainPageDeclInput [copy] {
     domain_symbol_id: u32;
     target_type: |spans|::PageHandle;
     access_policy: |spans|::PageHandle;
-    policy_symbol_id: u32;
     declaration_index: u32;
 }
 
@@ -127,11 +126,16 @@ public machine discover_domain_access_plans_from_side_tables(
                 refusal: |refusals|::refusal_with_detail(|refusals|::CTI_ERR_DOMAIN_SCOPE_INCOMPATIBLE, 0u8, 0u64),
                 demand_count: 0u64
             },
-        false -> scan_domains_loop(typed, prepared, domain_decls, 0u64, domain_decls.length, 0u64, out_demands)
+        false -> scan_domains_loop(resolved, typed, prepared, domain_decls, 0u64, domain_decls.length, 0u64, out_demands)
+    };
+    match outcome.demand_count > 0 && outcome.demand_count <= out_demands.length && |refusals|::refusal_is_ok(outcome.refusal) {
+        true -> mark_bound_policies(prepared, @mutable out_demands[..outcome.demand_count], 0, |prepared_table|::domain_issuer_route_count(prepared)),
+        false -> {}
     };
     outcome
 
     machine scan_domains_loop(
+        symbols: @|resolved_table|::ResolvedSyntaxSideTable,
         typ_table: @|typed_table|::TypedSyntaxSideTable,
         prep_table: @|prepared_table|::PreparedSyntaxSideTable,
         decls: @[DomainPageDeclInput],
@@ -149,33 +153,40 @@ public machine discover_domain_access_plans_from_side_tables(
             true -> {
                 let decl: DomainPageDeclInput = decls[decl_index];
                 match decl.domain_symbol_id == 0u32 || decl.access_policy.arena_index == 0u32 {
-                    true -> scan_domains_loop(typ_table, prep_table, decls, decl_index + 1u64, decl_count, found_count, demands_out),
+                    true -> scan_domains_loop(symbols, typ_table, prep_table, decls, decl_index + 1u64, decl_count, found_count, demands_out),
                     false ->
-                        match found_count >= demands_out.length {
-                            true ->
+                        match {
+                            decl.access_policy.arena_index as u64 > symbols.static_syms.length || decl.access_policy.generation == 0u32 || decl.access_policy.generation != decl.target_type.generation ->
+                                DomainAccessDiscoveryOutcome {
+                                    refusal: |refusals|::refusal_with_detail(|refusals|::CTI_ERR_DOMAIN_SCOPE_INCOMPATIBLE, 2u8, decl.domain_symbol_id as u64),
+                                    demand_count: found_count
+                                },
+                            found_count >= demands_out.length ->
                                 DomainAccessDiscoveryOutcome {
                                     refusal: |refusals|::refusal_with_detail(|refusals|::CTI_ERR_DEMAND_CAPACITY, 0u8, decl.domain_symbol_id as u64),
                                     demand_count: found_count
                                 },
-                            false -> {
+                            _ -> {
                                 let target_type_id: u32 = match decl.target_type.arena_index > 0u32 && (decl.target_type.arena_index as u64) <= typ_table.type_ref_types.length {
                                     true -> |typed_table|::type_ref_types_get(typ_table, (decl.target_type.arena_index - 1u32) as u64),
                                     false -> |typed_table|::TYPE_NONE
                                 };
-                                let policy_spec: u32 = match decl.policy_symbol_id != 0u32 {
-                                    true -> |prepared_table|::find_monomorphic_spec(@prep_table.specs, decl.policy_symbol_id),
-                                    false -> |prepared_table|::SPEC_NONE
-                                };
+                                // Access policies are static arguments. A runtime expression
+                                // with the same page index may name an unrelated machine.
+                                let policy: u32 = |resolved_table|::static_syms_get(symbols, (decl.access_policy.arena_index - 1u32) as u64);
+                                let plan_name: u32 = |resolved_table|::lookup_name_id(@symbols.names, "plan");
+                                let plan: u32 = |resolved_table|::find_child_by_name_and_kind(symbols, policy, plan_name, |resolved_table|::KIND_MACHINE);
+                                let policy_spec: u32 = |prepared_table|::find_monomorphic_spec(@prep_table.specs, plan);
                                 let entry: SideTableDomainAccessDemand = SideTableDomainAccessDemand {
                                     domain_symbol_id: decl.domain_symbol_id,
                                     target_type_id: target_type_id,
-                                    policy_symbol_id: decl.policy_symbol_id,
+                                    policy_symbol_id: policy,
                                     policy_specialization: policy_spec,
                                     declaration_index: decl.declaration_index,
-                                    has_provider_binding: policy_spec != |prepared_table|::SPEC_NONE
+                                    has_provider_binding: false
                                 };
                                 let next_found: u64 = insert_sorted_domain_demand(demands_out, found_count, entry);
-                                scan_domains_loop(typ_table, prep_table, decls, decl_index + 1u64, decl_count, next_found, demands_out)
+                                scan_domains_loop(symbols, typ_table, prep_table, decls, decl_index + 1u64, decl_count, next_found, demands_out)
                             }
                         }
                 }
@@ -185,7 +196,57 @@ public machine discover_domain_access_plans_from_side_tables(
     }
 }
 
-// Binary-search discovered policy-governed domain demands by `domain_symbol_id`.
+// The prepared route column carries the domain-to-conformance link as
+// well as individual issuers. Join the column once against sorted demands.
+machine mark_bound_policies(
+    prepared: @|prepared_table|::PreparedSyntaxSideTable,
+    demands: @mutable [SideTableDomainAccessDemand],
+    index: u64,
+    count: u64
+)
+    requires index <= count
+    terminates by count - index
+{
+    match index == count {
+        true -> {},
+        false -> {
+            let route: |prepared_table|::DomainIssuerRoute = |prepared_table|::domain_issuer_route_get(prepared, index);
+            let slot: u64 = demand_index(demands, 0, demands.length, route.owner_sym);
+            match slot < demands.length && route.route_sym != 0 && demands[slot].policy_symbol_id == route.route_sym {
+                true -> {
+                    demands[slot].has_provider_binding = true;
+                },
+                false -> {}
+            };
+            mark_bound_policies(prepared, demands, index + 1, count)
+        }
+    };
+}
+
+machine demand_index(
+    rows: @[SideTableDomainAccessDemand],
+    low: u64,
+    high: u64,
+    target: u32
+) -> u64
+    requires low <= high && high <= rows.length
+    terminates by high - low
+{
+    let found: u64 = match low < high {
+        false -> rows.length,
+        true -> {
+            let mid: u64 = low + (high - low) / 2u64;
+            let symbol: u32 = rows[mid].domain_symbol_id;
+            match {
+                symbol == target -> mid,
+                symbol < target -> demand_index(rows, mid + 1, high, target),
+                _ -> demand_index(rows, low, mid, target)
+            }
+        }
+    };
+    found
+}
+
 public machine find_discovered_domain_demand(
     discovered: @[SideTableDomainAccessDemand],
     discovered_count: u64,
@@ -194,32 +255,7 @@ public machine find_discovered_domain_demand(
     requires discovered_count <= discovered.length
     reaches none
 {
-    binary_search(discovered, 0u64, discovered_count, domain_symbol_id)
-
-    machine binary_search(
-        rows: @[SideTableDomainAccessDemand],
-        low: u64,
-        high: u64,
-        target: u32
-    ) -> bool8
-        requires low <= high && high <= rows.length
-        terminates by high - low
-        reaches none
-    {
-        let found: bool8 = match low < high {
-            false -> false,
-            true -> {
-                let mid: u64 = low + (high - low) / 2u64;
-                let mid_sym: u32 = rows[mid].domain_symbol_id;
-                match {
-                    mid_sym == target -> true,
-                    mid_sym < target -> binary_search(rows, mid + 1u64, high, target),
-                    _ -> binary_search(rows, low, mid, target)
-                }
-            }
-        };
-        found
-    }
+    domain_symbol_id != 0 && demand_index(discovered, 0, discovered_count, domain_symbol_id) < discovered_count
 }
 
 // Validate every requested `(domain_symbol_id)` binding names a discovered
@@ -284,7 +320,7 @@ public machine decode_returned_access_plan_from_side_tables(
                 plan: empty_plan
             },
         input.issuance_variant_tag == ISSUANCE_RULE_UNRESTRICTED ->
-            match input.issuance_payload_count != 0u64 {
+            match input.issuance_payload_count != 0u64 || input.route_count != 0u64 {
                 true ->
                     DomainAccessDecodeOutcome {
                         refusal: |refusals|::refusal_with_detail(|refusals|::CTI_ERR_DOMAIN_SUBJECT_SCHEMA, 1u8, input.issuance_payload_count),

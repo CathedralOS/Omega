@@ -1,3 +1,4 @@
+use {source_to_psi_compile_time_invocations}/side_table/constants.omg as cti_constants;
 use prepare_syntax.omg;
 use layout_queries.omg;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
@@ -11765,6 +11766,10 @@ public machine test_s04_specialization_depth_limit_and_provider_binding_twins()
     require_ok(|prepare_syntax|::validate_provider_binding(@resolved, 4u32, 2u32, 0u64, 0u64, @mutable prepared));
     require_ok(|prepare_syntax|::is_ok(@prepared));
 
+    require_ok(!|prepare_syntax|::validate_provider_binding(@resolved, 0u32, 2u32, 10u64, 20u64, @mutable prepared));
+    require_ok(prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_UNRESOLVED_PROVIDER_BINDING);
+    |prepare_syntax|::init_prepared_side_table(@mutable prepared);
+
     // Negative twin 1: local symbol is not a valid provider -> PREP_REFUSAL_UNRESOLVED_PROVIDER_BINDING.
     require_ok(!|prepare_syntax|::validate_provider_binding(@resolved, 4u32, 3u32, 10u64, 20u64, @mutable prepared));
     require_ok(!|prepare_syntax|::is_ok(@prepared));
@@ -11860,4 +11865,124 @@ public machine test_s04_specialization_depth_limit_and_provider_binding_twins()
         };
         outcome
     }
+}
+
+public trait ConstantLayoutTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_constant_case_equality_uses_resolved_identity()
+    satisfies ConstantLayoutTests::run
+    crashes? Trap
+{
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = create_test_prepared();
+    let first: |prepared_table|::ConstValue = |prepared_table|::const_case(3u32);
+    let second: |prepared_table|::ConstValue = |prepared_table|::const_case(4u32);
+    let limits: |prepare_syntax_const_and_calls|::IntegerRange = |prepare_syntax_const_and_calls|::IntegerRange { .. };
+    let equal: |prepared_table|::ConstValue = |prepare_syntax_const_and_calls|::eval_binary_const(
+        |expressions|::BinaryOperator::Equal,
+        |numeric|::ARITH_EXACT,
+        limits,
+        first,
+        first,
+        0,
+        1,
+        true,
+        @mutable prepared
+    );
+    let distinct: |prepared_table|::ConstValue = |prepare_syntax_const_and_calls|::eval_binary_const(
+        |expressions|::BinaryOperator::NotEqual,
+        |numeric|::ARITH_EXACT,
+        limits,
+        first,
+        second,
+        0,
+        1,
+        true,
+        @mutable prepared
+    );
+    let unequal: |prepared_table|::ConstValue = |prepare_syntax_const_and_calls|::eval_binary_const(
+        |expressions|::BinaryOperator::Equal,
+        |numeric|::ARITH_EXACT,
+        limits,
+        first,
+        second,
+        0,
+        1,
+        true,
+        @mutable prepared
+    );
+    require_ok(equal.kind == |prepared_table|::CONST_BOOL && equal.bool_val && distinct.kind == |prepared_table|::CONST_BOOL && distinct.bool_val);
+    require_ok(unequal.kind == |prepared_table|::CONST_BOOL && !unequal.bool_val && |prepare_syntax|::is_ok(@prepared));
+    _ = |prepare_syntax_const_and_calls|::eval_binary_const(
+        |expressions|::BinaryOperator::Less,
+        |numeric|::ARITH_EXACT,
+        limits,
+        first,
+        second,
+        0,
+        1,
+        true,
+        @mutable prepared
+    );
+    require_ok(prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_NON_CONST_EXPR);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+}
+
+public machine test_layout_extent_follows_the_expression_on_its_own_page()
+    satisfies ConstantLayoutTests::run
+    crashes? Trap
+{
+    mutable tables: |trees|::SyntaxTreeTables = create_test_tables();
+    mutable typed: |typed_table|::TypedSyntaxSideTable = create_test_typed();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = create_test_prepared();
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = create_test_resolved();
+    tables.text.sources[0].generation = 1;
+    tables.type_references.count = 1;
+    tables.expressions.count = 2;
+    |type_nodes|::tref_nodes_set(@mutable tables.type_references, 0, |type_nodes|::TypeReferenceNode::ConstExpression { expression: make_handle(1) });
+    |prepared_table|::expr_const_set(@mutable prepared, 0, |prepared_table|::const_uint(99));
+    |prepared_table|::expr_const_set(@mutable prepared, 1, |prepared_table|::const_int(7i64));
+    let array: u32 = |typed_table|::intern_array(
+        @mutable typed.pool,
+        |typed_table|::TYPE_U8,
+        |typed_table|::FixedArrayLength::Expression {
+            module: resolved.active_module,
+            type_reference: make_handle(0)
+        }
+    );
+    let extent: |cti_constants|::ArrayExtentResolution = |cti_constants|::resolve_array_extent_from_side_tables(
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        array,
+        |cti_constants|::ExtentPurpose::Invocation
+    );
+    require_ok(extent.resolved && extent.length == 7);
+    require_ok(!|cti_constants|::resolve_array_extent_from_side_tables(
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        array,
+        |cti_constants|::ExtentPurpose::LayoutQuery
+    ).resolved);
+    |prepared_table|::expr_const_set(@mutable prepared, 1, |prepared_table|::const_uint(7));
+    let early: |cti_constants|::ArrayExtentResolution = |cti_constants|::resolve_array_extent_from_side_tables(
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        array,
+        |cti_constants|::ExtentPurpose::LayoutQuery
+    );
+    require_ok(early.resolved && early.length == 7);
+    tables.text.sources[0].generation = 2;
+    require_ok(!|cti_constants|::resolve_array_extent_from_side_tables(@tables, @resolved, @typed, @prepared, array, |cti_constants|::ExtentPurpose::Invocation).resolved);
+    tables.text.sources[0].generation = 1;
+    |prepared_table|::expr_const_set(@mutable prepared, 1, |prepared_table|::const_int(-1i64));
+    require_ok(!|cti_constants|::resolve_array_extent_from_side_tables(@tables, @resolved, @typed, @prepared, array, |cti_constants|::ExtentPurpose::Invocation).resolved);
+    release_prepare_tables(move tables, move resolved, move typed, move prepared);
 }

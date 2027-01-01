@@ -117,7 +117,7 @@ machine admit_machine(
                         entry,
                         @info.pool,
                         |typed|::pool_args_get(@info.pool, index),
-                        resolved.build_plan,
+                        installed_build_plan(resolved),
                         names_plan(@roots.tables.type_references, parameter, page.generation)
                     ),
                 false -> |receiver|::source_receiver(entry, @empty[..])
@@ -125,6 +125,20 @@ machine admit_machine(
         }
     };
     outcome
+}
+
+// A nominal type ID alone cannot authenticate the installed Build receiver.
+machine installed_build_plan(
+    resolved: @|symbols|::ResolvedSyntaxSideTable
+) -> u32 {
+    let plan: u32 = resolved.build_plan;
+    let slot: u64 = (plan as u64) -| 1;
+    let installed: u32 = match {
+        plan == 0 || plan > resolved.symbol_count || slot >= resolved.symbol_kind.length -> |symbols|::SYMBOL_NONE,
+        !|symbols|::build_prelude_data_get(resolved, slot) || |symbols|::symbol_kind_get(resolved, slot) != |symbols|::KIND_DATA -> |symbols|::SYMBOL_NONE,
+        _ -> plan
+    };
+    installed
 }
 
 // Stage 03 interns BuildPlan and BuildPlan<'a> alike. Check the original

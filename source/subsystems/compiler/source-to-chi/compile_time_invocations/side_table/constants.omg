@@ -83,41 +83,66 @@ public machine type_is_unrestricted_const_carrier(
     type_id != |typed_table|::TYPE_NONE && kind != 0u8 && kind != |typed_table|::TY_KIND_REFERENCE && kind != |typed_table|::TY_KIND_SLICE
 }
 
-// Resolve a fixed-size array type's concrete element count directly from
-// `TypedSyntaxSideTable::pool` and `PreparedSyntaxSideTable`.
+// Early layout queries require an unsigned expression or a literal.
+// CTI can additionally read settled parameters and signed lengths.
+public data ExtentPurpose [copy] {
+    case LayoutQuery;
+    case Invocation;
+}
+
+// Type references and expressions have independent, page-local indices.
+// Follow the reference on its owning page before reading the folded value.
 public machine resolve_array_extent_from_side_tables(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
     typed: @|typed_table|::TypedSyntaxSideTable,
     prepared: @|prepared_table|::PreparedSyntaxSideTable,
-    array_type: u32
+    array_type: u32,
+    purpose: ExtentPurpose
 ) -> ArrayExtentResolution
     reaches none
 {
     let extent: |typed_table|::FixedArrayLength = |typed_table|::array_length(@typed.pool, array_type);
     let outcome: ArrayExtentResolution = match extent {
         |typed_table|::FixedArrayLength::Literal { value } -> ArrayExtentResolution { resolved: true, length: value },
-        |typed_table|::FixedArrayLength::ConstParameter { symbol } -> {
-            let value: |prepared_table|::ConstValue = |prepared_table|::get_sym_const(prepared, symbol);
+        |typed_table|::FixedArrayLength::ConstParameter { symbol } ->
+            match purpose {
+                ExtentPurpose::LayoutQuery -> ArrayExtentResolution { .. },
+                ExtentPurpose::Invocation -> folded_extent(|prepared_table|::get_sym_const(prepared, symbol), purpose)
+            },
+        |typed_table|::FixedArrayLength::Expression { module, type_reference } -> {
+            let index: u64 = type_reference.arena_index as u64;
             match {
-                value.kind == |prepared_table|::CONST_UINT -> ArrayExtentResolution { resolved: true, length: value.u64_val },
-                value.kind == |prepared_table|::CONST_INT && value.i64_val >= 0i64 -> ArrayExtentResolution { resolved: true, length: value.i64_val as u64 },
-                _ -> ArrayExtentResolution { resolved: false, length: 0u64 }
+                module != resolved.active_module || type_reference.generation == 0 || type_reference.generation != tables.text.sources[0].generation || index == 0 || index > tables.type_references.count || index > tables.type_references.nodes.length ->
+                    ArrayExtentResolution { .. },
+                _ ->
+                    match |syntax_types|::tref_nodes_get(@tables.type_references, index - 1) {
+                        |syntax_types|::TypeReferenceNode::ConstExpression { expression } ->
+                            match expression.generation == type_reference.generation && expression.arena_index != 0 && expression.arena_index as u64 <= tables.expressions.count {
+                                true -> folded_extent(|prepared_table|::get_expr_const(prepared, expression.arena_index), purpose),
+                                false -> ArrayExtentResolution { .. }
+                            },
+                        _ -> ArrayExtentResolution { .. }
+                    }
             }
         },
-        |typed_table|::FixedArrayLength::Expression { type_reference,.. } -> {
-            let expr_id: u32 = type_reference.arena_index;
-            let value: |prepared_table|::ConstValue = match expr_id > 0u32 && (expr_id as u64) <= prepared.expr_const.length {
-                true -> |prepared_table|::get_expr_const(prepared, expr_id),
-                false -> |prepared_table|::ConstValue { kind: |prepared_table|::CONST_NONE, .. }
-            };
-            match {
-                value.kind == |prepared_table|::CONST_UINT -> ArrayExtentResolution { resolved: true, length: value.u64_val },
-                value.kind == |prepared_table|::CONST_INT && value.i64_val >= 0i64 -> ArrayExtentResolution { resolved: true, length: value.i64_val as u64 },
-                _ -> ArrayExtentResolution { resolved: false, length: 0u64 }
-            }
-        },
-        |typed_table|::FixedArrayLength::Missing -> ArrayExtentResolution { resolved: false, length: 0u64 }
+        |typed_table|::FixedArrayLength::Missing -> ArrayExtentResolution { .. }
     };
     outcome
+}
+
+machine folded_extent(
+    value: |prepared_table|::ConstValue,
+    purpose: ExtentPurpose
+) -> ArrayExtentResolution
+    reaches none
+{
+    transition {
+        value.kind == |prepared_table|::CONST_UINT -> ArrayExtentResolution { resolved: true, length: value.u64_val },
+        purpose in ExtentPurpose::Invocation && value.kind == |prepared_table|::CONST_INT && value.i64_val >= 0i64 ->
+            ArrayExtentResolution { resolved: true, length: value.i64_val as u64 },
+        _ -> ArrayExtentResolution { .. }
+    }
 }
 
 machine is_boundary_trait_symbol(

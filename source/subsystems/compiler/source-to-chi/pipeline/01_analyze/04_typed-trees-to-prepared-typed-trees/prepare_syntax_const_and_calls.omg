@@ -1021,6 +1021,8 @@ public machine eval_binary_const(
             };
             |prepared_syntax_side_table|::const_none()
         },
+        left.kind == |prepared_syntax_side_table|::CONST_CASE && right.kind == |prepared_syntax_side_table|::CONST_CASE && left.case_symbol != 0u32 && right.case_symbol != 0u32 && (operator in |exprs|::BinaryOperator::Equal || operator in |exprs|::BinaryOperator::NotEqual) ->
+            |prepared_syntax_side_table|::const_bool((left.case_symbol == right.case_symbol) == (operator in |exprs|::BinaryOperator::Equal)),
         left.kind == |prepared_syntax_side_table|::CONST_BOOL && right.kind == |prepared_syntax_side_table|::CONST_BOOL ->
             match operator {
                 |exprs|::BinaryOperator::And -> |prepared_syntax_side_table|::const_bool(left.bool_val && right.bool_val),
