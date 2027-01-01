@@ -6,6 +6,8 @@
 use {checked_program}/checked_facts.omg as cfacts;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
+use {compiler_foundation}/language-core/intrinsics/packed_integer_intrinsics.omg as packed_intrinsics;
+use {compiler_foundation}/language-core/machine/cpu_features.omg;
 use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
 use {compiler_foundation}/semantic-records/scalars/scalars.omg;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
@@ -3031,6 +3033,18 @@ machine run_single_wave_expect(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
+    run_wave_with_policy(program, |mach|::machine_check_policy_default(), expect_admitted, expected_refusal);
+}
+
+machine run_wave_with_policy(
+    program: @|lp_ir|::LoweredProgram,
+    policy: |mach|::MachineCheckPolicy,
+    expect_admitted: bool8,
+    expected_refusal: u8
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     match |cverdict|::verdict_create() {
         |cverdict|::VerdictCreateOutcome::Failed -> assert_coord(false),
         |cverdict|::VerdictCreateOutcome::Ok { verdict as v_init } ->
@@ -3048,7 +3062,7 @@ machine run_single_wave_expect(
                         64u64,
                         0u64,
                         program.machine_count as u64,
-                        |mach|::machine_check_policy_default(),
+                        policy,
                         @mutable verdict
                     );
                     match expect_admitted {
@@ -3068,6 +3082,147 @@ machine run_single_wave_expect(
                 }
             }
     };
+}
+
+machine test_packed_cpu_crash_route_twins()
+    satisfies EffectsAndSyncGateTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let baseline: |mach|::MachineCheckPolicy = |mach|::machine_check_policy_default();
+    // Machine 1 needs only SSE2. Machine 2 needs SSSE3 on x86 and NEON on Arm.
+    check_pair(baseline, 2u32, |cpu_features|::X86_TAG_SSSE3, true);
+    check_pair(baseline, 1u32, |cpu_features|::X86_TAG_SSSE3, false);
+    check_pair(baseline, 2u32, |cpu_features|::X86_TAG_SSE2, false);
+    check_pair(baseline, 0u32, |cpu_features|::X86_TAG_SSSE3, false);
+    mutable arm: |mach|::MachineCheckPolicy = baseline;
+    arm.cpu_policies = |cpu_features|::target_cpu_policies_aarch64(
+        |cpu_features|::aarch64_feature_set_baseline_aarch64(),
+        |cpu_features|::aarch64_feature_set_empty()
+    );
+    check_pair(arm, 0u32, |cpu_features|::X86_TAG_SSSE3, true);
+    mutable disabled: |mach|::MachineCheckPolicy = baseline;
+    disabled.cpu_policies = |cpu_features|::target_cpu_policies_x86_64(
+        |cpu_features|::x86_feature_set_baseline_x86_64(),
+        |cpu_features|::x86_feature_set_from_feature(|cpu_features|::X86_FEATURE_SSSE3)
+    );
+    check_pair(disabled, 2u32, |cpu_features|::X86_TAG_SSSE3, false);
+
+    machine append_packed_machine(
+        program: @mutable |lp_ir|::LoweredProgram,
+        machine_id: u32,
+        primitive: u16
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let spec: |packed_intrinsics|::PackedWireSpec = |packed_intrinsics|::packed_integer_wire_spec(primitive);
+        let metadata: u32 = |lp_ir|::pack_packed_op_meta(spec.wire_op_tag, spec.wire_selector, 2u8);
+        let block_id: u32 = |lp_ir|::append_block(program);
+        |lp_ir|::begin_block_insts(program, block_id);
+        let operation_id: u32 = |lp_ir|::append_inst(program, block_id, |lp_ir|::OP_PACKED_OPERATION, 0u32, metadata, 0u32, 0u64);
+        |lp_ir|::set_block_terminator(program, block_id, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+        let slot: u32 = machine_id -| 1u32;
+        assert_coord(|lp_ir|::append_machine(
+            program,
+            |lp_ir|::LoweredMachine {
+                sym_id: machine_id,
+                return_type: |lp_ty|::TYPE_UNIT,
+                entry_block: block_id,
+                block_start: slot,
+                block_count: 1u32,
+                ..
+            }
+        ) == machine_id);
+        assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::CpuObligationRow>(
+            @mutable program.wave_tables.auxiliary.cpu_obligations,
+            |sym_tables|::CpuObligationRow {
+                operation_id: operation_id,
+                feature_id: metadata,
+                policy_kind: spec.wire_op_tag
+            }
+        ));
+        assert_coord(|lp_obl|::obligation_table_push(
+            @mutable program.wave_tables.obligations,
+            |lp_obl|::ObligationRow {
+                kind: |lp_obl|::OBL_CRASH_COVERAGE,
+                primary_id: operation_id as u64,
+                secondary_id: |lp_ir|::CRASH_TRAP as u64,
+                created_at: |lp_obl|::ProgramPoint {
+                    kind: |lp_obl|::PT_BLOCK_ENTRY,
+                    primary_id: block_id as u64,
+                    action_ordinal: 0u32
+                },
+                ..
+            }
+        ) != 0u32);
+        assert_coord(push_return_edge(@mutable program.wave_tables, block_id) != 0u32);
+        assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+            @mutable program.symbolic_catalog.machine_spans,
+            |prep|::empty_machine_contract_span(machine_id)
+        ));
+        assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
+            @mutable program.wave_tables.machine_spans,
+            |sym_tables|::MachineWaveSpan {
+                machine_id: machine_id,
+                obligation_start: slot,
+                obligation_len: 1u32,
+                edge_start: slot,
+                edge_len: 1u32,
+                aux_flags: 1u32,
+                ..
+            }
+        ));
+    }
+
+    machine check_pair(
+        policy: |mach|::MachineCheckPolicy,
+        route_owner: u32,
+        absent_feature: u8,
+        expect_admitted: bool8
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        match |lp_ir|::lowered_program_create() {
+            |lp_ir|::LoweredProgramCreateOutcome::Failed -> assert_coord(false),
+            |lp_ir|::LoweredProgramCreateOutcome::Ok { program as initial } -> {
+                mutable program: |lp_ir|::LoweredProgram = move initial;
+                append_packed_machine(@mutable program, 1u32, |packed_intrinsics|::PACKED_BIT_OR_U8X16);
+                append_packed_machine(@mutable program, 2u32, |packed_intrinsics|::PACKED_SHUFFLE_BYTES_U8X16);
+                program.wave_start = 0u32;
+                program.wave_end = 2u32;
+                match route_owner != 0u32 {
+                    true -> {
+                        assert_coord(|lp_ir|::append_crash_route(
+                            @mutable program,
+                            |lp_ir|::LoweredCrashRoute {
+                                machine_id: route_owner,
+                                cause: |lp_ir|::CRASH_TRAP,
+                                unconditional: false,
+                                guaranteed: false
+                            },
+                            route_owner
+                        ));
+                        assert_coord(|lp_ir|::set_crash_conditions_at(
+                            @mutable program,
+                            0u64,
+                            |lp_ir|::CrashCondition::CpuFeatureAbsent {
+                                has_required: true,
+                                required_arch: |cpu_features|::CPU_ARCH_X86_64,
+                                required_feature: |cpu_features|::X86_TAG_SSE2,
+                                absent_arch: |cpu_features|::CPU_ARCH_X86_64,
+                                absent_feature: absent_feature
+                            }
+                        ));
+                    },
+                    false -> {}
+                };
+                run_wave_with_policy(@program, policy, expect_admitted, |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH);
+                |lp_ir|::lowered_program_release(move program);
+            }
+        };
+    }
 }
 
 machine seed_fx_type_pool(
@@ -7304,6 +7459,10 @@ public machine test_p1_s06a_machine_discharge_parity_twins()
     run_crash_coverage_case(0u8, true);
     run_crash_coverage_case(1u8, true);
     run_crash_coverage_case(2u8, false);
+    // AArch64 has a nonzero architecture tag. Both halves of the route
+    // must use the same keys as the CpuSupports premises.
+    run_crash_coverage_case(3u8, true);
+    run_crash_coverage_case(4u8, false);
 
     machine run_twin1_service_closure_and_storage()
         reaches |virtual_memory|::OsPageMemory
@@ -7372,14 +7531,29 @@ public machine test_p1_s06a_machine_discharge_parity_twins()
     {
         let integer_type: u32 = intern_u64_ity(@mutable tables.body_props);
         let scalar_type: u32 = intern_u64_sty(@mutable tables.body_props);
-        match mode == 1u8 {
-            true -> {
+        match {
+            mode == 3u8 || mode == 4u8 -> {
+                let architecture: u32 = (|cpu_features|::CPU_ARCH_AARCH64 as u32) << 16u32;
+                let neon: u32 = |sa|::symbolic_arena_intern_cpu_supports(@mutable tables.body_props, architecture | (|cpu_features|::AARCH64_TAG_NEON as u32));
+                let extension: u8 = match mode == 3u8 {
+                    true -> |cpu_features|::AARCH64_TAG_DOT_PROD,
+                    false -> |cpu_features|::AARCH64_TAG_CRC32
+                };
+                let supported: u32 = |sa|::symbolic_arena_intern_cpu_supports(@mutable tables.body_props, architecture | (extension as u32));
+                let falsehood: u32 = |sa|::symbolic_arena_intern_falsehood(@mutable tables.body_props);
+                let missing: u32 = |sa|::symbolic_arena_intern_implication(@mutable tables.body_props, supported, falsehood);
+                let terms: [u32; 2] = [neon, missing];
+                let premise: u32 = |sa|::symbolic_arena_intern_conjunction(@mutable tables.body_props, @terms[..]);
+                assert_coord(push_entry_knowledge(tables, premise, block_id as u64) != 0u32);
+            },
+            mode == 1u8 -> {
                 let value: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable tables.body_props, parameter, scalar_type);
                 let zero: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable tables.body_props, integer_type, 0u64, false);
                 let equal: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable tables.body_props, |sa|::PROP_NODE_EQUAL, value, zero);
                 assert_coord(push_entry_knowledge(tables, equal, block_id as u64) != 0u32);
             },
-            false -> {}
+            mode == 0u8 || mode == 2u8 -> {},
+            _ -> assert_coord(false)
         };
     }
 
@@ -7429,9 +7603,17 @@ public machine test_p1_s06a_machine_discharge_parity_twins()
                                     }
                                 );
                                 let uncond: bool8 = mode == 0u8;
-                                let condition: |lp_ir|::CrashCondition = match uncond {
-                                    true -> |lp_ir|::CrashCondition::Unknown,
-                                    false -> |lp_ir|::CrashCondition::Compare {
+                                let condition: |lp_ir|::CrashCondition = match {
+                                    uncond -> |lp_ir|::CrashCondition::Unknown,
+                                    mode == 3u8 || mode == 4u8 ->
+                                        |lp_ir|::CrashCondition::CpuFeatureAbsent {
+                                            has_required: true,
+                                            required_arch: |cpu_features|::CPU_ARCH_AARCH64,
+                                            required_feature: |cpu_features|::AARCH64_TAG_NEON,
+                                            absent_arch: |cpu_features|::CPU_ARCH_AARCH64,
+                                            absent_feature: |cpu_features|::AARCH64_TAG_DOT_PROD
+                                        },
+                                    _ -> |lp_ir|::CrashCondition::Compare {
                                             parameter: i_param,
                                             operator: |lp_ir|::CRASH_COMPARE_EQ,
                                             literal: 0i128

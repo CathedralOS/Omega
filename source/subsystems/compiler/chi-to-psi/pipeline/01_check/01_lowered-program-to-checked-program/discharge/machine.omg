@@ -126,11 +126,7 @@ public machine machine_check_policy_default(
     MachineCheckPolicy {
         enable_proofs_search_extension: true,
         floor_only: false,
-        cpu_policies: |cpu_features|::TargetCpuFeaturePolicies {
-            architecture: |cpu_features|::CPU_ARCH_X86_64,
-            guaranteed_bits: 0u32,
-            disabled_bits: 0u32
-        },
+        cpu_policies: |cpu_features|::target_cpu_policies_x86_64(|cpu_features|::x86_feature_set_baseline_x86_64(), |cpu_features|::x86_feature_set_empty()),
         trap_covered: false,
         collect_semantic_facts: true
     }
@@ -1161,14 +1157,17 @@ machine crash_condition_to_prop(
             }
         },
         |lp_ir|::CrashCondition::CpuFeatureAbsent { has_required, required_arch, required_feature, absent_arch, absent_feature } -> {
-            let abs_id: u32 = ((absent_arch as u32) << 8u32) | (absent_feature as u32);
+            let abs_id: u32 = |cpu_features|::feature_key(|cpu_features|::CpuFeatureTags { architecture_tag: absent_arch, feature_tag: absent_feature });
             let abs_sup: u32 = |sa|::symbolic_arena_intern_cpu_supports(work_arena, abs_id);
             let false_prop: u32 = |sa|::symbolic_arena_intern_falsehood(work_arena);
             let abs_not: u32 = |sa|::symbolic_arena_intern_implication(work_arena, abs_sup, false_prop);
             match !has_required {
                 true -> abs_not,
                 false -> {
-                    let req_id: u32 = ((required_arch as u32) << 8u32) | (required_feature as u32);
+                    let req_id: u32 = |cpu_features|::feature_key(|cpu_features|::CpuFeatureTags {
+                        architecture_tag: required_arch,
+                        feature_tag: required_feature
+                    });
                     let req_sup: u32 = |sa|::symbolic_arena_intern_cpu_supports(work_arena, req_id);
                     let pair: [u32; 2] = [req_sup, abs_not];
                     |sa|::symbolic_arena_intern_conjunction(work_arena, @pair[..])
@@ -1253,6 +1252,48 @@ machine build_crash_coverage_goal(
     }
 }
 
+// Mirrors the machine span bit emitted by wave_obligations/builder.
+const WAVE_AUX_HAS_CPU_OBLIGATIONS: u32 = 1u32 << 0u32;
+
+machine packed_crash_status(
+    program: @|lp_ir|::LoweredProgram,
+    graph: @|kis|::SymbolicGraphDom,
+    wave_span: |sym_tables|::MachineWaveSpan,
+    machine_id: u32,
+    lowered_machine: |lp_ir|::LoweredMachine,
+    policy: MachineCheckPolicy,
+    row: |lp_obl|::ObligationRow
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    // Terminator rows carry a machine symbol and a block ID. Only operation
+    // rows can use the CPU proof, even when block and instruction IDs coincide.
+    let status: u8 = match {
+        row.aux_id != 0u64 || row.secondary_id != (|lp_ir|::CRASH_TRAP as u64) -> |asm_obl|::PACKED_CRASH_NOT_PACKED,
+        row.primary_id == 0u64 || row.primary_id > program.insts.length || row.primary_id > 4294967295u64 -> |asm_obl|::PACKED_CRASH_NOT_PACKED,
+        |lp_ir|::insts_at(program, row.primary_id - 1u64).op != |lp_ir|::OP_PACKED_OPERATION -> |asm_obl|::PACKED_CRASH_NOT_PACKED,
+        _ -> {
+            let result: u8 = |asm_obl|::asm_packed_op_cpu_crash_status(
+                program,
+                @program.wave_tables,
+                graph,
+                wave_span,
+                machine_id,
+                lowered_machine,
+                (row.primary_id & 4294967295u64) as u32,
+                policy.cpu_policies,
+                policy.trap_covered
+            );
+            // A real packed instruction without an owned CPU row has no proof.
+            match result == |asm_obl|::PACKED_CRASH_NOT_PACKED {
+                true -> |asm_obl|::PACKED_CRASH_UNCOVERED,
+                false -> result
+            }
+        }
+    };
+    status
+}
+
 machine build_inputs_for_obligation(
     program: @|lp_ir|::LoweredProgram,
     tables: @|sym_tables|::WaveCheckTables,
@@ -1260,6 +1301,9 @@ machine build_inputs_for_obligation(
     work_arena: @mutable |sa|::SymbolicPropArena,
     wave_span: |sym_tables|::MachineWaveSpan,
     machine_id: u32,
+    graph: @|kis|::SymbolicGraphDom,
+    lowered_machine: |lp_ir|::LoweredMachine,
+    policy: MachineCheckPolicy,
     row: |lp_obl|::ObligationRow
 ) -> GoalBuildInputsResult
     reaches |virtual_memory|::OsPageMemory
@@ -1487,18 +1531,28 @@ machine build_inputs_for_obligation(
         |lp_obl|::OBL_ARRIVAL_INVARIANT -> true,
         |lp_obl|::OBL_PUBLISHED_GUARANTEE -> true,
         |lp_obl|::OBL_CRASH_COVERAGE -> {
-            let cause_u32: u32 = (row.secondary_id & 4294967295u64) as u32;
-            let cov: CrashCoverageGoalResult = build_crash_coverage_goal(program, machine_id, cause_u32, work_arena);
+            let status: u8 = packed_crash_status(program, graph, wave_span, machine_id, lowered_machine, policy, row);
             match {
-                !cov.has_route -> {},
-                cov.unconditional -> {
+                status == |asm_obl|::PACKED_CRASH_IMPOSSIBLE || status == |asm_obl|::PACKED_CRASH_COVERED_BY_ROUTE -> {
                     inputs.crash_covered_by_contract = true;
+                    true
                 },
-                _ -> {
-                    inputs.explicit_goal_prop_id = cov.goal_prop;
-                }
-            };
-            true
+                status == |asm_obl|::PACKED_CRASH_NOT_PACKED -> {
+                    let cause_u32: u32 = (row.secondary_id & 4294967295u64) as u32;
+                    let cov: CrashCoverageGoalResult = build_crash_coverage_goal(program, machine_id, cause_u32, work_arena);
+                    match {
+                        !cov.has_route -> {},
+                        cov.unconditional -> {
+                            inputs.crash_covered_by_contract = true;
+                        },
+                        _ -> {
+                            inputs.explicit_goal_prop_id = cov.goal_prop;
+                        }
+                    };
+                    true
+                },
+                _ -> false
+            }
         },
         |lp_obl|::OBL_WELL_FOUNDEDNESS -> true,
         |lp_obl|::OBL_LOAN -> true,
@@ -6602,6 +6656,7 @@ machine discharge_block_obligations_single_path(
     machine_id: u32,
     lowered_machine: |lp_ir|::LoweredMachine,
     wave_span: |sym_tables|::MachineWaveSpan,
+    policy: MachineCheckPolicy,
     block_slot: u32,
     work_arena: @mutable |sa|::SymbolicPropArena,
     prepared: @mutable |prep|::MachinePreparedScratch,
@@ -6623,6 +6678,7 @@ machine discharge_block_obligations_single_path(
         machine_id,
         lowered_machine,
         wave_span,
+        policy,
         block_slot,
         obl_start,
         obl_len,
@@ -6656,6 +6712,7 @@ machine discharge_block_obligations_single_path(
         machine_id: u32,
         lowered_machine: |lp_ir|::LoweredMachine,
         wave_span: |sym_tables|::MachineWaveSpan,
+        policy: MachineCheckPolicy,
         block_slot: u32,
         obl_start: u64,
         obl_len: u64,
@@ -6744,6 +6801,7 @@ machine discharge_block_obligations_single_path(
                                     machine_id,
                                     lowered_machine,
                                     wave_span,
+                                    policy,
                                     block_slot,
                                     obl_start,
                                     obl_len,
@@ -6822,6 +6880,9 @@ machine discharge_block_obligations_single_path(
                                     work_arena,
                                     wave_span,
                                     machine_id,
+                                    @prepared.graph_dom,
+                                    lowered_machine,
+                                    policy,
                                     obl_row
                                 );
                                 let pre_build_scalars: u64 = work_arena.scalars.scalar_nodes.length;
@@ -6946,6 +7007,7 @@ machine discharge_block_obligations_single_path(
                                                             machine_id,
                                                             lowered_machine,
                                                             wave_span,
+                                                            policy,
                                                             block_slot,
                                                             obl_start,
                                                             obl_len,
@@ -7208,6 +7270,7 @@ machine discharge_block_obligations_single_path(
                                                                     machine_id,
                                                                     lowered_machine,
                                                                     wave_span,
+                                                                    policy,
                                                                     block_slot,
                                                                     obl_start,
                                                                     obl_len,
@@ -7249,6 +7312,7 @@ machine run_dominator_dfs_discharge(
     machine_id: u32,
     lowered_machine: |lp_ir|::LoweredMachine,
     wave_span: |sym_tables|::MachineWaveSpan,
+    policy: MachineCheckPolicy,
     wave_inst_base: u64,
     asm_res: |asm_checks|::AssemblyMachineCheckOutcome,
     asm_scratch: @|asm_checks|::AssemblyCheckScratch,
@@ -7362,6 +7426,7 @@ machine run_dominator_dfs_discharge(
                                 machine_id,
                                 lowered_machine,
                                 wave_span,
+                                policy,
                                 wave_inst_base,
                                 work_arena,
                                 prepared,
@@ -7435,6 +7500,7 @@ machine run_dominator_dfs_discharge(
         machine_id: u32,
         lowered_machine: |lp_ir|::LoweredMachine,
         wave_span: |sym_tables|::MachineWaveSpan,
+        policy: MachineCheckPolicy,
         wave_inst_base: u64,
         work_arena: @mutable |sa|::SymbolicPropArena,
         prepared: @mutable |prep|::MachinePreparedScratch,
@@ -7533,6 +7599,7 @@ machine run_dominator_dfs_discharge(
                                     machine_id,
                                     lowered_machine,
                                     wave_span,
+                                    policy,
                                     frame.block_slot,
                                     work_arena,
                                     prepared,
@@ -7568,6 +7635,7 @@ machine run_dominator_dfs_discharge(
                                             machine_id,
                                             lowered_machine,
                                             wave_span,
+                                            policy,
                                             wave_inst_base,
                                             work_arena,
                                             prepared,
@@ -7641,6 +7709,7 @@ machine run_dominator_dfs_discharge(
                                             machine_id,
                                             lowered_machine,
                                             wave_span,
+                                            policy,
                                             wave_inst_base,
                                             work_arena,
                                             prepared,
@@ -7670,6 +7739,7 @@ machine run_dominator_dfs_discharge(
                                     machine_id,
                                     lowered_machine,
                                     wave_span,
+                                    policy,
                                     wave_inst_base,
                                     work_arena,
                                     prepared,
@@ -8273,6 +8343,8 @@ machine scan_machine_effects_and_calls(
     machine_slot: u64,
     lowered_machine: |lp_ir|::LoweredMachine,
     wave_span: |sym_tables|::MachineWaveSpan,
+    graph: @|kis|::SymbolicGraphDom,
+    policy: MachineCheckPolicy,
     symbolic_scratch: @mutable |sym_scratch|::SymbolicCheckScratch,
     out_discharged: @mutable |dynamic_buffer|::DynamicBuffer<|sem_facts|::DischargedObligationRecord>
 ) -> Step5ScanSummary
@@ -8320,7 +8392,19 @@ machine scan_machine_effects_and_calls(
     );
     let outcome: Step5ScanSummary = match !blk_res.ok {
         true -> blk_res,
-        false -> verify_crash_obligations_step(@program.wave_tables, wave_span, routes, route_count, canonical_machine_id, blk_res, out_discharged)
+        false ->
+            verify_crash_obligations_step(
+                program,
+                graph,
+                policy,
+                lowered_machine,
+                wave_span,
+                routes,
+                route_count,
+                canonical_machine_id,
+                blk_res,
+                out_discharged
+            )
     };
     outcome
 
@@ -8750,7 +8834,10 @@ machine scan_machine_effects_and_calls(
     }
 
     machine verify_crash_obligations_step(
-        tables: @|sym_tables|::WaveCheckTables,
+        program: @|lp_ir|::LoweredProgram,
+        graph: @|kis|::SymbolicGraphDom,
+        policy: MachineCheckPolicy,
+        lowered_machine: |lp_ir|::LoweredMachine,
         wave_span: |sym_tables|::MachineWaveSpan,
         routes: @[|lp_ir|::LoweredCrashRoute],
         route_count: u64,
@@ -8761,15 +8848,37 @@ machine scan_machine_effects_and_calls(
         requires route_count <= routes.length
         reaches |virtual_memory|::OsPageMemory
     {
-        let obls: @[|lp_obl|::ObligationRow] = |dynamic_buffer|::as_slice::<|lp_obl|::ObligationRow>(@tables.obligations.rows);
+        let obls: @[|lp_obl|::ObligationRow] = |dynamic_buffer|::as_slice::<|lp_obl|::ObligationRow>(@program.wave_tables.obligations.rows);
         let obl_start: u64 = wave_span.obligation_start as u64;
         let obl_len: u64 = wave_span.obligation_len as u64;
         transition obl_start > obls.length || obl_len > obls.length - obl_start {
             true -> base_summary,
-            false -> scan_obls(obls, obl_start, obl_len, routes, route_count, machine_id, 0u64, 0u32, base_summary, out_discharged)
+            false ->
+                scan_obls(
+                    program,
+                    graph,
+                    policy,
+                    lowered_machine,
+                    wave_span,
+                    obls,
+                    obl_start,
+                    obl_len,
+                    routes,
+                    route_count,
+                    machine_id,
+                    0u64,
+                    0u32,
+                    base_summary,
+                    out_discharged
+                )
         }
 
         machine scan_obls(
+            program: @|lp_ir|::LoweredProgram,
+            graph: @|kis|::SymbolicGraphDom,
+            policy: MachineCheckPolicy,
+            lowered_machine: |lp_ir|::LoweredMachine,
+            wave_span: |sym_tables|::MachineWaveSpan,
             obls: @[|lp_obl|::ObligationRow],
             obl_start: u64,
             obl_len: u64,
@@ -8805,10 +8914,34 @@ machine scan_machine_effects_and_calls(
                     let row: |lp_obl|::ObligationRow = obls[obl_start + cursor];
                     let local_obl_id: u32 = |prep|::u64_to_u32_clamped(cursor +| 1u64);
                     match row.kind != |lp_obl|::OBL_CRASH_COVERAGE {
-                        true -> scan_obls(obls, obl_start, obl_len, routes, route_count, machine_id, cursor + 1u64, verified_cnt, base_summary, out_discharged),
+                        true ->
+                            scan_obls(
+                                program,
+                                graph,
+                                policy,
+                                lowered_machine,
+                                wave_span,
+                                obls,
+                                obl_start,
+                                obl_len,
+                                routes,
+                                route_count,
+                                machine_id,
+                                cursor + 1u64,
+                                verified_cnt,
+                                base_summary,
+                                out_discharged
+                            ),
                         false -> {
                             let cause_u32: u32 = (row.secondary_id & 4294967295u64) as u32;
-                            match !machine_has_crash_route(routes, route_count, machine_id, cause_u32, 0u64) {
+                            let status: u8 = packed_crash_status(program, graph, wave_span, machine_id, lowered_machine, policy, row);
+                            let covered: bool8 = match status {
+                                |asm_obl|::PACKED_CRASH_NOT_PACKED -> machine_has_crash_route(routes, route_count, machine_id, cause_u32, 0u64),
+                                |asm_obl|::PACKED_CRASH_IMPOSSIBLE -> true,
+                                |asm_obl|::PACKED_CRASH_COVERED_BY_ROUTE -> true,
+                                _ -> false
+                            };
+                            match !covered {
                                 true ->
                                     Step5ScanSummary {
                                         ok: false,
@@ -8826,6 +8959,11 @@ machine scan_machine_effects_and_calls(
                                     },
                                 false -> {
                                     scan_obls(
+                                        program,
+                                        graph,
+                                        policy,
+                                        lowered_machine,
+                                        wave_span,
                                         obls,
                                         obl_start,
                                         obl_len,
@@ -9656,6 +9794,7 @@ public machine check_machine_symbolic(
                                 machine_id,
                                 lowered_machine,
                                 wave_span,
+                                policy,
                                 0u64,
                                 asm_res,
                                 asm_scratch,
@@ -9721,12 +9860,16 @@ public machine check_machine_symbolic(
                                 },
                                 false -> {
                                     // Assembly CPU feature guard obligations (`W2-7B-1` `assembly_obligations`).
-                                    let cpu_ok: bool8 = match |dynamic_buffer|::len::<|sym_tables|::CpuObligationRow>(@program.wave_tables.auxiliary.cpu_obligations) == 0u64 {
+                                    let cpu_ok: bool8 = match (wave_span.aux_flags & WAVE_AUX_HAS_CPU_OBLIGATIONS) == 0u32 {
                                         true -> true,
                                         false ->
-                                            |asm_obl|::asm_check_cpu_obligations_symbolic(
+                                            |asm_obl|::asm_check_machine_cpu_obligations_symbolic(
+                                                program,
                                                 @program.wave_tables,
                                                 @prepared.graph_dom,
+                                                wave_span,
+                                                machine_id,
+                                                lowered_machine,
                                                 policy.cpu_policies,
                                                 policy.trap_covered
                                             ).ok
@@ -9929,7 +10072,16 @@ public machine check_machine_symbolic(
     {
         let machine_id: u32 = |prep|::u64_to_u32_clamped(machine_slot +| 1u64);
         // 5a. Calls, `TERM_CRASH` routes, `OBL_CRASH_COVERAGE`, and direct unsafe-atom collection.
-        let scan_res: Step5ScanSummary = scan_machine_effects_and_calls(program, machine_slot, lowered_machine, wave_span, symbolic_scratch, discharged_rows);
+        let scan_res: Step5ScanSummary = scan_machine_effects_and_calls(
+            program,
+            machine_slot,
+            lowered_machine,
+            wave_span,
+            @prepared.graph_dom,
+            policy,
+            symbolic_scratch,
+            discharged_rows
+        );
         let outcome: MachineCheckOutcome = match !scan_res.ok {
             true -> {
                 |bridge|::bridge_record_symbolic_refusal(
