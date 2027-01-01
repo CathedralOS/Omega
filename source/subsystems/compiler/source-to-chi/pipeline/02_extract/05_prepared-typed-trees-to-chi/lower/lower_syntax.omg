@@ -2005,6 +2005,80 @@ machine append_value_arguments(
     }
 }
 
+machine is_shared_borrow_place_op(
+    op: u8
+) -> bool8 {
+    op == |lowered_program|::OP_FIELD_READ || op == |lowered_program|::OP_INDEX_READ || op == |lowered_program|::OP_DEREF || op == |lowered_program|::OP_LOAD_LOCAL
+        || op == |lowered_program|::OP_PARAM
+}
+
+// Resolve a shared-reference formal for an implicit place borrow without
+// poisoning lowering when a generic caller invokes a generic callee whose
+// signature mentions the callee's own type parameters. Explicit references
+// and non-place arguments pass through directly without touching caller
+// substitutions.
+public machine append_shared_call_argument(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    block: u32,
+    destination: u32,
+    value_id: u32,
+    substitutions: @mutable |instance_types|::Substitution,
+    program: @mutable |lowered_program|::LoweredProgram
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match value_id != |lowered_program|::VALUE_NONE && (value_id as u64) <= program.insts.length {
+        false -> |lowered_program|::append_arg(program, value_id),
+        true -> {
+            let source: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, (value_id - 1u32) as u64);
+            let source_type: u32 = source.type_id;
+            match is_shared_borrow_place_op(source.op) && source_type != |typed_syntax_side_table|::TYPE_NONE && |typed_syntax_side_table|::type_kind(
+                    @typed.pool,
+                    source_type
+                ) != |typed_syntax_side_table|::TY_KIND_REFERENCE {
+                false -> |lowered_program|::append_arg(program, value_id),
+                true -> {
+                    let resolved_formal: u32 = |instance_types|::resolve(resolved, typed, prepared, substitutions, destination);
+                    let formal: u32 = match resolved_formal != |typed_syntax_side_table|::TYPE_NONE && is_shared_reference_type(typed, resolved_formal) {
+                        true -> {
+                            let resolved_referent: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, resolved_formal);
+                            let referent_kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, resolved_referent);
+                            match {
+                                resolved_referent == source_type -> resolved_formal,
+                                referent_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM || (!substitutions.active && referent_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE) ->
+                                    |typed_syntax_side_table|::find_type(
+                                        @typed.pool,
+                                        |typed_syntax_side_table|::TY_KIND_REFERENCE,
+                                        source_type,
+                                        |typed_syntax_side_table|::REF_ACCESS_SHARED,
+                                        0u32
+                                    ),
+                                _ -> resolved_formal
+                            }
+                        },
+                        false ->
+                            |typed_syntax_side_table|::find_type(
+                                @typed.pool,
+                                |typed_syntax_side_table|::TY_KIND_REFERENCE,
+                                source_type,
+                                |typed_syntax_side_table|::REF_ACCESS_SHARED,
+                                0u32
+                            )
+                    };
+                    let referent: u32 = match formal != |typed_syntax_side_table|::TYPE_NONE && is_shared_reference_type(typed, formal) {
+                        true -> |typed_syntax_side_table|::type_data_a(@typed.pool, formal),
+                        false -> |typed_syntax_side_table|::TYPE_NONE
+                    };
+                    |lowered_program|::append_shared_argument(program, block, value_id, formal, referent)
+                }
+            }
+        }
+    };
+    outcome
+}
+
 machine append_call_args_from_span(
     tables: @|trees|::SyntaxTreeTables,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
@@ -2075,9 +2149,7 @@ machine append_call_args_from_span(
                 _ = land_integer_destination(tables, typed, prepared, argument, value_id, destination, program);
                 match kind == |typed_syntax_side_table|::TY_KIND_MACHINE && is_shared_reference_type(typed, destination) {
                     true -> {
-                        let formal: u32 = instance_type(resolved, typed, prepared, @mutable val_map.substitutions, destination, program);
-                        let referent: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, formal);
-                        _ = |lowered_program|::append_shared_argument(program, block, value_id, formal, referent);
+                        _ = append_shared_call_argument(resolved, typed, prepared, block, destination, value_id, @mutable val_map.substitutions, program);
                     },
                     false -> {
                         _ = |lowered_program|::append_arg(program, value_id);
