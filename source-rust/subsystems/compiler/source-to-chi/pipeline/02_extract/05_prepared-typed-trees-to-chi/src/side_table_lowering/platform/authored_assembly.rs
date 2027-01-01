@@ -7,7 +7,7 @@ use language_core::inline_assembly::{
     AsmAuthorityRequirement, AsmCatalogEntry, AsmFenceKind, AsmFlagsDataFlow,
     AsmInstructionContract, AsmInstructionShape, AsmMemoryTransferKind, AsmRegisterOperation,
     AsmRegisterView, AsmSchedulingHintKind, AsmTargetApplicability, CarryChain, FlagEffects,
-    FlagTest, ProductForm, TransformInputs, WordOperands, WordOperation, WordTransform,
+    FlagTest, IndexMode, ProductForm, TransformInputs, WordOperands, WordOperation, WordTransform,
     resolve_asm_form, scratch_register,
 };
 use semantic_vocabulary::{
@@ -213,11 +213,13 @@ pub(super) fn lower_authored_assembly(
                     AsmInstructionShape::Arithmetic(_)
                         | AsmInstructionShape::Atomic(_)
                         | AsmInstructionShape::Transform(..)
-                        | AsmInstructionShape::NarrowTransfer { .. }
+                        | AsmInstructionShape::EffectiveAddress
+                        | AsmInstructionShape::MemoryTransfer(_, IndexMode::Pre | IndexMode::Post)
                         | AsmInstructionShape::MemoryTransfer(
                             AsmMemoryTransferKind::LoadPair
                                 | AsmMemoryTransferKind::StorePair
-                                | AsmMemoryTransferKind::Address
+                                | AsmMemoryTransferKind::Narrow { .. },
+                            IndexMode::Direct
                         )
                 )
             }))
@@ -793,60 +795,37 @@ fn lower_block_instructions(
                 &flags,
                 out,
             )?,
-            AsmInstructionShape::NarrowTransfer { access, bits } => word_memory::lower(
+            AsmInstructionShape::EffectiveAddress => word_memory::address(
                 lowerer,
                 register_slots,
-                access,
-                bits,
                 operand_handles.as_ref(),
                 instr_source,
                 out,
             )?,
-            AsmInstructionShape::MemoryTransfer(AsmMemoryTransferKind::Address) => {
-                word_memory::address(
-                    lowerer,
-                    register_slots,
-                    operand_handles.as_ref(),
-                    instr_source,
-                    out,
-                )?
-            }
-            AsmInstructionShape::MemoryTransfer(
-                kind @ (AsmMemoryTransferKind::LoadPair | AsmMemoryTransferKind::StorePair),
-            ) => word_memory::pair(
+            AsmInstructionShape::MemoryTransfer(kind, mode) => word_memory::transfer(
                 lowerer,
                 register_slots,
                 kind,
+                mode,
                 operand_handles.as_ref(),
                 instr_source,
                 out,
             )?,
-            AsmInstructionShape::RegisterMove
-            | AsmInstructionShape::MemoryTransfer(
-                AsmMemoryTransferKind::Load | AsmMemoryTransferKind::Store,
-            ) => {
-                let [first, second] = operand_handles.as_ref() else {
+            AsmInstructionShape::RegisterMove => {
+                let &[destination_handle, source_handle] = operand_handles.as_ref() else {
                     return Err(reject(
                         lowerer.machine_id,
                         instr_source,
                         format!("assembly `{mnemonic}` requires two operands"),
                     ));
                 };
-                let (destination_handle, source_handle) = match contract.shape {
-                    AsmInstructionShape::MemoryTransfer(AsmMemoryTransferKind::Store) => {
-                        (*second, *first)
-                    }
-                    _ => (*first, *second),
-                };
                 check_no_zf_write(lowerer, destination_handle, instr_source)?;
-                if contract.shape == AsmInstructionShape::RegisterMove {
-                    check_operand_targets(
-                        lowerer,
-                        &mut contract.target,
-                        &[destination_handle, source_handle],
-                        instr_source,
-                    )?;
-                }
+                check_operand_targets(
+                    lowerer,
+                    &mut contract.target,
+                    &[destination_handle, source_handle],
+                    instr_source,
+                )?;
                 let mut value = match view_of(lowerer, source_handle) {
                     Some(view) => register_slots.read(view, instr_source),
                     None => lowerer.lower_expression(source_handle)?,
