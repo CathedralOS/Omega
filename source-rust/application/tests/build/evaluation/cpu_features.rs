@@ -796,3 +796,257 @@ fn arch_aarch64_auto_vectorizes_absolute_differences() {
         }
     }
 }
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn linux_x86_64_disabled_avx_emits_no_vex_instructions_and_agrees_with_psi() {
+    let main_source = r#"public data Block [copy] {
+    words: [u64; 4];
+    tail: [u8; 32];
+}
+
+public machine pack_and_extract(seed: u64, salt: u64) -> Block {
+    let low: u64 = seed ^ 0x1122_3344_5566_7788u64;
+    let high: u64 = salt ^ 0x8877_6655_4433_2211u64;
+    let low_byte: u8 = (seed & 255u64) as u8;
+    let splat8: [u8; 8] = [
+        low_byte, low_byte, low_byte, low_byte, low_byte, low_byte, low_byte, low_byte
+    ];
+    mutable scratch: [u8; 64];
+    fill_bytes(0u64, low_byte, @mutable scratch);
+    let fold_sum: u64 = sum_bytes(0u64, 0u64, @scratch);
+    mutable block: Block = Block {
+        words: [low, high, low ^ high, fold_sum ^ (splat8[7] as u64)],
+        tail: [
+            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+        ]
+    };
+    block.tail[0] = (block.words[0] & 255u64) as u8;
+    block.tail[1] = (block.words[1] & 255u64) as u8;
+    block.tail[2] = (block.words[2] & 255u64) as u8;
+    block.tail[3] = (block.words[3] & 255u64) as u8;
+    block
+}
+
+machine fill_bytes(index: u64, value: u8, buffer: @mutable [u8; 64])
+    requires index <= 64u64
+    terminates by 64u64 - index
+{
+    transition index < 64u64 {
+        true -> step(index, value, buffer),
+        false -> done()
+    }
+
+    machine step(current: u64, byte_value: u8, target_buffer: @mutable [u8; 64])
+        requires current < 64u64
+        terminates by 64u64 - current
+    {
+        target_buffer[current] = byte_value;
+        fill_bytes(current + 1u64, byte_value, target_buffer)
+    }
+
+    machine done() {}
+}
+
+machine sum_bytes(index: u64, total: u64, buffer: @[u8; 64]) -> u64
+    requires index <= 64u64
+    requires total <= index * 255u64
+    terminates by 64u64 - index
+{
+    transition index < 64u64 {
+        true -> step(index, total, buffer),
+        false -> done(total)
+    }
+
+    machine step(current: u64, running: u64, source_buffer: @[u8; 64]) -> u64
+        requires current < 64u64
+        requires running <= current * 255u64
+        terminates by 64u64 - current
+    {
+        let next_total: u64 = running + (source_buffer[current] as u64);
+        sum_bytes(current + 1u64, next_total, source_buffer)
+    }
+
+    machine done(result_value: u64) -> u64 { result_value }
+}
+
+public machine main() {
+    _ = pack_and_extract(42u64, 99u64);
+}
+
+public trait DisabledAvx {
+    machine check()
+        crashes? Trap;
+}
+
+machine pack_and_extract_agrees()
+    satisfies DisabledAvx::check
+    crashes? Trap
+{
+    let block: Block = pack_and_extract(42u64, 99u64);
+    let expected_low: u64 = 42u64 ^ 0x1122_3344_5566_7788u64;
+    let expected_high: u64 = 99u64 ^ 0x8877_6655_4433_2211u64;
+    let expected_sum: u64 = (64u64 * 42u64) ^ 42u64;
+    let matches_all: bool8 = block.words[0] == expected_low
+        && block.words[1] == expected_high
+        && block.words[2] == (expected_low ^ expected_high)
+        && block.words[3] == expected_sum
+        && block.tail[0] == ((expected_low & 255u64) as u8)
+        && block.tail[1] == ((expected_high & 255u64) as u8)
+        && block.tail[2] == (((expected_low ^ expected_high) & 255u64) as u8)
+        && block.tail[3] == ((expected_sum & 255u64) as u8);
+    transition matches_all {
+        true -> ok(),
+        false -> fail()
+    }
+
+    machine ok() {}
+    machine fail() crashes Trap { crash Trap; }
+}
+"#;
+    let make_lib_build = |policy_name: &str| {
+        format!(
+            r#"use main.omg as app;
+use {{omega}}/language/core/hardware/x86_64.omg as x86;
+use {{omega}}/language/core/process/external_binding.omg as native;
+
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::SharedLibrary {{ name: "vex_gate" }};
+    builder.cpu_features.linux_x86_64[0] = CpuFeatureSetting::<|x86|::Feature>::Set {{
+        feature: |x86|::Feature::Avx,
+        policy: CpuFeaturePolicy::{policy_name}
+    }};
+    builder.cpu_features.linux_x86_64[1] = CpuFeatureSetting::<|x86|::Feature>::Set {{
+        feature: |x86|::Feature::Avx2,
+        policy: CpuFeaturePolicy::{policy_name}
+    }};
+    Build::export_native::<|app|::pack_and_extract>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignExport::ElfVersioned {{ symbol: "pack_and_extract", version: "", section: "" }}
+    );
+}}
+"#
+        )
+    };
+    let make_app_build = |policy_name: &str| {
+        format!(
+            r#"use main.omg as app;
+use {{omega}}/language/core/hardware/x86_64.omg as x86;
+
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Application {{ name: "vex_gate" }};
+    builder.cpu_features.linux_x86_64[0] = CpuFeatureSetting::<|x86|::Feature>::Set {{
+        feature: |x86|::Feature::Avx,
+        policy: CpuFeaturePolicy::{policy_name}
+    }};
+    builder.cpu_features.linux_x86_64[1] = CpuFeatureSetting::<|x86|::Feature>::Set {{
+        feature: |x86|::Feature::Avx2,
+        policy: CpuFeaturePolicy::{policy_name}
+    }};
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    _ = builder.tests.group::<|app|::DisabledAvx::check>();
+}}
+"#
+        )
+    };
+
+    let collect_vex_lines = |binary_path: &std::path::Path| -> Vec<String> {
+        let disassembly = std::process::Command::new("objdump")
+            .arg("-d")
+            .arg(binary_path)
+            .output()
+            .unwrap();
+        assert!(disassembly.status.success(), "{disassembly:?}");
+        let disassembly_text = String::from_utf8(disassembly.stdout).unwrap();
+        disassembly_text
+            .lines()
+            .filter(|line| {
+                let mut columns = line.split('\t');
+                let _address = columns.next();
+                let Some(hex_bytes) = columns.next() else {
+                    return false;
+                };
+                matches!(
+                    hex_bytes.split_ascii_whitespace().next(),
+                    Some("c4" | "c5" | "62")
+                )
+            })
+            .map(str::to_owned)
+            .collect()
+    };
+
+    let disabled_lib_build = make_lib_build("Disabled");
+    let disabled_scratch = project::stage(
+        "linux-x86-disabled-avx",
+        &[
+            ("main.omg", main_source),
+            ("build.omg", &disabled_lib_build),
+        ],
+    );
+    project::assert_omega_succeeds(
+        disabled_scratch.path(),
+        &[
+            "build",
+            "--offline",
+            "--target",
+            "linux_x86_64",
+            "--build-dir",
+            "out",
+            "build.omg",
+        ],
+    );
+    let disabled_vex_lines = collect_vex_lines(&disabled_scratch.path().join("out/libvex_gate.so"));
+    assert!(
+        disabled_vex_lines.is_empty(),
+        "linux_x86_64 build with Avx/Avx2 Disabled must not emit any VEX/EVEX instructions:\n{}",
+        disabled_vex_lines.join("\n")
+    );
+    assert_compare_test_agrees(
+        "linux-x86-disabled-avx-compare",
+        &make_app_build("Disabled"),
+        main_source,
+        "linux_x86_64",
+        "pack_and_extract_agrees",
+    );
+
+    // Positive twin: with Avx/Avx2 Guaranteed, VEX instructions are emitted.
+    let guaranteed_lib_build = make_lib_build("Guaranteed");
+    let guaranteed_scratch = project::stage(
+        "linux-x86-guaranteed-avx",
+        &[
+            ("main.omg", main_source),
+            ("build.omg", &guaranteed_lib_build),
+        ],
+    );
+    project::assert_omega_succeeds(
+        guaranteed_scratch.path(),
+        &[
+            "build",
+            "--offline",
+            "--target",
+            "linux_x86_64",
+            "--build-dir",
+            "out",
+            "build.omg",
+        ],
+    );
+    let guaranteed_vex_lines =
+        collect_vex_lines(&guaranteed_scratch.path().join("out/libvex_gate.so"));
+    assert!(
+        !guaranteed_vex_lines.is_empty(),
+        "positive twin with Avx/Avx2 Guaranteed should emit VEX instructions"
+    );
+    if std::arch::is_x86_feature_detected!("avx2") {
+        assert_compare_test_agrees(
+            "linux-x86-guaranteed-avx-compare",
+            &make_app_build("Guaranteed"),
+            main_source,
+            "linux_x86_64",
+            "pack_and_extract_agrees",
+        );
+    }
+}

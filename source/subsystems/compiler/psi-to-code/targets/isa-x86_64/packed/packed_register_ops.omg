@@ -3747,15 +3747,16 @@ public machine encode_packed_abs_diff_i16x8_reg(
 // (`selected_form_encoding/packed_integer/register_ops.rs` & `sse_and_shifts.rs`)
 // ---------------------------------------------------------------------------
 
-// `SseUnaryOp` discriminants (6 variants).
+// `SseUnaryOp` discriminants (7 variants).
 public const SSE_UNARY_SPLAT_F32: u8 = 0u8;
 public const SSE_UNARY_ABS_WORDS: u8 = 1u8;
 public const SSE_UNARY_ABS_DWORDS: u8 = 2u8;
 public const SSE_UNARY_SEXT_WORDS_TO_DWORDS: u8 = 3u8;
 public const SSE_UNARY_ZEXT_BYTES_TO_WORDS: u8 = 4u8;
 public const SSE_UNARY_ZEXT_BYTES_TO_DWORDS: u8 = 5u8;
+public const SSE_UNARY_SWAP_QUADWORDS: u8 = 6u8;
 
-// `SseIntegerOp` discriminants (30 variants).
+// `SseIntegerOp` discriminants (31 variants).
 public const SSE_BIN_ADD_BYTES_USAT: u8 = 0u8;
 public const SSE_BIN_SUB_BYTES_USAT: u8 = 1u8;
 public const SSE_BIN_ADD_WORDS_SSAT: u8 = 2u8;
@@ -3786,6 +3787,7 @@ public const SSE_BIN_MIN_SDWORDS: u8 = 26u8;
 public const SSE_BIN_MAX_SDWORDS: u8 = 27u8;
 public const SSE_BIN_MIN_UDWORDS: u8 = 28u8;
 public const SSE_BIN_MAX_UDWORDS: u8 = 29u8;
+public const SSE_BIN_UNPACK_LO_DWORDS: u8 = 30u8;
 
 // Mirrors `Kind::PackedSseMaterializeZero` (`pxor dst, dst`).
 public machine encode_packed_sse_materialize_zero(
@@ -3800,7 +3802,7 @@ public machine encode_packed_sse_materialize_zero(
     }
 }
 
-// Mirrors `Kind::PackedSseUnary128Reg { operation }` (6 legacy SSE/SSSE3/SSE4.1 unary forms).
+// Mirrors `Kind::PackedSseUnary128Reg { operation }` (7 legacy SSE/SSSE3/SSE4.1 unary forms).
 public machine encode_packed_sse_unary_128_reg(
     operation: u8,
     source_xmm: u8,
@@ -3809,21 +3811,25 @@ public machine encode_packed_sse_unary_128_reg(
 ) -> |selected_form_encoding|::AppendResult
     ensures result.next_len <= output.length
 {
-    let outcome: |selected_form_encoding|::AppendResult = match operation <= SSE_UNARY_ZEXT_BYTES_TO_DWORDS && source_xmm < 16u8 && destination_xmm < 16u8 {
+    let outcome: |selected_form_encoding|::AppendResult = match operation <= SSE_UNARY_SWAP_QUADWORDS && source_xmm < 16u8 && destination_xmm < 16u8 {
         false -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 },
         true ->
             match operation == SSE_UNARY_SPLAT_F32 {
                 true -> |packed_simd|::append_legacy_sse_reg(output, 0u64, 0x66u8, false, 0x70u8, destination_xmm, source_xmm, true, 0u8),
-                false -> {
-                    let op3: u8 = match operation {
-                        1u8 -> 0x1du8,
-                        2u8 -> 0x1eu8,
-                        3u8 -> 0x23u8,
-                        4u8 -> 0x30u8,
-                        _ -> 0x31u8
-                    };
-                    |packed_simd|::append_legacy_sse_reg(output, 0u64, 0x66u8, true, op3, destination_xmm, source_xmm, false, 0u8)
-                }
+                false ->
+                    match operation == SSE_UNARY_SWAP_QUADWORDS {
+                        true -> |packed_simd|::append_legacy_sse_reg(output, 0u64, 0x66u8, false, 0x70u8, destination_xmm, source_xmm, true, 0x4eu8),
+                        false -> {
+                            let op3: u8 = match operation {
+                                1u8 -> 0x1du8,
+                                2u8 -> 0x1eu8,
+                                3u8 -> 0x23u8,
+                                4u8 -> 0x30u8,
+                                _ -> 0x31u8
+                            };
+                            |packed_simd|::append_legacy_sse_reg(output, 0u64, 0x66u8, true, op3, destination_xmm, source_xmm, false, 0u8)
+                        }
+                    }
             }
     };
     outcome
@@ -3841,7 +3847,7 @@ machine sse_binary_prefix(
 machine sse_binary_has_0f38(
     operation: u8
 ) -> bool8 {
-    operation == SSE_BIN_MUL_LOW_DWORDS || operation >= SSE_BIN_MIN_UWORDS
+    operation == SSE_BIN_MUL_LOW_DWORDS || (operation >= SSE_BIN_MIN_UWORDS && operation <= SSE_BIN_MAX_UDWORDS)
 }
 
 machine sse_binary_opcode(
@@ -3877,11 +3883,12 @@ machine sse_binary_opcode(
         26u8 -> 0x39u8,
         27u8 -> 0x3du8,
         28u8 -> 0x3bu8,
-        _ -> 0x3fu8
+        29u8 -> 0x3fu8,
+        _ -> 0x62u8
     }
 }
 
-// Mirrors `Kind::PackedSseBinary128Reg { operation }` (30 legacy SSE/SSE4.1 binary forms;
+// Mirrors `Kind::PackedSseBinary128Reg { operation }` (31 legacy SSE/SSE4.1 binary forms;
 // requires `destination_xmm == left_xmm`).
 public machine encode_packed_sse_binary_128_reg(
     operation: u8,
@@ -3892,7 +3899,7 @@ public machine encode_packed_sse_binary_128_reg(
 ) -> |selected_form_encoding|::AppendResult
     ensures result.next_len <= output.length
 {
-    let valid: bool8 = operation <= SSE_BIN_MAX_UDWORDS && left_xmm < 16u8 && right_xmm < 16u8 && destination_xmm == left_xmm;
+    let valid: bool8 = operation <= SSE_BIN_UNPACK_LO_DWORDS && left_xmm < 16u8 && right_xmm < 16u8 && destination_xmm == left_xmm;
     let outcome: |selected_form_encoding|::AppendResult = match valid {
         false -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 },
         true ->

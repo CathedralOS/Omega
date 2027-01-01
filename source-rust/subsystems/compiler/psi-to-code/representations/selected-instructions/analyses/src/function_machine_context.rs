@@ -72,6 +72,7 @@ impl FunctionMachineContext {
             contracts.function_abi(function.machine)?.call_plan.policy,
             contracts.profile()?,
             contracts.x86_deployment_features(),
+            contracts.x86_disabled_features(),
             entry,
             environment,
         )?;
@@ -85,6 +86,7 @@ impl FunctionMachineContext {
         calling_policy: CallingPolicy,
         profile: TargetProfile,
         deployment: X86FeatureSet,
+        disabled: X86FeatureSet,
         entry: X86FeatureSet,
         environment: &ValidatedTargetRegisterEnvironment,
     ) -> Option<Self> {
@@ -93,8 +95,18 @@ impl FunctionMachineContext {
             return None;
         }
         let deployment_x86_features = deployment.with_implied();
+        let disabled_overrides: Vec<_> = disabled
+            .iter()
+            .map(|feature| {
+                (
+                    target::CpuFeature::X86_64(feature),
+                    target::CpuFeaturePolicy::Disabled,
+                )
+            })
+            .collect();
         let policies =
-            target_cpu_feature_policies(profile, deployment_x86_features, &[]).ok()??;
+            target_cpu_feature_policies(profile, deployment_x86_features, &disabled_overrides)
+                .ok()??;
         Some(Self::from_policies(
             function,
             environment,
@@ -324,6 +336,7 @@ mod tests {
             policy,
             profile,
             deployment,
+            X86FeatureSet::EMPTY,
             X86FeatureSet::EMPTY,
             &environment,
         )

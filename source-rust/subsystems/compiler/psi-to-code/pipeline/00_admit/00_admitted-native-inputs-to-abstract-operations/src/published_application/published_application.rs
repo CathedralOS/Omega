@@ -41,6 +41,7 @@ struct PublishedApplicationInputs<'a, 'module, 'analyses, Publisher> {
     optimizations: &'a optimization_core::OptimizationSelections, // Post-terminal optimization selections projected onto the proposal.
     behavior_exclusions: &'a [build_model::behavior_exclusions::PublishedBehaviorExclusion], // Published behavior exclusions forwarded to native admission.
     x86_features: target::X86FeatureSet, // Admitted x86 CPU feature set for code generation.
+    x86_disabled_features: target::X86FeatureSet, // Explicitly disabled x86 CPU feature set for code generation.
     x86_scalar_fma_provider: Option<target::AdmittedX86ScalarFmaProvider>, // Optional x86 scalar FMA provider for constant/native alignment.
     shared_analyses: Option<&'analyses CallAnalysesAccess<'module, 'analyses>>, // Lazily computed call analyses shared across selection and entry planning.
     cohort_extra_roots: &'a [semantic_vocabulary::MachineId], // Additional test-cohort entry machines retained alongside the main root.
@@ -231,6 +232,7 @@ fn prepare_published_application<Publisher>(
                 application: inputs.application,
                 optimizations: inputs.optimizations,
                 x86_features: inputs.x86_features,
+                x86_disabled_features: inputs.x86_disabled_features,
                 x86_scalar_fma_provider: inputs.x86_scalar_fma_provider,
             },
             inputs.behavior_exclusions,
@@ -477,6 +479,7 @@ fn prepare_published_application<Publisher>(
             application: inputs.application,
             optimizations: inputs.optimizations,
             x86_features: inputs.x86_features,
+            x86_disabled_features: inputs.x86_disabled_features,
             x86_scalar_fma_provider: inputs.x86_scalar_fma_provider,
         },
         inputs.behavior_exclusions,
@@ -870,6 +873,7 @@ fn project_root<Publisher>(
             .terminal_authority_permission_identities()
             .clone(),
         x86_features: settings.x86_features,
+        x86_disabled_features: settings.x86_disabled_features,
         x86_scalar_fma_provider: settings.x86_scalar_fma_provider,
     };
     let authorized = if Arc::ptr_eq(original.shared_artifact(), artifact) {
@@ -901,6 +905,7 @@ pub struct NativeApplicationSettings<'a> {
     pub application: target::NativeApplicationMetadata, // Output kind and export metadata for the target binary.
     pub optimizations: &'a optimization_core::OptimizationSelections, // Optimization selections whose identity joins the provider proposal.
     pub x86_features: target::X86FeatureSet, // Admitted x86 ISA features for this build.
+    pub x86_disabled_features: target::X86FeatureSet, // Explicitly disabled x86 ISA features for this build.
     pub x86_scalar_fma_provider: Option<target::AdmittedX86ScalarFmaProvider>, // Admitted x86 scalar FMA provider, if any.
 }
 
@@ -1011,6 +1016,7 @@ pub(crate) fn bind_published_application<Publisher>(
                 optimizations: settings.optimizations,
                 behavior_exclusions,
                 x86_features: settings.x86_features,
+                x86_disabled_features: settings.x86_disabled_features,
                 x86_scalar_fma_provider: settings.x86_scalar_fma_provider,
                 shared_analyses: Some(&shared_analyses),
                 cohort_extra_roots,

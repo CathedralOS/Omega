@@ -253,12 +253,22 @@ impl<'a> EvexVl<'a> {
                 }
             )
         }) {
+            let disabled_overrides: Vec<_> = contracts
+                .x86_disabled_features()
+                .iter()
+                .map(|feature| {
+                    (
+                        target::CpuFeature::X86_64(feature),
+                        target::CpuFeaturePolicy::Disabled,
+                    )
+                })
+                .collect();
             let policies = target_cpu_feature_policies(
                 contracts
                     .profile()
                     .unwrap_or(target::TargetProfile::LinuxX64),
                 features,
-                &[],
+                &disabled_overrides,
             );
             let Ok(Some(policies)) = policies else {
                 return;

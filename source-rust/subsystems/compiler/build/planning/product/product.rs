@@ -1172,9 +1172,15 @@ impl<'a> ProductStage<'a> {
                         .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
                 ]
             })?;
-        let x86_features = match policies {
-            Some(target::TargetCpuFeaturePolicies::X86_64 { guaranteed, .. }) => guaranteed,
-            _ => settings.x86_deployment_claim.x86_features(profile),
+        let (x86_features, x86_disabled_features) = match policies {
+            Some(target::TargetCpuFeaturePolicies::X86_64 {
+                guaranteed,
+                disabled,
+            }) => (guaranteed, disabled),
+            _ => (
+                settings.x86_deployment_claim.x86_features(profile),
+                target::X86FeatureSet::EMPTY,
+            ),
         };
         Ok(SourceNativeTarget {
             profile,
@@ -1190,6 +1196,7 @@ impl<'a> ProductStage<'a> {
                 },
                 optimizations: &self.optimizations,
                 x86_features,
+                x86_disabled_features,
                 x86_scalar_fma_provider: settings
                     .x86_deployment_claim
                     .admit_for(Some(profile))
@@ -1282,6 +1289,7 @@ impl compiler::ComponentSuppliers for ProductStage<'_> {
             exclusions,
             optimizations: choices.settings.optimizations.clone(),
             x86_features: choices.settings.x86_features,
+            x86_disabled_features: choices.settings.x86_disabled_features,
             x86_scalar_fma_provider: choices.settings.x86_scalar_fma_provider,
             package_permissions: choices.package_permissions,
             semantic_bindings: choices.semantic_bindings,

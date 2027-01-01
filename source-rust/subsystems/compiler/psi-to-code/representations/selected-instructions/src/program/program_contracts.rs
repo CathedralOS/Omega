@@ -33,6 +33,7 @@ pub struct SelectedProgramContracts {
     allow_opportunistic_vector_registers: bool,
     allow_auto_vectorization: bool,
     x86_deployment_features: target::X86FeatureSet,
+    x86_disabled_features: target::X86FeatureSet,
     microarch_profile: Option<target::MicroarchProfile>,
     pgo_profile: optimization_core::PgoProfile,
     proved_value_ranges: operation_evidence::value_ranges::ProvedValueRanges,
@@ -157,6 +158,7 @@ impl SelectedProgramContracts {
             allow_opportunistic_vector_registers: true,
             allow_auto_vectorization: false,
             x86_deployment_features: target::X86FeatureSet::EMPTY,
+            x86_disabled_features: target::X86FeatureSet::EMPTY,
             microarch_profile: None,
             pgo_profile: optimization_core::PgoProfile::empty(),
             proved_value_ranges: operation_evidence::value_ranges::ProvedValueRanges::empty(),
@@ -375,6 +377,7 @@ impl SelectedProgramContracts {
         updated.allow_opportunistic_vector_registers = self.allow_opportunistic_vector_registers;
         updated.allow_auto_vectorization = self.allow_auto_vectorization;
         updated.x86_deployment_features = self.x86_deployment_features;
+        updated.x86_disabled_features = self.x86_disabled_features;
         updated.microarch_profile = self.microarch_profile;
         updated.pgo_profile = self.pgo_profile.clone();
         updated.proved_value_ranges = self.proved_value_ranges.clone();
@@ -496,6 +499,41 @@ impl SelectedProgramContracts {
         self.x86_deployment_features
     }
 
+    /// Features explicitly disabled by build policy (`CpuFeaturePolicy::Disabled`).
+    pub const fn with_x86_disabled_features(mut self, features: target::X86FeatureSet) -> Self {
+        self.x86_disabled_features = features;
+        self
+    }
+
+    pub const fn x86_disabled_features(&self) -> target::X86FeatureSet {
+        self.x86_disabled_features
+    }
+
+    /// Effective per-target CPU feature policies combining baseline, guaranteed
+    /// deployment features, and explicitly disabled features.
+    pub fn x86_feature_policies(
+        &self,
+        profile: TargetProfile,
+    ) -> Option<target::TargetCpuFeaturePolicies> {
+        let disabled_overrides: Vec<_> = self
+            .x86_disabled_features
+            .iter()
+            .map(|feature| {
+                (
+                    target::CpuFeature::X86_64(feature),
+                    target::CpuFeaturePolicy::Disabled,
+                )
+            })
+            .collect();
+        target::target_cpu_feature_policies(
+            profile,
+            self.x86_deployment_features.with_implied(),
+            &disabled_overrides,
+        )
+        .ok()
+        .flatten()
+    }
+
     /// Select an explicit CPU microarchitecture tuning profile for all downstream
     /// native selectors and schedulers.
     pub const fn with_microarch_profile(mut self, profile: target::MicroarchProfile) -> Self {
@@ -567,7 +605,7 @@ impl SelectedProgramContracts {
     // @Volatile: bump the domain tag whenever committed contract fields change.
     pub fn identity_bytes(&self) -> [u8; 32] {
         let mut digest = crate::digest_encoder::DomainDigestEncoder::new(
-            b"omega.selected-program-contracts.v7\0",
+            b"omega.selected-program-contracts.v8\0",
         );
         digest.raw(&self.borrowed_storage_layouts.identity_bytes());
         digest.raw(&self.metadata_identity);
@@ -591,6 +629,10 @@ impl SelectedProgramContracts {
                 | (u8::from(self.allow_auto_vectorization) << 1),
         );
         for feature in self.x86_deployment_features.iter() {
+            digest.byte(feature.tag());
+        }
+        digest.byte(0xff);
+        for feature in self.x86_disabled_features.iter() {
             digest.byte(feature.tag());
         }
         match self.microarch_profile {

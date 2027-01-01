@@ -1202,3 +1202,160 @@ fn x86_streaming_store_hoists_sfence_out_of_loops_and_ignores_prefetch() {
         "loop exit must emit one sfence before Return"
     );
 }
+
+#[test]
+fn sse2_fallback_lowers_packed_extracts_and_interleave_without_avx_and_keeps_them_with_avx() {
+    use selected_instructions::instructions::{SseIntegerOp, SseUnaryOp};
+
+    let target = NativeTarget::linux_x64();
+    let environment = register_environment::baseline_target_register_environment(target).unwrap();
+    let keys = environment.selected_keys();
+    let general = environment.constraint(keys.copy_i64).unwrap().operands[0].class;
+    let vector = environment
+        .constraint(keys.packed_copy_128_reg.unwrap())
+        .unwrap()
+        .operands[0]
+        .class;
+    let row = |id, kind, constraint, regs: &[VirtualRegisterId]| {
+        instruction(
+            SelectedInstructionId(id),
+            kind,
+            environment.constraint(constraint).unwrap(),
+            regs,
+        )
+    };
+    let interleave_lanes = [0, 1, 8, 9, 2, 3, 10, 11];
+    let left_vec = VirtualRegisterId(0);
+    let right_vec = VirtualRegisterId(1);
+    let interleaved = VirtualRegisterId(2);
+    let low_gpr = VirtualRegisterId(3);
+    let high_gpr = VirtualRegisterId(4);
+    let sum_gpr = VirtualRegisterId(5);
+    let build_function = || {
+        base_function(
+            vec![],
+            vec![
+                make_vreg(left_vec, vector, SelectedInstructionId(0), 0),
+                make_vreg(right_vec, vector, SelectedInstructionId(1), 0),
+                make_vreg(interleaved, vector, SelectedInstructionId(2), 0),
+                make_vreg(low_gpr, general, SelectedInstructionId(3), 0),
+                make_vreg(high_gpr, general, SelectedInstructionId(4), 0),
+                make_vreg(sum_gpr, general, SelectedInstructionId(5), 0),
+            ],
+            vec![
+                row(
+                    0,
+                    Kind::PackedMaterializeZero,
+                    keys.packed_materialize_zero.unwrap(),
+                    &[left_vec],
+                ),
+                row(
+                    1,
+                    Kind::PackedMaterializeZero,
+                    keys.packed_materialize_zero.unwrap(),
+                    &[right_vec],
+                ),
+                row(
+                    2,
+                    Kind::PackedShuffleI16x8Reg {
+                        lanes: interleave_lanes,
+                    },
+                    keys.packed_shuffle_i16x8_reg.unwrap(),
+                    &[left_vec, right_vec, interleaved],
+                ),
+                row(
+                    3,
+                    Kind::PackedToGpr64,
+                    keys.packed_to_gpr64.unwrap(),
+                    &[interleaved, low_gpr],
+                ),
+                row(
+                    4,
+                    Kind::PackedHighToGpr64,
+                    keys.packed_to_gpr64.unwrap(),
+                    &[interleaved, high_gpr],
+                ),
+                row(
+                    5,
+                    Kind::WrappingAddI64,
+                    keys.add_i64,
+                    &[low_gpr, high_gpr, sum_gpr],
+                ),
+            ],
+            SelectedInstructionId(6),
+            keys.return_unit,
+        )
+    };
+
+    // Baseline SSE2 (no AVX): all VEX-only forms must lower to baseline SSE2 ops.
+    let mut sse2_plan = selected_instructions::test_support::placeholder_plan(1);
+    let sse2_input = Arc::make_mut(&mut sse2_plan);
+    sse2_input.target = target;
+    sse2_input.contracts = Arc::new(
+        native_contracts(target, sse2_input.entry)
+            .with_x86_disabled_features(X86FeatureSet::from_feature(Feature::Avx)),
+    );
+    sse2_input.functions = vec![build_function()].into();
+
+    assert!(select_x86_forms(&mut sse2_plan, &environment).unwrap());
+    let sse2_kinds: Vec<Kind> = sse2_plan.functions[0].blocks[0]
+        .instructions
+        .iter()
+        .map(|entry| entry.kind)
+        .collect();
+    assert!(
+        !sse2_kinds.iter().any(|kind| matches!(
+            kind,
+            Kind::PackedToGpr64 | Kind::PackedHighToGpr64 | Kind::PackedShuffleI16x8Reg { .. }
+        )),
+        "no VEX-only packed form may survive without AVX: {sse2_kinds:?}"
+    );
+    assert!(
+        sse2_kinds.contains(&Kind::PackedSseBinary128Reg {
+            operation: SseIntegerOp::UnpackLowDoublewords,
+        }),
+        "expected SSE2 punpckldq lowering: {sse2_kinds:?}"
+    );
+    assert!(
+        sse2_kinds.contains(&Kind::PackedSseUnary128Reg {
+            operation: SseUnaryOp::SwapQuadwords,
+        }),
+        "expected SSE2 pshufd $0x4e lowering for PackedHighToGpr64: {sse2_kinds:?}"
+    );
+    assert_eq!(
+        sse2_kinds
+            .iter()
+            .filter(|kind| matches!(kind, Kind::Float64ToBits))
+            .count(),
+        2,
+        "expected both PackedToGpr64 and PackedHighToGpr64 to finish with Float64ToBits: {sse2_kinds:?}"
+    );
+
+    // Positive twin (AVX guaranteed): VEX-native forms stay intact.
+    let mut avx_plan = selected_instructions::test_support::placeholder_plan(1);
+    let avx_input = Arc::make_mut(&mut avx_plan);
+    avx_input.target = target;
+    avx_input.contracts = Arc::new(
+        native_contracts(target, avx_input.entry)
+            .with_x86_deployment_features(X86FeatureSet::from_feature(Feature::Avx)),
+    );
+    avx_input.functions = vec![build_function()].into();
+
+    assert!(!select_x86_forms(&mut avx_plan, &environment).unwrap());
+    let avx_kinds: Vec<Kind> = avx_plan.functions[0].blocks[0]
+        .instructions
+        .iter()
+        .map(|entry| entry.kind)
+        .collect();
+    assert!(avx_kinds.contains(&Kind::PackedToGpr64), "{avx_kinds:?}");
+    assert!(
+        avx_kinds.contains(&Kind::PackedHighToGpr64),
+        "{avx_kinds:?}"
+    );
+    assert!(
+        avx_kinds.contains(&Kind::PackedShuffleI16x8Reg {
+            lanes: interleave_lanes,
+        }),
+        "{avx_kinds:?}"
+    );
+}

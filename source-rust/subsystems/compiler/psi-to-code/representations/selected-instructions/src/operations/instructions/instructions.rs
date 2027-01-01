@@ -86,6 +86,7 @@ pub enum SseIntegerOp {
     SubFloat32,
     MulFloat32,
     SadUnsignedBytes,
+    UnpackLowDoublewords,
     UnpackLowQuadwords,
     MinBytesUnsigned,
     MaxBytesUnsigned,
@@ -103,6 +104,7 @@ pub enum SseIntegerOp {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SseUnaryOp {
     SplatFloat32,
+    SwapQuadwords,
     AbsWords,
     AbsDoublewords,
     SignExtendWordsToDoublewords,

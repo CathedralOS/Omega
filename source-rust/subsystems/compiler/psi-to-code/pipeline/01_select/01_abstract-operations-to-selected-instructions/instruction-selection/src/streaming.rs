@@ -54,6 +54,7 @@ struct BoundSelectionFlags {
     target_instruction_fusion: bool,
     target_scalar_cleanup: bool,
     x86_deployment_features: target::X86FeatureSet,
+    x86_disabled_features: target::X86FeatureSet,
     microarch_profile: Option<target::MicroarchProfile>,
     vnni_encoding: Option<selected_instructions::instructions::VnniEncoding>,
     x86_aes_ni: bool,
@@ -272,6 +273,7 @@ pub struct SelectionPreparation<Publication> {
     pub(crate) program: legalized_operations::PreparedInstructionSelection,
     pub(crate) installation_facts: Arc<crate::input::BoundInstallations>,
     pub(crate) features: target::X86FeatureSet,
+    pub(crate) disabled_features: target::X86FeatureSet,
     pub(crate) permits_vectors: bool,
     pub(crate) crypto_rounds: Vec<(MachineId, terminal_psi::CheckedCryptoRound)>,
     pub(crate) publication: Publication,
@@ -296,6 +298,7 @@ impl TryFrom<SelectionInput> for SelectionPreparation<SelectionPublication> {
         .bind(&program.plan)
         .map_err(OptimizedSelectionPipelineError::Installation)?;
         let features = semantic.admission.x86_features();
+        let disabled_features = semantic.admission.x86_disabled_features();
         let permits_vectors = installations.permits_opportunistic_vector_registers();
         let facts = Arc::clone(installations.facts());
         let publication = SelectionPublication {
@@ -313,6 +316,7 @@ impl TryFrom<SelectionInput> for SelectionPreparation<SelectionPublication> {
             program,
             installation_facts: facts,
             features,
+            disabled_features,
             permits_vectors,
             publication,
             crypto_rounds,
@@ -347,6 +351,7 @@ impl<Publication: Sync> PreparedSelectionSession<Publication> {
             program,
             installation_facts,
             features,
+            disabled_features,
             permits_vectors,
             publication,
             mut crypto_rounds,
@@ -431,7 +436,7 @@ impl<Publication: Sync> PreparedSelectionSession<Publication> {
         let target_tail_call_optimization =
             target_selections.contains(Optimization::TargetTailCallOptimization);
         let target_scalar_cleanup = target_selections.contains(Optimization::TargetScalarCleanup);
-        let (x86_deployment_features, vnni_encoding) =
+        let (x86_deployment_features, x86_disabled_features, vnni_encoding) =
             if target.target.architecture == target::Architecture::X86_64 {
                 let vnni = if features.contains(target::X86TargetFeature::Avx512vl)
                     && features.contains(target::X86TargetFeature::Avx512Vnni)
@@ -442,9 +447,13 @@ impl<Publication: Sync> PreparedSelectionSession<Publication> {
                 } else {
                     None
                 };
-                (features, vnni)
+                (features, disabled_features, vnni)
             } else {
-                (target::X86FeatureSet::EMPTY, None)
+                (
+                    target::X86FeatureSet::EMPTY,
+                    target::X86FeatureSet::EMPTY,
+                    None,
+                )
             };
         let x86_wide_compare_exchange =
             features.contains(target::X86TargetFeature::CompareExchange16Bytes);
@@ -474,6 +483,7 @@ impl<Publication: Sync> PreparedSelectionSession<Publication> {
             target_instruction_fusion,
             target_scalar_cleanup,
             x86_deployment_features,
+            x86_disabled_features,
             microarch_profile,
             vnni_encoding,
             x86_aes_ni,
@@ -606,6 +616,7 @@ impl<Publication: Sync> PreparedSelectionSession<Publication> {
         })?
         .with_opportunistic_vector_registers(bound.allow_opportunistic_vector_registers)
         .with_x86_deployment_features(bound.x86_deployment_features)
+        .with_x86_disabled_features(flags.x86_disabled_features)
         .with_optional_microarch_profile(bound.microarch_profile)
         .with_pgo_profile(pgo_profile)
         .with_auto_vectorization(bound.allow_auto_vectorize)

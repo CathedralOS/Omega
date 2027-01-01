@@ -1,7 +1,6 @@
 use super::super::{
     Error, Family, Insn, Kind, MachineAlternativeKey, PackedSpec, RegisterViewId,
     ValidatedPhysicalRegisterModel, check_alt, pure_spec, resolve_gpr, resolve_xmm, resolve_xmms,
-    vector_mem_spec, vmovd_load, vmovd_store, vmovq_load, vmovq_store,
 };
 
 pub(super) fn try_spec(
@@ -15,42 +14,6 @@ pub(super) fn try_spec(
         // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
         #[allow(clippy::wildcard_enum_match_arm)]
         match kind {
-            Kind::PackedLoad64ZeroExtend { byte_offset }
-            | Kind::PackedLoad32ZeroExtend { byte_offset }
-            | Kind::PackedStore64 { byte_offset }
-            | Kind::PackedStore32 { byte_offset } => {
-                // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
-                #[allow(clippy::wildcard_enum_match_arm)]
-                let (family, byte_count, is_load) = match kind {
-                    Kind::PackedLoad64ZeroExtend { .. } => {
-                        (Family::PackedLoad64ZeroExtend, 8_u16, true)
-                    }
-                    Kind::PackedLoad32ZeroExtend { .. } => {
-                        (Family::PackedLoad32ZeroExtend, 4_u16, true)
-                    }
-                    Kind::PackedStore64 { .. } => (Family::PackedStore64, 8_u16, false),
-                    _ => (Family::PackedStore32, 4_u16, false),
-                };
-                check_alt(physical, alternative, family)?;
-                let &[base_id, vec_id] = operands else {
-                    return Err(Error::OperandCountMismatch);
-                };
-                let base = resolve_gpr(physical, base_id)?;
-                let xmm = resolve_xmm(physical, vec_id)?;
-                let disp = i32::try_from(byte_offset).map_err(|_| Error::EncodedFormMismatch)?;
-                let instruction = match (is_load, byte_count) {
-                    (true, 8) => vmovq_load(xmm, base, disp),
-                    (true, 4) => vmovd_load(xmm, base, disp),
-                    (false, 8) => vmovq_store(base, disp, xmm),
-                    _ => vmovd_store(base, disp, xmm),
-                };
-                Ok(vector_mem_spec(
-                    vec![instruction],
-                    operands,
-                    is_load,
-                    byte_count,
-                ))
-            }
             Kind::PackedMaterializeZero => {
                 check_alt(physical, alternative, Family::PackedMaterializeZero)?;
                 let [destination] = resolve_xmms::<1>(physical, operands)?;

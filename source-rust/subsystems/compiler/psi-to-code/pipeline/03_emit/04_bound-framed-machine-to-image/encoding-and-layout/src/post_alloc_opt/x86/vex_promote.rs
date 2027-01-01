@@ -35,12 +35,23 @@ pub(in crate::post_alloc_opt) fn promote_legacy_sse_to_vex(
         return false;
     }
 
+    let disabled_features = contracts
+        .map(|program| program.x86_disabled_features())
+        .unwrap_or(target::X86FeatureSet::EMPTY);
+    // Fail closed: if AVX is explicitly disabled by build policy, never emit
+    // VEX instructions regardless of any local/entry heuristic.
+    if disabled_features.contains(target::X86TargetFeature::Avx) {
+        return false;
+    }
+    let avx2_disabled = disabled_features.contains(target::X86TargetFeature::Avx2);
+
     let deployment_features = contracts
         .map(|program| program.x86_deployment_features().with_implied())
         .unwrap_or(target::X86FeatureSet::EMPTY);
     let deployment_has_avx =
         entry_avx_proven || deployment_features.contains(target::X86TargetFeature::Avx);
-    let deployment_has_avx2 = deployment_features.contains(target::X86TargetFeature::Avx2);
+    let deployment_has_avx2 =
+        !avx2_disabled && deployment_features.contains(target::X86TargetFeature::Avx2);
 
     let (block_has_avx, block_has_avx2) = if deployment_has_avx2 {
         (vec![true; block_count], vec![true; block_count])
@@ -70,7 +81,7 @@ pub(in crate::post_alloc_opt) fn promote_legacy_sse_to_vex(
                     local_avx[block_index] = true;
                     any_local_avx = true;
                 }
-                if is_avx2 {
+                if is_avx2 && !avx2_disabled {
                     local_avx2[block_index] = true;
                     any_local_avx2 = true;
                 }
@@ -84,7 +95,7 @@ pub(in crate::post_alloc_opt) fn promote_legacy_sse_to_vex(
         } else {
             propagate_guaranteed_feature(block_count, successors, &local_avx)
         };
-        let has_avx2 = if any_local_avx2 {
+        let has_avx2 = if !avx2_disabled && any_local_avx2 {
             propagate_guaranteed_feature(block_count, successors, &local_avx2)
         } else {
             vec![false; block_count]
@@ -1473,6 +1484,63 @@ mod tests {
                 0x40, 0xf6, 0xc0, 0x0f, 0x75, 0x06, 0xc5, 0x79, 0xe7, 0x00, 0xeb, 0x04, 0xc5, 0x7a,
                 0x7f, 0x00,
             ]
+        );
+    }
+
+    #[test]
+    fn disabled_avx_and_avx2_block_vex_promotion() {
+        use std::sync::Arc;
+        use target::{X86FeatureSet, X86TargetFeature as Feature};
+
+        let base_contracts = || {
+            SelectedProgramContracts::new(
+                Default::default(),
+                Some(target::TargetProfile::LinuxX64),
+                Arc::from([]),
+                target_vocabulary::publication::NativePublicationFacts::seal(
+                    Vec::new(),
+                    Default::default(),
+                )
+                .unwrap(),
+                None,
+            )
+            .unwrap()
+        };
+
+        // 1. With Avx explicitly disabled, even entry_avx_proven=true and a VEX byte
+        //    must fail closed and leave legacy SSE2 bytes untouched.
+        let movdqu = vec![0xf3, 0x0f, 0x6f, 0x1f];
+        let avx_anchor = vec![0xc5, 0xfc, 0x58, 0xc1];
+        let mut fragment = make_fragment(vec![vec![avx_anchor, movdqu.clone()]]);
+        let successors = SuccessorGraph::from_edges(&[&[]]);
+        let avx_disabled =
+            base_contracts().with_x86_disabled_features(X86FeatureSet::from_feature(Feature::Avx));
+        assert!(
+            !promote_legacy_sse_to_vex(&mut fragment, &successors, Some(&avx_disabled), true),
+            "disabled AVX must suppress all VEX promotion"
+        );
+        assert_eq!(fragment.blocks[0].instructions[1].bytes, movdqu);
+
+        // 2. With Avx guaranteed and Avx2 explicitly disabled, legacy splat promotes
+        //    only to AVX1 VEX-128 (`vmovq` + `vpshufd`), never AVX2 `vpbroadcastd`.
+        let splat_i32 = vec![
+            0x66, 0x48, 0x0f, 0x6e, 0xd1, // movq xmm2, rcx
+            0x66, 0x0f, 0x70, 0xd2, 0x00, // pshufd xmm2, xmm2, 0
+        ];
+        let mut avx2_disabled_fragment = make_fragment(vec![vec![splat_i32]]);
+        let avx2_disabled = base_contracts()
+            .with_x86_deployment_features(X86FeatureSet::from_feature(Feature::Avx))
+            .with_x86_disabled_features(X86FeatureSet::from_feature(Feature::Avx2));
+        assert!(promote_legacy_sse_to_vex(
+            &mut avx2_disabled_fragment,
+            &successors,
+            Some(&avx2_disabled),
+            false,
+        ));
+        assert_eq!(
+            avx2_disabled_fragment.blocks[0].instructions[0].bytes,
+            vec![0xc4, 0xe1, 0xf9, 0x6e, 0xd1, 0xc5, 0xf9, 0x70, 0xd2, 0x00],
+            "disabled AVX2 must not emit AVX2 vpbroadcastd"
         );
     }
 }

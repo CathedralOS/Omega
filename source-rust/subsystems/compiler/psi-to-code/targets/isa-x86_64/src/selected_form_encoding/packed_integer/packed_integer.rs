@@ -225,30 +225,6 @@ fn vmovq_load(destination_xmm: u8, base: u8, disp: i32) -> Insn {
     }
 }
 
-fn vmovd_load(destination_xmm: u8, base: u8, disp: i32) -> Insn {
-    Insn::VmovdLoad {
-        destination_xmm,
-        base,
-        disp,
-    }
-}
-
-fn vmovq_store(base: u8, disp: i32, source_xmm: u8) -> Insn {
-    Insn::VmovqStore {
-        base,
-        disp,
-        source_xmm,
-    }
-}
-
-fn vmovd_store(base: u8, disp: i32, source_xmm: u8) -> Insn {
-    Insn::VmovdStore {
-        base,
-        disp,
-        source_xmm,
-    }
-}
-
 // Compute the low product into scratch before writing the result in case it aliases an input.
 fn carryless_fold(left: u8, right: u8, result: u8, scratch: u8) -> [Insn; 3] {
     [
@@ -998,20 +974,26 @@ impl VectorTransfer {
         // Subset dispatch over the ISA instruction/alternative catalog.
         #[allow(clippy::wildcard_enum_match_arm)]
         Ok(match kind {
-            Kind::PackedLoad128 { byte_offset } | Kind::PackedStore128 { byte_offset } => {
-                let is_load = matches!(kind, Kind::PackedLoad128 { .. });
+            Kind::PackedLoad128 { byte_offset }
+            | Kind::PackedStore128 { byte_offset }
+            | Kind::PackedLoad64ZeroExtend { byte_offset }
+            | Kind::PackedStore64 { byte_offset }
+            | Kind::PackedLoad32ZeroExtend { byte_offset }
+            | Kind::PackedStore32 { byte_offset } => {
+                let (family, is_load, byte_count) = match kind {
+                    Kind::PackedLoad128 { .. } => (Family::PackedLoad128, true, 16),
+                    Kind::PackedStore128 { .. } => (Family::PackedStore128, false, 16),
+                    Kind::PackedLoad64ZeroExtend { .. } => {
+                        (Family::PackedLoad64ZeroExtend, true, 8)
+                    }
+                    Kind::PackedStore64 { .. } => (Family::PackedStore64, false, 8),
+                    Kind::PackedLoad32ZeroExtend { .. } => {
+                        (Family::PackedLoad32ZeroExtend, true, 4)
+                    }
+                    _ => (Family::PackedStore32, false, 4),
+                };
                 let offset = i32::try_from(byte_offset).map_err(|_| Error::EncodedFormMismatch)?;
-                transfer(
-                    if is_load {
-                        Family::PackedLoad128
-                    } else {
-                        Family::PackedStore128
-                    },
-                    is_load,
-                    16,
-                    None,
-                    offset,
-                )
+                transfer(family, is_load, byte_count, None, offset)
             }
             Kind::PackedLoad32ZeroExtendIndexed => {
                 transfer(Family::PackedLoad32ZeroExtendIndexed, true, 4, Some(4), 0)
@@ -1128,10 +1110,10 @@ fn encode_vector_transfer(
             (_, true) => 0x6f,
             (_, false) => 0x7f,
         };
-        let legacy_sse =
-            matches!(byte_count, 8 | 16) || family == Family::PackedLoad32ScaledIndexed;
+        let legacy_sse = byte_count != 32;
         if legacy_sse {
-            // MOVD (scaled), MOVQ, and MOVDQU must also run without AVX.
+            // MOVD, MOVQ, and MOVDQU must run without AVX; post-alloc VEX
+            // promotion upgrades them to VMOVD/VMOVQ/VMOVDQU when AVX is proved.
             bytes.push(match (byte_count, is_load) {
                 (4, _) | (8, false) => 0x66,
                 _ => 0xf3,
@@ -1142,8 +1124,8 @@ fn encode_vector_transfer(
             }
             bytes.push(0x0f);
         } else {
-            // VMOVD uses VEX.128.66 and VMOVDQU uses VEX.256.F3.
-            let vex_flags = if byte_count == 4 { 0x79 } else { 0x7e };
+            // 256-bit VMOVDQU uses VEX.256.F3.
+            let vex_flags = 0x7e;
             let inverted_register = (!(vector >> 3) & 1) << 7;
             if index < 8 && base < 8 {
                 bytes.extend_from_slice(&[0xc5, inverted_register | vex_flags]);

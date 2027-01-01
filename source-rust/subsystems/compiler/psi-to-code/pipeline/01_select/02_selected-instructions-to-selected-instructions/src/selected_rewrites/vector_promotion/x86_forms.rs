@@ -11,7 +11,7 @@ use selected_instruction_analyses::FunctionMachineContext;
 #[cfg(test)]
 use selected_instructions::SelectedInstructionPlan;
 
-use selected_instructions::instructions::SseIntegerOp;
+use selected_instructions::instructions::{SseIntegerOp, SseUnaryOp};
 use selected_instructions::{
     MemoryFenceKind, RegisterOperation, SelectedFunction, SelectedInstruction,
     SelectedInstructionId, SelectedInstructionKind as Kind, SelectedInstructionProvenance,
@@ -466,24 +466,38 @@ fn insert_x86_streaming_store_fences(
     Ok(inserted)
 }
 
+const UNPACK_LOW_DOUBLEWORDS_LANES: [u8; 8] = [0, 1, 8, 9, 2, 3, 10, 11];
+
+fn is_sse2_fallback_kind(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::PackedFromGpr64Pair
+            | Kind::PackedMaterializeZero
+            | Kind::PackedToGpr64
+            | Kind::PackedHighToGpr64
+            | Kind::PackedShuffleI16x8Reg {
+                lanes: UNPACK_LOW_DOUBLEWORDS_LANES
+            }
+    )
+}
+
 fn has_x86_form_candidate(function: &SelectedFunction) -> bool {
     function.blocks.iter().any(|block| {
         block_has_blsr_pair(block)
             || block.instructions.iter().any(|instruction| {
-                matches!(
-                    instruction.kind,
-                    Kind::LeadingZerosU64
-                        | Kind::LeadingZerosU32
-                        | Kind::TrailingZerosU64
-                        | Kind::TrailingZerosU32
-                        | Kind::CountOnesU64
-                        | Kind::CountOnesU32
-                        | Kind::PackedFromGpr64Pair
-                        | Kind::PackedMaterializeZero
-                        | Kind::PackedShiftLeftUniformI16x8Reg
-                        | Kind::PackedShiftLeftU32x4Reg { .. }
-                        | Kind::PackedShiftRightArithmeticI32x4Reg { .. }
-                )
+                is_sse2_fallback_kind(instruction.kind)
+                    || matches!(
+                        instruction.kind,
+                        Kind::LeadingZerosU64
+                            | Kind::LeadingZerosU32
+                            | Kind::TrailingZerosU64
+                            | Kind::TrailingZerosU32
+                            | Kind::CountOnesU64
+                            | Kind::CountOnesU32
+                            | Kind::PackedShiftLeftUniformI16x8Reg
+                            | Kind::PackedShiftLeftU32x4Reg { .. }
+                            | Kind::PackedShiftRightArithmeticI32x4Reg { .. }
+                    )
             })
     })
 }
@@ -542,12 +556,10 @@ fn needs_sse2_fallback(
     features: target::X86FeatureSet,
 ) -> bool {
     !features.contains(X86TargetFeature::Avx)
-        && block.instructions.iter().any(|row| {
-            matches!(
-                row.kind,
-                Kind::PackedFromGpr64Pair | Kind::PackedMaterializeZero
-            )
-        })
+        && block
+            .instructions
+            .iter()
+            .any(|row| is_sse2_fallback_kind(row.kind))
 }
 
 // A block refinement applies to the single-definition source, including
@@ -852,17 +864,38 @@ fn apply_x86_forms_to_function(
             }
         }
         if use_sse2 {
-            let mut expand_pairs = false;
+            let mut needs_expansion = false;
+            let float64_to_bits_key = environment.selected_keys().float64_to_bits;
             // PXOR and VPXOR share the same single-destination constraint.
-            // Only the latter requires AVX, even when the destination is XMM.
+            // MOVQ r64, xmm (`Float64ToBits`) and VMOVQ r64, xmm (`PackedToGpr64`)
+            // share the same `[UseVec128, DefGpr]` shape.
             for row in &mut function.blocks[block_index].instructions {
                 if row.kind == Kind::PackedMaterializeZero {
                     row.kind = Kind::PackedSseMaterializeZero;
-                } else if row.kind == Kind::PackedFromGpr64Pair {
-                    expand_pairs = true;
+                } else if row.kind == Kind::PackedToGpr64 {
+                    let [source, destination] = row.operands.as_slice() else {
+                        return Err(StructuralRewriteError::custody());
+                    };
+                    let key = float64_to_bits_key.ok_or_else(StructuralRewriteError::custody)?;
+                    *row = instruction_from_row(
+                        row.id,
+                        Kind::Float64ToBits,
+                        &[source.virtual_register, destination.virtual_register],
+                        row.provenance.clone(),
+                        constraint_row(environment, key)?,
+                    )?;
+                } else if matches!(
+                    row.kind,
+                    Kind::PackedFromGpr64Pair
+                        | Kind::PackedHighToGpr64
+                        | Kind::PackedShuffleI16x8Reg {
+                            lanes: UNPACK_LOW_DOUBLEWORDS_LANES
+                        }
+                ) {
+                    needs_expansion = true;
                 }
             }
-            if !expand_pairs {
+            if !needs_expansion {
                 continue;
             }
             let next = next_instruction.get_or_insert_with(|| {
@@ -873,7 +906,7 @@ fn apply_x86_forms_to_function(
                     .unwrap_or(0)
                     + 1
             });
-            expand_sse2_pairs(function, block_index, next, environment)?;
+            expand_sse2_ops(function, block_index, next, environment)?;
         }
     }
     if next_instruction.is_some() {
@@ -885,79 +918,177 @@ fn apply_x86_forms_to_function(
     Ok(changed)
 }
 
-// Keep both moves visible to allocation. The tied left input of PUNPCKLQDQ
-// dies here, so no fixed scratch register or extra copy is needed.
-fn expand_sse2_pairs(
+// Expand multi-instruction baseline SSE2 fallbacks so every intermediate move,
+// shuffle, and register tie stays visible to allocation without fixed scratch registers.
+fn expand_sse2_ops(
     function: &mut SelectedFunction,
     block_index: usize,
     next_instruction: &mut u32,
     environment: &ValidatedTargetRegisterEnvironment,
 ) -> Result<(), StructuralRewriteError> {
     let keys = environment.selected_keys();
-    let move_row = constraint_row(
-        environment,
-        keys.packed_from_gpr64_zero_extend
-            .ok_or_else(StructuralRewriteError::custody)?,
-    )?;
-    let unpack_row = constraint_row(
-        environment,
-        keys.packed_binary_128_tied_left_reg
-            .ok_or_else(StructuralRewriteError::custody)?,
-    )?;
     let block = &mut function.blocks[block_index];
     let contracts = Arc::make_mut(&mut function.contracts);
     let original = std::mem::take(&mut block.instructions);
     block.instructions.reserve(original.len() + 2);
     for instruction in original {
-        if instruction.kind != Kind::PackedFromGpr64Pair {
-            block.instructions.push(instruction);
-            continue;
-        }
-        let [low, high, destination] = instruction.operands.as_slice() else {
-            return Err(StructuralRewriteError::custody());
-        };
-        for settlement in &mut contracts.boundary_settlements {
-            if settlement.block == block.id
-                && settlement.instruction_index as usize > block.instructions.len()
-            {
-                settlement.instruction_index += 2;
-            }
-        }
-        let mut move_half = |source| {
-            let id = SelectedInstructionId(*next_instruction);
-            *next_instruction += 1;
-            let register = VirtualRegisterId(contracts.virtual_registers.len() as u32);
-            contracts.virtual_registers.push(VirtualRegister {
-                id: register,
-                scalar_type: packed_vector_scalar_type(),
-                class: move_row.operands[1].class,
-                origin: VirtualRegisterOrigin::InstructionScratch {
-                    instruction: id,
-                    operand: 1,
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            });
+        let alloc_vector_scratch =
+            |contracts: &mut selected_instructions::SelectedFunctionContracts,
+             next_instruction: &mut u32,
+             class: register_model::RegisterClassId,
+             operand_index: u16| {
+                let id = SelectedInstructionId(*next_instruction);
+                *next_instruction += 1;
+                let register = VirtualRegisterId(contracts.virtual_registers.len() as u32);
+                contracts.virtual_registers.push(VirtualRegister {
+                    id: register,
+                    scalar_type: packed_vector_scalar_type(),
+                    class,
+                    origin: VirtualRegisterOrigin::InstructionScratch {
+                        instruction: id,
+                        operand: operand_index,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                });
+                (id, register)
+            };
+        let shift_settlements =
+            |contracts: &mut selected_instructions::SelectedFunctionContracts,
+             block_id: selected_instructions::SelectedBlockId,
+             current_len: usize,
+             extra: u32| {
+                for settlement in &mut contracts.boundary_settlements {
+                    if settlement.block == block_id
+                        && settlement.instruction_index as usize > current_len
+                    {
+                        settlement.instruction_index += extra;
+                    }
+                }
+            };
+        if instruction.kind == Kind::PackedFromGpr64Pair {
+            let move_row = constraint_row(
+                environment,
+                keys.packed_from_gpr64_zero_extend
+                    .ok_or_else(StructuralRewriteError::custody)?,
+            )?;
+            let unpack_row = constraint_row(
+                environment,
+                keys.packed_binary_128_tied_left_reg
+                    .ok_or_else(StructuralRewriteError::custody)?,
+            )?;
+            let [low, high, destination] = instruction.operands.as_slice() else {
+                return Err(StructuralRewriteError::custody());
+            };
+            shift_settlements(contracts, block.id, block.instructions.len(), 2);
+            let (left_id, left) =
+                alloc_vector_scratch(contracts, next_instruction, move_row.operands[1].class, 1);
             block.instructions.push(instruction_from_row(
-                id,
+                left_id,
                 Kind::PackedFromGpr64ZeroExtend,
-                &[source, register],
+                &[low.virtual_register, left],
                 Default::default(),
                 move_row,
             )?);
-            Ok::<_, StructuralRewriteError>(register)
-        };
-        let left = move_half(low.virtual_register)?;
-        let right = move_half(high.virtual_register)?;
-        block.instructions.push(instruction_from_row(
-            instruction.id,
-            Kind::PackedSseBinary128Reg {
-                operation: SseIntegerOp::UnpackLowQuadwords,
-            },
-            &[left, right, destination.virtual_register],
-            instruction.provenance,
-            unpack_row,
-        )?);
+            let (right_id, right) =
+                alloc_vector_scratch(contracts, next_instruction, move_row.operands[1].class, 1);
+            block.instructions.push(instruction_from_row(
+                right_id,
+                Kind::PackedFromGpr64ZeroExtend,
+                &[high.virtual_register, right],
+                Default::default(),
+                move_row,
+            )?);
+            block.instructions.push(instruction_from_row(
+                instruction.id,
+                Kind::PackedSseBinary128Reg {
+                    operation: SseIntegerOp::UnpackLowQuadwords,
+                },
+                &[left, right, destination.virtual_register],
+                instruction.provenance,
+                unpack_row,
+            )?);
+        } else if instruction.kind == Kind::PackedHighToGpr64 {
+            // `pshufd swapped, src, 0x4e` moves the high 64-bit lane to the low
+            // half non-destructively (baseline SSE2), then `movq dst, swapped`.
+            let swap_row = constraint_row(
+                environment,
+                keys.packed_copy_128_reg
+                    .ok_or_else(StructuralRewriteError::custody)?,
+            )?;
+            let move_to_gpr_row = constraint_row(
+                environment,
+                keys.float64_to_bits
+                    .ok_or_else(StructuralRewriteError::custody)?,
+            )?;
+            let [source, destination] = instruction.operands.as_slice() else {
+                return Err(StructuralRewriteError::custody());
+            };
+            shift_settlements(contracts, block.id, block.instructions.len(), 1);
+            let (swap_id, swapped) =
+                alloc_vector_scratch(contracts, next_instruction, swap_row.operands[1].class, 1);
+            block.instructions.push(instruction_from_row(
+                swap_id,
+                Kind::PackedSseUnary128Reg {
+                    operation: SseUnaryOp::SwapQuadwords,
+                },
+                &[source.virtual_register, swapped],
+                Default::default(),
+                swap_row,
+            )?);
+            block.instructions.push(instruction_from_row(
+                instruction.id,
+                Kind::Float64ToBits,
+                &[swapped, destination.virtual_register],
+                instruction.provenance,
+                move_to_gpr_row,
+            )?);
+        } else if instruction.kind
+            == (Kind::PackedShuffleI16x8Reg {
+                lanes: UNPACK_LOW_DOUBLEWORDS_LANES,
+            })
+        {
+            // Preserve `left` for any later uses by copying into a fresh vreg
+            // before destructive SSE2 `punpckldq`.
+            let copy_row = constraint_row(
+                environment,
+                keys.packed_copy_128_reg
+                    .ok_or_else(StructuralRewriteError::custody)?,
+            )?;
+            let unpack_row = constraint_row(
+                environment,
+                keys.packed_binary_128_tied_left_reg
+                    .ok_or_else(StructuralRewriteError::custody)?,
+            )?;
+            let [left, right, destination] = instruction.operands.as_slice() else {
+                return Err(StructuralRewriteError::custody());
+            };
+            shift_settlements(contracts, block.id, block.instructions.len(), 1);
+            let (copy_id, copied_left) =
+                alloc_vector_scratch(contracts, next_instruction, copy_row.operands[1].class, 1);
+            block.instructions.push(instruction_from_row(
+                copy_id,
+                Kind::PackedCopy128Reg,
+                &[left.virtual_register, copied_left],
+                Default::default(),
+                copy_row,
+            )?);
+            block.instructions.push(instruction_from_row(
+                instruction.id,
+                Kind::PackedSseBinary128Reg {
+                    operation: SseIntegerOp::UnpackLowDoublewords,
+                },
+                &[
+                    copied_left,
+                    right.virtual_register,
+                    destination.virtual_register,
+                ],
+                instruction.provenance,
+                unpack_row,
+            )?);
+        } else {
+            block.instructions.push(instruction);
+        }
     }
     Ok(())
 }

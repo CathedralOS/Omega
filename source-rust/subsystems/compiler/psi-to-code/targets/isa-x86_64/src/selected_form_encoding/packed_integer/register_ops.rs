@@ -63,6 +63,7 @@ fn sse_binary(operation: SseIntegerOp, destination_xmm: u8, source_xmm: u8) -> I
             AddFloat32,
             SubFloat32,
             MulFloat32,
+            UnpackLowDoublewords,
             UnpackLowQuadwords,
             SadUnsignedBytes,
             MinBytesUnsigned,
@@ -95,6 +96,11 @@ fn sse_unary(operation: SseUnaryOp, destination_xmm: u8, source_xmm: u8) -> Insn
                     destination_xmm,
                     source_xmm,
                     control: 0,
+                },
+                SseUnaryOp::SwapQuadwords => Insn::ShuffleDoublewords {
+                    destination_xmm,
+                    source_xmm,
+                    control: 0x4e,
                 },
                 $(SseUnaryOp::$same => Insn::$same {
                     destination_xmm,

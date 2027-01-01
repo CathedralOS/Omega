@@ -381,13 +381,17 @@ const fn classify_sse_integer_op(operation: SseIntegerOp) -> InstructionScheduli
             InstructionSchedulingClass::VecF32Alu
         }
         SseIntegerOp::MulFloat32 => InstructionSchedulingClass::VecF32Mul,
-        SseIntegerOp::UnpackLowQuadwords => InstructionSchedulingClass::VecShuffleInLane,
+        SseIntegerOp::UnpackLowDoublewords | SseIntegerOp::UnpackLowQuadwords => {
+            InstructionSchedulingClass::VecShuffleInLane
+        }
     }
 }
 
 const fn classify_sse_unary_op(operation: SseUnaryOp) -> InstructionSchedulingClass {
     match operation {
-        SseUnaryOp::SplatFloat32 => InstructionSchedulingClass::VecShuffleInLane,
+        SseUnaryOp::SplatFloat32 | SseUnaryOp::SwapQuadwords => {
+            InstructionSchedulingClass::VecShuffleInLane
+        }
         SseUnaryOp::AbsWords | SseUnaryOp::AbsDoublewords => InstructionSchedulingClass::VecIntAlu,
         SseUnaryOp::SignExtendWordsToDoublewords
         | SseUnaryOp::ZeroExtendBytesToWords

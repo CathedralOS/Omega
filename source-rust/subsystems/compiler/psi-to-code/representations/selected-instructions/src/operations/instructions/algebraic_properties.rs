@@ -325,7 +325,7 @@ const fn sse_binary(operation: SseIntegerOp) -> AlgebraicProperties {
         Xor => XOR.cheap().x86(X86::Sse2),
         AddFloat32 | SubFloat32 | MulFloat32 => VALUE,
         SadUnsignedBytes => DIFFERENCE.x86(X86::Sse2),
-        UnpackLowQuadwords => VALUE.x86(X86::Sse2),
+        UnpackLowDoublewords | UnpackLowQuadwords => VALUE.x86(X86::Sse2),
         MinWordsSigned | MaxWordsSigned => MIN_MAX.cheap().x86(X86::Sse2),
         MinWordsUnsigned | MinDoublewordsUnsigned => AND.cheap().x86(X86::Sse4_1),
         MaxWordsUnsigned | MaxDoublewordsUnsigned => OR.cheap().x86(X86::Sse4_1),
@@ -336,7 +336,7 @@ const fn sse_binary(operation: SseIntegerOp) -> AlgebraicProperties {
 const fn sse_unary(operation: SseUnaryOp) -> AlgebraicProperties {
     use SseUnaryOp::*;
     match operation {
-        SplatFloat32 => VALUE,
+        SplatFloat32 | SwapQuadwords => VALUE,
         AbsWords | AbsDoublewords => VALUE.x86(X86::Ssse3),
         SignExtendWordsToDoublewords | ZeroExtendBytesToWords | ZeroExtendBytesToDoublewords => {
             VALUE.x86(X86::Sse4_1)
@@ -894,7 +894,6 @@ impl SelectedInstructionKind {
             | Self::PackedSubU8x32Reg => SUBTRACT.cheap().x86(Avx2),
             Self::PackedBitSelectI16x8Reg
             | Self::PackedCmpGeU16x8Reg
-            | Self::PackedHighToGpr64
             | Self::PackedLaneToGpr { .. }
             | Self::PackedWidenHighU8x16ToI16x8Reg
             | Self::PackedMulAddI16x8Reg
@@ -956,6 +955,7 @@ impl SelectedInstructionKind {
             | Self::PackedDivF32x4Reg
             | Self::PackedDivF64x2Reg
             | Self::PackedFromGpr64Pair
+            | Self::PackedHighToGpr64
             | Self::PackedMaterializeZero
             | Self::PackedMaxF32x4Reg
             | Self::PackedMaxF64x2Reg
@@ -1078,14 +1078,8 @@ impl SelectedInstructionKind {
             | Self::PackedStore256Frame { .. }
             | Self::PackedStore256Indexed { .. } => BLOCKED.x86(Avx),
             Self::PackedCmpEqU8x16
-            | Self::PackedLoad32ZeroExtend { .. }
-            | Self::PackedLoad32ZeroExtendIndexed
-            | Self::PackedLoad64ZeroExtend { .. }
             | Self::PackedLoadI16x4ZeroExtend
             | Self::PackedMovemaskU8x16
-            | Self::PackedStore32 { .. }
-            | Self::PackedStore32Indexed
-            | Self::PackedStore64 { .. }
             | Self::PackedUsdotAddU8I8x16ToI32x4 => BLOCKED.x86(Avx).arm(Arm::Neon),
             Self::PackedBroadcastLoad128To256 { .. } | Self::PackedBroadcastLoad64To256 { .. } => {
                 BLOCKED.x86(Avx2)
@@ -1101,9 +1095,15 @@ impl SelectedInstructionKind {
             Self::PackedSha256Message1 | Self::PackedSha256Message2 | Self::PackedSha256Rounds2 => {
                 BLOCKED.x86(X86::ShaNi)
             }
-            // These MOVD, MOVQ and MOVDQU forms allow legacy encodings.
+            // These MOVD, MOVQ and MOVDQU forms use legacy SSE2 encodings (promoted to VEX when AVX is proved).
             Self::PackedLoad32ScaledIndexed { .. } => BLOCKED.x86(X86::Sse2),
-            Self::PackedLoad128 { .. }
+            Self::PackedLoad32ZeroExtend { .. }
+            | Self::PackedLoad32ZeroExtendIndexed
+            | Self::PackedLoad64ZeroExtend { .. }
+            | Self::PackedStore32 { .. }
+            | Self::PackedStore32Indexed
+            | Self::PackedStore64 { .. }
+            | Self::PackedLoad128 { .. }
             | Self::PackedLoad128Indexed { .. }
             | Self::PackedStore128 { .. }
             | Self::PackedStore128Indexed { .. }

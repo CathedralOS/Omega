@@ -307,9 +307,7 @@ impl PreparedSelectedOptimization {
             let profile = base_contracts
                 .profile()
                 .unwrap_or(target::TargetProfile::LinuxX64);
-            target::target_cpu_feature_policies(profile, deployment, &[])
-                .ok()
-                .flatten()
+            base_contracts.x86_feature_policies(profile)
         } else {
             None
         };

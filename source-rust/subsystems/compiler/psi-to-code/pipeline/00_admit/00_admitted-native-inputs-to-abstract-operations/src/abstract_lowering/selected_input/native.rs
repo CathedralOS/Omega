@@ -18,6 +18,7 @@ pub struct VerifiedNativeArtifactInput {
 pub struct NativeExecutionSelection<'request> {
     // Target and post-terminal optimization knobs.
     pub x86_features: target::X86FeatureSet,
+    pub x86_disabled_features: target::X86FeatureSet,
     pub fuse_loops: bool,
     pub hoist_loop_lengths: bool,
     // Checked scope and provider/callback bindings (`scope: None` triggers full-module layout admission).
@@ -34,12 +35,14 @@ impl<'request> NativeExecutionSelection<'request> {
         scope: &'request crate::abstract_lowering::NativeExecutionScope,
         plans: &'request build_providers::selections::SelectedProviderPlanFacts,
         x86_features: target::X86FeatureSet,
+        x86_disabled_features: target::X86FeatureSet,
         fuse_loops: bool,
         hoist_loop_lengths: bool,
         scalar_applications: Option<super::NativeScalarApplications<'request>>,
     ) -> Self {
         Self {
             x86_features,
+            x86_disabled_features,
             fuse_loops,
             hoist_loop_lengths,
             scope: Some(scope),
@@ -237,6 +240,7 @@ impl<'request> NativeScopePreparation<'request> {
             Some(verified_optimization_input::NativeLoweringSelection {
                 target: selections,
                 x86_features: selection.x86_features,
+                x86_disabled_features: selection.x86_disabled_features,
                 scalar_applications: scalar_applications.cloned(),
                 scope: scope.cloned().map(std::sync::Arc::new),
                 provider_closure: scope.map_or_else(
