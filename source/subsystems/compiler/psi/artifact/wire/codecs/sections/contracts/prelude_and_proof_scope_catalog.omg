@@ -68,6 +68,9 @@ public data QualifiedField [copy] {
 }
 
 public data QualificationRows [copy] {
+    has_secret_storage: bool8;
+    field_rows_start: u64;
+    primitive_rows_start: u64;
     returns_start: u64;
     returns_end: u64;
     has_issuance: bool8;

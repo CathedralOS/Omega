@@ -71,6 +71,8 @@ machine build(
     TestGroup::tag(dispatch_tests, "psisync");
     let placed_scalar_tests: TestGroup = builder.tests.group::<|placed_scalar_test|::PlacedScalarTests::run, |etest|::with_engine_bufs>();
     TestGroup::tag(placed_scalar_tests, "placed_scalar");
+    let secrecy_tests: TestGroup = builder.tests.group::<|etest|::EngineTests::secrecy, |etest|::with_engine_bufs>();
+    TestGroup::tag(secrecy_tests, "secrecy");
     let operations_safety_tests: TestGroup = builder.tests.group::<|etest|::EngineTests::ops_safety, |etest|::with_engine_bufs>();
     TestGroup::tag(operations_safety_tests, "ops_safety");
     let packed_simd_tests: TestGroup = builder.tests.group::<|etest|::EngineTests::packed_simd, |etest|::with_engine_bufs>();

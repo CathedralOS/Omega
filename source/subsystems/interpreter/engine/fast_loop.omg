@@ -739,7 +739,7 @@ machine exec_fast_direct_call(
                 true -> resolve_machine_sig(semantic, machines, interpreter, fast.a),
                 false -> existing_sig
             };
-            match sig.status == |storage|::SIG_STATUS_FAST && sig.scalar_count == fast.aux_a && sig.struct_count == fast.aux_b {
+            match !interpreter.secret_mode && sig.status == |storage|::SIG_STATUS_FAST && sig.scalar_count == fast.aux_a && sig.struct_count == fast.aux_b {
                 false -> false,
                 true -> {
                     let first_scalar: |storage|::ScalarLookupResult = match fast.aux_a >= 1u8 {
@@ -1549,6 +1549,7 @@ const HOT_DIR_WIN_SIZE: u64 = 128u64;
 const HOT_MAX_DIR_EPOCH: u32 = 4294967290u32;
 
 data HotCursor [copy] {
+    secret_mode: bool8;
     fidx: u64;
     // Lowest active frame visited in this burst, including any callers
     // resumed by returns. Suspended ancestors already have wire cursors.
@@ -2767,8 +2768,8 @@ machine hot_direct_call_fast(
             let entry_slot: u64 = sig.entry_block_slot as u64;
             let directory_ok: bool8 = (scalar_count == 0u8 || sig.sc0_id < mutable_directory.length) && (structural_count < 1u8 || sig.st0_place < mutable_directory.length)
                 && (structural_count < 2u8 || sig.st1_place < mutable_directory.length);
-            match sig.status == |storage|::SIG_STATUS_FAST && sig.scalar_count == scalar_count && sig.struct_count == structural_count && entry_slot < blocks_read_only.length
-                    && directory_ok {
+            match !cursor.secret_mode && sig.status == |storage|::SIG_STATUS_FAST && sig.scalar_count == scalar_count && sig.struct_count == structural_count
+                    && entry_slot < blocks_read_only.length && directory_ok {
                 false -> false,
                 true -> {
                     let first_scalar_index: u64 = match scalar_count == 1u8 {
@@ -2922,8 +2923,8 @@ machine hot_exec_direct_call(
             let directory_ok: bool8 = (fast.aux_a < 1u8 || sig.sc0_id < mutable_directory.length) && (fast.aux_a < 2u8 || sig.sc1_id < mutable_directory.length)
                 && (fast.aux_b < 1u8 || sig.st0_place < mutable_directory.length) && (fast.aux_b < 2u8 || sig.st1_place < mutable_directory.length)
                 && (fast.aux_b < 3u8 || sig.st2_place < mutable_directory.length);
-            match sig.status == |storage|::SIG_STATUS_FAST && sig.scalar_count == fast.aux_a && sig.struct_count == fast.aux_b && entry_slot < blocks_read_only.length
-                    && sc_room && pl_room && directory_ok {
+            match !cursor.secret_mode && sig.status == |storage|::SIG_STATUS_FAST && sig.scalar_count == fast.aux_a && sig.struct_count == fast.aux_b
+                    && entry_slot < blocks_read_only.length && sc_room && pl_room && directory_ok {
                 false -> false,
                 true -> {
                     let s0_di: u64 = cursor.dir_base +% fast.d;
@@ -6167,7 +6168,7 @@ machine run_hoisted_hot_burst(
     let mutable_frames: @mutable [|storage|::CallFrame] = |dynamic_buffer|::as_mut_slice::<|storage|::CallFrame>(@mutable interpreter.frames);
     let mutable_cells: @mutable [|storage|::LeafCell] = |dynamic_buffer|::as_mut_slice::<|storage|::LeafCell>(@mutable interpreter.cells);
     let mutable_views: @mutable [|storage|::ByteFieldCell] = |dynamic_buffer|::as_mut_slice::<|storage|::ByteFieldCell>(@mutable interpreter.byte_fields);
-    match frame_index < mutable_frames.length && !interpreter.has_place_quals && mutable_frames[frame_index].cleanup_mode == |storage|::CLEANUP_NONE
+    match !interpreter.secret_mode && frame_index < mutable_frames.length && !interpreter.has_place_quals && mutable_frames[frame_index].cleanup_mode == |storage|::CLEANUP_NONE
             && interpreter.work.usage.attribution.populated < 1000000u64 && interpreter.scalar_top == mutable_frames[frame_index].scalar_base +% mutable_frames[frame_index].scalar_count
             && interpreter.place_top == mutable_frames[frame_index].place_base +% mutable_frames[frame_index].place_count {
         false -> {},
@@ -6180,6 +6181,7 @@ machine run_hoisted_hot_burst(
             };
             let work_left: u64 = hot_min_u64(remaining_total, hot_min_u64(remaining_pay, remaining_budget));
             mutable cursor: HotCursor = HotCursor {
+                secret_mode: interpreter.secret_mode,
                 fidx: frame_index,
                 first_frame: frame_index,
                 machine_idx: mutable_frames[frame_index].machine_idx,
@@ -6261,9 +6263,10 @@ machine resume_fast_frame(
     terminates?
 {
     let frames_read_only: @[|storage|::CallFrame] = |dynamic_buffer|::as_slice::<|storage|::CallFrame>(@interpreter.frames);
-    let selected_outcome: |engine|::RunEvent = match interpreter.frame_depth > 0u64 && interpreter.frame_depth <= frames_read_only.length {
-        false -> |engine|::RunEvent::Malformed { code: 120u8 },
-        true -> {
+    let selected_outcome: |engine|::RunEvent = match {
+        interpreter.secret_mode -> |engine|::step_until_event_slow(semantic, summary, tables, catalog_buffers, interpreter, calls, pending),
+        interpreter.frame_depth == 0 || interpreter.frame_depth > frames_read_only.length -> |engine|::RunEvent::Malformed { code: 120u8 },
+        _ -> {
             let fidx0: u64 = interpreter.frame_depth - 1u64;
             let cleanup_mode0: u8 = frames_read_only[fidx0].cleanup_mode;
             match cleanup_mode0 != |storage|::CLEANUP_NONE {

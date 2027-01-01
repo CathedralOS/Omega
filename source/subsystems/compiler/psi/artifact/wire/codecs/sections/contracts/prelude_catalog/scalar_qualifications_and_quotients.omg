@@ -602,6 +602,7 @@ public machine decode_scalar_qualifications(
         true -> |wire|::read_bounded_count(@mutable reader, bytes, 1u64),
         false -> |wire|::ReadU64Result { status: sets_status, value: 0u64 }
     };
+    rows.field_rows_start = reader.offset;
     let fields_status: u8 = match field_count.status == |codec|::CODEC_OK {
         true -> read_qualified_rows(@mutable rows, true, @mutable reader, bytes, field_count.value, false, 0u64),
         false -> field_count.status
@@ -610,6 +611,7 @@ public machine decode_scalar_qualifications(
         true -> |wire|::read_bounded_count(@mutable reader, bytes, 1u64),
         false -> |wire|::ReadU64Result { status: fields_status, value: 0u64 }
     };
+    rows.primitive_rows_start = reader.offset;
     let primitives_status: u8 = match primitive_count.status == |codec|::CODEC_OK {
         true -> read_qualified_rows(@mutable rows, false, @mutable reader, bytes, primitive_count.value, false, 0u64),
         false -> primitive_count.status
@@ -946,6 +948,7 @@ public machine decode_scalar_qualifications(
                             secrecy.value > 1u8 -> |codec|::CODEC_ERR_INVALID_TAG,
                             _ -> |codec|::CODEC_OK
                         };
+                        rows.has_secret_storage = rows.has_secret_storage || secrecy.value == 1u8;
                         match field && row_status == |codec|::CODEC_OK && qual_set.value != 0 && rows.field_count < rows.fields.length {
                             true -> {
                                 rows.fields[rows.field_count] = |cat_root|::QualifiedField {
