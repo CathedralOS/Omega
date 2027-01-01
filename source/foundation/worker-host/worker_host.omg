@@ -43,6 +43,12 @@ public data WorkerBatchPlan [copy] {
     runs_inline: bool8;
 }
 
+public data WorkerSlice [copy] {
+    worker_index: u64;
+    start_item: u64;
+    end_item: u64;
+}
+
 public data WorkerDispatchSummary [copy] {
     started_workers: u64;
     total_tickets: u64;
@@ -168,6 +174,41 @@ public machine plan_worker_batch(
                         runs_inline: false
                     }
                 }
+            }
+        }
+    };
+    outcome
+}
+
+public machine plan_worker_slice(
+    plan: WorkerBatchPlan,
+    worker_index: u64
+) -> WorkerSlice
+    ensures result.start_item <= result.end_item && result.end_item <= plan.total_items
+    reaches none
+{
+    let outcome: WorkerSlice = match plan.total_items == 0u64 || plan.active_workers == 0u64 || worker_index >= plan.active_workers {
+        true -> WorkerSlice { worker_index: worker_index, start_item: 0u64, end_item: 0u64 },
+        false -> {
+            let base: u64 = plan.total_items / plan.active_workers;
+            let remainder: u64 = plan.total_items % plan.active_workers;
+            let extra_before: u64 = match worker_index < remainder {
+                true -> worker_index,
+                false -> remainder
+            };
+            let slice_length: u64 = match worker_index < remainder {
+                true -> base +| 1u64,
+                false -> base
+            };
+            let start_item: u64 = (worker_index *| base) +| extra_before;
+            let end_item: u64 = start_item +| slice_length;
+            match start_item <= end_item && end_item <= plan.total_items {
+                true -> WorkerSlice {
+                        worker_index: worker_index,
+                        start_item: start_item,
+                        end_item: end_item
+                    },
+                false -> WorkerSlice { worker_index: worker_index, start_item: 0u64, end_item: 0u64 }
             }
         }
     };

@@ -1,0 +1,176 @@
+// Integration tests for wiring `{omega_worker_host}` into hosted multi-target
+// compilation (`commands/compile/compile.omg`) and registered-test cohort
+// planning (`project_build/testing/build_tests.omg`).
+
+use commands/compile/compile.omg as compile_cmd;
+use project_build/testing/build_tests.omg as build_tests_cmd;
+use {omega_worker_host}/worker_host.omg;
+
+public trait CompileWorkerHostTests {
+    machine run()
+        crashes? Trap;
+}
+
+public data CompileWorkerHostTestFn = machine() crashes? Trap;
+
+public machine run_compile_worker_host_test<const Test: CompileWorkerHostTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+    ensures condition
+{
+    transition condition {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+        ensures false
+    {
+        crash Trap;
+    }
+}
+
+machine verify_compile_slices_cover_all(
+    schedule: |compile_cmd|::TargetBatchSchedule,
+    worker_index: u64,
+    expected_start: u64
+) -> u64
+    requires worker_index <= schedule.slice_count
+    terminates by schedule.slice_count - worker_index
+    crashes? Trap
+{
+    let outcome: u64 = match worker_index == schedule.slice_count {
+        true -> expected_start,
+        false -> {
+            let slice: |worker_host|::WorkerSlice = |compile_cmd|::target_compile_slice(schedule, worker_index);
+            require_true(slice.worker_index == worker_index);
+            require_true(slice.start_item == expected_start);
+            require_true(slice.end_item > slice.start_item);
+            require_true(slice.end_item <= schedule.batch.total_items);
+            verify_compile_slices_cover_all(schedule, worker_index + 1u64, slice.end_item)
+        }
+    };
+    outcome
+}
+
+machine verify_test_cohort_slices_cover_all(
+    plan: |build_tests_cmd|::TestCohortPlan,
+    worker_index: u64,
+    expected_start: u64
+) -> u64
+    requires worker_index <= plan.slice_count
+    terminates by plan.slice_count - worker_index
+    crashes? Trap
+{
+    let outcome: u64 = match worker_index == plan.slice_count {
+        true -> expected_start,
+        false -> {
+            let slice: |worker_host|::WorkerSlice = |build_tests_cmd|::test_cohort_slice(plan, worker_index);
+            require_true(slice.worker_index == worker_index);
+            require_true(slice.start_item == expected_start);
+            require_true(slice.end_item > slice.start_item);
+            require_true(slice.end_item <= plan.batch.total_items);
+            verify_test_cohort_slices_cover_all(plan, worker_index + 1u64, slice.end_item)
+        }
+    };
+    outcome
+}
+
+public machine test_compile_target_batch_worker_budget_and_slices()
+    satisfies CompileWorkerHostTests::run
+    crashes? Trap
+{
+    // Negative twin 1: worker_count == 0 clamps cleanly to 1 and runs inline.
+    let zero_workers: |compile_cmd|::TargetBatchSchedule = |compile_cmd|::plan_target_compile_batch(6u64, false, 0u64, 0u64, 64u64);
+    require_true(zero_workers.worker_budget == 1u64);
+    require_true(zero_workers.batch.runs_inline);
+    require_true(zero_workers.batch.active_workers == 1u64);
+    require_true(zero_workers.slice_count == 1u64);
+    require_true(verify_compile_slices_cover_all(zero_workers, 0u64, 0u64) == 6u64);
+
+    // Negative twin 2: worker_count > HARD_MAX_WORKERS (64) clamps cleanly to 64.
+    let overcap: |compile_cmd|::TargetBatchSchedule = |compile_cmd|::plan_target_compile_batch(100u64, true, 128u64, 8u64, 128u64);
+    require_true(overcap.worker_budget == |worker_host|::HARD_MAX_WORKERS);
+    require_true(!overcap.batch.runs_inline);
+    require_true(overcap.batch.active_workers == |worker_host|::HARD_MAX_WORKERS);
+    require_true(overcap.slice_count == |worker_host|::HARD_MAX_WORKERS);
+    require_true(verify_compile_slices_cover_all(overcap, 0u64, 0u64) == 100u64);
+
+    // Negative twin 3: single-target or single-worker batch runs inline.
+    let single_target: |compile_cmd|::TargetBatchSchedule = |compile_cmd|::plan_target_compile_batch(1u64, true, 8u64, 8u64, 64u64);
+    require_true(single_target.batch.runs_inline);
+    require_true(single_target.batch.active_workers == 1u64);
+    require_true(single_target.slice_count == 1u64);
+    require_true(verify_compile_slices_cover_all(single_target, 0u64, 0u64) == 1u64);
+
+    let single_worker: |compile_cmd|::TargetBatchSchedule = |compile_cmd|::plan_target_compile_batch(5u64, true, 1u64, 8u64, 64u64);
+    require_true(single_worker.batch.runs_inline);
+    require_true(single_worker.batch.active_workers == 1u64);
+    require_true(verify_compile_slices_cover_all(single_worker, 0u64, 0u64) == 5u64);
+
+    // Empty batch has 0 slices and runs inline.
+    let empty_batch: |compile_cmd|::TargetBatchSchedule = |compile_cmd|::plan_target_compile_batch(0u64, true, 8u64, 8u64, 64u64);
+    require_true(empty_batch.batch.runs_inline && empty_batch.slice_count == 0u64);
+
+    // Positive twin 4: multi-target batch with worker_count > 1 plans deterministic disjoint slices.
+    let multi_targets: |compile_cmd|::TargetBatchSchedule = |compile_cmd|::plan_target_compile_batch(15u64, true, 4u64, 8u64, 64u64);
+    require_true(!multi_targets.batch.runs_inline);
+    require_true(multi_targets.batch.active_workers == 4u64);
+    require_true(multi_targets.slice_count == 4u64);
+    require_true(verify_compile_slices_cover_all(multi_targets, 0u64, 0u64) == 15u64);
+
+    // Fewer targets than workers caps active workers at target count.
+    let capped_targets: |compile_cmd|::TargetBatchSchedule = |compile_cmd|::plan_target_compile_batch(3u64, true, 8u64, 8u64, 64u64);
+    require_true(!capped_targets.batch.runs_inline);
+    require_true(capped_targets.batch.active_workers == 3u64);
+    require_true(capped_targets.slice_count == 3u64);
+    require_true(verify_compile_slices_cover_all(capped_targets, 0u64, 0u64) == 3u64);
+    let oob_slice: |worker_host|::WorkerSlice = |compile_cmd|::target_compile_slice(capped_targets, 3u64);
+    require_true(oob_slice.start_item == 0u64 && oob_slice.end_item == 0u64);
+}
+
+public machine test_build_tests_cohort_worker_budget_and_slices()
+    satisfies CompileWorkerHostTests::run
+    crashes? Trap
+{
+    // Negative twin 1: worker_count == 0 clamps cleanly to 1 and runs inline.
+    let zero_workers: |build_tests_cmd|::TestCohortPlan = |build_tests_cmd|::plan_test_cohort(12u64, false, 0u64, 0u64, 64u64);
+    require_true(zero_workers.worker_budget == 1u64);
+    require_true(zero_workers.batch.runs_inline);
+    require_true(zero_workers.batch.active_workers == 1u64);
+    require_true(verify_test_cohort_slices_cover_all(zero_workers, 0u64, 0u64) == 12u64);
+
+    // Negative twin 2: worker_count > HARD_MAX_WORKERS (64) clamps cleanly to 64.
+    let overcap: |build_tests_cmd|::TestCohortPlan = |build_tests_cmd|::plan_test_cohort(130u64, true, 256u64, 16u64, 256u64);
+    require_true(overcap.worker_budget == |worker_host|::HARD_MAX_WORKERS);
+    require_true(!overcap.batch.runs_inline);
+    require_true(overcap.batch.active_workers == |worker_host|::HARD_MAX_WORKERS);
+    require_true(verify_test_cohort_slices_cover_all(overcap, 0u64, 0u64) == 130u64);
+
+    // Negative twin 3: single-item or single-worker cohort executes inline.
+    let single_test: |build_tests_cmd|::TestCohortPlan = |build_tests_cmd|::plan_test_cohort(1u64, true, 8u64, 8u64, 64u64);
+    require_true(single_test.batch.runs_inline && single_test.batch.active_workers == 1u64 && single_test.slice_count == 1u64);
+    require_true(verify_test_cohort_slices_cover_all(single_test, 0u64, 0u64) == 1u64);
+
+    let single_worker: |build_tests_cmd|::TestCohortPlan = |build_tests_cmd|::plan_test_cohort(9u64, true, 1u64, 8u64, 64u64);
+    require_true(single_worker.batch.runs_inline && single_worker.batch.active_workers == 1u64 && single_worker.slice_count == 1u64);
+    require_true(verify_test_cohort_slices_cover_all(single_worker, 0u64, 0u64) == 9u64);
+
+    // Positive twin 4: multi-item cohort with worker_count > 1 plans disjoint contiguous slices.
+    let multi_cohort: |build_tests_cmd|::TestCohortPlan = |build_tests_cmd|::plan_test_cohort(10u64, true, 4u64, 8u64, 64u64);
+    require_true(!multi_cohort.batch.runs_inline && multi_cohort.batch.active_workers == 4u64 && multi_cohort.slice_count == 4u64);
+    require_true(verify_test_cohort_slices_cover_all(multi_cohort, 0u64, 0u64) == 10u64);
+    let oob_slice: |worker_host|::WorkerSlice = |build_tests_cmd|::test_cohort_slice(multi_cohort, 4u64);
+    require_true(oob_slice.start_item == 0u64 && oob_slice.end_item == 0u64);
+}
