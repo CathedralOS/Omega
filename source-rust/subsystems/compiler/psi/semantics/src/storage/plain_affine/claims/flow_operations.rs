@@ -380,6 +380,14 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                                 Error::malformed("claim store has no exact destination carrier")
                             })?;
                     let expected_paths = self.catalogues.paths(destination_type.id)?;
+                    let intact_call = value.path.is_empty()
+                        && expected_paths.len() > 1
+                        && self
+                            .guarded_calls
+                            .binary_search_by_key(&value.place, |&(place, _)| place)
+                            .ok()
+                            .and_then(|slot| self.fresh_results.get(self.guarded_calls[slot].1))
+                            .is_some_and(|bindings| state.matches_bindings(value.place, bindings));
                     if lent_input(destination)? {
                         if !expected_paths.is_empty() && value.access != StructuralAccess::Owned {
                             return Err(Error::Violation {
@@ -405,6 +413,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                             is_partial_initializer,
                             path_crossed_referent,
                             active_case,
+                            intact_call,
                         )?;
                         return Ok(());
                     }
@@ -439,6 +448,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                                 is_partial_initializer,
                                 path_crossed_referent,
                                 active_case,
+                                false,
                             )?;
                         }
                         return Ok(());
@@ -472,6 +482,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                         is_partial_initializer,
                         path_crossed_referent,
                         active_case,
+                        intact_call,
                     )?;
                     Self::relocate(state, &value, destination, &selected)?;
                 }
@@ -1080,6 +1091,7 @@ fn validate_store_claim_frontier(
     is_partial_initializer: bool,
     path_crossed_referent: bool,
     active_case: Option<semantic_vocabulary::StructuralCaseId>,
+    intact_call: bool,
 ) -> Result<(), Error> {
     if expected_paths.is_empty() {
         if !actual_paths.is_empty() {
@@ -1128,6 +1140,18 @@ fn validate_store_claim_frontier(
     let Some(cases) = destination_type.shape.sum_cases() else {
         return Ok(());
     };
+    // Before dispatch a call carries one guarded catalogue, not simultaneous
+    // ownership of all the payloads. Require the original identities and
+    // exact destination coverage before transferring it intact.
+    if intact_call
+        && active_case.is_none()
+        && actual_paths.len() == expected_paths.len()
+        && expected_paths
+            .iter()
+            .all(|path| actual_paths.contains(&path.as_ref()))
+    {
+        return Ok(());
+    }
     let mut inferred_case: Option<semantic_vocabulary::StructuralCaseId> = None;
     for actual in actual_paths {
         if let Some(Path::Case(case_id)) = actual.first() {
@@ -1183,4 +1207,38 @@ fn validate_store_claim_frontier(
         }
     }
     Ok(())
+}
+
+#[test]
+fn store_preserves_only_an_intact_unselected_call_catalogue() {
+    use semantic_vocabulary::StructuralCaseId;
+    use terminal_psi::{StructuralCaseDeclaration, StructuralTypeShape, TerminalIdentityIndex};
+
+    let mut types = super::super::tests::reconvergence_types();
+    let owner = &mut types[1];
+    let fields = owner.shape.direct_fields().unwrap();
+    let mut expected: Vec<Arc<[Path]>> = Vec::new();
+    let mut cases = Vec::new();
+    for ordinal in 1..=2 {
+        let id = StructuralCaseId::new(ordinal).unwrap();
+        let field = fields[ordinal as usize - 1].clone();
+        expected.push(Arc::from([Path::Case(id), Path::Field(field.identity)]));
+        cases.push(StructuralCaseDeclaration {
+            declaration_identity: Default::default(),
+            id,
+            identity: TerminalIdentityIndex(ordinal as u32 + 7),
+            fields: vec![field],
+        });
+    }
+    owner.shape = StructuralTypeShape::Sum { cases };
+    let first = StructuralCaseId::new(1).unwrap();
+    let all = [expected[0].as_ref(), expected[1].as_ref()];
+    let check = |actual: &[&[Path]], selected, intact| {
+        validate_store_claim_frontier(owner, &expected, actual, false, false, selected, intact)
+    };
+    check(&all, None, true).unwrap();
+    assert!(check(&all, None, false).is_err());
+    assert!(check(&all, Some(first), true).is_err());
+    check(&all[..1], Some(first), false).unwrap();
+    assert!(check(&all[1..], Some(first), false).is_err());
 }

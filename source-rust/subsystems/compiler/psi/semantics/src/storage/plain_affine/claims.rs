@@ -342,6 +342,8 @@ pub(super) struct Flow<'shared, 'types> {
     mode: Mode,
     catalogues: CatalogueLedger<'shared, 'types>,
     fresh_results: BindingTable<OperationId>,
+    /// Only calls with claims on distinct alternatives. The bindings remain in fresh_results.
+    guarded_calls: Box<[(PlaceId, OperationId)]>,
     /// Publication: fresh names for each runtime-indexed stable store, by
     /// path relative to its array field.
     indexed_reserved: BindingTable<OperationId>,
