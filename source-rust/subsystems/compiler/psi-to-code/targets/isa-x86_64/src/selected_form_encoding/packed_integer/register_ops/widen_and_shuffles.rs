@@ -72,30 +72,35 @@ pub(super) fn try_spec(
                 let [state, source_xmm, words, result] = resolve_xmms::<4>(physical, operands)?;
                 match round {
                     Sha256Rounds2 => {
-                        // The constraint reserves XMM0..3. XMM0 is the implicit
-                        // message input. Use XMM1 for the destructive state so
-                        // the allocated output may overlap any source.
-                        if [state, source_xmm, words, result]
-                            .into_iter()
-                            .any(|register| register < 2)
-                        {
-                            return Err(Error::EncodedFormMismatch);
+                        // The allocator can use any of the four clobbers
+                        // as an input on its last use. Save the right input
+                        // if loading the implicit message would destroy it.
+                        let mut sequence = Vec::with_capacity(5);
+                        let source_xmm = if source_xmm == 0 && words != 0 {
+                            let [saved] = pick_xmm_scratches(4, &[0, state, words]);
+                            sequence.push(xmm2!(CopyPacked, saved, source_xmm));
+                            saved
+                        } else {
+                            source_xmm
+                        };
+                        // Capture the old state before writing XMM0. At most
+                        // three registers are excluded at either choice.
+                        let [working] = pick_xmm_scratches(4, &[0, source_xmm, words]);
+                        if state != working {
+                            sequence.push(xmm2!(CopyPacked, working, state));
                         }
-                        Ok(pure_spec(
-                            vec![
-                                xmm2!(CopyPacked, 0, words),
-                                xmm2!(CopyPacked, 1, state),
-                                Insn::Crypto(CryptoInstruction {
-                                    operation: CryptoOperation::Sha256Rounds2,
-                                    destination_xmm: 1,
-                                    source_xmm,
-                                }),
-                                xmm2!(CopyPacked, result, 1),
-                            ],
-                            operands,
-                            3,
-                        )
-                        .with_regs(XMM0_TO_3))
+                        if words != 0 {
+                            sequence.push(xmm2!(CopyPacked, 0, words));
+                        }
+                        sequence.push(Insn::Crypto(CryptoInstruction {
+                            operation: CryptoOperation::Sha256Rounds2,
+                            destination_xmm: working,
+                            source_xmm,
+                        }));
+                        if result != working {
+                            sequence.push(xmm2!(CopyPacked, result, working));
+                        }
+                        Ok(pure_spec(sequence, operands, 3).with_regs(XMM0_TO_3))
                     }
                     Sha256HashUpper | Sha256HashLower | Sha256Schedule1 | ExclusiveOr3
                     | BitClearExclusiveOr => Err(Error::EncodedFormMismatch),
