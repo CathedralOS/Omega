@@ -21,6 +21,7 @@ use forwarded_views.omg as fviews;
 use joins.omg as sj;
 use monotone_bounds.omg as mbounds;
 use recurrence_and_arguments.omg as rec_args;
+use rel_index.omg as ridx;
 use weakening.omg as weak;
 use {lowered_program_names}/values/bindings.omg as lp_bind;
 
@@ -3183,4 +3184,232 @@ public machine test_p1_weakening_prover_escalation_and_arm_map_twins()
                 }
             }
     };
+}
+
+// P2-PERF-JOINS-WAVE157: O(1) epoch-stamped hash indices (`rel_index.omg`),
+// precomputed unsigned/const/compound tables, and recycled scratch across
+// large relational join graphs (positive + fail-closed negative twins).
+public machine test_p2_rel_index_and_large_graph_perf_twins()
+    satisfies SymbolicJoinsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // 1. JoinNodeHashTable: grow/rehash across 160 keys, O(1) hit & miss, O(1) epoch clear.
+    match |ridx|::node_ht_create() {
+        |ridx|::JoinNodeHashTableCreateOutcome::Failed -> require_ok(false),
+        |ridx|::JoinNodeHashTableCreateOutcome::Ok { table as ht_init } -> {
+            mutable ht: |ridx|::JoinNodeHashTable = move ht_init;
+            require_ok(insert_node_ht_range(@mutable ht, 0u32, 160u32));
+            require_ok(verify_node_ht_range(@ht, 0u32, 160u32));
+            // Negative twin: absent key returns REL_IDX_NONE.
+            require_ok(|ridx|::node_ht_lookup(@ht, 999999u32) == |ridx|::REL_IDX_NONE);
+            // O(1) epoch clear invalidates all prior entries cleanly.
+            |ridx|::node_ht_clear(@mutable ht);
+            require_ok(|ridx|::node_ht_lookup(@ht, 1000u32) == |ridx|::REL_IDX_NONE);
+            require_ok(|ridx|::node_ht_insert(@mutable ht, 42u32, 7u32));
+            require_ok(|ridx|::node_ht_lookup(@ht, 42u32) == 7u32);
+            |ridx|::node_ht_release(move ht);
+        }
+    };
+
+    // 2. JoinCompoundHashTable: bucket chaining + reset epoch invalidation.
+    match |ridx|::comp_ht_create() {
+        |ridx|::JoinCompoundHashTableCreateOutcome::Failed -> require_ok(false),
+        |ridx|::JoinCompoundHashTableCreateOutcome::Ok { table as cht_init } -> {
+            mutable cht: |ridx|::JoinCompoundHashTable = move cht_init;
+            require_ok(|ridx|::comp_ht_reset(@mutable cht, 8u64));
+            let h1: u64 = |ridx|::comp_ht_hash(25u8, 1u8, 1u32, 0u16, 10u32, 20u32);
+            let h2: u64 = |ridx|::comp_ht_hash(25u8, 1u8, 1u32, 0u16, 30u32, 40u32);
+            require_ok(|ridx|::comp_ht_insert(@mutable cht, h1, 0u32));
+            require_ok(|ridx|::comp_ht_insert(@mutable cht, h1, 1u32));
+            require_ok(|ridx|::comp_ht_head(@cht, h1) == 1u32);
+            require_ok(|ridx|::comp_ht_next_at(@cht, 1u32) == 0u32);
+            require_ok(|ridx|::comp_ht_head(@cht, h2) == |ridx|::REL_IDX_NONE);
+            require_ok(|ridx|::comp_ht_reset(@mutable cht, 4u64));
+            require_ok(|ridx|::comp_ht_head(@cht, h1) == |ridx|::REL_IDX_NONE);
+            |ridx|::comp_ht_release(move cht);
+        }
+    };
+
+    // 3. Large unsigned order + equality + compound congruence join graph (32-node chain):
+    // verifies 0 <= v_31 and v_0 <= v_31 and (v_0 + 1 == v_alias + 1) across 2 arrivals
+    // with recycled JoinCheckScratch, and fails closed on unproved reverse v_31 < v_0!
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> require_ok(false),
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } ->
+            match |sj|::dominance_row_index_create() {
+                |sj|::DominanceRowIndexCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move arena_init);
+                    require_ok(false);
+                },
+                |sj|::DominanceRowIndexCreateOutcome::Ok { index as idx_init } ->
+                    match |sj|::join_plan_create() {
+                        |sj|::JoinPlanCreateOutcome::Failed -> {
+                            |sj|::dominance_row_index_release(move idx_init);
+                            |sa|::symbolic_arena_release(move arena_init);
+                            require_ok(false);
+                        },
+                        |sj|::JoinPlanCreateOutcome::Ok { plan as plan_init } -> {
+                            mutable arena: |sa|::SymbolicPropArena = move arena_init;
+                            mutable dom_index: |sj|::DominanceRowIndex = move idx_init;
+                            mutable plan: |sj|::JoinPlan = move plan_init;
+                            run_large_chain_test(@mutable arena, @mutable dom_index, @mutable plan);
+                            |sj|::join_plan_release(move plan);
+                            |sj|::dominance_row_index_release(move dom_index);
+                            |sa|::symbolic_arena_release(move arena);
+                        }
+                    }
+            }
+    };
+
+    machine insert_node_ht_range(
+        ht: @mutable |ridx|::JoinNodeHashTable,
+        cursor: u32,
+        limit: u32
+    ) -> bool8
+        requires cursor <= limit
+        terminates by limit - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        transition cursor == limit {
+            true -> true,
+            false -> step_i(ht, cursor, limit)
+        }
+
+        machine step_i(
+            ht: @mutable |ridx|::JoinNodeHashTable,
+            cursor: u32,
+            limit: u32
+        ) -> bool8
+            requires cursor < limit
+            terminates by limit - cursor
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let ok: bool8 = |ridx|::node_ht_insert(ht, 1000u32 +| cursor, cursor);
+            transition !ok {
+                true -> false,
+                false -> insert_node_ht_range(ht, cursor + 1u32, limit)
+            }
+        }
+    }
+
+    machine verify_node_ht_range(
+        ht: @|ridx|::JoinNodeHashTable,
+        cursor: u32,
+        limit: u32
+    ) -> bool8
+        requires cursor <= limit
+        terminates by limit - cursor
+        reaches none
+    {
+        let hit_ok: bool8 = cursor < limit && |ridx|::node_ht_lookup(ht, 1000u32 +| cursor) == cursor;
+        transition {
+            cursor == limit -> true,
+            !hit_ok -> false,
+            _ -> verify_node_ht_range(ht, cursor + 1u32, limit)
+        }
+    }
+
+    machine push_chain_edges(
+        arena: @mutable |sa|::SymbolicPropArena,
+        dom_index: @mutable |sj|::DominanceRowIndex,
+        scalar_u64: u32,
+        cursor: u32,
+        limit: u32
+    ) -> bool8
+        requires cursor <= limit
+        terminates by limit - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        transition cursor == limit {
+            true -> true,
+            false -> step_e(arena, dom_index, scalar_u64, cursor, limit)
+        }
+
+        machine step_e(
+            arena: @mutable |sa|::SymbolicPropArena,
+            dom_index: @mutable |sj|::DominanceRowIndex,
+            scalar_u64: u32,
+            cursor: u32,
+            limit: u32
+        ) -> bool8
+            requires cursor < limit
+            terminates by limit - cursor
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let va: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 1u32 +| cursor, scalar_u64);
+            let vb: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 2u32 +| cursor, scalar_u64);
+            let rel: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, va, vb);
+            let ok: bool8 = rel != |sa|::SYMBOLIC_NONE && |sj|::dominance_row_index_push_block_fact(dom_index, 0u64, rel);
+            transition !ok {
+                true -> false,
+                false -> push_chain_edges(arena, dom_index, scalar_u64, cursor + 1u32, limit)
+            }
+        }
+    }
+
+    machine run_large_chain_test(
+        arena: @mutable |sa|::SymbolicPropArena,
+        dom_index: @mutable |sj|::DominanceRowIndex,
+        plan: @mutable |sj|::JoinPlan
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let int_u64: u32 = |sa|::symbolic_arena_intern_int_type(
+            arena,
+            |sa|::IntTypeRow {
+                carrier: |lp_val|::INT_CARRIER_FIXED,
+                sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                bits: 64u16
+            }
+        );
+        let scalar_u64: u32 = |sa|::symbolic_arena_intern_scalar_type(
+            arena,
+            |sa|::ScalarTypeRow {
+                kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                float_format: |lp_val|::IEEE_FMT_NONE,
+                int_bits: 64u16,
+                callable_contract_id: 0u64
+            }
+        );
+        require_ok(|sj|::dominance_row_index_init(dom_index, 4u64));
+        // Chain v1 <= v2 <= ... <= v33 (32 edges in entry block 0)
+        require_ok(push_chain_edges(arena, dom_index, scalar_u64, 0u32, 32u32));
+        let v1: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 1u32, scalar_u64);
+        let v33: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 33u32, scalar_u64);
+        let v_alias: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 40u32, scalar_u64);
+        let c0: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, int_u64, 0u64, false);
+        let c1: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, int_u64, 1u64, false);
+        let p_eq_alias: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, v1, v_alias);
+        let add_v1: u32 = |sa|::symbolic_arena_intern_scalar_binary(arena, |st|::SCALAR_KIND_EXACT_ADD, v1, c1, int_u64);
+        let add_al: u32 = |sa|::symbolic_arena_intern_scalar_binary(arena, |st|::SCALAR_KIND_EXACT_ADD, c1, v_alias, int_u64);
+        require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 0u64, p_eq_alias));
+
+        let p_0_le_33: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, c0, v33);
+        let p_1_le_33: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v1, v33);
+        let p_cong: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, add_v1, add_al);
+        let p_bad_rev: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_THAN, v33, v1);
+        let pos_parts: [u32; 3] = [p_0_le_33, p_1_le_33, p_cong];
+        let p_pos_all: u32 = |sa|::symbolic_arena_intern_conjunction(arena, @pos_parts[..]);
+
+        let idom: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+        let allowed_vals: [u32; 3] = [1u32, 33u32, 40u32];
+        let empty_substs: [|sj|::ParamSubstitutionRow; 0] = [];
+        require_ok(|sj|::join_plan_add_block(plan, 4u32, true, p_pos_all, @allowed_vals[..]));
+        require_ok(|sj|::join_plan_add_arrival(plan, 1u32, 2u32, 4u32, 1u32, @empty_substs[..]));
+        require_ok(|sj|::join_plan_add_arrival(plan, 2u32, 3u32, 4u32, 2u32, @empty_substs[..]));
+        require_ok(|sj|::join_plan_prepare_and_infer(arena, plan, @$dom_index, @idom[..], |sj|::DEFAULT_INFERRED_ATOM_BUDGET) == |sj|::JOIN_OK);
+
+        // Positive twin: unsigned 0 <= v33, 32-hop chain v1 <= v33, and commutative compound congruence (v1 + 1 == 1 + v_alias) ALL prove!
+        let fp_ok: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point(arena, plan, @$dom_index, @idom[..]);
+        require_ok(fp_ok.ok && fp_ok.status == |sj|::JOIN_OK);
+
+        // Fail-closed negative twin: reverse strict v33 < v1 MUST be refused!
+        require_ok(|sj|::block_predicates_record_authored(@mutable plan.predicates, 4u32, p_bad_rev, 0u32));
+        let fp_bad: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point(arena, plan, @$dom_index, @idom[..]);
+        require_ok(!fp_bad.ok && fp_bad.status == |sj|::JOIN_ERR_UNPROVED_AUTHORED);
+    }
 }
