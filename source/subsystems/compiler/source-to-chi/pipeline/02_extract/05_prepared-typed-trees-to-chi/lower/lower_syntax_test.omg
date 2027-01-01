@@ -629,6 +629,11 @@ machine check_returned_match(
     |resolved_syntax_side_table|::local_syms_set(resolved, 1, symbol);
     |resolved_syntax_side_table|::expr_syms_set(resolved, 5, symbol);
     |typed_syntax_side_table|::expr_types_set(typed, 5, |typed_syntax_side_table|::TYPE_U64);
+    |expression_values|::expr_spans_set(
+        @mutable tables.expressions,
+        5,
+        |relocation|::SyntaxSourceSpan { span: |relocation|::SyntaxSpan { start: 12, end: 19 }, .. }
+    );
     |expression_values|::expr_path_members_set(@mutable tables.expressions, 0, |identifiers|::ident_missing());
     tables.expressions.path_count = 1;
     |expression_values|::expr_nodes_set(
@@ -665,10 +670,14 @@ machine check_returned_match(
         ..
     };
     |support|::lower_machine_direct("", tables, resolved, typed, prepared, params, clauses, declaration, owner, program);
-    |support|::require_ok(|syntax_lowerer|::is_ok(program) && program.block_count == 4 && program.local_count == 3);
-    let join: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, 3);
-    |support|::require_ok(join.terminator_kind == |lowered_program|::TERM_RETURN && join.exit_origin.statement == 2);
-    |support|::require_ok(join.inst_count == 1 && join.term_val_a == join.inst_start +| 1 && |lowered_program|::insts_at(program, join.inst_start as u64).op == |lowered_program|::OP_BLOCK_PARAM);
+    // Each arm returns its own value, so no block joins them.
+    |support|::require_ok(|syntax_lowerer|::is_ok(program) && program.block_count == 3 && program.local_count == 3);
+    let selected: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, 1);
+    let missed: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, 2);
+    |support|::require_ok(selected.terminator_kind == |lowered_program|::TERM_RETURN && selected.exit_origin.statement == 2);
+    |support|::require_ok(missed.terminator_kind == |lowered_program|::TERM_RETURN && missed.exit_origin.statement == 2);
+    |support|::require_ok(selected.exit_origin.start == 12 && missed.exit_origin.start == 12 && selected.exit_origin.end == 19 && missed.exit_origin.end == 19);
+    |support|::require_ok(selected.term_val_a != |lowered_program|::VALUE_NONE && missed.term_val_a != |lowered_program|::VALUE_NONE && selected.term_val_a != missed.term_val_a);
 
     // A mutable slot retains its normal storage even if returned immediately.
     |control_flow|::stmt_local_data_set(

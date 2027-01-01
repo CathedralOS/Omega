@@ -1148,7 +1148,10 @@ machine field_hint(
                     };
                     let enabled: u128 = mask & (field.raw | selected);
                     let supplied: bool8 = set_bits(model, field.slot, selected, selected, equal);
-                    supplied && field_hint(arena, model, read_base, source, domain, bits, enabled, equal, depth - 1u32)
+                    match supplied {
+                        false -> false,
+                        true -> field_hint(arena, model, read_base, source, domain, bits, enabled, equal, depth - 1u32)
+                    }
                 }
             }
         },
@@ -1736,7 +1739,7 @@ machine collect_prop_dfs(
             let has_child: bool8 = (is_nary && cursor < node.b) || (is_imp && cursor < 2u32);
             match has_child {
                 true -> {
-                    clauses[slot].child_cursor = cursor + 1u32;
+                    clauses[slot].child_cursor = cursor +| 1u32;
                     let child: u32 = match {
                         is_nary -> {
                             let m: |symbolic|::U32HandleLookup = |symbolic|::symbolic_arena_member_at(arena, node, cursor);

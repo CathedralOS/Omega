@@ -9288,6 +9288,91 @@ machine build_registered_test_groups_with_scratch<'a>(
     outcome
 }
 
+machine evaluate_root_with_launch_grants(
+    table: @mutable |launch_grants|::Table,
+    descriptors: @mutable |handles|::Table,
+    root_vm: @mutable |storage|::InterpreterState,
+    plan: @|planner|::SelectedStage,
+    project: @mutable Project,
+    subject_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    library_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    workspace: @mutable |frontend|::Stage06Workspace,
+    build_publication: @mutable |frontend|::ApplicationPublicationWorkspace,
+    artifact_buffer: @mutable [u8],
+    slabs: @mutable |page_slabs|::ProjectStorage,
+    display_path: @[u8],
+    root: @[u8],
+    manifest_path: @[u8],
+    logical_path: @[u8],
+    inventory: @|capture|::Inventory,
+    request: |compile|::ProjectBuildRequest,
+    buffers: @mutable BuildBuffers
+) -> |plan_core|::BuildInputResult
+    reaches |program_launch|::ProgramLaunch + |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let evaluated: |plan_core|::BuildInputResult = match request.grants.allow_program_launch && !blocks? |hosted_activation|::collect(
+            @buffers.directories,
+            table
+        ) {
+        true -> {
+            _ = fail_child(SourceCommand::Build { verbose: request.verbose }, display_path, "cannot install confined Build program grants");
+            |plan_core|::BuildInputResult::ChildFailure
+        },
+        false -> {
+            let started: |plan_core|::BuildInputResult = blocks? evaluate_build_with_grants(
+                plan,
+                logical_path,
+                inventory,
+                @mutable project.build_inputs,
+                @mutable slabs.root,
+                workspace,
+                build_publication,
+                artifact_buffer,
+                @mutable project.execution,
+                descriptors,
+                root_vm,
+                SourceCommand::Build { verbose: request.verbose },
+                display_path,
+                root,
+                @mutable project.children,
+                library_bytes,
+                @mutable project.child,
+                @mutable slabs.child,
+                @mutable slabs.query,
+                buffers,
+                request.grants.allow_network,
+                request.grants.allow_program_launch
+            );
+            let outcome: |plan_core|::BuildInputResult = blocks? drive_root_build_query(
+                table,
+                started,
+                plan.selected_target_profile,
+                library_bytes,
+                project,
+                subject_bytes,
+                workspace,
+                build_publication,
+                artifact_buffer,
+                slabs,
+                root,
+                manifest_path,
+                logical_path,
+                inventory,
+                descriptors,
+                root_vm,
+                buffers
+            );
+
+            outcome
+        }
+    };
+    evaluated
+}
+
 machine run_build_root_stage(
     plan: @|planner|::SelectedStage,
     project: @mutable Project,
@@ -9315,74 +9400,40 @@ machine run_build_root_stage(
         |storage|::CreateStateOutcome::Failed -> |plan_core|::BuildInputResult::Capacity,
         |storage|::CreateStateOutcome::Ok { vm as live_vm } -> {
             mutable root_vm: |storage|::InterpreterState = move live_vm;
-            mutable descriptors: |handles|::Table = |handles|::empty();
-            let outcome: |plan_core|::BuildInputResult = match |launch_grants|::allocate(|hosted_activation|::native_host()) {
-                |launch_grants|::Allocation::Failed -> |plan_core|::BuildInputResult::Capacity,
+            match |launch_grants|::allocate(|hosted_activation|::native_host()) {
+                |launch_grants|::Allocation::Failed -> {
+                    |storage|::release_interpreter_state(move root_vm);
+                    |plan_core|::BuildInputResult::Capacity
+                },
                 |launch_grants|::Allocation::Ready { table as allocated } -> {
+                    mutable descriptors: |handles|::Table = |handles|::empty();
                     mutable table: |launch_grants|::Table = move allocated;
-                    let evaluated: |plan_core|::BuildInputResult = match request.grants.allow_program_launch && !blocks? |hosted_activation|::collect(
-                            @buffers.directories,
-                            @mutable table
-                        ) {
-                        true -> {
-                            _ = fail_child(SourceCommand::Build { verbose: request.verbose }, display_path, "cannot install confined Build program grants");
-                            |plan_core|::BuildInputResult::ChildFailure
-                        },
-                        false -> {
-                            let started: |plan_core|::BuildInputResult = blocks? evaluate_build_with_grants(
-                                plan,
-                                logical_path,
-                                inventory,
-                                @mutable project.build_inputs,
-                                @mutable slabs.root,
-                                workspace,
-                                build_publication,
-                                artifact_buffer,
-                                @mutable project.execution,
-                                @mutable descriptors,
-                                @mutable root_vm,
-                                SourceCommand::Build { verbose: request.verbose },
-                                display_path,
-                                root,
-                                @mutable project.children,
-                                library_bytes,
-                                @mutable project.child,
-                                @mutable slabs.child,
-                                @mutable slabs.query,
-                                buffers,
-                                request.grants.allow_network,
-                                request.grants.allow_program_launch
-                            );
-                            let outcome: |plan_core|::BuildInputResult = blocks? drive_root_build_query(
-                                @table,
-                                started,
-                                plan.selected_target_profile,
-                                library_bytes,
-                                project,
-                                subject_bytes,
-                                workspace,
-                                build_publication,
-                                artifact_buffer,
-                                slabs,
-                                root,
-                                manifest_path,
-                                logical_path,
-                                inventory,
-                                @mutable descriptors,
-                                @mutable root_vm,
-                                buffers
-                            );
-
-                            outcome
-                        }
-                    };
+                    let evaluated: |plan_core|::BuildInputResult = blocks? evaluate_root_with_launch_grants(
+                        @mutable table,
+                        @mutable descriptors,
+                        @mutable root_vm,
+                        plan,
+                        project,
+                        subject_bytes,
+                        library_bytes,
+                        workspace,
+                        build_publication,
+                        artifact_buffer,
+                        slabs,
+                        display_path,
+                        root,
+                        manifest_path,
+                        logical_path,
+                        inventory,
+                        request,
+                        buffers
+                    );
                     |launch_grants|::release(move table);
+                    |handles|::release(move descriptors);
+                    |storage|::release_interpreter_state(move root_vm);
                     evaluated
                 }
-            };
-            |handles|::release(move descriptors);
-            |storage|::release_interpreter_state(move root_vm);
-            outcome
+            }
         }
     };
     selected_outcome
@@ -10649,7 +10700,7 @@ machine authored_identifier(
 ) -> @[u8] {
     let result: @[u8] = match used <= text.length && span.offset <= used && span.length <= used - span.offset {
         true -> @text[span.offset..span.offset + span.length],
-        false -> ""
+        false -> @text[0u64..0u64]
     };
     result
 }

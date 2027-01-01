@@ -112,6 +112,8 @@ const SPAN_STATEMENTS: u8 = 29u8;
 const SPAN_BLOCK: u8 = 30u8;
 const WORK_PREPARED_AGGREGATE: u8 = 31u8;
 const WORK_DECOMPOSE: u8 = 32u8;
+// control.rs::complete_value finishes a returned match inside each arm.
+const WORK_RETURN_VALUE: u8 = 33u8;
 
 machine nested_suspend(
     expressions: @|exprs|::ExpressionTable,
@@ -7687,7 +7689,8 @@ machine classify_compile_time_row(
 }
 
 // Schedule one authored row at a time over the same completed captures.
-// Terminal dispatches exit directly. Match expressions share one join.
+// Terminal dispatches and returned matches exit directly. Other match
+// expressions share one join.
 machine expand_row(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
@@ -7849,20 +7852,21 @@ machine dispatch_read_row(
                 true ->
                     |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_TRANSITION, span.start as u64, span.end as u64, 0u32),
                 false -> {
-                    let join: u32 = match first && !terminal {
+                    let exits: bool8 = terminal || work.kind == WORK_RETURN_VALUE;
+                    let join: u32 = match first && !exits {
                         true -> |lowered_program|::append_block(program),
                         false -> work.local_id
                     };
                     let empty: |relocation|::PageHandle = |relocation|::PageHandle { .. };
-                    match first && !terminal {
+                    match first && !exits {
                         true -> push_work_ext(stack, WORK_VALUE_JOIN, work.handle, empty, join, result, program),
                         false -> {}
                     };
-                    let resume: u8 = match terminal {
+                    let resume: u8 = match exits {
                         true -> work.kind,
                         false -> WORK_MATCH_ROW
                     };
-                    push_work_ext(stack, resume, work.handle, empty, join, offset + 1u32, program);
+                    push_work_ext(stack, resume, work.handle, work.aux_handle, join, offset + 1u32, program);
                 }
             };
         },
@@ -8051,22 +8055,24 @@ machine finish_expand_row(
             );
             let selected: u32 = edges.on_true;
             let missed: u32 = edges.on_false;
-            let join: u32 = match first && !terminal {
+            let returned: bool8 = work.kind == WORK_RETURN_VALUE;
+            let exits: bool8 = terminal || returned;
+            let join: u32 = match first && !exits {
                 true -> |lowered_program|::append_block(program),
                 false -> work.local_id
             };
             let empty: |relocation|::PageHandle = |relocation|::PageHandle { .. };
-            match first && !terminal {
+            match first && !exits {
                 true -> push_work_ext(stack, WORK_VALUE_JOIN, work.handle, empty, join, result, program),
                 false -> {}
             };
             match !last && offset < 4294967295 {
                 true -> {
-                    let resume: u8 = match terminal {
+                    let resume: u8 = match exits {
                         true -> work.kind,
                         false -> WORK_MATCH_ROW
                     };
-                    push_work_ext(stack, resume, work.handle, empty, join, offset + 1, program);
+                    push_work_ext(stack, resume, work.handle, work.aux_handle, join, offset + 1, program);
                     push_work_ext(stack, WORK_SWITCH_BLOCK, empty, empty, missed, 0, program);
                 },
                 false -> {}
@@ -8074,12 +8080,17 @@ machine finish_expand_row(
             match schedule_nested_dispatch(tables, state.value, stack, program) {
                 true -> {},
                 false -> {
-                    let finish: u8 = match terminal {
-                        true -> WORK_RETURN_EXPR,
-                        false -> WORK_MATCH_END_ARM
+                    match returned {
+                        true -> push_work_ext(stack, WORK_RETURN_VALUE, state.value, work.aux_handle, join, 0, program),
+                        false -> {
+                            let finish: u8 = match terminal {
+                                true -> WORK_RETURN_EXPR,
+                                false -> WORK_MATCH_END_ARM
+                            };
+                            push_work_ext(stack, finish, state.value, empty, join, result, program);
+                            push_work(stack, expression_work(terminal), state.value, 0, program);
+                        }
                     };
-                    push_work_ext(stack, finish, state.value, empty, join, result, program);
-                    push_work(stack, expression_work(terminal), state.value, 0, program);
                 }
             };
             let direct: bool8 = first && |rows|::boolean_decision_in(tables, expression, selectors, state.count);
@@ -8114,6 +8125,78 @@ machine finish_expand_row(
             }
         }
     };
+}
+
+// A returned block runs its statements and then returns its tail. A
+// returned match selects an arm and returns that arm's value, so every
+// exit keeps the facts of its own path. Each arm must already have the
+// machine's result carrier. Any other value is evaluated and returned.
+machine expand_returned_value(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    work: LowerWorkItem,
+    stack: @mutable LowerWorkStack,
+    values: @mutable ExprValueMap,
+    program: @mutable |lowered_program|::LoweredProgram
+) {
+    let handle_index: u64 = work.handle.arena_index as u64;
+    match {
+        handle_index == 0 || handle_index > tables.expressions.count || handle_index > tables.expressions.nodes.length || handle_index > |resolved_syntax_side_table|::EXPRESSION_SLOT_LIMIT || handle_index > tables.expressions.spans.length || handle_index > typed.expr_types.length ->
+            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        _ -> {
+            let slot: u64 = handle_index - 1;
+            let node: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(@tables.expressions, slot);
+            match node {
+                |exprs|::ExpressionNode::Block { value } if value.tail.arena_index != 0 -> {
+                    push_work_ext(stack, WORK_RETURN_VALUE, value.tail, work.aux_handle, work.local_id, 0, program);
+                    push_span(stack, SPAN_BLOCK, value.statements, tables.statements.block_statements.length, program);
+                },
+                |exprs|::ExpressionNode::Match { value } if returns_through_arms(resolved, typed, prepared, slot, stack.machine_result, values, program) ->
+                    expand_row(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        @mutable values.substitutions,
+                        work,
+                        |rows|::Dispatch { subjects: value.subjects, arms: value.arms, terminal: false },
+                        stack.machine_result,
+                        |exprs|::expr_spans_get(@tables.expressions, slot).span,
+                        stack,
+                        program
+                    ),
+                _ -> {
+                    push_work_ext(stack, WORK_RETURN_EXPR, work.handle, work.aux_handle, work.local_id, 0, program);
+                    push_work(stack, WORK_EXPR_EXPAND, work.handle, 0, program);
+                }
+            };
+        }
+    };
+}
+
+// A folded match has one value and a match with another carrier still
+// needs its own join before the machine result is formed.
+machine returns_through_arms(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    slot: u64,
+    machine_result: u32,
+    values: @mutable ExprValueMap,
+    program: @mutable |lowered_program|::LoweredProgram
+) -> bool8 {
+    let folded: |prepared_syntax_side_table|::ConstValue = |prepared_syntax_side_table|::expr_const_get(prepared, slot);
+    let outcome: bool8 = match {
+        machine_result == |typed_syntax_side_table|::TYPE_NONE || machine_result == |typed_syntax_side_table|::TYPE_UNIT || slot >= typed.expr_types.length ->
+            false,
+        folded.kind == |prepared_syntax_side_table|::CONST_UINT || folded.kind == |prepared_syntax_side_table|::CONST_INT || folded.kind == |prepared_syntax_side_table|::CONST_BOOL || folded.kind == |prepared_syntax_side_table|::CONST_INTEGER128 ->
+            false,
+        _ ->
+            instance_type(resolved, typed, prepared, @mutable values.substitutions, |typed_syntax_side_table|::expr_types_get(typed, slot), program) == machine_result
+    };
+    outcome
 }
 
 // An arm ending in another dispatch has no value to join or
@@ -8825,7 +8908,8 @@ machine fold_fact(
     };
 }
 
-// A final immutable binding returned by name can forward its match join.
+// A final immutable binding returned by name can forward its match, as in
+// body/statements.rs::split_forwarded_match. Its arms then return directly.
 // Compare declared types before erasure as well as the concrete carrier.
 // No statement, conversion or proof selection may follow the initializer.
 machine forwarded_match(
@@ -8940,12 +9024,11 @@ machine expand_local(
                     };
                     match returned.arena_index != 0 {
                         true -> {
-                            // Replace only the verified completion. Keep its exit origin
-                            // and let the initializer take the usual value-join path.
+                            // Replace only the verified completion. Each arm of the
+                            // initializer returns its own value.
                             let ordinal: u32 = stack.inline_items[0].local_id;
                             stack.len = 0;
-                            push_work_ext(stack, WORK_RETURN_EXPR, initial, returned, ordinal, 0, program);
-                            push_work(stack, WORK_SUSPENSION_ROOT, initial, 0, program);
+                            push_work_ext(stack, WORK_RETURN_VALUE, initial, returned, ordinal, 0, program);
                         },
                         false -> {
                             let carrier_local_slot: u32 = |lowered_program|::append_local(program, symbol, carrier, false, local.is_mutable);
@@ -9998,6 +10081,10 @@ machine drain_lower_worklist(
                         },
                         false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0)
                     };
+                    block_id
+                },
+                work.kind == WORK_RETURN_VALUE -> {
+                    expand_returned_value(tables, resolved, typed, prepared, work, stack, val_map, program);
                     block_id
                 },
                 work.kind == WORK_RETURN_EXPR -> {

@@ -177,7 +177,7 @@ machine collect_roots(
 machine run_program(
     installation: @|mapped|::Installation,
     table: @|grants|::Table,
-    semantic: @[u8],
+    tables: @|catalog|::ModuleCatalogTables,
     vm: @|storage|::InterpreterState
 ) -> |ipc|::SupervisorStatus
     reaches |process|::StandardError + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::DirectoryEnumeration
@@ -190,7 +190,7 @@ machine run_program(
         |pool|::CreateOutcome::<u8>::Ok { buffer as allocated } -> {
             mutable message: |pool|::DynamicBuffer<u8> = move allocated;
             let length: u64 = |storage|::tmp_place_at(vm, 0).binding.len;
-            let end: u64 = |selected|::capture_launch(semantic, vm, @mutable message);
+            let end: u64 = |selected|::capture_launch(|catalog|::semantic(tables), vm, @mutable message);
             let output: @mutable [u8] = |pool|::as_mut_slice::<u8>(@mutable message);
             let status: |ipc|::SupervisorStatus = match {
                 length == 0 || length > 4096 -> invalid,
@@ -244,7 +244,7 @@ public machine answer_launch(
         length == 0 || length > artifact.length || tables.length == 0 || !|receiver|::launch_ready(result, sites, @execution.dependencies, vm) ->
             |receiver|::Invocation::InvalidReceiver,
         _ -> {
-            let status: |ipc|::SupervisorStatus = blocks? run_program(roots, table, |catalog|::semantic(@tables[0]), vm);
+            let status: |ipc|::SupervisorStatus = blocks? run_program(roots, table, @tables[0], vm);
             mutable value: u32 = 0u32;
             let ordinal: u8 = match status {
                 |ipc|::SupervisorStatus::Invalid -> 0u8,
