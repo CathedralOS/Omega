@@ -6260,12 +6260,17 @@ machine trail_transport_nonval(
     }
 }
 
-machine trail_has_negated_equality_implication(
+data NegatedEqualityLookup [copy] {
+    found: bool8;
+    source_row: u32;
+}
+
+machine trail_find_negated_equality_implication(
     state: @DominatorTrailState,
     arena: @|sa|::SymbolicPropArena,
     left_term: u32,
     right_term: u32
-) -> bool8
+) -> NegatedEqualityLookup
     reaches none
 {
     let origins: @[TrailOrigin] = |dynamic_buffer|::as_slice::<TrailOrigin>(@state.watch.origins);
@@ -6278,13 +6283,13 @@ machine trail_has_negated_equality_implication(
         left_term: u32,
         right_term: u32,
         idx: u64
-    ) -> bool8
+    ) -> NegatedEqualityLookup
         requires idx <= origins.length
         terminates by origins.length - idx
         reaches none
     {
-        let outcome: bool8 = match idx >= origins.length {
-            true -> false,
+        let outcome: NegatedEqualityLookup = match idx >= origins.length {
+            true -> NegatedEqualityLookup { found: false, source_row: 0u32 },
             false -> {
                 let prop_id: u32 = origins[idx].prop_id;
                 let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, prop_id);
@@ -6298,7 +6303,14 @@ machine trail_has_negated_equality_implication(
                     }
                 };
                 match hit {
-                    true -> true,
+                    true -> {
+                        let raw_row: u32 = origins[idx].row;
+                        let valid_row: u32 = match raw_row != 0u32 && raw_row != TRAIL_NONE {
+                            true -> raw_row,
+                            false -> 0u32
+                        };
+                        NegatedEqualityLookup { found: true, source_row: valid_row }
+                    },
                     false -> scan_origins(state, arena, origins, left_term, right_term, idx + 1u64)
                 }
             }
@@ -6679,19 +6691,25 @@ machine query_atomic_goal(
                                         },
                                     false -> {
                                         // 3. Relational BFS + difference_transport + strict_from_unequal + transport_nonval.
-                                        let has_uneq: bool8 = strict && (uneq_src != 0u32 || trail_has_negated_equality_implication(
-                                            @$state,
-                                            arena,
-                                            left_term,
-                                            right_term
-                                        ));
+                                        let neg_eq: NegatedEqualityLookup = match strict && uneq_src == 0u32 {
+                                            true -> trail_find_negated_equality_implication(@$state, arena, left_term, right_term),
+                                            false -> NegatedEqualityLookup { found: false, source_row: 0u32 }
+                                        };
+                                        let has_uneq: bool8 = strict && (uneq_src != 0u32 || neg_eq.found);
+                                        let eff_uneq_src: u32 = match uneq_src != 0u32 {
+                                            true -> uneq_src,
+                                            false -> neg_eq.source_row
+                                        };
                                         let iv_strict_uneq: bool8 = has_uneq && l_bv.valid && r_bv.valid && l_bv.upper <= r_bv.lower;
                                         match iv_strict_uneq {
                                             true ->
                                                 TrailQueryResult {
                                                     proved: true,
-                                                    rule: |tb|::TRAIL_RULE_DISEQUALITY_REFINE,
-                                                    primary_source: uneq_src,
+                                                    rule: match eff_uneq_src != 0u32 {
+                                                        true -> |tb|::TRAIL_RULE_DISEQUALITY_REFINE,
+                                                        false -> |tb|::TRAIL_RULE_RELATIONAL_PATH
+                                                    },
+                                                    primary_source: eff_uneq_src,
                                                     secondary_source: 0u32
                                                 },
                                             false -> {
@@ -6737,17 +6755,20 @@ machine query_atomic_goal(
                                                             diff_hit || le_uneq_hit ->
                                                                 TrailQueryResult {
                                                                     proved: true,
-                                                                    rule: match has_uneq {
+                                                                    rule: match has_uneq && eff_uneq_src != 0u32 {
                                                                         true -> |tb|::TRAIL_RULE_DISEQUALITY_REFINE,
                                                                         false -> |tb|::TRAIL_RULE_RELATIONAL_PATH
                                                                     },
-                                                                    primary_source: uneq_src,
+                                                                    primary_source: match has_uneq {
+                                                                        true -> eff_uneq_src,
+                                                                        false -> 0u32
+                                                                    },
                                                                     secondary_source: 0u32
                                                                 },
                                                             nv_hit ->
                                                                 TrailQueryResult {
                                                                     proved: true,
-                                                                    rule: |tb|::TRAIL_RULE_UNION_EQUALITY,
+                                                                    rule: |tb|::TRAIL_RULE_RELATIONAL_PATH,
                                                                     primary_source: 0u32,
                                                                     secondary_source: 0u32
                                                                 },

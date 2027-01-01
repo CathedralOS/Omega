@@ -2159,3 +2159,89 @@ public machine test_math_translate_scale_offset_sub_def_twins()
         }
     };
 }
+
+// Verifies that compound order transport (`trail_transport_nonval`) and
+// `Implication(a == b, Falsehood)` strict disequality refinement emit valid
+// `TRAIL_RULE_RELATIONAL_PATH` / `TRAIL_RULE_DISEQUALITY_REFINE` stream tokens
+// accepted by `trail_batch_verify_stream` (positive + fail-closed negative twins).
+public machine test_nonval_order_and_negated_eq_stream_verify_twins()
+    satisfies ProveTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
+            mutable arena: |sa|::SymbolicPropArena = move arena_init;
+            match |prov|::prover_pool_create() {
+                |prov|::ProverScratchPoolCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move arena);
+                    crash Trap;
+                },
+                |prov|::ProverScratchPoolCreateOutcome::Ok { pool as pool_init } -> {
+                    mutable pool: |prov|::ProverScratchPool = move pool_init;
+                    let int_u64: u32 = |sa|::symbolic_arena_intern_int_type(
+                        @mutable arena,
+                        |sa|::IntTypeRow {
+                            carrier: |lp_val|::INT_CARRIER_FIXED,
+                            sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                            bits: 64u16
+                        }
+                    );
+                    let st_u64: u32 = intern_u64_scalar(@mutable arena);
+                    let p_start: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 1u32, st_u64);
+                    let p_len: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 2u32, st_u64);
+                    let v_start: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 3u32, st_u64);
+                    let v_len: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 4u32, st_u64);
+                    let c1024: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, int_u64, 1024u64, false);
+                    let sub_p: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_EXACT_SUBTRACT, c1024, p_start, int_u64);
+                    let sub_v: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_EXACT_SUBTRACT, c1024, v_start, int_u64);
+                    let add_p: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_EXACT_ADD, p_start, p_len, int_u64);
+                    let add_v: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_EXACT_ADD, v_start, v_len, int_u64);
+
+                    let prem_sub_le: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, p_len, sub_p);
+                    let goal_sub_le: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v_len, sub_v);
+                    let prem_add_le: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, add_p, c1024);
+                    let goal_add_le: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, add_v, c1024);
+                    let eq_start: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, v_start, p_start);
+                    let eq_len: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, v_len, p_len);
+                    let goal_bad_lt: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, v_len, sub_v);
+
+                    let false_p: u32 = |sa|::symbolic_arena_intern_falsehood(@mutable arena);
+                    let le_pv: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, p_start, p_len);
+                    let eq_pv: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, p_start, p_len);
+                    let neq_imp: u32 = |sa|::symbolic_arena_intern_implication(@mutable arena, eq_pv, false_p);
+                    let lt_pv: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, p_start, p_len);
+
+                    // Positive twins: both compound order transports and negated-eq strict refinement discharge AND pass stream verification!
+                    require_true(|prov|::prover_begin_machine(@mutable pool, 32u64, 512u64, 512u64));
+                    require_true(|prov|::prover_assume_row(@mutable pool, @arena, 1u32, prem_sub_le, false));
+                    require_true(|prov|::prover_assume_row(@mutable pool, @arena, 2u32, prem_add_le, false));
+                    require_true(|prov|::prover_assume_row(@mutable pool, @arena, 3u32, eq_start, true));
+                    require_true(|prov|::prover_assume_row(@mutable pool, @arena, 4u32, eq_len, true));
+                    require_true(|prov|::prover_assume_row(@mutable pool, @arena, 5u32, le_pv, false));
+                    require_true(|prov|::prover_assume_row(@mutable pool, @arena, 6u32, neq_imp, false));
+
+                    let out_sub: |prov|::ProverOutcome = |prov|::prover_discharge_goal(@mutable pool, @arena, 10u32, goal_sub_le, true);
+                    let out_add: |prov|::ProverOutcome = |prov|::prover_discharge_goal(@mutable pool, @arena, 11u32, goal_add_le, true);
+                    let out_lt: |prov|::ProverOutcome = |prov|::prover_discharge_goal(@mutable pool, @arena, 12u32, lt_pv, true);
+                    require_true(out_sub.status == |prov|::PROVE_STATUS_PROVED_TRAIL);
+                    require_true(out_add.status == |prov|::PROVE_STATUS_PROVED_TRAIL);
+                    require_true(out_lt.status == |prov|::PROVE_STATUS_PROVED_TRAIL);
+
+                    let stream_res: |tb|::StreamVerifyResult = |tb|::trail_batch_verify_stream(@arena, @mutable pool.batch);
+                    require_true(stream_res.all_verified && !stream_res.tamper_detected && stream_res.rejected_items == 0u64);
+
+                    // Fail-closed negative twin: `p_len <= 1024 - p_start` MUST NOT prove strict `v_len < 1024 - v_start`.
+                    let out_bad: |prov|::ProverOutcome = |prov|::prover_discharge_goal(@mutable pool, @arena, 13u32, goal_bad_lt, false);
+                    require_true(out_bad.status == |prov|::PROVE_STATUS_UNPROVED);
+
+                    |prov|::prover_pool_release(move pool);
+                    |sa|::symbolic_arena_release(move arena);
+                }
+            }
+        }
+    };
+}
