@@ -4,6 +4,7 @@ use postcond_and_restoration_twins_test.omg as loan_tests;
 use value_transfer_test.omg as transfer_tests;
 use sf6_policy_progress_atomic_test.omg as sf6_tests;
 use walk_test.omg;
+use index_guard_test.omg;
 
 machine build(
     builder: @mutable BuildPlan
@@ -38,6 +39,7 @@ machine build(
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "verdict/verdict_checks" }), @vm_services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../00_lower/00_chi-to-lowered-program" }), @vm_services[..]);
     _ = builder.tests.group::<|walk_test|::GuardStoreTests::run>();
+    _ = builder.tests.group::<|index_guard_test|::IndexGuardTests::run>();
     _ = builder.tests.group::<|loan_tests|::FrameLoanTests::run>();
     _ = builder.tests.group::<|loan_tests|::PayloadLoanTests::run>();
     _ = builder.tests.group::<|transfer_tests|::ValueTransferTests::run>();
