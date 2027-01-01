@@ -147,9 +147,8 @@ supplies the complete bundle. Neither a name, expected shape, nor nearby facts
 can fill a missing law or pick an implementation. Preserve the full telescope,
 trait application, and normalized row map.
 
-No dedicated formula declaration or logical-result machine is needed: use
-[parameterized top-level `let`](mathematical_bindings.md#named-mathematical-definitions)
-to name reusable logical expressions.
+Use a [parameterized top-level `const`](mathematical_bindings.md#named-mathematical-definitions)
+definition to name reusable logical expressions.
 
 ## Mathematical values and quantification
 
@@ -161,7 +160,7 @@ general quantification.
 Use [explicit theorem parameters with named proof contracts](mathematical_bindings.md#logical-hypotheses-and-machine-use)
 for universal evidence, and witness bundles plus squash for existence—no
 quantifier keywords are added. Mathematical parameters range over terms; closed
-top-level mathematical `let` definitions and prefix application build those
+top-level mathematical `const` definitions and prefix application build those
 terms without making ordinary machine calls partial. Logical evidence can never
 stand in for an operational implementation, even one that returns nothing and
 reaches no service.

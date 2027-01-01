@@ -2,7 +2,7 @@
 
 Compile-scope probe. No standard-library dependency.
 
-- proposition_surface: user predicates — parameterized `let`
+- proposition_surface: user predicates — parameterized mathematical
   definitions, alias forwarding, predicate instances in
   requires/ensures, typed literal args, `127u64 as u8` literal
   narrowing.

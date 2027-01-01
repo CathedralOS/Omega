@@ -2,7 +2,7 @@
 
 [Compiler map](../README.md) · [Name resolution](../resolution/) · [Alpha emission](../alpha/)
 
-[OmegaScalarCompiler](../scalar_compilation.epsilon) performs check-light type, layout, resolution, and lowering validation before Alpha emission. Per [bootstrap/CONTRACT.md](../../../CONTRACT.md) and [bootstrap/omega/SUBSET.md](../../SUBSET.md), Omega-in-Epsilon parses unmodified Omega contract/proof syntax (`requires`, `ensures`, `terminates`, domain qualifications, mathematical `let` definitions) without duplicating static proof, data-invariant, arithmetic-overflow, slice-bounds, termination, borrow-conflict, or call-write-history checkers — Omega-in-Omega enforces full Omega static proofs and borrow/move safety during self-compilation and negative testing.
+[OmegaScalarCompiler](../scalar_compilation.epsilon) performs check-light type, layout, resolution, and lowering validation before Alpha emission. Per [bootstrap/CONTRACT.md](../../../CONTRACT.md) and [bootstrap/omega/SUBSET.md](../../SUBSET.md), Omega-in-Epsilon parses unmodified Omega contract/proof syntax (`requires`, `ensures`, `terminates`, domain qualifications, mathematical definitions) without duplicating static proof, data-invariant, arithmetic-overflow, slice-bounds, termination, borrow-conflict, or call-write-history checkers — Omega-in-Omega enforces full Omega static proofs and borrow/move safety during self-compilation and negative testing.
 
 | Question | Start here |
 | --- | --- |

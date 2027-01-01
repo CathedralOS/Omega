@@ -3,7 +3,7 @@
 ## Scope
 
 This page specifies the source forms for the [mathematical foundation](foundation.md).
-Ordinary machines establish contracts, parameterized top-level `let` definitions
+Ordinary machines establish contracts, parameterized top-level `const` definitions
 name mathematical terms and predicates, and ordinary constrained records,
 domains, theorem parameters, and squash carry witnesses and existence evidence.
 Omega has no `forall`, `exists`, `claim`, `proposition`, or `implies` keywords,
@@ -66,13 +66,13 @@ This rule preserves proof relevance and gives no general uniqueness of
 identity proofs.
 
 ```omega
-let reverse_goal<u: |proof|::Level, T: |proof|::Type<u>>(
+const reverse_goal<u: |proof|::Level, T: |proof|::Type<u>>(
     start: T, target: T, evidence: |proof|::Identity::<T>(start, target)
-): |proof|::Type<u> = |proof|::Identity::<T>(target, start);
+) -> |proof|::Type<u> = |proof|::Identity::<T>(target, start);
 
-let symmetry<u: |proof|::Level, T: |proof|::Type<u>>(
+const symmetry<u: |proof|::Level, T: |proof|::Type<u>>(
     start: T, end: T, equality: |proof|::Identity::<T>(start, end)
-): |proof|::Identity::<T>(end, start) =
+) -> |proof|::Identity::<T>(end, start) =
     |proof|::eliminate_identity(
         equality, reverse_goal::<u, T>(start), |proof|::reflexivity(start)
     );
@@ -179,28 +179,31 @@ impredicativity, or implicit resizing is allowed.
 
 ## Named mathematical definitions
 
-Top-level `let` accepts an explicitly typed parameter telescope and a term body.
-The declaration may be package- or module-scoped; its dependencies come from its
-parameters or explicitly resolved declarations, never implicit captures of
-machine locals.
+At package or module scope, write `const name(parameters) -> Result = body;`.
+Place optional generic parameters after the name and before the ordinary
+parameter list. Each ordinary parameter has an explicit type after `:`.
+The required result type follows `->` and may depend on the parameters. Write
+`()` for a definition with no ordinary parameters. Without the parameter
+list, the declaration follows the [value constant rules](../language/constants.md#value-constants).
 
 ```omega
-let greater_than(limit: i32, value: i32): |proof|::Strict<0> =
+const greater_than(limit: i32, value: i32) -> |proof|::Strict<0> =
     value > limit;
 
-let compose<input_level: |proof|::Level, middle_level: |proof|::Level, output_level: |proof|::Level,
-            Input: |proof|::Type<input_level>, Middle: |proof|::Type<middle_level>, Output: |proof|::Type<output_level>>(
+const compose<input_level: |proof|::Level, middle_level: |proof|::Level, output_level: |proof|::Level,
+              Input: |proof|::Type<input_level>, Middle: |proof|::Type<middle_level>, Output: |proof|::Type<output_level>>(
     outer: Middle -> Output, inner: Input -> Middle, value: Input
-): Output = outer(inner(value));
+) -> Output = outer(inner(value));
 ```
 
-This single form covers mathematical functions, predicates, and type-valued
-definitions; there is no predicate-specific declaration kind. It creates a
-transparent checked term definition. Naming a proposition neither proves it nor
-triggers evaluation (unlike [constants](../language/constants.md), which request
-evaluated values). Local `let` keeps its ordinary binding rules; Omega adds
-neither local parameterized definitions nor anonymous mathematical expression
-syntax. An empty ordinary parameter list declares a nullary definition.
+Mathematical functions, predicates and type-valued definitions all use this
+form. The compiler checks the body under its declared parameters and records
+a transparent term. Dependencies come from those parameters or explicitly
+resolved declarations. A definition cannot capture machine locals. Naming a
+proposition neither proves it nor requests evaluation.
+
+`let` binds locals only. Local parameterized definitions and anonymous
+mathematical functions are unavailable.
 
 Build can [select a public definition](../build/scoped_execution.md#selecting-product-declarations-without-executing-them)
 for [independent checking from saved Psi](../terminal-psi/product.md#named-mathematical-exports).
@@ -212,7 +215,7 @@ parameters. Generic arguments resolve first under their own binder rules, then
 ordinary arguments apply left to right by prefix:
 
 ```text
-let combine(first: First, second: Second(first)): Result(first, second) = ...
+const combine(first: First, second: Second(first)) -> Result(first, second) = ...
 
 combine                            : (first: First) -> (second: Second(first)) -> Result(first, second)
 combine(first_value)               : (second: Second(first_value)) -> Result(first_value, second)
@@ -468,20 +471,21 @@ those terms but never substitute an unchecked success claim.
 
 ## Assumptions and executable demand
 
-`boundary let` uses the same mathematical signature without a body to declare an
-explicit mathematical assumption:
+`boundary const` declares an explicit mathematical assumption. Use the
+same parameter list and result arrow as a definition and end the signature
+with `;` in place of `= body;`.
 
 ```omega
-boundary let choose<carrier_level: |proof|::Level, Carrier: |proof|::Type<carrier_level>>(
+boundary const choose<carrier_level: |proof|::Level, Carrier: |proof|::Type<carrier_level>>(
     inhabited: |proof|::Squash<Carrier>
-): Carrier;
+) -> Carrier;
 ```
 
 It has an exact declaration and trust identity, no provider-search slot, and no
 implied algorithm. The receiver must admit it and its transitive dependencies
-for the relevant claim role. Existing admission-bearing theorem contracts remain
-valid (`boundary let` does not replace all boundary machines), while checked
-mathematical definitions and eligible machine denotations keep their own routes.
+for the relevant claim role. Boundary machines can still carry admission-bearing
+theorem contracts. Checked mathematical definitions and eligible machine
+denotations keep their own routes.
 All share the same conversion-independent assumption closure.
 
 A chosen member of a nonempty subset of `u32` is a valid mathematical subject:

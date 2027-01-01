@@ -8,7 +8,7 @@ This document summarizes the current architecture, module layout, wire boundary,
 
 Omega-in-Epsilon compiles the [documented Omega bootstrap subset](../SUBSET.md) directly to raw **Alpha** bytecode tapes (`AlphaBootstrapV6`).
 
-- **Check-light sound lowering:** Omega-in-Epsilon parses unmodified Omega contracts and annotations (`requires`, `ensures`, `terminates`, domain qualifications, mathematical `let` definitions) without duplicating static proof, bounds, arithmetic-overflow, termination-ranking, or borrow/aliasing checkers. Full static verification is enforced by **Omega-in-Omega** (`source/`) and the Rust comparator (`source-rust/`).
+- **Check-light sound lowering:** Omega-in-Epsilon parses unmodified Omega contracts and annotations (`requires`, `ensures`, `terminates`, domain qualifications, mathematical definitions) without duplicating static proof, bounds, arithmetic-overflow, termination-ranking, or borrow/aliasing checkers. Full static verification is enforced by **Omega-in-Omega** (`source/`) and the Rust comparator (`source-rust/`).
 - **Fail closed on unsupported runtime constructs:** Supported runtime forms preserve their exact semantics in [`wiki/spec/`](../../../wiki/spec/). Unsupported runtime forms (such as `asm machine`, floating point, SIMD, const-generic or trait-bounded generics, concurrency, or `Unsafe`) fail explicitly as `Incomplete`.
 - **Demand-driven dependency loading:** Under [validation subjects](../../../wiki/spec/build/validation_subjects.md), unused files and declarations in dependency packages (`core`, `allocation`, `system`) are skipped via [demand.epsilon](packages/reachability/demand.epsilon) and [declaration_demand.epsilon](packages/reachability/declaration_demand.epsilon).
 
