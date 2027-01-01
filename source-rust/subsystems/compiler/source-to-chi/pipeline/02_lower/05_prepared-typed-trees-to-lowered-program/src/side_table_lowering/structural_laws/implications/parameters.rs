@@ -303,6 +303,9 @@ impl<'syntax> Reader<'_, 'syntax> {
                 .context
                 .resolved
                 .static_argument_symbol(self.context.dense_index, argument)?;
+            if is_boolean_symbol(self.context, symbol) {
+                return Some(self.signature.arena.insert(Term::Two));
+            }
             return self.apply_static_type(binders, &argument.path, symbol, &application.arguments);
         }
         let symbol = self

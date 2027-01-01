@@ -6,6 +6,10 @@ use std::hash::{Hash, Hasher};
 
 use super::*;
 
+pub(super) fn same_equality_scalar_type(left: ScalarType, right: ScalarType) -> bool {
+    left == right || (left.is_boolean() && right.is_boolean())
+}
+
 const NO_NAMED_BUCKET: u32 = u32::MAX;
 const INITIAL_NAMED_BUCKETS: usize = 32;
 
@@ -1230,10 +1234,8 @@ impl<'a, B: crate::Bindings<Error = crate::Unbound> + ?Sized> Declarations<'a, B
             for (id, test) in named {
                 let tested = self.arena.apply_arguments(test, &[value]);
                 if self.record_case_value(id, tested) {
-                    self.contents.push(ScalarTerm::value(
-                        id,
-                        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-                    ));
+                    self.contents
+                        .push(ScalarTerm::value(id, ScalarType::UnsizedBoolean));
                 }
             }
             return Ok(Some(value));
@@ -1333,18 +1335,37 @@ impl<'a, B: crate::Bindings<Error = crate::Unbound> + ?Sized> Declarations<'a, B
             ScalarTerm::Boolean(value) => {
                 Ok(self
                     .arena
-                    .insert(if *value { Term::TwoZero } else { Term::TwoOne }))
+                    .insert(if *value { Term::TwoOne } else { Term::TwoZero }))
             }
-            ScalarTerm::Value {
-                id,
-                scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-            } => match self.unique_case_value(*id) {
-                CaseValueMatch::Unique(test) => Ok(test),
-                CaseValueMatch::None => self.entry(Named::Scalar(term.clone()), value_type),
-                CaseValueMatch::Ambiguous => {
-                    Err("a Boolean observation names more than one sum case test")
+            ScalarTerm::BooleanNot { operand } => {
+                let operand_term = self.scalar(operand, binders)?;
+                Ok(self.case_two_not(operand_term))
+            }
+            ScalarTerm::BooleanEqual { left, right } => {
+                let left_term = self.scalar(left, binders)?;
+                let right_term = self.scalar(right, binders)?;
+                let negated_right = self.case_two_not(right_term);
+                let two = self.arena.insert(Term::Two);
+                let motive = self.arena.insert(Term::Lambda {
+                    domain: two,
+                    body: two,
+                });
+                Ok(self.arena.insert(Term::CaseTwo {
+                    motive,
+                    zero_branch: negated_right,
+                    one_branch: right_term,
+                    scrutinee: left_term,
+                }))
+            }
+            ScalarTerm::Value { id, scalar_type } if scalar_type.is_boolean() => {
+                match self.unique_case_value(*id) {
+                    CaseValueMatch::Unique(test) => Ok(test),
+                    CaseValueMatch::None => self.entry(Named::Scalar(term.clone()), value_type),
+                    CaseValueMatch::Ambiguous => {
+                        Err("a Boolean observation names more than one sum case test")
+                    }
                 }
-            },
+            }
             semantic_vocabulary::scalar_integer_literal!() | ScalarTerm::IeeeFloatLiteral(_) => {
                 self.entry(Named::Scalar(term.clone()), value_type)
             }
@@ -1356,8 +1377,6 @@ impl<'a, B: crate::Bindings<Error = crate::Unbound> + ?Sized> Declarations<'a, B
             | ScalarTerm::IntegerField { .. }
             | ScalarTerm::IeeeFloatField { .. }
             | ScalarTerm::ViewExtent { .. }
-            | ScalarTerm::BooleanNot { .. }
-            | ScalarTerm::BooleanEqual { .. }
             | ScalarTerm::IntegerEqual { .. }
             | ScalarTerm::IntegerLessThan { .. }
             | ScalarTerm::IntegerLessOrEqual { .. }
@@ -1393,6 +1412,22 @@ impl<'a, B: crate::Bindings<Error = crate::Unbound> + ?Sized> Declarations<'a, B
         }
     }
 
+    fn case_two_not(&mut self, operand: TermHandle) -> TermHandle {
+        let two = self.arena.insert(Term::Two);
+        let motive = self.arena.insert(Term::Lambda {
+            domain: two,
+            body: two,
+        });
+        let zero_branch = self.arena.insert(Term::TwoOne);
+        let one_branch = self.arena.insert(Term::TwoZero);
+        self.arena.insert(Term::CaseTwo {
+            motive,
+            zero_branch,
+            one_branch,
+            scrutinee: operand,
+        })
+    }
+
     /// Builtin `==` at one computational integer type, as an operation of
     /// the signature.
     pub(super) fn integer_equality(
@@ -1400,9 +1435,7 @@ impl<'a, B: crate::Bindings<Error = crate::Unbound> + ?Sized> Declarations<'a, B
         scalar_type: IntegerType,
     ) -> Result<TermHandle, &'static str> {
         let subject = self.carrier(ClauseCarrier::Scalar(ScalarType::Integer(scalar_type)))?;
-        let boolean = self.carrier(ClauseCarrier::Scalar(ScalarType::BooleanBits(
-            semantic_vocabulary::BooleanWidth::BYTE,
-        )))?;
+        let boolean = self.carrier(ClauseCarrier::Scalar(ScalarType::UnsizedBoolean))?;
         let function = self.arena.insert(Term::Pi {
             domain: subject,
             codomain: boolean,
@@ -1434,9 +1467,7 @@ impl<'a, B: crate::Bindings<Error = crate::Unbound> + ?Sized> Declarations<'a, B
                 let evidence = self.arena.apply_arguments(reflexivity, &[subject]);
                 record_unique_term_handle(&mut bridged, &mut bridged_slots, evidence);
             }
-            let boolean = self.carrier(ClauseCarrier::Scalar(ScalarType::BooleanBits(
-                semantic_vocabulary::BooleanWidth::BYTE,
-            )))?;
+            let boolean = self.carrier(ClauseCarrier::Scalar(ScalarType::UnsizedBoolean))?;
             let truth = self.scalar(&ScalarTerm::Boolean(true), &[])?;
             let outcome = self.arena.insert(Term::Id {
                 ty: boolean,
@@ -1616,9 +1647,7 @@ impl<'a, B: crate::Bindings<Error = crate::Unbound> + ?Sized> Declarations<'a, B
         scalar_type: IntegerType,
     ) -> Result<TermHandle, &'static str> {
         let subject = self.carrier(ClauseCarrier::Scalar(ScalarType::Integer(scalar_type)))?;
-        let boolean = self.carrier(ClauseCarrier::Scalar(ScalarType::BooleanBits(
-            semantic_vocabulary::BooleanWidth::BYTE,
-        )))?;
+        let boolean = self.carrier(ClauseCarrier::Scalar(ScalarType::UnsizedBoolean))?;
         let equality = self.integer_equality(scalar_type)?;
         let truth = self.scalar(&ScalarTerm::Boolean(true), &[])?;
         // Under the binders `x` (1) and `y` (0), then the premise (0).
@@ -1660,9 +1689,7 @@ impl<'a, B: crate::Bindings<Error = crate::Unbound> + ?Sized> Declarations<'a, B
         scalar_type: IntegerType,
     ) -> Result<TermHandle, &'static str> {
         let subject = self.carrier(ClauseCarrier::Scalar(ScalarType::Integer(scalar_type)))?;
-        let boolean = self.carrier(ClauseCarrier::Scalar(ScalarType::BooleanBits(
-            semantic_vocabulary::BooleanWidth::BYTE,
-        )))?;
+        let boolean = self.carrier(ClauseCarrier::Scalar(ScalarType::UnsizedBoolean))?;
         let equality = self.integer_equality(scalar_type)?;
         let truth = self.scalar(&ScalarTerm::Boolean(true), &[])?;
         let subject_var = self.arena.insert(Term::Variable(0));
@@ -1687,10 +1714,15 @@ impl<'a, B: crate::Bindings<Error = crate::Unbound> + ?Sized> Declarations<'a, B
         left: &ScalarTerm,
         right: &ScalarTerm,
     ) -> Result<TermHandle, &'static str> {
-        if left.scalar_type() != right.scalar_type() {
+        if !same_equality_scalar_type(left.scalar_type(), right.scalar_type()) {
             return Err("an equality between two scalar types");
         }
-        let ty = self.carrier(ClauseCarrier::Scalar(left.scalar_type()))?;
+        let carrier = if left.scalar_type().is_boolean() {
+            ScalarType::UnsizedBoolean
+        } else {
+            left.scalar_type()
+        };
+        let ty = self.carrier(ClauseCarrier::Scalar(carrier))?;
         let left = self.scalar(left, &[])?;
         let right = self.scalar(right, &[])?;
         Ok(self.arena.insert(Term::Id { ty, left, right }))

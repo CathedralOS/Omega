@@ -3283,7 +3283,7 @@ machine lower_math_expr_to_sig_term(
                                             |exprs|::ExpressionNode::Boolean { value } -> {
                                                 let b_kind: u8 = match value {
                                                     false -> |sym_tables|::MATH_SIG_TERM_TWO_ZERO,
-                                                    true -> |sym_tables|::MATH_SIG_TERM_TWO
+                                                    true -> |sym_tables|::MATH_SIG_TERM_TWO_ONE
                                                 };
                                                 let b_res: |sym_tables|::MathPushOutcome = |sym_tables|::math_signature_push_term(
                                                     signature,

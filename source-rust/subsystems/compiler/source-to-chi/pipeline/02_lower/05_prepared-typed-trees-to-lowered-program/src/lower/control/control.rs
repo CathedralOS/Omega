@@ -1664,11 +1664,19 @@ impl Lowering<'_> {
         let scalar_type = row.scalar_type;
         let qualification = self.declared_qualification(condition)?;
         let formal = ValueId::new(1).expect("first scalar formal");
+        let truth_fact = canonical::equal(
+            ScalarTerm::Value {
+                id: formal,
+                scalar_type,
+            },
+            ScalarTerm::Boolean(true),
+            self.id,
+        )?;
         self.establish_predicates(
             condition,
             scalar_type,
             qualification,
-            &[self.decision(formal, true)?],
+            &[truth_fact],
             &[],
             Some(&terminal_check_tables::program::EstablishedCondition::DispatchCoverage),
             source,

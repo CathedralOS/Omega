@@ -1689,8 +1689,10 @@ public const MATH_SIG_TERM_SORT_TYPE: u8 = 16u8;
 public const MATH_SIG_TERM_SORT_STRICT: u8 = 17u8;
 public const MATH_SIG_TERM_TWO: u8 = 18u8;
 public const MATH_SIG_TERM_TWO_ZERO: u8 = 19u8;
-public const MATH_SIG_TERM_DUMMY: u8 = 20u8;
-public const MATH_SIG_TERM_KIND_COUNT: u8 = 21u8;
+public const MATH_SIG_TERM_TWO_ONE: u8 = 20u8;
+public const MATH_SIG_TERM_CASE_TWO: u8 = 21u8;
+public const MATH_SIG_TERM_DUMMY: u8 = 22u8;
+public const MATH_SIG_TERM_KIND_COUNT: u8 = 23u8;
 
 public data MathPushOutcome [copy] {
     ok: bool8;

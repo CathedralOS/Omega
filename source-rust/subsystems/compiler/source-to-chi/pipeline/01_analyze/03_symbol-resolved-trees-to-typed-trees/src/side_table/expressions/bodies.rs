@@ -316,6 +316,13 @@ impl<'input> SideTableTyper<'input> {
                 .mathematical_parameters(definition.parameters)
             {
                 let parameter = self.ast.items.mathematical_parameter(param_handle);
+                if parameter.ty.is_valid() {
+                    self.type_mathematical_type_expressions(
+                        parameter.ty,
+                        parameter.name.source_span(),
+                        false,
+                    );
+                }
                 let parameter_type = if parameter.ty.is_valid() {
                     self.lower_mathematical_field_type(parameter.ty, parameter.name.source_span())
                         .unwrap_or(TypeId::UNIT)
@@ -332,13 +339,12 @@ impl<'input> SideTableTyper<'input> {
                     is_parameter: true,
                 });
             }
-            if body_expression.is_none()
-                && definition.result.is_valid()
-                && let syntax_trees::item::MathematicalTypeNode::Ordinary(type_ref) =
-                    self.ast.items.mathematical_type(definition.result)
-                && type_ref.is_valid()
-            {
-                let _ = self.lower_type_reference(*type_ref, definition.name.source_span());
+            if definition.result.is_valid() {
+                self.type_mathematical_type_expressions(
+                    definition.result,
+                    definition.name.source_span(),
+                    body_expression.is_none(),
+                );
             }
             if let Some(body_expression) = body_expression {
                 let _ = self.type_expression(body_expression, None);
@@ -362,6 +368,55 @@ impl<'input> SideTableTyper<'input> {
                 )
             {
                 self.typed.bind_type_reference_type(slot as u32, ty);
+            }
+        }
+    }
+
+    fn type_mathematical_type_expressions(
+        &mut self,
+        handle: syntax_trees::item::MathematicalTypeHandle,
+        span: SourceSpan,
+        lower_ordinary: bool,
+    ) {
+        if !handle.is_valid() {
+            return;
+        }
+        match self.ast.items.mathematical_type(handle) {
+            syntax_trees::item::MathematicalTypeNode::Ordinary(type_ref) => {
+                if lower_ordinary && type_ref.is_valid() {
+                    let _ = self.lower_type_reference(*type_ref, span);
+                }
+            }
+            syntax_trees::item::MathematicalTypeNode::Arrow {
+                binder,
+                domain,
+                codomain,
+            } => {
+                self.type_mathematical_type_expressions(*domain, span, false);
+                let saved_locals = self.local_bindings.len();
+                if let Some(name) = binder {
+                    let domain_type = self
+                        .lower_mathematical_field_type(*domain, name.source_span())
+                        .unwrap_or(TypeId::UNIT);
+                    self.local_bindings.push(LocalBindingEntry {
+                        type_reference: TypeReferenceHandle::invalid(),
+                        symbol_id: self.resolved.parameter_symbol(name.source_span()),
+                        name_text: name.as_str(self.ast),
+                        type_id: domain_type,
+                        domain: None,
+                        domain_unknown: false,
+                        is_parameter: true,
+                    });
+                }
+                self.type_mathematical_type_expressions(*codomain, span, false);
+                self.local_bindings.truncate(saved_locals);
+            }
+            syntax_trees::item::MathematicalTypeNode::Application { callee, arguments } => {
+                self.type_mathematical_type_expressions(*callee, span, false);
+                let argument_handles = self.ast.expressions.expression_handles(*arguments);
+                for &argument in argument_handles {
+                    let _ = self.type_expression(argument, None);
+                }
             }
         }
     }

@@ -795,3 +795,298 @@ machine main() crashes? Trap {
 ";
     program::assert_silent_return(source);
 }
+
+#[test]
+fn boolean_truth_is_aligned_across_math_defs_guards_and_finite_sums() {
+    let source = r"
+use {omega}/language/core/proof/foundation.omg as proof;
+
+data AliasFlag = bool8;
+
+data Color [copy] {
+    case Red;
+    case Green;
+    case Blue;
+}
+
+let invert_unsized(flag: bool): bool = !flag;
+let invert_byte(flag: bool8): bool8 = !flag;
+let invert_bit(flag: bool1): bool1 = !flag;
+let invert_wide(flag: bool<16>): bool<16> = !flag;
+let invert_alias(flag: AliasFlag): AliasFlag = !flag;
+let cast_roundtrip(flag: bool8): bool = (flag as bool);
+let cast_to_byte(flag: bool): bool8 = (flag as bool8);
+let is_green(color: Color): bool = match color {
+    Color::Red -> false,
+    Color::Green -> true,
+    Color::Blue -> false,
+};
+
+let truth_not_false(): |proof|::Identity::<bool>(invert_unsized(false), true) =
+    |proof|::reflexivity(true);
+let truth_not_true(): |proof|::Identity::<bool>(invert_unsized(true), false) =
+    |proof|::reflexivity(false);
+let truth_and_tt(): |proof|::Identity::<bool>(true && true, true) =
+    |proof|::reflexivity(true);
+let truth_and_tf(): |proof|::Identity::<bool>(true && false, false) =
+    |proof|::reflexivity(false);
+let truth_or_ft(): |proof|::Identity::<bool>(false || true, true) =
+    |proof|::reflexivity(true);
+let truth_or_ff(): |proof|::Identity::<bool>(false || false, false) =
+    |proof|::reflexivity(false);
+let truth_eq_ff(): |proof|::Identity::<bool>(false == false, true) =
+    |proof|::reflexivity(true);
+let truth_ne_tf(): |proof|::Identity::<bool>(true != false, true) =
+    |proof|::reflexivity(true);
+let truth_sized_carriers(): |proof|::Identity::<bool8>(invert_byte(false), true) =
+    |proof|::reflexivity(true);
+let truth_bit_carrier(): |proof|::Identity::<bool1>(invert_bit(true), false) =
+    |proof|::reflexivity(false);
+let truth_wide_carrier(): |proof|::Identity::<bool<16>>(invert_wide(false), true) =
+    |proof|::reflexivity(true);
+let truth_alias_carrier(): |proof|::Identity::<AliasFlag>(invert_alias(true), false) =
+    |proof|::reflexivity(false);
+let truth_cast_preserves(flag: bool8): |proof|::Identity::<bool>(cast_roundtrip(flag), flag as bool) =
+    |proof|::reflexivity(flag as bool);
+let truth_cast_to_byte_true(): |proof|::Identity::<bool8>(cast_to_byte(true), true) =
+    |proof|::reflexivity(true);
+let truth_color_green(): |proof|::Identity::<bool>(is_green(Color::Green), true) =
+    |proof|::reflexivity(true);
+let truth_color_red(): |proof|::Identity::<bool>(is_green(Color::Red), false) =
+    |proof|::reflexivity(false);
+
+machine prove_int_bridge(left: u64, right: u64) -> u64
+    requires left == right
+    ensures result == right
+{
+    left
+}
+
+machine check_unsized_guard(flag: bool) -> bool
+    requires flag == false
+    ensures result == true
+{
+    !flag
+}
+
+machine check_negated_guard(flag: bool) -> bool
+    requires !flag
+    ensures result == true
+{
+    transition flag {
+        false -> true,
+        true -> false,
+    }
+}
+
+machine main() crashes? Trap {
+    let raw_noncanonical: u8 = 0x80u8;
+    let viewed_byte: bool8 = $(@raw_noncanonical as @bool8);
+    let color: Color = Color::Green;
+    let color_is_green: bool = match color {
+        Color::Green -> true,
+        _ -> false,
+    };
+    let same_num: u64 = prove_int_bridge(42u64, 42u64);
+    let flipped: bool = check_unsized_guard(false);
+    let guarded: bool = check_negated_guard(false);
+    match viewed_byte
+        && (viewed_byte as bool)
+        && color_is_green
+        && same_num == 42u64
+        && flipped
+        && guarded
+        && raw_noncanonical == 0x80u8
+    {
+        true -> {},
+        false -> { crash Trap; },
+    };
+}
+";
+    program::assert_silent_return(source);
+
+    for (label, expected_fragment, bad_source) in [
+        (
+            "false identity true == false in mathematical kernel",
+            "mathematical kernel",
+            r"
+use {omega}/language/core/proof/foundation.omg as proof;
+let bad(): |proof|::Identity::<bool>(true, false) = |proof|::reflexivity(false);
+machine main() {}
+",
+        ),
+        (
+            "false negation !true == true in mathematical kernel",
+            "mathematical kernel",
+            r"
+use {omega}/language/core/proof/foundation.omg as proof;
+let bad(): |proof|::Identity::<bool>(!true, true) = |proof|::reflexivity(true);
+machine main() {}
+",
+        ),
+        (
+            "false integer bridge when left != right",
+            "cannot prove ensures",
+            r"
+machine bad(left: u64, right: u64) -> u64
+    requires !(left == right)
+    ensures result == right
+{
+    left
+}
+machine main() {}
+",
+        ),
+        (
+            "false unsized guard when flag == true",
+            "cannot prove ensures",
+            r"
+machine bad(flag: bool) -> bool
+    requires flag == true
+    ensures result == true
+{
+    !flag
+}
+machine main() {}
+",
+        ),
+        (
+            "false finite-sum predicate is_green(Red) == true in mathematical kernel",
+            "mathematical kernel",
+            r"
+use {omega}/language/core/proof/foundation.omg as proof;
+data Color [copy] {
+    case Red;
+    case Green;
+    case Blue;
+}
+let is_green(color: Color): bool = match color {
+    Color::Red -> false,
+    Color::Green -> true,
+    Color::Blue -> false,
+};
+let bad(): |proof|::Identity::<bool>(is_green(Color::Red), true) = |proof|::reflexivity(true);
+machine main() {}
+",
+        ),
+    ] {
+        let (output, report) = program::invoke(bad_source, &["--check"]);
+        assert!(
+            !output.status.success() && report.contains(expected_fragment),
+            "expected refusal containing `{expected_fragment}` for {label}, got:\n{report}"
+        );
+    }
+}
+
+#[test]
+fn boolean_dependent_match_supports_relevant_and_strict_motives_and_rejects_swapped_branches() {
+    let source = r"
+use {omega}/language/core/proof/foundation.omg as proof;
+
+data Left [copy] { case L0; }
+data Right [copy] { case R0; }
+
+let choose_type(flag: bool): |proof|::Type<0> =
+    match flag {
+        false -> Left,
+        true -> Right,
+    };
+
+let choose_value(flag: bool): choose_type(flag) =
+    match flag {
+        false -> Left::L0,
+        true -> Right::R0,
+    };
+
+let double_not_unsized(flag: bool): |proof|::Identity::<bool>(!(!flag), flag) =
+    match flag {
+        false -> |proof|::reflexivity(false),
+        true -> |proof|::reflexivity(true),
+    };
+
+let double_not_byte(flag: bool8): |proof|::Identity::<bool8>(!(!flag), flag) =
+    match flag {
+        false -> |proof|::reflexivity(false),
+        true -> |proof|::reflexivity(true),
+    };
+
+let double_not_wide(flag: bool<16>): |proof|::Identity::<bool<16>>(!(!flag), flag) =
+    match flag {
+        false -> |proof|::reflexivity(false),
+        true -> |proof|::reflexivity(true),
+    };
+
+let and_right_true(flag: bool): |proof|::Identity::<bool>(flag && true, flag) =
+    match flag {
+        false -> |proof|::reflexivity(false),
+        _ -> |proof|::reflexivity(true),
+    };
+
+let choose_type_reverted(
+    flag: bool,
+    witness: choose_type(flag)
+): choose_type(flag) =
+    match flag {
+        false -> witness,
+        true -> witness,
+    };
+
+machine main() {}
+";
+    let (output, report) = program::invoke(source, &["--check"]);
+    assert!(
+        output.status.success(),
+        "expected dependent Boolean match proofs to pass:\n{report}"
+    );
+
+    for (label, bad_source) in [
+        (
+            "swapped strict branch proofs",
+            r"
+use {omega}/language/core/proof/foundation.omg as proof;
+let bad(flag: bool): |proof|::Identity::<bool>(!(!flag), flag) =
+    match flag {
+        false -> |proof|::reflexivity(true),
+        true -> |proof|::reflexivity(false),
+    };
+machine main() {}
+",
+        ),
+        (
+            "swapped relevant branch values",
+            r"
+use {omega}/language/core/proof/foundation.omg as proof;
+data Left [copy] { case L0; }
+data Right [copy] { case R0; }
+let choose_type(flag: bool): |proof|::Type<0> =
+    match flag {
+        false -> Left,
+        true -> Right,
+    };
+let bad(flag: bool): choose_type(flag) =
+    match flag {
+        false -> Right::R0,
+        true -> Left::L0,
+    };
+machine main() {}
+",
+        ),
+        (
+            "missing true branch in dependent Boolean match",
+            r"
+use {omega}/language/core/proof/foundation.omg as proof;
+let bad(flag: bool): |proof|::Identity::<bool>(!(!flag), flag) =
+    match flag {
+        false -> |proof|::reflexivity(false),
+    };
+machine main() {}
+",
+        ),
+    ] {
+        let (bad_output, bad_report) = program::invoke(bad_source, &["--check"]);
+        assert!(
+            !bad_output.status.success(),
+            "expected refusal for {label}, but check succeeded:\n{bad_report}"
+        );
+    }
+}

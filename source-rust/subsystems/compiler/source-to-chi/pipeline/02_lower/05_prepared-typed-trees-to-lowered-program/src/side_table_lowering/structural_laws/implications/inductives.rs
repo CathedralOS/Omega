@@ -4117,6 +4117,26 @@ impl<'syntax> Reader<'_, 'syntax> {
             Unserved::Expression("mathematical match needs a well-formed result type")
                 .at_machine(self.entry)
         })?;
+        if matches!(self.signature.arena.get(subject_ty), Term::Two) {
+            // Boolean elimination returns Type. Box a strict result at its own level
+            // while computing the branches, then open the result for the caller.
+            let strict = matches!(result_sort, Sort::Strict(_));
+            let motive_result = if strict {
+                self.signature.arena.insert(Term::Box { ty: result })
+            } else {
+                result
+            };
+            return self.named_boolean_match(
+                binders,
+                matched,
+                subject,
+                subject_ty,
+                result,
+                result_sort,
+                strict,
+                motive_result,
+            );
+        }
         let sum = self.applied_sum(subject_ty).ok_or_else(|| {
             Unserved::Expression("sum needs its declared inductive family").at_machine(self.entry)
         })?;
@@ -4836,6 +4856,413 @@ impl<'syntax> Reader<'_, 'syntax> {
             });
         }
         Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build_boolean_match(
+        &mut self,
+        binders: &[Binder<'syntax>],
+        matched: TableMatchExpression,
+        subject: TermHandle,
+        subject_ty: TermHandle,
+        result: TermHandle,
+        result_sort: Sort,
+        strict: bool,
+        motive_result: TermHandle,
+        dependent_subject_pos: Option<usize>,
+        reverted_positions: &[usize],
+    ) -> Checked<(TermHandle, bool)> {
+        let syntax = self.context.syntax;
+        let expressions = &syntax.expressions;
+        let dependent = dependent_subject_pos.is_some();
+        let (unboxed_motive_body, motive_body, _motive_sort, motive_strict) =
+            if let Some(subject_pos) = dependent_subject_pos {
+                let n = binders.len();
+                let r = reverted_positions.len();
+                let mut generalized = remap_free_vars(&mut self.signature.arena, result, 0, &|v| {
+                    let orig_pos = n - 1 - v as usize;
+                    if orig_pos == subject_pos {
+                        r as u32
+                    } else if let Some(j) = reverted_positions.iter().position(|&p| p == orig_pos) {
+                        (r - 1 - j) as u32
+                    } else {
+                        (n - 1 - orig_pos + 1 + r) as u32
+                    }
+                });
+                for (m, &pos) in reverted_positions.iter().enumerate().rev() {
+                    let domain =
+                        remap_free_vars(&mut self.signature.arena, binders[pos].ty, 0, &|v| {
+                            let orig_pos = pos - 1 - v as usize;
+                            if orig_pos == subject_pos {
+                                m as u32
+                            } else if let Some(j) =
+                                reverted_positions[..m].iter().position(|&p| p == orig_pos)
+                            {
+                                (m - 1 - j) as u32
+                            } else {
+                                (n - 1 - orig_pos + 1 + m) as u32
+                            }
+                        });
+                    generalized = self.signature.arena.insert(Term::Pi {
+                        domain,
+                        codomain: generalized,
+                    });
+                }
+                let (motive_sort, motive_strict) = if reverted_positions.is_empty() {
+                    (result_sort.clone(), strict)
+                } else {
+                    let mut extended = self.kernel_context(binders).ok_or_else(|| {
+                        Unserved::Expression("mathematical match context").at_machine(self.entry)
+                    })?;
+                    extended = extended.extend(subject_ty);
+                    let inferred = mathematical_kernel::infer_sort(
+                        &mut self.signature.arena,
+                        &extended,
+                        generalized,
+                        &mut Default::default(),
+                    )
+                    .map_err(|_| {
+                        Unserved::Expression("mathematical match needs a well-formed result type")
+                            .at_machine(self.entry)
+                    })?;
+                    let is_strict = matches!(inferred, Sort::Strict(_));
+                    (inferred, is_strict)
+                };
+                let body = if motive_strict {
+                    self.signature.arena.insert(Term::Box { ty: generalized })
+                } else {
+                    generalized
+                };
+                (generalized, body, motive_sort, motive_strict)
+            } else {
+                (
+                    shift(&mut self.signature.arena, result, 0, 1),
+                    shift(&mut self.signature.arena, motive_result, 0, 1),
+                    result_sort,
+                    strict,
+                )
+            };
+
+        let mut zero_arm: Option<ExpressionHandle> = None;
+        let mut one_arm: Option<ExpressionHandle> = None;
+        for arm in expressions.match_arms(matched.arms) {
+            if arm.guard.is_valid() {
+                return Err(Unserved::Expression(
+                    "mathematical Boolean match needs unguarded arms",
+                )
+                .at_machine(self.entry));
+            }
+            let pattern = match expressions.match_patterns(arm.patterns) {
+                [] => MatchPattern::Wildcard,
+                [single] => *single,
+                _ => {
+                    return Err(Unserved::Expression(
+                        "mathematical Boolean match needs one pattern per arm",
+                    )
+                    .at_machine(self.entry));
+                }
+            };
+            match pattern {
+                MatchPattern::Value(expr_handle) => match expressions.expression(expr_handle) {
+                    ExpressionNode::Boolean(false) => {
+                        if zero_arm.is_some() {
+                            return Err(Unserved::Expression(
+                                "mathematical Boolean match repeats the false arm",
+                            )
+                            .at_machine(self.entry));
+                        }
+                        zero_arm = Some(arm.value);
+                    }
+                    ExpressionNode::Boolean(true) => {
+                        if one_arm.is_some() {
+                            return Err(Unserved::Expression(
+                                "mathematical Boolean match repeats the true arm",
+                            )
+                            .at_machine(self.entry));
+                        }
+                        one_arm = Some(arm.value);
+                    }
+                    _ => {
+                        return Err(Unserved::Expression(
+                            "mathematical Boolean match needs boolean literal or wildcard arms",
+                        )
+                        .at_machine(self.entry));
+                    }
+                },
+                MatchPattern::Wildcard => {
+                    if zero_arm.is_some() && one_arm.is_some() {
+                        return Err(Unserved::Expression(
+                            "mathematical Boolean match has a redundant wildcard arm",
+                        )
+                        .at_machine(self.entry));
+                    }
+                    if zero_arm.is_none() {
+                        zero_arm = Some(arm.value);
+                    }
+                    if one_arm.is_none() {
+                        one_arm = Some(arm.value);
+                    }
+                }
+                MatchPattern::Destructure(_) => {
+                    return Err(Unserved::Expression(
+                        "mathematical Boolean match needs boolean literal or wildcard arms",
+                    )
+                    .at_machine(self.entry));
+                }
+            }
+        }
+        let zero_expr = zero_arm.ok_or_else(|| {
+            Unserved::Expression("mathematical Boolean match omits the false arm")
+                .at_machine(self.entry)
+        })?;
+        let one_expr = one_arm.ok_or_else(|| {
+            Unserved::Expression("mathematical Boolean match omits the true arm")
+                .at_machine(self.entry)
+        })?;
+
+        let mut any_arm_mentions_scrutinee = false;
+        let mut lower_branch =
+            |truth_value: bool, arm_expr: ExpressionHandle| -> Checked<TermHandle> {
+                let saved_scope = self.scope;
+                let mut under_case = binders.to_vec();
+                let (spec_pi_type, arm_type) = if dependent {
+                    let ctor_term = self.signature.arena.insert(if truth_value {
+                        Term::TwoOne
+                    } else {
+                        Term::TwoZero
+                    });
+                    let spec_pi = mathematical_kernel::substitute(
+                        &mut self.signature.arena,
+                        unboxed_motive_body,
+                        ctor_term,
+                    );
+                    let mut cursor = spec_pi;
+                    for &orig_pos in reverted_positions {
+                        let Term::Pi { domain, codomain } = self.signature.arena.get(cursor) else {
+                            self.scope = saved_scope;
+                            return Err(Unserved::Expression(
+                                "mathematical match reverted binder mismatch",
+                            )
+                            .at_machine(self.entry));
+                        };
+                        let orig = &binders[orig_pos];
+                        under_case.push(Binder {
+                            symbol: orig.symbol,
+                            pattern_name: orig.pattern_name,
+                            ty: domain,
+                            kind: BinderKind::Parameter,
+                        });
+                        self.bind_name(domain, orig.pattern_name);
+                        cursor = codomain;
+                    }
+                    (spec_pi, cursor)
+                } else {
+                    (result, result)
+                };
+                let body_result = self.term(&under_case, arm_expr, Some(arm_type), None);
+                self.scope = saved_scope;
+                let mut body = body_result?;
+                if let Some(subject_pos) = dependent_subject_pos {
+                    let scrutinee_idx =
+                        u32::try_from(under_case.len() - 1 - subject_pos).map_err(|_| {
+                            Unserved::Expression("mathematical match binder count")
+                                .at_machine(self.entry)
+                        })?;
+                    if term_mentions_var(&self.signature.arena, body, scrutinee_idx) {
+                        any_arm_mentions_scrutinee = true;
+                    }
+                }
+                for binder in under_case[binders.len()..].iter().rev() {
+                    body = self.signature.arena.insert(Term::Lambda {
+                        domain: binder.ty,
+                        body,
+                    });
+                }
+                if motive_strict {
+                    body = self.signature.arena.insert(Term::BoxIntro {
+                        ty: spec_pi_type,
+                        value: body,
+                    });
+                }
+                Ok(body)
+            };
+
+        let zero_branch = lower_branch(false, zero_expr)?;
+        let one_branch = lower_branch(true, one_expr)?;
+        let motive = self.signature.arena.insert(Term::Lambda {
+            domain: subject_ty,
+            body: motive_body,
+        });
+        let application = self.signature.arena.insert(Term::CaseTwo {
+            motive,
+            zero_branch,
+            one_branch,
+            scrutinee: subject,
+        });
+        let mut lowered = if motive_strict {
+            let unboxed_at_subject = if dependent {
+                mathematical_kernel::substitute(
+                    &mut self.signature.arena,
+                    unboxed_motive_body,
+                    subject,
+                )
+            } else {
+                result
+            };
+            let boxed_at_subject = self.signature.arena.insert(Term::Box {
+                ty: unboxed_at_subject,
+            });
+            self.open_strict_result(unboxed_at_subject, boxed_at_subject, application)
+        } else {
+            application
+        };
+        if !reverted_positions.is_empty() {
+            let mut reverted_args = Vec::with_capacity(reverted_positions.len());
+            for &orig_pos in reverted_positions {
+                let db = u32::try_from(binders.len() - 1 - orig_pos).map_err(|_| {
+                    Unserved::Expression("mathematical match binder count").at_machine(self.entry)
+                })?;
+                reverted_args.push(self.signature.arena.insert(Term::Variable(db)));
+            }
+            lowered = self
+                .signature
+                .arena
+                .apply_arguments(lowered, &reverted_args);
+        }
+        Ok((lowered, any_arm_mentions_scrutinee))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn named_boolean_match(
+        &mut self,
+        binders: &[Binder<'syntax>],
+        matched: TableMatchExpression,
+        subject: TermHandle,
+        subject_ty: TermHandle,
+        result: TermHandle,
+        result_sort: Sort,
+        strict: bool,
+        motive_result: TermHandle,
+    ) -> Checked<TermHandle> {
+        let subject_var = match self.signature.arena.get(subject) {
+            Term::Variable(index) => Some(index),
+            _ => None,
+        };
+        let subject_pos = subject_var.map(|index| binders.len() - 1 - index as usize);
+        let mut reverted_positions = Vec::new();
+        if let Some(pos) = subject_pos {
+            for (candidate, binder) in binders.iter().enumerate().skip(pos + 1) {
+                let candidate_ty = binder.ty;
+                let depends_on_subject = term_mentions_var(
+                    &self.signature.arena,
+                    candidate_ty,
+                    (candidate - 1 - pos) as u32,
+                );
+                let depends_on_reverted = reverted_positions.iter().any(|&prev| {
+                    term_mentions_var(
+                        &self.signature.arena,
+                        candidate_ty,
+                        (candidate - 1 - prev) as u32,
+                    )
+                });
+                if depends_on_subject || depends_on_reverted {
+                    reverted_positions.push(candidate);
+                }
+            }
+        }
+        let result_depends_on_subject = subject_var
+            .is_some_and(|index| term_mentions_var(&self.signature.arena, result, index));
+
+        if let Some(pos) = subject_pos
+            && (result_depends_on_subject || !reverted_positions.is_empty())
+        {
+            let sites_start = self.signature.argument_sources.sites.len();
+            let binders_start = self.signature.argument_sources.binders.len();
+            let (dependent_term, any_arm_mentions_scrutinee) = self.build_boolean_match(
+                binders,
+                matched,
+                subject,
+                subject_ty,
+                result,
+                result_sort.clone(),
+                strict,
+                motive_result,
+                Some(pos),
+                &reverted_positions,
+            )?;
+            if reverted_positions.is_empty()
+                && any_arm_mentions_scrutinee
+                && let Some(checked_context) = self.checked_kernel_context(binders)
+                && mathematical_kernel::check_type(
+                    &mut self.signature.arena,
+                    &checked_context,
+                    dependent_term,
+                    result,
+                    &mut Default::default(),
+                )
+                .is_err()
+            {
+                let saved_sites = self.signature.argument_sources.sites[sites_start..].to_vec();
+                let saved_binders =
+                    self.signature.argument_sources.binders[binders_start..].to_vec();
+                self.signature.argument_sources.sites.truncate(sites_start);
+                self.signature
+                    .argument_sources
+                    .binders
+                    .truncate(binders_start);
+                let (constant_term, _) = self.build_boolean_match(
+                    binders,
+                    matched,
+                    subject,
+                    subject_ty,
+                    result,
+                    result_sort,
+                    strict,
+                    motive_result,
+                    None,
+                    &[],
+                )?;
+                if mathematical_kernel::check_type(
+                    &mut self.signature.arena,
+                    &checked_context,
+                    constant_term,
+                    result,
+                    &mut Default::default(),
+                )
+                .is_ok()
+                {
+                    return Ok(constant_term);
+                }
+                self.signature.argument_sources.sites.truncate(sites_start);
+                self.signature
+                    .argument_sources
+                    .binders
+                    .truncate(binders_start);
+                self.signature
+                    .argument_sources
+                    .sites
+                    .extend_from_slice(&saved_sites);
+                self.signature
+                    .argument_sources
+                    .binders
+                    .extend_from_slice(&saved_binders);
+            }
+            return Ok(dependent_term);
+        }
+
+        let (constant_term, _) = self.build_boolean_match(
+            binders,
+            matched,
+            subject,
+            subject_ty,
+            result,
+            result_sort,
+            strict,
+            motive_result,
+            None,
+            &[],
+        )?;
+        Ok(constant_term)
     }
 
     pub(super) fn named_recursive_call(

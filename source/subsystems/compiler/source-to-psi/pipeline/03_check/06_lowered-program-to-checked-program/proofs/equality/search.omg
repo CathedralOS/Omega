@@ -4901,17 +4901,17 @@ public machine collect_integer_bridge_rules(
     ensures result.next_node_count <= nodes.length
     ensures result.rule_count <= bridged_rules_out.length
 {
-    let two_zero: |abstraction|::ArenaWriteResult = |declarations|::insert_const_node(nodes, node_count, |declarations|::BUILTIN_TWO_ZERO);
-    transition two_zero.ok {
+    let two_one: |abstraction|::ArenaWriteResult = |declarations|::insert_const_node(nodes, node_count, |declarations|::BUILTIN_TWO_ONE);
+    transition two_one.ok {
         false -> |declarations|::IntegerBridgeResult { rule_count: 0u64, next_node_count: node_count },
         true ->
             collect_integer_bridges_step(
                 nodes,
-                two_zero.next_len,
+                two_one.next_len,
                 boolean_carrier,
                 integer_carrier,
                 equality_operator,
-                two_zero.handle,
+                two_one.handle,
                 comparisons,
                 comparison_count,
                 0u64,
