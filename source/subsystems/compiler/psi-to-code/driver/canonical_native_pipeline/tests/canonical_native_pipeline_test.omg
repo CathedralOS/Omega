@@ -1514,7 +1514,9 @@ machine check_selected_program(
         true -> {
             let expected_wit: @[u8] = "package omega:omega-component@0.1.0;\n\nworld omega-component {\n  export wasi:cli/run@0.2.0;\n}\n";
             let end: u64 = emitted.image_byte_length;
-            require_ok(end <= buffers.image_output.length && emitted.wit_byte_length == expected_wit.length && expected_wit.length <= end);
+            require_ok(emitted.wit_byte_length == expected_wit.length);
+            require_ok(expected_wit.length <= end);
+            require_ok(end <= buffers.image_output.length);
             require_ok(|target_profile_mod|::bytes_eq(@buffers.image_output[end - expected_wit.length..end], expected_wit));
         }
     };

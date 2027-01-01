@@ -181,6 +181,7 @@ machine consider(
         _ -> {
             let difference: u64 = |words|::load_u64_le(input, source) ^ head;
             match {
+                (difference & 4294967295u64) != 0 -> 0u64,
                 difference != 0 -> |integer_operations|::trailing_zeros_u64(difference) >> 3u64,
                 threshold >= 8 && (threshold >= input.length - position || threshold >= input.length - source || input[position + threshold] != input[source + threshold]) ->
                     0u64,
@@ -237,6 +238,9 @@ machine search(
     requires probe < 8
     terminates by 8u64 - probe
 {
+    // Every copy matches at least four bytes, so both positions hash to
+    // the same short bucket. An empty slot means no entry was evicted.
+    // Only a full short bucket can leave a longer match for the long bucket.
     let start: u64 = match probe < 4 {
         true -> slots.short,
         false -> slots.long
@@ -257,7 +261,6 @@ machine search(
     };
     transition {
         probe == 7 || required >= 256 || (ahead && next.distance != 0) -> next,
-        entry <= base && probe < 4 -> search(input, position, head, table, slots, best, threshold, 4, ahead, base, current),
         entry <= base -> best,
         _ -> search(input, position, head, table, slots, next, required, probe + 1, ahead, base, current)
     }
@@ -268,12 +271,12 @@ machine insert(
     slot: u64,
     entry: u32
 ) -> bool8 {
-    let outcome: bool8 = match slot >= table.length || slot +% 1u64 >= table.length || slot +% 2u64 >= table.length || slot +% 3u64 >= table.length {
+    let outcome: bool8 = match table.length < 4 || slot > table.length - 4 {
         true -> false,
         false -> {
-            table[slot +% 3u64] = table[slot +% 2u64];
-            table[slot +% 2u64] = table[slot +% 1u64];
-            table[slot +% 1u64] = table[slot];
+            table[slot + 3u64] = table[slot + 2u64];
+            table[slot + 2u64] = table[slot + 1u64];
+            table[slot + 1u64] = table[slot];
             table[slot] = entry;
             true
         }

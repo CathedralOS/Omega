@@ -616,6 +616,38 @@ machine supports_call(
     outcome
 }
 
+data FloatOperands [copy] {
+    valid: bool8;
+    left: u64;
+    right: u64;
+    third: u64;
+}
+
+machine float_operands(
+    arguments: @[u64],
+    start: u64,
+    arity: u8
+) -> FloatOperands {
+    transition {
+        start >= arguments.length -> FloatOperands { .. },
+        arity == 1u8 -> FloatOperands { valid: true, left: arguments[start], .. },
+        arity == 2u8 && arguments.length - start >= 2 -> FloatOperands {
+                valid: true,
+                left: arguments[start],
+                right: arguments[start + 1],
+                ..
+            },
+        arity == 3u8 && arguments.length - start >= 3 ->
+            FloatOperands {
+                valid: true,
+                left: arguments[start],
+                right: arguments[start + 1],
+                third: arguments[start + 2]
+            },
+        _ -> FloatOperands { .. }
+    }
+}
+
 machine lower_one_scalar_op(
     types: @[|scalar_body|::ScalarType],
     records: @|inputs|::Table,
@@ -1327,29 +1359,18 @@ machine lower_one_scalar_op(
                         operation.external in |scalar_body|::ExternalCall::NumericFloat || operation.external in |scalar_body|::ExternalCall::FloatBuiltin -> {
                             let sub_operation: u8 = external_float_sub_op(operation.external);
                             let arity: u8 = |abstract_ir|::float_op_arity(sub_operation);
-                            let second_index: u64 = argument_start +| 1u64;
-                            let third_index: u64 = argument_start +| 2u64;
-                            match sub_operation < |abstract_ir|::FLOAT_OP_COUNT && argument_start < arguments.length && (arity < 2u8 || second_index < arguments.length)
-                                    && (arity < 3u8 || third_index < arguments.length) {
+                            let operands: FloatOperands = float_operands(arguments, argument_start, arity);
+                            match sub_operation < |abstract_ir|::FLOAT_OP_COUNT && operands.valid {
                                 false -> failed_scalar_op(destination_cursor),
                                 true -> {
-                                    let left_value: u64 = arguments[argument_start];
-                                    let right_value: u64 = match arity >= 2u8 {
-                                        true -> arguments[second_index],
-                                        false -> 0u64
-                                    };
-                                    let third_value: u64 = match arity == 3u8 {
-                                        true -> arguments[third_index],
-                                        false -> 0u64
-                                    };
                                     admitted_operations[destination_cursor] = |abstract_ir|::AdmittedOpInput {
                                         operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
                                         psi_operation: operation.id,
                                         psi_result_value: psi_value_u32(operation.result.id),
                                         result_value_id: operation.result.id,
-                                        left_value_id: left_value,
-                                        right_value_id: right_value,
-                                        third_value_id: third_value,
+                                        left_value_id: operands.left,
+                                        right_value_id: operands.right,
+                                        third_value_id: operands.third,
                                         result_scalar_type: mapped_result_type,
                                         register_class: |abstract_ir|::REG_CLASS_GPR64,
                                         immediate_magnitude: sub_operation as u64,
