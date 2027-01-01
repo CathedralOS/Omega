@@ -2711,6 +2711,32 @@ machine fallback_integer_equality_cases(
     }
 }
 
+machine split_boolean_goal(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    node: |arena|::PropositionNode
+) -> u32
+    reaches |vm|::OsPageMemory
+{
+    let left_lookup: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(@$storage, node.a);
+    let right_lookup: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(@$storage, node.b);
+    let left_bool_lit: bool8 = left_lookup.found && left_lookup.node.kind == |kinds|::SCALAR_KIND_BOOLEAN;
+    let right_bool_lit: bool8 = right_lookup.found && right_lookup.node.kind == |kinds|::SCALAR_KIND_BOOLEAN;
+    let subject: u32 = match {
+        left_bool_lit && !right_bool_lit -> node.b,
+        right_bool_lit && !left_bool_lit -> node.a,
+        _ -> 0u32
+    };
+    let subject_lookup: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(@$storage, subject);
+    let subject_kind: u8 = subject_lookup.node.kind;
+    let compound_bool: bool8 = subject != 0u32 && subject_lookup.found && (subject_kind == |kinds|::SCALAR_KIND_BOOLEAN_NOT || subject_kind == |kinds|::SCALAR_KIND_BOOLEAN_EQUAL
+        || subject_kind == |kinds|::SCALAR_KIND_INTEGER_EQUAL || subject_kind == |kinds|::SCALAR_KIND_INTEGER_LESS_THAN || subject_kind == |kinds|::SCALAR_KIND_INTEGER_LESS_OR_EQUAL);
+    transition compound_bool {
+        true -> boolean_cases(storage, context, subject),
+        false -> 0u32
+    }
+}
+
 machine split_boolean_alternatives(
     storage: @mutable |arena|::SymbolicPropArena,
     scratch: @mutable SearchScratch,
@@ -2734,6 +2760,7 @@ machine split_boolean_alternatives(
         pair -> paired_test(storage, @scratch.checking.context, first.node, second.node, part_count(first.node)),
         entry.found && (entry.node.kind == |arena|::PROP_NODE_LESS_THAN || entry.node.kind == |arena|::PROP_NODE_LESS_OR_EQUAL) ->
             split_integer_bound(storage, scratch, frame, entry.node),
+        entry.found && entry.node.kind == |arena|::PROP_NODE_EQUAL -> split_boolean_goal(storage, @scratch.checking.context, entry.node),
         _ -> 0u32
     };
     let cases: u32 = fallback_integer_equality_cases(storage, scratch, initial_cases, entry);

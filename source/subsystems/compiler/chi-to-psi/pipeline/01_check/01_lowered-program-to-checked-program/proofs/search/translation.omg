@@ -1132,6 +1132,43 @@ machine mathematical_kind(
     }
 }
 
+public machine lower_math_relation(
+    storage: @mutable |arena|::SymbolicPropArena,
+    proposition: u32
+) -> u32
+    reaches |vm|::OsPageMemory
+{
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(@$storage, proposition);
+    let node: |arena|::PropositionNode = entry.node;
+    let scalar_kind: u8 = match node.kind {
+        |arena|::PROP_NODE_MATH_EQUAL -> |arena|::PROP_NODE_EQUAL,
+        |arena|::PROP_NODE_MATH_LESS_THAN -> |arena|::PROP_NODE_LESS_THAN,
+        |arena|::PROP_NODE_MATH_LESS_OR_EQUAL -> |arena|::PROP_NODE_LESS_OR_EQUAL,
+        _ -> 0u8
+    };
+    let left_math: |arena|::MathNodeLookup = |arena|::symbolic_arena_get_math(@$storage, node.a);
+    let right_math: |arena|::MathNodeLookup = |arena|::symbolic_arena_get_math(@$storage, node.b);
+    let both_embed: bool8 = entry.found && scalar_kind != 0u8 && left_math.found && right_math.found && left_math.node.kind == |kinds|::MATH_KIND_EMBED
+        && right_math.node.kind == |kinds|::MATH_KIND_EMBED;
+    let left_carrier: |terms|::Carrier = match both_embed {
+        true -> |terms|::carrier(@$storage, left_math.node.a),
+        false -> |terms|::Carrier { .. }
+    };
+    let right_carrier: |terms|::Carrier = match both_embed {
+        true -> |terms|::carrier(@$storage, right_math.node.a),
+        false -> |terms|::Carrier { .. }
+    };
+    let compatible: bool8 = both_embed && left_carrier.valid && right_carrier.valid && left_carrier.kind == |terms|::INTEGER && |terms|::same(
+        left_carrier,
+        right_carrier
+    );
+    let outcome: u32 = match compatible {
+        true -> |arena|::symbolic_arena_intern_scalar_relation(storage, scalar_kind, left_math.node.a, right_math.node.a),
+        false -> 0u32
+    };
+    outcome
+}
+
 public machine lift_integer_relation(
     storage: @mutable |arena|::SymbolicPropArena,
     proposition: u32
@@ -1636,6 +1673,277 @@ machine translation_holds(
 // Premise paths and carrier intervals belong to the automatic floor.
 // Translating a general affine difference across terms is an additional
 // full-search rule. Both use the same selected equations and vertices.
+machine math_literal_le_zero(
+    storage: @|arena|::SymbolicPropArena,
+    term: u32,
+    strict: bool8
+) -> bool8 {
+    let lit: |terms|::Literal = |terms|::math_literal(storage, term);
+    lit.valid && match strict {
+        true -> lit.negative && lit.magnitude > 0u64,
+        false -> lit.negative || lit.magnitude == 0u64
+    }
+}
+
+public machine math_bound_nonneg(
+    bound: IntegerAffineBound
+) -> bool8 {
+    bound.lower.valid && !bound.lower.negative
+}
+
+public machine math_bound_positive(
+    bound: IntegerAffineBound
+) -> bool8 {
+    bound.lower.valid && !bound.lower.negative && bound.lower.magnitude > 0u64
+}
+
+machine quotient_or_remainder_order(
+    storage: @|arena|::SymbolicPropArena,
+    cache: @OrderScratch,
+    exposed: u32
+) -> bool8 {
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, exposed);
+    let node: |arena|::PropositionNode = entry.node;
+    let is_math_ord: bool8 = entry.found && (node.kind == |arena|::PROP_NODE_MATH_LESS_OR_EQUAL || node.kind == |arena|::PROP_NODE_MATH_LESS_THAN);
+    let strict: bool8 = node.kind == |arena|::PROP_NODE_MATH_LESS_THAN;
+    let left_math: |arena|::MathNodeLookup = |arena|::symbolic_arena_get_math(storage, node.a);
+    let right_math: |arena|::MathNodeLookup = |arena|::symbolic_arena_get_math(storage, node.b);
+    let outcome: bool8 = match !is_math_ord || !cache.prepared || !left_math.found || !right_math.found {
+        true -> false,
+        false -> {
+            let l_rem: bool8 = left_math.node.kind == |kinds|::MATH_KIND_REMAINDER;
+            let r_rem: bool8 = right_math.node.kind == |kinds|::MATH_KIND_REMAINDER;
+            let l_quot: bool8 = left_math.node.kind == |kinds|::MATH_KIND_QUOTIENT;
+            let r_quot: bool8 = right_math.node.kind == |kinds|::MATH_KIND_QUOTIENT;
+            match {
+                l_rem -> {
+                    let div_b: IntegerAffineBound = mathematical_bound(cache, left_math.node.a);
+                    let mod_b: IntegerAffineBound = mathematical_bound(cache, left_math.node.b);
+                    let valid_args: bool8 = math_bound_nonneg(div_b) && math_bound_positive(mod_b);
+                    valid_args && (node.b == left_math.node.b || (!strict && node.b == left_math.node.a))
+                },
+                r_rem -> {
+                    let div_b: IntegerAffineBound = mathematical_bound(cache, right_math.node.a);
+                    let mod_b: IntegerAffineBound = mathematical_bound(cache, right_math.node.b);
+                    math_bound_nonneg(div_b) && math_bound_positive(mod_b) && math_literal_le_zero(storage, node.a, strict)
+                },
+                l_quot -> {
+                    let div_b: IntegerAffineBound = mathematical_bound(cache, left_math.node.a);
+                    let mod_b: IntegerAffineBound = mathematical_bound(cache, left_math.node.b);
+                    let valid_args: bool8 = math_bound_nonneg(div_b) && math_bound_positive(mod_b);
+                    let strict_shrink: bool8 = div_b.lower.magnitude > 0u64 && mod_b.lower.magnitude >= 2u64;
+                    valid_args && node.b == left_math.node.a && (!strict || strict_shrink)
+                },
+                r_quot -> {
+                    let div_b: IntegerAffineBound = mathematical_bound(cache, right_math.node.a);
+                    let mod_b: IntegerAffineBound = mathematical_bound(cache, right_math.node.b);
+                    math_bound_nonneg(div_b) && math_bound_positive(mod_b) && math_literal_le_zero(storage, node.a, strict)
+                },
+                _ -> false
+            }
+        }
+    };
+    outcome
+}
+
+machine lit_from_term(
+    storage: @|arena|::SymbolicPropArena,
+    domain: u8,
+    term: u32
+) -> |terms|::Literal {
+    transition domain == |facts|::SCALAR {
+        true -> |terms|::literal(storage, term),
+        false -> |terms|::math_literal(storage, term)
+    }
+}
+
+machine leaf_implies_literal_order(
+    storage: @|arena|::SymbolicPropArena,
+    leaf: u32,
+    domain: u8,
+    target_term: u32,
+    goal_is_upper: bool8,
+    goal_strict: bool8,
+    goal_lit: |terms|::Literal
+) -> bool8 {
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, leaf);
+    let node: |arena|::PropositionNode = entry.node;
+    let domain_match: bool8 = entry.found && ((domain == |facts|::SCALAR && |terms|::scalar_relation(node.kind)) || (domain == |facts|::MATH && |terms|::math_relation(node.kind)));
+    let fact_strict: bool8 = strict_relation(node.kind);
+    let fact_eq: bool8 = equality_relation(node.kind);
+    let outcome: bool8 = match !domain_match {
+        true -> false,
+        false ->
+            match goal_is_upper {
+                true -> {
+                    // Goal: target_term <=/< goal_lit. Check fact: target_term <=/</== fact_lit, or fact_lit == target_term.
+                    let fact_lit: |terms|::Literal = match {
+                        node.a == target_term -> lit_from_term(storage, domain, node.b),
+                        fact_eq && node.b == target_term -> lit_from_term(storage, domain, node.a),
+                        _ -> |terms|::Literal { .. }
+                    };
+                    let tighten_ok: bool8 = fact_lit.valid && match goal_strict {
+                        true -> literal_under(fact_lit, goal_lit) || (fact_strict && equal_literals(fact_lit, goal_lit)),
+                        false -> literal_under(fact_lit, goal_lit) || equal_literals(fact_lit, goal_lit)
+                    };
+                    tighten_ok
+                },
+                false -> {
+                    // Goal: goal_lit <=/< target_term. Check fact: fact_lit <=/</== target_term, or target_term == fact_lit.
+                    let fact_lit: |terms|::Literal = match {
+                        node.b == target_term -> lit_from_term(storage, domain, node.a),
+                        fact_eq && node.a == target_term -> lit_from_term(storage, domain, node.b),
+                        _ -> |terms|::Literal { .. }
+                    };
+                    let tighten_ok: bool8 = fact_lit.valid && match goal_strict {
+                        true -> literal_under(goal_lit, fact_lit) || (fact_strict && equal_literals(goal_lit, fact_lit)),
+                        false -> literal_under(goal_lit, fact_lit) || equal_literals(goal_lit, fact_lit)
+                    };
+                    tighten_ok
+                }
+            }
+    };
+    outcome
+}
+
+machine arm_implies_literal_order_conj(
+    storage: @|arena|::SymbolicPropArena,
+    conj_node: |arena|::PropositionNode,
+    domain: u8,
+    target_term: u32,
+    goal_is_upper: bool8,
+    goal_strict: bool8,
+    goal_lit: |terms|::Literal,
+    position: u32
+) -> bool8
+    requires position <= conj_node.b
+    terminates by conj_node.b - position
+{
+    let part: |arena|::U32HandleLookup = |arena|::symbolic_arena_member_at(storage, conj_node, position);
+    let matched: bool8 = position < conj_node.b && part.found && leaf_implies_literal_order(
+        storage,
+        part.handle,
+        domain,
+        target_term,
+        goal_is_upper,
+        goal_strict,
+        goal_lit
+    );
+    transition {
+        position == conj_node.b || !part.found -> false,
+        matched -> true,
+        _ -> arm_implies_literal_order_conj(storage, conj_node, domain, target_term, goal_is_upper, goal_strict, goal_lit, position + 1u32)
+    }
+}
+
+machine arm_implies_literal_order(
+    storage: @|arena|::SymbolicPropArena,
+    arm: u32,
+    domain: u8,
+    target_term: u32,
+    goal_is_upper: bool8,
+    goal_strict: bool8,
+    goal_lit: |terms|::Literal
+) -> bool8 {
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, arm);
+    let outcome: bool8 = match {
+        !entry.found -> false,
+        leaf_implies_literal_order(storage, arm, domain, target_term, goal_is_upper, goal_strict, goal_lit) -> true,
+        entry.node.kind == |arena|::PROP_NODE_CONJUNCTION ->
+            arm_implies_literal_order_conj(storage, entry.node, domain, target_term, goal_is_upper, goal_strict, goal_lit, 0u32),
+        _ -> false
+    };
+    outcome
+}
+
+machine all_disj_arms_imply_order(
+    storage: @|arena|::SymbolicPropArena,
+    disj_node: |arena|::PropositionNode,
+    domain: u8,
+    target_term: u32,
+    goal_is_upper: bool8,
+    goal_strict: bool8,
+    goal_lit: |terms|::Literal,
+    position: u32
+) -> bool8
+    requires position <= disj_node.b
+    terminates by disj_node.b - position
+{
+    let part: |arena|::U32HandleLookup = |arena|::symbolic_arena_member_at(storage, disj_node, position);
+    let arm_ok: bool8 = position < disj_node.b && part.found && arm_implies_literal_order(
+        storage,
+        part.handle,
+        domain,
+        target_term,
+        goal_is_upper,
+        goal_strict,
+        goal_lit
+    );
+    transition {
+        position == disj_node.b -> true,
+        !arm_ok -> false,
+        _ -> all_disj_arms_imply_order(storage, disj_node, domain, target_term, goal_is_upper, goal_strict, goal_lit, position + 1u32)
+    }
+}
+
+machine disjunction_hull_loop(
+    storage: @|arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    disjs: @[u32],
+    domain: u8,
+    target_term: u32,
+    goal_is_upper: bool8,
+    goal_strict: bool8,
+    goal_lit: |terms|::Literal,
+    cursor: u64
+) -> bool8
+    requires cursor <= disjs.length
+    terminates by disjs.length - cursor
+{
+    let prop_id: u32 = match cursor < disjs.length {
+        true -> |facts|::at(context, disjs[cursor]).proposition,
+        false -> 0u32
+    };
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, prop_id);
+    let holds: bool8 = cursor < disjs.length && entry.found && entry.node.kind == |arena|::PROP_NODE_DISJUNCTION && (entry.node.b >= 3u32 || (domain == |facts|::MATH
+        && entry.node.b >= 2u32)) && all_disj_arms_imply_order(storage, entry.node, domain, target_term, goal_is_upper, goal_strict, goal_lit, 0u32);
+    transition {
+        cursor == disjs.length -> false,
+        holds -> true,
+        _ -> disjunction_hull_loop(storage, context, disjs, domain, target_term, goal_is_upper, goal_strict, goal_lit, cursor + 1u64)
+    }
+}
+
+machine disjunction_hull_proves(
+    storage: @|arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    exposed: u32
+) -> bool8 {
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, exposed);
+    let node: |arena|::PropositionNode = entry.node;
+    let is_scalar: bool8 = entry.found && (node.kind == |arena|::PROP_NODE_LESS_OR_EQUAL || node.kind == |arena|::PROP_NODE_LESS_THAN);
+    let is_math: bool8 = entry.found && (node.kind == |arena|::PROP_NODE_MATH_LESS_OR_EQUAL || node.kind == |arena|::PROP_NODE_MATH_LESS_THAN);
+    let outcome: bool8 = match !is_scalar && !is_math {
+        true -> false,
+        false -> {
+            let domain: u8 = match is_scalar {
+                true -> |facts|::SCALAR,
+                false -> |facts|::MATH
+            };
+            let strict: bool8 = strict_relation(node.kind);
+            let right_lit: |terms|::Literal = lit_from_term(storage, domain, node.b);
+            let left_lit: |terms|::Literal = lit_from_term(storage, domain, node.a);
+            let disjs: @[u32] = |db|::as_slice::<u32>(@context.disjunctions);
+            match {
+                right_lit.valid && !left_lit.valid -> disjunction_hull_loop(storage, context, disjs, domain, node.a, true, strict, right_lit, 0u64),
+                left_lit.valid && !right_lit.valid -> disjunction_hull_loop(storage, context, disjs, domain, node.b, false, strict, left_lit, 0u64),
+                _ -> false
+            }
+        }
+    };
+    outcome
+}
+
 public machine translated_fact_order(
     storage: @mutable |arena|::SymbolicPropArena,
     context: @|facts|::Known,
@@ -1676,7 +1984,7 @@ public machine translated_fact_order(
         cache,
         exposed,
         full
-    ));
+    ) || (full && (quotient_or_remainder_order(@$storage, @$cache, exposed) || disjunction_hull_proves(@$storage, context, exposed))));
     result_order
 }
 
@@ -1990,14 +2298,14 @@ public machine image(
             }
         },
         remainder -> remainder_bound(left, right),
-        product || (divide && divisor_sign_stable(right)) || (|terms|::shift(exact) && singleton(right)) ->
+        product || (divide && divisor_sign_stable(right)) || (|terms|::shift(exact) && shift_count_valid(integer, right)) ->
             four_corners(
                 evaluate_corner(exact, integer, count, left.lower, right.lower),
                 evaluate_corner(exact, integer, count, left.lower, right.upper),
                 evaluate_corner(exact, integer, count, left.upper, right.lower),
                 evaluate_corner(exact, integer, count, left.upper, right.upper)
             ),
-        (kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_AND || kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_OR) && integer.carrier == |terms|::FIXED ->
+        (kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_AND || kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_OR || kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_XOR) && integer.carrier == |terms|::FIXED ->
             bitwise_image(integer, kind, left, right),
         _ -> IntegerAffineBound { .. }
     };
@@ -2070,6 +2378,71 @@ machine bitwise_prefix_or_bound(
     }
 }
 
+public machine shift_count_valid(
+    integer: |arena|::IntTypeRow,
+    right: IntegerAffineBound
+) -> bool8 {
+    right.lower.valid && right.upper.valid && !right.lower.negative && !right.upper.negative && right.lower.magnitude <= right.upper.magnitude
+        && right.upper.magnitude < (integer.bits as u64)
+}
+
+public machine bitwise_prefix_xor_bound(
+    integer: |arena|::IntTypeRow,
+    left_lo: u64,
+    left_hi: u64,
+    right_lo: u64,
+    right_hi: u64
+) -> IntegerAffineBound {
+    let low_mask: u64 = spread_low_mask_u64((left_lo ^ left_hi) | (right_lo ^ right_hi));
+    let shared: u64 = (left_lo ^ right_lo) & (18446744073709551615u64 ^ low_mask);
+    let img_lo: u64 = shared;
+    let img_hi: u64 = shared | low_mask;
+    let carrier_b: IntegerAffineBound = carrier_bound(integer);
+    let lo_lit: |terms|::Literal = |terms|::Literal { valid: true, negative: false, magnitude: img_lo, .. };
+    let hi_lit: |terms|::Literal = |terms|::Literal { valid: true, negative: false, magnitude: img_hi, .. };
+    let upper_fits: bool8 = !carrier_b.upper.valid || !literal_under(carrier_b.upper, hi_lit);
+    IntegerAffineBound {
+        lower: lo_lit,
+        upper: match upper_fits {
+            true -> hi_lit,
+            false -> carrier_b.upper
+        },
+        within_carrier: upper_fits,
+        ..
+    }
+}
+
+public machine bitwise_not_bound(
+    integer: |arena|::IntTypeRow,
+    source: IntegerAffineBound
+) -> IntegerAffineBound {
+    let carrier_b: IntegerAffineBound = carrier_bound(integer);
+    let is_unsigned: bool8 = integer.carrier == |terms|::FIXED && integer.sign == |terms|::UNSIGNED && integer.bits <= 64u16;
+    let range_ok: bool8 = is_unsigned && source.lower.valid && source.upper.valid && !source.lower.negative && !source.upper.negative && carrier_b.upper.valid
+        && !carrier_b.upper.negative && source.lower.magnitude <= source.upper.magnitude && source.upper.magnitude <= carrier_b.upper.magnitude;
+    let outcome: IntegerAffineBound = match range_ok {
+        true ->
+            IntegerAffineBound {
+                lower: |terms|::Literal {
+                    valid: true,
+                    negative: false,
+                    magnitude: carrier_b.upper.magnitude - source.upper.magnitude,
+                    ..
+                },
+                upper: |terms|::Literal {
+                    valid: true,
+                    negative: false,
+                    magnitude: carrier_b.upper.magnitude - source.lower.magnitude,
+                    ..
+                },
+                within_carrier: true,
+                ..
+            },
+        false -> carrier_b
+    };
+    outcome
+}
+
 machine bitwise_image(
     integer: |arena|::IntTypeRow,
     kind: u8,
@@ -2107,29 +2480,37 @@ machine bitwise_image(
                 _ -> IntegerAffineBound { .. }
             },
         false ->
-            match {
-                left_range_ok && right_const -> bitwise_prefix_or_bound(integer, left.lower.magnitude, left.upper.magnitude, right.lower.magnitude),
-                right_range_ok && left_const -> bitwise_prefix_or_bound(integer, right.lower.magnitude, right.upper.magnitude, left.lower.magnitude),
-                left_range_ok && right_range_ok -> {
-                    let lo: u64 = match left.lower.magnitude >= right.lower.magnitude {
-                        true -> left.lower.magnitude,
-                        false -> right.lower.magnitude
-                    };
-                    let hi_bound: u64 = spread_low_mask_u64(left.upper.magnitude | right.upper.magnitude);
-                    let carrier_b: IntegerAffineBound = carrier_bound(integer);
-                    let hi_lit: |terms|::Literal = |terms|::Literal { valid: true, negative: false, magnitude: hi_bound, .. };
-                    let upper_fits: bool8 = !carrier_b.upper.valid || !literal_under(carrier_b.upper, hi_lit);
-                    IntegerAffineBound {
-                        lower: |terms|::Literal { valid: true, negative: false, magnitude: lo, .. },
-                        upper: match upper_fits {
-                            true -> hi_lit,
-                            false -> carrier_b.upper
+            match kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_XOR {
+                true ->
+                    match left_range_ok && right_range_ok {
+                        true -> bitwise_prefix_xor_bound(integer, left.lower.magnitude, left.upper.magnitude, right.lower.magnitude, right.upper.magnitude),
+                        false -> IntegerAffineBound { .. }
+                    },
+                false ->
+                    match {
+                        left_range_ok && right_const -> bitwise_prefix_or_bound(integer, left.lower.magnitude, left.upper.magnitude, right.lower.magnitude),
+                        right_range_ok && left_const -> bitwise_prefix_or_bound(integer, right.lower.magnitude, right.upper.magnitude, left.lower.magnitude),
+                        left_range_ok && right_range_ok -> {
+                            let lo: u64 = match left.lower.magnitude >= right.lower.magnitude {
+                                true -> left.lower.magnitude,
+                                false -> right.lower.magnitude
+                            };
+                            let hi_bound: u64 = spread_low_mask_u64(left.upper.magnitude | right.upper.magnitude);
+                            let carrier_b: IntegerAffineBound = carrier_bound(integer);
+                            let hi_lit: |terms|::Literal = |terms|::Literal { valid: true, negative: false, magnitude: hi_bound, .. };
+                            let upper_fits: bool8 = !carrier_b.upper.valid || !literal_under(carrier_b.upper, hi_lit);
+                            IntegerAffineBound {
+                                lower: |terms|::Literal { valid: true, negative: false, magnitude: lo, .. },
+                                upper: match upper_fits {
+                                    true -> hi_lit,
+                                    false -> carrier_b.upper
+                                },
+                                within_carrier: upper_fits,
+                                ..
+                            }
                         },
-                        within_carrier: upper_fits,
-                        ..
+                        _ -> IntegerAffineBound { .. }
                     }
-                },
-                _ -> IntegerAffineBound { .. }
             }
     };
     outcome
@@ -2202,7 +2583,9 @@ machine scalar_image(
         |terms|::integer_literal(node.kind) -> exact_literal(|terms|::literal(storage, handle)),
         cast && |terms|::same(|terms|::from_int_type(storage, node.b), |terms|::carrier(storage, node.a)) ->
             tighten(carrier_bound(integer), read_bound(rows, node.a)),
-        |terms|::binary(node.kind) || node.kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_AND || node.kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_OR || |terms|::shift(node.kind) -> {
+        node.kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_NOT && |terms|::same(value_type, |terms|::carrier(storage, node.a)) ->
+            tighten(carrier_bound(integer), bitwise_not_bound(integer, read_bound(rows, node.a))),
+        |terms|::binary(node.kind) || node.kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_AND || node.kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_OR || node.kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_XOR || |terms|::shift(node.kind) -> {
             let count_type: |terms|::Carrier = |terms|::carrier(storage, node.b);
             let pair: |arena|::IntTypePairLookup = |arena|::symbolic_arena_get_int_type_pair(storage, node.aux);
             let right_matches: bool8 = match |terms|::shift(node.kind) {

@@ -17,6 +17,8 @@ use reach.omg;
 use translation.omg as graph;
 use transport.omg;
 use {stage06_proof_ordering}/premise_order.omg as order;
+use {stage06_proof_ordering}/order.omg as ord_solver;
+use {stage06_proof_ordering}/comparison.omg as cmp_solver;
 
 // Validate the complete prefix, including inactive arms. A malformed
 // assumption must never become a contradiction from which anything follows.
@@ -712,7 +714,215 @@ public machine by_normalized_integer_fact(
     reaches |vm|::OsPageMemory
 {
     let normalized: u32 = |graph|::lift_integer_relation(storage, goal);
-    normalized != 0u32 && |transport|::exact_or_closed(storage, context, normalized)
+    let lifted_ok: bool8 = normalized != 0u32 && |transport|::exact_or_closed(storage, context, normalized);
+    let lowered: u32 = match lifted_ok {
+        true -> 0u32,
+        false -> |graph|::lower_math_relation(storage, goal)
+    };
+    lifted_ok || (lowered != 0u32 && |transport|::exact_or_closed(storage, context, lowered))
+}
+
+machine fill_order_fact_rows(
+    src: @[|facts|::Fact],
+    dst: @mutable [|ord_solver|::OrderFactRow],
+    cursor: u64
+)
+    requires cursor <= src.length
+    requires src.length <= dst.length
+    requires src.length <= 4096u64
+    terminates by src.length - cursor
+{
+    match cursor < src.length {
+        true -> {
+            let fact_row: |facts|::Fact = src[cursor];
+            dst[cursor] = |ord_solver|::OrderFactRow {
+                prop_id: fact_row.proposition,
+                source_id: (cursor + 1u64) as u32,
+                is_axiom: false
+            };
+        },
+        false -> {}
+    };
+    transition cursor == src.length {
+        true -> {},
+        false -> fill_order_fact_rows(src, dst, cursor + 1u64)
+    }
+}
+
+machine by_ordering_escalation(
+    storage: @|arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    goal: u32
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let fact_rows: @[|facts|::Fact] = |db|::as_slice::<|facts|::Fact>(@context.facts);
+    let outcome: bool8 = match !context.ready || fact_rows.length == 0u64 || fact_rows.length > 4096u64 {
+        true -> false,
+        false ->
+            match |db|::allocate::<|ord_solver|::OrderFactRow>(fact_rows.length) {
+                |db|::CreateOutcome::<|ord_solver|::OrderFactRow>::Failed -> false,
+                |db|::CreateOutcome::<|ord_solver|::OrderFactRow>::Ok { buffer as rows_init } -> {
+                    mutable rows_buf: |db|::DynamicBuffer<|ord_solver|::OrderFactRow> = move rows_init;
+                    let sized: bool8 = |db|::ensure_len_zeroed_in_place::<|ord_solver|::OrderFactRow>(@mutable rows_buf, fact_rows.length);
+                    let proved: bool8 = match !sized || fact_rows.length > rows_buf.length {
+                        true -> false,
+                        false -> {
+                            fill_order_fact_rows(fact_rows, |db|::as_mut_slice::<|ord_solver|::OrderFactRow>(@mutable rows_buf), 0u64);
+                            match |cmp_solver|::comparison_scratch_create() {
+                                |cmp_solver|::ComparisonScratchCreateOutcome::Failed -> false,
+                                |cmp_solver|::ComparisonScratchCreateOutcome::Ok { scratch as cmp_init } -> {
+                                    mutable cmp_scratch: |cmp_solver|::ComparisonScratch = move cmp_init;
+                                    let cmp_res: |cmp_solver|::ComparisonOutcome = |cmp_solver|::compare_goal(
+                                        storage,
+                                        |db|::as_slice::<|ord_solver|::OrderFactRow>(@rows_buf),
+                                        goal,
+                                        @mutable cmp_scratch
+                                    );
+                                    |cmp_solver|::comparison_scratch_release(move cmp_scratch);
+                                    cmp_res.proved
+                                }
+                            }
+                        }
+                    };
+                    |db|::release::<|ord_solver|::OrderFactRow>(move rows_buf);
+                    proved
+                }
+            }
+    };
+    outcome
+}
+
+machine equivalent_integer_equality(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    worker: @mutable |tables|::WorkerBuffers,
+    cache: @mutable |graph|::OrderScratch,
+    goal: u32,
+    mode: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(@$storage, goal);
+    let node: |arena|::PropositionNode = entry.node;
+    let outcome: bool8 = match {
+        !entry.found -> false,
+        node.kind == |arena|::PROP_NODE_EQUAL -> {
+            let left_c: |terms|::Carrier = |terms|::carrier(@$storage, node.a);
+            let right_c: |terms|::Carrier = |terms|::carrier(@$storage, node.b);
+            match left_c.valid && right_c.valid && left_c.kind == |terms|::INTEGER && |terms|::same(left_c, right_c) {
+                false -> false,
+                true -> {
+                    let le_ab: u32 = |arena|::symbolic_arena_intern_scalar_relation(storage, |arena|::PROP_NODE_LESS_OR_EQUAL, node.a, node.b);
+                    let le_ba: u32 = |arena|::symbolic_arena_intern_scalar_relation(storage, |arena|::PROP_NODE_LESS_OR_EQUAL, node.b, node.a);
+                    le_ab != 0u32 && le_ba != 0u32 && (|transport|::exact_or_closed(storage, context, le_ab) || |graph|::translated_fact_order(
+                        storage,
+                        context,
+                        @mutable worker.known,
+                        cache,
+                        le_ab,
+                        mode
+                    )) && (|transport|::exact_or_closed(storage, context, le_ba) || |graph|::translated_fact_order(
+                        storage,
+                        context,
+                        @mutable worker.known,
+                        cache,
+                        le_ba,
+                        mode
+                    ))
+                }
+            }
+        },
+        node.kind == |arena|::PROP_NODE_MATH_EQUAL -> {
+            let le_ab: u32 = |arena|::symbolic_arena_intern_math_relation(storage, |arena|::PROP_NODE_MATH_LESS_OR_EQUAL, node.a, node.b);
+            let le_ba: u32 = |arena|::symbolic_arena_intern_math_relation(storage, |arena|::PROP_NODE_MATH_LESS_OR_EQUAL, node.b, node.a);
+            le_ab != 0u32 && le_ba != 0u32 && (|transport|::exact_or_closed(storage, context, le_ab) || |graph|::translated_fact_order(
+                storage,
+                context,
+                @mutable worker.known,
+                cache,
+                le_ab,
+                mode
+            )) && (|transport|::exact_or_closed(storage, context, le_ba) || |graph|::translated_fact_order(
+                storage,
+                context,
+                @mutable worker.known,
+                cache,
+                le_ba,
+                mode
+            ))
+        },
+        _ -> false
+    };
+    outcome
+}
+
+machine operand_equal_direct(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    worker: @mutable |tables|::WorkerBuffers,
+    left: u32,
+    right: u32
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let compatible: bool8 = |terms|::same(|terms|::carrier(@$storage, left), |terms|::carrier(@$storage, right));
+    let outcome: bool8 = match {
+        !compatible -> false,
+        left == right -> true,
+        _ -> {
+            let eq_prop: u32 = |arena|::symbolic_arena_intern_scalar_relation(storage, |arena|::PROP_NODE_EQUAL, left, right);
+            eq_prop != 0u32 && (|transport|::exact_or_closed(storage, context, eq_prop) || |transport|::by_transport_direct(
+                storage,
+                context,
+                @mutable worker.known,
+                eq_prop
+            ))
+        }
+    };
+    outcome
+}
+
+machine equal_through_equations(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    worker: @mutable |tables|::WorkerBuffers,
+    goal: u32
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(@$storage, goal);
+    let node: |arena|::PropositionNode = entry.node;
+    let outcome: bool8 = match !entry.found || node.kind != |arena|::PROP_NODE_EQUAL {
+        true -> false,
+        false -> {
+            let left_s: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(@$storage, node.a);
+            let right_s: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(@$storage, node.b);
+            let same_head: bool8 = left_s.found && right_s.found && left_s.node.kind == right_s.node.kind && |terms|::same(
+                |terms|::carrier(@$storage, node.a),
+                |terms|::carrier(@$storage, node.b)
+            );
+            let kind: u8 = left_s.node.kind;
+            let is_unary: bool8 = kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_NOT || kind == |kinds|::SCALAR_KIND_INTEGER_WIDEN || kind == |kinds|::SCALAR_KIND_INTEGER_EXACT_CAST
+                || kind == |kinds|::SCALAR_KIND_BOOLEAN_NOT;
+            let is_bin: bool8 = |terms|::binary(kind) || |terms|::shift(kind) || kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_AND || kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_OR
+                || kind == |kinds|::SCALAR_KIND_INTEGER_BITWISE_XOR;
+            match {
+                !same_head -> false,
+                is_unary -> left_s.node.b == right_s.node.b && operand_equal_direct(storage, context, worker, left_s.node.a, right_s.node.a),
+                is_bin ->
+                    operand_equal_direct(storage, context, worker, left_s.node.a, right_s.node.a) && operand_equal_direct(
+                        storage,
+                        context,
+                        worker,
+                        left_s.node.b,
+                        right_s.node.b
+                    ),
+                _ -> false
+            }
+        }
+    };
+    outcome
 }
 
 machine scalar_consequence(
@@ -734,6 +944,10 @@ machine scalar_consequence(
         |transport|::antisymmetry(storage, context, goal) -> established(ORDER, 0u32),
         |graph|::translated_fact_order(storage, context, @mutable worker.known, cache, goal, mode) -> established(ORDER, 0u32),
         !full -> Decision { .. },
+        |graph|::order_relation(kind) && by_ordering_escalation(@$storage, context, goal) -> established(ORDER, 0u32),
+        (equality || kind == |arena|::PROP_NODE_MATH_EQUAL) && equivalent_integer_equality(storage, context, worker, cache, goal, mode) ->
+            established(ORDER, 0u32),
+        equality && equal_through_equations(storage, context, worker, goal) -> established(TRANSPORT, 0u32),
         |transport|::landed_transport(storage, context, worker, goal, true) -> established(TRANSPORT, 0u32),
         equality && proves_modular_offset(storage, context, goal) -> established(MODULAR_OFFSET, 0u32),
         equality -> {
@@ -952,9 +1166,9 @@ public machine prove_structural(
         node.kind == |arena|::PROP_NODE_DISJUNCTION -> disjunction(storage, context, worker, goal, node, subject, cases),
         node.kind == |arena|::PROP_NODE_IMPLICATION -> implication(storage, context, node, mode),
         node.kind == |arena|::PROP_NODE_IDENTITY -> typed_integer_identity(storage, node),
-        node.kind == |arena|::PROP_NODE_FLOAT_SCALARS || node.kind == |arena|::PROP_NODE_FLOAT_INTEGER_EXACT ->
+        node.kind == |arena|::PROP_NODE_FLOAT_SCALARS || node.kind == |arena|::PROP_NODE_FLOAT_INTEGER_EXACT || node.kind == |arena|::PROP_NODE_CONVERSION || node.kind == |arena|::PROP_NODE_INTEGER_FLOAT_EXACT ->
             ieee_consequence(storage, context, worker, goal, node),
-        node.kind == |arena|::PROP_NODE_CONVERSION || node.kind == |arena|::PROP_NODE_INTEGER_FLOAT_EXACT || node.kind == |arena|::PROP_NODE_IS_MERE || node.kind == |arena|::PROP_NODE_SQUASH || node.kind == |arena|::PROP_NODE_BOXED || node.kind == |arena|::PROP_NODE_UNIVERSAL ->
+        node.kind == |arena|::PROP_NODE_IS_MERE || node.kind == |arena|::PROP_NODE_SQUASH || node.kind == |arena|::PROP_NODE_BOXED || node.kind == |arena|::PROP_NODE_UNIVERSAL ->
             Decision { .. },
         node.kind == |arena|::PROP_NODE_PORT_WRITTEN || node.kind == |arena|::PROP_NODE_MODEL_SPECIFIC_WRITTEN ->
             effect(storage, context, worker, cache, node, mode),
@@ -1047,13 +1261,13 @@ machine contrary_order(
     reaches |vm|::OsPageMemory
 {
     let reverse: u32 = reverse_order(storage, node, swap);
-    reverse != 0u32 && (|transport|::exact_or_closed(storage, context, reverse) || (full && |graph|::direct_order_endpoints_prove(
+    reverse != 0u32 && (|transport|::exact_or_closed(storage, context, reverse) || (full && (|graph|::direct_order_endpoints_prove(
         storage,
         context,
         @mutable worker.known,
         cache,
         reverse
-    )))
+    ) || |graph|::translated_fact_order(storage, context, @mutable worker.known, cache, reverse, |tables|::MODE_FULL))))
 }
 
 machine other_case(
