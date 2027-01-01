@@ -179,10 +179,10 @@ machine pair(
             let row: |source|::Call = calls[index];
             let prepare: bool8 = (row.request in |source|::Request::PrepareService) || (row.request in |source|::Request::PrepareProductService)
                 || (row.request in |source|::Request::PrepareUnsafe) || (row.request in |source|::Request::PrepareBoundaryAcceptance) || (row.request in |source|::Request::PrepareRepresentation)
-                || (row.request in |source|::Request::PrepareServiceAudit) || (row.request in |source|::Request::PrepareServiceExclusion);
+                || (row.request in |source|::Request::PrepareServiceAudit) || (row.request in |source|::Request::PrepareServiceExclusion) || (row.request in |source|::Request::PrepareMathematicsExport);
             let commit: bool8 = (row.request in |source|::Request::DescribeService) || (row.request in |source|::Request::DescribeProductService)
                 || (row.request in |source|::Request::EnableUnsafe) || (row.request in |source|::Request::SelectBoundaryAcceptance) || (row.request in |source|::Request::SelectRepresentation)
-                || (row.request in |source|::Request::SelectServiceAudit) || (row.request in |source|::Request::SelectServiceExclusion);
+                || (row.request in |source|::Request::SelectServiceAudit) || (row.request in |source|::Request::SelectServiceExclusion) || (row.request in |source|::Request::SelectMathematicsExport);
             match {
                 prepare -> pair(host, buffers, calls, names, machine_sorted, index + 1, prepared + 1, committed),
                 !commit -> pair(host, buffers, calls, names, machine_sorted, index + 1, prepared, committed),
@@ -294,6 +294,26 @@ machine install_pair(
                 }
             }
         },
+        |source|::Request::SelectMathematicsExport { occurrence, operand } -> {
+            let path: @[u8] = |companion_names|::path(names, operand.subject.name);
+            let start: u64 = operand.subject.written.start;
+            let end: u64 = operand.subject.written.end;
+            !operand.subject.applied && operand.provider.name == 0 && operand.source_span.span.start < operand.source_span.span.end && operand.source_span.span.end < start
+                && start < end && path.length == end - start && |tickets|::install_mathematics(
+                host,
+                buffers,
+                prepare,
+                site(row),
+                |tickets|::MathematicsRequest {
+                    occurrence: occurrence,
+                    machine_id: row.machine_id,
+                    source_id: operand.source_span.source_id as u64,
+                    start: start,
+                    end: end,
+                    name: operand.subject.name
+                }
+            )
+        },
         |source|::Request::SelectServiceExclusion { occurrence, operand } -> {
             let name: u64 = operand.subject.name as u64;
             let raw: @[u8] = |companion_names|::raw_bytes(names);
@@ -398,6 +418,7 @@ machine preparation(
                         |source|::Request::PrepareRepresentation { occurrence,.. } -> occurrence,
                         |source|::Request::PrepareServiceAudit { occurrence,.. } -> occurrence,
                         |source|::Request::PrepareServiceExclusion { occurrence,.. } -> occurrence,
+                        |source|::Request::PrepareMathematicsExport { occurrence,.. } -> occurrence,
                         _ -> 0
                     };
                     let selected: u32 = match commit.request {
@@ -408,6 +429,7 @@ machine preparation(
                         |source|::Request::SelectRepresentation { occurrence,.. } -> occurrence,
                         |source|::Request::SelectServiceAudit { occurrence,.. } -> occurrence,
                         |source|::Request::SelectServiceExclusion { occurrence,.. } -> occurrence,
+                        |source|::Request::SelectMathematicsExport { occurrence,.. } -> occurrence,
                         _ -> 0
                     };
                     match {
@@ -455,6 +477,11 @@ machine same_selection(
         |source|::Request::PrepareServiceAudit { operand,.. } ->
             match last {
                 |source|::Request::SelectServiceAudit { operand as selected,.. } -> same_subject(operand, selected),
+                _ -> false
+            },
+        |source|::Request::PrepareMathematicsExport { operand,.. } ->
+            match last {
+                |source|::Request::SelectMathematicsExport { operand as selected,.. } -> same_subject(operand, selected),
                 _ -> false
             },
         |source|::Request::PrepareServiceExclusion { operand,.. } ->

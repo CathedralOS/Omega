@@ -767,7 +767,11 @@ machine selections_into(
                 test_operands_valid: |typed_syntax_side_table|::valid_test_group(input, selection),
                 description_operands_valid: |typed_syntax_side_table|::valid_description(input, selection)
             };
-            match |frozen|::push_selection(output, row) {
+            // An export names the entire declaration. Only the Build receiver is evaluated.
+            let valid: bool8 = row.route.kind != |declarations|::CALL_PRODUCT || row.route.operation != |build_operations|::BUILD_OP_MATHEMATICS_EXPORT
+                || (row.protocol == |build_operations|::SEL_PROTO_SELECT && row.name_count == 1 && row.value_count == 0 && row.target == 0 && row.requirement_symbol == 0
+                && row.operands.subject.name != 0 && !row.operands.subject.applied && row.operands.provider.name == 0);
+            match valid && |frozen|::push_selection(output, row) {
                 false -> false,
                 true -> selections_into(input, output, index + 1, count)
             }

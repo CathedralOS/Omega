@@ -472,3 +472,15 @@ public machine test_declaration_tags_prelude_injection_and_root_recovery()
     let rec_miss: |toolchain|::DevRootRecovery = |toolchain|::toolchain_recover_development_root(false, false, @anc[..]);
     require_true(rec_ok.kind != rec_miss.kind);
 }
+
+public machine test_mathematics_entry_policies()
+    satisfies BuildDeclarationsAndLibraryTests::run
+    crashes? Trap
+{
+    require_true(|build_declarations|::admits_mathematics(|build_declarations|::BUILD_DECL_PACKAGE, false, false));
+    require_true(|build_declarations|::admits_mathematics(|build_declarations|::BUILD_DECL_APPLICATION, false, false));
+    require_true(|build_declarations|::admits_mathematics(|build_declarations|::BUILD_DECL_APPLICATION, true, false));
+    require_true(!|build_declarations|::admits_mathematics(|build_declarations|::BUILD_DECL_WORKSPACE, false, false));
+    require_true(!|build_declarations|::admits_mathematics(|build_declarations|::BUILD_DECL_APPLICATION, false, true));
+    require_true(!|build_declarations|::admits_mathematics(255u8, false, false));
+}

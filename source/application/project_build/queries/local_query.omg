@@ -206,7 +206,8 @@ machine prepared_matches_selection(
     )
 }
 
-machine prepare<'stage, 'library>(
+public machine prepare<'stage, 'library>(
+    resolve_only: bool8,
     origin: |hosted_sources|::Origin<'stage, 'library>,
     package_buffers: @mutable |packages|::ClosureBuffers,
     selected: @|authored|::EntryImports,
@@ -287,6 +288,7 @@ machine prepare<'stage, 'library>(
                     false,
                 !(|sources|::resolve_entry(@product.parsed.roots, scratch, @scratch_slabs.additional, @mutable scratch_slabs.additional_bindings, @mutable scratch_slabs.scratch, |page_slabs|::slice_bytes(@scratch_slabs.product_pool), @mutable product.resolved) in |resolver|::ModuleResult::Complete) ->
                     false,
+                resolve_only -> true,
                 _ ->
                     |sources|::type_entry(
                         @product.parsed.roots,
@@ -613,7 +615,19 @@ machine drive_step_with_additional<'stage, 'library, 'a>(
                         false -> {
                             $page_loaded = false;
                             |packed|::block_clear(@mutable scratch_slabs.additional);
-                            blocks? prepare(origin, package_buffers, @work.imports, prefix, subject, subject_bytes, inventory, scratch, scratch_slabs, product)
+                            blocks? prepare(
+                                false,
+                                origin,
+                                package_buffers,
+                                @work.imports,
+                                prefix,
+                                subject,
+                                subject_bytes,
+                                inventory,
+                                scratch,
+                                scratch_slabs,
+                                product
+                            )
                         }
                     };
                     match {

@@ -1,0 +1,39 @@
+use definitions.omg;
+use {omega}/build/filesystem.omg as fs;
+
+machine build(
+    builder: @mutable BuildPlan
+)
+    blocks?
+{
+    builder.product = BuildProduct::Application { name: "build_artifact_only" };
+    Build::artifact_only(builder);
+    Build::export_mathematics::<|definitions|::identity_poly>(builder);
+    let obligation: RequiredOutput = Build::require_artifact(builder, "blob.bin");
+    let path: BuildPath = Build::output_path(builder, "blob.bin");
+    _ = blocks? |fs|::write_all("blob.bin", "blobdata\n");
+    let settled: OutputCompletion = Build::complete_artifact(builder, obligation, path);
+    settle(builder, settled);
+}
+
+machine settle(
+    builder: @mutable BuildPlan,
+    completion: OutputCompletion
+) {
+    transition completion {
+        OutputCompletion::Sealed { receipt } -> sealed(builder),
+        OutputCompletion::Retry { obligation, file } -> failed(builder, obligation)
+    }
+
+    machine sealed(
+        builder: @mutable BuildPlan
+    ) {
+    }
+
+    machine failed(
+        builder: @mutable BuildPlan,
+        obligation: RequiredOutput
+    ) {
+        Build::fail_artifact(builder, obligation, "require did not settle");
+    }
+}

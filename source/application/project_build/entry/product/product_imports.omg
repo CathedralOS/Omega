@@ -509,7 +509,7 @@ machine request_slices(
     outcome
 }
 
-machine request(
+public machine request(
     source: @[u8],
     source_id: u64,
     generation: u32,

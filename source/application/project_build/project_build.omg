@@ -54,6 +54,7 @@ use project_build/inputs/path_input.omg as local_child;
 use project_build/planning/hosted_imports.omg;
 use {build_entry}/host/dependencies/dependency_requests.omg as requests;
 use project_build/queries/local_query.omg;
+use project_build/queries/mathematical_exports.omg;
 use project_build/queries/query_inputs.omg;
 use {build_entry}/host/dependencies/staged_children.omg as children;
 use {build_entry}/host/dependencies/checked_paths.omg as checked;
@@ -9830,6 +9831,50 @@ machine run_build_root_and_admit_in_slice(
         request,
         buffers
     );
+    // Resolve common Product declarations before tests or target selection
+    // can release the Build pages that own their imports.
+    let export_status: |mathematical_exports|::Outcome = match project.execution.dependencies.host.roots.mathematics_exports == 0 {
+        true -> |mathematical_exports|::Outcome::Accepted,
+        false ->
+            match outcome {
+                |plan_core|::BuildInputResult::Activation { result,.. } ->
+                    match result {
+                        |initial|::Invocation::Completed { destination,.. } ->
+                            match |returned|::admits_mathematics(
+                                    destination,
+                                    project.execution.dependencies.host.artifact_only_requests != 0,
+                                    plan_request.is_successor
+                                ) && logical_path.length <= manifest_path.length {
+                                false -> |mathematical_exports|::Outcome::InvalidAuthor,
+                                true ->
+                                    blocks? |mathematical_exports|::admit(
+                                        @project.execution.dependencies.host.roots,
+                                        project.execution.dependencies.last_activation,
+                                        |installed|::service_names(@buffers.root_session.published_names),
+                                        @mutable buffers.root_session.activation,
+                                        @workspace.parsed.roots,
+                                        @project.build_inputs,
+                                        @slabs.root,
+                                        @mutable buffers.child_packages,
+                                        @manifest_path[..manifest_path.length - logical_path.length],
+                                        inventory,
+                                        @mutable project.product,
+                                        subject_bytes,
+                                        @mutable project.child.inputs,
+                                        @mutable slabs.child,
+                                        @mutable project.query.imports
+                                    )
+                            },
+                        _ -> |mathematical_exports|::Outcome::InvalidAuthor
+                    },
+                _ -> |mathematical_exports|::Outcome::InvalidAuthor
+            }
+    };
+    let exports_ok: bool8 = export_status in |mathematical_exports|::Outcome::Accepted;
+    match !exports_ok {
+        true -> |stderr|::ErrorConsole::write_line(|mathematical_exports|::message(export_status)),
+        false -> {}
+    };
     let selected: bool8 = match outcome {
         |plan_core|::BuildInputResult::Activation { result,.. } ->
             project.child.library_count == 0 && |installed|::closed_local_check(@project.execution.dependencies) && project.execution.dependencies.host.site_count == 0
@@ -9852,8 +9897,8 @@ machine run_build_root_and_admit_in_slice(
     app_request.run_tests = false;
     app_request.compare_tests = false;
     let is_named_package: bool8 = is_named_package_activation(outcome, project.execution.product_text.length);
-    let need_admit: bool8 = !selected && !(outcome in |plan_core|::BuildInputResult::SuccessorRefused) && !(plan_request.check_only && !app_request.is_successor
-        && !testing && is_named_package && project.execution.dependencies.host.roots.committed == 0);
+    let need_admit: bool8 = exports_ok && !selected && !(outcome in |plan_core|::BuildInputResult::SuccessorRefused) && !(plan_request.check_only
+        && !app_request.is_successor && !testing && is_named_package && project.execution.dependencies.host.roots.committed == 0);
     let admission: |local|::Admission = match need_admit {
         true ->
             admit_application(
@@ -9869,7 +9914,7 @@ machine run_build_root_and_admit_in_slice(
         false -> |local|::Admission::NotApplication
     };
     BuildRootOutcome {
-        ok: true,
+        ok: exports_ok,
         outcome: outcome,
         selected: selected,
         admission: admission
@@ -10205,6 +10250,11 @@ machine build_returned_product(
             };
             match {
                 test_outcome in TestGroupOutcome::Failed -> false,
+                project.execution.dependencies.host.artifact_only_requests != 0 && !testing && |installed|::pending(@project.execution.dependencies) == 0 ->
+                    match admission {
+                        |local|::Admission::Accepted -> true,
+                        _ -> fail_child(SourceCommand::Build { verbose: request.verbose }, display_path, "invalid artifact-only Build completion")
+                    },
                 testing && project.execution.dependencies.host.roots.committed == 0 -> {
                     report_test_notes(
                         test_outcome,

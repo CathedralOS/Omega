@@ -336,3 +336,22 @@ public machine case_label(
         }
     }
 }
+
+public machine admits_mathematics(
+    destination: Destination,
+    artifact_only: bool8,
+    successor: bool8
+) -> bool8 {
+    let kind: u8 = match destination {
+        Destination::Unselected -> |declarations|::BUILD_DECL_APPLICATION,
+        Destination::Named { variant,.. } ->
+            match variant {
+                |project|::PRODUCT_VARIANT_PACKAGE -> |declarations|::BUILD_DECL_PACKAGE,
+                |project|::PRODUCT_VARIANT_APPLICATION -> |declarations|::BUILD_DECL_APPLICATION,
+                |project|::PRODUCT_VARIANT_SHARED_LIBRARY -> |declarations|::BUILD_DECL_SHARED_LIBRARY,
+                _ -> 255u8
+            },
+        _ -> 255u8
+    };
+    |declarations|::admits_mathematics(kind, artifact_only, successor)
+}

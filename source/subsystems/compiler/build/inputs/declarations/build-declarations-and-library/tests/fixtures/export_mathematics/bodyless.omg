@@ -1,0 +1,8 @@
+use definitions.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "math_exports" };
+    Build::export_mathematics::<|definitions|::assumption>(builder);
+}

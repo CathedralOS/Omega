@@ -864,7 +864,7 @@ machine install_with_calls(
         rows.services != rows.descriptions || rows.product_services != rows.product_descriptions -> 11u8,
         rows.native_preparations != rows.native_commits || rows.native_commits > |tickets|::SITE_PAIR_INDEX_BOUND -> 12u8,
         rows.unsafe_preparations != rows.unsafe_selections -> 13u8,
-        rows.boundary_preparations != rows.boundary_selections || rows.repr_preparations != rows.repr_selections || rows.audit_preparations != rows.audit_selections || rows.exclusion_preparations != rows.exclusion_selections ->
+        rows.boundary_preparations != rows.boundary_selections || rows.repr_preparations != rows.repr_selections || rows.audit_preparations != rows.audit_selections || rows.exclusion_preparations != rows.exclusion_selections || rows.math_preparations != rows.math_selections ->
             17u8,
         !|bindings|::collect(@companion.roots, @buffers.published_names.roots, mutable_calls, count, 0) -> 14u8,
         !|selected|::collect_providers(@companion.providers, @buffers.published_names.providers, mutable_calls, count + roots * 2, 0) -> 15u8,
@@ -949,6 +949,8 @@ data RowCounts {
     repr_selections: u64;
     audit_preparations: u64;
     audit_selections: u64;
+    math_preparations: u64;
+    math_selections: u64;
     exclusion_preparations: u64;
     exclusion_selections: u64;
     native_preparations: u64;
@@ -1044,6 +1046,14 @@ machine collect(
                         },
                         |source|::Request::SelectServiceAudit { .. } -> {
                             rows.audit_selections = rows.audit_selections +| 1;
+                            true
+                        },
+                        |source|::Request::PrepareMathematicsExport { .. } -> {
+                            rows.math_preparations = rows.math_preparations +| 1;
+                            true
+                        },
+                        |source|::Request::SelectMathematicsExport { .. } -> {
+                            rows.math_selections = rows.math_selections +| 1;
                             true
                         },
                         |source|::Request::PrepareServiceExclusion { .. } -> {
