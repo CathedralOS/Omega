@@ -1,0 +1,30 @@
+use calling/calling.omg as abi;
+use calling/platforms/posix/byte_view_calling.omg as byte_views;
+use virtual_memory/virtual_memory.omg;
+
+// Linux x86-64 raw syscalls for W^X executable placement (`mmap` = 9,
+// `mprotect` = 10, `munmap` = 11). x86-64 has coherent instruction caches.
+public boundary trait LinuxX64ExecutableMemoryIo: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
+    machine mmap(
+        address_hint: u64,
+        byte_length: u64,
+        protection: u64,
+        flags: u64,
+        file_descriptor: i64,
+        file_offset: u64
+    ) -> i64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine mprotect(
+        base_address: u64,
+        byte_length: u64,
+        protection: i32
+    ) -> i64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine munmap(
+        base_address: u64,
+        byte_length: u64
+    ) -> i64
+        reaches |virtual_memory|::OsPageMemory;
+}

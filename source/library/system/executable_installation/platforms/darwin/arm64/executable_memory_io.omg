@@ -1,0 +1,36 @@
+use virtual_memory/virtual_memory.omg;
+
+// Darwin ARM64 `libSystem.B.dylib` bindings for hardware-enforced W^X (`MAP_JIT`
+// + APRR `pthread_jit_write_protect_np` + `sys_icache_invalidate`).
+public boundary trait DarwinArm64ExecutableMemoryIo {
+    machine mmap(
+        address_hint: u64,
+        byte_length: u64,
+        protection: i32,
+        flags: i32,
+        file_descriptor: i32,
+        file_offset: i64
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine munmap(
+        base_address: u64,
+        byte_length: u64
+    ) -> i32
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine jit_write_protect(
+        enabled: i32
+    )
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine invalidate_icache(
+        base_address: u64,
+        byte_length: u64
+    )
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine page_size(
+    ) -> i32
+        reaches |virtual_memory|::OsPageMemory;
+}

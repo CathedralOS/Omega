@@ -1,0 +1,38 @@
+use virtual_memory/virtual_memory.omg;
+
+// Darwin x86-64 `libSystem.B.dylib` bindings for strict W^X page transitions
+// (`RW -> RO -> RX` with `sys_icache_invalidate`).
+public boundary trait DarwinX64ExecutableMemoryIo {
+    machine mmap(
+        address_hint: u64,
+        byte_length: u64,
+        protection: i32,
+        flags: i32,
+        file_descriptor: i32,
+        file_offset: i64
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine munmap(
+        base_address: u64,
+        byte_length: u64
+    ) -> i32
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine mprotect(
+        base_address: u64,
+        byte_length: u64,
+        protection: i32
+    ) -> i32
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine invalidate_icache(
+        base_address: u64,
+        byte_length: u64
+    )
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine page_size(
+    ) -> i32
+        reaches |virtual_memory|::OsPageMemory;
+}

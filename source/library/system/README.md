@@ -24,6 +24,7 @@ Use the platform directory directly when you need a native API.
 | Scheduling | [Threads](thread/thread.omg), [workers](worker_pool/worker_pool.omg), [strips](strip_pool/strip_pool.omg) | [Wait and wake](wait_wake/platforms), [CPU topology](cpu_topology/platforms) |
 | Audio input and output | [Service permissions](audio/audio.omg); [portable streams and WAV playback](audio/README.md) | [WinMM](audio/platforms/windows/wave.omg), [Audio Queue](audio/platforms/darwin/queue.omg), [NSSound](audio/platforms/darwin/sound.omg) |
 | Windows and events | [Portable windows](window/README.md) | [Win32](window/platforms/windows/gui.omg), [AppKit](window/platforms/darwin/gui.omg) |
+| Executable installation | [W^X code placement](executable_installation/executable_installation.omg) and [hosted provider facade](provider/provider.omg) | [Platform bindings](executable_installation/bindings.omg) |
 
 Native input calls live under [input/platforms](input/platforms). The [window API](window/README.md) handles desktop protocols, events and presentation.
 

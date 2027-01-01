@@ -1,0 +1,44 @@
+use calling/calling.omg as abi;
+use calling/platforms/posix/byte_view_calling.omg as byte_views;
+use virtual_memory/virtual_memory.omg;
+
+// Linux ARM64 raw syscalls (`mmap` = 222, `mprotect` = 226, `munmap` = 215)
+// plus `libc.so.6` `getpagesize` and `libgcc_s.so.1` `__clear_cache`.
+public boundary trait LinuxArm64ExecutableMemoryIo: |abi|::Calling<|byte_views|::LinuxArm64ByteViewCalling> {
+    machine mmap(
+        address_hint: u64,
+        byte_length: u64,
+        protection: u64,
+        flags: u64,
+        file_descriptor: i64,
+        file_offset: u64
+    ) -> i64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine mprotect(
+        base_address: u64,
+        byte_length: u64,
+        protection: i32
+    ) -> i64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine munmap(
+        base_address: u64,
+        byte_length: u64
+    ) -> i64
+        reaches |virtual_memory|::OsPageMemory;
+}
+
+public boundary trait LinuxArm64PageGeometry {
+    machine page_size(
+    ) -> i32
+        reaches |virtual_memory|::OsPageMemory;
+}
+
+public boundary trait LinuxArm64InstructionCache {
+    machine clear_cache(
+        start_address: u64,
+        end_address: u64
+    )
+        reaches |virtual_memory|::OsPageMemory;
+}

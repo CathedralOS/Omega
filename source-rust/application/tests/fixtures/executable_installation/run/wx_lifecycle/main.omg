@@ -1,0 +1,602 @@
+use {omega}/language/core/collections/slice.omg as slices;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {system}/executable_installation/executable_installation.omg as exec;
+use {system}/provider/provider.omg as hosted_provider;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+machine is_phase_writable(
+    value: |exec|::CodePlacementPhase
+) -> bool8
+    reaches none
+{
+    transition value {
+        |exec|::CodePlacementPhase::Writable -> true,
+        |exec|::CodePlacementPhase::Materialized -> false,
+        |exec|::CodePlacementPhase::Frozen -> false,
+        |exec|::CodePlacementPhase::Validated -> false,
+        |exec|::CodePlacementPhase::Installed -> false,
+        |exec|::CodePlacementPhase::Quarantined -> false
+    }
+}
+
+machine is_phase_materialized(
+    value: |exec|::CodePlacementPhase
+) -> bool8
+    reaches none
+{
+    transition value {
+        |exec|::CodePlacementPhase::Writable -> false,
+        |exec|::CodePlacementPhase::Materialized -> true,
+        |exec|::CodePlacementPhase::Frozen -> false,
+        |exec|::CodePlacementPhase::Validated -> false,
+        |exec|::CodePlacementPhase::Installed -> false,
+        |exec|::CodePlacementPhase::Quarantined -> false
+    }
+}
+
+machine is_phase_frozen(
+    value: |exec|::CodePlacementPhase
+) -> bool8
+    reaches none
+{
+    transition value {
+        |exec|::CodePlacementPhase::Writable -> false,
+        |exec|::CodePlacementPhase::Materialized -> false,
+        |exec|::CodePlacementPhase::Frozen -> true,
+        |exec|::CodePlacementPhase::Validated -> false,
+        |exec|::CodePlacementPhase::Installed -> false,
+        |exec|::CodePlacementPhase::Quarantined -> false
+    }
+}
+
+machine is_phase_validated(
+    value: |exec|::CodePlacementPhase
+) -> bool8
+    reaches none
+{
+    transition value {
+        |exec|::CodePlacementPhase::Writable -> false,
+        |exec|::CodePlacementPhase::Materialized -> false,
+        |exec|::CodePlacementPhase::Frozen -> false,
+        |exec|::CodePlacementPhase::Validated -> true,
+        |exec|::CodePlacementPhase::Installed -> false,
+        |exec|::CodePlacementPhase::Quarantined -> false
+    }
+}
+
+machine is_phase_installed(
+    value: |exec|::CodePlacementPhase
+) -> bool8
+    reaches none
+{
+    transition value {
+        |exec|::CodePlacementPhase::Writable -> false,
+        |exec|::CodePlacementPhase::Materialized -> false,
+        |exec|::CodePlacementPhase::Frozen -> false,
+        |exec|::CodePlacementPhase::Validated -> false,
+        |exec|::CodePlacementPhase::Installed -> true,
+        |exec|::CodePlacementPhase::Quarantined -> false
+    }
+}
+
+machine is_phase_quarantined(
+    value: |exec|::CodePlacementPhase
+) -> bool8
+    reaches none
+{
+    transition value {
+        |exec|::CodePlacementPhase::Writable -> false,
+        |exec|::CodePlacementPhase::Materialized -> false,
+        |exec|::CodePlacementPhase::Frozen -> false,
+        |exec|::CodePlacementPhase::Validated -> false,
+        |exec|::CodePlacementPhase::Installed -> false,
+        |exec|::CodePlacementPhase::Quarantined -> true
+    }
+}
+
+machine is_error_digest_mismatch(
+    error: |exec|::CodePlacementError
+) -> bool8
+    reaches none
+{
+    transition error {
+        |exec|::CodePlacementError::FinalBytesDigestMismatch -> true,
+        |exec|::CodePlacementError::EmptyArtifact -> false,
+        |exec|::CodePlacementError::ZeroEvidenceDigest -> false,
+        |exec|::CodePlacementError::ZeroCapacity -> false,
+        |exec|::CodePlacementError::FootprintExceedsCapacity -> false,
+        |exec|::CodePlacementError::PlacementMismatch -> false,
+        |exec|::CodePlacementError::InvalidPhase -> false,
+        |exec|::CodePlacementError::UnsupportedWriteXorExecute -> false,
+        |exec|::CodePlacementError::AudienceGateUnsatisfied -> false,
+        |exec|::CodePlacementError::OsProtectionFailed -> false,
+        |exec|::CodePlacementError::AllocationFailed -> false,
+        |exec|::CodePlacementError::IncompleteDrainQuarantined -> false,
+        |exec|::CodePlacementError::PlacementQuarantined -> false,
+        |exec|::CodePlacementError::ActiveEntryPins -> false
+    }
+}
+
+machine is_error_unsupported_wx(
+    error: |exec|::CodePlacementError
+) -> bool8
+    reaches none
+{
+    transition error {
+        |exec|::CodePlacementError::UnsupportedWriteXorExecute -> true,
+        |exec|::CodePlacementError::EmptyArtifact -> false,
+        |exec|::CodePlacementError::ZeroEvidenceDigest -> false,
+        |exec|::CodePlacementError::ZeroCapacity -> false,
+        |exec|::CodePlacementError::FootprintExceedsCapacity -> false,
+        |exec|::CodePlacementError::PlacementMismatch -> false,
+        |exec|::CodePlacementError::InvalidPhase -> false,
+        |exec|::CodePlacementError::FinalBytesDigestMismatch -> false,
+        |exec|::CodePlacementError::AudienceGateUnsatisfied -> false,
+        |exec|::CodePlacementError::OsProtectionFailed -> false,
+        |exec|::CodePlacementError::AllocationFailed -> false,
+        |exec|::CodePlacementError::IncompleteDrainQuarantined -> false,
+        |exec|::CodePlacementError::PlacementQuarantined -> false,
+        |exec|::CodePlacementError::ActiveEntryPins -> false
+    }
+}
+
+machine is_error_audience_unsatisfied(
+    error: |exec|::CodePlacementError
+) -> bool8
+    reaches none
+{
+    transition error {
+        |exec|::CodePlacementError::AudienceGateUnsatisfied -> true,
+        |exec|::CodePlacementError::EmptyArtifact -> false,
+        |exec|::CodePlacementError::ZeroEvidenceDigest -> false,
+        |exec|::CodePlacementError::ZeroCapacity -> false,
+        |exec|::CodePlacementError::FootprintExceedsCapacity -> false,
+        |exec|::CodePlacementError::PlacementMismatch -> false,
+        |exec|::CodePlacementError::InvalidPhase -> false,
+        |exec|::CodePlacementError::FinalBytesDigestMismatch -> false,
+        |exec|::CodePlacementError::UnsupportedWriteXorExecute -> false,
+        |exec|::CodePlacementError::OsProtectionFailed -> false,
+        |exec|::CodePlacementError::AllocationFailed -> false,
+        |exec|::CodePlacementError::IncompleteDrainQuarantined -> false,
+        |exec|::CodePlacementError::PlacementQuarantined -> false,
+        |exec|::CodePlacementError::ActiveEntryPins -> false
+    }
+}
+
+machine is_error_active_pins(
+    error: |exec|::CodePlacementError
+) -> bool8
+    reaches none
+{
+    transition error {
+        |exec|::CodePlacementError::ActiveEntryPins -> true,
+        |exec|::CodePlacementError::EmptyArtifact -> false,
+        |exec|::CodePlacementError::ZeroEvidenceDigest -> false,
+        |exec|::CodePlacementError::ZeroCapacity -> false,
+        |exec|::CodePlacementError::FootprintExceedsCapacity -> false,
+        |exec|::CodePlacementError::PlacementMismatch -> false,
+        |exec|::CodePlacementError::InvalidPhase -> false,
+        |exec|::CodePlacementError::FinalBytesDigestMismatch -> false,
+        |exec|::CodePlacementError::UnsupportedWriteXorExecute -> false,
+        |exec|::CodePlacementError::AudienceGateUnsatisfied -> false,
+        |exec|::CodePlacementError::OsProtectionFailed -> false,
+        |exec|::CodePlacementError::AllocationFailed -> false,
+        |exec|::CodePlacementError::IncompleteDrainQuarantined -> false,
+        |exec|::CodePlacementError::PlacementQuarantined -> false
+    }
+}
+
+machine is_error_incomplete_drain(
+    error: |exec|::CodePlacementError
+) -> bool8
+    reaches none
+{
+    transition error {
+        |exec|::CodePlacementError::IncompleteDrainQuarantined -> true,
+        |exec|::CodePlacementError::EmptyArtifact -> false,
+        |exec|::CodePlacementError::ZeroEvidenceDigest -> false,
+        |exec|::CodePlacementError::ZeroCapacity -> false,
+        |exec|::CodePlacementError::FootprintExceedsCapacity -> false,
+        |exec|::CodePlacementError::PlacementMismatch -> false,
+        |exec|::CodePlacementError::InvalidPhase -> false,
+        |exec|::CodePlacementError::FinalBytesDigestMismatch -> false,
+        |exec|::CodePlacementError::UnsupportedWriteXorExecute -> false,
+        |exec|::CodePlacementError::AudienceGateUnsatisfied -> false,
+        |exec|::CodePlacementError::OsProtectionFailed -> false,
+        |exec|::CodePlacementError::AllocationFailed -> false,
+        |exec|::CodePlacementError::PlacementQuarantined -> false,
+        |exec|::CodePlacementError::ActiveEntryPins -> false
+    }
+}
+
+machine sample_code_bytes(
+) -> [u8; 8]
+    reaches none
+{
+    // ARM64: `mov x0, #0; ret`
+    [0x00u8, 0x00u8, 0x80u8, 0xd2u8, 0xc0u8, 0x03u8, 0x5fu8, 0xd6u8]
+}
+
+machine test_full_wx_lifecycle(
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let code_bytes: [u8; 8] = sample_code_bytes();
+    let evidence_digest: [u8; 32] = |exec|::compute_digest("omega-wx-lifecycle-evidence");
+    let expected_digest: [u8; 32] = |exec|::compute_digest(@code_bytes[..]);
+    let admitted_result: |exec|::AdmittedExecutableResult = |exec|::admit_executable_artifact(42u64, @code_bytes[..], evidence_digest, 0u32);
+    let outcome: bool8 = match admitted_result {
+        |exec|::AdmittedExecutableResult::Rejected { error as _ } -> false,
+        |exec|::AdmittedExecutableResult::Ok { artifact } -> {
+            let metadata_valid: bool8 = |exec|::artifact_placement_id(@artifact) == 42u64 && |exec|::artifact_footprint_bytes(@artifact) == 8u64;
+            match |exec|::new_writable(42u64, 4096u64) {
+                |exec|::PlacementAllocationResult::Failed { error as _ } -> false,
+                |exec|::PlacementAllocationResult::Ok { placement as writable_placement } -> {
+                    let writable_ok: bool8 = metadata_valid && is_phase_writable(|exec|::phase(@writable_placement)) && |exec|::entry_base_address(@writable_placement) != 0u64
+                        && |exec|::capacity_bytes(@writable_placement) >= 4096u64;
+                    match |exec|::materialize(move writable_placement, @artifact, @code_bytes[..]) {
+                        |exec|::PlacementTransitionResult::Rejected { placement as returned, error as _ } -> {
+                            _ = |exec|::release(move returned);
+                            false
+                        },
+                        |exec|::PlacementTransitionResult::Ok { placement as materialized_placement } -> {
+                            let materialized_ok: bool8 = writable_ok && is_phase_materialized(|exec|::phase(@materialized_placement)) && |exec|::materialized_bytes(@materialized_placement) == 8u64;
+                            match |exec|::freeze(move materialized_placement) {
+                                |exec|::PlacementTransitionResult::Rejected { placement as returned, error as _ } -> {
+                                    _ = |exec|::release(move returned);
+                                    false
+                                },
+                                |exec|::PlacementTransitionResult::Ok { placement as frozen_placement } -> {
+                                    let frozen_ok: bool8 = materialized_ok && is_phase_frozen(|exec|::phase(@frozen_placement));
+                                    match |exec|::validate(move frozen_placement, expected_digest) {
+                                        |exec|::PlacementTransitionResult::Rejected { placement as returned, error as _ } -> {
+                                            _ = |exec|::release(move returned);
+                                            false
+                                        },
+                                        |exec|::PlacementTransitionResult::Ok { placement as validated_placement } -> {
+                                            let stored_digest: [u8; 32] = |exec|::validated_digest(@validated_placement);
+                                            let validated_ok: bool8 = frozen_ok && is_phase_validated(|exec|::phase(@validated_placement)) && |exec|::digests_equal(
+                                                @stored_digest,
+                                                @expected_digest
+                                            );
+                                            let report: |exec|::InstallationReport = |exec|::InstallationReport {
+                                                wx_mode: |exec|::wx_mode(@validated_placement),
+                                                audience: |exec|::InstallationAudience::FutureRemoteFetcher,
+                                                local_installation_complete: true,
+                                                visibility_complete: true,
+                                                replacement_quiescence_proved: false
+                                            };
+                                            match |exec|::install(move validated_placement, report) {
+                                                |exec|::PlacementTransitionResult::Rejected { placement as returned, error as _ } -> {
+                                                    _ = |exec|::release(move returned);
+                                                    false
+                                                },
+                                                |exec|::PlacementTransitionResult::Ok { placement as installed_placement } -> {
+                                                    let installed_ok: bool8 = validated_ok && is_phase_installed(|exec|::phase(@installed_placement));
+                                                    match |exec|::pin_entry(move installed_placement) {
+                                                        |exec|::PlacementTransitionResult::Rejected { placement as returned, error as _ } -> {
+                                                            _ = |exec|::release(move returned);
+                                                            false
+                                                        },
+                                                        |exec|::PlacementTransitionResult::Ok { placement as pinned_placement } -> {
+                                                            let pinned_ok: bool8 = installed_ok && |exec|::active_entry_pins(@pinned_placement) == 1u64;
+                                                            match |exec|::unpin_entry(move pinned_placement) {
+                                                                |exec|::PlacementTransitionResult::Rejected { placement as returned, error as _ } -> {
+                                                                    _ = |exec|::release(move returned);
+                                                                    false
+                                                                },
+                                                                |exec|::PlacementTransitionResult::Ok { placement as unpinned_placement } -> {
+                                                                    let unpinned_ok: bool8 = pinned_ok && |exec|::active_entry_pins(@unpinned_placement) == 0u64;
+                                                                    let retirement_facts: |exec|::RetirementFacts = |exec|::RetirementFacts {
+                                                                        quiescent: true,
+                                                                        execute_removed: true,
+                                                                        write_restored: true,
+                                                                        provider_completed: true
+                                                                    };
+                                                                    match |exec|::retire(move unpinned_placement, retirement_facts) {
+                                                                        |exec|::PlacementRetirementResult::Retired { placement as retired_placement } -> {
+                                                                            let retired_ok: bool8 = unpinned_ok && is_phase_writable(|exec|::phase(@retired_placement))
+                                                                                && |exec|::materialized_bytes(@retired_placement) == 0u64;
+                                                                            let released: bool8 = |exec|::release(move retired_placement);
+                                                                            retired_ok && released
+                                                                        },
+                                                                        |exec|::PlacementRetirementResult::Quarantined { placement as returned, error as _ } -> {
+                                                                            _ = |exec|::release(move returned);
+                                                                            false
+                                                                        },
+                                                                        |exec|::PlacementRetirementResult::Rejected { placement as returned, error as _ } -> {
+                                                                            _ = |exec|::release(move returned);
+                                                                            false
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine test_negative_digest_and_install_gates(
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let code_bytes: [u8; 8] = sample_code_bytes();
+    let evidence_digest: [u8; 32] = |exec|::compute_digest("omega-wx-negative-evidence");
+    let expected_digest: [u8; 32] = |exec|::compute_digest(@code_bytes[..]);
+    mutable tampered_digest: [u8; 32] = expected_digest;
+    tampered_digest[0u64] = tampered_digest[0u64] ^ 0xffu8;
+
+    let outcome: bool8 = match |exec|::admit_executable_artifact(99u64, @code_bytes[..], evidence_digest, 0u32) {
+        |exec|::AdmittedExecutableResult::Rejected { error as _ } -> false,
+        |exec|::AdmittedExecutableResult::Ok { artifact } ->
+            match |exec|::new_writable(99u64, 4096u64) {
+                |exec|::PlacementAllocationResult::Failed { error as _ } -> false,
+                |exec|::PlacementAllocationResult::Ok { placement as writable_placement } ->
+                    match |exec|::materialize(move writable_placement, @artifact, @code_bytes[..]) {
+                        |exec|::PlacementTransitionResult::Rejected { placement as returned, error as _ } -> {
+                            _ = |exec|::release(move returned);
+                            false
+                        },
+                        |exec|::PlacementTransitionResult::Ok { placement as materialized_placement } ->
+                            match |exec|::freeze(move materialized_placement) {
+                                |exec|::PlacementTransitionResult::Rejected { placement as returned, error as _ } -> {
+                                    _ = |exec|::release(move returned);
+                                    false
+                                },
+                                |exec|::PlacementTransitionResult::Ok { placement as frozen_placement } ->
+                                    match |exec|::validate(move frozen_placement, tampered_digest) {
+                                        |exec|::PlacementTransitionResult::Ok { placement as unexpected } -> {
+                                            _ = |exec|::release(move unexpected);
+                                            false
+                                        },
+                                        |exec|::PlacementTransitionResult::Rejected { placement as still_frozen, error as mismatch_error } -> {
+                                            let digest_rejected_ok: bool8 = is_error_digest_mismatch(mismatch_error) && is_phase_frozen(|exec|::phase(@still_frozen));
+                                            match |exec|::validate(move still_frozen, expected_digest) {
+                                                |exec|::PlacementTransitionResult::Rejected { placement as returned, error as _ } -> {
+                                                    _ = |exec|::release(move returned);
+                                                    false
+                                                },
+                                                |exec|::PlacementTransitionResult::Ok { placement as validated_placement } -> {
+                                                    let unsupported_report: |exec|::InstallationReport = |exec|::InstallationReport {
+                                                        wx_mode: |exec|::WriteXorExecuteMode::Unsupported,
+                                                        audience: |exec|::InstallationAudience::DormantOrLocal,
+                                                        local_installation_complete: true,
+                                                        visibility_complete: true,
+                                                        replacement_quiescence_proved: true
+                                                    };
+                                                    match |exec|::install(move validated_placement, unsupported_report) {
+                                                        |exec|::PlacementTransitionResult::Ok { placement as unexpected } -> {
+                                                            _ = |exec|::release(move unexpected);
+                                                            false
+                                                        },
+                                                        |exec|::PlacementTransitionResult::Rejected { placement as after_wx_reject, error as wx_error } -> {
+                                                            let wx_rejected_ok: bool8 = digest_rejected_ok && is_error_unsupported_wx(wx_error)
+                                                                && is_phase_validated(|exec|::phase(@after_wx_reject));
+                                                            let unsatisfied_report: |exec|::InstallationReport = |exec|::InstallationReport {
+                                                                wx_mode: |exec|::wx_mode(@after_wx_reject),
+                                                                audience: |exec|::InstallationAudience::ActiveExecutorReplacement,
+                                                                local_installation_complete: true,
+                                                                visibility_complete: true,
+                                                                replacement_quiescence_proved: false
+                                                            };
+                                                            match |exec|::install(move after_wx_reject, unsatisfied_report) {
+                                                                |exec|::PlacementTransitionResult::Ok { placement as unexpected } -> {
+                                                                    _ = |exec|::release(move unexpected);
+                                                                    false
+                                                                },
+                                                                |exec|::PlacementTransitionResult::Rejected { placement as final_placement, error as gate_error } -> {
+                                                                    let gate_rejected_ok: bool8 = wx_rejected_ok && is_error_audience_unsatisfied(gate_error)
+                                                                        && is_phase_validated(|exec|::phase(@final_placement));
+                                                                    let released: bool8 = |exec|::release(move final_placement);
+                                                                    gate_rejected_ok && released
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine test_quarantine_and_provider_facade(
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let code_bytes: [u8; 8] = sample_code_bytes();
+    let evidence_digest: [u8; 32] = |exec|::compute_digest("omega-wx-quarantine-evidence");
+    let expected_digest: [u8; 32] = |exec|::compute_digest(@code_bytes[..]);
+
+    let pinned_quarantine_ok: bool8 = match |hosted_provider|::admit_provider_artifact(7u64, @code_bytes[..], evidence_digest, 0u32) {
+        |exec|::AdmittedExecutableResult::Rejected { error as _ } -> false,
+        |exec|::AdmittedExecutableResult::Ok { artifact } ->
+            match |hosted_provider|::stage_provider_placement(7u64, 4096u64) {
+                |exec|::PlacementAllocationResult::Failed { error as _ } -> false,
+                |exec|::PlacementAllocationResult::Ok { placement as staged } -> {
+                    let report: |exec|::InstallationReport = |exec|::InstallationReport {
+                        wx_mode: |exec|::wx_mode(@staged),
+                        audience: |exec|::InstallationAudience::DormantOrLocal,
+                        local_installation_complete: true,
+                        visibility_complete: false,
+                        replacement_quiescence_proved: false
+                    };
+                    match |hosted_provider|::install_provider_placement(move staged, @artifact, @code_bytes[..], expected_digest, report) {
+                        |exec|::PlacementTransitionResult::Rejected { placement as returned, error as _ } -> {
+                            _ = |hosted_provider|::release_provider_placement(move returned);
+                            false
+                        },
+                        |exec|::PlacementTransitionResult::Ok { placement as installed_placement } ->
+                            match |exec|::pin_entry(move installed_placement) {
+                                |exec|::PlacementTransitionResult::Rejected { placement as returned, error as _ } -> {
+                                    _ = |hosted_provider|::release_provider_placement(move returned);
+                                    false
+                                },
+                                |exec|::PlacementTransitionResult::Ok { placement as pinned_placement } -> {
+                                    let full_facts: |exec|::RetirementFacts = |exec|::RetirementFacts {
+                                        quiescent: true,
+                                        execute_removed: true,
+                                        write_restored: true,
+                                        provider_completed: true
+                                    };
+                                    match |hosted_provider|::retire_provider_placement(move pinned_placement, full_facts) {
+                                        |exec|::PlacementRetirementResult::Quarantined { placement as quarantined_placement, error as pin_error } -> {
+                                            let quarantined_ok: bool8 = is_error_active_pins(pin_error) && is_phase_quarantined(|exec|::phase(@quarantined_placement));
+                                            let released: bool8 = |hosted_provider|::release_provider_placement(move quarantined_placement);
+                                            quarantined_ok && released
+                                        },
+                                        |exec|::PlacementRetirementResult::Retired { placement as returned } -> {
+                                            _ = |hosted_provider|::release_provider_placement(move returned);
+                                            false
+                                        },
+                                        |exec|::PlacementRetirementResult::Rejected { placement as returned, error as _ } -> {
+                                            _ = |hosted_provider|::release_provider_placement(move returned);
+                                            false
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    };
+
+    let drain_quarantine_ok: bool8 = match |hosted_provider|::admit_provider_artifact(8u64, @code_bytes[..], evidence_digest, 0u32) {
+        |exec|::AdmittedExecutableResult::Rejected { error as _ } -> false,
+        |exec|::AdmittedExecutableResult::Ok { artifact } ->
+            match |hosted_provider|::stage_provider_placement(8u64, 4096u64) {
+                |exec|::PlacementAllocationResult::Failed { error as _ } -> false,
+                |exec|::PlacementAllocationResult::Ok { placement as staged } -> {
+                    let report: |exec|::InstallationReport = |exec|::InstallationReport {
+                        wx_mode: |exec|::wx_mode(@staged),
+                        audience: |exec|::InstallationAudience::DormantOrLocal,
+                        local_installation_complete: true,
+                        visibility_complete: false,
+                        replacement_quiescence_proved: false
+                    };
+                    match |hosted_provider|::install_provider_placement(move staged, @artifact, @code_bytes[..], expected_digest, report) {
+                        |exec|::PlacementTransitionResult::Rejected { placement as returned, error as _ } -> {
+                            _ = |hosted_provider|::release_provider_placement(move returned);
+                            false
+                        },
+                        |exec|::PlacementTransitionResult::Ok { placement as installed_placement } -> {
+                            let incomplete_facts: |exec|::RetirementFacts = |exec|::RetirementFacts {
+                                quiescent: false,
+                                execute_removed: true,
+                                write_restored: true,
+                                provider_completed: true
+                            };
+                            match |hosted_provider|::retire_provider_placement(move installed_placement, incomplete_facts) {
+                                |exec|::PlacementRetirementResult::Quarantined { placement as quarantined_placement, error as drain_error } -> {
+                                    let quarantined_ok: bool8 = is_error_incomplete_drain(drain_error) && is_phase_quarantined(|exec|::phase(@quarantined_placement));
+                                    let released: bool8 = |hosted_provider|::release_provider_placement(move quarantined_placement);
+                                    quarantined_ok && released
+                                },
+                                |exec|::PlacementRetirementResult::Retired { placement as returned } -> {
+                                    _ = |hosted_provider|::release_provider_placement(move returned);
+                                    false
+                                },
+                                |exec|::PlacementRetirementResult::Rejected { placement as returned, error as _ } -> {
+                                    _ = |hosted_provider|::release_provider_placement(move returned);
+                                    false
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    };
+
+    pinned_quarantine_ok && drain_quarantine_ok
+}
+
+machine test_wasm_export_formatting(
+) -> bool8
+    reaches none
+{
+    mutable output_buffer: [u8; 64];
+    let qualified_coordinate: |hosted_provider|::WasmProviderExportCoordinate<'_> = |hosted_provider|::WasmProviderExportCoordinate {
+        package_name: "output_api",
+        requirement_application: "Output<u32>",
+        member_name: "value"
+    };
+    let qualified_ok: bool8 = match |hosted_provider|::format_wasm_provider_export_name(@qualified_coordinate, @mutable output_buffer[..]) {
+        |hosted_provider|::WasmFormatResult::Failed { status as _ } -> false,
+        |hosted_provider|::WasmFormatResult::Ok { written_bytes } ->
+            written_bytes <= 64u64 && |slices|::bytes_equal(@output_buffer[0u64..written_bytes], "output_api::Output<u32>::value")
+    };
+
+    let bare_coordinate: |hosted_provider|::WasmProviderExportCoordinate<'_> = |hosted_provider|::WasmProviderExportCoordinate {
+        package_name: "",
+        requirement_application: "Console",
+        member_name: "write"
+    };
+    let bare_ok: bool8 = match |hosted_provider|::format_wasm_provider_export_name(@bare_coordinate, @mutable output_buffer[..]) {
+        |hosted_provider|::WasmFormatResult::Failed { status as _ } -> false,
+        |hosted_provider|::WasmFormatResult::Ok { written_bytes } ->
+            written_bytes <= 64u64 && |slices|::bytes_equal(@output_buffer[0u64..written_bytes], "Console::write")
+    };
+
+    mutable tiny_buffer: [u8; 4];
+    let too_small_ok: bool8 = match |hosted_provider|::format_wasm_provider_export_name(@bare_coordinate, @mutable tiny_buffer[..]) {
+        |hosted_provider|::WasmFormatResult::Ok { written_bytes as _ } -> false,
+        |hosted_provider|::WasmFormatResult::Failed { status } ->
+            match status {
+                |hosted_provider|::WasmProviderStatus::BufferTooSmall -> true,
+                |hosted_provider|::WasmProviderStatus::Ready -> false,
+                |hosted_provider|::WasmProviderStatus::MissingExport -> false,
+                |hosted_provider|::WasmProviderStatus::InvalidCoordinate -> false,
+                |hosted_provider|::WasmProviderStatus::AmbientImportRejected -> false,
+                |hosted_provider|::WasmProviderStatus::IncompatibleContract -> false
+            }
+    };
+
+    let invalid_coordinate: |hosted_provider|::WasmProviderExportCoordinate<'_> = |hosted_provider|::WasmProviderExportCoordinate {
+        package_name: "pkg",
+        requirement_application: "Console",
+        member_name: ""
+    };
+    let invalid_ok: bool8 = match |hosted_provider|::format_wasm_provider_export_name(@invalid_coordinate, @mutable output_buffer[..]) {
+        |hosted_provider|::WasmFormatResult::Ok { written_bytes as _ } -> false,
+        |hosted_provider|::WasmFormatResult::Failed { status } ->
+            match status {
+                |hosted_provider|::WasmProviderStatus::InvalidCoordinate -> true,
+                |hosted_provider|::WasmProviderStatus::Ready -> false,
+                |hosted_provider|::WasmProviderStatus::MissingExport -> false,
+                |hosted_provider|::WasmProviderStatus::AmbientImportRejected -> false,
+                |hosted_provider|::WasmProviderStatus::IncompatibleContract -> false,
+                |hosted_provider|::WasmProviderStatus::BufferTooSmall -> false
+            }
+    };
+
+    qualified_ok && bare_ok && too_small_ok && invalid_ok
+}
+
+public machine main()
+    reaches |vm|::OsPageMemory + |proc_exit|::ProcessExit
+{
+    let lifecycle_passed: bool8 = test_full_wx_lifecycle();
+    let negative_passed: bool8 = test_negative_digest_and_install_gates();
+    let quarantine_passed: bool8 = test_quarantine_and_provider_facade();
+    let wasm_format_passed: bool8 = test_wasm_export_formatting();
+    match lifecycle_passed && negative_passed && quarantine_passed && wasm_format_passed {
+        true -> |proc_exit|::ProcessExit::exit_process(0),
+        false -> |proc_exit|::ProcessExit::exit_process(1)
+    };
+}

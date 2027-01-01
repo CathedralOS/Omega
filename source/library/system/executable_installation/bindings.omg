@@ -1,0 +1,359 @@
+use executable_installation/executable_installation.omg as install;
+use executable_installation/platforms/darwin/arm64/executable_memory.omg as darwin_arm64_exec;
+use executable_installation/platforms/darwin/arm64/executable_memory_io.omg as darwin_arm64_exec_io;
+use executable_installation/platforms/darwin/x86_64/executable_memory.omg as darwin_x64_exec;
+use executable_installation/platforms/darwin/x86_64/executable_memory_io.omg as darwin_x64_exec_io;
+use executable_installation/platforms/linux/arm64/executable_memory.omg as linux_arm64_exec;
+use executable_installation/platforms/linux/arm64/executable_memory_io.omg as linux_arm64_exec_io;
+use executable_installation/platforms/linux/x86_64/executable_memory.omg as linux_x64_exec;
+use executable_installation/platforms/linux/x86_64/executable_memory_io.omg as linux_x64_exec_io;
+use executable_installation/platforms/wasm/executable_memory.omg as wasm_exec;
+use executable_installation/platforms/windows/executable_memory.omg as windows_exec;
+use executable_installation/platforms/windows/executable_memory_io.omg as windows_exec_io;
+use {omega}/language/core/process/external_binding.omg as native;
+
+machine configure(
+    builder: @mutable BuildPlan
+) {
+    configure_darwin(builder);
+    configure_linux(builder);
+    configure_windows(builder);
+    configure_wasm(builder);
+}
+
+machine configure_darwin(
+    builder: @mutable BuildPlan
+) {
+    Build::select_provider::<|install|::ExecutableMemoryHost, |darwin_arm64_exec|::DarwinArm64ExecutableMemory>(builder, macos_arm64);
+    Build::select_provider::<|install|::ExecutableMemoryHost, |darwin_arm64_exec|::DarwinArm64ExecutableMemory>(builder, ios_arm64);
+    Build::select_provider::<|install|::ExecutableMemoryHost, |darwin_arm64_exec|::DarwinArm64ExecutableMemory>(builder, ios_arm64_simulator);
+
+    Build::bind_native::<|darwin_arm64_exec_io|::DarwinArm64ExecutableMemoryIo::mmap>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_mmap" }
+        }
+    );
+    Build::bind_native::<|darwin_arm64_exec_io|::DarwinArm64ExecutableMemoryIo::mmap>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_mmap" }
+        }
+    );
+    Build::bind_native::<|darwin_arm64_exec_io|::DarwinArm64ExecutableMemoryIo::mmap>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_mmap" }
+        }
+    );
+    Build::bind_native::<|darwin_arm64_exec_io|::DarwinArm64ExecutableMemoryIo::munmap>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_munmap"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_arm64_exec_io|::DarwinArm64ExecutableMemoryIo::munmap>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_munmap"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_arm64_exec_io|::DarwinArm64ExecutableMemoryIo::munmap>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_munmap"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_arm64_exec_io|::DarwinArm64ExecutableMemoryIo::jit_write_protect>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_pthread_jit_write_protect_np"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_arm64_exec_io|::DarwinArm64ExecutableMemoryIo::jit_write_protect>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_pthread_jit_write_protect_np"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_arm64_exec_io|::DarwinArm64ExecutableMemoryIo::jit_write_protect>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_pthread_jit_write_protect_np"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_arm64_exec_io|::DarwinArm64ExecutableMemoryIo::invalidate_icache>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_sys_icache_invalidate"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_arm64_exec_io|::DarwinArm64ExecutableMemoryIo::invalidate_icache>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_sys_icache_invalidate"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_arm64_exec_io|::DarwinArm64ExecutableMemoryIo::invalidate_icache>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_sys_icache_invalidate"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_arm64_exec_io|::DarwinArm64ExecutableMemoryIo::page_size>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_getpagesize"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_arm64_exec_io|::DarwinArm64ExecutableMemoryIo::page_size>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_getpagesize"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_arm64_exec_io|::DarwinArm64ExecutableMemoryIo::page_size>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_getpagesize"
+            }
+        }
+    );
+
+    Build::select_provider::<|install|::ExecutableMemoryHost, |darwin_x64_exec|::DarwinX64ExecutableMemory>(builder, macos_x86_64);
+    Build::bind_native::<|darwin_x64_exec_io|::DarwinX64ExecutableMemoryIo::mmap>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_mmap" }
+        }
+    );
+    Build::bind_native::<|darwin_x64_exec_io|::DarwinX64ExecutableMemoryIo::munmap>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_munmap"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_x64_exec_io|::DarwinX64ExecutableMemoryIo::mprotect>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_mprotect"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_x64_exec_io|::DarwinX64ExecutableMemoryIo::invalidate_icache>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_sys_icache_invalidate"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_x64_exec_io|::DarwinX64ExecutableMemoryIo::page_size>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_getpagesize"
+            }
+        }
+    );
+}
+
+machine configure_linux(
+    builder: @mutable BuildPlan
+) {
+    Build::select_provider::<|install|::ExecutableMemoryHost, |linux_x64_exec|::LinuxX64ExecutableMemory>(builder, linux_x86_64);
+    Build::bind_native::<|linux_x64_exec_io|::LinuxX64ExecutableMemoryIo::mmap>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 9 });
+    Build::bind_native::<|linux_x64_exec_io|::LinuxX64ExecutableMemoryIo::mprotect>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 10 });
+    Build::bind_native::<|linux_x64_exec_io|::LinuxX64ExecutableMemoryIo::munmap>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 11 });
+
+    Build::select_provider::<|install|::ExecutableMemoryHost, |linux_arm64_exec|::LinuxArm64ExecutableMemory>(builder, linux_arm64);
+    Build::bind_native::<|linux_arm64_exec_io|::LinuxArm64ExecutableMemoryIo::mmap>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 222 });
+    Build::bind_native::<|linux_arm64_exec_io|::LinuxArm64ExecutableMemoryIo::mprotect>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 226 });
+    Build::bind_native::<|linux_arm64_exec_io|::LinuxArm64ExecutableMemoryIo::munmap>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 215 });
+    Build::bind_native::<|linux_arm64_exec_io|::LinuxArm64PageGeometry::page_size>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "getpagesize",
+                version: "GLIBC_2.17"
+            }
+        }
+    );
+    Build::bind_native::<|linux_arm64_exec_io|::LinuxArm64InstructionCache::clear_cache>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libgcc_s.so.1",
+                symbol: "__clear_cache",
+                version: ""
+            }
+        }
+    );
+}
+
+machine configure_windows(
+    builder: @mutable BuildPlan
+) {
+    Build::select_provider::<|install|::ExecutableMemoryHost, |windows_exec|::WindowsExecutableMemory>(builder, windows_x86_64);
+    Build::select_provider::<|install|::ExecutableMemoryHost, |windows_exec|::WindowsExecutableMemory>(builder, windows_arm64);
+
+    Build::bind_native::<|windows_exec_io|::WindowsExecutableMemoryIo::virtual_alloc>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "VirtualAlloc" }
+        }
+    );
+    Build::bind_native::<|windows_exec_io|::WindowsExecutableMemoryIo::virtual_alloc>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "VirtualAlloc" }
+        }
+    );
+    Build::bind_native::<|windows_exec_io|::WindowsExecutableMemoryIo::virtual_protect>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "VirtualProtect" }
+        }
+    );
+    Build::bind_native::<|windows_exec_io|::WindowsExecutableMemoryIo::virtual_protect>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "VirtualProtect" }
+        }
+    );
+    Build::bind_native::<|windows_exec_io|::WindowsExecutableMemoryIo::virtual_free>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "VirtualFree" }
+        }
+    );
+    Build::bind_native::<|windows_exec_io|::WindowsExecutableMemoryIo::virtual_free>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "VirtualFree" }
+        }
+    );
+    Build::bind_native::<|windows_exec_io|::WindowsExecutableMemoryIo::current_process>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetCurrentProcess" }
+        }
+    );
+    Build::bind_native::<|windows_exec_io|::WindowsExecutableMemoryIo::current_process>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetCurrentProcess" }
+        }
+    );
+    Build::bind_native::<|windows_exec_io|::WindowsExecutableMemoryIo::flush_instruction_cache>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "FlushInstructionCache" }
+        }
+    );
+    Build::bind_native::<|windows_exec_io|::WindowsExecutableMemoryIo::flush_instruction_cache>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "FlushInstructionCache" }
+        }
+    );
+    Build::bind_native::<|windows_exec_io|::WindowsExecutableMemoryIo::system_info>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetSystemInfo" }
+        }
+    );
+    Build::bind_native::<|windows_exec_io|::WindowsExecutableMemoryIo::system_info>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetSystemInfo" }
+        }
+    );
+}
+
+machine configure_wasm(
+    builder: @mutable BuildPlan
+) {
+    Build::select_provider::<|install|::ExecutableMemoryHost, |wasm_exec|::WasmExecutableMemory>(builder, wasm32_wasi);
+    Build::select_provider::<|install|::ExecutableMemoryHost, |wasm_exec|::WasmExecutableMemory>(builder, wasm32_freestanding);
+    Build::select_provider::<|install|::ExecutableMemoryHost, |wasm_exec|::WasmExecutableMemory>(builder, wasm32_wasi_p2);
+    Build::select_provider::<|install|::ExecutableMemoryHost, |wasm_exec|::WasmExecutableMemory>(builder, wasm64_wasi);
+    Build::select_provider::<|install|::ExecutableMemoryHost, |wasm_exec|::WasmExecutableMemory>(builder, wasm64_freestanding);
+}

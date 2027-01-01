@@ -1,0 +1,179 @@
+use executable_installation/executable_installation.omg as install;
+use executable_installation/mapped_bytes.omg as mapped;
+use executable_installation/platforms/darwin/arm64/executable_memory_io.omg as darwin_io;
+use virtual_memory/virtual_memory.omg;
+
+// Darwin ARM64 (`macos_arm64`, `ios_arm64`, `ios_arm64_simulator`) W^X host:
+// - Allocates `MAP_ANON | MAP_PRIVATE | MAP_JIT` (0x1802 = 6146) with
+//   `PROT_READ | PROT_WRITE | PROT_EXEC` (7) and immediately engages hardware
+//   APRR write protection via `pthread_jit_write_protect_np(1)`.
+// - Write windows temporarily lower APRR write protection (`0`) only for the
+//   checked byte copy or zeroing pass and restore write protection (`1`)
+//   immediately afterward.
+// - Quarantine replaces the range in-place with `MAP_FIXED | MAP_ANON | MAP_PRIVATE`
+//   (0x1012 = 4114) and `PROT_NONE` (0) so stale entries fault without releasing
+//   the address reservation until explicit `release` (`munmap`).
+
+const DARWIN_PROT_NONE: i32 = 0i32;
+const DARWIN_PROT_RWX: i32 = 7i32;
+const DARWIN_MAP_JIT_FLAGS: i32 = 6146i32;
+const DARWIN_MAP_FIXED_ANON_PRIVATE: i32 = 4114i32;
+const DARWIN_MAP_FAILED: u64 = 18446744073709551615u64;
+
+public DarwinArm64ExecutableMemory satisfies |install|::ExecutableMemoryHost {
+    machine wx_mode(
+    ) -> |install|::WriteXorExecuteMode
+        reaches |virtual_memory|::OsPageMemory
+    {
+        |install|::WriteXorExecuteMode::HardwareEnforced
+    }
+
+    machine allocate_writable(
+        capacity_bytes: u64
+    ) -> |install|::HostPlacementAllocation
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let raw_page_size: i32 = |darwin_io|::DarwinArm64ExecutableMemoryIo::page_size();
+        let outcome: |install|::HostPlacementAllocation = match raw_page_size > 0i32 {
+            false -> |install|::HostPlacementAllocation { base: 0u64, mapped_capacity: 0u64 },
+            true -> {
+                let rounded_capacity: u64 = |mapped|::round_up_to_page(capacity_bytes, raw_page_size as u64);
+                match rounded_capacity == 0u64 {
+                    true -> |install|::HostPlacementAllocation { base: 0u64, mapped_capacity: 0u64 },
+                    false -> {
+                        let mapped_address: u64 = |darwin_io|::DarwinArm64ExecutableMemoryIo::mmap(
+                            0u64,
+                            rounded_capacity,
+                            DARWIN_PROT_RWX,
+                            DARWIN_MAP_JIT_FLAGS,
+                            -1i32,
+                            0i64
+                        );
+                        match mapped_address != 0u64 && mapped_address != DARWIN_MAP_FAILED {
+                            false -> |install|::HostPlacementAllocation { base: 0u64, mapped_capacity: 0u64 },
+                            true -> {
+                                |darwin_io|::DarwinArm64ExecutableMemoryIo::jit_write_protect(1i32);
+                                |install|::HostPlacementAllocation { base: mapped_address, mapped_capacity: rounded_capacity }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine write_bytes(
+        base_address: u64,
+        capacity_bytes: u64,
+        image_bytes: @[u8]
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        |darwin_io|::DarwinArm64ExecutableMemoryIo::jit_write_protect(0i32);
+        let copied: bool8 = |mapped|::write_mapped_bytes(base_address, capacity_bytes, image_bytes);
+        |darwin_io|::DarwinArm64ExecutableMemoryIo::jit_write_protect(1i32);
+        copied
+    }
+
+    machine freeze_readonly(
+        base_address: u64,
+        capacity_bytes: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let valid: bool8 = base_address != 0u64 && capacity_bytes > 0u64;
+        let outcome: bool8 = match valid {
+            true -> {
+                |darwin_io|::DarwinArm64ExecutableMemoryIo::jit_write_protect(1i32);
+                true
+            },
+            false -> false
+        };
+        outcome
+    }
+
+    machine hash_frozen_bytes(
+        base_address: u64,
+        byte_length: u64
+    ) -> |mapped|::MappedHashResult
+        reaches |virtual_memory|::OsPageMemory
+    {
+        |darwin_io|::DarwinArm64ExecutableMemoryIo::jit_write_protect(1i32);
+        |mapped|::hash_mapped_bytes(base_address, byte_length)
+    }
+
+    machine make_executable_and_sync_icache(
+        base_address: u64,
+        capacity_bytes: u64,
+        materialized_bytes: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let valid: bool8 = base_address != 0u64 && capacity_bytes > 0u64 && materialized_bytes > 0u64 && materialized_bytes <= capacity_bytes;
+        let outcome: bool8 = match valid {
+            false -> false,
+            true -> {
+                |darwin_io|::DarwinArm64ExecutableMemoryIo::jit_write_protect(1i32);
+                |darwin_io|::DarwinArm64ExecutableMemoryIo::invalidate_icache(base_address, materialized_bytes);
+                true
+            }
+        };
+        outcome
+    }
+
+    machine quarantine_no_access(
+        base_address: u64,
+        capacity_bytes: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match base_address != 0u64 && capacity_bytes > 0u64 {
+            false -> false,
+            true -> {
+                |darwin_io|::DarwinArm64ExecutableMemoryIo::jit_write_protect(1i32);
+                let remapped: u64 = |darwin_io|::DarwinArm64ExecutableMemoryIo::mmap(
+                    base_address,
+                    capacity_bytes,
+                    DARWIN_PROT_NONE,
+                    DARWIN_MAP_FIXED_ANON_PRIVATE,
+                    -1i32,
+                    0i64
+                );
+                remapped == base_address
+            }
+        };
+        outcome
+    }
+
+    machine restore_writable(
+        base_address: u64,
+        capacity_bytes: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match base_address != 0u64 && capacity_bytes > 0u64 {
+            false -> false,
+            true -> {
+                |darwin_io|::DarwinArm64ExecutableMemoryIo::jit_write_protect(0i32);
+                let cleared: bool8 = |mapped|::zero_mapped_bytes(base_address, capacity_bytes);
+                |darwin_io|::DarwinArm64ExecutableMemoryIo::jit_write_protect(1i32);
+                cleared
+            }
+        };
+        outcome
+    }
+
+    machine release(
+        base_address: u64,
+        capacity_bytes: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match base_address != 0u64 && capacity_bytes > 0u64 {
+            false -> false,
+            true -> |darwin_io|::DarwinArm64ExecutableMemoryIo::munmap(base_address, capacity_bytes) == 0i32
+        };
+        outcome
+    }
+}
