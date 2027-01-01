@@ -2261,7 +2261,10 @@ impl Lowering<'_> {
         let first = operands
             .next()
             .expect("a binary connective has a left operand");
-        let mut decided = continuing!(self.scalar(first));
+        // Every operand is lowered at the join's carrier, not only the last. A
+        // stop edge can then pass the guard itself. At another carrier it can
+        // pass only a constant, and the join loses which guard decided it.
+        let mut decided = continuing!(self.scalar_fresh_boolean_as(first, carrier));
         let mut decision_source = first.source;
         let mut operand = operands
             .next()
@@ -2304,11 +2307,7 @@ impl Lowering<'_> {
             self.enter(evaluate_right);
             // A non-returning operand ends only the continuing path.
             let next = operands.next();
-            let Reached::Value(value) = (if next.is_none() {
-                self.scalar_fresh_boolean_as(operand, carrier)?
-            } else {
-                self.scalar(operand)?
-            }) else {
+            let Reached::Value(value) = self.scalar_fresh_boolean_as(operand, carrier)? else {
                 break None;
             };
             let Some(next) = next else {
