@@ -3248,6 +3248,255 @@ public machine close_specialized_types(
         |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, typed.pool.count, typed.pool.args_count)
     }
 
+    machine spec_owner_symbol(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        specs: @|prepared_syntax_side_table|::SpecializationTable,
+        cursor: u64
+    ) -> u32
+        requires cursor < |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT
+    {
+        let spec_template: u32 = |prepared_syntax_side_table|::spec_template_sym_get(specs, cursor);
+        let generic_owner: u32 = |static_args|::enclosing_generic_owner(resolved, spec_template);
+        transition generic_owner != |resolved_syntax_side_table|::SYMBOL_NONE {
+            true -> generic_owner,
+            false -> spec_template
+        }
+    }
+
+    machine count_spec_owners(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        specs: @|prepared_syntax_side_table|::SpecializationTable,
+        cursor: u64,
+        limit: u64,
+        counts: @mutable [u32]
+    )
+        requires cursor <= limit && limit <= |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT
+        terminates by limit - cursor
+    {
+        match cursor >= limit {
+            true -> {},
+            false -> {
+                match |prepared_syntax_side_table|::spec_arg_count_get(specs, cursor) > 0u32 {
+                    true -> {
+                        let owner: u32 = spec_owner_symbol(resolved, specs, cursor);
+                        let bucket: u64 = match (owner as u64) < counts.length {
+                            true -> owner as u64,
+                            false -> 0u64
+                        };
+                        match bucket < counts.length {
+                            true -> {
+                                counts[bucket] = counts[bucket] +| 1u32;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                count_spec_owners(resolved, specs, cursor + 1u64, limit, counts)
+            }
+        };
+    }
+
+    machine prefix_sum_spec_owners(
+        counts: @[u32],
+        offsets: @mutable [u32],
+        bucket: u64,
+        running: u64
+    ) -> u64
+        requires bucket <= counts.length && counts.length == offsets.length
+        terminates by counts.length - bucket
+    {
+        let total: u64 = match bucket == counts.length {
+            true -> running,
+            false -> {
+                let clamped: u32 = match running <= 4294967295u64 {
+                    true -> running as u32,
+                    false -> 4294967295u32
+                };
+                offsets[bucket] = clamped;
+                prefix_sum_spec_owners(counts, offsets, bucket + 1u64, running +| (counts[bucket] as u64))
+            }
+        };
+        total
+    }
+
+    machine scatter_spec_owners(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        specs: @|prepared_syntax_side_table|::SpecializationTable,
+        cursor: u64,
+        limit: u64,
+        offsets: @mutable [u32],
+        grouped: @mutable [u32]
+    )
+        requires cursor <= limit && limit <= |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT
+        terminates by limit - cursor
+    {
+        match cursor >= limit {
+            true -> {},
+            false -> {
+                match |prepared_syntax_side_table|::spec_arg_count_get(specs, cursor) > 0u32 {
+                    true -> {
+                        let owner: u32 = spec_owner_symbol(resolved, specs, cursor);
+                        let bucket: u64 = match (owner as u64) < offsets.length {
+                            true -> owner as u64,
+                            false -> 0u64
+                        };
+                        match bucket < offsets.length {
+                            true -> {
+                                let write_pos: u64 = offsets[bucket] as u64;
+                                match write_pos < grouped.length && cursor <= 4294967295u64 {
+                                    true -> {
+                                        grouped[write_pos] = cursor as u32;
+                                        offsets[bucket] = offsets[bucket] +| 1u32;
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                scatter_spec_owners(resolved, specs, cursor + 1u64, limit, offsets, grouped)
+            }
+        };
+    }
+
+    machine close_specs_grouped(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+        specs: @|prepared_syntax_side_table|::SpecializationTable,
+        grouped: @[u32],
+        position: u64,
+        grouped_limit: u64,
+        spec_limit: u64,
+        bit_buffer: @mutable |dynamic_buffer|::DynamicBuffer<DependencyWord>,
+        epoch: u32,
+        prev_owner: u32,
+        prev_base_limit: u64,
+        prev_marked: bool8,
+        prev_has_deps: bool8,
+        prev_epoch: u32
+    )
+        requires position <= grouped_limit && grouped_limit <= grouped.length && spec_limit <= |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT
+        terminates by grouped_limit - position
+    {
+        match position >= grouped_limit {
+            true -> {},
+            false -> {
+                let cursor: u64 = grouped[position] as u64;
+                match cursor >= spec_limit {
+                    true ->
+                        close_specs_grouped(
+                            resolved,
+                            typed,
+                            specs,
+                            grouped,
+                            position + 1u64,
+                            grouped_limit,
+                            spec_limit,
+                            bit_buffer,
+                            epoch,
+                            prev_owner,
+                            prev_base_limit,
+                            prev_marked,
+                            prev_has_deps,
+                            prev_epoch
+                        ),
+                    false -> {
+                        let owner: u32 = spec_owner_symbol(resolved, specs, cursor);
+                        let base_limit: u64 = typed.pool.count as u64;
+                        let word_limit: u64 = (base_limit + 63u64) / 64u64;
+                        match |dynamic_buffer|::ensure_len_zeroed_in_place::<DependencyWord>(bit_buffer, word_limit) {
+                            false -> refuse_scratch(typed),
+                            true -> {
+                                let bits: @mutable [DependencyWord] = |dynamic_buffer|::as_mut_slice::<DependencyWord>(bit_buffer);
+                                let reuse_previous: bool8 = owner != |resolved_syntax_side_table|::SYMBOL_NONE && owner == prev_owner && prev_epoch != 0u32
+                                    && prev_base_limit <= base_limit;
+                                let active_epoch: u32 = match reuse_previous {
+                                    true -> prev_epoch,
+                                    false -> epoch
+                                };
+                                let next_epoch: u32 = match reuse_previous {
+                                    true -> epoch,
+                                    false ->
+                                        match epoch == 4294967295u32 {
+                                            true -> {
+                                                clear_epochs(bits, 0u64);
+                                                1u32
+                                            },
+                                            false -> epoch + 1u32
+                                        }
+                                };
+                                let scan_start: u64 = match reuse_previous {
+                                    true -> prev_base_limit,
+                                    false -> 0u64
+                                };
+                                let init_marked: bool8 = match reuse_previous {
+                                    true -> prev_marked,
+                                    false -> false
+                                };
+                                let init_composite: bool8 = match reuse_previous {
+                                    true -> prev_has_deps,
+                                    false -> false
+                                };
+                                let scan: OwnerDepScan = match owner != |resolved_syntax_side_table|::SYMBOL_NONE {
+                                    true ->
+                                        mark_owner_deps_epoched(
+                                            resolved,
+                                            @typed.pool,
+                                            owner,
+                                            scan_start,
+                                            base_limit,
+                                            bits,
+                                            active_epoch,
+                                            init_marked,
+                                            init_composite
+                                        ),
+                                    false -> OwnerDepScan { any_marked: false, any_composite: false }
+                                };
+                                match scan.any_composite {
+                                    true -> {
+                                        let receiver: u32 = caller_type(resolved, specs, cursor, 0u32, 0u32, typed);
+                                        match receiver != |typed_syntax_side_table|::TYPE_NONE {
+                                            true -> instantiate_marked(resolved, typed, receiver, 0u64, word_limit, base_limit, bits, active_epoch),
+                                            false -> {}
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                                let next_previous_owner: u32 = match owner != |resolved_syntax_side_table|::SYMBOL_NONE && next_epoch != 1u32 {
+                                    true -> owner,
+                                    false -> |resolved_syntax_side_table|::SYMBOL_NONE
+                                };
+                                let next_previous_epoch: u32 = match next_previous_owner != |resolved_syntax_side_table|::SYMBOL_NONE {
+                                    true -> active_epoch,
+                                    false -> 0u32
+                                };
+                                close_specs_grouped(
+                                    resolved,
+                                    typed,
+                                    specs,
+                                    grouped,
+                                    position + 1u64,
+                                    grouped_limit,
+                                    spec_limit,
+                                    bit_buffer,
+                                    next_epoch,
+                                    next_previous_owner,
+                                    base_limit,
+                                    scan.any_marked,
+                                    scan.any_composite,
+                                    next_previous_epoch
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        };
+    }
+
     machine run_close_specs(
         resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
@@ -3260,20 +3509,102 @@ public machine close_specialized_types(
             |dynamic_buffer|::CreateOutcome::Failed -> refuse_scratch(typed),
             |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
                 mutable spec_bits: |dynamic_buffer|::DynamicBuffer<DependencyWord> = move buffer;
-                close_specs(
-                    resolved,
-                    typed,
-                    specs,
-                    0u64,
-                    spec_limit,
-                    @mutable spec_bits,
-                    1u32,
-                    |resolved_syntax_side_table|::SYMBOL_NONE,
-                    0u64,
-                    false,
-                    false,
-                    0u32
-                );
+                let bucket_count: u64 = (resolved.symbol_count as u64) +| 1u64;
+                let grouped_done: bool8 = match |dynamic_buffer|::allocate::<u32>(0u64) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> false,
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as counts_buf } -> {
+                        mutable owner_counts: |dynamic_buffer|::DynamicBuffer<u32> = move counts_buf;
+                        let ok_inner: bool8 = match |dynamic_buffer|::allocate::<u32>(0u64) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> false,
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as offsets_buf } -> {
+                                mutable owner_offsets: |dynamic_buffer|::DynamicBuffer<u32> = move offsets_buf;
+                                let ok_grouped: bool8 = match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                    |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as grouped_buf } -> {
+                                        mutable grouped_specs: |dynamic_buffer|::DynamicBuffer<u32> = move grouped_buf;
+                                        let ready: bool8 = |dynamic_buffer|::resize_zeroed_in_place::<u32>(@mutable owner_counts, bucket_count)
+                                            && |dynamic_buffer|::resize_zeroed_in_place::<u32>(@mutable owner_offsets, bucket_count);
+                                        let ran: bool8 = match ready {
+                                            false -> false,
+                                            true -> {
+                                                count_spec_owners(
+                                                    resolved,
+                                                    specs,
+                                                    0u64,
+                                                    spec_limit,
+                                                    |dynamic_buffer|::as_mut_slice::<u32>(@mutable owner_counts)
+                                                );
+                                                let grouped_total: u64 = prefix_sum_spec_owners(
+                                                    |dynamic_buffer|::as_slice::<u32>(@owner_counts),
+                                                    |dynamic_buffer|::as_mut_slice::<u32>(@mutable owner_offsets),
+                                                    0u64,
+                                                    0u64
+                                                );
+                                                match grouped_total <= spec_limit && |dynamic_buffer|::resize_zeroed_in_place::<u32>(
+                                                        @mutable grouped_specs,
+                                                        grouped_total
+                                                    ) {
+                                                    false -> false,
+                                                    true -> {
+                                                        scatter_spec_owners(
+                                                            resolved,
+                                                            specs,
+                                                            0u64,
+                                                            spec_limit,
+                                                            |dynamic_buffer|::as_mut_slice::<u32>(@mutable owner_offsets),
+                                                            |dynamic_buffer|::as_mut_slice::<u32>(@mutable grouped_specs)
+                                                        );
+                                                        close_specs_grouped(
+                                                            resolved,
+                                                            typed,
+                                                            specs,
+                                                            |dynamic_buffer|::as_slice::<u32>(@grouped_specs),
+                                                            0u64,
+                                                            grouped_total,
+                                                            spec_limit,
+                                                            @mutable spec_bits,
+                                                            1u32,
+                                                            |resolved_syntax_side_table|::SYMBOL_NONE,
+                                                            0u64,
+                                                            false,
+                                                            false,
+                                                            0u32
+                                                        );
+                                                        true
+                                                    }
+                                                }
+                                            }
+                                        };
+                                        |dynamic_buffer|::release::<u32>(move grouped_specs);
+                                        ran
+                                    }
+                                };
+                                |dynamic_buffer|::release::<u32>(move owner_offsets);
+                                ok_grouped
+                            }
+                        };
+                        |dynamic_buffer|::release::<u32>(move owner_counts);
+                        ok_inner
+                    }
+                };
+                match grouped_done {
+                    true -> {},
+                    false ->
+                        close_specs(
+                            resolved,
+                            typed,
+                            specs,
+                            0u64,
+                            spec_limit,
+                            @mutable spec_bits,
+                            1u32,
+                            |resolved_syntax_side_table|::SYMBOL_NONE,
+                            0u64,
+                            false,
+                            false,
+                            0u32
+                        )
+                };
                 |dynamic_buffer|::release::<DependencyWord>(move spec_bits);
             }
         };
