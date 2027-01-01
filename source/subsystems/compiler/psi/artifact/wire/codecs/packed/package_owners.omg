@@ -219,38 +219,121 @@ machine sorted(
     outcome
 }
 
-machine expand_owned(
+// The prefix belongs to the preceding expanded tail, not its package
+// selector. It may end in a UTF-8 scalar: validate only the complete name.
+public machine shared(
+    left: @[u8],
+    right: @[u8],
+    index: u64
+) -> u64
+    requires index <= 511
+    terminates by 511u64 - index
+{
+    transition {
+        index >= left.length || index >= right.length || index == 511 -> index,
+        left[index] != right[index] -> index,
+        _ -> shared(left, right, index + 1)
+    }
+}
+
+public data KeyAtom [copy] {
+    offset: u64;
+    key: [u8; 32];
+}
+
+// Literal byte framing only. Parentheses in escaped nested identities
+// still precede the 32-byte key, regardless of how many escapes surround it.
+public machine atom(
+    input: @[u8],
+    start: u64
+) -> KeyAtom
+    requires start <= input.length
+    terminates by input.length - start
+{
+    let offset: u64 = |slice|::find_byte(input, 40, start);
+    mutable key: [u8; 32];
+    let found: KeyAtom = match {
+        offset < start || offset >= input.length || input.length - offset < 68 -> KeyAtom { offset: input.length, .. },
+        |slice|::bytes_starts_with(@input[offset..], "(32:") && decode_key(@input[offset + 4..offset + 68], @mutable key[..], 0) ->
+            KeyAtom { offset: offset, key: key },
+        _ -> atom(input, offset + 1)
+    };
+    found
+}
+
+public machine collect_keys(
+    output: @mutable [u8],
+    input: @[u8],
+    start: u64,
+    first: u64
+) -> u64
+    requires start <= input.length
+    terminates by input.length - start
+{
+    let item: KeyAtom = atom(input, start);
+    let offset: u64 = item.offset;
+    let outcome: u64 = match {
+        first < 8 || first > output.length -> 0,
+        offset == input.length -> first,
+        offset < start || offset > input.length || input.length - offset < 68 -> 0,
+        _ -> {
+            let next: u64 = insert(output, first, @item.key[..]);
+            collect_keys(output, input, offset + 68, next)
+        }
+    };
+    outcome
+}
+
+machine put_key(
     buffer: @mutable [u8],
     directory: Directory,
-    tag: u32,
-    source: u64,
-    target: u64,
-    length: u64
-) -> u64 {
-    let text: @[u8] = head(tag);
-    let full: u64 = length +| text.length +| 71;
-    let key_start: u64 = target +| 4 +| text.length;
-    let suffix: u64 = key_start +| 71;
-    let next: u64 = suffix +| length;
-    let end: u64 = source +| 4 +| length;
-    let outcome: u64 = match {
-        full > 1048576 || end > directory.start || directory.start > buffer.length || next > end || source > buffer.length || buffer.length - source < 4 -> 0,
+    owner: u64,
+    target: u64
+) -> bool8 {
+    let key: u64 = directory.start +| (owner *| 32);
+    let mark: u64 = directory.end +| owner;
+    let result: bool8 = match {
+        owner >= directory.count || mark >= buffer.length || key > directory.end || directory.end - key < 32 -> false,
+        target > directory.start || directory.start - target < 64 -> false,
         _ -> {
-            let owner: u64 = |bytes|::load_u32_le(buffer, source) as u64;
-            let key: u64 = directory.start +| (owner *| 32);
-            let mark: u64 = directory.end +| owner;
+            buffer[mark] = 1;
+            render_key(buffer, key, target, 32)
+        }
+    };
+    result
+}
+
+machine expand_suffix(
+    buffer: @mutable [u8],
+    directory: Directory,
+    source: u64,
+    end: u64,
+    target: u64,
+    limit: u64
+) -> u64
+    requires source <= end
+    terminates by end -| source
+{
+    let outcome: u64 = match {
+        end > directory.start || end > buffer.length || target > source || target > limit -> 0,
+        source == end -> target,
+        _ -> {
+            let marker: u64 = |slice|::find_byte(@buffer[..end], 255, source);
+            let next: u64 = target +| (marker -| source);
+            let resume: u64 = marker +| 5;
             match {
-                owner >= directory.count || mark >= buffer.length || key > directory.end || directory.end - key < 32 -> 0,
-                target > buffer.length || buffer.length - target < 4 -> 0,
+                marker < source || marker > end || next > limit -> 0,
+                atom(@buffer[source..marker], 0).offset != marker - source -> 0,
+                !slide(buffer, source, target, marker - source) -> 0,
+                marker == end -> next,
+                end - marker < 5 || limit - next < 68 || next +| 68 > resume -> 0,
+                resume > end || resume <= source -> 0,
                 _ -> {
-                    buffer[mark] = 1;
-                    |bytes|::store_u32_le(buffer, target, full as u32);
+                    let owner: u64 = |bytes|::load_u32_le(buffer, marker + 1) as u64;
                     match {
-                        !|slice|::copy_bytes_range(text, buffer, 0, target + 4, text.length) -> 0,
-                        !render_key(buffer, key, key_start, 32) -> 0,
-                        !|slice|::copy_bytes_range("),path(", buffer, 0, key_start +| 64, 7) -> 0,
-                        !slide(buffer, source + 4, suffix, length) -> 0,
-                        _ -> next
+                        !|slice|::copy_bytes_range("(32:", buffer, 0, next, 4) -> 0,
+                        !put_key(buffer, directory, owner, next +| 4) -> 0,
+                        _ -> expand_suffix(buffer, directory, resume, end, next +| 68, limit)
                     }
                 }
             }
@@ -259,38 +342,77 @@ machine expand_owned(
     outcome
 }
 
+machine expand_head(
+    buffer: @mutable [u8],
+    directory: Directory,
+    tag: u32,
+    source: u64,
+    target: u64
+) -> u64 {
+    let text: @[u8] = head(tag);
+    let key_start: u64 = target +| text.length;
+    let suffix: u64 = key_start +| 71;
+    let outcome: u64 = match {
+        tag == 0 -> target,
+        suffix > source +| 4 || source > directory.start || directory.start > buffer.length || directory.start - source < 4 -> 0,
+        _ -> {
+            let owner: u64 = |bytes|::load_u32_le(buffer, source) as u64;
+            match {
+                !|slice|::copy_bytes_range(text, buffer, 0, target, text.length) -> 0,
+                !put_key(buffer, directory, owner, key_start) -> 0,
+                !|slice|::copy_bytes_range("),path(", buffer, 0, key_start +| 64, 7) -> 0,
+                _ -> suffix
+            }
+        }
+    };
+    outcome
+}
+
+// Previous is the start of the last expanded tail; it ends at target.
+// Every destination must stop before the first unread source byte.
 machine rows(
     buffer: @mutable [u8],
     directory: Directory,
     source: u64,
     target: u64,
+    previous: u64,
     remaining: u64
 ) -> u64
     terminates by remaining
 {
     let outcome: u64 = match {
         remaining == 0 && source == directory.start -> target,
-        remaining == 0 || target > source || source > directory.start || directory.start > buffer.length || directory.start - source < 4 -> 0,
+        remaining == 0 || previous > target || target > source || source > directory.start || directory.start > buffer.length || directory.start - source < 4 ->
+            0,
         _ -> {
             let header: u32 = |bytes|::load_u32_le(buffer, source);
             let tag: u32 = header >> 30u32;
-            let length: u64 = (header & 1073741823u32) as u64;
-            let tail: u64 = source + 4;
-            let after: u64 = tail +| length;
-            let dest: u64 = match {
-                after > directory.start || after > buffer.length || tail > after -> 0,
-                tag != 0 -> expand_owned(buffer, directory, tag, tail, target, length),
-                coordinate(@buffer[tail..after]).tag != 0 -> 0,
-                !slide(buffer, source, target, length +| 4) -> 0,
-                _ -> target +| 4 +| length
+            let length: u64 = (header & 2097151u32) as u64;
+            let common: u64 = ((header >> 21u32) & 511u32) as u64;
+            let name: u64 = target +| 4;
+            let encoded: u64 = match tag == 0 {
+                true -> source + 4,
+                false -> source +| 8
             };
-            let next: u64 = match tag == 0 {
-                true -> after,
-                false -> after +| 4
-            };
-            match dest == 0 {
-                true -> 0,
-                false -> rows(buffer, directory, next, dest, remaining - 1)
+            let after: u64 = encoded +| length;
+            let tail: u64 = expand_head(buffer, directory, tag, source + 4, name);
+            let start: u64 = tail +| common;
+            match {
+                tail < name || after > directory.start || start > encoded || encoded > after || common > target -previous -> 0,
+                !slide(buffer, previous, tail, common) -> 0,
+                _ -> {
+                    let dest: u64 = expand_suffix(buffer, directory, encoded, after, start, name +| 1048576);
+                    match {
+                        dest < start || dest > buffer.length || tail > dest || name > dest || target > buffer.length || buffer.length - target < 4 -> 0,
+                        shared(@buffer[previous..target], @buffer[tail..dest], 0) != common -> 0,
+                        tag == 0 && coordinate(@buffer[name..dest]).tag != 0 -> 0,
+                        dest - name > 1048576 -> 0,
+                        _ -> {
+                            |bytes|::store_u32_le(buffer, target, (dest - name) as u32);
+                            rows(buffer, directory, after, dest, tail, remaining - 1)
+                        }
+                    }
+                }
             }
         }
     };
@@ -312,27 +434,17 @@ public machine restore(
             let directory_bytes: u64 = packages *| 32;
             let end: u64 = buffer.length -| packages;
             let start: u64 = end -| directory_bytes;
-            let offset: u64 = match packages == 0 {
-                true -> 0,
-                false -> end -| length
-            };
-            let directory: Directory = Directory {
-                start: match packages == 0 {
-                    true -> length,
-                    false -> start
-                },
-                end: end,
-                count: packages
-            };
+            let offset: u64 = end -| length;
+            let directory: Directory = Directory { start: start, end: end, count: packages };
             match {
-                count <= packages || directory_bytes > length - 8 || length > end || start > end || end > buffer.length -> 0,
+                count == 0 || directory_bytes > length - 8 || length > end || start > end || end > buffer.length -> 0,
                 !shift_right(buffer, length, offset) -> 0,
                 !sorted(@buffer[start..end], packages) -> 0,
                 _ -> {
                     |slice|::fill_bytes(@mutable buffer[end..], 0);
                     |bytes|::store_u32_le(buffer, 0, count as u32);
                     |bytes|::store_u32_le(buffer, 4, 0);
-                    let size: u64 = rows(buffer, directory, offset +| 8, 8, count - 1);
+                    let size: u64 = rows(buffer, directory, offset +| 8, 8, 8, count - 1);
                     match |slice|::find_byte(@buffer[end..], 0, 0) < buffer.length - end {
                         true -> 0,
                         false -> size

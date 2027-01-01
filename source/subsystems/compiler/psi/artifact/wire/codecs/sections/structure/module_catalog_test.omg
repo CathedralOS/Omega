@@ -811,6 +811,26 @@ public machine test_portable_entry_links()
     }
 }
 
+public machine test_nested_package_handles()
+    satisfies ModuleCatalogTests::run
+    crashes? Trap
+{
+    let name: @[u8] = "generic(nominal\\(package-owner\\(32:abababababababababababababababababababababababababababababababab\\)\\,path\\(core.omg::A\\)\\),nominal(package-owner(32:0101010101010101010101010101010101010101010101010101010101010101),path(core.omg::B)))";
+    let slots: [|prefix|::IdentitySlot; 1] = [|prefix|::IdentitySlot { start: 0, end: name.length }];
+    mutable bytes: [u8; 512];
+    let written: |codec_bytes|::WriteResult = |prefix|::write_identity_table(@mutable bytes[..], name, @slots[..]);
+    |support|::require_true(written.ok && written.next_pos == 185);
+    |support|::require_true(|slice|::bytes_equal(
+        @bytes[..121],
+        "\x02\x00\x00\x00\x02\x00\x00\x00m\x00\x00\x00generic(nominal\\(package-owner\\\xff\x01\x00\x00\x00\\)\\,path\\(core.omg::A\\)\\),nominal(package-owner\xff\x00\x00\x00\x00),path(core.omg::B)))"
+    ));
+    bytes[44] = 2;
+    |support|::require_true(|owners|::restore(@mutable bytes[..], 185) == 0);
+    let ready: |codec_bytes|::WriteResult = |prefix|::write_identity_table(@mutable bytes[..], name, @slots[..]);
+    |support|::require_true(ready.ok && |owners|::restore(@mutable bytes[..], ready.next_pos) == 247);
+    |support|::require_true(|slice|::bytes_equal(@bytes[12..247], name));
+}
+
 public machine test_package_coordinate_handles()
     satisfies ModuleCatalogTests::run
     crashes? Trap
@@ -823,13 +843,13 @@ public machine test_package_coordinate_handles()
     slots[3] = |prefix|::IdentitySlot { start: 329, end: 340 };
     mutable bytes: [u8; 512];
     let written: |codec_bytes|::WriteResult = |prefix|::write_identity_table(@mutable bytes[..], names, @slots[..]);
-    |support|::require_true(written.ok && written.next_pos == 120);
+    |support|::require_true(written.ok && written.next_pos == 117);
     |support|::require_true(|slice|::bytes_equal(
-        @bytes[..120],
-        "\x05\x00\x00\x00\x02\x00\x00\x00\x03\x00\x00\x80\x01\x00\x00\x00X))\x03\x00\x00\x40\x00\x00\x00\x00X))\x03\x00\x00\xc0\x01\x00\x00\x00Y))\x0b\x00\x00\x00unqualified\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab"
+        @bytes[..117],
+        "\x05\x00\x00\x00\x02\x00\x00\x00\x03\x00\x00\x80\x01\x00\x00\x00X))\x00\x00\x60\x40\x00\x00\x00\x00\x03\x00\x00\xc0\x01\x00\x00\x00Y))\x0b\x00\x00\x00unqualified\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab"
     ));
     bytes[12] = 2;
-    |support|::require_true(|owners|::restore(@mutable bytes[..], 120) == 0);
+    |support|::require_true(|owners|::restore(@mutable bytes[..], 117) == 0);
     let ready: |codec_bytes|::WriteResult = |prefix|::write_identity_table(@mutable bytes[..], names, @slots[..]);
     |support|::require_true(ready.ok);
     let size: u64 = |owners|::restore(@mutable bytes[..], ready.next_pos);

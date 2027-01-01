@@ -33,10 +33,10 @@ their declared order. Recursive terms are encoded as flat tables whose entries
 refer only to earlier entries, so nesting depth is unbounded: only the encoded
 size and count limits stated for each section bound a term.
 
-### Flat tables in format 341
+### Flat tables in format 342
 
 Repeated structural rows and proof terms occupy most of a large artifact.
-Format 341 stores six independent tables after the magic and little-endian
+Format 342 stores six independent tables after the magic and little-endian
 `u16` format and vocabulary markers. It retains `ScalarType` tag `6`
 (`UnsizedBoolean`) so bare `bool` retains its unsized computational identity
 distinct from every explicitly sized `bool<N>` through publication, alongside
@@ -45,7 +45,7 @@ format 336's omission of absent block parameter lists and format 334's portable
 carries the same content place version as scalar fields. Its selectors are
 separate terms, each with its own observations.
 It shares repeated byte sequences within each page, including repeated parts
-of otherwise distinct records. Marker 338 and older payloads must be
+of otherwise distinct records. Marker 341 and older payloads must be
 regenerated. Rust and Omega both use the flat layout and the same scalar tags.
 
 1. Identities start with two `u32` counts: identities including the implicit
@@ -54,14 +54,26 @@ regenerated. Rust and Omega both use the flat layout and the same scalar tags.
    keys (lexicographic byte order). Each must be used. Handles are zero-based
    indices into this artifact's arena, not global package identities.
 
-   A live row starts with a `u32`: low 30 bits give the UTF-8 tail length,
-   high two bits select its form. Form 0 is the entire coordinate. Forms
+   A live row starts with a `u32`: bits 0–20 give the stored suffix length
+   in bytes, bits 21–29 give the shared prefix length, and bits 30–31
+   select its form. Form 0 uses the whole identity as its tail. Forms
    1, 2 and 3 insert a `u32` package handle before the tail. They denote,
    respectively, `nominal(package-owner(32:HEX),path(`, that prefix preceded
    by `side_table::`, and that prefix preceded by `machine side_table::`.
    HEX is the key's 64 lowercase hexadecimal digits. The tail includes all
    closing delimiters and projections. These forms are mandatory when the
-   prefix matches. Nested coordinates in other forms remain literal.
+   prefix matches.
+
+   Copy the longest byte prefix shared with the preceding expanded tail,
+   limited to 511 bytes (first row: zero). Only the suffix follows the
+   optional handle. Within that suffix every literal `(32:` followed by 64
+   lowercase hex digits is represented by byte `ff` and a little-endian
+   `u32` handle in the same package table. This lexical rule also covers
+   escaped nested identities without interpreting their syntax. Unmatched
+   bytes are literal; `ff` cannot occur in UTF-8. Prefixes may split a
+   multibyte character. Check UTF-8 after exact reconstruction. Reject
+   invalid references, unused or unordered keys, literal key atoms and
+   shorter-than-maximal prefixes. Charge expanded bytes to the load budget.
    Expanded coordinates must be nonempty, unique and at most 1 MiB each.
    Form tags do not establish validity, provenance or permission.
 2. Declarations start with the optional entry. Tag 0 omits it. Tag 1 precedes
@@ -1949,7 +1961,7 @@ contributes range clauses to the operation's index obligation.
 
 Module bytes start with `PSITERM\0`, the `u16` format and vocabulary
 markers (see [Section identities](#section-identities)), then
-[six packed tables](#flat-tables-in-format-341). The declarations table
+[six packed tables](#flat-tables-in-format-342). The declarations table
 begins with a Boolean presence flag and, when present, the entry callable.
 The entry callable uses its ordinary machine-or-boundary tag and identifier
 encoding. An absent default entry requires empty root-service reach; it does
@@ -2107,7 +2119,7 @@ Older markers are rejected before their payload is read.
 | 58 | per-value packages | counted schemas, counted openings, counted operation sites (`DECLARATIONS`) |
 | 59 | assembly linear disposals | counted `(machine_id, parameter_id)` rows (`PROOFS`) |
 
-Format 341 partitions these tables across the six-table flat header (`IDENTITIES`, `DECLARATIONS`, `PROOFS`, plus `MACHINES`, `BLOCKS`, and `OPERATIONS` for machines). Legacy dynamic dispatch was retired at marker 319 and has no wire table.
+Format 342 partitions these tables across the six-table flat header (`IDENTITIES`, `DECLARATIONS`, `PROOFS`, plus `MACHINES`, `BLOCKS`, and `OPERATIONS` for machines). Legacy dynamic dispatch was retired at marker 319 and has no wire table.
 
 A schema holds its public record storage ID and a counted list of abstract
 storage type IDs in hidden-parameter order. Schemas are sorted by record ID.
@@ -2706,7 +2718,7 @@ record whose geometry remains target dependent uses structural shape tag `13`,
 a nonzero layout-application `u32`, and its counted structural fields. It has
 no packed or host-selected geometry in the portable artifact.
 
-A record's or sum's invariant must survive its chosen physical layout. In Format 341,
+A record's or sum's invariant must survive its chosen physical layout. In Format 342,
 structural shape tags `1` (packed record), `3` (sum), `10` (authored record), `13` (target
 layout record), `14` (access view), `15` (accessor), and `22` (pending sum) unconditionally
 carry their counted `requires` clauses as canonical propositions in authored order immediately
@@ -4081,7 +4093,7 @@ proof kernel.
 
 ### Modular proof ledger
 
-Format 341 permits one optional trailing Section 6 after the last declared
+Format 342 permits one optional trailing Section 6 after the last declared
 section of a marker 5 artifact. The six packed semantic tables, program
 fingerprint, manifest and execution authority are unchanged. By default
 `--emit-psi` includes the ledger. With `--omit-proof-certificates`, the file
@@ -4287,7 +4299,7 @@ outside this codec.
 <!-- envelope-markers -->
 | Envelope | Magic | `u16` marker | Vocabulary field |
 | --- | --- | --- | --- |
-| semantic module | `PSITERM\0` | 341 | yes |
+| semantic module | `PSITERM\0` | 342 | yes |
 | canonical artifact | `PSIART\0\0` | 5 | no |
 | operation evidence | `PSIOEVD\0` | 3 | yes |
 | debug map | `PSIDBG\0\0` | 1 | yes |
