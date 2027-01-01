@@ -28,6 +28,7 @@ pub use error::{OperationSite, OptimizationUnitValidationError};
 
 pub use unit_validation::structural_catalog::{
     StructuralStorageProjection, structural_borrowed_storage_projection,
+    structural_borrowed_storage_projection_expected,
 };
 
 use semantic_vocabulary::StructuralTypeId;

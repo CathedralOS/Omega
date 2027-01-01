@@ -1,3 +1,5 @@
+use {psi_proof_admission}/floating_point/float_meaning_and_denotation.omg as floats;
+use {psi_proof_admission}/floating_point/ieee_order_chains.omg as order;
 use elaboration_driver.omg;
 
 public trait ElaborationDriverTests {
@@ -980,4 +982,262 @@ public machine test_integer_float_exact_elaboration_and_refusals()
         };
         require_true(matches_term);
     }
+}
+
+machine float_prop(
+    kind: u8,
+    left: u32,
+    right: u32,
+    format_or_start: u32,
+    detail_or_count: u32
+) -> |elaboration_driver|::PropDesc {
+    |elaboration_driver|::PropDesc {
+        kind: kind,
+        lhs: left,
+        rhs: right,
+        slice_start: format_or_start,
+        slice_len: detail_or_count
+    }
+}
+
+machine check_float_root(
+    props: @[|elaboration_driver|::PropDesc],
+    words: @[u32],
+    nodes: @[|elaboration_driver|::ProofNodeDesc],
+    children: @[u32],
+    root: u32,
+    expected_status: u8,
+    expected_term: u8
+)
+    crashes? Trap
+{
+    mutable workspace: SmallElaborationWorkspace;
+    let outcome: |elaboration_driver|::ElaborationOutcome = elaborate_in_workspace(
+        props,
+        words,
+        nodes,
+        children,
+        @children[..0u64],
+        @children[..0u64],
+        root,
+        @mutable workspace
+    );
+    require_true(outcome.status == expected_status);
+    let slot: u64 = outcome.root_term as u64;
+    match expected_status == |elaboration_driver|::ELAB_OK {
+        true -> {
+            require_true(slot < 64u64 && slot < (outcome.term_count as u64));
+            let term: |elaboration_driver|::TermNode = workspace.terms[slot];
+            require_true(term.kind == expected_term);
+            match {
+                expected_term == |elaboration_driver|::TERM_FLOAT_INTEGER_CONVERSION ->
+                    require_true(term.b < outcome.root_term && term.c < outcome.root_term && term.b != term.c),
+                expected_term == |elaboration_driver|::TERM_IEEE_FLOAT_ORDER_CHAIN -> {
+                    let spine: u64 = term.b as u64;
+                    require_true(term.c == 4u32 && spine < slot && spine < 64u64 && workspace.terms[spine].kind == |elaboration_driver|::TERM_PAIR);
+                    let last: u64 = workspace.terms[spine].b as u64;
+                    require_true(last < spine && last < 64u64 && workspace.terms[last].a == 3u32);
+                },
+                _ -> {}
+            };
+        },
+        false -> require_true(outcome.root_term == |elaboration_driver|::INVALID_TERM)
+    };
+}
+
+public machine test_float_integer_conversion_elaboration()
+    satisfies ElaborationDriverTests::run
+    crashes? Trap
+{
+    let rule: u8 = |elaboration_driver|::RULE_FLOAT_INTEGER_CONVERSION;
+    let exact: u8 = |elaboration_driver|::PROP_IEEE_FLOAT_INTEGER_EXACT;
+    let comparison: u8 = |elaboration_driver|::PROP_IEEE_FLOAT_COMPARISON;
+    require_true(|elaboration_driver|::rule_required_theory_tier(rule) == |elaboration_driver|::THEORY_TIER_IEEE_ARITH);
+    require_true(|elaboration_driver|::prop_required_theory_tier(exact) == |elaboration_driver|::THEORY_TIER_IEEE_ARITH);
+    // 1.0f32, +0.0f32, 128.0f32. The equality is reversed.
+    let words: [u32; 6] = [1065353216u32, 0u32, 0u32, 0u32, 1124073472u32, 0u32];
+    mutable props: [|elaboration_driver|::PropDesc; 4] = [
+        float_prop(comparison, 2147483648u32, 9u32, 0u32, 2u32),
+        float_prop(exact, 2147483648u32, 8u32, 0u32, 1u32),
+        float_prop(exact, 9u32, 8u32, 0u32, 1u32),
+        float_prop(comparison, 9u32, 2147483652u32, 0u32, 0u32)
+    ];
+    let children: [u32; 3] = [0u32, 1u32, 2u32];
+    let nodes: [|elaboration_driver|::ProofNodeDesc; 5] = [
+        make_indexed_node(|elaboration_driver|::RULE_PRIMITIVE, 0u32, 0u32),
+        make_indexed_node(|elaboration_driver|::RULE_PRIMITIVE, 1u32, 0u32),
+        make_slice_node(rule, 2u32, 0u32, 0u32, 2u32),
+        make_slice_node(rule, 3u32, 0u32, 2u32, 1u32),
+        make_slice_node(rule, 2u32, 0u32, 0u32, 0u32)
+    ];
+    check_float_root(
+        @props[..],
+        @words[..],
+        @nodes[..],
+        @children[..],
+        2u32,
+        |elaboration_driver|::ELAB_OK,
+        |elaboration_driver|::TERM_FLOAT_INTEGER_CONVERSION
+    );
+    check_float_root(@props[..], @words[..], @nodes[..], @children[..], 3u32, |elaboration_driver|::ELAB_OK, |elaboration_driver|::TERM_FST);
+    check_float_root(@props[..], @words[..], @nodes[..], @children[..], 4u32, |elaboration_driver|::ELAB_ERR_RULE_PREMISE_MISMATCH, 0u8);
+    props[3].slice_len = 1u32;
+    check_float_root(@props[..], @words[..], @nodes[..], @children[..], 3u32, |elaboration_driver|::ELAB_ERR_RULE_PREMISE_MISMATCH, 0u8);
+    props[1].rhs = 7u32;
+    check_float_root(@props[..], @words[..], @nodes[..], @children[..], 2u32, |elaboration_driver|::ELAB_ERR_RULE_PREMISE_MISMATCH, 0u8);
+    props[1].rhs = 8u32;
+    props[0].lhs = 2147483650u32;
+    props[1].lhs = 2147483650u32;
+    check_float_root(@props[..], @words[..], @nodes[..], @children[..], 2u32, |elaboration_driver|::ELAB_ERR_RULE_PREMISE_MISMATCH, 0u8);
+}
+
+public machine test_float_meaning_normalization_elaboration()
+    satisfies ElaborationDriverTests::run
+    crashes? Trap
+{
+    let rule: u8 = |elaboration_driver|::RULE_FLOAT_MEANING_NORMALIZATION;
+    let meaning: u8 = |elaboration_driver|::PROP_FLOAT_MEANING;
+    require_true(|elaboration_driver|::rule_required_theory_tier(rule) == |elaboration_driver|::THEORY_TIER_IEEE_ARITH);
+    require_true(|elaboration_driver|::prop_required_theory_tier(meaning) == |elaboration_driver|::THEORY_TIER_IEEE_ARITH);
+    // Two f32 projections and their f64 conversions.
+    let words: [u32; 20] = [
+        0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 1u32, 0u32, 0u32, 0u32, 258u32, 0u32, 0u32, 0u32, 0u32, 258u32, 1u32, 0u32, 0u32, 0u32
+    ];
+    mutable props: [|elaboration_driver|::PropDesc; 3] = [
+        float_prop(meaning, 0u32, 1u32, 0u32, 4u32),
+        float_prop(meaning, 2u32, 3u32, 0u32, 4u32),
+        float_prop(meaning, 2u32, 2u32, 0u32, 4u32)
+    ];
+    let children: [u32; 1] = [0u32];
+    let nodes: [|elaboration_driver|::ProofNodeDesc; 4] = [
+        make_indexed_node(|elaboration_driver|::RULE_PRIMITIVE, 0u32, 0u32),
+        make_slice_node(rule, 1u32, 0u32, 0u32, 1u32),
+        make_slice_node(rule, 1u32, 0u32, 0u32, 0u32),
+        make_slice_node(rule, 2u32, 0u32, 0u32, 0u32)
+    ];
+    check_float_root(
+        @props[..],
+        @words[..],
+        @nodes[..],
+        @children[..],
+        1u32,
+        |elaboration_driver|::ELAB_OK,
+        |elaboration_driver|::TERM_FLOAT_MEANING_NORMALIZATION
+    );
+    check_float_root(@props[..], @words[..], @nodes[..], @children[..], 2u32, |elaboration_driver|::ELAB_ERR_RULE_PREMISE_MISMATCH, 0u8);
+    check_float_root(
+        @props[..],
+        @words[..],
+        @nodes[..],
+        @children[..],
+        3u32,
+        |elaboration_driver|::ELAB_OK,
+        |elaboration_driver|::TERM_FLOAT_MEANING_NORMALIZATION
+    );
+    check_float_root(@props[..], @words[..19u64], @nodes[..], @children[..], 1u32, |elaboration_driver|::ELAB_ERR_RULE_CONCLUSION_MISMATCH, 0u8);
+    props[0].kind = |elaboration_driver|::PROP_EQUAL;
+    check_float_root(@props[..], @words[..], @nodes[..], @children[..], 1u32, |elaboration_driver|::ELAB_ERR_RULE_PREMISE_MISMATCH, 0u8);
+}
+
+public machine test_ieee_float_order_chain_elaboration()
+    satisfies ElaborationDriverTests::run
+    crashes? Trap
+{
+    let rule: u8 = |elaboration_driver|::RULE_IEEE_FLOAT_ORDER_CHAIN;
+    let comparison: u8 = |elaboration_driver|::PROP_IEEE_FLOAT_COMPARISON;
+    require_true(|elaboration_driver|::rule_required_theory_tier(rule) == |elaboration_driver|::THEORY_TIER_IEEE_ARITH);
+    require_true(|elaboration_driver|::prop_required_theory_tier(comparison) == |elaboration_driver|::THEORY_TIER_IEEE_ARITH);
+    mutable props: [|elaboration_driver|::PropDesc; 5] = [
+        float_prop(comparison, 2u32, 1u32, 1u32, 2u32),
+        float_prop(comparison, 2u32, 3u32, 1u32, 1u32),
+        float_prop(comparison, 3u32, 4u32, 1u32, 0u32),
+        float_prop(comparison, 4u32, 5u32, 1u32, 1u32),
+        float_prop(comparison, 1u32, 5u32, 1u32, 0u32)
+    ];
+    let children: [u32; 4] = [0u32, 1u32, 2u32, 3u32];
+    let nodes: [|elaboration_driver|::ProofNodeDesc; 6] = [
+        make_indexed_node(|elaboration_driver|::RULE_PRIMITIVE, 0u32, 0u32),
+        make_indexed_node(|elaboration_driver|::RULE_PRIMITIVE, 1u32, 0u32),
+        make_indexed_node(|elaboration_driver|::RULE_PRIMITIVE, 2u32, 0u32),
+        make_indexed_node(|elaboration_driver|::RULE_PRIMITIVE, 3u32, 0u32),
+        make_slice_node(rule, 4u32, 0u32, 0u32, 4u32),
+        make_slice_node(rule, 4u32, 0u32, 0u32, 0u32)
+    ];
+    check_float_root(
+        @props[..],
+        @children[..0u64],
+        @nodes[..],
+        @children[..],
+        4u32,
+        |elaboration_driver|::ELAB_OK,
+        |elaboration_driver|::TERM_IEEE_FLOAT_ORDER_CHAIN
+    );
+    check_float_root(@props[..], @children[..0u64], @nodes[..], @children[..], 5u32, |elaboration_driver|::ELAB_ERR_RULE_PREMISE_MISMATCH, 0u8);
+    props[2].slice_len = 1u32;
+    check_float_root(@props[..], @children[..0u64], @nodes[..], @children[..], 4u32, |elaboration_driver|::ELAB_ERR_RULE_PREMISE_MISMATCH, 0u8);
+    props[2].slice_len = 0u32;
+    props[3].slice_start = 0u32;
+    check_float_root(@props[..], @children[..0u64], @nodes[..], @children[..], 4u32, |elaboration_driver|::ELAB_ERR_RULE_PREMISE_MISMATCH, 0u8);
+}
+
+public machine test_float_proposition_identity_and_cache()
+    satisfies ElaborationDriverTests::run
+    crashes? Trap
+{
+    let comparison: u8 = |elaboration_driver|::PROP_IEEE_FLOAT_COMPARISON;
+    let words: [u32; 4] = [1065353216u32, 0u32, 1065353216u32, 0u32];
+    let props: [|elaboration_driver|::PropDesc; 5] = [
+        float_prop(comparison, 3u32, 2147483648u32, 0u32, 2u32),
+        float_prop(comparison, 3u32, 2147483650u32, 0u32, 2u32),
+        float_prop(comparison, 3u32, 2147483650u32, 0u32, 1u32),
+        float_prop(comparison, 3u32, 2147483651u32, 0u32, 2u32),
+        float_prop(comparison, 3u32, 3u32, 0u32, 2u32)
+    ];
+    mutable left: [u32; 2];
+    mutable right: [u32; 2];
+    require_true(|elaboration_driver|::props_equal_slice(@props[..], @words[..], 0u32, 1u32, 4u32, @mutable left[..], @mutable right[..]).equal);
+    require_true(!|elaboration_driver|::props_equal_slice(@props[..], @words[..], 0u32, 2u32, 4u32, @mutable left[..], @mutable right[..]).equal);
+    require_true(!|elaboration_driver|::props_equal_slice(@props[..], @words[..], 3u32, 3u32, 4u32, @mutable left[..], @mutable right[..]).equal);
+    // Repeat the same equality in both directions past the inline workspace.
+    let children: [u32; 34] = [
+        0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32,
+        0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32
+    ];
+    let nodes: [|elaboration_driver|::ProofNodeDesc; 2] = [
+        make_indexed_node(|elaboration_driver|::RULE_ASSUMPTION, 0u32, 0u32),
+        make_slice_node(|elaboration_driver|::RULE_IEEE_FLOAT_ORDER_CHAIN, 4u32, 0u32, 0u32, 34u32)
+    ];
+    let roster: [u32; 1] = [1u32];
+    mutable workspace: SmallElaborationWorkspace;
+    mutable source: [|floats|::FloatMeaningNode; 1];
+    mutable work: [|floats|::FloatMeaningNode; 1];
+    mutable classes: [|floats|::MeaningClass; 1];
+    mutable equations: [|floats|::FloatMeaningEq; 1];
+    mutable edges: [|order|::IeeeOrderEdge; 34];
+    let outcome: |elaboration_driver|::ElaborationOutcome = |elaboration_driver|::elaborate_with_float_scratch(
+        @props[..],
+        @words[..],
+        @nodes[..],
+        @children[..],
+        @roster[..],
+        @roster[..0u64],
+        1u32,
+        @mutable workspace.terms[..],
+        @mutable workspace.pending[..],
+        @mutable workspace.local_roster[..],
+        @mutable workspace.local_positions[..],
+        @mutable workspace.scoped_cache[..],
+        @mutable workspace.ambient_cache[..],
+        4096u64,
+        16384u64,
+        64u32,
+        @mutable left[..],
+        @mutable right[..],
+        @mutable source[..],
+        @mutable work[..],
+        @mutable classes[..],
+        @mutable equations[..],
+        @mutable edges[..]
+    );
+    require_true(outcome.status == |elaboration_driver|::ELAB_OK && outcome.exact_hits == 33u32 && outcome.ambient_hits == 0u32);
 }

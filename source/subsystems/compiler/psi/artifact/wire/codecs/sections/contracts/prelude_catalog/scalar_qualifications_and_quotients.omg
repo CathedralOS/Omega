@@ -568,6 +568,149 @@ public machine read_membership_return(
     }
 }
 
+public data StorageSections [copy] {
+    status: u8;
+    set_count: u64;
+    field_count: u64;
+    primitive_count: u64;
+}
+
+public machine read_storage_sections(
+    rows: @mutable |cat_root|::QualificationRows,
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    returns_status: u8
+) -> StorageSections {
+    let set_count: |wire|::ReadU64Result = match returns_status == |codec|::CODEC_OK {
+        true -> |wire|::read_bounded_count(reader, bytes, 1u64),
+        false -> |wire|::ReadU64Result { status: returns_status, value: 0u64 }
+    };
+    let sets_status: u8 = match set_count.status == |codec|::CODEC_OK {
+        true -> read_sets(rows, reader, bytes, set_count.value, false, 0u64),
+        false -> set_count.status
+    };
+    let field_count: |wire|::ReadU64Result = match sets_status == |codec|::CODEC_OK {
+        true -> |wire|::read_bounded_count(reader, bytes, 1u64),
+        false -> |wire|::ReadU64Result { status: sets_status, value: 0u64 }
+    };
+    rows.field_rows_start = reader.offset;
+    let fields_status: u8 = match field_count.status == |codec|::CODEC_OK {
+        true -> read_qualified_rows(rows, true, reader, bytes, field_count.value, false, 0u64),
+        false -> field_count.status
+    };
+    let primitive_count: |wire|::ReadU64Result = match fields_status == |codec|::CODEC_OK {
+        true -> |wire|::read_bounded_count(reader, bytes, 1u64),
+        false -> |wire|::ReadU64Result { status: fields_status, value: 0u64 }
+    };
+    rows.primitive_rows_start = reader.offset;
+    let primitives_status: u8 = match primitive_count.status == |codec|::CODEC_OK {
+        true -> read_qualified_rows(rows, false, reader, bytes, primitive_count.value, false, 0u64),
+        false -> primitive_count.status
+    };
+    StorageSections {
+        status: primitives_status,
+        set_count: set_count.value,
+        field_count: field_count.value,
+        primitive_count: primitive_count.value
+    }
+
+    machine read_sets(
+        rows: @mutable |cat_root|::QualificationRows,
+        reader: @mutable |wire|::WireReader,
+        bytes: @[u8],
+        remaining_sets: u64,
+        has_previous: bool8,
+        previous_set_id: u64
+    ) -> u8
+        terminates by remaining_sets
+    {
+        let outcome: u8 = match remaining_sets == 0u64 {
+            true -> |codec|::CODEC_OK,
+            false -> {
+                let set_id: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
+                match {
+                    set_id.status != |codec|::CODEC_OK -> set_id.status,
+                    set_id.value == 0u64 -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
+                    has_previous && set_id.value <= previous_set_id -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
+                    _ -> {
+                        let domains: |pre_wire|::IdSequence = |pre_wire|::read_sequence(reader, bytes, true, true);
+                        let domains_status: u8 = domains.status;
+                        match domains_status == |codec|::CODEC_OK && domains.count == 1 && rows.set_count < rows.sets.length {
+                            true -> {
+                                rows.sets[rows.set_count] = |cat_root|::Singleton { id: set_id.value, domain: domains.first };
+                                rows.set_count = rows.set_count + 1;
+                            },
+                            false -> {}
+                        };
+                        match domains_status != |codec|::CODEC_OK {
+                            true -> domains_status,
+                            false -> read_sets(rows, reader, bytes, remaining_sets - 1u64, true, set_id.value)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine read_qualified_rows(
+        rows: @mutable |cat_root|::QualificationRows,
+        field: bool8,
+        reader: @mutable |wire|::WireReader,
+        bytes: @[u8],
+        remaining_rows: u64,
+        has_previous: bool8,
+        previous_key_id: u64
+    ) -> u8
+        terminates by remaining_rows
+    {
+        let outcome: u8 = match remaining_rows == 0u64 {
+            true -> |codec|::CODEC_OK,
+            false -> {
+                let key_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+                match {
+                    key_id.status != |codec|::CODEC_OK -> key_id.status,
+                    has_previous && key_id.value <= previous_key_id -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
+                    _ -> {
+                        let carrier_read: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(reader, bytes);
+                        let scalar_status: u8 = carrier_read.status;
+                        let qual_set: |wire|::ReadU64Result = match scalar_status == |codec|::CODEC_OK {
+                            true -> |wire|::read_u64(reader, bytes),
+                            false -> |wire|::ReadU64Result { status: scalar_status, value: 0u64 }
+                        };
+                        let secrecy: |wire|::ReadU8Result = match qual_set.status == |codec|::CODEC_OK {
+                            true -> |wire|::read_u8(reader, bytes),
+                            false -> |wire|::ReadU8Result { status: qual_set.status, value: 0u8 }
+                        };
+                        let row_status: u8 = match {
+                            secrecy.status != |codec|::CODEC_OK -> secrecy.status,
+                            secrecy.value > 1u8 -> |codec|::CODEC_ERR_INVALID_TAG,
+                            _ -> |codec|::CODEC_OK
+                        };
+                        rows.has_secret_storage = rows.has_secret_storage || secrecy.value == 1u8;
+                        match field && row_status == |codec|::CODEC_OK && qual_set.value != 0 && rows.field_count < rows.fields.length {
+                            true -> {
+                                rows.fields[rows.field_count] = |cat_root|::QualifiedField {
+                                    id: key_id.value,
+                                    carrier: carrier_read.value,
+                                    set: qual_set.value
+                                };
+                                rows.field_count = rows.field_count + 1;
+                            },
+                            false -> {}
+                        };
+                        match row_status != |codec|::CODEC_OK {
+                            true -> row_status,
+                            false -> read_qualified_rows(rows, field, reader, bytes, remaining_rows - 1u64, true, key_id.value)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
 public machine decode_scalar_qualifications(
     bytes: @[u8],
     offset: u64,
@@ -590,32 +733,8 @@ public machine decode_scalar_qualifications(
         false -> return_count.status
     };
     rows.returns_end = reader.offset;
-    let set_count: |wire|::ReadU64Result = match returns_status == |codec|::CODEC_OK {
-        true -> |wire|::read_bounded_count(@mutable reader, bytes, 1u64),
-        false -> |wire|::ReadU64Result { status: returns_status, value: 0u64 }
-    };
-    let sets_status: u8 = match set_count.status == |codec|::CODEC_OK {
-        true -> read_sets(@mutable rows, @mutable reader, bytes, set_count.value, false, 0u64),
-        false -> set_count.status
-    };
-    let field_count: |wire|::ReadU64Result = match sets_status == |codec|::CODEC_OK {
-        true -> |wire|::read_bounded_count(@mutable reader, bytes, 1u64),
-        false -> |wire|::ReadU64Result { status: sets_status, value: 0u64 }
-    };
-    rows.field_rows_start = reader.offset;
-    let fields_status: u8 = match field_count.status == |codec|::CODEC_OK {
-        true -> read_qualified_rows(@mutable rows, true, @mutable reader, bytes, field_count.value, false, 0u64),
-        false -> field_count.status
-    };
-    let primitive_count: |wire|::ReadU64Result = match fields_status == |codec|::CODEC_OK {
-        true -> |wire|::read_bounded_count(@mutable reader, bytes, 1u64),
-        false -> |wire|::ReadU64Result { status: fields_status, value: 0u64 }
-    };
-    rows.primitive_rows_start = reader.offset;
-    let primitives_status: u8 = match primitive_count.status == |codec|::CODEC_OK {
-        true -> read_qualified_rows(@mutable rows, false, @mutable reader, bytes, primitive_count.value, false, 0u64),
-        false -> primitive_count.status
-    };
+    let storage: StorageSections = read_storage_sections(@mutable rows, @mutable reader, bytes, returns_status);
+    let primitives_status: u8 = storage.status;
     let coercion_count: |wire|::ReadU64Result = match primitives_status == |codec|::CODEC_OK {
         true -> |wire|::read_bounded_count(@mutable reader, bytes, 1u64),
         false -> |wire|::ReadU64Result { status: primitives_status, value: 0u64 }
@@ -650,9 +769,9 @@ public machine decode_scalar_qualifications(
                 rows: rows,
                 domain_count: domain_count.value,
                 return_count: return_count.value,
-                set_count: set_count.value,
-                field_count: field_count.value,
-                primitive_count: primitive_count.value,
+                set_count: storage.set_count,
+                field_count: storage.field_count,
+                primitive_count: storage.primitive_count,
                 coercion_count: coercion_count.value,
                 float_entry_range_count: float_range_count.value,
                 integer_entry_range_count: int_range_count.value,
@@ -869,102 +988,6 @@ public machine decode_scalar_qualifications(
                     has_previous && !triple_u64_strictly_after(prev_machine, prev_edge, prev_domain, row.machine_id, row.edge, row.domain) ->
                         |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
                     _ -> read_returns(reader, bytes, remaining_returns - 1, true, row.machine_id, row.edge, row.domain)
-                }
-            }
-        };
-        outcome
-    }
-
-    machine read_sets(
-        rows: @mutable |cat_root|::QualificationRows,
-        reader: @mutable |wire|::WireReader,
-        bytes: @[u8],
-        remaining_sets: u64,
-        has_previous: bool8,
-        previous_set_id: u64
-    ) -> u8
-        terminates by remaining_sets
-    {
-        let outcome: u8 = match remaining_sets == 0u64 {
-            true -> |codec|::CODEC_OK,
-            false -> {
-                let set_id: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
-                match {
-                    set_id.status != |codec|::CODEC_OK -> set_id.status,
-                    set_id.value == 0u64 -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
-                    has_previous && set_id.value <= previous_set_id -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
-                    _ -> {
-                        let domains: |pre_wire|::IdSequence = |pre_wire|::read_sequence(reader, bytes, true, true);
-                        let domains_status: u8 = domains.status;
-                        match domains_status == |codec|::CODEC_OK && domains.count == 1 && rows.set_count < rows.sets.length {
-                            true -> {
-                                rows.sets[rows.set_count] = |cat_root|::Singleton { id: set_id.value, domain: domains.first };
-                                rows.set_count = rows.set_count + 1;
-                            },
-                            false -> {}
-                        };
-                        match domains_status != |codec|::CODEC_OK {
-                            true -> domains_status,
-                            false -> read_sets(rows, reader, bytes, remaining_sets - 1u64, true, set_id.value)
-                        }
-                    }
-                }
-            }
-        };
-        outcome
-    }
-
-    machine read_qualified_rows(
-        rows: @mutable |cat_root|::QualificationRows,
-        field: bool8,
-        reader: @mutable |wire|::WireReader,
-        bytes: @[u8],
-        remaining_rows: u64,
-        has_previous: bool8,
-        previous_key_id: u64
-    ) -> u8
-        terminates by remaining_rows
-    {
-        let outcome: u8 = match remaining_rows == 0u64 {
-            true -> |codec|::CODEC_OK,
-            false -> {
-                let key_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-                match {
-                    key_id.status != |codec|::CODEC_OK -> key_id.status,
-                    has_previous && key_id.value <= previous_key_id -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
-                    _ -> {
-                        let carrier_read: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(reader, bytes);
-                        let scalar_status: u8 = carrier_read.status;
-                        let qual_set: |wire|::ReadU64Result = match scalar_status == |codec|::CODEC_OK {
-                            true -> |wire|::read_u64(reader, bytes),
-                            false -> |wire|::ReadU64Result { status: scalar_status, value: 0u64 }
-                        };
-                        let secrecy: |wire|::ReadU8Result = match qual_set.status == |codec|::CODEC_OK {
-                            true -> |wire|::read_u8(reader, bytes),
-                            false -> |wire|::ReadU8Result { status: qual_set.status, value: 0u8 }
-                        };
-                        let row_status: u8 = match {
-                            secrecy.status != |codec|::CODEC_OK -> secrecy.status,
-                            secrecy.value > 1u8 -> |codec|::CODEC_ERR_INVALID_TAG,
-                            _ -> |codec|::CODEC_OK
-                        };
-                        rows.has_secret_storage = rows.has_secret_storage || secrecy.value == 1u8;
-                        match field && row_status == |codec|::CODEC_OK && qual_set.value != 0 && rows.field_count < rows.fields.length {
-                            true -> {
-                                rows.fields[rows.field_count] = |cat_root|::QualifiedField {
-                                    id: key_id.value,
-                                    carrier: carrier_read.value,
-                                    set: qual_set.value
-                                };
-                                rows.field_count = rows.field_count + 1;
-                            },
-                            false -> {}
-                        };
-                        match row_status != |codec|::CODEC_OK {
-                            true -> row_status,
-                            false -> read_qualified_rows(rows, field, reader, bytes, remaining_rows - 1u64, true, key_id.value)
-                        }
-                    }
                 }
             }
         };

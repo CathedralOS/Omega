@@ -1,0 +1,203 @@
+use {system}/virtual_memory/virtual_memory.omg as memory;
+use {system}/virtual_memory/dynamic_buffer.omg as storage;
+use wave_scheduler.omg as scheduler;
+
+public trait WaveSchedulerTests {
+    machine run()
+        reaches |memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine require_ok(
+    status: |scheduler|::ScheduleResult
+)
+    crashes? Trap
+{
+    require_true(status in |scheduler|::ScheduleResult::Ok);
+}
+
+machine expect(
+    actual: @|storage|::DynamicBuffer<u64>,
+    expected: @[u64]
+)
+    crashes? Trap
+{
+    let values: @[u64] = |storage|::as_slice::<u64>(actual);
+    require_true(values.length == expected.length);
+    compare(values, expected, 0u64);
+
+    machine compare(
+        values: @[u64],
+        expected: @[u64],
+        index: u64
+    )
+        requires index <= values.length
+        crashes? Trap
+        terminates by values.length - index
+    {
+        match index < values.length && index < expected.length {
+            false -> {},
+            true -> {
+                require_true(values[index] == expected[index]);
+            }
+        };
+        transition index < values.length && index < expected.length {
+            true -> compare(values, expected, index + 1u64),
+            false -> {}
+        }
+    }
+}
+
+public machine test_diamond_and_back_edge()
+    satisfies WaveSchedulerTests::run
+    reaches |memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable queue: |scheduler|::PackageJobQueue = |scheduler|::new_queue(4u64);
+    mutable waves: |scheduler|::PackageWaves = |scheduler|::new_waves();
+    require_true(|scheduler|::add_dependency(@mutable queue, 1, 1) in |scheduler|::ScheduleResult::SelfDependency);
+    require_true(|scheduler|::add_dependency(@mutable queue, 4, 1) in |scheduler|::ScheduleResult::InvalidPackageId);
+    require_true(|scheduler|::add_dependency(@mutable queue, 1, 4) in |scheduler|::ScheduleResult::InvalidPackageId);
+    require_true(|scheduler|::mark_completed(@mutable queue, 4) in |scheduler|::ScheduleResult::InvalidPackageId);
+    require_ok(|scheduler|::add_dependency(@mutable queue, 2, 3));
+    require_ok(|scheduler|::add_dependency(@mutable queue, 1, 3));
+    require_ok(|scheduler|::add_dependency(@mutable queue, 0, 2));
+    require_ok(|scheduler|::add_dependency(@mutable queue, 0, 1));
+    require_ok(|scheduler|::add_dependency(@mutable queue, 0, 1));
+    let packages: [u64; 4] = [3, 1, 2, 0];
+    let offsets: [u64; 4] = [0, 1, 3, 4];
+    require_ok(|scheduler|::extract_all_waves(@mutable queue, @mutable waves));
+    expect(@waves.packages, @packages[..]);
+    expect(@waves.offsets, @offsets[..]);
+    require_true(queue.completed_count == 4u64);
+    |scheduler|::reset_progress(@mutable queue);
+    require_ok(|scheduler|::extract_all_waves(@mutable queue, @mutable waves));
+    expect(@waves.packages, @packages[..]);
+    expect(@waves.offsets, @offsets[..]);
+    |scheduler|::reset_progress(@mutable queue);
+    require_ok(|scheduler|::add_dependency(@mutable queue, 1, 0));
+    require_true(|scheduler|::extract_all_waves(@mutable queue, @mutable waves) in |scheduler|::ScheduleResult::DependencyCycle);
+    let blocked: [u64; 2] = [0, 1];
+    expect(@waves.remaining_packages, @blocked[..]);
+    require_true(waves.packages.length == 0u64 && waves.offsets.length == 1u64);
+    |scheduler|::release_waves(move waves);
+    |scheduler|::release_queue(move queue);
+}
+
+public machine test_spill_preserves_in_flight_work()
+    satisfies WaveSchedulerTests::run
+    reaches |memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable queue: |scheduler|::PackageJobQueue = |scheduler|::new_queue(64);
+    mutable waves: |scheduler|::PackageWaves = |scheduler|::new_waves();
+    require_ok(|scheduler|::add_dependency(@mutable queue, 1, 0));
+    require_ok(|scheduler|::add_dependency(@mutable queue, 1, 63));
+    require_ok(|scheduler|::next_ready_wave(@mutable queue, @mutable waves));
+    require_true(waves.packages.length == 63u64);
+    require_ok(|scheduler|::mark_completed(@mutable queue, 63));
+    require_true(|scheduler|::is_inline_fast_path(@queue));
+    require_true(|scheduler|::add_package(@mutable queue) == 64u64);
+    require_true(!|scheduler|::is_inline_fast_path(@queue));
+    require_ok(|scheduler|::add_dependency(@mutable queue, 64, 1));
+    require_ok(|scheduler|::add_dependency(@mutable queue, 64, 1));
+    require_ok(|scheduler|::next_ready_wave(@mutable queue, @mutable waves));
+    require_true(waves.packages.length == 0u64);
+    require_ok(|scheduler|::mark_completed(@mutable queue, 0));
+    require_ok(|scheduler|::mark_completed(@mutable queue, 0));
+    require_ok(|scheduler|::extract_all_waves(@mutable queue, @mutable waves));
+    let packages: [u64; 2] = [1, 64];
+    let offsets: [u64; 3] = [0, 1, 2];
+    expect(@waves.packages, @packages[..]);
+    expect(@waves.offsets, @offsets[..]);
+    require_true(queue.completed_count == 4u64 && queue.scheduled_count == 65u64);
+    |scheduler|::reset_progress(@mutable queue);
+    require_ok(|scheduler|::extract_all_waves(@mutable queue, @mutable waves));
+    let replay: [u64; 4] = [0, 63, 64, 65];
+    expect(@waves.offsets, @replay[..]);
+    require_true(queue.completed_count == 65u64);
+    |scheduler|::release_waves(move waves);
+    |scheduler|::release_queue(move queue);
+}
+
+public machine test_cross_word_release_and_cycle()
+    satisfies WaveSchedulerTests::run
+    reaches |memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable queue: |scheduler|::PackageJobQueue = |scheduler|::new_queue(128);
+    mutable waves: |scheduler|::PackageWaves = |scheduler|::new_waves();
+    require_ok(|scheduler|::add_dependency(@mutable queue, 127, 64));
+    require_ok(|scheduler|::add_dependency(@mutable queue, 127, 0));
+    require_true(|scheduler|::add_package(@mutable queue) == 128u64);
+    require_true(|scheduler|::has_dependency(@queue, 127, 64));
+    require_true(|scheduler|::has_dependency(@queue, 127, 0));
+    require_ok(|scheduler|::add_dependency(@mutable queue, 2, 128));
+    require_ok(|scheduler|::add_dependency(@mutable queue, 128, 127));
+    require_ok(|scheduler|::extract_all_waves(@mutable queue, @mutable waves));
+    let order: @[u64] = |storage|::as_slice::<u64>(@waves.packages);
+    match order.length == 129u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            require_true(order[62] == 63u64 && order[63] == 64u64);
+            require_true(order[126] == 127u64 && order[127] == 128u64 && order[128] == 2u64);
+        }
+    };
+    let offsets: [u64; 5] = [0, 126, 127, 128, 129];
+    expect(@waves.offsets, @offsets[..]);
+    |scheduler|::reset_progress(@mutable queue);
+    require_ok(|scheduler|::add_dependency(@mutable queue, 127, 2));
+    require_true(|scheduler|::extract_all_waves(@mutable queue, @mutable waves) in |scheduler|::ScheduleResult::DependencyCycle);
+    let blocked: [u64; 3] = [2, 127, 128];
+    expect(@waves.remaining_packages, @blocked[..]);
+    require_true(waves.packages.length == 0u64 && waves.offsets.length == 1u64);
+    |scheduler|::release_waves(move waves);
+    |scheduler|::release_queue(move queue);
+}
+
+public machine test_direct_completion_keeps_other_jobs_in_flight()
+    satisfies WaveSchedulerTests::run
+    reaches |memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable queue: |scheduler|::PackageJobQueue = |scheduler|::new_queue(0);
+    mutable waves: |scheduler|::PackageWaves = |scheduler|::new_waves();
+    require_ok(|scheduler|::extract_all_waves(@mutable queue, @mutable waves));
+    require_true(waves.packages.length == 0u64 && waves.offsets.length == 1u64);
+    require_true(|scheduler|::add_package(@mutable queue) == 0u64);
+    require_true(|scheduler|::add_package(@mutable queue) == 1u64);
+    require_true(|scheduler|::add_package(@mutable queue) == 2u64);
+    require_ok(|scheduler|::add_dependency(@mutable queue, 1, 0));
+    require_ok(|scheduler|::add_dependency(@mutable queue, 2, 0));
+    require_ok(|scheduler|::next_ready_wave(@mutable queue, @mutable waves));
+    let first: [u64; 1] = [0];
+    expect(@waves.packages, @first[..]);
+    require_true(!|scheduler|::is_scheduled(@queue, 1));
+    require_ok(|scheduler|::mark_completed(@mutable queue, 1));
+    require_true(|scheduler|::is_scheduled(@queue, 1) && |scheduler|::is_completed(@queue, 1));
+    require_true(queue.scheduled_count == 2u64 && queue.completed_count == 1u64);
+    require_ok(|scheduler|::extract_all_waves(@mutable queue, @mutable waves));
+    require_true(waves.packages.length == 0u64);
+    require_ok(|scheduler|::mark_completed(@mutable queue, 0));
+    require_ok(|scheduler|::extract_all_waves(@mutable queue, @mutable waves));
+    let last: [u64; 1] = [2];
+    expect(@waves.packages, @last[..]);
+    require_true(|scheduler|::is_finished(@queue));
+    |scheduler|::release_waves(move waves);
+    |scheduler|::release_queue(move queue);
+}

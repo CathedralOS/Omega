@@ -1830,3 +1830,84 @@ public machine test_alpha_response_prefix()
     let short: |entry|::StandaloneDispatchOutcome = |entry|::prepare_response(@mutable response[..39], missing);
     require_ok(!short.encoded && short.response_length == 0u64 && short.exit_code == |entry|::ALPHA_EXIT_INTERNAL_FAILURE);
 }
+
+public machine test_contained_execution_policy_and_retained_bundle_twins()
+    satisfies AlphaEntryTests::run
+    crashes? Trap
+{
+    // Positive twin 1: standalone default working-dir ReadWrite containment plan
+    let plan: |entry|::ContainedPlanOutcome = |entry|::build_contained_execution_request(500000u64, false, true);
+    require_ok(plan.ok && plan.error_code == |entry|::CONTAINED_ERR_NONE);
+    require_ok(!plan.request.has_native_provider);
+    require_ok(plan.request.native_services_mode == |entry|::CONTAINED_NATIVE_SERVICES_UNPROVIDED);
+    require_ok(plan.request.domain_exit_mode == |entry|::CONTAINED_DOMAIN_EXIT_ISOLATED);
+    require_ok(plan.request.default_root_access == |entry|::CONTAINED_FS_ACCESS_READ_WRITE);
+    require_ok(plan.request.output_limits.stdout_bytes == |entry|::CONTAINED_OUTPUT_STDOUT_BYTES);
+    require_ok(plan.request.sponsor_limits.live_storage_cells == |entry|::CONTAINED_LIVE_STORAGE_CELLS);
+    require_ok(plan.request.remaining_wait_nanoseconds == |entry|::CONTAINED_LIVE_WAIT_NANOSECONDS);
+    require_ok(|entry|::validate_contained_execution_request(plan.request) == |entry|::CONTAINED_ERR_NONE);
+
+    // Positive twin 2: explicit directory mappings do not require working directory mount
+    let explicit_plan: |entry|::ContainedPlanOutcome = |entry|::build_contained_execution_request(1000u64, true, false);
+    require_ok(explicit_plan.ok && explicit_plan.request.default_root_access == |entry|::CONTAINED_FS_ACCESS_NONE);
+    require_ok(|entry|::validate_contained_execution_request(explicit_plan.request) == |entry|::CONTAINED_ERR_NONE);
+
+    // Fail-closed negative twins for contained execution
+    let zero_budget: |entry|::ContainedPlanOutcome = |entry|::build_contained_execution_request(0u64, false, true);
+    require_ok(!zero_budget.ok && zero_budget.error_code == |entry|::CONTAINED_ERR_ZERO_WORK_BUDGET);
+
+    let missing_wd: |entry|::ContainedPlanOutcome = |entry|::build_contained_execution_request(1000u64, false, false);
+    require_ok(!missing_wd.ok && missing_wd.error_code == |entry|::CONTAINED_ERR_MISSING_WORKING_DIR);
+
+    mutable bad_native: |entry|::ContainedExecutionRequest = plan.request;
+    bad_native.has_native_provider = true;
+    require_ok(|entry|::validate_contained_execution_request(bad_native) == |entry|::CONTAINED_ERR_NATIVE_PROVIDER_FORBIDDEN);
+
+    mutable bad_output: |entry|::ContainedExecutionRequest = plan.request;
+    bad_output.output_limits.combined_bytes = |entry|::CONTAINED_OUTPUT_COMBINED_BYTES + 1u64;
+    require_ok(|entry|::validate_contained_execution_request(bad_output) == |entry|::CONTAINED_ERR_OUTPUT_LIMITS_EXCEEDED);
+
+    mutable bad_wait: |entry|::ContainedExecutionRequest = plan.request;
+    bad_wait.remaining_wait_nanoseconds = |entry|::CONTAINED_LIVE_WAIT_NANOSECONDS + 1u64;
+    require_ok(|entry|::validate_contained_execution_request(bad_wait) == |entry|::CONTAINED_ERR_WAIT_CEILING_EXCEEDED);
+
+    // Positive twins for retained artifact bundle (`psi.identity` 66B + `psi.receiver` 98B)
+    mutable meta: |entry|::RetainedBundleMetadata = |entry|::RetainedBundleMetadata { .. };
+    meta.vocabulary_marker = 258u16;
+    meta.program_fingerprint[0] = 17u8;
+    meta.program_fingerprint[31] = 34u8;
+    meta.manifest_identity[0] = 51u8;
+    meta.manifest_identity[31] = 68u8;
+    meta.has_receiver_lock = true;
+    meta.receiver_lock[0] = 85u8;
+    meta.receiver_lock[31] = 102u8;
+
+    mutable id_buf: [u8; 66];
+    let id_res: |entry|::RetainedEncodeOutcome = |entry|::encode_retained_psi_identity(meta, @mutable id_buf[..]);
+    require_ok(id_res.ok && id_res.bytes_written == 66u64);
+    require_ok(id_buf[0] == 2u8 && id_buf[1] == 1u8);
+    require_ok(id_buf[2] == 17u8 && id_buf[33] == 34u8);
+    require_ok(id_buf[34] == 51u8 && id_buf[65] == 68u8);
+
+    mutable rec_buf: [u8; 98];
+    let rec_res: |entry|::RetainedEncodeOutcome = |entry|::encode_retained_psi_receiver(meta, @mutable rec_buf[..]);
+    require_ok(rec_res.ok && rec_res.bytes_written == 98u64);
+    require_ok(rec_buf[66] == 85u8 && rec_buf[97] == 102u8);
+
+    let control_sample: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let oterm_sample: [u8; 4] = [5u8, 6u8, 7u8, 8u8];
+    let empty_bytes: [u8; 0] = [];
+    require_ok(|entry|::validate_retained_bundle_outputs(meta, @id_buf[..], true, @rec_buf[..], @control_sample[..], @oterm_sample[..]) == |entry|::RETAINED_ERR_NONE);
+
+    // Fail-closed negative twins for retained artifact bundle
+    mutable bad_vocab: |entry|::RetainedBundleMetadata = meta;
+    bad_vocab.vocabulary_marker = 0u16;
+    mutable short_buf: [u8; 16];
+    require_ok(|entry|::encode_retained_psi_identity(bad_vocab, @mutable id_buf[..]).error_code == |entry|::RETAINED_ERR_INVALID_VOCABULARY);
+    require_ok(|entry|::encode_retained_psi_identity(meta, @mutable short_buf[..]).error_code == |entry|::RETAINED_ERR_BUFFER_TOO_SMALL);
+    require_ok(|entry|::validate_retained_bundle_outputs(meta, @id_buf[..], true, @rec_buf[..], @empty_bytes[..], @oterm_sample[..]) == |entry|::RETAINED_ERR_EMPTY_CONTROL);
+    require_ok(|entry|::validate_retained_bundle_outputs(meta, @id_buf[..], true, @rec_buf[..], @control_sample[..], @empty_bytes[..]) == |entry|::RETAINED_ERR_MISSING_ARTIFACT);
+    mutable tampered_rec: [u8; 98] = rec_buf;
+    tampered_rec[70] = 255u8;
+    require_ok(|entry|::validate_retained_bundle_outputs(meta, @id_buf[..], true, @tampered_rec[..], @control_sample[..], @oterm_sample[..]) == |entry|::RETAINED_ERR_RECEIVER_MISMATCH);
+}

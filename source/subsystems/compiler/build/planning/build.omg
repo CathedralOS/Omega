@@ -1,10 +1,16 @@
 use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg as memory;
+use wave_scheduler.omg;
+use wave_scheduler_test.omg as scheduler_tests;
 use planning_test.omg as test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "build_planning" };
+    let services: [BoundaryServiceReference; 1] = [Build::service::<|memory|::OsPageMemory>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @services[..]);
+    _ = builder.tests.group::<|scheduler_tests|::WaveSchedulerTests::run>();
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation/bounded-process/capture_and_syscalls" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../psi-to-code/targets/target" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "package-review" }));

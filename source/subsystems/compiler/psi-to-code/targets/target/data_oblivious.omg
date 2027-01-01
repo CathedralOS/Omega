@@ -1,0 +1,131 @@
+use target_profile.omg as profile;
+
+public data DataObliviousTimingModel [copy] {
+    case Unsupported;
+    case X86_64Doit;
+    case Aarch64Dit;
+}
+
+// Takes deployment-profile architecture tags, not selected opcode tags.
+public machine for_architecture(
+    architecture: u8
+) -> DataObliviousTimingModel {
+    transition architecture {
+        |profile|::ARCH_X86_64 -> DataObliviousTimingModel::X86_64Doit,
+        |profile|::ARCH_AARCH64 -> DataObliviousTimingModel::Aarch64Dit,
+        _ -> DataObliviousTimingModel::Unsupported
+    }
+}
+
+public machine supports_secret_data(
+    architecture: u8
+) -> bool8 {
+    let model: DataObliviousTimingModel = for_architecture(architecture);
+    transition model {
+        DataObliviousTimingModel::X86_64Doit -> true,
+        DataObliviousTimingModel::Aarch64Dit -> true,
+        DataObliviousTimingModel::Unsupported -> false
+    }
+}
+
+public data SecretTimingViolationKind [copy] {
+    case None;
+    case UnsupportedTargetArchitecture;
+    case SecretControlFlow;
+    case SecretMemoryAddressing;
+    case SecretShiftCount;
+    case SecretVariableTimeDivideOrRemainder;
+    case SecretTrappingOperation;
+    case UnadmittedSecretInstruction;
+}
+
+// The bound program retains the architecture and refusal site separately.
+public machine refusal_code(
+    kind: SecretTimingViolationKind
+) -> u32 {
+    transition kind {
+        SecretTimingViolationKind::None -> 0u32,
+        SecretTimingViolationKind::UnsupportedTargetArchitecture -> 309u32,
+        SecretTimingViolationKind::SecretControlFlow -> 310u32,
+        SecretTimingViolationKind::SecretMemoryAddressing -> 311u32,
+        SecretTimingViolationKind::SecretShiftCount -> 312u32,
+        SecretTimingViolationKind::SecretVariableTimeDivideOrRemainder -> 313u32,
+        SecretTimingViolationKind::SecretTrappingOperation -> 314u32,
+        SecretTimingViolationKind::UnadmittedSecretInstruction -> 315u32
+    }
+}
+
+public data TimingDecision [copy] {
+    violation: SecretTimingViolationKind;
+    secret_flags: bool8;
+}
+
+public machine admit(
+    secret_flags: bool8
+) -> TimingDecision {
+    TimingDecision {
+        violation: SecretTimingViolationKind::None,
+        secret_flags: secret_flags
+    }
+}
+
+public machine reject(
+    kind: SecretTimingViolationKind
+) -> TimingDecision {
+    TimingDecision { violation: kind, secret_flags: false }
+}
+
+public data SecretOperands [copy] {
+    left: bool8;
+    right: bool8;
+    third: bool8;
+    result: bool8;
+}
+
+public machine check_branch(
+    secret_condition: bool8,
+    secret_flags: bool8
+) -> TimingDecision {
+    transition secret_condition || secret_flags {
+        true -> reject(SecretTimingViolationKind::SecretControlFlow),
+        false -> admit(false)
+    }
+}
+
+// Timing-relevant forms keep selected representation dependencies out of the target packages.
+public data TimingForm [copy] {
+    case Move;
+    case Compare;
+    case MaterializeBoolean;
+    case Select;
+    case Call;
+    case Add;
+    case Multiply;
+    case Bitwise;
+    case ImmediateShift;
+    case ShiftLeft;
+    case ShiftRightSigned;
+    case ShiftRightUnsigned;
+    case ShiftedAlu;
+    case MultiplyAddShifted;
+    case ExtractBits;
+    case Load;
+    case Store;
+    case Remainder;
+    case Trapping;
+    case SignedDivide;
+    case UnsignedDivide;
+    case SaturatingDivideOrRemainder;
+    case Unknown;
+}
+
+public machine guard_operand(
+    secret: bool8,
+    kind: SecretTimingViolationKind,
+    flags: bool8
+) -> TimingDecision {
+    transition secret {
+        true -> reject(kind),
+        false -> admit(flags)
+    }
+}

@@ -15,6 +15,11 @@ use production/publication/places/place_uses.omg;
 use production/publication/values/value_bindings.omg;
 use production/values/field_projection.omg as projection;
 use production/values/scalar_contracts.omg;
+use production/values/integer_evidence.omg as int_evidence;
+use production/publication/values/scalar_operations.omg;
+use production/publication/places/atomic_access.omg;
+use production/publication/places/hardware_ops.omg;
+use production/publication/structure/block_state.omg;
 use production/machines/machine_order.omg as order;
 use {psi_artifact_codec}/integer_evidence.omg as integer_facts;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
@@ -1478,6 +1483,689 @@ public machine test_s07_ho06_ranked_components_positive_and_negative_twins()
                         }
                     };
                     |lowered|::lowered_program_release(move program);
+                }
+            };
+            |publisher|::release_arena(move arena);
+        }
+    };
+}
+
+machine p1_s07_init_canonical_type_pool(
+    program: @mutable |lowered|::LoweredProgram
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |lowered|::init_lowered_program(program);
+    require_ok(|declarations|::ensure_publication_symbol_capacity(@mutable program.types.publication, 16u64));
+    require_ok(|facts|::ensure_sym_types_capacity(@mutable program.types, 16u64));
+    require_ok(|facts|::ensure_type_pool_capacity(@mutable program.types.pool, 32u64));
+    program.types.symbol_count = 16u64;
+    program.types.publication.symbol_count = 16u32;
+    program.types.pool.count = 17u32;
+    set_pool_entry(@mutable program.types.pool, 0u64, |facts|::TY_KIND_UNIT, 0u32, 0u32);
+    set_pool_entry(@mutable program.types.pool, 1u64, |facts|::TY_KIND_BOOL, 0u32, 8u32);
+    set_pool_entry(@mutable program.types.pool, 2u64, |facts|::TY_KIND_NEVER, 0u32, 0u32);
+    set_pool_entry(@mutable program.types.pool, 3u64, |facts|::TY_KIND_STR, 0u32, 0u32);
+    set_pool_entry(@mutable program.types.pool, 4u64, |facts|::TY_KIND_INT, 0u32, 8u32);
+    set_pool_entry(@mutable program.types.pool, 5u64, |facts|::TY_KIND_INT, 0u32, 16u32);
+    set_pool_entry(@mutable program.types.pool, 6u64, |facts|::TY_KIND_INT, 0u32, 32u32);
+    set_pool_entry(@mutable program.types.pool, 7u64, |facts|::TY_KIND_INT, 0u32, 64u32);
+    set_pool_entry(@mutable program.types.pool, 8u64, |facts|::TY_KIND_INT, 1u32, 8u32);
+    set_pool_entry(@mutable program.types.pool, 9u64, |facts|::TY_KIND_INT, 1u32, 16u32);
+    set_pool_entry(@mutable program.types.pool, 10u64, |facts|::TY_KIND_INT, 1u32, 32u32);
+    set_pool_entry(@mutable program.types.pool, 11u64, |facts|::TY_KIND_INT, 1u32, 64u32);
+    set_pool_entry(@mutable program.types.pool, 12u64, |facts|::TY_KIND_INT, 2u32, 0u32);
+    set_pool_entry(@mutable program.types.pool, 13u64, |facts|::TY_KIND_FLOAT, 0u32, 32u32);
+    set_pool_entry(@mutable program.types.pool, 14u64, |facts|::TY_KIND_FLOAT, 0u32, 64u32);
+    set_pool_entry(@mutable program.types.pool, 15u64, |facts|::TY_KIND_UNTYPED_INT, 0u32, 0u32);
+    set_pool_entry(@mutable program.types.pool, 16u64, |facts|::TY_KIND_UNTYPED_FLOAT, 0u32, 0u32);
+}
+
+machine p1_s07_fresh_block_state(
+) -> |block_state|::MachineBlockState {
+    |block_state|::MachineBlockState {
+        machine_id: 1u64,
+        next_op_id: 1u64,
+        next_value_id: 10u64,
+        next_obligation_id: 1u64,
+        ..
+    }
+}
+
+// 8. P1-S07 (7.3): `scalar_operations::emit_exact_cast` positive + fail-closed negative twins
+// covering int->float, float->int (exact/saturating/trapping/wrapping), bool-width, and imm_u64 gate.
+public machine test_p1_s07_cast_float_int_and_bool_twins()
+    satisfies WcS07FloatAndGuardsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |publisher|::create_arena() {
+        |publisher|::CreateArenaOutcome::Failed -> {
+            crash Trap;
+        },
+        |publisher|::CreateArenaOutcome::Ok { arena as created_arena } -> {
+            mutable arena: |publisher|::CanonicalPublishArena = move created_arena;
+            require_ok(|publisher|::ensure_test_arena_capacity(@mutable arena));
+            match |lowered|::lowered_program_create() {
+                |lowered|::LoweredProgramCreateOutcome::Failed -> {
+                    |publisher|::release_arena(move arena);
+                    crash Trap;
+                },
+                |lowered|::LoweredProgramCreateOutcome::Ok { program as created_prog } -> {
+                    mutable program: |lowered|::LoweredProgram = move created_prog;
+                    p1_s07_init_canonical_type_pool(@mutable program);
+                    // Type 18 (slot 17): i128 (unsupported width for float cast)
+                    // Type 19 (slot 18): bool32 (boolean width 32)
+                    set_pool_entry(@mutable program.types.pool, 17u64, |facts|::TY_KIND_INT, 1u32, 128u32);
+                    set_pool_entry(@mutable program.types.pool, 18u64, |facts|::TY_KIND_BOOL, 0u32, 32u32);
+                    program.types.pool.count = 19u32;
+
+                    let blk: u32 = |lowered|::append_block(@mutable program);
+                    // Inst 1 (slot 0): i32 operand
+                    let v_i32: u32 = |lowered|::append_inst(@mutable program, blk, |lowered|::OP_LOAD_LOCAL, |facts|::TYPE_I32, 1u32, 0u32, 0u64);
+                    // Inst 2 (slot 1): f64 operand
+                    let v_f64: u32 = |lowered|::append_inst(@mutable program, blk, |lowered|::OP_LOAD_LOCAL, |facts|::TYPE_F64, 2u32, 0u32, 0u64);
+                    // Inst 3 (slot 2): bool8 operand
+                    let v_b8: u32 = |lowered|::append_inst(@mutable program, blk, |lowered|::OP_LOAD_LOCAL, |facts|::TYPE_BOOL, 3u32, 0u32, 0u64);
+                    // Inst 4 (slot 3): i128 operand
+                    let v_i128: u32 = |lowered|::append_inst(@mutable program, blk, |lowered|::OP_LOAD_LOCAL, 18u32, 4u32, 0u32, 0u64);
+                    // Inst 5 (slot 4): OP_CAST i32 -> f64
+                    let v_i2f: u32 = |lowered|::append_inst(@mutable program, blk, |lowered|::OP_CAST, |facts|::TYPE_F64, v_i32, 0u32, 0u64);
+                    // Inst 6 (slot 5): OP_CAST f64 -> i32 saturating (selection = 2)
+                    let v_sat: u32 = |lowered|::append_inst(@mutable program, blk, |lowered|::OP_CAST, |facts|::TYPE_I32, v_f64, 0u32, 0u64);
+                    require_ok(|lowered|::set_insts_at(
+                        @mutable program,
+                        (v_sat -| 1u32) as u64,
+                        |lowered|::LoweredInst {
+                            op: |lowered|::OP_CAST,
+                            type_id: |facts|::TYPE_I32,
+                            arg_a: v_f64,
+                            selection: 2u32,
+                            ..
+                        }
+                    ));
+                    // Inst 7 (slot 6): OP_CAST f64 -> u32 trapping (selection = 3)
+                    let v_trap: u32 = |lowered|::append_inst(@mutable program, blk, |lowered|::OP_CAST, |facts|::TYPE_U32, v_f64, 0u32, 0u64);
+                    require_ok(|lowered|::set_insts_at(
+                        @mutable program,
+                        (v_trap -| 1u32) as u64,
+                        |lowered|::LoweredInst {
+                            op: |lowered|::OP_CAST,
+                            type_id: |facts|::TYPE_U32,
+                            arg_a: v_f64,
+                            selection: 3u32,
+                            ..
+                        }
+                    ));
+                    // Inst 8 (slot 7): OP_CAST f64 -> i32 exact (selection = 0)
+                    let v_exact: u32 = |lowered|::append_inst(@mutable program, blk, |lowered|::OP_CAST, |facts|::TYPE_I32, v_f64, 0u32, 0u64);
+                    // Inst 9 (slot 8): OP_CAST bool8 -> bool32
+                    let v_boolw: u32 = |lowered|::append_inst(@mutable program, blk, |lowered|::OP_CAST, 19u32, v_b8, 0u32, 0u64);
+                    // Inst 10 (slot 9): NEGATIVE OP_CAST f64 -> i32 wrapping (selection = 1)
+                    let v_wrap: u32 = |lowered|::append_inst(@mutable program, blk, |lowered|::OP_CAST, |facts|::TYPE_I32, v_f64, 0u32, 0u64);
+                    require_ok(|lowered|::set_insts_at(
+                        @mutable program,
+                        (v_wrap -| 1u32) as u64,
+                        |lowered|::LoweredInst {
+                            op: |lowered|::OP_CAST,
+                            type_id: |facts|::TYPE_I32,
+                            arg_a: v_f64,
+                            selection: 1u32,
+                            ..
+                        }
+                    ));
+                    // Inst 11 (slot 10): NEGATIVE OP_CAST i128 -> f64 (unsupported width)
+                    let v_badw: u32 = |lowered|::append_inst(@mutable program, blk, |lowered|::OP_CAST, |facts|::TYPE_F64, v_i128, 0u32, 0u64);
+
+                    match |checked_verdict|::verdict_create() {
+                        |checked_verdict|::VerdictCreateOutcome::Failed -> {
+                            |lowered|::lowered_program_release(move program);
+                            |publisher|::release_arena(move arena);
+                            crash Trap;
+                        },
+                        |checked_verdict|::VerdictCreateOutcome::Ok { verdict as created_v } -> {
+                            mutable verdict: |checked_verdict|::CheckedProgramVerdict = move created_v;
+                            |checked_verdict|::init_checked_verdict_for_values(@mutable verdict, program.inst_count as u64);
+                            match |arenas_mod|::create(64u64, 8u64, 64u64, 4u64, 4u64, 3u64) {
+                                |arenas_mod|::TranslationArenasCreateOutcome::Failed -> {
+                                    |checked_verdict|::verdict_release(move verdict);
+                                    |lowered|::lowered_program_release(move program);
+                                    |publisher|::release_arena(move arena);
+                                    crash Trap;
+                                },
+                                |arenas_mod|::TranslationArenasCreateOutcome::Ok { arenas as created_arenas } -> {
+                                    mutable arenas: |arenas_mod|::Stage07TranslationArenas = move created_arenas;
+                                    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable arena);
+                                    let i32_ty: |scalar_body|::ScalarType = |scalar_body|::signed_type(32u16);
+                                    let u32_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(32u16);
+                                    let i128_ty: |scalar_body|::ScalarType = |scalar_body|::signed_type(128u16);
+                                    let f64_ty: |scalar_body|::ScalarType = |scalar_body|::float_type(64u16);
+                                    let b8_ty: |scalar_body|::ScalarType = |scalar_body|::boolean_storage_type(8u64);
+                                    let b32_ty: |scalar_body|::ScalarType = |scalar_body|::boolean_storage_type(32u64);
+
+                                    // Positive 1: i32 -> f64
+                                    let st_i2f: |block_state|::MachineBlockState = |scalar_operations|::emit_exact_cast(
+                                        @program.types,
+                                        @verdict,
+                                        @program,
+                                        (v_i2f -| 1u32) as u64,
+                                        1u64,
+                                        i32_ty,
+                                        f64_ty,
+                                        p1_s07_fresh_block_state(),
+                                        @mutable workspace,
+                                        @mutable arenas
+                                    );
+                                    require_ok(st_i2f.error_code == |publisher|::CANONICAL_PUB_OK);
+
+                                    // Positive 2: f64 -> i32 saturating (selection = 2)
+                                    let st_sat: |block_state|::MachineBlockState = |scalar_operations|::emit_exact_cast(
+                                        @program.types,
+                                        @verdict,
+                                        @program,
+                                        (v_sat -| 1u32) as u64,
+                                        2u64,
+                                        f64_ty,
+                                        i32_ty,
+                                        st_i2f,
+                                        @mutable workspace,
+                                        @mutable arenas
+                                    );
+                                    require_ok(st_sat.error_code == |publisher|::CANONICAL_PUB_OK);
+
+                                    // Positive 3: f64 -> u32 trapping (selection = 3)
+                                    let st_trap: |block_state|::MachineBlockState = |scalar_operations|::emit_exact_cast(
+                                        @program.types,
+                                        @verdict,
+                                        @program,
+                                        (v_trap -| 1u32) as u64,
+                                        2u64,
+                                        f64_ty,
+                                        u32_ty,
+                                        st_sat,
+                                        @mutable workspace,
+                                        @mutable arenas
+                                    );
+                                    require_ok(st_trap.error_code == |publisher|::CANONICAL_PUB_OK);
+
+                                    // Negative 1: f64 -> i32 exact (selection = 0) WITHOUT Stage 06 exactness proof fails closed!
+                                    let st_unproved: |block_state|::MachineBlockState = |scalar_operations|::emit_exact_cast(
+                                        @program.types,
+                                        @verdict,
+                                        @program,
+                                        (v_exact -| 1u32) as u64,
+                                        2u64,
+                                        f64_ty,
+                                        i32_ty,
+                                        st_trap,
+                                        @mutable workspace,
+                                        @mutable arenas
+                                    );
+                                    require_ok(st_unproved.error_code == |publisher|::CANONICAL_PUB_UNSUPPORTED_OP);
+
+                                    // Positive 4: f64 -> i32 exact (selection = 0) WITH Stage 06 exactness proof succeeds!
+                                    |checked_verdict|::set_exact_arithmetic_proved(@mutable verdict, (v_exact -| 1u32) as u64, true);
+                                    let st_proved: |block_state|::MachineBlockState = |scalar_operations|::emit_exact_cast(
+                                        @program.types,
+                                        @verdict,
+                                        @program,
+                                        (v_exact -| 1u32) as u64,
+                                        2u64,
+                                        f64_ty,
+                                        i32_ty,
+                                        st_trap,
+                                        @mutable workspace,
+                                        @mutable arenas
+                                    );
+                                    require_ok(st_proved.error_code == |publisher|::CANONICAL_PUB_OK);
+
+                                    // Positive 5: bool8 -> bool32 width cast emits 2 BOOLEAN_NOT ops
+                                    let ops_before_bool: u64 = workspace.input.op_count;
+                                    let st_boolw: |block_state|::MachineBlockState = |scalar_operations|::emit_exact_cast(
+                                        @program.types,
+                                        @verdict,
+                                        @program,
+                                        (v_boolw -| 1u32) as u64,
+                                        3u64,
+                                        b8_ty,
+                                        b32_ty,
+                                        st_proved,
+                                        @mutable workspace,
+                                        @mutable arenas
+                                    );
+                                    require_ok(st_boolw.error_code == |publisher|::CANONICAL_PUB_OK && workspace.input.op_count == ops_before_bool +| 2u64);
+
+                                    // Negative 2: f64 -> i32 wrapping (selection = 1) fails closed!
+                                    let st_wrap: |block_state|::MachineBlockState = |scalar_operations|::emit_exact_cast(
+                                        @program.types,
+                                        @verdict,
+                                        @program,
+                                        (v_wrap -| 1u32) as u64,
+                                        2u64,
+                                        f64_ty,
+                                        i32_ty,
+                                        st_boolw,
+                                        @mutable workspace,
+                                        @mutable arenas
+                                    );
+                                    require_ok(st_wrap.error_code == |publisher|::CANONICAL_PUB_UNSUPPORTED_OP);
+
+                                    // Negative 3: i128 -> f64 unsupported integer width fails closed!
+                                    let st_badw: |block_state|::MachineBlockState = |scalar_operations|::emit_exact_cast(
+                                        @program.types,
+                                        @verdict,
+                                        @program,
+                                        (v_badw -| 1u32) as u64,
+                                        4u64,
+                                        i128_ty,
+                                        f64_ty,
+                                        st_boolw,
+                                        @mutable workspace,
+                                        @mutable arenas
+                                    );
+                                    require_ok(st_badw.error_code == |publisher|::CANONICAL_PUB_UNSUPPORTED_OP);
+
+                                    |arenas_mod|::release(move arenas);
+                                }
+                            };
+                            |checked_verdict|::verdict_release(move verdict);
+                        }
+                    };
+                    |lowered|::lowered_program_release(move program);
+                }
+            };
+            |publisher|::release_arena(move arena);
+        }
+    };
+}
+
+// 9. P1-S07 (7.4): `atomic_access::emit_atomic_op` cell-carrier/sub-op gates (`u128` CAS-only,
+// `bool8` no-RMW, float refused) and `hardware_ops::emit_register_access_op` scalar-carrier result matching.
+public machine test_p1_s07_atomic_cell_and_hardware_type_gates_twins()
+    satisfies WcS07FloatAndGuardsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |publisher|::create_arena() {
+        |publisher|::CreateArenaOutcome::Failed -> {
+            crash Trap;
+        },
+        |publisher|::CreateArenaOutcome::Ok { arena as created_arena } -> {
+            mutable arena: |publisher|::CanonicalPublishArena = move created_arena;
+            require_ok(|publisher|::ensure_test_arena_capacity(@mutable arena));
+            match |lowered|::lowered_program_create() {
+                |lowered|::LoweredProgramCreateOutcome::Failed -> {
+                    |publisher|::release_arena(move arena);
+                    crash Trap;
+                },
+                |lowered|::LoweredProgramCreateOutcome::Ok { program as created_prog } -> {
+                    mutable program: |lowered|::LoweredProgram = move created_prog;
+                    p1_s07_init_canonical_type_pool(@mutable program);
+                    // Type 18 (slot 17): u128
+                    // Type 19 (slot 18): Atomic<u128>, Type 20 (slot 19): @Atomic<u128>
+                    // Type 21 (slot 20): Atomic<bool>, Type 22 (slot 21): @Atomic<bool>
+                    // Type 23 (slot 22): distinct TypeId carrying u64 scalar (domain-qualified carrier)
+                    set_pool_entry(@mutable program.types.pool, 17u64, |facts|::TY_KIND_INT, 0u32, 128u32);
+                    set_pool_entry(@mutable program.types.pool, 18u64, |facts|::TY_KIND_ATOMIC, 18u32, 0u32);
+                    set_pool_entry(@mutable program.types.pool, 19u64, |facts|::TY_KIND_REFERENCE, 19u32, |facts|::REF_ACCESS_SHARED);
+                    set_pool_entry(@mutable program.types.pool, 20u64, |facts|::TY_KIND_ATOMIC, 24u32, 0u32);
+                    set_pool_entry(@mutable program.types.pool, 21u64, |facts|::TY_KIND_REFERENCE, 21u32, |facts|::REF_ACCESS_SHARED);
+                    set_pool_entry(@mutable program.types.pool, 22u64, |facts|::TY_KIND_INT, 0u32, 64u32);
+                    set_pool_entry(@mutable program.types.pool, 23u64, |facts|::TY_KIND_BOOL, 0u32, 8u32);
+                    program.types.pool.count = 24u32;
+
+                    let blk: u32 = |lowered|::append_block(@mutable program);
+                    // Inst 1 (slot 0): @Atomic<u128> receiver
+                    let v_u128_ref: u32 = |lowered|::append_inst(@mutable program, blk, |lowered|::OP_LOAD_LOCAL, 20u32, 1u32, 0u32, 0u64);
+                    // Inst 2 (slot 1): @Atomic<bool> receiver
+                    let v_bool_ref: u32 = |lowered|::append_inst(@mutable program, blk, |lowered|::OP_LOAD_LOCAL, 22u32, 2u32, 0u32, 0u64);
+                    // Inst 3 (slot 2): u128 scalar operand
+                    let v_u128_val: u32 = |lowered|::append_inst(@mutable program, blk, |lowered|::OP_LOAD_LOCAL, 18u32, 3u32, 0u32, 0u64);
+                    // Inst 4 (slot 3): bool8 scalar operand
+                    let v_bool_val: u32 = |lowered|::append_inst(@mutable program, blk, |lowered|::OP_LOAD_LOCAL, 24u32, 4u32, 0u32, 0u64);
+                    // Inst 5 (slot 4): ordering = 0 (NoOrdering -> wire 1)
+                    let v_ord: u32 = |lowered|::append_inst(@mutable program, blk, |lowered|::OP_CONST_UINT, |facts|::TYPE_U8, 0u32, 0u32, 0u64);
+
+                    let cas_args: u32 = push_arg(@mutable program, v_u128_ref);
+                    _ = push_arg(@mutable program, v_u128_val);
+                    _ = push_arg(@mutable program, v_u128_val);
+                    _ = push_arg(@mutable program, v_ord);
+                    _ = push_arg(@mutable program, v_ord);
+
+                    let u128_load_args: u32 = push_arg(@mutable program, v_u128_ref);
+                    _ = push_arg(@mutable program, v_ord);
+
+                    let bool_load_args: u32 = push_arg(@mutable program, v_bool_ref);
+                    _ = push_arg(@mutable program, v_ord);
+
+                    let bool_rmw_args: u32 = push_arg(@mutable program, v_bool_ref);
+                    _ = push_arg(@mutable program, v_bool_val);
+                    _ = push_arg(@mutable program, v_ord);
+
+                    match |checked_verdict|::verdict_create() {
+                        |checked_verdict|::VerdictCreateOutcome::Failed -> {
+                            |lowered|::lowered_program_release(move program);
+                            |publisher|::release_arena(move arena);
+                            crash Trap;
+                        },
+                        |checked_verdict|::VerdictCreateOutcome::Ok { verdict as created_v } -> {
+                            mutable verdict: |checked_verdict|::CheckedProgramVerdict = move created_v;
+                            |checked_verdict|::init_checked_verdict_for_values(@mutable verdict, 16u64);
+                            match |arenas_mod|::create(64u64, 8u64, 64u64, 4u64, 4u64, 3u64) {
+                                |arenas_mod|::TranslationArenasCreateOutcome::Failed -> {
+                                    |checked_verdict|::verdict_release(move verdict);
+                                    |lowered|::lowered_program_release(move program);
+                                    |publisher|::release_arena(move arena);
+                                    crash Trap;
+                                },
+                                |arenas_mod|::TranslationArenasCreateOutcome::Ok { arenas as created_arenas } -> {
+                                    mutable arenas: |arenas_mod|::Stage07TranslationArenas = move created_arenas;
+                                    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable arena);
+                                    // Seed places & scalar remappings for insts 1..4
+                                    |arenas_mod|::set_value_places(@mutable arenas, 0u64, |projection|::Place { id: 1u64,.. });
+                                    |arenas_mod|::set_value_places(@mutable arenas, 1u64, |projection|::Place { id: 2u64,.. });
+                                    |arenas_mod|::set_val_remap(@mutable arenas, 2u64, 101u64);
+                                    |arenas_mod|::set_val_types(@mutable arenas, 2u64, |value_bindings|::pack_scalar_type(|scalar_body|::unsigned_type(128u16)));
+                                    |arenas_mod|::set_val_remap(@mutable arenas, 3u64, 102u64);
+                                    |arenas_mod|::set_val_types(
+                                        @mutable arenas,
+                                        3u64,
+                                        |value_bindings|::pack_scalar_type(|scalar_body|::boolean_storage_type(8u64))
+                                    );
+
+                                    // Positive 1: u128 ATOMIC_OP_COMPARE_EXCHANGE succeeds!
+                                    let st_u128_cas: |block_state|::MachineBlockState = |atomic_access|::emit_atomic_op(
+                                        @program.types.publication,
+                                        @program.types,
+                                        @verdict,
+                                        @program,
+                                        |lowered|::LoweredInst {
+                                            op: |lowered|::OP_ATOMIC_OP,
+                                            type_id: 18u32,
+                                            arg_a: |lowered|::ATOMIC_OP_COMPARE_EXCHANGE,
+                                            arg_b: cas_args,
+                                            imm_u64: 5u64,
+                                            ..
+                                        },
+                                        6u64,
+                                        p1_s07_fresh_block_state(),
+                                        @mutable workspace,
+                                        @mutable arenas
+                                    );
+                                    require_ok(st_u128_cas.error_code == |publisher|::CANONICAL_PUB_OK);
+
+                                    // Negative 1: u128 ATOMIC_OP_LOAD fails closed (compare-exchange-only cell)!
+                                    let st_u128_load: |block_state|::MachineBlockState = |atomic_access|::emit_atomic_op(
+                                        @program.types.publication,
+                                        @program.types,
+                                        @verdict,
+                                        @program,
+                                        |lowered|::LoweredInst {
+                                            op: |lowered|::OP_ATOMIC_OP,
+                                            type_id: 18u32,
+                                            arg_a: |lowered|::ATOMIC_OP_LOAD,
+                                            arg_b: u128_load_args,
+                                            imm_u64: 2u64,
+                                            ..
+                                        },
+                                        7u64,
+                                        st_u128_cas,
+                                        @mutable workspace,
+                                        @mutable arenas
+                                    );
+                                    require_ok(st_u128_load.error_code == |publisher|::CANONICAL_PUB_UNSUPPORTED_OP);
+
+                                    // Positive 2: bool8 (Type 24) ATOMIC_OP_LOAD succeeds!
+                                    let st_bool_load: |block_state|::MachineBlockState = |atomic_access|::emit_atomic_op(
+                                        @program.types.publication,
+                                        @program.types,
+                                        @verdict,
+                                        @program,
+                                        |lowered|::LoweredInst {
+                                            op: |lowered|::OP_ATOMIC_OP,
+                                            type_id: 24u32,
+                                            arg_a: |lowered|::ATOMIC_OP_LOAD,
+                                            arg_b: bool_load_args,
+                                            imm_u64: 2u64,
+                                            ..
+                                        },
+                                        8u64,
+                                        st_u128_cas,
+                                        @mutable workspace,
+                                        @mutable arenas
+                                    );
+                                    require_ok(st_bool_load.error_code == |publisher|::CANONICAL_PUB_OK);
+
+                                    // Negative 2: bool8 (Type 24) ATOMIC_OP_FETCH_ADD fails closed (no integer RMW on bool8)!
+                                    let st_bool_rmw: |block_state|::MachineBlockState = |atomic_access|::emit_atomic_op(
+                                        @program.types.publication,
+                                        @program.types,
+                                        @verdict,
+                                        @program,
+                                        |lowered|::LoweredInst {
+                                            op: |lowered|::OP_ATOMIC_OP,
+                                            type_id: 24u32,
+                                            arg_a: |lowered|::ATOMIC_OP_FETCH_ADD,
+                                            arg_b: bool_rmw_args,
+                                            imm_u64: 3u64,
+                                            ..
+                                        },
+                                        9u64,
+                                        st_bool_load,
+                                        @mutable workspace,
+                                        @mutable arenas
+                                    );
+                                    require_ok(st_bool_rmw.error_code == |publisher|::CANONICAL_PUB_UNSUPPORTED_OP);
+
+                                    // Negative 2b: unsized bool (TYPE_BOOL) ATOMIC_OP_LOAD fails closed!
+                                    let st_unsized_bool_load: |block_state|::MachineBlockState = |atomic_access|::emit_atomic_op(
+                                        @program.types.publication,
+                                        @program.types,
+                                        @verdict,
+                                        @program,
+                                        |lowered|::LoweredInst {
+                                            op: |lowered|::OP_ATOMIC_OP,
+                                            type_id: |facts|::TYPE_BOOL,
+                                            arg_a: |lowered|::ATOMIC_OP_LOAD,
+                                            arg_b: bool_load_args,
+                                            imm_u64: 2u64,
+                                            ..
+                                        },
+                                        9u64,
+                                        st_bool_load,
+                                        @mutable workspace,
+                                        @mutable arenas
+                                    );
+                                    require_ok(st_unsized_bool_load.error_code == |publisher|::CANONICAL_PUB_UNSUPPORTED_OP);
+
+                                    // Negative 3: f64 ATOMIC_OP_LOAD fails closed (floats unsupported as atomic cells)!
+                                    let st_f64_load: |block_state|::MachineBlockState = |atomic_access|::emit_atomic_op(
+                                        @program.types.publication,
+                                        @program.types,
+                                        @verdict,
+                                        @program,
+                                        |lowered|::LoweredInst {
+                                            op: |lowered|::OP_ATOMIC_OP,
+                                            type_id: |facts|::TYPE_F64,
+                                            arg_a: |lowered|::ATOMIC_OP_LOAD,
+                                            arg_b: bool_load_args,
+                                            imm_u64: 2u64,
+                                            ..
+                                        },
+                                        10u64,
+                                        st_bool_load,
+                                        @mutable workspace,
+                                        @mutable arenas
+                                    );
+                                    require_ok(st_f64_load.error_code == |publisher|::CANONICAL_PUB_UNSUPPORTED_OP);
+
+                                    // Positive 3: OP_REGISTER_ACCESS TAG_RDTSC (0x0303) with distinct u64-carrier TypeId 23 succeeds!
+                                    let st_rdtsc_ok: |block_state|::MachineBlockState = |hardware_ops|::emit_register_access_op(
+                                        @program.types.publication,
+                                        @program.types,
+                                        @program,
+                                        |lowered|::LoweredInst {
+                                            op: |lowered|::OP_REGISTER_ACCESS,
+                                            type_id: 23u32,
+                                            arg_a: 0x0303u32,
+                                            ..
+                                        },
+                                        11u64,
+                                        st_bool_load,
+                                        @mutable workspace,
+                                        @mutable arenas
+                                    );
+                                    require_ok(st_rdtsc_ok.error_code == |publisher|::CANONICAL_PUB_OK);
+
+                                    // Negative 4: OP_REGISTER_ACCESS TAG_RDTSC with mismatched u32 result fails closed!
+                                    let st_rdtsc_bad: |block_state|::MachineBlockState = |hardware_ops|::emit_register_access_op(
+                                        @program.types.publication,
+                                        @program.types,
+                                        @program,
+                                        |lowered|::LoweredInst {
+                                            op: |lowered|::OP_REGISTER_ACCESS,
+                                            type_id: |facts|::TYPE_U32,
+                                            arg_a: 0x0303u32,
+                                            ..
+                                        },
+                                        12u64,
+                                        st_rdtsc_ok,
+                                        @mutable workspace,
+                                        @mutable arenas
+                                    );
+                                    require_ok(st_rdtsc_bad.error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+                                    |arenas_mod|::release(move arenas);
+                                }
+                            };
+                            |checked_verdict|::verdict_release(move verdict);
+                        }
+                    };
+                    |lowered|::lowered_program_release(move program);
+                }
+            };
+            |publisher|::release_arena(move arena);
+        }
+    };
+}
+
+// 10. P1-S07 (7.7): `integer_evidence::fact_with_range` literal-in-interval refinement,
+// widen producer-chain constant recovery, unsigned bitwise-AND mask tightening, and contradiction refusal.
+public machine test_p1_s07_integer_evidence_refinement_twins()
+    satisfies WcS07FloatAndGuardsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |publisher|::create_arena() {
+        |publisher|::CreateArenaOutcome::Failed -> {
+            crash Trap;
+        },
+        |publisher|::CreateArenaOutcome::Ok { arena as created_arena } -> {
+            mutable arena: |publisher|::CanonicalPublishArena = move created_arena;
+            match |checked_verdict|::verdict_create() {
+                |checked_verdict|::VerdictCreateOutcome::Failed -> {
+                    |publisher|::release_arena(move arena);
+                    crash Trap;
+                },
+                |checked_verdict|::VerdictCreateOutcome::Ok { verdict as created_v } -> {
+                    mutable verdict: |checked_verdict|::CheckedProgramVerdict = move created_v;
+                    |checked_verdict|::init_checked_verdict_for_values(@mutable verdict, 8u64);
+                    require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<|scalar_body|::ScalarOperation>(@mutable arena.input.core.ops, 8u64));
+                    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable arena);
+                    require_ok(workspace.input.ops.length >= 5u64);
+                    let u64_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+                    let u8_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(8u16);
+                    workspace.input.ops[0] = |scalar_body|::ScalarOperation {
+                        id: 1u64,
+                        result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: u64_ty },
+                        kind: |scalar_body|::INTEGER_CONSTANT,
+                        constant: 42u64,
+                        ..
+                    };
+                    workspace.input.ops[1] = |scalar_body|::ScalarOperation {
+                        id: 2u64,
+                        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: u8_ty },
+                        kind: |scalar_body|::INTEGER_CONSTANT,
+                        constant: 7u64,
+                        ..
+                    };
+                    workspace.input.ops[2] = |scalar_body|::ScalarOperation {
+                        id: 3u64,
+                        result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: u64_ty },
+                        kind: |scalar_body|::INTEGER_WIDEN,
+                        left: 2u64,
+                        ..
+                    };
+                    workspace.input.ops[3] = |scalar_body|::ScalarOperation {
+                        id: 4u64,
+                        result: |scalar_body|::ScalarValue { id: 4u64, scalar_type: u64_ty },
+                        kind: |scalar_body|::INTEGER_CONSTANT,
+                        constant: 255u64,
+                        ..
+                    };
+                    workspace.input.ops[4] = |scalar_body|::ScalarOperation {
+                        id: 5u64,
+                        result: |scalar_body|::ScalarValue { id: 5u64, scalar_type: u64_ty },
+                        kind: |scalar_body|::INTEGER_BITWISE_AND,
+                        left: 99u64,
+                        right: 4u64,
+                        ..
+                    };
+                    workspace.input.op_count = 5u64;
+                    let empty_homes: [bool8; 1] = [false];
+
+                    // Positive 1: constant 42 with coarser interval [0, 100] refines to exact singleton [42, 42].
+                    let f_coarse: |integer_facts|::OperandFact = |int_evidence|::fact_with_range(
+                        @verdict,
+                        1u32,
+                        1u64,
+                        @workspace.input,
+                        @empty_homes[..],
+                        0u64,
+                        |checked_verdict|::Interval { known: true, minimum: 0i128, maximum: 100i128 }
+                    );
+                    require_ok(f_coarse.is_const && f_coarse.has_bounds && f_coarse.lo_neg == 0u8 && f_coarse.lo_mag == 42u64 && f_coarse.hi_neg == 0u8
+                        && f_coarse.hi_mag == 42u64);
+
+                    // Negative 1: constant 42 with contradicting interval [0, 10] fails closed to unknown.
+                    let f_contra: |integer_facts|::OperandFact = |int_evidence|::fact_with_range(
+                        @verdict,
+                        1u32,
+                        1u64,
+                        @workspace.input,
+                        @empty_homes[..],
+                        0u64,
+                        |checked_verdict|::Interval { known: true, minimum: 0i128, maximum: 10i128 }
+                    );
+                    require_ok(!f_contra.is_const && !f_contra.has_bounds);
+
+                    // Positive 2: INTEGER_WIDEN of constant 7 recovers is_const [7, 7].
+                    let f_widen: |integer_facts|::OperandFact = |int_evidence|::fact_with_range(
+                        @verdict,
+                        3u32,
+                        3u64,
+                        @workspace.input,
+                        @empty_homes[..],
+                        0u64,
+                        |checked_verdict|::Interval { .. }
+                    );
+                    require_ok(f_widen.is_const && f_widen.has_bounds && f_widen.lo_neg == 0u8 && f_widen.lo_mag == 7u64 && f_widen.hi_mag == 7u64);
+
+                    // Positive 3: unsigned INTEGER_BITWISE_AND(unknown, 255) tightens to [0, 255].
+                    let f_mask: |integer_facts|::OperandFact = |int_evidence|::fact_with_range(
+                        @verdict,
+                        5u32,
+                        5u64,
+                        @workspace.input,
+                        @empty_homes[..],
+                        0u64,
+                        |checked_verdict|::Interval { .. }
+                    );
+                    require_ok(!f_mask.is_const && f_mask.has_bounds && f_mask.lo_neg == 0u8 && f_mask.lo_mag == 0u64 && f_mask.hi_neg == 0u8
+                        && f_mask.hi_mag == 255u64);
+
+                    |checked_verdict|::verdict_release(move verdict);
                 }
             };
             |publisher|::release_arena(move arena);

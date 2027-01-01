@@ -1,0 +1,830 @@
+// Package IDs are dense. Reverse links are one-based so zeroed rows have no dependents.
+use {omega}/language/core/numeric/integer.omg;
+use {system}/virtual_memory/dynamic_buffer.omg as storage;
+use {system}/virtual_memory/virtual_memory.omg as memory;
+
+public data PackageJobQueue [linear] {
+    package_count: u64;
+    dep_row_words: u64;
+    dep_words: |storage|::DynamicBuffer<u64>;
+    rows: |storage|::DynamicBuffer<DependencyRow>;
+    nodes: |storage|::DynamicBuffer<Dependent>;
+    inline_progress: Progress;
+    progress: |storage|::DynamicBuffer<Progress>;
+    completed_count: u64;
+    scheduled_count: u64;
+}
+
+public data DependencyRow [copy] {
+    head: u32;
+    initial: u32;
+    remaining: u32;
+}
+
+public data Dependent [copy] {
+    package_id: u32;
+    next: u32;
+}
+
+public data Progress [copy] {
+    completed: u64;
+    scheduled: u64;
+}
+
+public data PackageWaves [linear] {
+    packages: |storage|::DynamicBuffer<u64>;
+    offsets: |storage|::DynamicBuffer<u64>;
+    remaining_packages: |storage|::DynamicBuffer<u64>;
+}
+
+public data ScheduleResult [copy] {
+    case Ok;
+    case InvalidPackageId(package_id: u64);
+    case SelfDependency(package_id: u64);
+    case DependencyCycle;
+}
+
+machine allocate<Element [copy]>(
+    length: u64
+) -> |storage|::DynamicBuffer<Element>
+    reaches |memory|::OsPageMemory
+    crashes? Trap
+{
+    let result_buffer: |storage|::DynamicBuffer<Element> = match |storage|::allocate_zeroed::<Element>(length) {
+        |storage|::CreateOutcome::Ok { buffer } -> move buffer,
+        |storage|::CreateOutcome::Failed -> {
+            crash Trap;
+        }
+    };
+    result_buffer
+}
+
+machine require_invariant(
+    success: bool8
+)
+    crashes? Trap
+{
+    transition success {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine read_slot<Element [copy]>(
+    buffer: @|storage|::DynamicBuffer<Element>,
+    index: u64
+) -> Element
+    crashes? Trap
+{
+    let slots: @[Element] = |storage|::as_slice::<Element>(buffer);
+    transition index < slots.length {
+        true -> slots[index],
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine write_slot<Element [copy]>(
+    buffer: @mutable |storage|::DynamicBuffer<Element>,
+    index: u64,
+    value: Element
+)
+    crashes? Trap
+{
+    let slots: @mutable [Element] = |storage|::as_mut_slice::<Element>(buffer);
+    match index < slots.length {
+        true -> {
+            slots[index] = value;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine increment(
+    value: u64
+) -> u64
+    crashes? Trap
+{
+    value +! 1u64
+}
+
+machine cell(
+    row: u64,
+    width: u64,
+    word: u64
+) -> u64
+    crashes? Trap
+{
+    row *! width +! word
+}
+
+machine bit(
+    package_id: u64
+) -> u64 {
+    1u64 << (package_id & 63u64)
+}
+
+machine row_words(
+    count: u64
+) -> u64 {
+    transition count == 0u64 {
+        true -> 1u64,
+        false -> ((count - 1u64) / 64u64 + 1u64)
+    }
+}
+
+public machine new_queue(
+    count: u64
+) -> PackageJobQueue
+    reaches |memory|::OsPageMemory
+    crashes? Trap
+{
+    require_invariant(count <= 4294967296u64);
+    let width: u64 = row_words(count);
+    let row_count: u64 = match count > 64u64 {
+        true -> count,
+        false -> 0u64
+    };
+    let progress_count: u64 = match count > 64u64 {
+        true -> width,
+        false -> 0u64
+    };
+    PackageJobQueue {
+        inline_progress: Progress { completed: 0u64, scheduled: 0u64 },
+        package_count: count,
+        dep_row_words: width,
+        dep_words: allocate::<u64>(cell(count, width, 0u64)),
+        rows: allocate::<DependencyRow>(row_count),
+        nodes: allocate::<Dependent>(0u64),
+        progress: allocate::<Progress>(progress_count),
+        completed_count: 0u64,
+        scheduled_count: 0u64
+    }
+}
+
+public machine new_waves(
+) -> PackageWaves
+    reaches |memory|::OsPageMemory
+    crashes? Trap
+{
+    PackageWaves {
+        packages: allocate::<u64>(0u64),
+        offsets: allocate::<u64>(1u64),
+        remaining_packages: allocate::<u64>(0u64)
+    }
+}
+
+public machine release_queue(
+    queue: PackageJobQueue
+)
+    reaches |memory|::OsPageMemory
+{
+    let {
+        package_count,
+        dep_row_words,
+        dep_words,
+        rows,
+        nodes,
+        inline_progress,
+        progress,
+        completed_count,
+        scheduled_count
+    } = move queue;
+    |storage|::release::<u64>(move dep_words);
+    |storage|::release::<DependencyRow>(move rows);
+    |storage|::release::<Dependent>(move nodes);
+    |storage|::release::<Progress>(move progress);
+}
+
+public machine release_waves(
+    waves: PackageWaves
+)
+    reaches |memory|::OsPageMemory
+{
+    let { packages, offsets, remaining_packages } = move waves;
+    |storage|::release::<u64>(move packages);
+    |storage|::release::<u64>(move offsets);
+    |storage|::release::<u64>(move remaining_packages);
+}
+
+public machine is_inline_fast_path(
+    queue: @PackageJobQueue
+) -> bool8 {
+    queue.package_count <= 64u64
+}
+
+public machine is_finished(
+    queue: @PackageJobQueue
+) -> bool8 {
+    queue.completed_count == queue.package_count
+}
+
+machine progress_word(
+    queue: @PackageJobQueue,
+    index: u64
+) -> Progress
+    crashes? Trap
+{
+    let inline: bool8 = is_inline_fast_path(queue);
+    transition inline {
+        true -> queue.inline_progress,
+        false -> read_slot::<Progress>(@queue.progress, index)
+    }
+}
+
+machine store_progress(
+    queue: @mutable PackageJobQueue,
+    index: u64,
+    progress: Progress
+)
+    crashes? Trap
+{
+    match is_inline_fast_path(@($queue)) {
+        true -> {
+            queue.inline_progress = progress;
+        },
+        false -> write_slot::<Progress>(@mutable queue.progress, index, progress)
+    };
+}
+
+public machine is_completed(
+    queue: @PackageJobQueue,
+    package_id: u64
+) -> bool8
+    crashes? Trap
+{
+    let completed: bool8 = match package_id < queue.package_count {
+        false -> false,
+        true -> {
+            let progress: Progress = progress_word(queue, package_id / 64u64);
+            (progress.completed & bit(package_id)) != 0u64
+        }
+    };
+    completed
+}
+
+public machine is_scheduled(
+    queue: @PackageJobQueue,
+    package_id: u64
+) -> bool8
+    crashes? Trap
+{
+    let scheduled: bool8 = match package_id < queue.package_count {
+        false -> false,
+        true -> {
+            let progress: Progress = progress_word(queue, package_id / 64u64);
+            (progress.scheduled & bit(package_id)) != 0u64
+        }
+    };
+    scheduled
+}
+
+public machine has_dependency(
+    queue: @PackageJobQueue,
+    dependent: u64,
+    dependency: u64
+) -> bool8
+    crashes? Trap
+{
+    let present: bool8 = match dependent < queue.package_count && dependency < queue.package_count {
+        false -> false,
+        true -> {
+            let index: u64 = cell(dependent, queue.dep_row_words, dependency / 64u64);
+            (read_slot::<u64>(@queue.dep_words, index) & bit(dependency)) != 0u64
+        }
+    };
+    present
+}
+
+machine link_dependent(
+    queue: @mutable PackageJobQueue,
+    dependent: u64,
+    dependency: u64
+)
+    reaches |memory|::OsPageMemory
+    crashes? Trap
+{
+    let node_count: u64 = queue.nodes.length;
+    mutable source: DependencyRow = read_slot::<DependencyRow>(@queue.rows, dependency);
+    mutable target: DependencyRow = read_slot::<DependencyRow>(@queue.rows, dependent);
+    match node_count < 4294967295u64 && dependent <= 4294967295u64 && target.initial < 4294967295u32 && target.remaining < 4294967295u32 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            require_invariant(|storage|::push_in_place::<Dependent>(@mutable queue.nodes, Dependent { package_id: dependent as u32, next: source.head }));
+            source.head = (node_count + 1u64) as u32;
+            target.initial = target.initial + 1u32;
+            match is_completed(@($queue), dependency) {
+                true -> {},
+                false -> {
+                    target.remaining = target.remaining + 1u32;
+                }
+            };
+            write_slot::<DependencyRow>(@mutable queue.rows, dependency, source);
+            write_slot::<DependencyRow>(@mutable queue.rows, dependent, target);
+        }
+    };
+}
+
+public machine add_dependency(
+    queue: @mutable PackageJobQueue,
+    dependent: u64,
+    dependency: u64
+) -> ScheduleResult
+    reaches |memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: ScheduleResult = match dependent < queue.package_count && dependency < queue.package_count && dependent != dependency {
+        false ->
+            match {
+                dependent >= queue.package_count -> ScheduleResult::InvalidPackageId { package_id: dependent },
+                dependency >= queue.package_count -> ScheduleResult::InvalidPackageId { package_id: dependency },
+                _ -> ScheduleResult::SelfDependency { package_id: dependent }
+            },
+        true -> {
+            let index: u64 = cell(dependent, queue.dep_row_words, dependency / 64u64);
+            let word: u64 = read_slot::<u64>(@queue.dep_words, index);
+            let mask: u64 = bit(dependency);
+            match (word & mask) == 0u64 {
+                false -> {},
+                true -> {
+                    write_slot::<u64>(@mutable queue.dep_words, index, word | mask);
+                    match queue.package_count > 64u64 {
+                        true -> link_dependent(queue, dependent, dependency),
+                        false -> {}
+                    };
+                }
+            };
+            ScheduleResult::Ok
+        }
+    };
+    outcome
+}
+
+// Widen in reverse order so a destination never overwrites an unread cell.
+machine widen(
+    words: @mutable |storage|::DynamicBuffer<u64>,
+    width: u64,
+    remaining: u64
+)
+    requires width > 0u64
+    crashes? Trap
+    terminates by remaining
+{
+    match remaining > 0u64 {
+        false -> {},
+        true -> {
+            let source: u64 = remaining - 1u64;
+            let row: u64 = source / width;
+            let destination: u64 = cell(row, increment(width), source % width);
+            let value: u64 = read_slot::<u64>(@($words), source);
+            write_slot::<u64>(words, destination, value);
+            match remaining % width == 0u64 {
+                true -> write_slot::<u64>(words, increment(destination), 0u64),
+                false -> {}
+            };
+        }
+    };
+    transition remaining > 0u64 {
+        true -> widen(words, width, remaining - 1u64),
+        false -> {}
+    }
+}
+
+machine migrate(
+    queue: @mutable PackageJobQueue,
+    remaining: u64
+)
+    reaches |memory|::OsPageMemory
+    crashes? Trap
+    terminates by remaining
+{
+    match remaining > 0u64 {
+        false -> {},
+        true -> {
+            let dependent: u64 = remaining - 1u64;
+            let mask: u64 = read_slot::<u64>(@queue.dep_words, cell(dependent, 2u64, 0u64));
+            link_bits(queue, dependent, mask, 64u64);
+        }
+    };
+    transition remaining > 0u64 {
+        true -> migrate(queue, remaining - 1u64),
+        false -> {}
+    }
+
+    machine link_bits(
+        queue: @mutable PackageJobQueue,
+        dependent: u64,
+        mask: u64,
+        steps: u64
+    )
+        reaches |memory|::OsPageMemory
+        crashes? Trap
+        terminates by steps
+    {
+        match {
+            mask == 0u64 -> {},
+            steps == 0u64 -> {
+                crash Trap;
+            },
+            _ -> {
+                let dependency: u64 = |integer|::trailing_zeros_u64(mask) as u64;
+                link_dependent(queue, dependent, dependency);
+            }
+        };
+        transition mask != 0u64 && steps > 0u64 {
+            true -> link_bits(queue, dependent, mask & (mask - 1u64), steps - 1u64),
+            false -> {}
+        }
+    }
+}
+
+public machine add_package(
+    queue: @mutable PackageJobQueue
+) -> u64
+    reaches |memory|::OsPageMemory
+    crashes? Trap
+{
+    let package_id: u64 = queue.package_count;
+    require_invariant(package_id <= 4294967295u64);
+    let count: u64 = increment(package_id);
+    let width: u64 = row_words(count);
+    let old_width: u64 = queue.dep_row_words;
+    let old_length: u64 = queue.dep_words.length;
+    require_invariant(|storage|::resize_zeroed_in_place::<u64>(@mutable queue.dep_words, cell(count, width, 0u64)));
+    match width > old_width {
+        false -> {},
+        true -> {
+            match old_width > 0u64 {
+                true -> widen(@mutable queue.dep_words, old_width, old_length),
+                false -> {
+                    crash Trap;
+                }
+            };
+            require_invariant(|storage|::resize_zeroed_in_place::<Progress>(@mutable queue.progress, width));
+        }
+    };
+    queue.package_count = count;
+    queue.dep_row_words = width;
+    match count > 64u64 {
+        false -> {},
+        true -> {
+            require_invariant(|storage|::resize_zeroed_in_place::<DependencyRow>(@mutable queue.rows, count));
+            match package_id == 64u64 {
+                true -> {
+                    // Preserve both masks before rebuilding the remaining in-degrees.
+                    let previous: Progress = queue.inline_progress;
+                    store_progress(queue, 0u64, previous);
+                    migrate(queue, package_id);
+                },
+                false -> {}
+            };
+        }
+    };
+    package_id
+}
+
+public machine reset_progress(
+    queue: @mutable PackageJobQueue
+)
+    crashes? Trap
+{
+    queue.inline_progress = Progress { completed: 0u64, scheduled: 0u64 };
+    queue.completed_count = 0u64;
+    queue.scheduled_count = 0u64;
+    clear_progress(|storage|::as_mut_slice::<Progress>(@mutable queue.progress), 0u64);
+    restore_rows(|storage|::as_mut_slice::<DependencyRow>(@mutable queue.rows), 0u64);
+
+    machine clear_progress(
+        words: @mutable [Progress],
+        index: u64
+    )
+        requires index <= words.length
+        terminates by words.length - index
+    {
+        match index < words.length {
+            true -> {
+                words[index] = Progress { scheduled: 0u64, completed: 0u64 };
+            },
+            false -> {}
+        };
+        transition index < words.length {
+            true -> clear_progress(words, index + 1u64),
+            false -> {}
+        }
+    }
+
+    machine restore_rows(
+        rows: @mutable [DependencyRow],
+        index: u64
+    )
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        match index < rows.length {
+            true -> {
+                rows[index].remaining = rows[index].initial;
+            },
+            false -> {}
+        };
+        transition index < rows.length {
+            true -> restore_rows(rows, index + 1u64),
+            false -> {}
+        }
+    }
+}
+
+machine release_dependents(
+    queue: @mutable PackageJobQueue,
+    link: u32,
+    steps: u64
+)
+    crashes? Trap
+    terminates by steps
+{
+    let next_link: u32 = match {
+        link == 0u32 -> 0u32,
+        steps == 0u64 -> {
+            crash Trap;
+        },
+        _ -> {
+            let node: Dependent = read_slot::<Dependent>(@queue.nodes, (link - 1u32) as u64);
+            let index: u64 = node.package_id as u64;
+            mutable row: DependencyRow = read_slot::<DependencyRow>(@queue.rows, index);
+            match row.remaining > 0u32 {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    row.remaining = row.remaining - 1u32;
+                }
+            };
+            write_slot::<DependencyRow>(@mutable queue.rows, index, row);
+            node.next
+        }
+    };
+    transition link != 0u32 && steps > 0u64 {
+        true -> release_dependents(queue, next_link, steps - 1u64),
+        false -> {}
+    }
+}
+
+public machine mark_completed(
+    queue: @mutable PackageJobQueue,
+    package_id: u64
+) -> ScheduleResult
+    crashes? Trap
+{
+    let outcome: ScheduleResult = match package_id < queue.package_count {
+        false -> ScheduleResult::InvalidPackageId { package_id: package_id },
+        true -> {
+            let index: u64 = package_id / 64u64;
+            let mask: u64 = bit(package_id);
+            mutable progress: Progress = progress_word(@($queue), index);
+            match (progress.completed & mask) == 0u64 {
+                false -> {},
+                true -> {
+                    match (progress.scheduled & mask) == 0u64 {
+                        true -> {
+                            queue.scheduled_count = increment(queue.scheduled_count);
+                        },
+                        false -> {}
+                    };
+                    progress.completed = progress.completed | mask;
+                    progress.scheduled = progress.scheduled | mask;
+                    store_progress(queue, index, progress);
+                    queue.completed_count = increment(queue.completed_count);
+                    match queue.package_count > 64u64 {
+                        false -> {},
+                        true -> {
+                            let row: DependencyRow = read_slot::<DependencyRow>(@queue.rows, package_id);
+                            let steps: u64 = queue.nodes.length;
+                            release_dependents(queue, row.head, steps);
+                        }
+                    };
+                }
+            };
+            ScheduleResult::Ok
+        }
+    };
+    outcome
+}
+
+// Visit low words and low set bits first, independently of reverse-list order.
+machine scan_words(
+    queue: @mutable PackageJobQueue,
+    waves: @mutable PackageWaves,
+    base: u64,
+    remaining: u64
+)
+    reaches |memory|::OsPageMemory
+    crashes? Trap
+    terminates by remaining
+{
+    match remaining > 0u64 {
+        false -> {},
+        true -> {
+            let index: u64 = base / 64u64;
+            let progress: Progress = progress_word(@($queue), index);
+            let valid: u64 = match remaining >= 64u64 {
+                true -> 18446744073709551615u64,
+                false -> (1u64 << remaining) - 1u64
+            };
+            let scheduled: u64 = dispatch(queue, waves, base, valid & ~progress.scheduled, progress, 64u64);
+            store_progress(queue, index, Progress { completed: progress.completed, scheduled: scheduled });
+        }
+    };
+    transition remaining > 64u64 {
+        true -> scan_words(queue, waves, base +! 64u64, remaining - 64u64),
+        false -> {}
+    }
+
+    machine dispatch(
+        queue: @mutable PackageJobQueue,
+        waves: @mutable PackageWaves,
+        base: u64,
+        candidates: u64,
+        progress: Progress,
+        steps: u64
+    ) -> u64
+        reaches |memory|::OsPageMemory
+        crashes? Trap
+        terminates by steps
+    {
+        let next_progress: Progress = match {
+            candidates == 0u64 -> progress,
+            steps == 0u64 -> {
+                crash Trap;
+            },
+            _ -> {
+                let lane: u64 = |integer|::trailing_zeros_u64(candidates) as u64;
+                let package_id: u64 = base +! lane;
+                let ready: bool8 = match queue.package_count <= 64u64 {
+                    true -> (read_slot::<u64>(@queue.dep_words, package_id) & ~progress.completed) == 0u64,
+                    false -> {
+                        let row: DependencyRow = read_slot::<DependencyRow>(@queue.rows, package_id);
+                        row.remaining == 0u32
+                    }
+                };
+                mutable updated: Progress = progress;
+                match ready {
+                    true -> {
+                        require_invariant(|storage|::push_in_place::<u64>(@mutable waves.packages, package_id));
+                        updated.scheduled = progress.scheduled | bit(package_id);
+                        queue.scheduled_count = increment(queue.scheduled_count);
+                    },
+                    false -> {}
+                };
+                updated
+            }
+        };
+        transition candidates != 0u64 && steps > 0u64 {
+            true -> dispatch(queue, waves, base, candidates & (candidates - 1u64), next_progress, steps - 1u64),
+            false -> next_progress.scheduled
+        }
+    }
+}
+
+machine collect_remaining(
+    queue: @PackageJobQueue,
+    waves: @mutable PackageWaves,
+    index: u64,
+    count: u64
+)
+    requires index <= count
+    reaches |memory|::OsPageMemory
+    crashes? Trap
+    terminates by count - index
+{
+    match index < count {
+        false -> {},
+        true -> {
+            match is_completed(queue, index) {
+                true -> {},
+                false -> require_invariant(|storage|::push_in_place::<u64>(@mutable waves.remaining_packages, index))
+            };
+        }
+    };
+    transition index < count {
+        true -> collect_remaining(queue, waves, index + 1u64, count),
+        false -> {}
+    }
+}
+
+machine clear_waves(
+    waves: @mutable PackageWaves
+) {
+    |storage|::clear::<u64>(@mutable waves.packages);
+    |storage|::truncate::<u64>(@mutable waves.offsets, 1u64);
+    |storage|::clear::<u64>(@mutable waves.remaining_packages);
+}
+
+// Ok with no additional wave means finished or waiting for outstanding jobs.
+// Never expose a partial schedule when reporting a cycle.
+machine append_ready_wave(
+    queue: @mutable PackageJobQueue,
+    waves: @mutable PackageWaves
+) -> ScheduleResult
+    reaches |memory|::OsPageMemory
+    crashes? Trap
+{
+    let start: u64 = waves.packages.length;
+    let count: u64 = queue.package_count;
+    match queue.scheduled_count < count {
+        true -> scan_words(queue, waves, 0u64, count),
+        false -> {}
+    };
+    let end: u64 = waves.packages.length;
+    let outcome: ScheduleResult = match {
+        end > start -> {
+            require_invariant(|storage|::push_in_place::<u64>(@mutable waves.offsets, end));
+            ScheduleResult::Ok
+        },
+        queue.completed_count == count || queue.completed_count < queue.scheduled_count -> ScheduleResult::Ok,
+        _ -> {
+            clear_waves(waves);
+            collect_remaining(@($queue), waves, 0u64, count);
+            ScheduleResult::DependencyCycle
+        }
+    };
+    outcome
+}
+
+public machine next_ready_wave(
+    queue: @mutable PackageJobQueue,
+    waves: @mutable PackageWaves
+) -> ScheduleResult
+    reaches |memory|::OsPageMemory
+    crashes? Trap
+{
+    clear_waves(waves);
+    append_ready_wave(queue, waves)
+}
+
+public machine extract_all_waves(
+    queue: @mutable PackageJobQueue,
+    waves: @mutable PackageWaves
+) -> ScheduleResult
+    reaches |memory|::OsPageMemory
+    crashes? Trap
+{
+    clear_waves(waves);
+    let count: u64 = queue.package_count;
+    extract(queue, waves, count)
+
+    machine extract(
+        queue: @mutable PackageJobQueue,
+        waves: @mutable PackageWaves,
+        steps: u64
+    ) -> ScheduleResult
+        reaches |memory|::OsPageMemory
+        crashes? Trap
+        terminates by steps
+    {
+        let start: u64 = waves.packages.length;
+        let status: ScheduleResult = append_ready_wave(queue, waves);
+        let end: u64 = waves.packages.length;
+        match end > start {
+            true -> {
+                let packages: @[u64] = |storage|::as_slice::<u64>(@waves.packages);
+                complete(queue, packages, start);
+            },
+            false -> {}
+        };
+        transition {
+            !(status in ScheduleResult::Ok) || end == start -> status,
+            steps == 0u64 || end < start -> {
+                crash Trap;
+            },
+            _ -> extract(queue, waves, steps - 1u64)
+        }
+    }
+
+    machine complete(
+        queue: @mutable PackageJobQueue,
+        packages: @[u64],
+        index: u64
+    )
+        crashes? Trap
+        requires index <= packages.length
+        terminates by packages.length - index
+    {
+        match index < packages.length {
+            false -> {},
+            true -> {
+                let status: ScheduleResult = mark_completed(queue, packages[index]);
+                require_invariant(status in ScheduleResult::Ok);
+            }
+        };
+        transition index < packages.length {
+            true -> complete(queue, packages, index + 1u64),
+            false -> {}
+        }
+    }
+}

@@ -1,3 +1,8 @@
+use restoration_types.omg as types;
+use restoration.omg;
+use restoration_paths.omg as paths;
+use restoration_domains.omg as domains;
+use restoration_policy.omg as policy;
 // 1:1 port of `storage/plain_affine/walk/walk.rs`:
 // Root tracking & copyable-fast-path decisions, storage-flow triggers,
 // successor-edge access narrowing validation, straight-line CFG detection,
@@ -37,14 +42,15 @@ public machine classify_root_tracking(
     observe_copyable: bool8,
     has_descriptor_release: bool8,
     has_explicit_retirement: bool8,
-    is_block_parameter_borrowed_descriptor: bool8
+    is_block_parameter_borrowed_descriptor: bool8,
+    has_referent_field_move: bool8
 ) -> RootTracking {
     let tracked: bool8 = !is_copyable || has_nominal_cleanup || contains_reference || has_restricted_required_multiplicity;
     let copyable_owned: bool8 = owned && !tracked && is_copyable && no_code_affine_cleanup && descriptor_cleanup;
     let descriptor_region: bool8 = owned && has_descriptor_release;
     let retirement_region: bool8 = copyable_owned && has_explicit_retirement;
     let borrowed_descriptor_header: bool8 = !owned && is_block_parameter_borrowed_descriptor;
-    let needs_region: bool8 = tracked || observe_copyable || descriptor_region || retirement_region || borrowed_descriptor_header;
+    let needs_region: bool8 = tracked || observe_copyable || descriptor_region || retirement_region || borrowed_descriptor_header || (owned && has_referent_field_move);
     RootTracking {
         tracked: tracked,
         copyable_owned: copyable_owned,
@@ -155,18 +161,15 @@ machine check_straight_line_slice_loop(
     requires index <= is_jump_to_next.length
     terminates by is_jump_to_next.length - index
 {
-    let outcome: bool8 = match index >= is_jump_to_next.length {
-        true -> true,
-        false -> {
-            let is_last: bool8 = index + 1u64 == is_jump_to_next.length;
-            let ok: bool8 = select_bool(is_last, has_no_succs[index], is_jump_to_next[index]);
-            match !ok {
-                true -> false,
-                false -> check_straight_line_slice_loop(is_jump_to_next, has_no_succs, index + 1u64)
-            }
-        }
+    let ok: bool8 = match index < is_jump_to_next.length {
+        true -> select_bool(index + 1u64 == is_jump_to_next.length, has_no_succs[index], is_jump_to_next[index]),
+        false -> false
     };
-    outcome
+    transition {
+        index == is_jump_to_next.length -> true,
+        !ok -> false,
+        _ -> check_straight_line_slice_loop(is_jump_to_next, has_no_succs, index + 1u64)
+    }
 }
 
 /// Straight-line CFG check over caller-owned slices with no fixed block cap.
@@ -191,13 +194,16 @@ machine clear_bools_loop(
     requires byte_length <= buffer.length && index <= byte_length
     terminates by byte_length - index
 {
-    match index >= byte_length {
-        true -> {},
-        false -> {
+    match index < byte_length {
+        true -> {
             buffer[index] = false;
-            clear_bools_loop(buffer, index + 1u64, byte_length)
-        }
+        },
+        false -> {}
     };
+    transition index < byte_length {
+        true -> clear_bools_loop(buffer, index + 1u64, byte_length),
+        false -> {}
+    }
 }
 
 machine validate_csr_offsets_loop(
@@ -209,18 +215,11 @@ machine validate_csr_offsets_loop(
     requires block_count < succ_offsets.length && index <= block_count
     terminates by block_count - index
 {
-    let outcome: bool8 = match index >= block_count {
-        true -> true,
-        false -> {
-            let start: u64 = succ_offsets[index];
-            let end: u64 = succ_offsets[index + 1u64];
-            match start <= end && end <= edge_cap {
-                false -> false,
-                true -> validate_csr_offsets_loop(succ_offsets, edge_cap, block_count, index + 1u64)
-            }
-        }
-    };
-    outcome
+    transition {
+        index == block_count -> true,
+        succ_offsets[index] > succ_offsets[index + 1u64] || succ_offsets[index + 1u64] > edge_cap -> false,
+        _ -> validate_csr_offsets_loop(succ_offsets, edge_cap, block_count, index + 1u64)
+    }
 }
 
 machine validate_csr_targets_loop(
@@ -232,16 +231,11 @@ machine validate_csr_targets_loop(
     requires edge_end <= succ_targets.length && index <= edge_end
     terminates by edge_end - index
 {
-    let outcome: bool8 = match index >= edge_end {
-        true -> true,
-        false -> {
-            match succ_targets[index] < block_count {
-                false -> false,
-                true -> validate_csr_targets_loop(succ_targets, edge_end, block_count, index + 1u64)
-            }
-        }
-    };
-    outcome
+    transition {
+        index == edge_end -> true,
+        succ_targets[index] >= block_count -> false,
+        _ -> validate_csr_targets_loop(succ_targets, edge_end, block_count, index + 1u64)
+    }
 }
 
 machine validate_entries_loop(
@@ -252,16 +246,11 @@ machine validate_entries_loop(
     requires index <= entry_blocks.length
     terminates by entry_blocks.length - index
 {
-    let outcome: bool8 = match index >= entry_blocks.length {
-        true -> true,
-        false -> {
-            match entry_blocks[index] < block_count {
-                false -> false,
-                true -> validate_entries_loop(entry_blocks, block_count, index + 1u64)
-            }
-        }
-    };
-    outcome
+    transition {
+        index == entry_blocks.length -> true,
+        entry_blocks[index] >= block_count -> false,
+        _ -> validate_entries_loop(entry_blocks, block_count, index + 1u64)
+    }
 }
 
 machine any_effect_loop(
@@ -272,16 +261,11 @@ machine any_effect_loop(
     requires block_count <= has_effect.length && index <= block_count
     terminates by block_count - index
 {
-    let outcome: bool8 = match index >= block_count {
-        true -> false,
-        false -> {
-            match has_effect[index] {
-                true -> true,
-                false -> any_effect_loop(has_effect, block_count, index + 1u64)
-            }
-        }
-    };
-    outcome
+    transition {
+        index == block_count -> false,
+        has_effect[index] -> true,
+        _ -> any_effect_loop(has_effect, block_count, index + 1u64)
+    }
 }
 
 machine seed_reach_entries_loop(
@@ -297,21 +281,25 @@ machine seed_reach_entries_loop(
     ensures result <= worklist.length
     terminates by entry_blocks.length - index
 {
-    let outcome: u64 = match index >= entry_blocks.length {
-        true -> sp,
-        false -> {
-            let right: u64 = entry_blocks[index];
-            match right < block_count && !out_must_out[right] && sp < worklist.length {
+    let push: bool8 = match index < entry_blocks.length {
+        false -> false,
+        true -> {
+            let block: u64 = entry_blocks[index];
+            match block < block_count && !out_must_out[block] && sp < worklist.length {
+                false -> false,
                 true -> {
-                    out_must_out[right] = true;
-                    worklist[sp] = right;
-                    seed_reach_entries_loop(entry_blocks, block_count, out_must_out, worklist, index + 1u64, sp + 1u64)
-                },
-                false -> seed_reach_entries_loop(entry_blocks, block_count, out_must_out, worklist, index + 1u64, sp)
+                    out_must_out[block] = true;
+                    worklist[sp] = block;
+                    true
+                }
             }
         }
     };
-    outcome
+    transition {
+        index == entry_blocks.length -> sp,
+        push && sp < worklist.length -> seed_reach_entries_loop(entry_blocks, block_count, out_must_out, worklist, index + 1u64, sp + 1u64),
+        _ -> seed_reach_entries_loop(entry_blocks, block_count, out_must_out, worklist, index + 1u64, sp)
+    }
 }
 
 machine push_reach_succs_loop(
@@ -328,21 +316,25 @@ machine push_reach_succs_loop(
     ensures result <= worklist.length
     terminates by edge_end - edge_index
 {
-    let outcome: u64 = match edge_index >= edge_end {
-        true -> sp,
-        false -> {
-            let value: u64 = succ_targets[edge_index];
-            match value < block_count && !out_must_out[value] && sp < worklist.length {
+    let push: bool8 = match edge_index < edge_end {
+        false -> false,
+        true -> {
+            let block: u64 = succ_targets[edge_index];
+            match block < block_count && !out_must_out[block] && sp < worklist.length {
+                false -> false,
                 true -> {
-                    out_must_out[value] = true;
-                    worklist[sp] = value;
-                    push_reach_succs_loop(block_count, succ_targets, edge_index + 1u64, edge_end, out_must_out, worklist, sp + 1u64)
-                },
-                false -> push_reach_succs_loop(block_count, succ_targets, edge_index + 1u64, edge_end, out_must_out, worklist, sp)
+                    out_must_out[block] = true;
+                    worklist[sp] = block;
+                    true
+                }
             }
         }
     };
-    outcome
+    transition {
+        edge_index == edge_end -> sp,
+        push && sp < worklist.length -> push_reach_succs_loop(block_count, succ_targets, edge_index + 1u64, edge_end, out_must_out, worklist, sp + 1u64),
+        _ -> push_reach_succs_loop(block_count, succ_targets, edge_index + 1u64, edge_end, out_must_out, worklist, sp)
+    }
 }
 
 machine reach_dfs_loop(
@@ -359,27 +351,28 @@ machine reach_dfs_loop(
     requires sp <= worklist.length
     terminates by remaining_pops
 {
-    match sp == 0u64 || remaining_pops == 0u64 {
-        true -> {},
-        false -> {
-            let next_sp: u64 = sp - 1u64;
-            let unit_value: u64 = worklist[next_sp];
-            match unit_value < block_count {
-                false -> reach_dfs_loop(block_count, succ_offsets, succ_targets, out_must_out, worklist, next_sp, remaining_pops - 1u64),
+    let next_sp: u64 = match sp > 0u64 && remaining_pops > 0u64 {
+        false -> 0u64,
+        true -> {
+            let top: u64 = sp - 1u64;
+            let block: u64 = worklist[top];
+            match block < block_count {
+                false -> top,
                 true -> {
-                    let start: u64 = succ_offsets[unit_value];
-                    let end: u64 = succ_offsets[unit_value + 1u64];
+                    let start: u64 = succ_offsets[block];
+                    let end: u64 = succ_offsets[block + 1u64];
                     match start <= end && end <= succ_targets.length {
-                        false -> reach_dfs_loop(block_count, succ_offsets, succ_targets, out_must_out, worklist, next_sp, remaining_pops - 1u64),
-                        true -> {
-                            let pushed_sp: u64 = push_reach_succs_loop(block_count, succ_targets, start, end, out_must_out, worklist, next_sp);
-                            reach_dfs_loop(block_count, succ_offsets, succ_targets, out_must_out, worklist, pushed_sp, remaining_pops - 1u64)
-                        }
+                        false -> top,
+                        true -> push_reach_succs_loop(block_count, succ_targets, start, end, out_must_out, worklist, top)
                     }
                 }
             }
         }
     };
+    transition sp > 0u64 && remaining_pops > 0u64 && next_sp <= worklist.length {
+        false -> {},
+        true -> reach_dfs_loop(block_count, succ_offsets, succ_targets, out_must_out, worklist, next_sp, remaining_pops - 1u64)
+    }
 }
 
 machine seed_effect_free_entries_loop(
@@ -396,21 +389,25 @@ machine seed_effect_free_entries_loop(
     ensures result <= worklist.length
     terminates by entry_blocks.length - index
 {
-    let outcome: u64 = match index >= entry_blocks.length {
-        true -> sp,
-        false -> {
-            let right: u64 = entry_blocks[index];
-            match right < block_count && out_must_out[right] && !has_effect[right] && sp < worklist.length {
+    let push: bool8 = match index < entry_blocks.length {
+        false -> false,
+        true -> {
+            let block: u64 = entry_blocks[index];
+            match block < block_count && out_must_out[block] && !has_effect[block] && sp < worklist.length {
+                false -> false,
                 true -> {
-                    out_must_out[right] = false;
-                    worklist[sp] = right;
-                    seed_effect_free_entries_loop(entry_blocks, block_count, has_effect, out_must_out, worklist, index + 1u64, sp + 1u64)
-                },
-                false -> seed_effect_free_entries_loop(entry_blocks, block_count, has_effect, out_must_out, worklist, index + 1u64, sp)
+                    out_must_out[block] = false;
+                    worklist[sp] = block;
+                    true
+                }
             }
         }
     };
-    outcome
+    transition {
+        index == entry_blocks.length -> sp,
+        push && sp < worklist.length -> seed_effect_free_entries_loop(entry_blocks, block_count, has_effect, out_must_out, worklist, index + 1u64, sp + 1u64),
+        _ -> seed_effect_free_entries_loop(entry_blocks, block_count, has_effect, out_must_out, worklist, index + 1u64, sp)
+    }
 }
 
 machine push_effect_free_succs_loop(
@@ -428,21 +425,26 @@ machine push_effect_free_succs_loop(
     ensures result <= worklist.length
     terminates by edge_end - edge_index
 {
-    let outcome: u64 = match edge_index >= edge_end {
-        true -> sp,
-        false -> {
-            let value: u64 = succ_targets[edge_index];
-            match value < block_count && out_must_out[value] && !has_effect[value] && sp < worklist.length {
+    let push: bool8 = match edge_index < edge_end {
+        false -> false,
+        true -> {
+            let block: u64 = succ_targets[edge_index];
+            match block < block_count && out_must_out[block] && !has_effect[block] && sp < worklist.length {
+                false -> false,
                 true -> {
-                    out_must_out[value] = false;
-                    worklist[sp] = value;
-                    push_effect_free_succs_loop(block_count, succ_targets, edge_index + 1u64, edge_end, has_effect, out_must_out, worklist, sp + 1u64)
-                },
-                false -> push_effect_free_succs_loop(block_count, succ_targets, edge_index + 1u64, edge_end, has_effect, out_must_out, worklist, sp)
+                    out_must_out[block] = false;
+                    worklist[sp] = block;
+                    true
+                }
             }
         }
     };
-    outcome
+    transition {
+        edge_index == edge_end -> sp,
+        push && sp < worklist.length ->
+            push_effect_free_succs_loop(block_count, succ_targets, edge_index + 1u64, edge_end, has_effect, out_must_out, worklist, sp + 1u64),
+        _ -> push_effect_free_succs_loop(block_count, succ_targets, edge_index + 1u64, edge_end, has_effect, out_must_out, worklist, sp)
+    }
 }
 
 machine clear_effect_free_dfs_loop(
@@ -460,46 +462,28 @@ machine clear_effect_free_dfs_loop(
     requires sp <= worklist.length
     terminates by remaining_pops
 {
-    match sp == 0u64 || remaining_pops == 0u64 {
-        true -> {},
-        false -> {
-            let next_sp: u64 = sp - 1u64;
-            let unit_value: u64 = worklist[next_sp];
-            match unit_value < block_count {
-                false -> clear_effect_free_dfs_loop(block_count, succ_offsets, succ_targets, has_effect, out_must_out, worklist, next_sp, remaining_pops - 1u64),
+    let next_sp: u64 = match sp > 0u64 && remaining_pops > 0u64 {
+        false -> 0u64,
+        true -> {
+            let top: u64 = sp - 1u64;
+            let block: u64 = worklist[top];
+            match block < block_count {
+                false -> top,
                 true -> {
-                    let start: u64 = succ_offsets[unit_value];
-                    let end: u64 = succ_offsets[unit_value + 1u64];
+                    let start: u64 = succ_offsets[block];
+                    let end: u64 = succ_offsets[block + 1u64];
                     match start <= end && end <= succ_targets.length {
-                        false ->
-                            clear_effect_free_dfs_loop(
-                                block_count,
-                                succ_offsets,
-                                succ_targets,
-                                has_effect,
-                                out_must_out,
-                                worklist,
-                                next_sp,
-                                remaining_pops - 1u64
-                            ),
-                        true -> {
-                            let pushed_sp: u64 = push_effect_free_succs_loop(block_count, succ_targets, start, end, has_effect, out_must_out, worklist, next_sp);
-                            clear_effect_free_dfs_loop(
-                                block_count,
-                                succ_offsets,
-                                succ_targets,
-                                has_effect,
-                                out_must_out,
-                                worklist,
-                                pushed_sp,
-                                remaining_pops - 1u64
-                            )
-                        }
+                        false -> top,
+                        true -> push_effect_free_succs_loop(block_count, succ_targets, start, end, has_effect, out_must_out, worklist, top)
                     }
                 }
             }
         }
     };
+    transition sp > 0u64 && remaining_pops > 0u64 && next_sp <= worklist.length {
+        false -> {},
+        true -> clear_effect_free_dfs_loop(block_count, succ_offsets, succ_targets, has_effect, out_must_out, worklist, next_sp, remaining_pops - 1u64)
+    }
 }
 
 /// Caller-owned O(V + E) CSR variant of `compute_must_execute_completion_effect`
@@ -677,30 +661,28 @@ machine walk_reverse_cleanup_loop(
     reaches none
     terminates by remaining
 {
-    let outcome: ComponentWalkOutcome = match remaining == 0u64 {
-        true -> ComponentWalkOutcome {
+    let disposition: u8 = match remaining > 0u64 {
+        false -> FIELD_DISPOSITION_UNSUPPORTED,
+        true -> classify_component_field_disposition(fields[remaining - 1u64])
+    };
+    match remaining > 0u64 && disposition == FIELD_DISPOSITION_PROCESS && processed_count < out_order.length {
+        true -> {
+            out_order[processed_count] = fields[remaining - 1u64].field_id;
+        },
+        false -> {}
+    };
+    transition {
+        remaining == 0u64 -> ComponentWalkOutcome {
                 ok: true,
                 processed_count: processed_count,
                 skipped_erased_count: skipped_erased_count
             },
-        false -> {
-            let field_index: u64 = remaining - 1u64;
-            let field: ComponentFieldSpec = fields[field_index];
-            match classify_component_field_disposition(field) {
-                0u8 ->
-                    match processed_count < out_order.length {
-                        false -> ComponentWalkOutcome { ok: false, processed_count: 0u64, skipped_erased_count: 0u64 },
-                        true -> {
-                            out_order[processed_count] = field.field_id;
-                            walk_reverse_cleanup_loop(fields, field_index, processed_count + 1u64, skipped_erased_count, out_order)
-                        }
-                    },
-                1u8 -> walk_reverse_cleanup_loop(fields, field_index, processed_count, skipped_erased_count +| 1u64, out_order),
-                _ -> ComponentWalkOutcome { ok: false, processed_count: 0u64, skipped_erased_count: 0u64 }
-            }
-        }
-    };
-    outcome
+        disposition == FIELD_DISPOSITION_PROCESS && processed_count < out_order.length ->
+            walk_reverse_cleanup_loop(fields, remaining - 1u64, processed_count + 1u64, skipped_erased_count, out_order),
+        disposition == FIELD_DISPOSITION_SKIP_ERASED ->
+            walk_reverse_cleanup_loop(fields, remaining - 1u64, processed_count, skipped_erased_count +| 1u64, out_order),
+        _ -> ComponentWalkOutcome { ok: false, processed_count: 0u64, skipped_erased_count: 0u64 }
+    }
 }
 
 // Plan reverse-order field cleanup, skipping `StructuralFieldType::Erased` fields
@@ -724,20 +706,21 @@ machine walk_component_resolution_loop(
     reaches none
     terminates by fields.length - field_index
 {
-    let outcome: ComponentWalkOutcome = match field_index == fields.length {
-        true -> ComponentWalkOutcome {
+    let disposition: u8 = match field_index < fields.length {
+        true -> classify_component_field_disposition(fields[field_index]),
+        false -> FIELD_DISPOSITION_UNSUPPORTED
+    };
+    transition {
+        field_index == fields.length -> ComponentWalkOutcome {
                 ok: true,
                 processed_count: processed_count,
                 skipped_erased_count: skipped_erased_count
             },
-        false ->
-            match classify_component_field_disposition(fields[field_index]) {
-                0u8 -> walk_component_resolution_loop(fields, field_index + 1u64, processed_count +| 1u64, skipped_erased_count),
-                1u8 -> walk_component_resolution_loop(fields, field_index + 1u64, processed_count, skipped_erased_count +| 1u64),
-                _ -> ComponentWalkOutcome { ok: false, processed_count: 0u64, skipped_erased_count: 0u64 }
-            }
-    };
-    outcome
+        disposition == FIELD_DISPOSITION_PROCESS -> walk_component_resolution_loop(fields, field_index + 1u64, processed_count +| 1u64, skipped_erased_count),
+        disposition == FIELD_DISPOSITION_SKIP_ERASED ->
+            walk_component_resolution_loop(fields, field_index + 1u64, processed_count, skipped_erased_count +| 1u64),
+        _ -> ComponentWalkOutcome { ok: false, processed_count: 0u64, skipped_erased_count: 0u64 }
+    }
 }
 
 // Forward component resolution walk, skipping `StructuralFieldType::Erased` fields
@@ -748,4 +731,135 @@ public machine resolve_component_fields(
     reaches none
 {
     walk_component_resolution_loop(fields, 0u64, 0u64, 0u64)
+}
+
+// A region slot belongs to one resolved owned backing and path. A root
+// vacancy from extraction carries debt even when the value is copyable.
+public const WHOLE_AVAILABLE: u64 = 1u64;
+public const WHOLE_VACANT: u64 = 2u64;
+public const WHOLE_INITIALIZING: u64 = 3u64;
+public const WHOLE_WINDOW_VACANT: u64 = 6u64;
+
+public const EXTRACT: u64 = 0u64;
+public const RESTORE: u64 = 1u64;
+public const READ: u64 = 2u64;
+public const RETIRE: u64 = 3u64;
+public const RETURN: u64 = 4u64;
+public const JOIN: u64 = 5u64;
+public const TRANSFER: u64 = 6u64;
+
+public const UNAVAILABLE: u64 = 5u64;
+public const UNRESTORED: u64 = 6u64;
+public const CUSTODY: u64 = 7u64;
+public const CLAIM_FRONTIER: u64 = 8u64;
+public const LINEAR_REPLACEMENT: u64 = 9u64;
+
+// Dense backing slots outlive the loan carrier. The same frozen rows and
+// qualification slab are shared by every branch, only region handles flow.
+public data WholeHome [copy] {
+    backing: |paths|::Path;
+    principal: |policy|::Principal;
+    linear: bool8;
+    affine: bool8;
+    first: u64;
+    end: u64;
+    contract: |restoration|::WholeRestorationContract;
+}
+
+public machine prepare_whole_home(
+    backing: |paths|::Path,
+    principal: |policy|::Principal,
+    linear: bool8,
+    affine: bool8,
+    literal: bool8,
+    content_claim: bool8,
+    qualifications: @[|restoration|::Qualification],
+    first: u64,
+    end: u64,
+    segments: @[|types|::PathSegment],
+    catalog: @[|domains|::Domain],
+    members: @[u64]
+) -> WholeHome
+    requires first <= end && end <= qualifications.length
+{
+    let contract: |restoration|::WholeRestorationContract = |restoration|::whole_contract(
+        @qualifications[first..end],
+        segments.length,
+        catalog,
+        members,
+        literal,
+        content_claim
+    );
+    WholeHome {
+        backing: backing,
+        principal: principal,
+        linear: linear,
+        affine: affine,
+        first: first,
+        end: end,
+        contract: contract
+    }
+}
+
+public data WholeOperation [copy] {
+    kind: u64;
+    slot: u64;
+    selection: |paths|::Path;
+    partitioned: bool8;
+    value_access: u64;
+    partial_initializer: bool8;
+    overlaps_live_claim: bool8;
+    active_case: u64;
+    incoming_region: u64;
+}
+
+public machine check_whole_flow(
+    region: u64,
+    owner: WholeHome,
+    operation: WholeOperation
+) -> u64 {
+    let vacant: bool8 = region == WHOLE_WINDOW_VACANT;
+    let status: u64 = match {
+        region != WHOLE_AVAILABLE && region != WHOLE_VACANT && region != WHOLE_INITIALIZING && !vacant -> |restoration|::MALFORMED,
+        operation.kind == JOIN && vacant != (operation.incoming_region == WHOLE_WINDOW_VACANT) -> UNRESTORED,
+        operation.kind == JOIN && region != operation.incoming_region -> UNAVAILABLE,
+        operation.kind == JOIN -> WALK_OK,
+        operation.kind == RETURN || operation.kind == RETIRE -> {
+            match {
+                vacant -> UNRESTORED,
+                !owner.linear || region != WHOLE_AVAILABLE -> WALK_OK,
+                _ -> CUSTODY
+            }
+        },
+        operation.kind == EXTRACT || operation.kind == READ || operation.kind == TRANSFER -> {
+            match region == WHOLE_AVAILABLE && !operation.partitioned {
+                true -> WALK_OK,
+                false -> UNAVAILABLE
+            }
+        },
+        operation.kind == RESTORE && operation.partitioned -> UNAVAILABLE,
+        operation.kind == RESTORE && owner.linear && owner.backing.start == owner.backing.end && region == WHOLE_AVAILABLE -> LINEAR_REPLACEMENT,
+        operation.kind == RESTORE -> WALK_OK,
+        _ -> |restoration|::MALFORMED
+    };
+    status
+}
+
+public machine check_whole_exit(
+    homes: @[WholeHome],
+    regions: @[u64],
+    operation: WholeOperation,
+    index: u64
+) -> u64
+    requires homes.length == regions.length && index <= homes.length
+    terminates by homes.length - index
+{
+    let status: u64 = match index < homes.length {
+        true -> check_whole_flow(regions[index], homes[index], operation),
+        false -> WALK_OK
+    };
+    transition {
+        index == homes.length || status != WALK_OK -> status,
+        _ -> check_whole_exit(homes, regions, operation, index + 1u64)
+    }
 }

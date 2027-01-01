@@ -2,14 +2,28 @@
 // complexity extraction, and canonical Psi publication.
 
 use driver/complexity.omg;
+use driver/external_chi/compile_chi.omg as ext_compile;
 use driver/extracted_handoff.omg;
 use driver/handoff_publication.omg;
 use driver/program_waves.omg;
 use driver/wave_publication.omg;
 use {chi_to_lowered_program}/chi_to_lowered.omg;
+use {compiler_chi}/admission/admission.omg as chi_admission;
+use {compiler_chi}/admission/environment.omg as chi_env;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {system}/virtual_memory/virtual_memory.omg;
 
+public const CHI_COMPILE_OK: u8 = |ext_compile|::CHI_COMPILE_OK;
+public const CHI_COMPILE_ERR_DECODE: u8 = |ext_compile|::CHI_COMPILE_ERR_DECODE;
+public const CHI_COMPILE_ERR_ADMISSION: u8 = |ext_compile|::CHI_COMPILE_ERR_ADMISSION;
+public const CHI_COMPILE_ERR_ENV_MISMATCH: u8 = |ext_compile|::CHI_COMPILE_ERR_ENV_MISMATCH;
+public const CHI_COMPILE_ERR_LOWERING: u8 = |ext_compile|::CHI_COMPILE_ERR_LOWERING;
+public const CHI_COMPILE_ERR_STAGE06_REFUSED: u8 = |ext_compile|::CHI_COMPILE_ERR_STAGE06_REFUSED;
+public const CHI_COMPILE_ERR_STAGE07_PUBLISH: u8 = |ext_compile|::CHI_COMPILE_ERR_STAGE07_PUBLISH;
+public const CHI_COMPILE_ERR_CAPACITY: u8 = |ext_compile|::CHI_COMPILE_ERR_CAPACITY;
+public const CHI_COMPILE_ERR_OUTPUT_TOO_SMALL: u8 = |ext_compile|::CHI_COMPILE_ERR_OUTPUT_TOO_SMALL;
+
+public data ChiCompileOutcome = |ext_compile|::ChiCompileOutcome;
 public data ExtractedChiHandoff = |extracted_handoff|::ExtractedChiHandoff;
 public data ExtractedChiHandoffCreateOutcome = |extracted_handoff|::ExtractedChiHandoffCreateOutcome;
 public data HandoffPublishResult = |handoff_publication|::HandoffPublishResult;
@@ -49,4 +63,48 @@ public machine publish_extracted_handoff(
     reaches |virtual_memory|::OsPageMemory
 {
     |handoff_publication|::publish_extracted_handoff(handoff, output)
+}
+
+public machine compile_admitted_chi_to_psi(
+    admitted: @|chi_admission|::AdmittedChi,
+    environment: @|chi_env|::ReceivingEnvironment,
+    psi_output: @mutable [u8],
+    tag_output: @mutable [u8]
+) -> ChiCompileOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |ext_compile|::compile_admitted_chi_to_psi(admitted, environment, psi_output, tag_output)
+}
+
+public machine compile_chi_bytes_to_psi(
+    chi_bytes: @[u8],
+    environment: @|chi_env|::ReceivingEnvironment,
+    psi_output: @mutable [u8],
+    tag_output: @mutable [u8]
+) -> ChiCompileOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |ext_compile|::compile_chi_bytes_to_psi(chi_bytes, environment, psi_output, tag_output)
+}
+
+public machine compile_admitted_chi_to_psiart(
+    admitted: @|chi_admission|::AdmittedChi,
+    environment: @|chi_env|::ReceivingEnvironment,
+    psiart_output: @mutable [u8],
+    tag_output: @mutable [u8]
+) -> ChiCompileOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |ext_compile|::compile_admitted_chi_to_psiart(admitted, environment, psiart_output, tag_output)
+}
+
+public machine compile_chi_bytes_to_psiart(
+    chi_bytes: @[u8],
+    environment: @|chi_env|::ReceivingEnvironment,
+    psiart_output: @mutable [u8],
+    tag_output: @mutable [u8]
+) -> ChiCompileOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |ext_compile|::compile_chi_bytes_to_psiart(chi_bytes, environment, psiart_output, tag_output)
 }

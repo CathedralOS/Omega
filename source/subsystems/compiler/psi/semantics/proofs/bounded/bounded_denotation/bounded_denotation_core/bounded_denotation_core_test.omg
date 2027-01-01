@@ -1,3 +1,5 @@
+use {psi_proof_admission}/floating_point/float_meaning_and_denotation.omg as floats;
+use {psi_proof_admission}/floating_point/ieee_order_chains.omg as order;
 use subjects/flat_set_and_tier_scan.omg;
 use denotation/ieee_and_numerals.omg;
 use subjects/transport_rewrite.omg;
@@ -1950,4 +1952,148 @@ public machine test_integer_float_exact_witness_plan_and_tier()
     require_true(!|bounded_denotation_core|::bdc_plan_integer_float_exact_witness(128u16, true, true, false, false, 0u64, pow2_127_hi, fmt_f32).valid);
     require_true(!|bounded_denotation_core|::bdc_plan_integer_float_exact_witness(32u16, false, true, false, true, 1u64, 0u64, fmt_f32).valid);
     require_true(!|bounded_denotation_core|::bdc_plan_integer_float_exact_witness(32u16, true, true, false, true, 0u64, 0u64, fmt_f32).valid);
+}
+
+machine float_fact(
+    exact: bool8,
+    format_id: u32,
+    detail: u32,
+    left: u32,
+    right: u32
+) -> |bounded_denotation_core|::FloatFact {
+    |bounded_denotation_core|::FloatFact {
+        exact: exact,
+        format_id: format_id,
+        detail: detail,
+        left: left,
+        right: right
+    }
+}
+
+public machine test_float_integer_projection_and_transport()
+    satisfies BoundedDenotationCoreTests::run
+    crashes? Trap
+{
+    require_true(|flat_set_and_tier_scan|::tier_eq(
+        |bounded_denotation_core|::bdc_float_integer_conversion_required_tier(),
+        |flat_set_and_tier_scan|::IntegerTheoryTier::IeeeArith
+    ));
+    // f32 128, -129, -2^31, negative zero and f64 1.
+    let words: [u32; 10] = [
+        1124073472u32, 0u32, 3271622656u32, 0u32, 3472883712u32, 0u32, 2147483648u32, 0u32, 0u32, 1072693248u32
+    ];
+    let exact: |bounded_denotation_core|::FloatFact = float_fact(true, 0u32, 1u32, 7u32, 8u32);
+    let lower: |bounded_denotation_core|::FloatFact = float_fact(false, 0u32, 0u32, 2147483650u32, 7u32);
+    require_true(|bounded_denotation_core|::bdc_float_integer_conversion_projection(float_fact(false, 0u32, 2u32, 7u32, 7u32), exact, @words[..]) == 0u32);
+    require_true(|bounded_denotation_core|::bdc_float_integer_conversion_projection(float_fact(false, 0u32, 0u32, 7u32, 2147483648u32), exact, @words[..]) == 1u32);
+    require_true(|bounded_denotation_core|::bdc_float_integer_conversion_projection(lower, exact, @words[..]) == 2u32);
+    require_true(|bounded_denotation_core|::bdc_float_integer_conversion_projection(lower, float_fact(true, 0u32, 1u32, 7u32, 9u32), @words[..]) == |bounded_denotation_core|::NO_PROJECTION);
+    require_true(|bounded_denotation_core|::bdc_float_integer_conversion_projection(
+        float_fact(false, 0u32, 1u32, 2147483652u32, 7u32),
+        float_fact(true, 0u32, 1u32, 7u32, 32u32),
+        @words[..]
+    ) == 2u32);
+    let goal: |bounded_denotation_core|::FloatFact = float_fact(true, 1u32, 0u32, 7u32, 8u32);
+    let equality: |bounded_denotation_core|::FloatFact = float_fact(false, 1u32, 2u32, 2147483656u32, 7u32);
+    require_true(|bounded_denotation_core|::bdc_check_float_integer_conversion(goal, equality, float_fact(true, 1u32, 0u32, 2147483656u32, 8u32), @words[..]));
+    require_true(!|bounded_denotation_core|::bdc_check_float_integer_conversion(goal, equality, float_fact(true, 1u32, 0u32, 2147483656u32, 9u32), @words[..]));
+    require_true(!|bounded_denotation_core|::bdc_check_float_integer_conversion(
+        exact,
+        float_fact(false, 0u32, 2u32, 7u32, 2147483654u32),
+        float_fact(true, 0u32, 1u32, 2147483654u32, 8u32),
+        @words[..]
+    ));
+    // The computed comparison may swap equal operands, but never an ordered pair.
+    let swapped: |bounded_denotation_core|::FloatFact = float_fact(false, 1u32, 2u32, 8u32, 2147483656u32);
+    require_true(|bounded_denotation_core|::bdc_check_float_integer_conversion(float_fact(false, 1u32, 2u32, 7u32, 8u32), equality, swapped, @words[..]));
+    require_true(!|bounded_denotation_core|::bdc_check_float_integer_conversion(
+        float_fact(false, 1u32, 0u32, 7u32, 8u32),
+        equality,
+        float_fact(false, 1u32, 0u32, 8u32, 2147483656u32),
+        @words[..]
+    ));
+    require_true(!|bounded_denotation_core|::bdc_check_float_integer_conversion(
+        float_fact(true, 0u32, 1u32, 2147483650u32, 8u32),
+        float_fact(false, 0u32, 2u32, 2147483650u32, 2147483648u32),
+        float_fact(true, 0u32, 1u32, 2147483648u32, 8u32),
+        @words[..]
+    ));
+}
+
+public machine test_meaning_congruence_needs_equated_operands()
+    satisfies BoundedDenotationCoreTests::run
+    crashes? Trap
+{
+    require_true(|flat_set_and_tier_scan|::tier_eq(
+        |bounded_denotation_core|::bdc_float_meaning_normalization_required_tier(),
+        |flat_set_and_tier_scan|::IntegerTheoryTier::IeeeArith
+    ));
+    let source: [|floats|::FloatMeaningNode; 4] = [
+        |floats|::FloatMeaningNode {
+            kind: 0u8,
+            fmt: 0u8,
+            op: 0u8,
+            a: 0u16,
+            b: 0u16,
+            c: 0u16,
+            lit_bits: 0u64
+        },
+        |floats|::FloatMeaningNode {
+            kind: 0u8,
+            fmt: 0u8,
+            op: 0u8,
+            a: 1u16,
+            b: 0u16,
+            c: 0u16,
+            lit_bits: 0u64
+        },
+        |floats|::FloatMeaningNode {
+            kind: 2u8,
+            fmt: 1u8,
+            op: 0u8,
+            a: 0u16,
+            b: 0u16,
+            c: 0u16,
+            lit_bits: 0u64
+        },
+        |floats|::FloatMeaningNode {
+            kind: 2u8,
+            fmt: 1u8,
+            op: 0u8,
+            a: 1u16,
+            b: 0u16,
+            c: 0u16,
+            lit_bits: 0u64
+        }
+    ];
+    let premises: [|floats|::FloatMeaningEq; 1] = [|floats|::FloatMeaningEq { left: 0u16, right: 1u16 }];
+    let goal: |floats|::FloatMeaningEq = |floats|::FloatMeaningEq { left: 2u16, right: 3u16 };
+    mutable nodes: [|floats|::FloatMeaningNode; 12];
+    mutable classes: [|floats|::MeaningClass; 12];
+    require_true(|bounded_denotation_core|::bdc_check_float_meaning_normalization(@source[..], @premises[..], goal, @mutable nodes[..], @mutable classes[..]));
+    require_true(!|bounded_denotation_core|::bdc_check_float_meaning_normalization(
+        @source[..],
+        @premises[..0u64],
+        goal,
+        @mutable nodes[..],
+        @mutable classes[..]
+    ));
+}
+
+public machine test_ieee_chain_requires_strict_edge()
+    satisfies BoundedDenotationCoreTests::run
+    crashes? Trap
+{
+    require_true(|flat_set_and_tier_scan|::tier_eq(
+        |bounded_denotation_core|::bdc_ieee_float_order_chain_required_tier(),
+        |flat_set_and_tier_scan|::IntegerTheoryTier::IeeeArith
+    ));
+    let goal: |order|::IeeeOrderEdge = |order|::IeeeOrderEdge { kind: 0u8, format_id: 1u8, left: 1u32, right: 3u32 };
+    mutable edges: [|order|::IeeeOrderEdge; 2] = [
+        |order|::IeeeOrderEdge { kind: 2u8, format_id: 1u8, left: 2u32, right: 1u32 },
+        |order|::IeeeOrderEdge { kind: 0u8, format_id: 1u8, left: 2u32, right: 3u32 }
+    ];
+    require_true(|bounded_denotation_core|::bdc_check_ieee_float_order_chain(goal, @edges[..]));
+    edges[1].kind = 1u8;
+    require_true(!|bounded_denotation_core|::bdc_check_ieee_float_order_chain(goal, @edges[..]));
 }

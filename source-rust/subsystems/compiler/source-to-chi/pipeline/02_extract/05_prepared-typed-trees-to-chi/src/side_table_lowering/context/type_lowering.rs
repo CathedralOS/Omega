@@ -489,12 +489,14 @@ impl<'a> SideTableContext<'a> {
                 let (carrier, outer) = if length.is_some() {
                     (
                         Qualification {
+                            secrecy: qual.secrecy,
                             policy: qual.policy,
-                            ..Qualification::NONE
+                            domains: crate::body::DomainSet::EMPTY,
                         },
                         Qualification {
+                            secrecy: semantic_vocabulary::ScalarSecrecy::Public,
+                            policy: None,
                             domains: qual.domains,
-                            ..Qualification::NONE
                         },
                     )
                 } else {

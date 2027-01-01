@@ -1,3 +1,4 @@
+use data_oblivious_test.omg as timing_tests;
 use {omega}/build/dependency.omg;
 
 machine build(
@@ -6,4 +7,5 @@ machine build(
     builder.product = BuildProduct::Package { name: "backend_target" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
+    _ = builder.tests.group::<|timing_tests|::TimingTests::run, |timing_tests|::run_timing_test>();
 }

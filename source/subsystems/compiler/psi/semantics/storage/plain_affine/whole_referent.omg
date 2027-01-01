@@ -1,0 +1,96 @@
+use {plain_affine_walk_and_frontiers}/restoration_types.omg as types;
+use {plain_affine_walk_and_frontiers}/plain_affine_walk.omg as walk;
+use {plain_affine_walk_and_frontiers}/restoration.omg;
+use {plain_affine_walk_and_frontiers}/restoration_paths.omg as paths;
+use {plain_affine_walk_and_frontiers}/restoration_policy.omg as policy;
+use {plain_affine_walk_and_frontiers}/restoration_domains.omg as domains;
+use {psi_semantics_plain_affine_claims_and_indices}/store_frontier.omg as claims;
+
+// Validate before updating the resolved backing. Returning checks every
+// slot, including copyable homes with no later ordinary use.
+public machine walk_whole_referent(
+    homes: @[|walk|::WholeHome],
+    regions: @mutable [u64],
+    operation: |walk|::WholeOperation,
+    qualifications: @[|restoration|::Qualification],
+    value: @[|restoration|::Qualification],
+    segments: @[|types|::PathSegment],
+    catalog: @[|domains|::Domain],
+    members: @[u64],
+    changes: @[|restoration|::ReferenceChange],
+    rules: @[|policy|::Rule],
+    grants: @[|policy|::Grant],
+    calls: @[|policy|::Call],
+    pending: @mutable [bool8],
+    visited: @mutable [bool8],
+    expected: @[|claims|::ClaimPath],
+    actual: @[|claims|::ClaimPath],
+    cases: @[u64]
+) -> u64 {
+    let slot: u64 = operation.slot;
+    let result: u64 = match {
+        homes.length != regions.length -> |restoration|::MALFORMED,
+        operation.kind == |walk|::RETURN -> |walk|::check_whole_exit(homes, @regions[..], operation, 0u64),
+        slot >= homes.length || slot >= regions.length -> |restoration|::MALFORMED,
+        _ -> {
+            let region: u64 = regions[slot];
+            let owner: |walk|::WholeHome = homes[slot];
+            let flow: u64 = |walk|::check_whole_flow(region, owner, operation);
+            let taking: bool8 = operation.kind == |walk|::EXTRACT;
+            let status: u64 = match {
+                flow != |walk|::WALK_OK -> flow,
+                !taking && operation.kind != |walk|::RESTORE -> |walk|::WALK_OK,
+                !|paths|::valid(owner.backing, segments.length) || !|paths|::valid(operation.selection, segments.length) -> |restoration|::MALFORMED,
+                taking && operation.selection.start != operation.selection.end -> |restoration|::MALFORMED,
+                _ -> {
+                    let contract: |restoration|::WholeRestorationContract = owner.contract;
+                    let owned: bool8 = operation.value_access == |walk|::ACCESS_OWNED;
+                    match {
+                        (contract.flags & |restoration|::BYTE_LITERAL) != 0u8 -> |walk|::CUSTODY,
+                        (contract.flags & |restoration|::INCOMPLETE_CLOSURE) != 0u8 || operation.value_access > |walk|::ACCESS_WRITE_ONLY ->
+                            |restoration|::MALFORMED,
+                        !taking && owner.backing.start == owner.backing.end && region == |walk|::WHOLE_AVAILABLE && (contract.flags & |restoration|::HAS_CONTENT_PROJECTION) != 0u8 ->
+                            |restoration|::CONTENT,
+                        !taking && operation.partial_initializer && (owner.linear || contract.flags != 0u8) -> |walk|::CUSTODY,
+                        !taking && !owned && (owner.linear || owner.affine || (contract.flags & |restoration|::HAS_CONTENT_PROJECTION) != 0u8) ->
+                            |walk|::CUSTODY,
+                        !taking && !|claims|::validate_store_claim_frontier(expected, actual, cases, operation.active_case, operation.partial_initializer, true, owned, operation.overlaps_live_claim) ->
+                            |walk|::CLAIM_FRONTIER,
+                        contract.flags == 0u8 -> |walk|::WALK_OK,
+                        owner.first > owner.end || owner.end > qualifications.length -> |restoration|::MALFORMED,
+                        _ ->
+                            |restoration|::replay(
+                                @qualifications[owner.first..owner.end],
+                                owner.backing,
+                                value,
+                                operation.selection,
+                                taking,
+                                segments,
+                                catalog,
+                                members,
+                                changes,
+                                owner.principal,
+                                rules,
+                                grants,
+                                calls,
+                                pending,
+                                visited,
+                                0u64
+                            )
+                    }
+                }
+            };
+            let next_region: u64 = match {
+                status != |walk|::WALK_OK -> region,
+                taking -> |walk|::WHOLE_WINDOW_VACANT,
+                operation.kind == |walk|::RESTORE && operation.partial_initializer -> |walk|::WHOLE_INITIALIZING,
+                operation.kind == |walk|::RESTORE -> |walk|::WHOLE_AVAILABLE,
+                operation.kind == |walk|::RETIRE || operation.kind == |walk|::TRANSFER -> |walk|::WHOLE_VACANT,
+                _ -> region
+            };
+            regions[slot] = next_region;
+            status
+        }
+    };
+    result
+}

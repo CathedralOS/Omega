@@ -1,0 +1,555 @@
+use whole_referent.omg;
+use {plain_affine_walk_and_frontiers}/restoration_types.omg as types;
+use {plain_affine_walk_and_frontiers}/plain_affine_walk.omg as walk;
+use {plain_affine_walk_and_frontiers}/restoration.omg;
+use {plain_affine_walk_and_frontiers}/restoration_paths.omg as paths;
+use {plain_affine_walk_and_frontiers}/restoration_policy.omg as policy;
+use {plain_affine_walk_and_frontiers}/restoration_domains.omg as domains;
+use {psi_semantics_plain_affine_claims_and_indices}/store_frontier.omg as claims;
+
+public trait RestorationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine root(
+) -> |paths|::Path {
+    |paths|::Path { start: 0u64, end: 0u64 }
+}
+
+machine operation(
+    kind: u64
+) -> |walk|::WholeOperation {
+    |walk|::WholeOperation {
+        kind: kind,
+        slot: 0u64,
+        selection: root(),
+        partitioned: false,
+        value_access: |walk|::ACCESS_OWNED,
+        partial_initializer: false,
+        overlaps_live_claim: false,
+        active_case: 0u64,
+        incoming_region: |walk|::WHOLE_AVAILABLE
+    }
+}
+
+machine domain(
+    domain_id: u64,
+    required: u64,
+    content: bool8,
+    policy_rules: bool8
+) -> |types|::StructuralDomainDecl {
+    |types|::StructuralDomainDecl {
+        id: domain_id,
+        semantic_domain: domain_id,
+        carrier: 1u64,
+        required_start: 0u64,
+        required_len: required,
+        has_content_projection: content,
+        has_required_memberships: true,
+        has_establishment_routes: false,
+        access_policy_has_operation_rules: policy_rules
+    }
+}
+
+machine prepare(
+    slot: u64,
+    rows: @[|types|::StructuralDomainDecl],
+    members: @mutable [u64],
+    start: u64
+) -> |domains|::Domain
+    requires start <= members.length && slot < rows.length
+{
+    let required: [u64; 1] = [1u64];
+    mutable pending: [u64; 4];
+    mutable active: [u64; 2];
+    |domains|::prepare_domain(slot, rows, @required[..], false, false, @mutable pending[..], @mutable active[..], members, start)
+}
+
+data Observation [copy] {
+    code: u64;
+    region: u64;
+}
+
+machine apply(
+    backing: |paths|::Path,
+    region: u64,
+    action: |walk|::WholeOperation,
+    home: @[|restoration|::Qualification],
+    value: @[|restoration|::Qualification],
+    content: bool8,
+    rules: @[|policy|::Rule],
+    expected: @[|claims|::ClaimPath],
+    actual: @[|claims|::ClaimPath]
+) -> Observation {
+    let rows: [|types|::StructuralDomainDecl; 2] = [
+        domain(1u64, 0u64, content, rules.length != 0u64),
+        domain(2u64, 1u64, false, false)
+    ];
+    mutable members: [u64; 3];
+    let parent: |domains|::Domain = prepare(0u64, @rows[..], @mutable members[..], 0u64);
+    let child: |domains|::Domain = prepare(1u64, @rows[..], @mutable members[..], 1u64);
+    let catalog: [|domains|::Domain; 2] = [parent, child];
+    let segments: [|types|::PathSegment; 3] = [
+        |types|::PathSegment { kind: |types|::SEG_FIELD, value: 1u64 },
+        |types|::PathSegment { kind: |types|::SEG_FIELD, value: 2u64 },
+        |types|::PathSegment { kind: |types|::SEG_FIELD, value: 1u64 }
+    ];
+    let changes: [|restoration|::ReferenceChange; 0] = [];
+    let grants: [|policy|::Grant; 0] = [];
+    let calls: [|policy|::Call; 0] = [];
+    let cases: [u64; 0] = [];
+    mutable pending: [bool8; 1];
+    mutable visited: [bool8; 1];
+    let principal: |policy|::Principal = |policy|::Principal { machine_id: 1u64, entry: false, parameter: true };
+    let homes: [|walk|::WholeHome; 1] = [|walk|::prepare_whole_home(backing, principal, true, false, false, false, home, 0u64, home.length, @segments[..], @catalog[..], @members[..])];
+    mutable regions: [u64; 1] = [region];
+    let code: u64 = |whole_referent|::walk_whole_referent(
+        @homes[..],
+        @mutable regions[..],
+        action,
+        home,
+        value,
+        @segments[..],
+        @catalog[..],
+        @members[..],
+        @changes[..],
+        rules,
+        @grants[..],
+        @calls[..],
+        @mutable pending[..],
+        @mutable visited[..],
+        expected,
+        actual,
+        @cases[..]
+    );
+    Observation { code: code, region: regions[0u64] }
+}
+
+machine plain(
+    region: u64,
+    action: |walk|::WholeOperation
+) -> Observation {
+    let empty: [|restoration|::Qualification; 0] = [];
+    let rules: [|policy|::Rule; 0] = [];
+    let none_held: [|claims|::ClaimPath; 0] = [];
+    apply(root(), region, action, @empty[..], @empty[..], false, @rules[..], @none_held[..], @none_held[..])
+}
+
+public machine linear_window()
+    satisfies RestorationTests::run
+    crashes? Trap
+{
+    let tracking: |walk|::RootTracking = |walk|::classify_root_tracking(true, true, false, false, false, true, true, false, false, false, false, true);
+    check(tracking.needs_region);
+    let moved: Observation = plain(|walk|::WHOLE_AVAILABLE, operation(|walk|::EXTRACT));
+    check(moved.code == |walk|::WALK_OK && moved.region == |walk|::WHOLE_WINDOW_VACANT);
+    check(plain(moved.region, operation(|walk|::RETURN)).code == |walk|::UNRESTORED);
+    check(plain(moved.region, operation(|walk|::RETIRE)).code == |walk|::UNRESTORED);
+    check(plain(moved.region, operation(|walk|::READ)).code == |walk|::UNAVAILABLE);
+    check(plain(moved.region, operation(|walk|::EXTRACT)).code == |walk|::UNAVAILABLE);
+    mutable arrival: |walk|::WholeOperation = operation(|walk|::JOIN);
+    check(plain(moved.region, arrival).code == |walk|::UNRESTORED);
+    arrival.incoming_region = moved.region;
+    check(plain(moved.region, arrival).code == |walk|::WALK_OK);
+    check(plain(|walk|::WHOLE_AVAILABLE, arrival).code == |walk|::UNRESTORED);
+    mutable store: |walk|::WholeOperation = operation(|walk|::RESTORE);
+    check(plain(|walk|::WHOLE_AVAILABLE, store).code == |walk|::LINEAR_REPLACEMENT);
+    store.value_access = |walk|::ACCESS_SHARED;
+    check(plain(moved.region, store).code == |walk|::CUSTODY);
+    store.value_access = |walk|::ACCESS_OWNED;
+    store.partial_initializer = true;
+    check(plain(moved.region, store).code == |walk|::CUSTODY);
+    store.partial_initializer = false;
+    let restored: Observation = plain(moved.region, store);
+    check(restored.code == |walk|::WALK_OK && restored.region == |walk|::WHOLE_AVAILABLE);
+    check(plain(restored.region, operation(|walk|::READ)).code == |walk|::WALK_OK);
+    let transferred: Observation = plain(restored.region, operation(|walk|::TRANSFER));
+    check(transferred.code == |walk|::WALK_OK);
+    check(plain(transferred.region, operation(|walk|::RETURN)).code == |walk|::WALK_OK);
+    check(plain(moved.region, operation(|walk|::TRANSFER)).code == |walk|::UNAVAILABLE);
+}
+
+machine qualified(
+    kind: u64,
+    domain_id: u64,
+    path: |paths|::Path
+) -> |restoration|::Qualification {
+    |restoration|::Qualification { kind: kind, domain: domain_id, path: path }
+}
+
+machine verify(
+    backing: |paths|::Path,
+    action: |walk|::WholeOperation,
+    home: @[|restoration|::Qualification],
+    value: @[|restoration|::Qualification],
+    content: bool8,
+    rules: @[|policy|::Rule]
+) -> u64 {
+    let empty: [|claims|::ClaimPath; 0] = [];
+    let region: u64 = match action.kind == |walk|::EXTRACT {
+        true -> |walk|::WHOLE_AVAILABLE,
+        false -> |walk|::WHOLE_WINDOW_VACANT
+    };
+    let outcome: Observation = apply(backing, region, action, home, value, content, rules, @empty[..], @empty[..]);
+    outcome.code
+}
+
+public machine qualifications()
+    satisfies RestorationTests::run
+    crashes? Trap
+{
+    let first: |paths|::Path = |paths|::Path { start: 0u64, end: 1u64 };
+    let second: |paths|::Path = |paths|::Path { start: 1u64, end: 2u64 };
+    let rules: [|policy|::Rule; 0] = [];
+    let home: [|restoration|::Qualification; 3] = [
+        qualified(|restoration|::PROJECTED, 1u64, first),
+        qualified(|restoration|::ADDITIONAL, 1u64, second),
+        qualified(|restoration|::ESTABLISHED, 1u64, root())
+    ];
+    let supplied: [|restoration|::Qualification; 3] = [
+        qualified(|restoration|::PROJECTED, 2u64, |paths|::Path { start: 2u64, end: 3u64 }),
+        qualified(|restoration|::PROJECTED, 1u64, second),
+        qualified(|restoration|::WHOLE, 1u64, root())
+    ];
+    mutable store: |walk|::WholeOperation = operation(|walk|::RESTORE);
+    check(verify(root(), store, @home[..], @supplied[..], false, @rules[..]) == |restoration|::ACCEPT);
+    check(verify(root(), store, @home[..], @supplied[1u64..], false, @rules[..]) == |restoration|::MISSING);
+    check(verify(root(), store, @home[..2u64], @supplied[..1u64], false, @rules[..]) == |restoration|::MISSING);
+    check(verify(root(), store, @home[..], @supplied[..2u64], false, @rules[..]) == |restoration|::MISSING);
+
+    check(verify(first, store, @home[..], @supplied[2u64..], false, @rules[..]) == |restoration|::ACCEPT);
+    store.selection = first;
+    check(verify(first, store, @home[..], @supplied[..1u64], false, @rules[..]) == |restoration|::ACCEPT);
+    store.selection = second;
+    check(verify(first, store, @home[..], @supplied[..1u64], false, @rules[..]) == |restoration|::MISSING);
+}
+
+public machine conserved_content_and_policy()
+    satisfies RestorationTests::run
+    crashes? Trap
+{
+    let home: [|restoration|::Qualification; 1] = [qualified(|restoration|::WHOLE, 2u64, root())];
+    let empty: [|restoration|::Qualification; 0] = [];
+    let take: |walk|::WholeOperation = operation(|walk|::EXTRACT);
+    let store: |walk|::WholeOperation = operation(|walk|::RESTORE);
+    mutable rules: [|policy|::Rule; 1] = [|policy|::Rule { domain: 1u64, kind: |policy|::STABLE, path: root(), has_path: true, binding_private: false, allow_take: true, allow_write: true }];
+    check(verify(root(), take, @home[..], @empty[..], false, @rules[..]) == |restoration|::ACCEPT);
+    check(verify(root(), take, @home[..], @empty[..], true, @rules[..]) == |restoration|::CONTENT);
+    check(verify(root(), store, @home[..], @empty[..], true, @rules[..]) == |restoration|::CONTENT);
+    check(verify(root(), take, @home[..], @home[..], true, @rules[..]) == |restoration|::ACCEPT);
+    check(verify(root(), store, @home[..], @home[..], true, @rules[..]) == |restoration|::ACCEPT);
+    rules[0u64].allow_take = false;
+    check(verify(root(), take, @home[..], @home[..], true, @rules[..]) == |restoration|::DENIED);
+    check(verify(root(), store, @home[..], @home[..], true, @rules[..]) == |restoration|::ACCEPT);
+    rules[0u64].allow_write = false;
+    check(verify(root(), store, @home[..], @home[..], true, @rules[..]) == |restoration|::DENIED);
+    rules[0u64].kind = |policy|::READER;
+    check(verify(root(), take, @home[..], @home[..], true, @rules[..]) == |restoration|::DENIED);
+    check(verify(root(), store, @home[..], @home[..], true, @rules[..]) == |restoration|::ACCEPT);
+    rules[0u64].kind = |policy|::WRITER;
+    check(verify(root(), store, @home[..], @home[..], true, @rules[..]) == |restoration|::DENIED);
+}
+
+public machine claim_custody()
+    satisfies RestorationTests::run
+    crashes? Trap
+{
+    let empty: [|restoration|::Qualification; 0] = [];
+    let rules: [|policy|::Rule; 0] = [];
+    let required: [|claims|::ClaimPath; 1] = [|claims|::ClaimPath { path_tag: 7u64, leading_case: 0u64, nested_case: false }];
+    let store: |walk|::WholeOperation = operation(|walk|::RESTORE);
+    let vacant: u64 = |walk|::WHOLE_WINDOW_VACANT;
+    let refused: Observation = apply(root(), vacant, store, @empty[..], @empty[..], false, @rules[..], @required[..], @required[..0u64]);
+    check(refused.code == |walk|::CLAIM_FRONTIER && refused.region == vacant);
+    let repaired: Observation = apply(root(), vacant, store, @empty[..], @empty[..], false, @rules[..], @required[..], @required[..]);
+    check(repaired.code == |walk|::WALK_OK && repaired.region == |walk|::WHOLE_AVAILABLE);
+}
+
+public machine policy_lineage()
+    satisfies RestorationTests::run
+    crashes? Trap
+{
+    let segments: [|types|::PathSegment; 0] = [];
+    mutable subject: |policy|::Principal = |policy|::Principal { machine_id: 1u64, entry: false, parameter: true };
+    let rules: [|policy|::Rule; 1] = [|policy|::Rule { domain: 1u64, kind: |policy|::WRITER, path: root(), has_path: true, binding_private: false, allow_take: false, allow_write: false }];
+    let grants: [|policy|::Grant; 1] = [|policy|::Grant { rule: 0u64, machine_id: 3u64 }];
+    let calls: [|policy|::Call; 3] = [
+        |policy|::Call { caller: 2u64, callee: 1u64, entry_caller: false },
+        |policy|::Call { caller: 3u64, callee: 2u64, entry_caller: true },
+        |policy|::Call { caller: 4u64, callee: 2u64, entry_caller: true }
+    ];
+    mutable pending: [bool8; 3];
+    mutable visited: [bool8; 3];
+    check(|policy|::permits(
+        1u64,
+        false,
+        false,
+        root(),
+        @segments[..],
+        subject,
+        @rules[..],
+        @grants[..],
+        @calls[..2u64],
+        @mutable pending[..],
+        @mutable visited[..],
+        0u64
+    ));
+    check(!|policy|::permits(
+        1u64,
+        false,
+        false,
+        root(),
+        @segments[..],
+        subject,
+        @rules[..],
+        @grants[..],
+        @calls[..],
+        @mutable pending[..],
+        @mutable visited[..],
+        0u64
+    ));
+    subject.parameter = false;
+    check(!|policy|::permits(
+        1u64,
+        false,
+        false,
+        root(),
+        @segments[..],
+        subject,
+        @rules[..],
+        @grants[..],
+        @calls[..2u64],
+        @mutable pending[..],
+        @mutable visited[..],
+        0u64
+    ));
+    subject.machine_id = 3u64;
+    check(|policy|::permits(
+        1u64,
+        false,
+        false,
+        root(),
+        @segments[..],
+        subject,
+        @rules[..],
+        @grants[..],
+        @calls[..],
+        @mutable pending[..],
+        @mutable visited[..],
+        0u64
+    ));
+}
+
+public machine malformed_closure()
+    satisfies RestorationTests::run
+    crashes? Trap
+{
+    let cyclic: [|types|::StructuralDomainDecl; 1] = [domain(1u64, 1u64, false, false)];
+    mutable members: [u64; 2];
+    let invalid: |domains|::Domain = prepare(0u64, @cyclic[..], @mutable members[..], 0u64);
+    check(!invalid.complete);
+    let absent: [|restoration|::Qualification; 1] = [qualified(|restoration|::WHOLE, 3u64, root())];
+    let rules: [|policy|::Rule; 0] = [];
+    check(verify(root(), operation(|walk|::EXTRACT), @absent[..], @absent[..], false, @rules[..]) == |restoration|::MALFORMED);
+}
+
+machine step(
+    homes: @[|walk|::WholeHome],
+    regions: @mutable [u64],
+    kind: u64,
+    slot: u64
+) -> u64 {
+    let empty: [|restoration|::Qualification; 0] = [];
+    let segments: [|types|::PathSegment; 0] = [];
+    let catalog: [|domains|::Domain; 0] = [];
+    let members: [u64; 0] = [];
+    let changes: [|restoration|::ReferenceChange; 0] = [];
+    let rules: [|policy|::Rule; 0] = [];
+    let grants: [|policy|::Grant; 0] = [];
+    let calls: [|policy|::Call; 0] = [];
+    let claims_held: [|claims|::ClaimPath; 0] = [];
+    mutable pending: [bool8; 1];
+    mutable visited: [bool8; 1];
+    mutable action: |walk|::WholeOperation = operation(kind);
+    action.slot = slot;
+    |whole_referent|::walk_whole_referent(
+        homes,
+        regions,
+        action,
+        @empty[..],
+        @empty[..],
+        @segments[..],
+        @catalog[..],
+        @members[..],
+        @changes[..],
+        @rules[..],
+        @grants[..],
+        @calls[..],
+        @mutable pending[..],
+        @mutable visited[..],
+        @claims_held[..],
+        @claims_held[..],
+        @members[..]
+    )
+}
+
+public machine repair_only_the_captured_home()
+    satisfies RestorationTests::run
+    crashes? Trap
+{
+    let empty: [|restoration|::Qualification; 0] = [];
+    let segments: [|types|::PathSegment; 0] = [];
+    let catalog: [|domains|::Domain; 0] = [];
+    let members: [u64; 0] = [];
+    let principal: |policy|::Principal = |policy|::Principal { machine_id: 1u64, entry: false, parameter: false };
+    let owner: |walk|::WholeHome = |walk|::prepare_whole_home(
+        root(),
+        principal,
+        false,
+        false,
+        false,
+        false,
+        @empty[..],
+        0u64,
+        0u64,
+        @segments[..],
+        @catalog[..],
+        @members[..]
+    );
+    let literal: |walk|::WholeHome = |walk|::prepare_whole_home(
+        root(),
+        principal,
+        false,
+        false,
+        true,
+        false,
+        @empty[..],
+        0u64,
+        0u64,
+        @segments[..],
+        @catalog[..],
+        @members[..]
+    );
+    let homes: [|walk|::WholeHome; 3] = [owner, owner, literal];
+    mutable regions: [u64; 3] = [
+        |walk|::WHOLE_AVAILABLE,
+        |walk|::WHOLE_AVAILABLE,
+        |walk|::WHOLE_AVAILABLE
+    ];
+    check(step(@homes[..], @mutable regions[..], |walk|::EXTRACT, 2u64) == |walk|::CUSTODY);
+    check(step(@homes[..], @mutable regions[..], |walk|::EXTRACT, 1u64) == |walk|::WALK_OK);
+    check(step(@homes[..], @mutable regions[..], |walk|::RESTORE, 0u64) == |walk|::WALK_OK);
+    check(step(@homes[..], @mutable regions[..], |walk|::READ, 0u64) == |walk|::WALK_OK);
+    check(step(@homes[..], @mutable regions[..], |walk|::READ, 1u64) == |walk|::UNAVAILABLE);
+    check(step(@homes[..], @mutable regions[..], |walk|::RETURN, 0u64) == |walk|::UNRESTORED);
+    check(step(@homes[..], @mutable regions[..], |walk|::RESTORE, 1u64) == |walk|::WALK_OK);
+    check(step(@homes[..], @mutable regions[..], |walk|::RETURN, 0u64) == |walk|::WALK_OK);
+}
+
+public machine erasure_only_relaxes_plain_whole_predicates()
+    satisfies RestorationTests::run
+    crashes? Trap
+{
+    let rows: [|types|::StructuralDomainDecl; 1] = [domain(1u64, 0u64, false, false)];
+    mutable members: [u64; 1];
+    let catalog: [|domains|::Domain; 1] = [prepare(0u64, @rows[..], @mutable members[..], 0u64)];
+    let empty: [|restoration|::Qualification; 0] = [];
+    let home: [|restoration|::Qualification; 2] = [
+        qualified(|restoration|::WHOLE, 1u64, root()),
+        qualified(|restoration|::ADDITIONAL, 1u64, root())
+    ];
+    let segments: [|types|::PathSegment; 0] = [];
+    let changes: [|restoration|::ReferenceChange; 1] = [|restoration|::ReferenceChange { domain: 1u64, source_referent: true, destination_referent: false }];
+    let rules: [|policy|::Rule; 0] = [];
+    let grants: [|policy|::Grant; 0] = [];
+    let calls: [|policy|::Call; 0] = [];
+    let principal: |policy|::Principal = |policy|::Principal { machine_id: 1u64, entry: false, parameter: true };
+    mutable pending: [bool8; 1];
+    mutable visited: [bool8; 1];
+    check(|restoration|::replay(
+        @home[..1u64],
+        root(),
+        @empty[..],
+        root(),
+        false,
+        @segments[..],
+        @catalog[..],
+        @members[..],
+        @changes[..],
+        principal,
+        @rules[..],
+        @grants[..],
+        @calls[..],
+        @mutable pending[..],
+        @mutable visited[..],
+        0u64
+    ) == |restoration|::ACCEPT);
+    check(|restoration|::replay(
+        @home[..],
+        root(),
+        @empty[..],
+        root(),
+        false,
+        @segments[..],
+        @catalog[..],
+        @members[..],
+        @changes[..],
+        principal,
+        @rules[..],
+        @grants[..],
+        @calls[..],
+        @mutable pending[..],
+        @mutable visited[..],
+        0u64
+    ) == |restoration|::MISSING);
+    check(|restoration|::replay(
+        @home[..1u64],
+        root(),
+        @empty[..],
+        root(),
+        false,
+        @segments[..],
+        @catalog[..],
+        @members[..],
+        @changes[..0u64],
+        principal,
+        @rules[..],
+        @grants[..],
+        @calls[..],
+        @mutable pending[..],
+        @mutable visited[..],
+        0u64
+    ) == |restoration|::MISSING);
+}
+
+public machine array_projection_direction()
+    satisfies RestorationTests::run
+    crashes? Trap
+{
+    let segments: [|types|::PathSegment; 3] = [
+        |types|::PathSegment { kind: |types|::SEG_ALL_ELEMENTS, value: 0u64 },
+        |types|::PathSegment { kind: |types|::SEG_FIXED_INDEX, value: 3u64 },
+        |types|::PathSegment { kind: |types|::SEG_FIELD, value: 3u64 }
+    ];
+    let all: |paths|::Path = |paths|::Path { start: 0u64, end: 1u64 };
+    let fixed: |paths|::Path = |paths|::Path { start: 1u64, end: 2u64 };
+    let nested: |paths|::Path = |paths|::Path { start: 1u64, end: 3u64 };
+    check(|paths|::selects(@segments[..], all, fixed));
+    check(!|paths|::selects(@segments[..], fixed, all));
+    check(|paths|::policy_applies(@segments[..], all, nested));
+    check(!|paths|::selects(@segments[..], all, nested));
+}

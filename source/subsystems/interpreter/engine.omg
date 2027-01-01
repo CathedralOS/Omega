@@ -3145,6 +3145,11 @@ machine exec_terminator_mode(
             let frame_operations_remaining: u64 = frames_read_only[frame_index].ops_remaining;
             let frame_no_normal: bool8 = frames_read_only[frame_index].no_normal;
             let frame_term_tag: u8 = frames_read_only[frame_index].term_tag;
+            let returns_secret: bool8 = frames_read_only[frame_index].returns_secret;
+            let expects_secret: bool8 = match frame_index == 0 {
+                true -> false,
+                false -> frames_read_only[frame_index - 1].expects_secret
+            };
             let machines: @[|catalog|::MachineEntryRow] = |storage|::catalog_machines_prefix(catalog_buffers, count);
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: frame_operation_offset };
             let use_indexed_term: bool8 = immutable_module && interpreter.all_machines_indexed && frame_term_tag != 0u8;
@@ -3204,10 +3209,7 @@ machine exec_terminator_mode(
                                     };
                                     let got: |storage|::ScalarLookupResult = |storage|::frame_read_classified(interpreter, value_id_read.value);
                                     let secret: bool8 = |storage|::is_secret(interpreter, value_id_read.value);
-                                    let return_ok: bool8 = secret == frames_read_only[frame_index].returns_secret && match frame_index == 0 {
-                                        true -> !secret,
-                                        false -> secret == frames_read_only[frame_index - 1].expects_secret
-                                    };
+                                    let return_ok: bool8 = secret == returns_secret && secret == expects_secret;
                                     match cleanup_count.status == |codec|::CODEC_OK && got.found && return_ok && !frame_no_normal {
                                         false -> yield_op(RunEvent::Malformed { code: 123u8 }),
                                         true ->

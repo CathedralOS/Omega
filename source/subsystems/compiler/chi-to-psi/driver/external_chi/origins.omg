@@ -1,0 +1,420 @@
+// Cold diagnostic provenance side table mapping synthetic `OperationOrigin` /
+// `ExitOrigin` coordinates carried through Stage 05/06 back to external
+// `ChiOrigin` records (`None`, `SourceSpan`, or `GeneratorLocation { guest_pc,
+// op_index, tag }`).
+//
+// Zero fixed-capacity arrays and zero `MAX_*` constants: all origin entries,
+// tag bytes, and per-machine/block/instruction slots live in growable
+// `DynamicBuffer<T>` arenas.
+
+use {checked_program}/checked_program_verdict.omg as cverdict;
+use {compiler_chi}/ir.omg as chi_ir;
+use {compiler_chi}/vocabulary.omg as chi_vocab;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Dedicated synthetic `SourceId` sentinels reserved for external Chi origins.
+public const CHI_ORIGIN_SOURCE_ID_U16: u16 = 49153u16;
+public const CHI_ORIGIN_SOURCE_ID_U32: u32 = 49153u32;
+
+public data ChiOriginRecord [copy] {
+    origin: |chi_vocab|::ChiOrigin;
+    tag_offset: u32;
+    tag_len: u32;
+}
+
+public data ChiOriginResolved [copy] {
+    found: bool8;
+    origin: |chi_vocab|::ChiOrigin;
+    tag_offset: u32;
+    tag_len: u32;
+}
+
+public data ChiOriginTable [linear] {
+    entries: |dynamic_buffer|::DynamicBuffer<ChiOriginRecord>;
+    tag_bytes: |dynamic_buffer|::DynamicBuffer<u8>;
+    machine_origin_slots: |dynamic_buffer|::DynamicBuffer<u32>;
+    block_origin_slots: |dynamic_buffer|::DynamicBuffer<u32>;
+    inst_origin_slots: |dynamic_buffer|::DynamicBuffer<u32>;
+}
+
+public data ChiOriginTableOutcome {
+    case Ok(table: ChiOriginTable);
+    case Failed;
+}
+
+public machine origin_resolved_none(
+) -> ChiOriginResolved
+    reaches none
+{
+    ChiOriginResolved {
+        found: false,
+        origin: |chi_vocab|::origin_none(),
+        tag_offset: 0u32,
+        tag_len: 0u32
+    }
+}
+
+public machine origin_table_create(
+) -> ChiOriginTableOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ChiOriginTableOutcome = match |dynamic_buffer|::allocate::<ChiOriginRecord>(16u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> ChiOriginTableOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as entries } ->
+            match |dynamic_buffer|::allocate::<u8>(64u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<ChiOriginRecord>(move entries);
+                    ChiOriginTableOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as tag_bytes } ->
+                    match |dynamic_buffer|::allocate::<u32>(16u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u8>(move tag_bytes);
+                            |dynamic_buffer|::release::<ChiOriginRecord>(move entries);
+                            ChiOriginTableOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as machine_origin_slots } ->
+                            match |dynamic_buffer|::allocate::<u32>(32u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u32>(move machine_origin_slots);
+                                    |dynamic_buffer|::release::<u8>(move tag_bytes);
+                                    |dynamic_buffer|::release::<ChiOriginRecord>(move entries);
+                                    ChiOriginTableOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as block_origin_slots } ->
+                                    match |dynamic_buffer|::allocate::<u32>(64u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u32>(move block_origin_slots);
+                                            |dynamic_buffer|::release::<u32>(move machine_origin_slots);
+                                            |dynamic_buffer|::release::<u8>(move tag_bytes);
+                                            |dynamic_buffer|::release::<ChiOriginRecord>(move entries);
+                                            ChiOriginTableOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as inst_origin_slots } ->
+                                            ChiOriginTableOutcome::Ok {
+                                                table: ChiOriginTable {
+                                                    entries: move entries,
+                                                    tag_bytes: move tag_bytes,
+                                                    machine_origin_slots: move machine_origin_slots,
+                                                    block_origin_slots: move block_origin_slots,
+                                                    inst_origin_slots: move inst_origin_slots
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine origin_table_release(
+    table: ChiOriginTable
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        entries,
+        tag_bytes,
+        machine_origin_slots,
+        block_origin_slots,
+        inst_origin_slots
+    } = move table;
+    |dynamic_buffer|::release::<u32>(move inst_origin_slots);
+    |dynamic_buffer|::release::<u32>(move block_origin_slots);
+    |dynamic_buffer|::release::<u32>(move machine_origin_slots);
+    |dynamic_buffer|::release::<u8>(move tag_bytes);
+    |dynamic_buffer|::release::<ChiOriginRecord>(move entries);
+}
+
+// Interns a non-empty `ChiOrigin` into a deterministic 1-based slot ID.
+// Returns `0u32` for `ORIGIN_NONE` or on allocation overflow.
+public machine origin_table_intern(
+    table: @mutable ChiOriginTable,
+    origin: |chi_vocab|::ChiOrigin,
+    module: @|chi_ir|::ChiModule
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u32 = match origin.kind == |chi_vocab|::ORIGIN_NONE {
+        true -> 0u32,
+        false -> {
+            let existing_entries: @[ChiOriginRecord] = |dynamic_buffer|::as_slice::<ChiOriginRecord>(@table.entries);
+            let existing_slot: u32 = find_existing(existing_entries, origin, 0u64);
+            match existing_slot != 0u32 {
+                true -> existing_slot,
+                false -> append_origin(table, origin, module)
+            }
+        }
+    };
+    outcome
+
+    machine find_existing(
+        records: @[ChiOriginRecord],
+        needle: |chi_vocab|::ChiOrigin,
+        cursor: u64
+    ) -> u32
+        requires cursor <= records.length
+        terminates by records.length - cursor
+        reaches none
+    {
+        let found: u32 = match cursor >= records.length || cursor >= 4294967294u64 {
+            true -> 0u32,
+            false ->
+                match |chi_vocab|::origins_equal(records[cursor].origin, needle) {
+                    true -> (cursor + 1u64) as u32,
+                    false -> find_existing(records, needle, cursor + 1u64)
+                }
+        };
+        found
+    }
+
+    machine append_origin(
+        origin_table: @mutable ChiOriginTable,
+        origin_row: |chi_vocab|::ChiOrigin,
+        chi_module: @|chi_ir|::ChiModule
+    ) -> u32
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let next_index: u64 = |dynamic_buffer|::len::<ChiOriginRecord>(@origin_table.entries);
+        let tag_start: u64 = |dynamic_buffer|::len::<u8>(@origin_table.tag_bytes);
+        let tag_slice: @[u8] = match origin_row.kind == |chi_vocab|::ORIGIN_GENERATOR_LOCATION && origin_row.tag != |chi_vocab|::CHI_NONE_ID {
+            true -> |chi_ir|::string_bytes_for_id(chi_module, origin_row.tag),
+            false -> |chi_ir|::string_bytes_for_id(chi_module, 0u32)
+        };
+        let bounds_ok: bool8 = next_index < 4294967294u64 && tag_start <= 4294967295u64 && tag_slice.length <= 4294967295u64;
+        let outcome: u32 = match !bounds_ok {
+            true -> 0u32,
+            false -> {
+                let tag_copied: bool8 = match tag_slice.length == 0u64 {
+                    true -> true,
+                    false -> |dynamic_buffer|::extend_bytes_in_place(@mutable origin_table.tag_bytes, tag_slice)
+                };
+                match !tag_copied {
+                    true -> 0u32,
+                    false -> {
+                        let record: ChiOriginRecord = ChiOriginRecord {
+                            origin: origin_row,
+                            tag_offset: tag_start as u32,
+                            tag_len: tag_slice.length as u32
+                        };
+                        match |dynamic_buffer|::push_in_place::<ChiOriginRecord>(@mutable origin_table.entries, record) {
+                            true -> (next_index + 1u64) as u32,
+                            false -> 0u32
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine origin_table_to_op_origin(
+    slot_id: u32
+) -> |lowered_program|::OperationOrigin
+    reaches none
+{
+    transition slot_id == 0u32 {
+        true -> |lowered_program|::OperationOrigin { start: 0u32, source_id: 0u16, span_len: 0u16 },
+        false -> |lowered_program|::OperationOrigin {
+                start: slot_id,
+                source_id: CHI_ORIGIN_SOURCE_ID_U16,
+                span_len: 1u16
+            }
+    }
+}
+
+public machine origin_table_to_exit_origin(
+    slot_id: u32
+) -> |lowered_program|::ExitOrigin
+    reaches none
+{
+    transition slot_id == 0u32 {
+        true -> |lowered_program|::ExitOrigin { source_id: 0u32, start: 0u32, end: 0u32, statement: 0u32 },
+        false -> |lowered_program|::ExitOrigin {
+                source_id: CHI_ORIGIN_SOURCE_ID_U32,
+                start: slot_id,
+                end: slot_id +| 1u32,
+                statement: 0u32
+            }
+    }
+}
+
+machine write_slot_entry(
+    buffer: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    zero_based_index: u64,
+    origin_slot: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match zero_based_index >= 4294967294u64 {
+        true -> false,
+        false ->
+            match !|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(buffer, zero_based_index + 1u64) {
+                true -> false,
+                false -> {
+                    let entries: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(buffer);
+                    match zero_based_index < entries.length {
+                        true -> {
+                            entries[zero_based_index] = origin_slot;
+                            true
+                        },
+                        false -> false
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+public machine origin_table_record_machine(
+    table: @mutable ChiOriginTable,
+    machine_slot: u64,
+    origin_slot: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    write_slot_entry(@mutable table.machine_origin_slots, machine_slot, origin_slot)
+}
+
+public machine origin_table_record_block(
+    table: @mutable ChiOriginTable,
+    block_id: u32,
+    origin_slot: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    transition block_id == 0u32 {
+        true -> false,
+        false -> write_slot_entry(@mutable table.block_origin_slots, (block_id - 1u32) as u64, origin_slot)
+    }
+}
+
+public machine origin_table_record_inst(
+    table: @mutable ChiOriginTable,
+    inst_id: u32,
+    origin_slot: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    transition inst_id == 0u32 {
+        true -> false,
+        false -> write_slot_entry(@mutable table.inst_origin_slots, (inst_id - 1u32) as u64, origin_slot)
+    }
+}
+
+public machine origin_table_resolve_slot(
+    table: @ChiOriginTable,
+    slot_id: u32
+) -> ChiOriginResolved
+    reaches none
+{
+    let records: @[ChiOriginRecord] = |dynamic_buffer|::as_slice::<ChiOriginRecord>(@table.entries);
+    let outcome: ChiOriginResolved = match slot_id == 0u32 || (slot_id as u64) > records.length {
+        true -> origin_resolved_none(),
+        false -> {
+            let record: ChiOriginRecord = records[(slot_id - 1u32) as u64];
+            ChiOriginResolved {
+                found: true,
+                origin: record.origin,
+                tag_offset: record.tag_offset,
+                tag_len: record.tag_len
+            }
+        }
+    };
+    outcome
+}
+
+public machine origin_table_tag_bytes<'view>(
+    table: @'view ChiOriginTable,
+    resolved: ChiOriginResolved
+) -> @'view [u8]
+    reaches none
+{
+    let raw: @'view [u8] = |dynamic_buffer|::as_slice::<u8>(@table.tag_bytes);
+    let start: u64 = resolved.tag_offset as u64;
+    let length: u64 = resolved.tag_len as u64;
+    let outcome: @'view [u8] = match resolved.found && start <= raw.length && length <= raw.length - start {
+        true -> @raw[start..start + length],
+        false -> @raw[0u64..0u64]
+    };
+    outcome
+}
+
+machine read_slot_1based(
+    buffer: @|dynamic_buffer|::DynamicBuffer<u32>,
+    one_based_id: u32
+) -> u32
+    reaches none
+{
+    let entries: @[u32] = |dynamic_buffer|::as_slice::<u32>(buffer);
+    transition one_based_id > 0u32 && (one_based_id as u64) <= entries.length {
+        true -> entries[(one_based_id - 1u32) as u64],
+        false -> 0u32
+    }
+}
+
+machine read_slot_0based(
+    buffer: @|dynamic_buffer|::DynamicBuffer<u32>,
+    zero_based_index: u32
+) -> u32
+    reaches none
+{
+    let entries: @[u32] = |dynamic_buffer|::as_slice::<u32>(buffer);
+    transition (zero_based_index as u64) < entries.length {
+        true -> entries[zero_based_index as u64],
+        false -> 0u32
+    }
+}
+
+// Resolves a Stage 06 `CheckRefusal` back to its exact `ChiOrigin` by walking
+// instruction origin -> block exit origin -> machine origin.
+public machine origin_table_resolve_refusal(
+    table: @ChiOriginTable,
+    program: @|lowered_program|::LoweredProgram,
+    refusal: |cverdict|::CheckRefusal
+) -> ChiOriginResolved
+    reaches none
+{
+    let inst_slot_from_program: u32 = match refusal.inst_index > 0u32 && (refusal.inst_index as u64) <= program.origins.length {
+        false -> 0u32,
+        true -> {
+            let op_origin: |lowered_program|::OperationOrigin = |dynamic_buffer|::as_slice::<|lowered_program|::OperationOrigin>(@program.origins)[(refusal.inst_index - 1u32) as u64];
+            match op_origin.source_id == CHI_ORIGIN_SOURCE_ID_U16 {
+                true -> op_origin.start,
+                false -> 0u32
+            }
+        }
+    };
+    let inst_slot: u32 = match inst_slot_from_program != 0u32 {
+        true -> inst_slot_from_program,
+        false -> read_slot_1based(@table.inst_origin_slots, refusal.inst_index)
+    };
+    let block_slot_from_program: u32 = match refusal.block_index > 0u32 && (refusal.block_index as u64) <= program.blocks.length {
+        false -> 0u32,
+        true -> {
+            let block_row: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, (refusal.block_index - 1u32) as u64);
+            match block_row.exit_origin.source_id == CHI_ORIGIN_SOURCE_ID_U32 {
+                true -> block_row.exit_origin.start,
+                false -> 0u32
+            }
+        }
+    };
+    let block_slot: u32 = match block_slot_from_program != 0u32 {
+        true -> block_slot_from_program,
+        false -> read_slot_1based(@table.block_origin_slots, refusal.block_index)
+    };
+    let machine_slot_1: u32 = read_slot_1based(@table.machine_origin_slots, refusal.machine_index);
+    let machine_slot_0: u32 = read_slot_0based(@table.machine_origin_slots, refusal.machine_index);
+    let chosen_slot: u32 = match {
+        inst_slot != 0u32 -> inst_slot,
+        block_slot != 0u32 -> block_slot,
+        machine_slot_1 != 0u32 -> machine_slot_1,
+        machine_slot_0 != 0u32 -> machine_slot_0,
+        _ -> 0u32
+    };
+    origin_table_resolve_slot(table, chosen_slot)
+}
