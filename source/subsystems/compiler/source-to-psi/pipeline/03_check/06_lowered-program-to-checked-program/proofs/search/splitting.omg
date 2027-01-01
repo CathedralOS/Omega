@@ -744,6 +744,7 @@ public machine release_subject_scratch(
 
 machine gather_terms(
     terms: @[|facts|::Term],
+    pending: @mutable |db|::DynamicBuffer<u32>,
     subjects: @mutable SubjectBits,
     remaining: u64
 ) -> bool8
@@ -759,14 +760,14 @@ machine gather_terms(
         true -> 0u32,
         false -> next.handle
     };
-    let ready: bool8 = remaining > 0u64 && (has_term(|db|::as_slice::<u32>(@subjects.terms), handle, subjects.terms.length) || |db|::push_in_place::<u32>(
-        @mutable subjects.terms,
-        handle
-    ));
+    let already_present: bool8 = remaining > 0u64 && has_term(|db|::as_slice::<u32>(@subjects.terms), handle, subjects.terms.length);
+    let inserted_term: bool8 = !already_present && remaining > 0u64 && |db|::push_in_place::<u32>(@mutable subjects.terms, handle);
+    let queued_pending: bool8 = !inserted_term || next.domain != |facts|::SCALAR || handle == 0u32 || |db|::push_in_place::<u32>(pending, handle);
+    let ready: bool8 = remaining > 0u64 && (already_present || (inserted_term && queued_pending));
     transition {
         remaining == 0u64 -> true,
         remaining > terms.length || !ready -> false,
-        _ -> gather_terms(terms, subjects, remaining - 1u64)
+        _ -> gather_terms(terms, pending, subjects, remaining - 1u64)
     }
 }
 
@@ -823,6 +824,7 @@ machine expand_definition_closure(
     let term: |facts|::Term = |facts|::Term { domain: |facts|::SCALAR, handle: definition };
     let complete: bool8 = equation == 0u32 || (definition != 0u32 && |uses|::collect(storage, query, observed, term) && gather_terms(
         |db|::as_slice::<|facts|::Term>(@query.changed),
+        pending,
         subjects,
         query.changed.length
     ) && gather_subjects(members, |db|::as_slice::<|uses|::ValueUse>(@$observed), pending, subjects, 0u64));
@@ -849,6 +851,7 @@ public machine definition_closure(
     |db|::clear::<u32>(pending);
     |uses|::collect_proposition(storage, query, observed, proposition) && gather_terms(
         |db|::as_slice::<|facts|::Term>(@query.changed),
+        pending,
         subjects,
         query.changed.length
     ) && gather_subjects(members, |db|::as_slice::<|uses|::ValueUse>(@$observed), pending, subjects, 0u64) && expand_definition_closure(
@@ -860,7 +863,7 @@ public machine definition_closure(
         pending,
         subjects,
         0u64,
-        members.length
+        members.length +| storage.scalars.scalar_nodes.length
     )
 }
 
@@ -1225,7 +1228,7 @@ machine changed_subjects(
                 @mutable subjects.dependencies,
                 @mutable subjects.relevant,
                 0u64,
-                subjects.members.length
+                subjects.members.length +| storage.scalars.scalar_nodes.length
             ),
         remaining == 0u64 || !collected -> false,
         _ -> changed_subjects(storage, check, subjects, first, remaining - 1u64)
@@ -1675,6 +1678,7 @@ machine direct_subjects(
 {
     |uses|::collect_proposition(storage, query, observed, proposition) && gather_terms(
         |db|::as_slice::<|facts|::Term>(@query.changed),
+        pending,
         subjects,
         query.changed.length
     ) && gather_subjects(members, |db|::as_slice::<|uses|::ValueUse>(@$observed), pending, subjects, 0u64)
@@ -1748,7 +1752,7 @@ machine seed_subjects(
         @mutable subjects.dependencies,
         @mutable subjects.enclosing,
         0u64,
-        size
+        size +| storage.scalars.scalar_nodes.length
     )
 }
 
@@ -1788,7 +1792,7 @@ machine relevance(
         bottom -> Relevance { rank: DIRECT, .. },
         !direct -> Relevance { .. },
         hits > 0u64 -> Relevance { rank: DIRECT, hits: hits },
-        !expand_definition_closure(storage, @check.context, @mutable check.worker.known, @subjects.members, @mutable subjects.observed, @mutable subjects.dependencies, @mutable subjects.candidate, 0u64, size) ->
+        !expand_definition_closure(storage, @check.context, @mutable check.worker.known, @subjects.members, @mutable subjects.observed, @mutable subjects.dependencies, @mutable subjects.candidate, 0u64, size +| storage.scalars.scalar_nodes.length) ->
             Relevance { .. },
         subject_coverage(@subjects.relevant, @subjects.candidate) != 0u64 -> Relevance { rank: DEFINITION, .. },
         subject_coverage(@subjects.enclosing, @subjects.candidate) != 0u64 -> Relevance { rank: ENCLOSING, .. },
