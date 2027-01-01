@@ -1991,3 +1991,387 @@ machine rat_within_half_add_half(
     _ = |nat|::mul_zero_right(precision);
     _ = |nat|::sub_zero_left(|nat|::mul(bound, |nat|::mul(sum_half.den, rat_one().den)));
 }
+
+// Unit fraction `1 / den_val`.
+machine rat_inv_nat(
+    den_val: |nat|::Nat
+) -> Rat {
+    Rat {
+        num: |int|::IntPair { pos: |nat|::one(), neg: |nat|::zero() },
+        den: den_val
+    }
+}
+
+// Reciprocal of `max(value, 1 / min_den)`, total for every positive `min_den`.
+machine rat_inv_clamped(
+    value: Rat,
+    min_den: |nat|::Nat
+) -> Rat {
+    Rat {
+        num: |int|::IntPair { pos: |nat|::mul(min_den, value.den), neg: |nat|::zero() },
+        den: |nat_metric|::nat_max(|nat|::mul(min_den, |nat|::saturating_sub(value.num.pos, value.num.neg)), value.den)
+    }
+}
+
+machine rat_inv_clamped_den_ge(
+    value: Rat,
+    min_den: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(value.den, rat_inv_clamped(value, min_den).den), |nat|::Nat::Zero)
+{
+    _ = |nat_metric|::le_max_right(|nat|::mul(min_den, |nat|::saturating_sub(value.num.pos, value.num.neg)), value.den);
+}
+
+// Auxiliary cross-gap bound for clamped rational numerators.
+machine rat_sub_cross_gap_le(
+    left: Rat,
+    right: Rat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat_metric|::nat_gap(|nat|::mul(|nat|::saturating_sub(right.num.pos, right.num.neg), left.den), |nat|::mul(|nat|::saturating_sub(left.num.pos, left.num.neg), right.den)), rat_gap(left, right)), |nat|::Nat::Zero)
+{
+    _ = |nat_metric|::sub_mul_right(right.num.pos, right.num.neg, left.den);
+    _ = |nat_metric|::sub_mul_right(left.num.pos, left.num.neg, right.den);
+    |nat_metric|::nat_gap_sub_le_cross(
+        |nat|::mul(right.num.pos, left.den),
+        |nat|::mul(right.num.neg, left.den),
+        |nat|::mul(left.num.pos, right.den),
+        |nat|::mul(left.num.neg, right.den)
+    );
+    |nat|::add_comm(|nat|::mul(right.num.pos, left.den), |nat|::mul(left.num.neg, right.den));
+    |nat|::add_comm(|nat|::mul(right.num.neg, left.den), |nat|::mul(left.num.pos, right.den));
+    |nat_metric|::nat_gap_symmetric(rat_cross_positive(left, right), rat_cross_negative(left, right));
+}
+
+// Denominator cross-difference for clamped reciprocals is `min_den`-Lipschitz.
+machine rat_inv_clamped_gap_step(
+    left: Rat,
+    right: Rat,
+    min_den: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat_metric|::nat_gap(|nat|::mul(left.den, rat_inv_clamped(right, min_den).den), |nat|::mul(right.den, rat_inv_clamped(left, min_den).den)), |nat|::mul(min_den, rat_gap(left, right))), |nat|::Nat::Zero)
+{
+    let inv_left: Rat = rat_inv_clamped(left, min_den);
+    let inv_right: Rat = rat_inv_clamped(right, min_den);
+    let left_sub: |nat|::Nat = |nat|::saturating_sub(left.num.pos, left.num.neg);
+    let right_sub: |nat|::Nat = |nat|::saturating_sub(right.num.pos, right.num.neg);
+    let floor_den: |nat|::Nat = |nat|::mul(left.den, right.den);
+    |nat|::mul_comm(left.den, inv_right.den);
+    |nat_metric|::nat_max_mul_right(|nat|::mul(min_den, right_sub), right.den, left.den);
+    |nat|::mul_assoc(min_den, right_sub, left.den);
+    |nat|::mul_comm(right.den, left.den);
+    |nat|::mul_comm(right.den, inv_left.den);
+    |nat_metric|::nat_max_mul_right(|nat|::mul(min_den, left_sub), left.den, right.den);
+    |nat|::mul_assoc(min_den, left_sub, right.den);
+    |nat_metric|::nat_gap_max_le(|nat|::mul(min_den, |nat|::mul(right_sub, left.den)), |nat|::mul(min_den, |nat|::mul(left_sub, right.den)), floor_den);
+    |nat_metric|::nat_gap_mul_left(min_den, |nat|::mul(right_sub, left.den), |nat|::mul(left_sub, right.den));
+    rat_sub_cross_gap_le(left, right);
+    |nat_metric|::mul_le_mul_left(min_den, |nat_metric|::nat_gap(|nat|::mul(right_sub, left.den), |nat|::mul(left_sub, right.den)), rat_gap(left, right));
+    _ = |nat_metric|::le_trans(
+        |nat_metric|::nat_gap(|nat|::mul(left.den, inv_right.den), |nat|::mul(right.den, inv_left.den)),
+        |nat|::mul(min_den, |nat_metric|::nat_gap(|nat|::mul(right_sub, left.den), |nat|::mul(left_sub, right.den))),
+        |nat|::mul(min_den, rat_gap(left, right))
+    );
+}
+
+// Clamped rational gap is bounded by `min_den^2 * rat_gap(left, right)`.
+machine rat_inv_clamped_gap_le(
+    left: Rat,
+    right: Rat,
+    min_den: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(rat_gap(rat_inv_clamped(left, min_den), rat_inv_clamped(right, min_den)), |nat|::mul(|nat|::mul(min_den, min_den), rat_gap(left, right))), |nat|::Nat::Zero)
+{
+    let inv_left: Rat = rat_inv_clamped(left, min_den);
+    let inv_right: Rat = rat_inv_clamped(right, min_den);
+    |nat|::add_zero_right(|nat|::mul(inv_left.num.pos, inv_right.den));
+    |nat|::mul_assoc(min_den, left.den, inv_right.den);
+    |nat|::mul_assoc(min_den, right.den, inv_left.den);
+    |nat_metric|::nat_gap_mul_left(min_den, |nat|::mul(left.den, inv_right.den), |nat|::mul(right.den, inv_left.den));
+    rat_inv_clamped_gap_step(left, right, min_den);
+    |nat_metric|::mul_le_mul_left(
+        min_den,
+        |nat_metric|::nat_gap(|nat|::mul(left.den, inv_right.den), |nat|::mul(right.den, inv_left.den)),
+        |nat|::mul(min_den, rat_gap(left, right))
+    );
+    |nat|::mul_assoc(min_den, min_den, rat_gap(left, right));
+}
+
+// Clamped reciprocal is `min_den^2`-Lipschitz: if `|left - right| <= bound / (min_den^2 * precision)`,
+// then `|rat_inv_clamped(left, min_den) - rat_inv_clamped(right, min_den)| <= bound / precision`.
+machine rat_within_inv_clamped(
+    left: Rat,
+    right: Rat,
+    min_den: |nat|::Nat,
+    bound: |nat|::Nat,
+    precision: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(rat_within(left, right, bound, |nat|::mul(|nat|::mul(min_den, min_den), precision)), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(rat_within(rat_inv_clamped(left, min_den), rat_inv_clamped(right, min_den), bound, precision), |nat|::Nat::Zero)
+{
+    let inv_left: Rat = rat_inv_clamped(left, min_den);
+    let inv_right: Rat = rat_inv_clamped(right, min_den);
+    let sq_den: |nat|::Nat = |nat|::mul(min_den, min_den);
+    rat_inv_clamped_gap_le(left, right, min_den);
+    |nat_metric|::mul_le_mul_left(precision, rat_gap(inv_left, inv_right), |nat|::mul(sq_den, rat_gap(left, right)));
+    |nat|::mul_assoc(precision, sq_den, rat_gap(left, right));
+    |nat|::mul_comm(precision, sq_den);
+    rat_inv_clamped_den_ge(left, min_den);
+    rat_inv_clamped_den_ge(right, min_den);
+    _ = |nat_metric|::mul_le_mul(left.den, inv_left.den, right.den, inv_right.den);
+    |nat_metric|::mul_le_mul_left(bound, |nat|::mul(left.den, right.den), |nat|::mul(inv_left.den, inv_right.den));
+    _ = |nat_metric|::le_trans(
+        |nat|::mul(precision, rat_gap(inv_left, inv_right)),
+        |nat|::mul(|nat|::mul(sq_den, precision), rat_gap(left, right)),
+        |nat|::mul(bound, |nat|::mul(left.den, right.den))
+    );
+    _ = |nat_metric|::le_trans(
+        |nat|::mul(precision, rat_gap(inv_left, inv_right)),
+        |nat|::mul(bound, |nat|::mul(left.den, right.den)),
+        |nat|::mul(bound, |nat|::mul(inv_left.den, inv_right.den))
+    );
+}
+
+// Unconditional lower bound: `(1 / scale) + |value| >= 1 / (2 * scale)` for every rational `value`.
+machine rat_shifted_abs_lower_bound(
+    value: Rat,
+    scale: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(rat_add(rat_inv_nat(scale), rat_abs(value)).den, |nat|::mul(|nat|::mul(|nat|::two(), scale), |nat|::saturating_sub(rat_add(rat_inv_nat(scale), rat_abs(value)).num.pos, rat_add(rat_inv_nat(scale), rat_abs(value)).num.neg))), |nat|::Nat::Zero)
+{
+    let shifted: Rat = rat_add(rat_inv_nat(scale), rat_abs(value));
+    let abs_num: |nat|::Nat = |nat_metric|::nat_gap(value.num.pos, value.num.neg);
+    let min_den: |nat|::Nat = |nat|::mul(|nat|::two(), scale);
+    _ = |nat|::sub_zero_right(shifted.num.pos);
+    |nat|::mul_one_left(value.den);
+    _ = |nat_metric|::le_add_right_self(value.den, |nat|::mul(abs_num, scale));
+    |nat_metric|::mul_le_mul_left(min_den, value.den, shifted.num.pos);
+    |nat_metric|::le_mul_of_one_le(scale, |nat|::two());
+    |nat|::mul_comm(scale, |nat|::two());
+    _ = |nat_metric|::mul_le_mul_right(scale, min_den, value.den);
+    _ = |nat_metric|::le_trans(shifted.den, |nat|::mul(min_den, value.den), |nat|::mul(min_den, shifted.num.pos));
+}
+
+machine nat_mul_right_factor(
+    first: |nat|::Nat,
+    middle: |nat|::Nat,
+    last: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(first, |nat|::mul(middle, last)), |nat|::mul(middle, |nat|::mul(first, last)))
+{
+    |nat|::mul_assoc(first, middle, last);
+    |nat|::mul_comm(first, middle);
+    |nat|::mul_assoc(middle, first, last);
+}
+
+// When `sample_q` is nonnegative (`sample_q.num.neg == 0`) and unclamped
+// (`sample_q.den <= min_den * sample_q.num.pos`),
+// `rat_gap(sample_p * inv_clamped(sample_q, min_den), 1) == min_den * rat_gap(sample_p, sample_q)`.
+machine rat_gap_mul_inv_clamped_one(
+    sample_p: Rat,
+    sample_q: Rat,
+    min_den: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(sample_q.num.neg, |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(sample_q.den, |nat|::mul(min_den, |nat|::saturating_sub(sample_q.num.pos, sample_q.num.neg))), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(rat_gap(rat_mul(sample_p, rat_inv_clamped(sample_q, min_den)), rat_one()), |nat|::mul(min_den, rat_gap(sample_p, sample_q)))
+{
+    let inv_q: Rat = rat_inv_clamped(sample_q, min_den);
+    let prod: Rat = rat_mul(sample_p, inv_q);
+
+    _ = |nat|::sub_zero_right(sample_q.num.pos);
+    |nat_metric|::nat_max_of_le_right(sample_q.den, |nat|::mul(min_den, sample_q.num.pos));
+
+    _ = |nat|::mul_zero_right(sample_p.num.pos);
+    _ = |nat|::mul_zero_right(sample_p.num.neg);
+    _ = |nat|::mul_zero_right(sample_p.den);
+    |nat|::add_zero_right(|nat|::mul(sample_p.num.pos, inv_q.num.pos));
+    |nat|::add_zero_right(|nat|::mul(sample_p.num.pos, sample_q.den));
+    |nat|::mul_one_right(prod.num.pos);
+    |nat|::mul_one_right(prod.num.neg);
+    |nat|::mul_one_left(prod.den);
+    |nat|::add_zero_right(prod.num.pos);
+
+    nat_mul_right_factor(sample_p.num.pos, min_den, sample_q.den);
+    nat_mul_right_factor(sample_p.num.neg, min_den, sample_q.den);
+    nat_mul_right_factor(sample_p.den, min_den, sample_q.num.pos);
+    _ = |nat|::mul_distributes(min_den, |nat|::mul(sample_p.num.neg, sample_q.den), |nat|::mul(sample_p.den, sample_q.num.pos));
+    |nat_metric|::nat_gap_mul_left(min_den, rat_cross_positive(sample_p, sample_q), rat_cross_negative(sample_p, sample_q));
+}
+
+// Pure-Nat cancellation of `2 * q_idx` from regularity at `(p_idx, q_idx)` where `p_idx == 2 * bound_y * index`.
+machine nat_cancel_regular_two_q(
+    gap_pq: |nat|::Nat,
+    den_pq: |nat|::Nat,
+    bound_y: |nat|::Nat,
+    index: |nat|::Nat,
+    p_idx: |nat|::Nat,
+    q_idx: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::one(), q_idx), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(p_idx, |nat|::mul(|nat|::two(), |nat|::mul(bound_y, index))), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(p_idx, q_idx), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::mul(|nat|::mul(p_idx, q_idx), gap_pq), |nat|::mul(|nat|::add(p_idx, q_idx), den_pq)), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::mul(|nat|::mul(bound_y, index), gap_pq), den_pq), |nat|::Nat::Zero)
+{
+    _ = |nat_metric|::add_le_add_right(p_idx, q_idx, q_idx);
+    |nat|::add_zero_right(q_idx);
+    _ = |nat_metric|::mul_le_mul_right(|nat|::add(p_idx, q_idx), |nat|::mul(|nat|::two(), q_idx), den_pq);
+    _ = |nat_metric|::le_trans(
+        |nat|::mul(|nat|::mul(p_idx, q_idx), gap_pq),
+        |nat|::mul(|nat|::add(p_idx, q_idx), den_pq),
+        |nat|::mul(|nat|::mul(|nat|::two(), q_idx), den_pq)
+    );
+    |nat|::mul_comm(|nat|::two(), |nat|::mul(bound_y, index));
+    |nat|::mul_assoc(|nat|::mul(bound_y, index), |nat|::two(), q_idx);
+    |nat|::mul_assoc(|nat|::mul(bound_y, index), |nat|::mul(|nat|::two(), q_idx), gap_pq);
+    |nat|::mul_comm(|nat|::mul(|nat|::two(), q_idx), gap_pq);
+    |nat|::mul_assoc(|nat|::mul(bound_y, index), gap_pq, |nat|::mul(|nat|::two(), q_idx));
+    |nat|::mul_comm(|nat|::mul(|nat|::two(), q_idx), den_pq);
+    |nat_metric|::one_le_mul(|nat|::two(), q_idx);
+    _ = |nat_metric|::mul_le_cancel_right(|nat|::mul(|nat|::mul(bound_y, index), gap_pq), den_pq, |nat|::mul(|nat|::two(), q_idx));
+}
+
+// Pure-Nat cancellation of `bound_y` after multiplying by `min_den` and applying `min_den * q_den <= bound_y * inv_den`.
+machine nat_cancel_inv_bound_y(
+    min_den: |nat|::Nat,
+    bound_y: |nat|::Nat,
+    index: |nat|::Nat,
+    gap_pq: |nat|::Nat,
+    p_den: |nat|::Nat,
+    q_den: |nat|::Nat,
+    inv_den: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::one(), bound_y), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::mul(|nat|::mul(bound_y, index), gap_pq), |nat|::mul(p_den, q_den)), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::mul(min_den, q_den), |nat|::mul(bound_y, inv_den)), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::mul(index, |nat|::mul(min_den, gap_pq)), |nat|::mul(p_den, inv_den)), |nat|::Nat::Zero)
+{
+    |nat_metric|::mul_le_mul_left(min_den, |nat|::mul(|nat|::mul(bound_y, index), gap_pq), |nat|::mul(p_den, q_den));
+    |nat_metric|::mul_le_mul_left(p_den, |nat|::mul(min_den, q_den), |nat|::mul(bound_y, inv_den));
+    nat_mul_right_factor(p_den, min_den, q_den);
+    |nat|::mul_comm(bound_y, inv_den);
+    |nat|::mul_assoc(p_den, inv_den, bound_y);
+    |nat|::mul_comm(bound_y, index);
+    |nat|::mul_assoc(index, bound_y, gap_pq);
+    |nat|::mul_comm(bound_y, gap_pq);
+    |nat|::mul_assoc(index, gap_pq, bound_y);
+    |nat|::mul_assoc(min_den, |nat|::mul(index, gap_pq), bound_y);
+    nat_mul_right_factor(index, min_den, gap_pq);
+    |nat|::mul_assoc(min_den, index, gap_pq);
+    _ = |nat_metric|::le_trans(
+        |nat|::mul(|nat|::mul(index, |nat|::mul(min_den, gap_pq)), bound_y),
+        |nat|::mul(p_den, |nat|::mul(min_den, q_den)),
+        |nat|::mul(|nat|::mul(p_den, inv_den), bound_y)
+    );
+    _ = |nat_metric|::mul_le_cancel_right(|nat|::mul(index, |nat|::mul(min_den, gap_pq)), |nat|::mul(p_den, inv_den), bound_y);
+}
+
+machine nat_le_four_mul_one(
+    value: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(value, |nat|::mul(|nat|::four(), |nat|::mul(value, |nat|::one()))), |nat|::Nat::Zero)
+{
+    |nat_metric|::le_mul_of_one_le(value, |nat|::four());
+    |nat|::mul_comm(value, |nat|::four());
+    |nat|::mul_one_right(value);
+}
+
+// Product of `sample_p` with an unclamped reciprocal `rat_inv_clamped(sample_q, min_den)`
+// is within `4 / index` of `1` once `sample_p` and `sample_q` are regular at `(p_idx, q_idx)`
+// with `p_idx == 2 * bound_y * index <= q_idx` and `|rat_inv_clamped(sample_q, min_den)| <= bound_y`.
+machine rat_within_mul_inv_clamped_one(
+    sample_p: Rat,
+    sample_q: Rat,
+    min_den: |nat|::Nat,
+    bound_y: |nat|::Nat,
+    index: |nat|::Nat,
+    p_idx: |nat|::Nat,
+    q_idx: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(sample_q.num.neg, |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::one(), bound_y), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::one(), q_idx), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(p_idx, |nat|::mul(|nat|::two(), |nat|::mul(bound_y, index))), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(sample_q.den, |nat|::mul(min_den, |nat|::saturating_sub(sample_q.num.pos, sample_q.num.neg))), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(p_idx, q_idx), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(rat_within(sample_p, sample_q, |nat|::add(p_idx, q_idx), |nat|::mul(p_idx, q_idx)), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(rat_bounded(rat_inv_clamped(sample_q, min_den), bound_y), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(rat_within(rat_mul(sample_p, rat_inv_clamped(sample_q, min_den)), rat_one(), |nat|::four(), index), |nat|::Nat::Zero)
+{
+    let inv_q: Rat = rat_inv_clamped(sample_q, min_den);
+    let prod: Rat = rat_mul(sample_p, inv_q);
+    let den_pq: |nat|::Nat = |nat|::mul(sample_p.den, sample_q.den);
+    let gap_pq: |nat|::Nat = rat_gap(sample_p, sample_q);
+
+    rat_gap_mul_inv_clamped_one(sample_p, sample_q, min_den);
+    nat_cancel_regular_two_q(gap_pq, den_pq, bound_y, index, p_idx, q_idx);
+    |nat_metric|::nat_gap_zero_right(inv_q.num.pos);
+    nat_cancel_inv_bound_y(min_den, bound_y, index, gap_pq, sample_p.den, sample_q.den, inv_q.den);
+    nat_le_four_mul_one(prod.den);
+    _ = |nat_metric|::le_trans(|nat|::mul(index, rat_gap(prod, rat_one())), prod.den, |nat|::mul(|nat|::four(), |nat|::mul(prod.den, rat_one().den)));
+}
+
+// `(1 / first_den) * (1 / second_den)` agrees identically with `1 / (first_den * second_den)`.
+machine rat_within_inv_nat_mul(
+    first_den: |nat|::Nat,
+    second_den: |nat|::Nat,
+    bound: |nat|::Nat,
+    precision: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(rat_within(rat_mul(rat_inv_nat(first_den), rat_inv_nat(second_den)), rat_inv_nat(|nat|::mul(first_den, second_den)), bound, precision), |nat|::Nat::Zero)
+{
+    let prod_inv: Rat = rat_mul(rat_inv_nat(first_den), rat_inv_nat(second_den));
+    let combined_inv: Rat = rat_inv_nat(|nat|::mul(first_den, second_den));
+    let prod_den: |nat|::Nat = |nat|::mul(first_den, second_den);
+    |nat|::add_zero_right(|nat|::one());
+    |nat|::add_zero_right(prod_den);
+    |nat|::mul_one_left(prod_den);
+    |nat_metric|::nat_gap_reflexive(rat_cross_positive(prod_inv, combined_inv));
+    _ = |nat|::mul_zero_right(precision);
+    _ = |nat|::sub_zero_left(|nat|::mul(bound, |nat|::mul(prod_inv.den, combined_inv.den)));
+}
+
+// Regularity wrapper for clamped reciprocal sampled at `M = 2 * min_den^2`.
+machine rat_within_inv_clamped_regular(
+    left: Rat,
+    right: Rat,
+    min_den: |nat|::Nat,
+    start: |nat|::Nat,
+    end_index: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::one(), min_den), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(rat_within(left, right, |nat|::add(|nat|::mul(|nat|::mul(|nat|::two(), |nat|::mul(min_den, min_den)), start), |nat|::mul(|nat|::mul(|nat|::two(), |nat|::mul(min_den, min_den)), end_index)), |nat|::mul(|nat|::mul(|nat|::mul(|nat|::two(), |nat|::mul(min_den, min_den)), start), |nat|::mul(|nat|::mul(|nat|::two(), |nat|::mul(min_den, min_den)), end_index))), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(rat_within(rat_inv_clamped(left, min_den), rat_inv_clamped(right, min_den), |nat|::add(start, end_index), |nat|::mul(start, end_index)), |nat|::Nat::Zero)
+{
+    let factor_sq: |nat|::Nat = |nat|::mul(min_den, min_den);
+    let step_scale: |nat|::Nat = |nat|::mul(|nat|::two(), factor_sq);
+    let prod_idx: |nat|::Nat = |nat|::mul(start, end_index);
+    |nat_metric|::one_le_mul(min_den, min_den);
+    |nat_metric|::one_le_mul(|nat|::two(), factor_sq);
+    |nat|::mul_comm(step_scale, start);
+    |nat|::mul_comm(step_scale, end_index);
+    _ = |nat|::mul_distributes_right(start, end_index, step_scale);
+    |nat|::mul_assoc(|nat|::mul(step_scale, start), end_index, step_scale);
+    |nat|::mul_assoc(step_scale, start, end_index);
+    rat_within_unscale(left, right, |nat|::add(start, end_index), |nat|::mul(step_scale, prod_idx), step_scale);
+    |nat_metric|::le_mul_of_one_le(factor_sq, |nat|::two());
+    |nat|::mul_comm(factor_sq, |nat|::two());
+    _ = |nat_metric|::mul_le_mul_right(factor_sq, step_scale, prod_idx);
+    _ = |nat_metric|::mul_le_mul_right(|nat|::mul(factor_sq, prod_idx), |nat|::mul(step_scale, prod_idx), rat_gap(left, right));
+    _ = |nat_metric|::le_trans(
+        |nat|::mul(|nat|::mul(factor_sq, prod_idx), rat_gap(left, right)),
+        |nat|::mul(|nat|::mul(step_scale, prod_idx), rat_gap(left, right)),
+        |nat|::mul(|nat|::add(start, end_index), |nat|::mul(left.den, right.den))
+    );
+    rat_within_inv_clamped(left, right, min_den, |nat|::add(start, end_index), prod_idx);
+}
+
+// Pointwise congruence wrapper for clamped reciprocal sampled at `M = 2 * min_den^2`.
+machine rat_within_inv_clamped_respects(
+    left: Rat,
+    right: Rat,
+    min_den: |nat|::Nat,
+    position: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(rat_within(left, right, |nat|::four(), |nat|::mul(|nat|::mul(|nat|::two(), |nat|::mul(min_den, min_den)), position)), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(rat_within(rat_inv_clamped(left, min_den), rat_inv_clamped(right, min_den), |nat|::four(), position), |nat|::Nat::Zero)
+{
+    let factor_sq: |nat|::Nat = |nat|::mul(min_den, min_den);
+    let step_scale: |nat|::Nat = |nat|::mul(|nat|::two(), factor_sq);
+    |nat_metric|::le_mul_of_one_le(factor_sq, |nat|::two());
+    |nat|::mul_comm(factor_sq, |nat|::two());
+    _ = |nat_metric|::mul_le_mul_right(factor_sq, step_scale, position);
+    _ = |nat_metric|::mul_le_mul_right(|nat|::mul(factor_sq, position), |nat|::mul(step_scale, position), rat_gap(left, right));
+    _ = |nat_metric|::le_trans(
+        |nat|::mul(|nat|::mul(factor_sq, position), rat_gap(left, right)),
+        |nat|::mul(|nat|::mul(step_scale, position), rat_gap(left, right)),
+        |nat|::mul(|nat|::four(), |nat|::mul(left.den, right.den))
+    );
+    rat_within_inv_clamped(left, right, min_den, |nat|::four(), position);
+}

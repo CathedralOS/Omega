@@ -1207,3 +1207,254 @@ machine two_mul_le_sq_add_sq(
         }
     }
 }
+
+machine nat_le_antisymm(
+    first: |nat|::Nat,
+    second: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(first, second), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(second, first), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(first, second)
+{
+    _ = nat_gap_add_eq_of_le(first, second);
+    |nat|::add_zero_right(first);
+}
+
+machine nat_max_comm(
+    first: |nat|::Nat,
+    second: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(nat_max(first, second), nat_max(second, first))
+{
+    _ = le_max_left(first, second);
+    _ = le_max_right(first, second);
+    _ = le_max_left(second, first);
+    _ = le_max_right(second, first);
+    _ = nat_max_le(first, second, nat_max(second, first));
+    _ = nat_max_le(second, first, nat_max(first, second));
+    nat_le_antisymm(nat_max(first, second), nat_max(second, first));
+}
+
+machine nat_max_of_le_right(
+    small: |nat|::Nat,
+    large: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(small, large), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(nat_max(large, small), large)
+{
+    |nat|::add_zero_right(large);
+}
+
+machine mul_le_mul_left(
+    factor: |nat|::Nat,
+    first: |nat|::Nat,
+    second: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(first, second), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::mul(factor, first), |nat|::mul(factor, second)), |nat|::Nat::Zero)
+{
+    _ = mul_le_mul_right(first, second, factor);
+    |nat|::mul_comm(factor, first);
+    |nat|::mul_comm(factor, second);
+}
+
+machine nat_gap_mul_left(
+    factor: |nat|::Nat,
+    first: |nat|::Nat,
+    second: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(nat_gap(|nat|::mul(factor, first), |nat|::mul(factor, second)), |nat|::mul(factor, nat_gap(first, second)))
+{
+    _ = nat_gap_mul_right(first, second, factor);
+    |nat|::mul_comm(factor, first);
+    |nat|::mul_comm(factor, second);
+    |nat|::mul_comm(factor, nat_gap(first, second));
+}
+
+machine nat_max_add_right(
+    first: |nat|::Nat,
+    second: |nat|::Nat,
+    offset: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(nat_max(first, second), offset), nat_max(|nat|::add(first, offset), |nat|::add(second, offset)))
+{
+    let diff: |nat|::Nat = |nat|::saturating_sub(second, first);
+    |nat|::add_comm(second, offset);
+    |nat|::add_comm(first, offset);
+    _ = sub_add_cancel_left(offset, second, first);
+    |nat|::add_assoc(first, diff, offset);
+    |nat|::add_comm(diff, offset);
+    |nat|::add_assoc(first, offset, diff);
+}
+
+// Clamping both arguments below by `floor` is 1-Lipschitz.
+machine nat_gap_max_le(
+    first: |nat|::Nat,
+    second: |nat|::Nat,
+    floor: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(nat_gap(nat_max(first, floor), nat_max(second, floor)), nat_gap(first, second)), |nat|::Nat::Zero)
+{
+    let gap: |nat|::Nat = nat_gap(first, second);
+    let max_first: |nat|::Nat = nat_max(first, floor);
+    let max_second: |nat|::Nat = nat_max(second, floor);
+    _ = le_add_gap(first, second);
+    _ = le_max_left(second, floor);
+    _ = add_le_add_right(second, max_second, gap);
+    _ = le_trans(first, |nat|::add(second, gap), |nat|::add(max_second, gap));
+    _ = le_max_right(second, floor);
+    _ = le_add_right_self(max_second, gap);
+    _ = le_trans(floor, max_second, |nat|::add(max_second, gap));
+    _ = nat_max_le(first, floor, |nat|::add(max_second, gap));
+
+    nat_gap_symmetric(first, second);
+    _ = le_add_gap(second, first);
+    _ = le_max_left(first, floor);
+    _ = add_le_add_right(first, max_first, gap);
+    _ = le_trans(second, |nat|::add(first, gap), |nat|::add(max_first, gap));
+    _ = le_max_right(first, floor);
+    _ = le_add_right_self(max_first, gap);
+    _ = le_trans(floor, max_first, |nat|::add(max_first, gap));
+    _ = nat_max_le(second, floor, |nat|::add(max_first, gap));
+
+    nat_gap_le_of_add_bounds(max_first, max_second, gap);
+}
+
+machine sub_mul_right(
+    first: |nat|::Nat,
+    second: |nat|::Nat,
+    factor: |nat|::Nat
+) -> |nat|::Nat
+    terminates by second
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::saturating_sub(first, second), factor), |nat|::saturating_sub(|nat|::mul(first, factor), |nat|::mul(second, factor)))
+{
+    transition second {
+        |nat|::Nat::Zero -> smr_zero(first, factor),
+        |nat|::Nat::Succ { prev as prev_second } -> smr_succ(first, prev_second, factor)
+    }
+
+    machine smr_zero(
+        first: |nat|::Nat,
+        factor: |nat|::Nat
+    ) -> |nat|::Nat {
+        _ = |nat|::sub_zero_right(first);
+        _ = |nat|::sub_zero_right(|nat|::mul(first, factor));
+        transition {
+            _ -> |nat|::Nat::Zero
+        }
+    }
+
+    machine smr_succ(
+        first: |nat|::Nat,
+        prev_second: |nat|::Nat,
+        factor: |nat|::Nat
+    ) -> |nat|::Nat {
+        transition first {
+            |nat|::Nat::Zero -> smr_first_zero(prev_second, factor),
+            |nat|::Nat::Succ { prev as prev_first } -> smr_step(prev_first, prev_second, factor)
+        }
+    }
+
+    machine smr_first_zero(
+        prev_second: |nat|::Nat,
+        factor: |nat|::Nat
+    ) -> |nat|::Nat {
+        _ = |nat|::sub_zero_left(|nat|::Nat::Succ { prev: prev_second });
+        _ = |nat|::sub_zero_left(|nat|::mul(|nat|::Nat::Succ { prev: prev_second }, factor));
+        transition {
+            _ -> |nat|::Nat::Zero
+        }
+    }
+
+    machine smr_step(
+        prev_first: |nat|::Nat,
+        prev_second: |nat|::Nat,
+        factor: |nat|::Nat
+    ) -> |nat|::Nat {
+        _ = |nat|::succ_sub_succ(prev_first, prev_second);
+        _ = sub_add_cancel_left(factor, |nat|::mul(prev_first, factor), |nat|::mul(prev_second, factor));
+        transition {
+            _ -> (sub_mul_right(prev_first, prev_second, factor))
+        }
+    }
+}
+
+machine nat_max_mul_right(
+    first: |nat|::Nat,
+    second: |nat|::Nat,
+    factor: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(nat_max(first, second), factor), nat_max(|nat|::mul(first, factor), |nat|::mul(second, factor)))
+{
+    _ = |nat|::mul_distributes_right(first, |nat|::saturating_sub(second, first), factor);
+    _ = sub_mul_right(second, first, factor);
+}
+
+machine nat_gap_sub_le_cross(
+    first_pos: |nat|::Nat,
+    first_neg: |nat|::Nat,
+    second_pos: |nat|::Nat,
+    second_neg: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(nat_gap(|nat|::saturating_sub(first_pos, first_neg), |nat|::saturating_sub(second_pos, second_neg)), nat_gap(|nat|::add(first_pos, second_neg), |nat|::add(first_neg, second_pos))), |nat|::Nat::Zero)
+{
+    let base: |nat|::Nat = |nat|::add(first_neg, second_neg);
+    let left_cross: |nat|::Nat = |nat|::add(first_pos, second_neg);
+    let right_cross: |nat|::Nat = |nat|::add(first_neg, second_pos);
+    let first_sub: |nat|::Nat = |nat|::saturating_sub(first_pos, first_neg);
+    let second_sub: |nat|::Nat = |nat|::saturating_sub(second_pos, second_neg);
+    nat_gap_add_common(base, first_sub, second_sub);
+    |nat|::add_assoc(first_neg, second_neg, first_sub);
+    |nat|::add_comm(second_neg, first_sub);
+    |nat|::add_assoc(first_neg, first_sub, second_neg);
+    nat_max_add_right(first_neg, first_pos, second_neg);
+    nat_max_comm(base, left_cross);
+    |nat|::add_comm(first_neg, second_neg);
+    |nat|::add_assoc(second_neg, first_neg, second_sub);
+    |nat|::add_comm(first_neg, second_sub);
+    |nat|::add_assoc(second_neg, second_sub, first_neg);
+    nat_max_add_right(second_neg, second_pos, first_neg);
+    |nat|::add_comm(second_pos, first_neg);
+    nat_max_comm(base, right_cross);
+    nat_gap_max_le(left_cross, right_cross, base);
+}
+
+machine le_mul_of_one_le(
+    value: |nat|::Nat,
+    factor: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::one(), factor), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(value, |nat|::mul(value, factor)), |nat|::Nat::Zero)
+{
+    _ = mul_le_mul_right(|nat|::one(), factor, value);
+    |nat|::mul_one_left(value);
+    |nat|::mul_comm(factor, value);
+}
+
+machine succ_sub_one_of_one_le(
+    value: |nat|::Nat
+) -> |nat|::Nat
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::one(), value), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::Nat::Succ { prev: |nat|::saturating_sub(value, |nat|::one()) }, value)
+{
+    transition value {
+        |nat|::Nat::Zero -> sso_zero(),
+        |nat|::Nat::Succ { prev as prev_val } -> sso_succ(prev_val)
+    }
+
+    machine sso_zero(
+    ) -> |nat|::Nat {
+        transition {
+            _ -> |nat|::Nat::Zero
+        }
+    }
+
+    machine sso_succ(
+        prev_val: |nat|::Nat
+    ) -> |nat|::Nat {
+        _ = |nat|::succ_sub_succ(prev_val, |nat|::Nat::Zero);
+        _ = |nat|::sub_zero_right(prev_val);
+        transition {
+            _ -> |nat|::Nat::Zero
+        }
+    }
+}
