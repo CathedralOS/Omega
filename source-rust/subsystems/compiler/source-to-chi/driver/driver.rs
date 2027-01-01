@@ -47,6 +47,8 @@ pub(crate) mod declaration_usage;
 pub(crate) mod frontend_pipeline;
 #[path = "stores/frontend_stats.rs"]
 pub mod frontend_stats;
+#[path = "mixed_chi.rs"]
+pub mod mixed_chi;
 #[path = "preparation/package_handoff.rs"]
 pub(crate) mod package_handoff;
 #[path = "parse_source_batch/parse_source_batch.rs"]

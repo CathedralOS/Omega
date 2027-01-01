@@ -33,7 +33,10 @@ declaration-scope = { path = "../foundation/declaration-scope" }
 source-files = { path = "representations/source-files" }
 bundled-declarations = { path = "representations/source-files/bundled-declarations" }
 checked-program-to-psi = { path = "../chi-to-psi/pipeline/02_publish/02_checked-program-to-psi", default-features = false }
+chi = { path = "../chi", default-features = false }
+chi-admission = { path = "../chi/admission" }
 chi-internal = { path = "../chi/internal" }
+chi-wire = { path = "../chi/wire" }
 chi-to-lowered-program = { path = "../chi-to-psi/pipeline/00_lower/00_chi-to-lowered-program" }
 lowered-program-to-checked-program = { path = "../chi-to-psi/pipeline/01_check/01_lowered-program-to-checked-program" }
 prepared-typed-trees-to-chi = { path = "pipeline/02_extract/05_prepared-typed-trees-to-chi" }

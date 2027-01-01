@@ -131,13 +131,13 @@ fn lower_proposition_polarity(
                     lower_proposition_polarity(left, true, scope, view, types, formals)?;
                 let right_prop =
                     lower_proposition_polarity(right, true, scope, view, types, formals)?;
-                Ok(Proposition::Disjunction(vec![left_prop, right_prop]))
+                terminal_codec::contract_forms::disjunction(vec![left_prop, right_prop])
             } else {
                 let left_prop =
                     lower_proposition_polarity(left, false, scope, view, types, formals)?;
                 let right_prop =
                     lower_proposition_polarity(right, false, scope, view, types, formals)?;
-                Ok(Proposition::Conjunction(vec![left_prop, right_prop]))
+                terminal_codec::contract_forms::conjunction(vec![left_prop, right_prop])
             }
         }
         ChiPropKind::Or { left, right } => {
@@ -147,13 +147,13 @@ fn lower_proposition_polarity(
                     lower_proposition_polarity(left, true, scope, view, types, formals)?;
                 let right_prop =
                     lower_proposition_polarity(right, true, scope, view, types, formals)?;
-                Ok(Proposition::Conjunction(vec![left_prop, right_prop]))
+                terminal_codec::contract_forms::conjunction(vec![left_prop, right_prop])
             } else {
                 let left_prop =
                     lower_proposition_polarity(left, false, scope, view, types, formals)?;
                 let right_prop =
                     lower_proposition_polarity(right, false, scope, view, types, formals)?;
-                Ok(Proposition::Disjunction(vec![left_prop, right_prop]))
+                terminal_codec::contract_forms::disjunction(vec![left_prop, right_prop])
             }
         }
         ChiPropKind::Implies {
@@ -166,10 +166,7 @@ fn lower_proposition_polarity(
                     lower_proposition_polarity(premise, false, scope, view, types, formals)?;
                 let conclusion_prop =
                     lower_proposition_polarity(conclusion, true, scope, view, types, formals)?;
-                Ok(Proposition::Conjunction(vec![
-                    premise_prop,
-                    conclusion_prop,
-                ]))
+                terminal_codec::contract_forms::conjunction(vec![premise_prop, conclusion_prop])
             } else {
                 let premise_prop =
                     lower_proposition_polarity(premise, false, scope, view, types, formals)?;
@@ -213,7 +210,7 @@ fn build_comparison_proposition(
 ) -> Result<Proposition, String> {
     let left_type = left.scalar_type();
     if let ScalarType::IeeeFloat(format) = left_type {
-        let (kind, lhs, rhs) = match op {
+        let (kind, mut lhs, mut rhs) = match op {
             ChiCompareOp::Eq => (IeeeFloatComparisonKind::Equal, left, right),
             ChiCompareOp::Ne => (IeeeFloatComparisonKind::NotEqual, left, right),
             ChiCompareOp::Lt => (IeeeFloatComparisonKind::LessThan, left, right),
@@ -221,6 +218,9 @@ fn build_comparison_proposition(
             ChiCompareOp::Gt => (IeeeFloatComparisonKind::LessThan, right, left),
             ChiCompareOp::Ge => (IeeeFloatComparisonKind::LessOrEqual, right, left),
         };
+        if kind.is_symmetric() && lhs > rhs {
+            std::mem::swap(&mut lhs, &mut rhs);
+        }
         return Ok(Proposition::ScalarIeeeFloatComparison {
             kind,
             format,
@@ -230,24 +230,24 @@ fn build_comparison_proposition(
     }
     if left_type.is_boolean() {
         return match op {
-            ChiCompareOp::Eq => Ok(Proposition::Equal(left, right)),
-            ChiCompareOp::Ne => Ok(Proposition::Equal(
+            ChiCompareOp::Eq => terminal_codec::contract_forms::equal(left, right),
+            ChiCompareOp::Ne => terminal_codec::contract_forms::equal(
                 left,
                 ScalarTerm::BooleanNot {
                     operand: Box::new(right),
                 },
-            )),
+            ),
             ChiCompareOp::Lt | ChiCompareOp::Le | ChiCompareOp::Gt | ChiCompareOp::Ge => {
                 Err("ordering comparison on boolean contract terms is not supported".to_owned())
             }
         };
     }
     match op {
-        ChiCompareOp::Eq => Ok(Proposition::Equal(left, right)),
-        ChiCompareOp::Ne => Ok(Proposition::Disjunction(vec![
+        ChiCompareOp::Eq => terminal_codec::contract_forms::equal(left, right),
+        ChiCompareOp::Ne => terminal_codec::contract_forms::disjunction(vec![
             Proposition::LessThan(left.clone(), right.clone()),
             Proposition::LessThan(right, left),
-        ])),
+        ]),
         ChiCompareOp::Lt => Ok(Proposition::LessThan(left, right)),
         ChiCompareOp::Le => Ok(Proposition::LessOrEqual(left, right)),
         ChiCompareOp::Gt => Ok(Proposition::LessThan(right, left)),

@@ -6,9 +6,15 @@
 
 mod bodies;
 mod contracts;
+pub mod mixed;
 pub mod origins;
 mod types;
 
+pub use mixed::{
+    HOST_PACKAGE_NAME, HostCallee, HostEnvironmentBindings, MixedChiStubBinding,
+    SplicedChiMachines, build_receiving_environment_from_extracted,
+    splice_admitted_chi_into_extracted,
+};
 pub use origins::{CHI_ORIGIN_SOURCE_ID, ChiOriginEntry, ChiOriginTable};
 
 use chi::AdmittedChi;
