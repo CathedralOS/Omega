@@ -23,7 +23,11 @@ pub fn classified_boundary_shape(
         .shape(structural_type)
         .map_err(|_| InvalidStructuralShape)?;
     let class = match &declaration.shape {
-        terminal_psi::record_or_fixed_array_shape_pattern!() => {
+        terminal_psi::record_or_fixed_array_shape_pattern!()
+        | StructuralTypeShape::TargetSum {
+            storage: terminal_psi::StructuralSumStorage::Resolved(_),
+            ..
+        } => {
             let mut classifier = LeafClassifier::new(referent, policy);
             collect_scalar_leaves(structural_type, 0, layouts, &mut classifier, 0, None)?;
             classifier.finish().map_err(|_| InvalidStructuralShape)?
@@ -221,6 +225,125 @@ fn collect_scalar_leaves<S: ScalarLeafSink>(
                 return Err(InvalidStructuralShape);
             }
             leaves.push_leaf(base_offset, tag_shape.byte_size, false);
+        }
+        StructuralTypeShape::TargetSum {
+            fields,
+            cases,
+            storage: terminal_psi::StructuralSumStorage::Resolved(geometry),
+        } => {
+            if geometry.discriminant != layout_plans::SumDiscriminantEncoding::Tagged {
+                return Err(InvalidStructuralShape);
+            }
+            let sum_shape = layouts
+                .shape(structural_type)
+                .map_err(|_| InvalidStructuralShape)?;
+            let tag_relative =
+                u32::try_from(geometry.tag_byte_offset).map_err(|_| InvalidStructuralShape)?;
+            let tag_size =
+                u32::try_from(geometry.tag.byte_size).map_err(|_| InvalidStructuralShape)?;
+            if !(1..=8).contains(&tag_size)
+                || tag_relative
+                    .checked_add(tag_size)
+                    .is_none_or(|end| end > sum_shape.byte_size)
+            {
+                return Err(InvalidStructuralShape);
+            }
+            let tag_offset = base_offset
+                .checked_add(tag_relative)
+                .ok_or(InvalidStructuralShape)?;
+            // Emit the integer tag first so HFA candidacy is unconditionally
+            // poisoned and overlapping case payloads merge per psABI eightbytes.
+            leaves.push_leaf(tag_offset, tag_size, false);
+            let push_sum_field = |field: &terminal_psi::StructuralFieldDeclaration,
+                                      geometry_offset: u64,
+                                      leaves: &mut S|
+             -> Result<(), InvalidStructuralShape> {
+                let (relative_offset, field_size, stored_scalar, element_stride) =
+                    if let Some(storage) = &field.storage {
+                        let placement = layouts
+                            .field_placement(field, structural_type, 0)
+                            .map_err(|_| InvalidStructuralShape)?;
+                        if u64::from(placement.byte_offset) != geometry_offset {
+                            return Err(InvalidStructuralShape);
+                        }
+                        (
+                            placement.byte_offset,
+                            placement.shape.byte_size,
+                            storage.stored_scalar(),
+                            placement.element_stride,
+                        )
+                    } else {
+                        let relative =
+                            u32::try_from(geometry_offset).map_err(|_| InvalidStructuralShape)?;
+                        let shape = layouts
+                            .field_shape(&field.field_type, structural_type)
+                            .map_err(|_| InvalidStructuralShape)?;
+                        if relative
+                            .checked_add(shape.byte_size)
+                            .is_none_or(|end| end > sum_shape.byte_size)
+                        {
+                            return Err(InvalidStructuralShape);
+                        }
+                        (relative, shape.byte_size, None, None)
+                    };
+                let offset = base_offset
+                    .checked_add(relative_offset)
+                    .ok_or(InvalidStructuralShape)?;
+                if let Some(stored) = stored_scalar {
+                    leaves.push_leaf(
+                        offset,
+                        field_size,
+                        matches!(stored, ScalarType::IeeeFloat(_)),
+                    );
+                } else {
+                    collect_field_leaves(
+                        &field.field_type,
+                        structural_type,
+                        offset,
+                        layouts,
+                        leaves,
+                        depth + 1,
+                        element_stride,
+                    )?;
+                }
+                Ok(())
+            };
+            for (ordinal, field) in fields
+                .iter()
+                .filter(|field| {
+                    !field.relevance.is_erased()
+                        && !matches!(field.field_type, StructuralFieldType::Erased { .. })
+                })
+                .enumerate()
+            {
+                let geometry_offset = geometry
+                    .common_field_offsets
+                    .get(ordinal)
+                    .copied()
+                    .ok_or(InvalidStructuralShape)?;
+                push_sum_field(field, geometry_offset, leaves)?;
+            }
+            for (case_ordinal, case) in cases.iter().enumerate() {
+                let case_offsets = geometry
+                    .case_field_offsets
+                    .get(case_ordinal)
+                    .ok_or(InvalidStructuralShape)?;
+                for (field_ordinal, field) in case
+                    .fields
+                    .iter()
+                    .filter(|field| {
+                        !field.relevance.is_erased()
+                            && !matches!(field.field_type, StructuralFieldType::Erased { .. })
+                    })
+                    .enumerate()
+                {
+                    let geometry_offset = case_offsets
+                        .get(field_ordinal)
+                        .copied()
+                        .ok_or(InvalidStructuralShape)?;
+                    push_sum_field(field, geometry_offset, leaves)?;
+                }
+            }
         }
         StructuralTypeShape::Opaque
         | StructuralTypeShape::BorrowingOpaque { .. }
@@ -803,6 +926,240 @@ mod tests {
                 CallingPolicy::RiscvLp64d
             ),
             Ok(ValueClass::Integer)
+        );
+    }
+
+    #[test]
+    fn resolved_target_sum_classification_matches_foreign_abi_and_fails_closed() {
+        use semantic_vocabulary::{
+            AuthoredBitFragment, AuthoredBitFragments, IeeeFloatFormat, StructuralCaseId,
+        };
+        use terminal_psi::{StructuralCaseDeclaration, StructuralSumStorage};
+
+        let f32_scalar = ScalarType::IeeeFloat(IeeeFloatFormat::Binary32);
+        let f64_scalar = ScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
+        let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+        // 1. 8B TargetSum: u8 tag at 0, f32 payload at 4 (eightbyte 0 -> INTEGER on SysV, never HFA).
+        let sum8 = declaration(
+            1,
+            StructuralTypeShape::TargetSum {
+                fields: Vec::new(),
+                cases: vec![
+                    StructuralCaseDeclaration {
+                        declaration_identity: Default::default(),
+                        id: StructuralCaseId::new(1).unwrap(),
+                        identity: TerminalIdentityIndex(1),
+                        fields: Vec::new(),
+                    },
+                    StructuralCaseDeclaration {
+                        declaration_identity: Default::default(),
+                        id: StructuralCaseId::new(2).unwrap(),
+                        identity: TerminalIdentityIndex(2),
+                        fields: vec![field(1, f32_scalar, 4, None)],
+                    },
+                ],
+                storage: StructuralSumStorage::Resolved(std::sync::Arc::new(
+                    layout_plans::ConventionalSumGeometry {
+                        tag_byte_offset: 0,
+                        tag: layout_plans::StorageGeometry {
+                            byte_size: 1,
+                            byte_alignment: 1,
+                        },
+                        storage: layout_plans::StorageGeometry {
+                            byte_size: 8,
+                            byte_alignment: 4,
+                        },
+                        common_field_offsets: Vec::new(),
+                        payload_byte_offset: 4,
+                        case_field_offsets: vec![Vec::new(), vec![4]],
+                        discriminant: layout_plans::SumDiscriminantEncoding::Tagged,
+                        case_tag_values: Some(vec![0, 1]),
+                    },
+                )),
+            },
+        );
+
+        // 2. 16B TargetSum: u8 tag at 0, f64 payload at 8 -> [INTEGER, SSE] on SysV, never HFA on AAPCS64.
+        let sum16_float = declaration(
+            2,
+            StructuralTypeShape::TargetSum {
+                fields: Vec::new(),
+                cases: vec![
+                    StructuralCaseDeclaration {
+                        declaration_identity: Default::default(),
+                        id: StructuralCaseId::new(1).unwrap(),
+                        identity: TerminalIdentityIndex(3),
+                        fields: Vec::new(),
+                    },
+                    StructuralCaseDeclaration {
+                        declaration_identity: Default::default(),
+                        id: StructuralCaseId::new(2).unwrap(),
+                        identity: TerminalIdentityIndex(4),
+                        fields: vec![field(2, f64_scalar, 8, None)],
+                    },
+                ],
+                storage: StructuralSumStorage::Resolved(std::sync::Arc::new(
+                    layout_plans::ConventionalSumGeometry {
+                        tag_byte_offset: 0,
+                        tag: layout_plans::StorageGeometry {
+                            byte_size: 1,
+                            byte_alignment: 1,
+                        },
+                        storage: layout_plans::StorageGeometry {
+                            byte_size: 16,
+                            byte_alignment: 8,
+                        },
+                        common_field_offsets: Vec::new(),
+                        payload_byte_offset: 8,
+                        case_field_offsets: vec![Vec::new(), vec![8]],
+                        discriminant: layout_plans::SumDiscriminantEncoding::Tagged,
+                        case_tag_values: Some(vec![0, 1]),
+                    },
+                )),
+            },
+        );
+
+        // 3. 16B TargetSum: u8 tag at 0, Case 0 f64 at 8, Case 1 u64 at 8 -> INTEGER on SysV.
+        let sum16_mixed = declaration(
+            3,
+            StructuralTypeShape::TargetSum {
+                fields: Vec::new(),
+                cases: vec![
+                    StructuralCaseDeclaration {
+                        declaration_identity: Default::default(),
+                        id: StructuralCaseId::new(1).unwrap(),
+                        identity: TerminalIdentityIndex(5),
+                        fields: vec![field(3, f64_scalar, 8, None)],
+                    },
+                    StructuralCaseDeclaration {
+                        declaration_identity: Default::default(),
+                        id: StructuralCaseId::new(2).unwrap(),
+                        identity: TerminalIdentityIndex(6),
+                        fields: vec![field(4, u64_scalar, 8, None)],
+                    },
+                ],
+                storage: StructuralSumStorage::Resolved(std::sync::Arc::new(
+                    layout_plans::ConventionalSumGeometry {
+                        tag_byte_offset: 0,
+                        tag: layout_plans::StorageGeometry {
+                            byte_size: 1,
+                            byte_alignment: 1,
+                        },
+                        storage: layout_plans::StorageGeometry {
+                            byte_size: 16,
+                            byte_alignment: 8,
+                        },
+                        common_field_offsets: Vec::new(),
+                        payload_byte_offset: 8,
+                        case_field_offsets: vec![vec![8], vec![8]],
+                        discriminant: layout_plans::SumDiscriminantEncoding::Tagged,
+                        case_tag_values: Some(vec![0, 1]),
+                    },
+                )),
+            },
+        );
+
+        // Negative 1: unresolved TargetSum fails closed.
+        let unresolved = declaration(
+            4,
+            StructuralTypeShape::TargetSum {
+                fields: Vec::new(),
+                cases: Vec::new(),
+                storage: StructuralSumStorage::Target(LayoutApplicationId(1)),
+            },
+        );
+
+        // Negative 2: Fragmented payload field fails closed.
+        let mut frag_field = field(5, u64_scalar, 8, None);
+        frag_field.storage = Some(AuthoredFieldStorage::Fragmented(AuthoredBitFragments::new(
+            [AuthoredBitFragment {
+                container_byte_offset: 8,
+                container_width_bits: 8,
+                destination_lsb: 0,
+                source_lsb: 0,
+                width: 8,
+            }],
+        )));
+        let fragmented = declaration(
+            5,
+            StructuralTypeShape::TargetSum {
+                fields: Vec::new(),
+                cases: vec![StructuralCaseDeclaration {
+                    declaration_identity: Default::default(),
+                    id: StructuralCaseId::new(1).unwrap(),
+                    identity: TerminalIdentityIndex(7),
+                    fields: vec![frag_field],
+                }],
+                storage: StructuralSumStorage::Resolved(std::sync::Arc::new(
+                    layout_plans::ConventionalSumGeometry {
+                        tag_byte_offset: 0,
+                        tag: layout_plans::StorageGeometry {
+                            byte_size: 1,
+                            byte_alignment: 1,
+                        },
+                        storage: layout_plans::StorageGeometry {
+                            byte_size: 16,
+                            byte_alignment: 8,
+                        },
+                        common_field_offsets: Vec::new(),
+                        payload_byte_offset: 8,
+                        case_field_offsets: vec![vec![8]],
+                        discriminant: layout_plans::SumDiscriminantEncoding::Tagged,
+                        case_tag_values: Some(vec![0]),
+                    },
+                )),
+            },
+        );
+
+        let declarations = [sum8, sum16_float, sum16_mixed, unresolved, fragmented];
+        let geometry = NativeGeometry::new(&declarations).unwrap();
+
+        let id = |value| StructuralTypeId::new(value).unwrap();
+        assert_eq!(
+            classified_boundary_shape(id(1), &geometry, CallingPolicy::SystemVAMD64).unwrap(),
+            ValueShape::integer(8, 4)
+        );
+        assert_eq!(
+            classified_boundary_shape(id(1), &geometry, CallingPolicy::Aapcs64).unwrap(),
+            ValueShape::integer(8, 4)
+        );
+        assert_eq!(
+            classified_boundary_shape(id(1), &geometry, CallingPolicy::DarwinAapcs64).unwrap(),
+            ValueShape::integer_aggregate(8, 4)
+        );
+        assert_eq!(
+            classified_boundary_shape(id(1), &geometry, CallingPolicy::MicrosoftX64).unwrap(),
+            ValueShape::integer(8, 4)
+        );
+
+        assert_eq!(
+            classified_boundary_shape(id(2), &geometry, CallingPolicy::SystemVAMD64).unwrap(),
+            ValueShape {
+                class: ValueClass::SystemVAggregate {
+                    first: SystemVEightbyteClass::Integer,
+                    second: SystemVEightbyteClass::Sse,
+                },
+                byte_size: 16,
+                alignment: 8,
+            }
+        );
+        assert_eq!(
+            classified_boundary_shape(id(2), &geometry, CallingPolicy::Aapcs64).unwrap(),
+            ValueShape::integer(16, 8)
+        );
+        assert_eq!(
+            classified_boundary_shape(id(3), &geometry, CallingPolicy::SystemVAMD64).unwrap(),
+            ValueShape::integer(16, 8)
+        );
+
+        assert_eq!(
+            classified_boundary_shape(id(4), &geometry, CallingPolicy::SystemVAMD64),
+            Err(InvalidStructuralShape)
+        );
+        assert_eq!(
+            classified_boundary_shape(id(5), &geometry, CallingPolicy::SystemVAMD64),
+            Err(InvalidStructuralShape)
         );
     }
 }

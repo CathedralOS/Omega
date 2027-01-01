@@ -789,4 +789,200 @@ mod tests {
                 .contains("not a multiple of element alignment")
         );
     }
+
+    #[test]
+    fn laid_out_target_sum_graphs_classify_overlapping_cases_and_poison_hfa() {
+        // 8B TargetSum: u8 tag at 0, f32 payload at 4 (same eightbyte 0 -> INTEGER on SysV, never HFA).
+        let sum_8b_shapes = [
+            shape(BoundaryValueClass::Integer, 1, 1),
+            shape(BoundaryValueClass::Float, 4, 4),
+            shape(
+                BoundaryValueClass::Record {
+                    first_field: 0,
+                    field_count: 2,
+                },
+                8,
+                4,
+            ),
+        ];
+        let sum_8b_fields = [
+            BoundaryValueField {
+                shape: 0,
+                byte_offset: 0,
+            },
+            BoundaryValueField {
+                shape: 1,
+                byte_offset: 4,
+            },
+        ];
+        let graph_8b = value_graph(&sum_8b_shapes, &sum_8b_fields);
+        assert_eq!(
+            graph_8b.classify(2, CallingPolicy::MicrosoftX64).unwrap(),
+            ValueShape::integer(8, 4)
+        );
+        assert_eq!(
+            graph_8b.classify(2, CallingPolicy::SystemVAMD64).unwrap(),
+            ValueShape::integer(8, 4)
+        );
+        assert_eq!(
+            graph_8b.classify(2, CallingPolicy::Aapcs64).unwrap(),
+            ValueShape::integer(8, 4)
+        );
+        assert_eq!(
+            graph_8b.classify(2, CallingPolicy::DarwinAapcs64).unwrap(),
+            ValueShape::integer_aggregate(8, 4)
+        );
+
+        // 16B TargetSum: u8 tag at 0, f64 payload at 8 -> [INTEGER, SSE] on SysV, never HFA on AAPCS64.
+        let sum_16b_float_shapes = [
+            shape(BoundaryValueClass::Integer, 1, 1),
+            shape(BoundaryValueClass::Float, 8, 8),
+            shape(
+                BoundaryValueClass::Record {
+                    first_field: 0,
+                    field_count: 2,
+                },
+                16,
+                8,
+            ),
+        ];
+        let sum_16b_float_fields = [
+            BoundaryValueField {
+                shape: 0,
+                byte_offset: 0,
+            },
+            BoundaryValueField {
+                shape: 1,
+                byte_offset: 8,
+            },
+        ];
+        let graph_16b_float = value_graph(&sum_16b_float_shapes, &sum_16b_float_fields);
+        assert_eq!(
+            graph_16b_float
+                .classify(2, CallingPolicy::SystemVAMD64)
+                .unwrap(),
+            ValueShape {
+                class: ValueClass::SystemVAggregate {
+                    first: SystemVEightbyteClass::Integer,
+                    second: SystemVEightbyteClass::Sse,
+                },
+                byte_size: 16,
+                alignment: 8,
+            }
+        );
+        assert_eq!(
+            graph_16b_float.classify(2, CallingPolicy::Aapcs64).unwrap(),
+            ValueShape::integer(16, 8)
+        );
+        assert_eq!(
+            graph_16b_float
+                .classify(2, CallingPolicy::DarwinAapcs64)
+                .unwrap(),
+            ValueShape::integer_aggregate(16, 8)
+        );
+        assert_eq!(
+            graph_16b_float
+                .classify(2, CallingPolicy::MicrosoftX64)
+                .unwrap(),
+            ValueShape::integer(16, 8)
+        );
+
+        // 16B TargetSum with overlapping Case A (f64 at 8) and Case B (u64 at 8):
+        // INTEGER dominates SSE in eightbyte 1 on SysV AMD64.
+        let sum_16b_mixed_shapes = [
+            shape(BoundaryValueClass::Integer, 1, 1),
+            shape(BoundaryValueClass::Float, 8, 8),
+            shape(BoundaryValueClass::Integer, 8, 8),
+            shape(
+                BoundaryValueClass::Record {
+                    first_field: 0,
+                    field_count: 3,
+                },
+                16,
+                8,
+            ),
+        ];
+        let sum_16b_mixed_fields = [
+            BoundaryValueField {
+                shape: 0,
+                byte_offset: 0,
+            },
+            BoundaryValueField {
+                shape: 1,
+                byte_offset: 8,
+            },
+            BoundaryValueField {
+                shape: 2,
+                byte_offset: 8,
+            },
+        ];
+        let graph_16b_mixed = value_graph(&sum_16b_mixed_shapes, &sum_16b_mixed_fields);
+        assert_eq!(
+            graph_16b_mixed
+                .classify(3, CallingPolicy::SystemVAMD64)
+                .unwrap(),
+            ValueShape::integer(16, 8)
+        );
+        assert!(
+            graph_16b_mixed
+                .validate_abi_shape(
+                    3,
+                    ValueShape {
+                        class: ValueClass::SystemVAggregate {
+                            first: SystemVEightbyteClass::Integer,
+                            second: SystemVEightbyteClass::Sse,
+                        },
+                        byte_size: 16,
+                        alignment: 8,
+                    },
+                    CallingPolicy::SystemVAMD64,
+                )
+                .is_err()
+        );
+
+        // 24B TargetSum (> 16B): indirect on AAPCS64/Win64, MEMORY (Integer) on SysV.
+        let sum_24b_shapes = [
+            shape(BoundaryValueClass::Integer, 1, 1),
+            shape(BoundaryValueClass::Float, 8, 8),
+            shape(
+                BoundaryValueClass::Record {
+                    first_field: 0,
+                    field_count: 3,
+                },
+                24,
+                8,
+            ),
+        ];
+        let sum_24b_fields = [
+            BoundaryValueField {
+                shape: 0,
+                byte_offset: 0,
+            },
+            BoundaryValueField {
+                shape: 1,
+                byte_offset: 8,
+            },
+            BoundaryValueField {
+                shape: 1,
+                byte_offset: 16,
+            },
+        ];
+        let graph_24b = value_graph(&sum_24b_shapes, &sum_24b_fields);
+        assert_eq!(
+            graph_24b.classify(2, CallingPolicy::SystemVAMD64).unwrap(),
+            ValueShape::integer(24, 8)
+        );
+        assert_eq!(
+            graph_24b.classify(2, CallingPolicy::Aapcs64).unwrap(),
+            ValueShape::integer(24, 8)
+        );
+        assert_eq!(
+            graph_24b.classify(2, CallingPolicy::DarwinAapcs64).unwrap(),
+            ValueShape::integer_aggregate(24, 8)
+        );
+        assert_eq!(
+            graph_24b.classify(2, CallingPolicy::MicrosoftX64).unwrap(),
+            ValueShape::integer(24, 8)
+        );
+    }
 }

@@ -14,7 +14,7 @@ public const BV_CLASS_REFERENCE: u8 = 2u8;
 public const BV_CLASS_FIXED_ARRAY: u8 = 3u8;
 public const BV_CLASS_RECORD: u8 = 4u8;
 
-// BoundaryValueRecipe tags (0..=6).
+// BoundaryValueRecipe tags (0..=7).
 public const RECIPE_ABSENT: u8 = 0u8;
 public const RECIPE_INTEGER: u8 = 1u8;
 public const RECIPE_FLOAT: u8 = 2u8;
@@ -22,6 +22,7 @@ public const RECIPE_REFERENCE: u8 = 3u8;
 public const RECIPE_FIXED_ARRAY: u8 = 4u8;
 public const RECIPE_RECORD: u8 = 5u8;
 public const RECIPE_OPAQUE: u8 = 6u8;
+public const RECIPE_TARGET_SUM: u8 = 7u8;
 
 // Boundary layout error codes.
 public const BV_OK: u8 = 0u8;
@@ -37,6 +38,7 @@ public const BV_ERR_INVALID_SCALAR: u8 = 9u8;
 public const BV_ERR_INVALID_INDEX: u8 = 10u8;
 public const BV_ERR_INVALID_ALIGNMENT: u8 = 11u8;
 public const BV_ERR_INVALID_STRIDE: u8 = 12u8;
+public const BV_ERR_INVALID_TAG: u8 = 13u8;
 
 public data BoundaryValueShape [copy] {
     class_kind: u8;
@@ -72,12 +74,15 @@ public data BoundaryValueRecipe [copy] {
     // FixedArray: explicit element stride when `has_element_stride` is true.
     has_element_stride: bool8;
     element_stride: u64;
-    // Record: field recipe slice [fields_start .. fields_start + fields_len).
+    // Record / TargetSum: field recipe slice [fields_start .. fields_start + fields_len).
     fields_start: u16;
     fields_len: u16;
     has_storage: bool8;
     storage_byte_size: u64;
     storage_byte_alignment: u64;
+    // TargetSum: discriminant byte offset and byte width (1..=8).
+    tag_byte_offset: u64;
+    tag_byte_size: u64;
 }
 
 public data BoundaryFieldRecipe [copy] {
@@ -155,7 +160,9 @@ public machine recipe_absent(
         fields_len: 0u16,
         has_storage: false,
         storage_byte_size: 0u64,
-        storage_byte_alignment: 1u64
+        storage_byte_alignment: 1u64,
+        tag_byte_offset: 0u64,
+        tag_byte_size: 0u64
     }
 }
 
@@ -174,7 +181,9 @@ public machine recipe_integer(
         fields_len: 0u16,
         has_storage: false,
         storage_byte_size: 0u64,
-        storage_byte_alignment: 1u64
+        storage_byte_alignment: 1u64,
+        tag_byte_offset: 0u64,
+        tag_byte_size: 0u64
     }
 }
 
@@ -193,7 +202,9 @@ public machine recipe_float(
         fields_len: 0u16,
         has_storage: false,
         storage_byte_size: 0u64,
-        storage_byte_alignment: 1u64
+        storage_byte_alignment: 1u64,
+        tag_byte_offset: 0u64,
+        tag_byte_size: 0u64
     }
 }
 
@@ -212,7 +223,9 @@ public machine recipe_reference(
         fields_len: 0u16,
         has_storage: false,
         storage_byte_size: 0u64,
-        storage_byte_alignment: 1u64
+        storage_byte_alignment: 1u64,
+        tag_byte_offset: 0u64,
+        tag_byte_size: 0u64
     }
 }
 
@@ -232,7 +245,9 @@ public machine recipe_fixed_array(
         fields_len: 0u16,
         has_storage: false,
         storage_byte_size: 0u64,
-        storage_byte_alignment: 1u64
+        storage_byte_alignment: 1u64,
+        tag_byte_offset: 0u64,
+        tag_byte_size: 0u64
     }
 }
 
@@ -253,7 +268,9 @@ public machine recipe_strided_fixed_array(
         fields_len: 0u16,
         has_storage: false,
         storage_byte_size: 0u64,
-        storage_byte_alignment: 1u64
+        storage_byte_alignment: 1u64,
+        tag_byte_offset: 0u64,
+        tag_byte_size: 0u64
     }
 }
 
@@ -276,7 +293,35 @@ public machine recipe_record(
         fields_len: fields_len,
         has_storage: has_storage,
         storage_byte_size: storage_byte_size,
-        storage_byte_alignment: storage_byte_alignment
+        storage_byte_alignment: storage_byte_alignment,
+        tag_byte_offset: 0u64,
+        tag_byte_size: 0u64
+    }
+}
+
+public machine recipe_target_sum(
+    tag_byte_offset: u64,
+    tag_byte_size: u64,
+    fields_start: u16,
+    fields_len: u16,
+    storage_byte_size: u64,
+    storage_byte_alignment: u64
+) -> BoundaryValueRecipe {
+    BoundaryValueRecipe {
+        kind: RECIPE_TARGET_SUM,
+        byte_size: 0u16,
+        descriptor: false,
+        child: 0u16,
+        aux_u64: 0u64,
+        has_element_stride: false,
+        element_stride: 0u64,
+        fields_start: fields_start,
+        fields_len: fields_len,
+        has_storage: true,
+        storage_byte_size: storage_byte_size,
+        storage_byte_alignment: storage_byte_alignment,
+        tag_byte_offset: tag_byte_offset,
+        tag_byte_size: tag_byte_size
     }
 }
 
@@ -296,7 +341,9 @@ public machine recipe_opaque(
         fields_len: 0u16,
         has_storage: false,
         storage_byte_size: 0u64,
-        storage_byte_alignment: 1u64
+        storage_byte_alignment: 1u64,
+        tag_byte_offset: 0u64,
+        tag_byte_size: 0u64
     }
 }
 
@@ -944,6 +991,111 @@ public machine layout_value_type_slice(
                                     false -> fail_value_type(BV_ERR_FIELD_CAPACITY)
                                 }
                             },
+                            record.kind == RECIPE_TARGET_SUM -> {
+                                let fs: u64 = record.fields_start as u64;
+                                let fl: u64 = record.fields_len as u64;
+                                match {
+                                    record.storage_byte_size == 0u64 -> fail_value_type(BV_ERR_ZERO_SIZED),
+                                    record.storage_byte_alignment == 0u64 || (record.storage_byte_alignment & (record.storage_byte_alignment - 1u64)) != 0u64 ->
+                                        fail_value_type(BV_ERR_INVALID_ALIGNMENT),
+                                    record.storage_byte_size > 65535u64 || record.storage_byte_alignment > 65535u64 -> fail_value_type(BV_ERR_EXCEEDS_U16),
+                                    record.tag_byte_size < 1u64 || record.tag_byte_size > 8u64 || record.tag_byte_size > record.storage_byte_size || record.tag_byte_offset > record.storage_byte_size - record.tag_byte_size ->
+                                        fail_value_type(BV_ERR_INVALID_TAG),
+                                    _ -> {
+                                        match fs <= recipe_fields.length && fl <= recipe_fields.length - fs && fl < scratch.length - scratch_top {
+                                            true -> {
+                                                let rf: @[BoundaryFieldRecipe] = recipe_fields[fs..fs + fl];
+                                                let tag_size_u16: u16 = record.tag_byte_size as u16;
+                                                let tag_abi: |vocabulary|::ValueShape = |vocabulary|::shape_integer(
+                                                    record.tag_byte_size as u32,
+                                                    clamp_int_align(tag_size_u16)
+                                                );
+                                                let tag_res: ValueTypeResult = push_shape_abi_slice(header, shapes, BV_CLASS_INTEGER, 0u16, 0u16, tag_abi);
+                                                match tag_res.error == BV_OK {
+                                                    false -> fail_value_type(tag_res.error),
+                                                    true -> {
+                                                        scratch[scratch_top] = BoundaryValueField {
+                                                            shape: tag_res.root,
+                                                            byte_offset: record.tag_byte_offset as u16
+                                                        };
+                                                        let frame: LayoutFrame = LayoutFrame {
+                                                            kind: RECIPE_TARGET_SUM,
+                                                            aux_u64: 0u64,
+                                                            has_element_stride: false,
+                                                            element_stride: 0u64,
+                                                            fields_start: fs,
+                                                            fields_len: fl,
+                                                            field_cursor: 0u64,
+                                                            emitted_fields: 1u64,
+                                                            scratch_base: scratch_top,
+                                                            has_storage: true,
+                                                            storage_byte_size: record.storage_byte_size,
+                                                            storage_byte_alignment: record.storage_byte_alignment,
+                                                            size: record.tag_byte_offset + record.tag_byte_size,
+                                                            alignment: record.storage_byte_alignment,
+                                                            has_float_size: false,
+                                                            float_member_size: 0u32,
+                                                            float_members: 0u64,
+                                                            float_broken: true
+                                                        };
+                                                        match fl == 0u64 {
+                                                            true -> {
+                                                                let finalized: ValueTypeResult = finalize_record_frame_slice(
+                                                                    header,
+                                                                    shapes,
+                                                                    fields,
+                                                                    @frame,
+                                                                    @scratch[..]
+                                                                );
+                                                                deliver(
+                                                                    header,
+                                                                    shapes,
+                                                                    fields,
+                                                                    opaque_occurrences,
+                                                                    recipes,
+                                                                    recipe_fields,
+                                                                    frames,
+                                                                    scratch,
+                                                                    sp,
+                                                                    scratch_top,
+                                                                    limit,
+                                                                    finalized,
+                                                                    next_steps
+                                                                )
+                                                            },
+                                                            false -> {
+                                                                match sp < limit && 0u64 < rf.length {
+                                                                    true -> {
+                                                                        frames[sp] = frame;
+                                                                        let first_value: u16 = rf[0u64].value;
+                                                                        enter_recipe(
+                                                                            header,
+                                                                            shapes,
+                                                                            fields,
+                                                                            opaque_occurrences,
+                                                                            recipes,
+                                                                            recipe_fields,
+                                                                            frames,
+                                                                            scratch,
+                                                                            sp + 1u64,
+                                                                            scratch_top + fl + 1u64,
+                                                                            limit,
+                                                                            first_value,
+                                                                            next_steps
+                                                                        )
+                                                                    },
+                                                                    false -> fail_value_type(BV_ERR_DEPTH_LIMIT)
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            false -> fail_value_type(BV_ERR_FIELD_CAPACITY)
+                                        }
+                                    }
+                                }
+                            },
                             _ -> fail_value_type(BV_ERR_ABSENT)
                         }
                     }
@@ -1201,6 +1353,95 @@ public machine layout_value_type_slice(
                                                         }
                                                     },
                                                     false -> fail_value_type(BV_ERR_EXCEEDS_U16)
+                                                }
+                                            },
+                                            false -> fail_value_type(BV_ERR_FIELD_CAPACITY)
+                                        }
+                                    },
+                                    false -> fail_value_type(BV_ERR_FIELD_CAPACITY)
+                                }
+                            },
+                            frame_kind == RECIPE_TARGET_SUM -> {
+                                let fs: u64 = frames[top].fields_start;
+                                let fl: u64 = frames[top].fields_len;
+                                let sb: u64 = frames[top].scratch_base;
+                                let fi: u64 = frames[top].field_cursor;
+                                let emitted: u64 = frames[top].emitted_fields;
+                                match fs <= recipe_fields.length && fl <= recipe_fields.length - fs && fi < fl && emitted <= fl {
+                                    true -> {
+                                        let rf: @[BoundaryFieldRecipe] = recipe_fields[fs..fs + fl];
+                                        match sb <= scratch.length && fl < scratch.length - sb {
+                                            true -> {
+                                                let field: BoundaryFieldRecipe = rf[fi];
+                                                match field.has_byte_offset {
+                                                    false -> fail_value_type(BV_ERR_INVALID_TAG),
+                                                    true -> {
+                                                        let f_size: u64 = child_result.shape.byte_size as u64;
+                                                        let f_off: u64 = field.byte_offset;
+                                                        match f_off <= 65535u64 && f_off <= 18446744073709551615u64 - f_size && f_off + f_size <= frames[top].storage_byte_size {
+                                                            false -> fail_value_type(BV_ERR_OVERFLOW),
+                                                            true -> {
+                                                                let f_end: u64 = f_off + f_size;
+                                                                match f_end > frames[top].size {
+                                                                    true -> {
+                                                                        frames[top].size = f_end;
+                                                                    },
+                                                                    false -> {}
+                                                                };
+                                                                scratch[sb + emitted] = BoundaryValueField {
+                                                                    shape: child_result.root,
+                                                                    byte_offset: f_off as u16
+                                                                };
+                                                                frames[top].emitted_fields = emitted + 1u64;
+                                                                let next_cursor: u64 = fi + 1u64;
+                                                                frames[top].field_cursor = next_cursor;
+                                                                match next_cursor < rf.length {
+                                                                    true -> {
+                                                                        let next_value: u16 = rf[next_cursor].value;
+                                                                        enter_recipe(
+                                                                            header,
+                                                                            shapes,
+                                                                            fields,
+                                                                            opaque_occurrences,
+                                                                            recipes,
+                                                                            recipe_fields,
+                                                                            frames,
+                                                                            scratch,
+                                                                            sp,
+                                                                            scratch_top,
+                                                                            limit,
+                                                                            next_value,
+                                                                            next_steps
+                                                                        )
+                                                                    },
+                                                                    false -> {
+                                                                        let finalized: ValueTypeResult = finalize_record_frame_slice(
+                                                                            header,
+                                                                            shapes,
+                                                                            fields,
+                                                                            @frames[top],
+                                                                            @scratch[..]
+                                                                        );
+                                                                        deliver(
+                                                                            header,
+                                                                            shapes,
+                                                                            fields,
+                                                                            opaque_occurrences,
+                                                                            recipes,
+                                                                            recipe_fields,
+                                                                            frames,
+                                                                            scratch,
+                                                                            top,
+                                                                            sb,
+                                                                            limit,
+                                                                            finalized,
+                                                                            next_steps
+                                                                        )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
                                                 }
                                             },
                                             false -> fail_value_type(BV_ERR_FIELD_CAPACITY)

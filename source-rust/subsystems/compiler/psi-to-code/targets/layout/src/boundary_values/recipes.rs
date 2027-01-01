@@ -32,6 +32,13 @@ pub enum BoundaryValueRecipe {
         fields: HandleSpan<BoundaryFieldRecipe>,
         storage: Option<BoundaryRecordStorage>,
     },
+    TargetSum {
+        name: Arc<str>,
+        tag_byte_offset: u64,
+        tag_byte_size: u64,
+        fields: HandleSpan<BoundaryFieldRecipe>,
+        storage: BoundaryRecordStorage,
+    },
     Opaque {
         name: Arc<str>,
         carrier_name: Arc<str>,

@@ -18,7 +18,9 @@
 use semantic_vocabulary::{CallingSignatureId, ScalarApplicationId, StructuralTypeId};
 use terminal_psi::{StructuralAccess, StructuralTypeShape, TerminalModule};
 
-pub use terminal_psi::layouts::record_storage::{foreign_opaque_carrier, foreign_record_storage};
+pub use terminal_psi::layouts::record_storage::{
+    foreign_opaque_carrier, foreign_record_storage, foreign_sum_storage,
+};
 
 // One pair of masks covers the first 64 declaration rows. Reserve the
 // remaining blocks only on the first visit outside that inline block.
@@ -112,6 +114,32 @@ fn push_target_scalars(
     Ok(())
 }
 
+fn push_target_sum_scalars(
+    masks: &mut Vec<u64>,
+    common: &[terminal_psi::StructuralFieldDeclaration],
+    cases: &[terminal_psi::StructuralCaseDeclaration],
+    selected: &terminal_psi::layouts::record_storage::ForeignSumStorage<'_>,
+) -> Result<usize, String> {
+    let total_fields = common.len() + cases.iter().map(|case| case.fields.len()).sum::<usize>();
+    let words = total_fields.div_ceil(64);
+    let start = masks.len();
+    masks.resize(start + words, 0);
+    for (flat_index, field) in common
+        .iter()
+        .chain(cases.iter().flat_map(|case| case.fields.iter()))
+        .enumerate()
+    {
+        if !field.relevance.is_erased()
+            && selected
+                .field_ref(field)?
+                .is_some_and(|storage| storage.stored_scalar().is_some())
+        {
+            masks[start + flat_index / 64] |= 1u64 << (flat_index % 64);
+        }
+    }
+    Ok(words)
+}
+
 fn next_extent_child(
     fields: &[terminal_psi::StructuralFieldDeclaration],
     next_field: usize,
@@ -148,7 +176,17 @@ pub(crate) fn foreign_storage_extent_dependencies(
     enum Frame {
         Enter(StructuralTypeId),
         Finish(usize),
-        Fields { slot: usize, next_field: usize },
+        Fields {
+            slot: usize,
+            next_field: usize,
+        },
+        SumFields {
+            slot: usize,
+            case_cursor: usize,
+            next_field: usize,
+            flat_base: usize,
+            mask_words: usize,
+        },
     }
     let mut roots = roots.into_iter();
     let Some(first_root) = roots.next() else {
@@ -186,6 +224,65 @@ pub(crate) fn foreign_storage_extent_dependencies(
                         stack.push(Frame::Fields {
                             slot,
                             next_field: position + 1,
+                        });
+                        stack.push(Frame::Enter(child));
+                    } else {
+                        target_scalars.truncate(mask_start);
+                        visits.finish(slot);
+                    }
+                }
+                Frame::SumFields {
+                    slot,
+                    mut case_cursor,
+                    mut next_field,
+                    mut flat_base,
+                    mask_words,
+                } => {
+                    let StructuralTypeShape::TargetSum { fields, cases, .. } = &catalog[slot].shape
+                    else {
+                        unreachable!("sum field cursors are installed only for target sums");
+                    };
+                    let mask_start = target_scalars.len() - mask_words;
+                    let mut next_child = None;
+                    while case_cursor <= cases.len() {
+                        let current_fields = if case_cursor == 0 {
+                            fields.as_slice()
+                        } else {
+                            cases[case_cursor - 1].fields.as_slice()
+                        };
+                        for (position, field) in current_fields.iter().enumerate().skip(next_field)
+                        {
+                            let terminal_psi::StructuralFieldType::Structural(child) =
+                                field.field_type
+                            else {
+                                continue;
+                            };
+                            if field.relevance.is_erased() {
+                                continue;
+                            }
+                            let flat_index = flat_base + position;
+                            let scalar = target_scalars[mask_start + flat_index / 64]
+                                & (1u64 << (flat_index % 64))
+                                != 0;
+                            if !scalar {
+                                next_child = Some((case_cursor, position + 1, flat_base, child));
+                                break;
+                            }
+                        }
+                        if next_child.is_some() {
+                            break;
+                        }
+                        flat_base += current_fields.len();
+                        case_cursor += 1;
+                        next_field = 0;
+                    }
+                    if let Some((cursor, next, base, child)) = next_child {
+                        stack.push(Frame::SumFields {
+                            slot,
+                            case_cursor: cursor,
+                            next_field: next,
+                            flat_base: base,
+                            mask_words,
                         });
                         stack.push(Frame::Enter(child));
                     } else {
@@ -251,6 +348,27 @@ pub(crate) fn foreign_storage_extent_dependencies(
                                     next_field: 0,
                                 });
                             }
+                            StructuralTypeShape::TargetSum {
+                                fields,
+                                cases,
+                                storage,
+                            } => {
+                                let selected =
+                                    foreign_sum_storage(module, subject, storage, target)?;
+                                let mask_words = push_target_sum_scalars(
+                                    &mut target_scalars,
+                                    fields,
+                                    cases,
+                                    &selected,
+                                )?;
+                                stack.push(Frame::SumFields {
+                                    slot,
+                                    case_cursor: 0,
+                                    next_field: 0,
+                                    flat_base: 0,
+                                    mask_words,
+                                });
+                            }
                             StructuralTypeShape::Sum { .. }
                                 if declaration
                                     .shape
@@ -259,9 +377,7 @@ pub(crate) fn foreign_storage_extent_dependencies(
                             {
                                 visits.finish(slot)
                             }
-                            StructuralTypeShape::Sum { .. }
-                            | StructuralTypeShape::Mixed { .. }
-                            | StructuralTypeShape::TargetSum { .. } => {
+                            StructuralTypeShape::Sum { .. } | StructuralTypeShape::Mixed { .. } => {
                                 return Err("case data is not yet classifiable as a boundary value; pass it by reference".into());
                             }
                         }

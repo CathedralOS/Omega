@@ -1,7 +1,12 @@
 // Target-resolved foreign boundary record storage, opaque carrier lookup, and the `RecordStorageResolver` query trait.
 
-use crate::{LayoutApplicationId, StructuralFieldType, TargetLayoutRealization, TerminalModule};
-use semantic_vocabulary::{ScalarApplicationId, ScalarType, StructuralTypeId};
+use crate::{
+    LayoutApplicationId, StructuralFieldType, StructuralSumStorage, TargetLayoutRealization,
+    TerminalModule,
+};
+use semantic_vocabulary::{
+    AuthoredFieldStorage, AuthoredRecordStorage, ScalarApplicationId, ScalarType, StructuralTypeId,
+};
 
 pub struct ForeignRecordStorage<'module> {
     pub storage: Option<semantic_vocabulary::AuthoredRecordStorage>,
@@ -85,6 +90,202 @@ pub fn foreign_record_storage<'module>(
         }
         StructuralRecordStorage::AccessView(_) | StructuralRecordStorage::Accessor(_) => {
             Err("placed data has no ordinary owned boundary storage".into())
+        }
+    }
+}
+
+enum ForeignSumFields<'module> {
+    Target(&'module [crate::TargetLayoutFieldStorage]),
+    Resolved(&'module layout_plans::ConventionalSumGeometry),
+}
+
+pub struct ForeignSumStorage<'module> {
+    pub storage: AuthoredRecordStorage,
+    pub tag_byte_offset: u64,
+    pub tag_byte_size: u64,
+    fields: ForeignSumFields<'module>,
+}
+
+impl ForeignSumStorage<'_> {
+    pub fn field_ref<'storage>(
+        &'storage self,
+        field: &'storage crate::StructuralFieldDeclaration,
+    ) -> Result<Option<&'storage AuthoredFieldStorage>, String> {
+        match self.fields {
+            ForeignSumFields::Target(fields) => {
+                let mut matches = fields
+                    .iter()
+                    .filter(|candidate| candidate.field == field.id);
+                let selected = matches
+                    .next()
+                    .ok_or("target boundary sum layout omitted a live field")?;
+                if matches.next().is_some() {
+                    return Err("target boundary sum layout repeats a live field".into());
+                }
+                if matches!(selected.storage, AuthoredFieldStorage::Fragmented(_)) {
+                    return Err("fragmented field has no single foreign boundary offset".into());
+                }
+                Ok(Some(&selected.storage))
+            }
+            ForeignSumFields::Resolved(_) => {
+                if matches!(field.storage, Some(AuthoredFieldStorage::Fragmented(_))) {
+                    return Err("fragmented field has no single foreign boundary offset".into());
+                }
+                Ok(field.storage.as_ref())
+            }
+        }
+    }
+
+    pub fn common_field_offset_and_storage<'storage>(
+        &'storage self,
+        ordinal: usize,
+        field: &'storage crate::StructuralFieldDeclaration,
+    ) -> Result<(u64, Option<&'storage AuthoredFieldStorage>), String> {
+        match self.fields {
+            ForeignSumFields::Target(_) => {
+                let storage = self
+                    .field_ref(field)?
+                    .ok_or("target boundary sum layout omitted a live field")?;
+                let offset = storage
+                    .byte_offset()
+                    .ok_or("fragmented field has no single foreign boundary offset")?;
+                Ok((offset, Some(storage)))
+            }
+            ForeignSumFields::Resolved(geometry) => {
+                let expected_offset = geometry
+                    .common_field_offsets
+                    .get(ordinal)
+                    .copied()
+                    .ok_or("resolved boundary sum layout omitted a common field offset")?;
+                if let Some(storage) = self.field_ref(field)? {
+                    let offset = storage
+                        .byte_offset()
+                        .ok_or("fragmented field has no single foreign boundary offset")?;
+                    if offset != expected_offset {
+                        return Err(
+                            "resolved boundary sum common field offset disagrees with geometry"
+                                .into(),
+                        );
+                    }
+                    Ok((offset, Some(storage)))
+                } else {
+                    Ok((expected_offset, None))
+                }
+            }
+        }
+    }
+
+    pub fn case_field_offset_and_storage<'storage>(
+        &'storage self,
+        case_ordinal: usize,
+        field_ordinal: usize,
+        field: &'storage crate::StructuralFieldDeclaration,
+    ) -> Result<(u64, Option<&'storage AuthoredFieldStorage>), String> {
+        match self.fields {
+            ForeignSumFields::Target(_) => {
+                let storage = self
+                    .field_ref(field)?
+                    .ok_or("target boundary sum layout omitted a live field")?;
+                let offset = storage
+                    .byte_offset()
+                    .ok_or("fragmented field has no single foreign boundary offset")?;
+                Ok((offset, Some(storage)))
+            }
+            ForeignSumFields::Resolved(geometry) => {
+                let expected_offset = geometry
+                    .case_field_offsets
+                    .get(case_ordinal)
+                    .and_then(|offsets| offsets.get(field_ordinal))
+                    .copied()
+                    .ok_or("resolved boundary sum layout omitted a case field offset")?;
+                if let Some(storage) = self.field_ref(field)? {
+                    let offset = storage
+                        .byte_offset()
+                        .ok_or("fragmented field has no single foreign boundary offset")?;
+                    if offset != expected_offset {
+                        return Err(
+                            "resolved boundary sum case field offset disagrees with geometry"
+                                .into(),
+                        );
+                    }
+                    Ok((offset, Some(storage)))
+                } else {
+                    Ok((expected_offset, None))
+                }
+            }
+        }
+    }
+}
+
+pub fn foreign_sum_storage<'module>(
+    module: &'module TerminalModule,
+    sum: StructuralTypeId,
+    storage: &'module StructuralSumStorage,
+    target: &str,
+) -> Result<ForeignSumStorage<'module>, String> {
+    match storage {
+        StructuralSumStorage::Target(application) => {
+            let mut app_matches = module
+                .layouts
+                .target_layout_applications
+                .iter()
+                .filter(|candidate| candidate.id == *application && candidate.record == sum);
+            let application = app_matches
+                .next()
+                .ok_or("boundary sum has no exact target layout application")?;
+            if app_matches.next().is_some() {
+                return Err("boundary sum has duplicate target layout applications".into());
+            }
+            let mut row_matches = application
+                .realizations
+                .iter()
+                .filter(|row| row.target.as_ref() == target);
+            let row = row_matches
+                .next()
+                .ok_or("boundary sum has no layout for its selected target")?;
+            if row_matches.next().is_some() {
+                return Err("boundary sum has duplicate layouts for its selected target".into());
+            }
+            let tagged = row
+                .tagged
+                .as_ref()
+                .ok_or("boundary sum has no tagged layout for its selected target")?;
+            if !(1..=8).contains(&tagged.tag_byte_size)
+                || tagged
+                    .tag_byte_offset
+                    .checked_add(tagged.tag_byte_size)
+                    .is_none_or(|end| end > row.storage.byte_size)
+            {
+                return Err("boundary sum tag placement exceeds its target storage".into());
+            }
+            Ok(ForeignSumStorage {
+                storage: row.storage,
+                tag_byte_offset: tagged.tag_byte_offset,
+                tag_byte_size: tagged.tag_byte_size,
+                fields: ForeignSumFields::Target(row.fields.as_slice()),
+            })
+        }
+        StructuralSumStorage::Resolved(geometry) => {
+            if geometry.discriminant != layout_plans::SumDiscriminantEncoding::Tagged {
+                return Err("boundary sum requires an explicit tagged representation".into());
+            }
+            if !(1..=8).contains(&geometry.tag.byte_size)
+                || geometry
+                    .tag_byte_offset
+                    .checked_add(geometry.tag.byte_size)
+                    .is_none_or(|end| end > geometry.storage.byte_size)
+            {
+                return Err("boundary sum tag placement exceeds its resolved storage".into());
+            }
+            Ok(ForeignSumStorage {
+                storage: AuthoredRecordStorage {
+                    byte_size: geometry.storage.byte_size,
+                    byte_alignment: geometry.storage.byte_alignment,
+                },
+                tag_byte_offset: geometry.tag_byte_offset,
+                tag_byte_size: geometry.tag.byte_size,
+                fields: ForeignSumFields::Resolved(geometry.as_ref()),
+            })
         }
     }
 }
@@ -316,6 +517,156 @@ mod tests {
             foreign_opaque_carrier(&module, &opaque_declaration)
                 .unwrap_err()
                 .contains("duplicate selected-carrier")
+        );
+    }
+
+    #[test]
+    fn foreign_sum_storage_resolves_target_and_resolved_and_fails_closed() {
+        use crate::{StructuralSumStorage, TargetTaggedLayout};
+        use semantic_vocabulary::{AuthoredBitFragment, AuthoredBitFragments};
+
+        let sum_id = StructuralTypeId::new(10).unwrap();
+        let field_id = StructuralFieldId::new(1).unwrap();
+        let field = StructuralFieldDeclaration {
+            declaration_identity: TerminalIdentityIndex::ABSENT,
+            inline_carrier: None,
+            id: field_id,
+            identity: TerminalIdentityIndex::ABSENT,
+            relevance: BindingRelevance::Relevant,
+            field_type: StructuralFieldType::Scalar(ScalarType::Integer(
+                IntegerType::new(IntegerSign::Unsigned, 32).unwrap(),
+            )),
+            storage: Some(AuthoredFieldStorage::Direct { byte_offset: 4 }),
+        };
+        let realization = TargetLayoutRealization {
+            schema_argument: TargetLayoutSchemaArgument {
+                abi_version: 1,
+                fields: Vec::new(),
+                retired_field_identities: Vec::new(),
+            },
+            target: "linux_x86_64".into(),
+            pointer_size: 8,
+            pointer_alignment: 8,
+            case_tag_size: 1,
+            case_tag_alignment: 1,
+            little_endian: true,
+            storage: AuthoredRecordStorage {
+                byte_size: 8,
+                byte_alignment: 4,
+            },
+            fields: vec![TargetLayoutFieldStorage {
+                field: field_id,
+                storage: AuthoredFieldStorage::Direct { byte_offset: 4 },
+            }],
+            tagged: Some(TargetTaggedLayout {
+                tag_byte_offset: 0,
+                tag_byte_size: 1,
+                cases: Vec::new(),
+            }),
+            overlay_members: Vec::new(),
+        };
+        let app = TargetLayoutApplication {
+            id: LayoutApplicationId(7),
+            record: sum_id,
+            schema: sum_id,
+            policy_identity: TerminalIdentityIndex::ABSENT,
+            plan_identity: TerminalIdentityIndex::ABSENT,
+            target_inputs: Vec::new(),
+            realizations: vec![realization.clone()],
+        };
+        let mut module = TerminalModule::declarations();
+        module.layouts.target_layout_applications.push(app);
+
+        // Positive: Target realization resolves tag and field offsets.
+        let target_storage = StructuralSumStorage::Target(LayoutApplicationId(7));
+        let resolved_target =
+            foreign_sum_storage(&module, sum_id, &target_storage, "linux_x86_64").unwrap();
+        assert_eq!(resolved_target.tag_byte_offset, 0);
+        assert_eq!(resolved_target.tag_byte_size, 1);
+        assert_eq!(
+            resolved_target
+                .case_field_offset_and_storage(0, 0, &field)
+                .unwrap()
+                .0,
+            4
+        );
+
+        // Positive: Resolved ConventionalSumGeometry resolves tag and field offsets.
+        let geometry = layout_plans::ConventionalSumGeometry {
+            tag_byte_offset: 0,
+            tag: layout_plans::StorageGeometry {
+                byte_size: 1,
+                byte_alignment: 1,
+            },
+            storage: layout_plans::StorageGeometry {
+                byte_size: 8,
+                byte_alignment: 4,
+            },
+            common_field_offsets: Vec::new(),
+            payload_byte_offset: 4,
+            case_field_offsets: vec![vec![4]],
+            discriminant: layout_plans::SumDiscriminantEncoding::Tagged,
+            case_tag_values: Some(vec![7]),
+        };
+        let resolved_storage = StructuralSumStorage::Resolved(std::sync::Arc::new(geometry));
+        let resolved =
+            foreign_sum_storage(&module, sum_id, &resolved_storage, "linux_x86_64").unwrap();
+        assert_eq!(
+            resolved
+                .case_field_offset_and_storage(0, 0, &field)
+                .unwrap()
+                .0,
+            4
+        );
+
+        // Negative: missing target realization rejects.
+        assert!(
+            foreign_sum_storage(&module, sum_id, &target_storage, "windows_x86_64")
+                .err()
+                .unwrap()
+                .contains("no layout for its selected target")
+        );
+
+        // Negative: duplicate realization rejects.
+        module.layouts.target_layout_applications[0]
+            .realizations
+            .push(realization.clone());
+        assert!(
+            foreign_sum_storage(&module, sum_id, &target_storage, "linux_x86_64")
+                .err()
+                .unwrap()
+                .contains("duplicate layouts")
+        );
+        module.layouts.target_layout_applications[0]
+            .realizations
+            .pop();
+
+        // Negative: missing `tagged` rejects.
+        module.layouts.target_layout_applications[0].realizations[0].tagged = None;
+        assert!(
+            foreign_sum_storage(&module, sum_id, &target_storage, "linux_x86_64")
+                .err()
+                .unwrap()
+                .contains("no tagged layout")
+        );
+        module.layouts.target_layout_applications[0].realizations[0].tagged = realization.tagged;
+
+        // Negative: Fragmented payload field rejects.
+        module.layouts.target_layout_applications[0].realizations[0].fields[0].storage =
+            AuthoredFieldStorage::Fragmented(AuthoredBitFragments::new([AuthoredBitFragment {
+                container_byte_offset: 4,
+                container_width_bits: 8,
+                destination_lsb: 0,
+                source_lsb: 0,
+                width: 8,
+            }]));
+        let sum_storage =
+            foreign_sum_storage(&module, sum_id, &target_storage, "linux_x86_64").unwrap();
+        assert!(
+            sum_storage
+                .case_field_offset_and_storage(0, 0, &field)
+                .unwrap_err()
+                .contains("fragmented")
         );
     }
 }
