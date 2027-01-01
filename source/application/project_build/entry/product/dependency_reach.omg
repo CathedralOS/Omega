@@ -243,6 +243,7 @@ machine check_with_buffers(
             match !seed(entries, seen, queue, @mutable walk_length, 0) || !visit(
                     program,
                     resolved,
+                    typed,
                     call_edges,
                     first,
                     next,
@@ -334,6 +335,7 @@ machine index_calls(
 machine visit(
     program: @|ir|::LoweredProgram,
     resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
     calls: @[|checked|::CheckedCall],
     first: @[u64],
     next: @[u64],
@@ -359,9 +361,16 @@ machine visit(
                     let name: |storage|::Name = |storage|::push_declaration_path(resolved, |ir|::machines_at(program, slot).sym_id, scratch);
                     owners[slot] = name.owner;
                     let head: u64 = first[slot];
+                    let machine_row: |ir|::LoweredMachine = |ir|::machines_at(program, slot);
+                    let block_start: u64 = machine_row.block_start as u64;
+                    let block_end: u64 = block_start +| (machine_row.block_count as u64);
+                    let providers_ok: bool8 = match block_start <= block_end && block_end <= program.blocks.length && typed.boundary_count != 0 {
+                        true -> enqueue_providers_in_blocks(program, typed, seen, queue, walk_length, block_start, block_end),
+                        false -> true
+                    };
                     match {
-                        name.len == 0 || !enqueue(calls, next, seen, queue, walk_length, head, calls.length) -> false,
-                        _ -> visit(program, resolved, calls, first, next, seen, queue, walk_length, owners, scratch, index + 1)
+                        name.len == 0 || !enqueue(calls, next, seen, queue, walk_length, head, calls.length) || !providers_ok -> false,
+                        _ -> visit(program, resolved, typed, calls, first, next, seen, queue, walk_length, owners, scratch, index + 1)
                     }
                 }
             }
@@ -396,6 +405,108 @@ machine visit(
                         queue[end] = target;
                         $walk_length = end + 1;
                         enqueue(calls, next, seen, queue, walk_length, following, remaining - 1)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine enqueue_providers_in_blocks(
+        program: @|ir|::LoweredProgram,
+        typed: @|types|::LoweredTypes,
+        seen: @mutable [bool8],
+        queue: @mutable [u64],
+        walk_length: @mutable u64,
+        b_idx: u64,
+        b_end: u64
+    ) -> bool8
+        requires b_idx <= b_end && b_end <= program.
+        blocks.length
+        terminates by b_end - b_idx
+    {
+        let outcome: bool8 = match b_idx == b_end {
+            true -> true,
+            false -> {
+                let block: |ir|::LoweredBlock = |ir|::blocks_at(program, b_idx);
+                let first_e: u64 = block.first_edge;
+                let count_e: u64 = block.edge_count as u64;
+                let end_e: u64 = first_e +| count_e;
+                let ok_edges: bool8 = match first_e <= end_e && end_e <= program.service_edges.length {
+                    true -> enqueue_providers_in_edges(program, typed, seen, queue, walk_length, first_e, end_e),
+                    false -> true
+                };
+                match ok_edges {
+                    true -> enqueue_providers_in_blocks(program, typed, seen, queue, walk_length, b_idx + 1u64, b_end),
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
+
+    machine enqueue_providers_in_edges(
+        program: @|ir|::LoweredProgram,
+        typed: @|types|::LoweredTypes,
+        seen: @mutable [bool8],
+        queue: @mutable [u64],
+        walk_length: @mutable u64,
+        e_idx: u64,
+        e_end: u64
+    ) -> bool8
+        requires e_idx <= e_end && e_end <= program.service_edges.length
+        terminates by e_end - e_idx
+    {
+        let outcome: bool8 = match e_idx == e_end {
+            true -> true,
+            false -> {
+                let edges: @[|ir|::ServiceEdge] = |dynamic_buffer|::as_slice::<|ir|::ServiceEdge>(@program.service_edges);
+                let app: u64 = edges[e_idx].application as u64;
+                let app_slot: u64 = app -| 1u64;
+                let step_ok: bool8 = match app > 0u64 && app <= typed.boundary_count && app_slot < typed.boundary_applications.length {
+                    false -> true,
+                    true -> {
+                        let member: u32 = |types|::boundary_application_at(typed, app_slot).symbol;
+                        enqueue_selected_provider(program, member, seen, queue, walk_length, 0u64)
+                    }
+                };
+                match step_ok {
+                    true -> enqueue_providers_in_edges(program, typed, seen, queue, walk_length, e_idx + 1u64, e_end),
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
+
+    machine enqueue_selected_provider(
+        program: @|ir|::LoweredProgram,
+        member: u32,
+        seen: @mutable [bool8],
+        queue: @mutable [u64],
+        walk_length: @mutable u64,
+        sel_idx: u64
+    ) -> bool8
+        requires sel_idx <= program.boundary_provider_selection_count
+        terminates by program.boundary_provider_selection_count - sel_idx
+    {
+        let outcome: bool8 = match {
+            sel_idx == program.boundary_provider_selection_count || sel_idx >= program.boundary_provider_selections.length -> true,
+            |ir|::boundary_provider_selections_at(program, sel_idx).requirement_member != member ->
+                enqueue_selected_provider(program, member, seen, queue, walk_length, sel_idx + 1u64),
+            _ -> {
+                let prov_id: u32 = |ir|::boundary_provider_selections_at(program, sel_idx).provider_machine;
+                let target: u64 = (prov_id as u64) -| 1u64;
+                let end: u64 = $walk_length;
+                match {
+                    prov_id == 0u32 || target >= seen.length -> true,
+                    seen[target] -> true,
+                    end >= queue.length -> false,
+                    _ -> {
+                        seen[target] = true;
+                        queue[end] = target;
+                        $walk_length = end + 1u64;
+                        true
                     }
                 }
             }

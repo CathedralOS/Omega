@@ -1,3 +1,5 @@
+use {syntax_trees_text}/statements/control_flow.omg as flow;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 // Stage 03 checks declaration bodies against the signatures in the shared typed side table.
@@ -876,12 +878,134 @@ public machine type_machine_body_reusing(
         local_ctx.return_type = declaration.return_type;
         mutable pending: [PendingConstant; 0];
         |driver|::drain_expr_worklist(source, tables, resolved, parameters, stack, local_ctx, @mutable pending[..], typed, |work|::expression_steps(tables));
+        match |typed_syntax_side_table|::is_ok(typed) && statements.count > 0u32 && statements.start.arena_index > 0u32 && machine_sym != |resolved_syntax_side_table|::SYMBOL_NONE
+                && (machine_sym as u64) <= typed.binding_domains.length {
+            true -> {
+                let ret_dom: u32 = |typed_syntax_side_table|::binding_domains_get(typed, (machine_sym - 1u32) as u64);
+                let last_idx: u64 = ((statements.start.arena_index - 1u32) as u64) +| ((statements.count - 1u32) as u64);
+                match ret_dom != 0u32 && last_idx < tables.statements.handles.length {
+                    true -> {
+                        let last_stmt: |relocation|::PageHandle = |flow|::stmt_handles_get(@tables.statements, last_idx);
+                        let stmt_slot: u64 = (last_stmt.arena_index as u64) -| 1u64;
+                        match last_stmt.arena_index > 0u32 && stmt_slot < tables.statements.statements.length {
+                            true ->
+                                match |flow|::stmt_statements_get(@tables.statements, stmt_slot) {
+                                    |flow|::StatementNode::Expression { expression } -> {
+                                        let ret_enc: u64 = return_expr_domain(tables, resolved, typed, expression, 4u64);
+                                        let ret_known: bool8 = (ret_enc >> 32u64) != 0u64;
+                                        let ret_supplied: u32 = (ret_enc & 4294967295u64) as u32;
+                                        match ret_known && ret_supplied == 0u32 {
+                                            true -> {
+                                                let actual_ty: u32 = |queries|::get_expr_type(typed, expression);
+                                                |typed_syntax_side_table|::record_refusal(
+                                                    typed,
+                                                    |typed_syntax_side_table|::TYPE_REFUSAL_DOMAIN_CONSTRAINT,
+                                                    |queries|::expr_span_start(tables, expression),
+                                                    |queries|::expr_span_end(tables, expression),
+                                                    expected_ret,
+                                                    actual_ty
+                                                );
+                                                typed.refusal.evidence = |typed_syntax_side_table|::TypeEvidence::BindingDomain {
+                                                    expected: ret_dom,
+                                                    supplied: 0u32,
+                                                    assigned: false
+                                                };
+                                            },
+                                            false -> {}
+                                        };
+                                    },
+                                    _ -> {}
+                                },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+            },
+            false -> {}
+        };
         match !|typed_syntax_side_table|::is_ok(typed) {
             true -> {
                 typed.refusal.body_symbol = machine_sym;
             },
             false -> {}
         };
+    }
+
+    machine return_expr_domain(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        expr: |relocation|::PageHandle,
+        depth: u64
+    ) -> u64
+        terminates by depth
+    {
+        let slot: u64 = (expr.arena_index as u64) -| 1u64;
+        let outcome: u64 = match depth == 0u64 || expr.arena_index == 0u32 || slot >= tables.expressions.nodes.length || slot >= resolved.expr_syms.length {
+            true -> 0u64,
+            false ->
+                match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                    |exprs|::ExpressionNode::Call { slot as call_slot } -> {
+                        let callee_direct: u32 = match (call_slot as u64) < tables.expressions.call_expressions.length {
+                            false -> 0u32,
+                            true -> {
+                                let c_idx: u64 = |exprs|::expr_call_expressions_get(@tables.expressions, call_slot as u64).callee.arena_index as u64;
+                                match c_idx > 0u64 && c_idx <= resolved.expr_syms.length {
+                                    true -> |resolved_syntax_side_table|::expr_syms_get(resolved, c_idx - 1u64),
+                                    false -> 0u32
+                                }
+                            }
+                        };
+                        let callee_sym: u32 = match {
+                            slot < typed.call_targets.length && |typed_syntax_side_table|::call_targets_get(typed, slot) != 0u32 ->
+                                |typed_syntax_side_table|::call_targets_get(typed, slot),
+                            |resolved_syntax_side_table|::expr_syms_get(resolved, slot) != 0u32 -> |resolved_syntax_side_table|::expr_syms_get(resolved, slot),
+                            _ -> callee_direct
+                        };
+                        let callee_slot: u64 = (callee_sym as u64) -| 1u64;
+                        match callee_sym != 0u32 && callee_slot < resolved.symbol_kind.length && callee_slot < typed.binding_domains.length {
+                            false -> 0u64,
+                            true -> {
+                                let domain: u32 = |typed_syntax_side_table|::binding_domains_get(typed, callee_slot);
+                                match domain != 0u32 {
+                                    true -> (1u64 << 32u64) | (domain as u64),
+                                    false -> (1u64 << 32u64)
+                                }
+                            }
+                        }
+                    },
+                    |exprs|::ExpressionNode::Name { .. } -> {
+                        let sym: u32 = |resolved_syntax_side_table|::expr_syms_get(resolved, slot);
+                        let sym_slot: u64 = (sym as u64) -| 1u64;
+                        match sym != 0u32 && sym_slot < resolved.symbol_kind.length && sym_slot < typed.binding_domains.length {
+                            false -> 0u64,
+                            true -> {
+                                let sym_kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, sym_slot);
+                                let domain: u32 = |typed_syntax_side_table|::binding_domains_get(typed, sym_slot);
+                                match {
+                                    domain != 0u32 -> (1u64 << 32u64) | (domain as u64),
+                                    sym_kind == |resolved_syntax_side_table|::KIND_PARAMETER || sym_kind == |resolved_syntax_side_table|::KIND_LOCAL ->
+                                        (1u64 << 32u64),
+                                    _ -> 0u64
+                                }
+                            }
+                        }
+                    },
+                    |exprs|::ExpressionNode::Cast { slot as cast_slot } if (cast_slot as u64) < tables.expressions.cast_expressions.length -> {
+                        let cast_row: |exprs|::TableCastExpression = |exprs|::expr_cast_expressions_get(@tables.expressions, cast_slot as u64);
+                        match {
+                            |semantics|::cast_form_has_entry(cast_row.form) && cast_row.form.entry.kind == |semantics|::CAST_ENTRY_ADD && slot < typed.membership_domains.length ->
+                                (1u64 << 32u64) | (|typed_syntax_side_table|::membership_domains_get(typed, slot) as u64),
+                            |semantics|::cast_form_has_entry(cast_row.form) && cast_row.form.entry.kind == |semantics|::CAST_ENTRY_REMOVE -> (1u64 << 32u64),
+                            _ -> 0u64
+                        }
+                    },
+                    |exprs|::ExpressionNode::StructLiteral { .. } -> (1u64 << 32u64),
+                    _ -> 0u64
+                }
+        };
+        outcome
     }
 
     machine drain_nested_bodies(

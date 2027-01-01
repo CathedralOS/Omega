@@ -631,6 +631,8 @@ public data CallableContract [copy] {
     // True only for the closed signature fragment with no additional
     // promises to prove when substituting a named machine.
     plain_closed: bool8;
+    // True when the callable signature declares no crash routes (`crashes` absent).
+    declares_no_crash_route: bool8;
 }
 
 // The receiver helper returns the Build loan. Registration borrows
