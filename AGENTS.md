@@ -60,6 +60,8 @@ For the Omega-written product compiler in `source/subsystems/compiler/`, follow 
 
 Lead PR descriptions, commit bodies, reports, and docs with the problem, what changed, and why it matters in plain, active prose, then give context, concrete examples, limits, and exact validation commands. Check claims against the actual diff and observed output, and tie historical numbers to their recorded sources.
 
+**Never claim a campaign is "around the corner" or "almost done" from fail-fast single-error output:** A fail-fast run only shows the first failure in the first failing wave and says nothing about how many failures remain downstream. Only state progress or remaining distance from a complete end-to-end scan / full-range histogram with exact measured counts (`passed / total`, `%` scanned, and every remaining bucket).
+
 End every PR description and commit body with the portable audit line from `./target/release/xtask provenance`:
 ```text
 Agent: <name> | Model: <model> | Effort: <effort> | Tokens: <in> in (<cached> cached), <out> out | Steps: <N> | Time: <duration> | Steers: <N>
