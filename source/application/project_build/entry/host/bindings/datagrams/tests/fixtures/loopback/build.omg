@@ -21,5 +21,14 @@ machine build(
     Build::bind(builder, linux_x86_64::ProgramEntry, |fixture|::main);
     Build::bind(builder, linux_arm64::ProgramEntry, |fixture|::main);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @services[..]);
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../../authority/consent" }), @memory[..]);
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../../../../../../../subsystems/compiler/build/evaluation/authority/consent" }),
+        @memory[..]
+    );
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../../../../../../../subsystems/compiler/build/evaluation/host/network" }),
+        @memory[..]
+    );
 }

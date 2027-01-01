@@ -1,3 +1,4 @@
+use {build_datagram_host}/datagrams.omg;
 use {omega}/language/core/authority/network_authority.omg as authority;
 use {omega}/language/core/process/process_exit.omg;
 use {build_consent}/consent.omg;
@@ -21,7 +22,7 @@ machine main()
     reaches |process_exit|::ProcessExit + |authority|::Network + |authority|::NetworkInitiateContact + |authority|::NetworkSend + |authority|::NetworkReceive
     terminates?
 {
-    mutable channel: |net|::Channel;
+    mutable channel: |datagrams|::Channel;
     mutable policy: |net|::DatagramChannelPolicy = |net|::DatagramChannelPolicy {
         network_grant_enabled: true,
         allow_send: true,
@@ -53,7 +54,7 @@ machine main()
     require_ok(|net|::install(@mutable channel.installed, @receive, shape, policy));
     mutable scratch: [u8; 3];
     mutable output: [u8; 2] = [9u8, 9u8];
-    let first: |net|::DispatchResult = blocks? |net|::dispatch(
+    let first: |datagrams|::DispatchResult = blocks? |datagrams|::dispatch(
         channel,
         @mutable policy,
         |consent|::DatagramAccess::ReceiveReply,
@@ -67,7 +68,7 @@ machine main()
         _ -> require_ok(false)
     };
     require_ok(output[0] == 9 && output[1] == 9 && policy.datagrams_used == 1);
-    let refused: |net|::DispatchResult = blocks? |net|::dispatch(
+    let refused: |datagrams|::DispatchResult = blocks? |datagrams|::dispatch(
         first.channel,
         @mutable policy,
         |consent|::DatagramAccess::Send,
@@ -89,7 +90,7 @@ machine main()
             remote[12] = (48u16 + (port / 100u16) % 10u16) as u8;
             remote[13] = (48u16 + (port / 10u16) % 10u16) as u8;
             remote[14] = (48u16 + port % 10u16) as u8;
-            let sent: |net|::DispatchResult = blocks? |net|::dispatch(
+            let sent: |datagrams|::DispatchResult = blocks? |datagrams|::dispatch(
                 refused.channel,
                 @mutable policy,
                 |consent|::DatagramAccess::Send,
@@ -112,7 +113,7 @@ machine main()
                 }
             };
             _ = blocks? |sockets|::NetworkService::close_datagram(socket);
-            let large: |net|::DispatchResult = blocks? |net|::dispatch(
+            let large: |datagrams|::DispatchResult = blocks? |datagrams|::dispatch(
                 sent.channel,
                 @mutable policy,
                 |consent|::DatagramAccess::ReceiveReply,
@@ -125,7 +126,7 @@ machine main()
                 |net|::Effect::ReplyVariant { case_id,.. } -> require_ok(case_id == 4 && output[0] == 9 && output[1] == 9),
                 _ -> require_ok(false)
             };
-            let received: |net|::DispatchResult = blocks? |net|::dispatch(
+            let received: |datagrams|::DispatchResult = blocks? |datagrams|::dispatch(
                 large.channel,
                 @mutable policy,
                 |consent|::DatagramAccess::ReceiveReply,
@@ -139,7 +140,7 @@ machine main()
                     require_ok(case_id == 1 && count == 2 && field_id == 2 && output[0] == 111 && output[1] == 107),
                 _ -> require_ok(false)
             };
-            blocks? |net|::close(received.channel);
+            blocks? |datagrams|::close(received.channel);
         }
     };
     |process_exit|::ProcessExit::exit_process(0)

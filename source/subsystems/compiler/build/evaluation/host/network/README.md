@@ -1,6 +1,6 @@
 # Build datagrams
 
-The host installs reviewed operations into a fresh channel for each activation.
+The [host bindings](../../../../../../application/project_build/entry/host/bindings/datagrams/datagrams.omg) install reviewed operations into a fresh channel for each activation.
 `install` merges send and receive permissions and checks that all receive
 sites agree on one result layout. `dispatch` consumes the channel and returns
 its successor. Close the final channel on every activation exit. A failed
@@ -32,6 +32,6 @@ Never infer a UDP grant from the presence of a delegation option.
 
 Run `omega run --tests build.omg` in this package for peer parsing,
 installation, policy and receive-window tests. The socket provider needs
-native Linux imports unavailable in Psi. From this directory, build
+native Linux imports unavailable in Psi. From the host bindings directory, build
 `tests/fixtures/loopback/build.omg` and run the published `udp_loopback`
 with a 12-second timeout. It uses an ephemeral IPv4 loopback port.
