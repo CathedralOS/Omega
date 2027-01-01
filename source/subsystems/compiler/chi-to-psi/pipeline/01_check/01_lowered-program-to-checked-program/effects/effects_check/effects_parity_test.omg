@@ -1,0 +1,566 @@
+use secret_flow.omg as flow;
+use operational.omg;
+
+public trait EffectsParityTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine expect(
+    actual: u8,
+    expected: u8
+)
+    crashes? Trap {
+    transition actual == expected {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine operand(
+    secret: bool8
+) -> |flow|::Operand {
+    |flow|::Operand {
+        actual: |flow|::Scalar { carrier: 1u32, qualifications: 2u32, secret: secret },
+        formal_secret: secret
+    }
+}
+
+machine scalar_check(
+    site: |flow|::FlowSite,
+    operands: @[|flow|::Operand]
+) -> u8 {
+    let sites: [|flow|::FlowSite; 1] = [site];
+    mutable arguments: [|flow|::StorageArgument; 1];
+    mutable types: [|flow|::StorageType; 1];
+    mutable fields: [|flow|::StorageField; 1];
+    mutable segments: [|flow|::Segment; 1];
+    mutable labels: [u8; 1];
+    |flow|::validate(@sites[..], operands, @arguments[0..0], @types[0..0], @fields[0..0], @segments[0..0], @mutable labels[0..0], 7u32, 1u32).error_code
+}
+
+public machine classification_requires_the_same_carrier_and_core_service()
+    satisfies EffectsParityTests::run
+    crashes? Trap {
+    mutable site: |flow|::FlowSite = zero_value::<|flow|::FlowSite>();
+    mutable inputs: [|flow|::Operand; 1] = [operand(false)];
+    site.kind = |flow|::SCALAR_CLASSIFY;
+    site.limit = 1u64;
+    site.has_scalar = true;
+    site.output = operand(true).actual;
+    expect(scalar_check(site, @inputs[..]), |flow|::OK);
+    site.output.qualifications = 3u32;
+    expect(scalar_check(site, @inputs[..]), |flow|::SCALAR_FLOW);
+    site.output = operand(false).actual;
+    site.kind = |flow|::SCALAR_DECLASSIFY;
+    inputs[0] = operand(true);
+    site.service = 7u32;
+    expect(scalar_check(site, @inputs[..]), |flow|::OK);
+    site.service = 8u32;
+    expect(scalar_check(site, @inputs[..]), |flow|::SCALAR_FLOW);
+}
+
+public machine arithmetic_select_and_control_preserve_secrecy()
+    satisfies EffectsParityTests::run
+    crashes? Trap {
+    mutable site: |flow|::FlowSite = zero_value::<|flow|::FlowSite>();
+    mutable inputs: [|flow|::Operand; 3] = [operand(true), operand(false), operand(false)];
+    site.kind = |flow|::SCALAR_SELECT;
+    site.limit = 3u64;
+    site.has_scalar = true;
+    site.output = operand(true).actual;
+    expect(scalar_check(site, @inputs[..]), |flow|::OK);
+    site.output.secret = false;
+    expect(scalar_check(site, @inputs[..]), |flow|::SCALAR_FLOW);
+    site.limit = 2u64;
+    site.kind = |flow|::EXACT_INTEGER_ADD;
+    expect(scalar_check(site, @inputs[..]), |flow|::SCALAR_FLOW);
+    site.output.secret = true;
+    expect(scalar_check(site, @inputs[..]), |flow|::OK);
+    site.kind = |flow|::EXACT_INTEGER_DIVIDE;
+    site.output.secret = false;
+    expect(scalar_check(site, @inputs[..]), |flow|::SCALAR_FLOW);
+    inputs[0] = operand(false);
+    expect(scalar_check(site, @inputs[..]), |flow|::OK);
+    site.kind = |flow|::WRAPPING_INTEGER_SHIFT_LEFT;
+    site.limit = 1u64;
+    site.control_start = 1u64;
+    site.control_end = 2u64;
+    expect(scalar_check(site, @inputs[..]), |flow|::OK);
+    inputs[1] = operand(true);
+    expect(scalar_check(site, @inputs[..]), |flow|::SECRET_CONTROL);
+    site.kind = |flow|::CONDITIONAL;
+    site.has_scalar = false;
+    expect(scalar_check(site, @inputs[..]), |flow|::SECRET_CONTROL);
+    inputs[1] = operand(false);
+    expect(scalar_check(site, @inputs[..]), |flow|::OK);
+    inputs[0].formal_secret = true;
+    expect(scalar_check(site, @inputs[..]), |flow|::SCALAR_FLOW);
+    site.kind = 255u8;
+    expect(scalar_check(site, @inputs[..]), |flow|::SCALAR_FLOW);
+}
+
+public machine boundary_release_needs_admission_ceiling_and_fixed_reach()
+    satisfies EffectsParityTests::run
+    crashes? Trap {
+    mutable site: |flow|::FlowSite = zero_value::<|flow|::FlowSite>();
+    mutable inputs: [|flow|::Operand; 1] = [operand(true)];
+    site.kind = |flow|::BOUNDARY_CALL;
+    site.limit = 1u64;
+    site.scalar_count = 1u64;
+    site.has_scalar = true;
+    site.contract_id = 3u32;
+    site.resolved_contract_id = 3u32;
+    site.ceiling_service = 7u32;
+    site.fixed_service = 7u32;
+    expect(scalar_check(site, @inputs[..]), |flow|::BOUNDARY_FLOW);
+    site.admitted = true;
+    expect(scalar_check(site, @inputs[..]), |flow|::OK);
+    site.fixed_service = 0u32;
+    expect(scalar_check(site, @inputs[..]), |flow|::BOUNDARY_FLOW);
+    site.installation_bound = true;
+    expect(scalar_check(site, @inputs[..]), |flow|::OK);
+    site.ceiling_service = 0u32;
+    expect(scalar_check(site, @inputs[..]), |flow|::BOUNDARY_FLOW);
+    site.kind = |flow|::CALL;
+    expect(scalar_check(site, @inputs[..]), |flow|::OK);
+    inputs[0].formal_secret = false;
+    expect(scalar_check(site, @inputs[..]), |flow|::SCALAR_FLOW);
+}
+
+machine storage_check(
+    site: |flow|::FlowSite,
+    types: @[|flow|::StorageType],
+    argument: |flow|::StorageArgument,
+    segment: |flow|::Segment
+) -> u8 {
+    let sites: [|flow|::FlowSite; 1] = [site];
+    let arguments: [|flow|::StorageArgument; 1] = [argument];
+    let segments: [|flow|::Segment; 1] = [segment];
+    mutable inputs: [|flow|::Operand; 1];
+    mutable fields: [|flow|::StorageField; 1];
+    mutable labels: [u8; 4];
+    |flow|::validate(@sites[..], @inputs[0..0], @arguments[..], types, @fields[0..0], @segments[..], @mutable labels[..], 7u32, 1u32).error_code
+}
+
+public machine array_classification_and_projected_leaf_checks()
+    satisfies EffectsParityTests::run
+    crashes? Trap {
+    mutable types: [|flow|::StorageType; 4] = zero_value::<[|flow|::StorageType; 4]>();
+    types[0].shape = |flow|::PRIMITIVE;
+    types[0].carrier = 1u32;
+    types[1] = types[0];
+    types[1].secret = true;
+    types[2].shape = |flow|::ARRAY;
+    types[2].length = 3u64;
+    types[3] = types[2];
+    types[3].element = 1u64;
+    mutable site: |flow|::FlowSite = zero_value::<|flow|::FlowSite>();
+    mutable argument: |flow|::StorageArgument = zero_value::<|flow|::StorageArgument>();
+    mutable segment: |flow|::Segment = zero_value::<|flow|::Segment>();
+    argument.root = 2u64;
+    argument.access = |flow|::OWNED;
+    site.storage_end = 1u64;
+    site.kind = |flow|::RECLASSIFY_STORAGE;
+    site.has_storage = true;
+    site.result_type = 3u64;
+    expect(storage_check(site, @types[..], argument, segment), |flow|::OK);
+    types[3].length = 4u64;
+    expect(storage_check(site, @types[..], argument, segment), |flow|::STORAGE_FLOW);
+    site.kind = |flow|::PRIMITIVE_SCALAR_READ;
+    site.has_storage = false;
+    site.has_scalar = true;
+    argument.root = 3u64;
+    argument.limit = 1u64;
+    segment.kind = |flow|::RUNTIME_INDEX;
+    expect(storage_check(site, @types[..], argument, segment), |flow|::STORAGE_FLOW);
+    site.output.secret = true;
+    expect(storage_check(site, @types[..], argument, segment), |flow|::OK);
+    segment.index_secret = true;
+    expect(storage_check(site, @types[..], argument, segment), |flow|::STORAGE_FLOW);
+}
+
+machine operational_check(
+    owner: |operational|::OperationalMachine,
+    blocks: @[|operational|::OperationalBlock],
+    calls: @[|operational|::OperationalCall],
+    successors: @[u64],
+    rows: @[|operational|::SuspensionRow]
+) -> u8 {
+    let machines: [|operational|::OperationalMachine; 1] = [owner];
+    mutable summaries: [|operational|::Summary; 1];
+    mutable states: [u8; 4];
+    mutable seen: [bool8; 1];
+    mutable formations: [|operational|::Formation; 1] = zero_value::<[|operational|::Formation; 1]>();
+    formations[0].machine_id = owner.machine_id;
+    match calls.length > 0u64 {
+        true -> {
+            formations[0].edge = calls[0].edge;
+            formations[0].tail = calls[0].tail;
+        },
+        false -> {}
+    };
+    let code: u8 = match blocks.length <= 4u64 && rows.length <= 1u64 {
+        false -> |operational|::INCOMPLETE,
+        true ->
+            |operational|::judge(
+                @formations[..],
+                @machines[..],
+                blocks,
+                calls,
+                @successors[0..0],
+                successors,
+                rows,
+                rows.length,
+                @mutable summaries[..],
+                @mutable states[0..blocks.length],
+                @mutable seen[0..rows.length]
+            ).error_code
+    };
+    code
+}
+
+// The recursive call starts with both declared guarantees. A second normal
+// return bypassing that call removes both guarantees at the join.
+public machine guarantees_intersect_only_reachable_normal_paths()
+    satisfies EffectsParityTests::run
+    crashes? Trap {
+    mutable owner: |operational|::OperationalMachine = zero_value::<|operational|::OperationalMachine>();
+    owner.machine_id = 1u32;
+    owner.limit = 4u64;
+    owner.pinned = 3u8;
+    owner.waiting.suspend_modality = 2u8;
+    owner.published = 3u8;
+    owner.waiting.block_modality = 2u8;
+    mutable blocks: [|operational|::OperationalBlock; 4] = zero_value::<[|operational|::OperationalBlock; 4]>();
+    blocks[0].kind = |operational|::CONDITIONAL;
+    blocks[0].successor_end = 2u64;
+    blocks[1].kind = |operational|::JUMP;
+    blocks[1].successor_start = 2u64;
+    blocks[1].successor_end = 3u64;
+    blocks[1].call_end = 1u64;
+    blocks[2].kind = |operational|::NO_RETURN;
+    blocks[2].call_start = 1u64;
+    blocks[2].call_end = 1u64;
+    blocks[3] = blocks[2];
+    blocks[3].kind = |operational|::NORMAL_RETURN;
+    let successors: [u64; 4] = [1u64, 2u64, 3u64, 3u64];
+    mutable calls: [|operational|::OperationalCall; 1] = zero_value::<[|operational|::OperationalCall; 1]>();
+    calls[0].machine_id = 1u32;
+    calls[0].formation = 1u64;
+    calls[0].kind = |operational|::DIRECT;
+    calls[0].possible = 3u8;
+    calls[0].tail = true;
+    calls[0].edge = true;
+    mutable rows: [|operational|::SuspensionRow; 1];
+    expect(operational_check(owner, @blocks[..], @calls[..], @successors[..], @rows[0..0]), |operational|::OK);
+    blocks[2].kind = |operational|::JUMP;
+    blocks[2].successor_start = 3u64;
+    blocks[2].successor_end = 4u64;
+    expect(operational_check(owner, @blocks[..], @calls[..], @successors[..], @rows[0..0]), |operational|::MUST_SUSPEND);
+    owner.waiting.suspend_modality = 1u8;
+    expect(operational_check(owner, @blocks[..], @calls[..], @successors[..], @rows[0..0]), |operational|::MUST_BLOCK);
+    owner.waiting.block_modality = 1u8;
+    owner.crashes = true;
+    expect(operational_check(owner, @blocks[..], @calls[..], @successors[..], @rows[0..0]), |operational|::MUST_CRASH);
+    blocks[3].kind = |operational|::NO_RETURN;
+    expect(operational_check(owner, @blocks[..], @calls[..], @successors[..], @rows[0..0]), |operational|::OK);
+}
+
+public machine boundary_calls_require_acknowledgements_and_live_crossings()
+    satisfies EffectsParityTests::run
+    crashes? Trap {
+    mutable owner: |operational|::OperationalMachine = zero_value::<|operational|::OperationalMachine>();
+    owner.machine_id = 1u32;
+    owner.limit = 1u64;
+    owner.published = 3u8;
+    mutable blocks: [|operational|::OperationalBlock; 1] = zero_value::<[|operational|::OperationalBlock; 1]>();
+    blocks[0].kind = |operational|::NORMAL_RETURN;
+    blocks[0].call_end = 1u64;
+    mutable successors: [u64; 1];
+    mutable calls: [|operational|::OperationalCall; 1] = zero_value::<[|operational|::OperationalCall; 1]>();
+    calls[0].machine_id = 1u32;
+    calls[0].formation = 1u64;
+    calls[0].kind = |operational|::BOUNDARY;
+    calls[0].invocation_count = 1u32;
+    calls[0].has_envelope = true;
+    calls[0].envelope = 3u8;
+    calls[0].possible = 3u8;
+    calls[0].authored = true;
+    calls[0].suspension_position = true;
+    calls[0].crossing = 1u32;
+    calls[0].frontier = 2u32;
+    calls[0].expected_site = 3u32;
+    mutable rows: [|operational|::SuspensionRow; 1] = [|operational|::SuspensionRow { crossing: 1u32, plan: 2u32, call_site: 3u32 }];
+    expect(operational_check(owner, @blocks[..], @calls[..], @successors[0..0], @rows[..]), |operational|::OK);
+    rows[0].plan = 4u32;
+    expect(operational_check(owner, @blocks[..], @calls[..], @successors[0..0], @rows[..]), |operational|::CROSSING);
+    calls[0].possible = 1u8;
+    expect(operational_check(owner, @blocks[..], @calls[..], @successors[0..0], @rows[..]), |operational|::ACKNOWLEDGEMENT);
+    calls[0].guaranteed = 1u8;
+    expect(operational_check(owner, @blocks[..], @calls[..], @successors[0..0], @rows[..]), |operational|::GUARANTEE);
+    calls[0].suspension_position = false;
+    expect(operational_check(owner, @blocks[..], @calls[..], @successors[0..0], @rows[..]), |operational|::POSITION);
+    calls[0].invocation_count = 2u32;
+    expect(operational_check(owner, @blocks[..], @calls[..], @successors[0..0], @rows[..]), |operational|::INCOMPLETE);
+}
+
+public machine mixed_storage_requires_declassification_for_public_mutation()
+    satisfies EffectsParityTests::run
+    crashes? Trap {
+    mutable types: [|flow|::StorageType; 2] = zero_value::<[|flow|::StorageType; 2]>();
+    types[0].shape = |flow|::AGGREGATE;
+    types[0].limit = 2u64;
+    types[1].shape = |flow|::REFERENCE;
+    mutable fields: [|flow|::StorageField; 2] = zero_value::<[|flow|::StorageField; 2]>();
+    fields[0].structural = true;
+    fields[0].nested = 1u64;
+    fields[1].secret = true;
+    mutable sites: [|flow|::FlowSite; 1] = zero_value::<[|flow|::FlowSite; 1]>();
+    sites[0].kind = |flow|::BOUNDARY_CALL;
+    sites[0].contract_id = 1u32;
+    sites[0].resolved_contract_id = 1u32;
+    sites[0].storage_end = 1u64;
+    sites[0].structural_count = 1u64;
+    sites[0].admitted = true;
+    mutable arguments: [|flow|::StorageArgument; 1] = zero_value::<[|flow|::StorageArgument; 1]>();
+    arguments[0].access = |flow|::MUTABLE_BORROW;
+    mutable inputs: [|flow|::Operand; 1];
+    mutable segments: [|flow|::Segment; 1];
+    mutable labels: [u8; 2];
+    expect(
+        |flow|::validate(@sites[..], @inputs[0..0], @arguments[..], @types[..], @fields[..], @segments[0..0], @mutable labels[..], 7u32, 1u32).error_code,
+        |flow|::OK
+    );
+    types[0].cases = 2u32;
+    expect(
+        |flow|::validate(@sites[..], @inputs[0..0], @arguments[..], @types[..], @fields[..], @segments[0..0], @mutable labels[..], 7u32, 1u32).error_code,
+        |flow|::BOUNDARY_FLOW
+    );
+    arguments[0].access = |flow|::SHARED;
+    expect(
+        |flow|::validate(@sites[..], @inputs[0..0], @arguments[..], @types[..], @fields[..], @segments[0..0], @mutable labels[..], 7u32, 1u32).error_code,
+        |flow|::OK
+    );
+}
+
+public machine selected_origins_propagate_possible_effects_only()
+    satisfies EffectsParityTests::run
+    crashes? Trap {
+    mutable machines: [|operational|::OperationalMachine; 2] = zero_value::<[|operational|::OperationalMachine; 2]>();
+    machines[0].machine_id = 1u32;
+    machines[0].limit = 1u64;
+    machines[0].published = 2u8;
+    machines[1].machine_id = 2u32;
+    machines[1].first = 1u64;
+    machines[1].limit = 2u64;
+    machines[1].entry = 1u64;
+    machines[1].published = 2u8;
+    machines[1].pinned = 2u8;
+    machines[1].waiting.block_modality = 1u8;
+    mutable blocks: [|operational|::OperationalBlock; 2] = zero_value::<[|operational|::OperationalBlock; 2]>();
+    blocks[0].kind = |operational|::NORMAL_RETURN;
+    blocks[0].call_end = 1u64;
+    blocks[1] = blocks[0];
+    blocks[1].call_start = 1u64;
+    mutable calls: [|operational|::OperationalCall; 1] = zero_value::<[|operational|::OperationalCall; 1]>();
+    calls[0].kind = |operational|::SELECTED;
+    calls[0].formation = 1u64;
+    calls[0].machine_id = 1u32;
+    calls[0].contract_id = 3u32;
+    calls[0].resolved_contract_id = 3u32;
+    calls[0].origin_end = 1u64;
+    calls[0].possible = 2u8;
+    calls[0].invocation_count = 1u32;
+    let origins: [u64; 1] = [1u64];
+    mutable formations: [|operational|::Formation; 1] = zero_value::<[|operational|::Formation; 1]>();
+    formations[0].machine_id = 1u32;
+    mutable summaries: [|operational|::Summary; 2];
+    mutable states: [u8; 2];
+    mutable seen: [bool8; 1];
+    mutable rows: [|operational|::SuspensionRow; 1];
+
+    expect(
+        |operational|::judge(
+            @formations[..],
+            @machines[..],
+            @blocks[..],
+            @calls[..],
+            @origins[..],
+            @origins[0..0],
+            @rows[0..0],
+            0u64,
+            @mutable summaries[..],
+            @mutable states[..],
+            @mutable seen[0..0]
+        ).error_code,
+        |operational|::OK
+    );
+    machines[0].waiting.block_modality = 2u8;
+    expect(
+        |operational|::judge(
+            @formations[..],
+            @machines[..],
+            @blocks[..],
+            @calls[..],
+            @origins[..],
+            @origins[0..0],
+            @rows[0..0],
+            0u64,
+            @mutable summaries[..],
+            @mutable states[..],
+            @mutable seen[0..0]
+        ).error_code,
+        |operational|::MUST_BLOCK
+    );
+    machines[0].waiting.block_modality = 0u8;
+    machines[0].pinned = 2u8;
+    machines[0].published = 0u8;
+    expect(
+        |operational|::judge(
+            @formations[..],
+            @machines[..],
+            @blocks[..],
+            @calls[..],
+            @origins[..],
+            @origins[0..0],
+            @rows[0..0],
+            0u64,
+            @mutable summaries[..],
+            @mutable states[..],
+            @mutable seen[0..0]
+        ).error_code,
+        |operational|::CEILING
+    );
+    formations[0].site_id = 7u32;
+    expect(
+        |operational|::judge(
+            @formations[..],
+            @machines[..],
+            @blocks[..],
+            @calls[..],
+            @origins[..],
+            @origins[0..0],
+            @rows[0..0],
+            0u64,
+            @mutable summaries[..],
+            @mutable states[..],
+            @mutable seen[0..0]
+        ).error_code,
+        |operational|::INCOMPLETE
+    );
+    formations[0].site_id = 0u32;
+    calls[0].origin_end = 0u64;
+    expect(
+        |operational|::judge(
+            @formations[..],
+            @machines[..],
+            @blocks[..],
+            @calls[..],
+            @origins[..],
+            @origins[0..0],
+            @rows[0..0],
+            0u64,
+            @mutable summaries[..],
+            @mutable states[..],
+            @mutable seen[0..0]
+        ).error_code,
+        |operational|::INCOMPLETE
+    );
+}
+
+public machine closed_reach_reopens_only_positive_dependent_axes()
+    satisfies EffectsParityTests::run
+    crashes? Trap {
+    mutable owner: |operational|::OperationalMachine = zero_value::<|operational|::OperationalMachine>();
+    owner.machine_id = 1u32;
+    owner.limit = 1u64;
+    owner.pinned = 3u8;
+    owner.waiting.suspend_modality = 1u8;
+    owner.waiting.block_modality = 1u8;
+    owner.published = 2u8;
+    mutable blocks: [|operational|::OperationalBlock; 1] = zero_value::<[|operational|::OperationalBlock; 1]>();
+    blocks[0].kind = |operational|::NORMAL_RETURN;
+    blocks[0].call_end = 1u64;
+    mutable calls: [|operational|::OperationalCall; 1] = zero_value::<[|operational|::OperationalCall; 1]>();
+    calls[0].machine_id = 1u32;
+    calls[0].formation = 1u64;
+    calls[0].kind = |operational|::REQUIRED;
+    calls[0].contract_id = 1u32;
+    calls[0].resolved_contract_id = 1u32;
+    calls[0].invocation_count = 1u32;
+    calls[0].has_envelope = true;
+    calls[0].envelope = 2u8;
+    calls[0].possible = 2u8;
+    mutable successors: [u64; 1];
+    mutable rows: [|operational|::SuspensionRow; 1];
+    expect(operational_check(owner, @blocks[..], @calls[..], @successors[0..0], @rows[0..0]), |operational|::PUBLICATION);
+    owner.dependent = 1u8;
+    expect(operational_check(owner, @blocks[..], @calls[..], @successors[0..0], @rows[0..0]), |operational|::OK);
+    calls[0].resolved_contract_id = 2u32;
+    expect(operational_check(owner, @blocks[..], @calls[..], @successors[0..0], @rows[0..0]), |operational|::INCOMPLETE);
+    calls[0].resolved_contract_id = 1u32;
+    blocks[0].kind = |operational|::INVOKE_NO_NORMAL;
+    calls[0].edge = true;
+    calls[0].envelope = 3u8;
+    calls[0].possible = 3u8;
+    owner.published = 3u8;
+    expect(operational_check(owner, @blocks[..], @calls[..], @successors[0..0], @rows[0..0]), |operational|::TERMINAL_SUSPENSION);
+}
+
+public machine stored_secrets_cannot_escape_through_packed_atomic_or_byte_views()
+    satisfies EffectsParityTests::run
+    crashes? Trap {
+    mutable types: [|flow|::StorageType; 4] = zero_value::<[|flow|::StorageType; 4]>();
+    types[0].shape = |flow|::PRIMITIVE;
+    types[0].carrier = 1u32;
+    types[1] = types[0];
+    types[1].secret = true;
+    types[2].shape = |flow|::VIEW;
+    types[3] = types[2];
+    types[3].element = 1u64;
+    mutable site: |flow|::FlowSite = zero_value::<|flow|::FlowSite>();
+    mutable argument: |flow|::StorageArgument = zero_value::<|flow|::StorageArgument>();
+    mutable segment: |flow|::Segment = zero_value::<|flow|::Segment>();
+    argument.root = 2u64;
+    argument.access = |flow|::SHARED;
+    site.storage_end = 1u64;
+    site.kind = |flow|::RECLASSIFY_STORAGE;
+    site.has_storage = true;
+    site.result_type = 3u64;
+    expect(storage_check(site, @types[..], argument, segment), |flow|::OK);
+    argument.access = |flow|::MUTABLE_BORROW;
+    expect(storage_check(site, @types[..], argument, segment), |flow|::STORAGE_FLOW);
+    argument.access = |flow|::SHARED;
+    site.kind = |flow|::PACKED_INTEGER_UNARY;
+    expect(storage_check(site, @types[..], argument, segment), |flow|::STORAGE_FLOW);
+    site.result_type = 2u64;
+    expect(storage_check(site, @types[..], argument, segment), |flow|::OK);
+    argument.root = 3u64;
+    expect(storage_check(site, @types[..], argument, segment), |flow|::STORAGE_FLOW);
+    site.kind = |flow|::ATOMIC_ACCESS;
+    site.has_storage = false;
+    expect(storage_check(site, @types[..], argument, segment), |flow|::STORAGE_FLOW);
+    argument.root = 2u64;
+    expect(storage_check(site, @types[..], argument, segment), |flow|::OK);
+    site.kind = |flow|::ESTABLISH_REFERENCE;
+    site.control_end = 1u64;
+    site.has_storage = true;
+    mutable sites: [|flow|::FlowSite; 1] = [site];
+    mutable arguments: [|flow|::StorageArgument; 1] = [argument];
+    let inputs: [|flow|::Operand; 1] = [operand(false)];
+    mutable fields: [|flow|::StorageField; 1];
+    mutable segments: [|flow|::Segment; 1];
+    mutable labels: [u8; 4];
+    expect(
+        |flow|::validate(@sites[..], @inputs[..], @arguments[..], @types[..], @fields[0..0], @segments[0..0], @mutable labels[..], 7u32, 1u32).error_code,
+        |flow|::OK
+    );
+    arguments[0].root = 3u64;
+    expect(
+        |flow|::validate(@sites[..], @inputs[..], @arguments[..], @types[..], @fields[0..0], @segments[0..0], @mutable labels[..], 7u32, 1u32).error_code,
+        |flow|::STORAGE_FLOW
+    );
+}
