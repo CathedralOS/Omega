@@ -1,0 +1,190 @@
+// Normalized public values. A laid-out sum is a record containing the tag,
+// common fields and all overlapping payload fields at their resolved offsets.
+use vocabulary.omg as abi;
+use structural_shapes.omg as leaves;
+
+public const BV_CLASS_INTEGER: u8 = 0u8;
+public const BV_CLASS_FLOAT: u8 = 1u8;
+public const BV_CLASS_REFERENCE: u8 = 2u8;
+public const BV_CLASS_FIXED_ARRAY: u8 = 3u8;
+public const BV_CLASS_RECORD: u8 = 4u8;
+
+public data BoundaryValueShape [copy] {
+    class_kind: u8;
+    // Array element and length, or record field start and count.
+    aux0: u16;
+    aux1: u16;
+    has_element_stride: bool8;
+    element_stride: u16;
+    byte_size: u16;
+    alignment: u16;
+}
+
+public data BoundaryValueField [copy] {
+    shape: u16;
+    byte_offset: u16;
+}
+
+// The two borrowed tables form the BoundaryValueGraph.
+public machine classify(
+    shapes: @[BoundaryValueShape],
+    fields: @[BoundaryValueField],
+    root: u16,
+    policy: u8
+) -> |abi|::OptValueShape {
+    let index: u64 = root as u64;
+    let result: |abi|::OptValueShape = match index < shapes.length {
+        false -> |leaves|::invalid_shape(),
+        true -> {
+            let node: BoundaryValueShape = shapes[index];
+            mutable referent: |abi|::ValueShape = |abi|::shape_integer(node.byte_size as u32, node.alignment);
+            match {
+                node.class_kind == BV_CLASS_INTEGER || node.class_kind == BV_CLASS_REFERENCE -> |leaves|::classified(referent),
+                node.class_kind == BV_CLASS_FLOAT -> {
+                    referent.class_kind = |abi|::VAL_CLASS_FLOAT;
+                    |leaves|::classified(referent)
+                },
+                node.class_kind == BV_CLASS_FIXED_ARRAY || node.class_kind == BV_CLASS_RECORD -> {
+                    mutable state: |leaves|::LeafClassifier = |leaves|::leaf_classifier(referent, policy);
+                    mutable frames: [Frame; 33];
+                    frames[0] = Frame { index: index, base: 0, ordinal: 0 };
+                    let valid: bool8 = policy == |abi|::POLICY_MICROSOFT_X64 || collect(
+                        shapes,
+                        fields,
+                        @mutable frames[..],
+                        0,
+                        @mutable state,
+                        18446744073709551615u64
+                    );
+                    match valid {
+                        true -> |leaves|::finish(state),
+                        false -> |leaves|::invalid_shape()
+                    }
+                },
+                _ -> |leaves|::invalid_shape()
+            }
+        }
+    };
+    result
+}
+
+public machine validate_abi_shape(
+    shapes: @[BoundaryValueShape],
+    fields: @[BoundaryValueField],
+    root: u16,
+    published: |abi|::ValueShape,
+    policy: u8
+) -> bool8 {
+    let expected: |abi|::OptValueShape = classify(shapes, fields, root, policy);
+    expected.some && |abi|::shape_eq(expected.shape, published)
+}
+
+data Frame [copy] {
+    index: u64;
+    base: u16;
+    ordinal: u16;
+}
+
+data Child [copy] {
+    valid: bool8;
+    index: u64;
+    offset: u64;
+}
+
+// A normalized edge always addresses a u16 offset. Widen before multiplying
+// so a malformed stride cannot wrap into a valid field.
+machine child_at(
+    shapes: @[BoundaryValueShape],
+    fields: @[BoundaryValueField],
+    node: BoundaryValueShape,
+    ordinal: u16,
+    state: @mutable |leaves|::LeafClassifier
+) -> Child {
+    let start: u64 = node.aux0 as u64;
+    let invalid: Child = Child { valid: false, index: 0, offset: 0 };
+    let result: Child = match {
+        node.class_kind == BV_CLASS_RECORD && start + (node.aux1 as u64) <= fields.length -> {
+            let index: u64 = start + (ordinal as u64);
+            match ordinal < node.aux1 && index < fields.length {
+                true -> {
+                    let field: BoundaryValueField = fields[index];
+                    Child {
+                        valid: true,
+                        index: field.shape as u64,
+                        offset: field.byte_offset as u64
+                    }
+                },
+                false -> Child { valid: ordinal == node.aux1, index: 0, offset: 0 }
+            }
+        },
+        node.class_kind == BV_CLASS_FIXED_ARRAY && start < shapes.length -> {
+            let element: BoundaryValueShape = shapes[start];
+            let stride: u16 = match node.has_element_stride {
+                true -> node.element_stride,
+                false -> element.byte_size
+            };
+            match node.has_element_stride && (stride < element.byte_size || element.alignment == 0 || stride % element.alignment != 0) {
+                true -> invalid,
+                false -> {
+                    match stride != element.byte_size {
+                        true -> {
+                            state.hfa_possible = false;
+                        },
+                        false -> {}
+                    };
+                    Child {
+                        valid: true,
+                        index: start,
+                        offset: (ordinal as u64) * (stride as u64)
+                    }
+                }
+            }
+        },
+        _ -> invalid
+    };
+    result
+}
+
+machine collect(
+    shapes: @[BoundaryValueShape],
+    fields: @[BoundaryValueField],
+    frames: @mutable [Frame],
+    top: u64,
+    state: @mutable |leaves|::LeafClassifier,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let valid: bool8 = match remaining > 0 && top < frames.length && frames[top].index < shapes.length {
+        false -> false,
+        true -> {
+            let current: Frame = frames[top];
+            let node: BoundaryValueShape = shapes[current.index];
+            let scalar: bool8 = node.class_kind == BV_CLASS_INTEGER || node.class_kind == BV_CLASS_REFERENCE || node.class_kind == BV_CLASS_FLOAT;
+            let child: Child = match scalar {
+                true -> {
+                    |leaves|::push_leaf(state, current.base as u32, node.byte_size as u32, node.class_kind == BV_CLASS_FLOAT, false);
+                    Child { valid: true, index: 0, offset: 0 }
+                },
+                false -> child_at(shapes, fields, node, current.ordinal, state)
+            };
+            let done: bool8 = scalar || current.ordinal == node.aux1;
+            match {
+                !child.valid -> false,
+                done && top == 0 -> true,
+                done && top > 0 -> collect(shapes, fields, frames, top - 1, state, remaining - 1),
+                top + 1 < frames.length && current.ordinal < node.aux1 && child.offset <= 65535u64 - (current.base as u64) -> {
+                    frames[top].ordinal = current.ordinal + 1;
+                    frames[top + 1] = Frame {
+                        index: child.index,
+                        base: ((current.base as u64) + child.offset) as u16,
+                        ordinal: 0
+                    };
+                    collect(shapes, fields, frames, top + 1, state, remaining - 1)
+                },
+                _ -> false
+            }
+        }
+    };
+    valid
+}

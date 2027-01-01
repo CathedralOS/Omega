@@ -1,0 +1,360 @@
+use vocabulary.omg as abi;
+use structural_shapes.omg as structural;
+use layout/terminal_layout.omg as layout;
+use boundary_values.omg as graph;
+
+public trait ClassificationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine node(
+    kind: u8,
+    first: u16,
+    count: u16,
+    size: u16,
+    alignment: u16
+) -> |graph|::BoundaryValueShape {
+    |graph|::BoundaryValueShape {
+        class_kind: kind,
+        aux0: first,
+        aux1: count,
+        has_element_stride: false,
+        element_stride: 0,
+        byte_size: size,
+        alignment: alignment
+    }
+}
+
+machine field(
+    index: u16,
+    offset: u16
+) -> |graph|::BoundaryValueField {
+    |graph|::BoundaryValueField { shape: index, byte_offset: offset }
+}
+
+machine resolved(
+    shape: |abi|::ValueShape
+) -> |layout|::ShapeResult {
+    |layout|::ShapeResult { error_type_id: 0, shape: shape, error: |layout|::LAYOUT_OK }
+}
+
+machine expect(
+    shapes: @[|graph|::BoundaryValueShape],
+    fields: @[|graph|::BoundaryValueField],
+    root: u16,
+    policy: u8,
+    expected: |abi|::ValueShape
+)
+    crashes? Trap
+{
+    check(|graph|::validate_abi_shape(shapes, fields, root, expected, policy));
+    mutable wrong: |abi|::ValueShape = expected;
+    wrong.class_kind = match expected.class_kind == |abi|::VAL_CLASS_INTEGER {
+        true -> |abi|::VAL_CLASS_FLOAT,
+        false -> |abi|::VAL_CLASS_INTEGER
+    };
+    check(!|graph|::validate_abi_shape(shapes, fields, root, wrong, policy));
+}
+
+public machine record_and_repeated_float_members()
+    satisfies ClassificationTests::run
+    crashes? Trap
+{
+    mutable shapes: [|graph|::BoundaryValueShape; 3];
+    mutable fields: [|graph|::BoundaryValueField; 1];
+    fields[0] = field(1, 0);
+    shapes[0] = node(|graph|::BV_CLASS_FLOAT, 0, 0, 4, 4);
+    shapes[1] = node(|graph|::BV_CLASS_FIXED_ARRAY, 0, 2, 8, 4);
+    shapes[2] = node(|graph|::BV_CLASS_RECORD, 0, 1, 8, 4);
+    let pair: |abi|::ValueShape = |abi|::shape_hfa(4, 2);
+    expect(@shapes[..], @fields[..], 2, |abi|::POLICY_MICROSOFT_X64, |abi|::shape_integer(8, 4));
+    expect(@shapes[..], @fields[..], 2, |abi|::POLICY_SYSTEM_V_AMD64, pair);
+    expect(@shapes[..], @fields[..], 2, |abi|::POLICY_AAPCS64, pair);
+    expect(@shapes[..], @fields[..], 2, |abi|::POLICY_RISCV_LP64D, pair);
+    shapes[1].has_element_stride = true;
+    shapes[1].element_stride = 8;
+    shapes[1].byte_size = 16;
+    shapes[2].byte_size = 16;
+    let words: |abi|::ValueShape = |abi|::shape_integer(16, 4);
+    expect(@shapes[..], @fields[..], 2, |abi|::POLICY_MICROSOFT_X64, words);
+    expect(@shapes[..], @fields[..], 2, |abi|::POLICY_AAPCS64, words);
+    expect(@shapes[..], @fields[..], 2, |abi|::POLICY_RISCV_LP64D, words);
+    expect(@shapes[..], @fields[..], 2, |abi|::POLICY_DARWIN_AAPCS64, |abi|::shape_integer_aggregate(16, 4));
+    expect(@shapes[..], @fields[..], 2, |abi|::POLICY_SYSTEM_V_AMD64, |abi|::shape_system_v_aggregate(16, 4, 1, 1));
+    check(!|graph|::validate_abi_shape(@shapes[..], @fields[..], 2, |abi|::shape_hfa(4, 4), |abi|::POLICY_AAPCS64));
+    check(!|graph|::validate_abi_shape(@shapes[..], @fields[..], 2, |abi|::shape_integer(16, 8), |abi|::POLICY_MICROSOFT_X64));
+    check(!|graph|::validate_abi_shape(@shapes[..], @fields[..], 2, |abi|::shape_integer(8, 4), |abi|::POLICY_RISCV_LP64D));
+    shapes[1].element_stride = 2;
+    check(!|graph|::classify(@shapes[..], @fields[..], 2, |abi|::POLICY_AAPCS64).some);
+    shapes[1].element_stride = 6;
+    check(!|graph|::classify(@shapes[..], @fields[..], 2, |abi|::POLICY_RISCV_LP64D).some);
+}
+
+public machine normalized_sum_and_invalid_links()
+    satisfies ClassificationTests::run
+    crashes? Trap
+{
+    mutable shapes: [|graph|::BoundaryValueShape; 3];
+    mutable fields: [|graph|::BoundaryValueField; 3];
+    shapes[0] = node(|graph|::BV_CLASS_INTEGER, 0, 0, 1, 1);
+    shapes[1] = node(|graph|::BV_CLASS_FLOAT, 0, 0, 8, 8);
+    shapes[2] = node(|graph|::BV_CLASS_RECORD, 0, 2, 16, 8);
+    fields[0] = field(0, 0);
+    fields[1] = field(1, 8);
+    fields[2] = field(0, 8);
+    let sysv: u8 = |abi|::POLICY_SYSTEM_V_AMD64;
+    let words: |abi|::ValueShape = |abi|::shape_integer(16, 8);
+    expect(@shapes[..], @fields[..], 2, sysv, |abi|::shape_system_v_aggregate(16, 8, 0, 1));
+    check(!|graph|::validate_abi_shape(@shapes[..], @fields[..], 2, |abi|::shape_system_v_aggregate(16, 8, 1, 0), sysv));
+    expect(@shapes[..], @fields[..], 2, |abi|::POLICY_AAPCS64, words);
+    expect(@shapes[..], @fields[..], 2, |abi|::POLICY_MICROSOFT_X64, words);
+    expect(@shapes[..], @fields[..], 2, |abi|::POLICY_RISCV_LP64D, words);
+    shapes[2].aux1 = 3;
+    expect(@shapes[..], @fields[..], 2, sysv, words);
+    fields[1] = field(0, 8);
+    fields[2] = field(1, 8);
+    expect(@shapes[..], @fields[..], 2, sysv, words);
+    fields[2] = field(1, 4);
+    check(!|graph|::classify(@shapes[..], @fields[..], 2, sysv).some);
+    fields[2] = field(2, 0);
+    check(!|graph|::classify(@shapes[..], @fields[..], 2, sysv).some);
+    fields[2] = field(3, 0);
+    check(!|graph|::classify(@shapes[..], @fields[..], 2, sysv).some);
+    shapes[2].aux1 = 4;
+    check(!|graph|::classify(@shapes[..], @fields[..], 2, sysv).some);
+    shapes[2].aux1 = 1;
+    check(!|graph|::classify(@shapes[..], @fields[..], 2, sysv).some);
+}
+
+machine verify(
+    actual: |abi|::OptValueShape,
+    expected: |abi|::ValueShape
+)
+    crashes? Trap
+{
+    check(actual.some && |abi|::shape_eq(actual.shape, expected));
+}
+
+// Small resolved tables shared by the structural test cases.
+data GeometryFixture {
+    decls: [|layout|::StructuralDecl; 3];
+    fields: [|layout|::StructuralFieldDecl; 2];
+    cases: [|layout|::StructuralCaseDecl; 2];
+    shapes: [|layout|::ShapeResult; 3];
+    offsets: [u64; 2];
+    discriminants: [u8; 3];
+}
+
+machine classify_root(
+    tables: @GeometryFixture,
+    policy: u8
+) -> |abi|::OptValueShape {
+    |structural|::classified_boundary_shape(
+        0,
+        @tables.decls[..],
+        @tables.fields[..],
+        @tables.cases[..],
+        @tables.shapes[..],
+        @tables.offsets[..],
+        @tables.discriminants[..],
+        policy
+    )
+}
+
+public machine resolved_sum_geometry()
+    satisfies ClassificationTests::run
+    crashes? Trap
+{
+    mutable tables: GeometryFixture;
+    tables.decls[0] = |layout|::empty_decl(1, |layout|::SHAPE_TARGET_SUM);
+    tables.decls[0].target_sum_resolved = true;
+    tables.decls[0].target_tag_size = 1;
+    tables.decls[0].target_byte_size = 16;
+    tables.decls[0].target_alignment = 8;
+    tables.decls[0].target_payload_offset = 8;
+    tables.decls[0].case_len = 2;
+    tables.fields[0] = |layout|::empty_field(1, |layout|::FIELD_KIND_SCALAR);
+    tables.fields[0].scalar = |layout|::scalar_spec_float(64);
+    tables.fields[1] = |layout|::empty_field(2, |layout|::FIELD_KIND_SCALAR);
+    tables.fields[1].scalar = |layout|::scalar_spec_int(64, false);
+    tables.offsets[0] = 8;
+    tables.offsets[1] = 8;
+    tables.cases[0] = |layout|::StructuralCaseDecl { case_id: 1, field_start: 0, field_len: 1 };
+    tables.cases[1] = |layout|::StructuralCaseDecl { case_id: 2, field_start: 1, field_len: 0 };
+    let words: |abi|::ValueShape = |abi|::shape_integer(16, 8);
+    tables.shapes[0] = resolved(words);
+    let sysv: u8 = |abi|::POLICY_SYSTEM_V_AMD64;
+    verify(classify_root(@tables, sysv), |abi|::shape_system_v_aggregate(16, 8, 0, 1));
+    verify(classify_root(@tables, |abi|::POLICY_MICROSOFT_X64), words);
+    verify(classify_root(@tables, |abi|::POLICY_AAPCS64), words);
+    verify(classify_root(@tables, |abi|::POLICY_RISCV_LP64D), words);
+    // A common integer sharing the payload eightbyte has the same priority
+    // as an integer from another case.
+    tables.decls[0].field_start = 1;
+    tables.decls[0].field_len = 1;
+    verify(classify_root(@tables, sysv), words);
+    tables.decls[0].field_len = 0;
+    tables.cases[1].field_len = 1;
+    verify(classify_root(@tables, sysv), words);
+    tables.fields[1].storage_kind = |layout|::FIELD_STORAGE_DIRECT;
+    tables.fields[1].byte_offset = 4;
+    check(!classify_root(@tables, sysv).some);
+    tables.fields[1].byte_offset = 8;
+    verify(classify_root(@tables, sysv), words);
+    tables.fields[1].storage_kind = |layout|::FIELD_STORAGE_FRAGMENTED;
+    check(!classify_root(@tables, sysv).some);
+    tables.fields[1].erased = true;
+    verify(classify_root(@tables, sysv), |abi|::shape_system_v_aggregate(16, 8, 0, 1));
+    tables.offsets[0] = 9;
+    check(!classify_root(@tables, |abi|::POLICY_AAPCS64).some);
+    tables.offsets[0] = 8;
+    tables.decls[0].target_tag_size = 0;
+    check(!classify_root(@tables, sysv).some);
+    tables.decls[0].target_tag_size = 1;
+    tables.decls[0].target_tag_offset = 16;
+    check(!classify_root(@tables, |abi|::POLICY_MICROSOFT_X64).some);
+    tables.decls[0].target_tag_offset = 0;
+    tables.discriminants[0] = 1;
+    check(!classify_root(@tables, sysv).some);
+    tables.discriminants[0] = 0;
+    tables.decls[0].target_sum_resolved = false;
+    check(!classify_root(@tables, |abi|::POLICY_RISCV_LP64D).some);
+}
+
+public machine authored_repeated_storage()
+    satisfies ClassificationTests::run
+    crashes? Trap
+{
+    mutable tables: GeometryFixture;
+    tables.decls[0] = |layout|::empty_decl(1, |layout|::SHAPE_RECORD);
+    tables.decls[0].record_storage = |layout|::RECORD_STORAGE_AUTHORED;
+    tables.decls[0].field_len = 1;
+    tables.decls[1] = |layout|::empty_decl(2, |layout|::SHAPE_FIXED_ARRAY);
+    tables.decls[1].referent_idx = 2;
+    tables.decls[1].array_len = 2;
+    tables.decls[2] = |layout|::empty_decl(3, |layout|::SHAPE_PRIMITIVE_SCALAR);
+    tables.decls[2].scalar = |layout|::scalar_spec_float(32);
+    tables.fields[0] = |layout|::empty_field(1, |layout|::FIELD_KIND_STRUCTURAL);
+    tables.fields[0].storage_kind = |layout|::FIELD_STORAGE_STRIDED_ARRAY;
+    tables.fields[0].element_stride = 8;
+    tables.fields[0].nested_type_idx = 1;
+    let words: |abi|::ValueShape = |abi|::shape_integer(16, 4);
+    tables.shapes[0] = resolved(words);
+    tables.shapes[1] = resolved(|abi|::shape_integer(8, 4));
+    tables.shapes[2] = resolved(|abi|::shape_float(4));
+    verify(classify_root(@tables, |abi|::POLICY_SYSTEM_V_AMD64), |abi|::shape_system_v_aggregate(16, 4, 1, 1));
+    verify(classify_root(@tables, |abi|::POLICY_AAPCS64), words);
+    verify(classify_root(@tables, |abi|::POLICY_MICROSOFT_X64), words);
+    verify(classify_root(@tables, |abi|::POLICY_RISCV_LP64D), words);
+    tables.fields[0].element_stride = 6;
+    check(!classify_root(@tables, |abi|::POLICY_SYSTEM_V_AMD64).some);
+    tables.fields[0].element_stride = 4;
+    tables.shapes[0] = tables.shapes[1];
+    verify(classify_root(@tables, |abi|::POLICY_AAPCS64), |abi|::shape_hfa(4, 2));
+    verify(classify_root(@tables, |abi|::POLICY_RISCV_LP64D), |abi|::shape_hfa(4, 2));
+}
+
+public machine float_member_limits_and_offset_overflow()
+    satisfies ClassificationTests::run
+    crashes? Trap
+{
+    mutable shapes: [|graph|::BoundaryValueShape; 2];
+    mutable fields: [|graph|::BoundaryValueField; 1];
+    shapes[0] = node(|graph|::BV_CLASS_FLOAT, 0, 0, 8, 8);
+    shapes[1] = node(|graph|::BV_CLASS_FIXED_ARRAY, 0, 1, 8, 8);
+    let sysv: u8 = |abi|::POLICY_SYSTEM_V_AMD64;
+    let arm: u8 = |abi|::POLICY_AAPCS64;
+    let riscv: u8 = |abi|::POLICY_RISCV_LP64D;
+    expect(@shapes[..], @fields[..], 1, sysv, |abi|::shape_float(8));
+    expect(@shapes[..], @fields[..], 1, riscv, |abi|::shape_float(8));
+    expect(@shapes[..], @fields[..], 1, arm, |abi|::shape_hfa(8, 1));
+    shapes[1] = node(|graph|::BV_CLASS_FIXED_ARRAY, 0, 3, 24, 8);
+    expect(@shapes[..], @fields[..], 1, riscv, |abi|::shape_integer(24, 8));
+    expect(@shapes[..], @fields[..], 1, sysv, |abi|::shape_integer(24, 8));
+    expect(@shapes[..], @fields[..], 1, arm, |abi|::shape_hfa(8, 3));
+    shapes[1] = node(|graph|::BV_CLASS_FIXED_ARRAY, 0, 4, 32, 8);
+    expect(@shapes[..], @fields[..], 1, arm, |abi|::shape_hfa(8, 4));
+    shapes[1] = node(|graph|::BV_CLASS_FIXED_ARRAY, 0, 5, 40, 8);
+    expect(@shapes[..], @fields[..], 1, arm, |abi|::shape_integer(40, 8));
+    shapes[1].has_element_stride = true;
+    shapes[1].element_stride = 32768;
+    check(!|graph|::classify(@shapes[..], @fields[..], 1, arm).some);
+    shapes[1] = node(|graph|::BV_CLASS_FIXED_ARRAY, 0, 0, 0, 1);
+    shapes[1].has_element_stride = true;
+    shapes[1].element_stride = 1;
+    check(!|graph|::classify(@shapes[..], @fields[..], 1, arm).some);
+}
+
+public machine record_storage_and_large_array()
+    satisfies ClassificationTests::run
+    crashes? Trap
+{
+    mutable tables: GeometryFixture;
+    let sysv: u8 = |abi|::POLICY_SYSTEM_V_AMD64;
+    tables.decls[0] = |layout|::empty_decl(1, |layout|::SHAPE_RECORD);
+    tables.decls[0].field_len = 2;
+    tables.fields[0] = |layout|::empty_field(1, |layout|::FIELD_KIND_SCALAR);
+    tables.fields[0].scalar = |layout|::scalar_spec_int(8, false);
+    tables.fields[1] = |layout|::empty_field(2, |layout|::FIELD_KIND_SCALAR);
+    tables.fields[1].scalar = |layout|::scalar_spec_float(64);
+    tables.shapes[0] = resolved(|abi|::shape_integer(16, 8));
+    verify(classify_root(@tables, sysv), |abi|::shape_system_v_aggregate(16, 8, 0, 1));
+    tables.fields[1].storage_kind = |layout|::FIELD_STORAGE_ENCODED_SCALAR;
+    tables.fields[1].byte_offset = 8;
+    tables.fields[1].stored_scalar = |layout|::scalar_spec_int(32, false);
+    verify(classify_root(@tables, sysv), |abi|::shape_integer(16, 8));
+    tables.fields[1].byte_offset = 6;
+    check(!classify_root(@tables, sysv).some);
+    tables.decls[0].field_len = 1;
+    tables.fields[0] = |layout|::empty_field(1, |layout|::FIELD_KIND_BYTE_SEQ);
+    tables.fields[0].byte_seq_kind = |layout|::BYTE_SEQ_BOUNDED_OWNED;
+    tables.fields[0].byte_seq_cap = 8;
+    verify(classify_root(@tables, sysv), |abi|::shape_integer(16, 8));
+    tables.fields[0].byte_seq_kind = |layout|::BYTE_SEQ_BORROWED_VIEW;
+    check(!classify_root(@tables, sysv).some);
+    tables.decls[0] = |layout|::empty_decl(1, |layout|::SHAPE_FIXED_ARRAY);
+    tables.decls[0].referent_idx = 1;
+    tables.decls[0].array_len = 1000000000;
+    tables.decls[1] = |layout|::empty_decl(2, |layout|::SHAPE_PRIMITIVE_SCALAR);
+    tables.decls[1].scalar = |layout|::scalar_spec_float(32);
+    tables.shapes[1] = resolved(|abi|::shape_float(4));
+    tables.shapes[0] = resolved(|abi|::shape_integer(4000000000u32, 4));
+    verify(classify_root(@tables, |abi|::POLICY_AAPCS64), |abi|::shape_integer(4000000000u32, 4));
+    tables.decls[0].array_extent_kind = |layout|::EXTENT_PARAMETER;
+    check(!classify_root(@tables, sysv).some);
+}
+
+public machine nested_tag_and_array_depth()
+    satisfies ClassificationTests::run
+    crashes? Trap
+{
+    mutable tables: GeometryFixture;
+    tables.decls[0] = |layout|::empty_decl(1, |layout|::SHAPE_FIXED_ARRAY);
+    tables.decls[0].referent_idx = 1;
+    tables.decls[0].array_len = 2;
+    tables.decls[1] = |layout|::empty_decl(2, |layout|::SHAPE_SUM);
+    tables.decls[1].case_len = 1;
+    tables.cases[0] = |layout|::StructuralCaseDecl { case_id: 1, field_start: 0, field_len: 0 };
+    tables.shapes[0] = resolved(|abi|::shape_integer(8, 4));
+    tables.shapes[1] = resolved(|abi|::shape_integer(4, 4));
+    let sysv: u8 = |abi|::POLICY_SYSTEM_V_AMD64;
+    verify(classify_root(@tables, sysv), |abi|::shape_integer(8, 4));
+    tables.decls[1].case_len = 2;
+    check(!classify_root(@tables, sysv).some);
+    tables.decls[0].referent_idx = 0;
+    check(!classify_root(@tables, sysv).some);
+}

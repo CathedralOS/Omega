@@ -1,0 +1,592 @@
+// Classify scalar leaves in resolved Terminal storage order. Public boundary
+// graphs share this accumulator so both paths publish the same ABI vocabulary.
+use {psi_layouts_geometry}/geometry.omg;
+use vocabulary.omg as abi;
+use layout/terminal_layout.omg as layout;
+
+const EMPTY_EIGHTBYTE: u8 = 2u8;
+
+public data LeafClassifier [copy] {
+    referent: |abi|::ValueShape;
+    policy: u8;
+    hfa_possible: bool8;
+    members: u8;
+    width: u32;
+    first: u8;
+    second: u8;
+    sysv_error: bool8;
+}
+
+public machine invalid_shape(
+) -> |abi|::OptValueShape {
+    |abi|::OptValueShape { some: false, shape: |abi|::shape_integer(0, 0) }
+}
+
+public machine classified(
+    shape: |abi|::ValueShape
+) -> |abi|::OptValueShape {
+    |abi|::OptValueShape { some: true, shape: shape }
+}
+
+public machine leaf_classifier(
+    referent: |abi|::ValueShape,
+    policy: u8
+) -> LeafClassifier {
+    LeafClassifier {
+        referent: referent,
+        policy: policy,
+        hfa_possible: |abi|::policy_is_aapcs64(policy) || policy == |abi|::POLICY_SYSTEM_V_AMD64 || policy == |abi|::POLICY_RISCV_LP64D,
+        members: 0,
+        width: 0,
+        first: EMPTY_EIGHTBYTE,
+        second: EMPTY_EIGHTBYTE,
+        sysv_error: false
+    }
+}
+
+// A byte run may span both eightbytes. A single scalar must fit in one.
+// INTEGER dominates SSE regardless of the order of overlapping sum cases.
+public machine push_leaf(
+    state: @mutable LeafClassifier,
+    offset: u32,
+    size: u32,
+    floating: bool8,
+    byte_run: bool8
+) {
+    match state.hfa_possible {
+        true -> {
+            match floating && (size == 4 || size == 8) && state.members < 4 && (state.members == 0 || state.width == size) && offset == (state.members as u32) * size {
+                true -> {
+                    state.width = size;
+                    state.members = state.members + 1;
+                },
+                false -> {
+                    state.hfa_possible = false;
+                }
+            };
+        },
+        false -> {}
+    };
+    match state.policy == |abi|::POLICY_SYSTEM_V_AMD64 && state.referent.byte_size <= 16 {
+        true -> {
+            let end: u64 = (offset as u64) + (size as u64);
+            match {
+                size == 0 || end > 16 || (!byte_run && offset < 8 && end > 8) -> {
+                    state.sysv_error = true;
+                },
+                _ -> {
+                    let bank: u8 = match floating {
+                        true -> |abi|::SYSV_EIGHTBYTE_SSE,
+                        false -> |abi|::SYSV_EIGHTBYTE_INTEGER
+                    };
+                    match offset < 8 && state.first != |abi|::SYSV_EIGHTBYTE_INTEGER {
+                        true -> {
+                            state.first = bank;
+                        },
+                        false -> {}
+                    };
+                    match end > 8 && state.second != |abi|::SYSV_EIGHTBYTE_INTEGER {
+                        true -> {
+                            state.second = bank;
+                        },
+                        false -> {}
+                    };
+                }
+            };
+        },
+        false -> {}
+    };
+}
+
+public machine finish(
+    state: LeafClassifier
+) -> |abi|::OptValueShape {
+    let size: u32 = state.referent.byte_size;
+    let alignment: u16 = state.referent.alignment;
+    let policy: u8 = state.policy;
+    let sysv: bool8 = policy == |abi|::POLICY_SYSTEM_V_AMD64;
+    let riscv: bool8 = policy == |abi|::POLICY_RISCV_LP64D;
+    let homogeneous: bool8 = state.hfa_possible && state.members >= 1 && state.members <= 4 && (state.width == 4 || state.width == 8) && size == (state.members as u32) * state.width
+        && (alignment as u32) == state.width;
+    let integer: |abi|::OptValueShape = classified(|abi|::shape_integer(size, alignment));
+    let result: |abi|::OptValueShape = match {
+        homogeneous && (|abi|::policy_is_aapcs64(policy) || (sysv && state.members > 1 && size <= 16) || (riscv && state.members == 2)) ->
+            classified(|abi|::shape_hfa(alignment, state.members)),
+        homogeneous && state.members == 1 && (sysv || riscv) -> classified(|abi|::shape_float(alignment)),
+        policy == |abi|::POLICY_DARWIN_AAPCS64 -> classified(|abi|::shape_integer_aggregate(size, alignment)),
+        !sysv || size > 16 -> integer,
+        state.sysv_error || state.first == EMPTY_EIGHTBYTE || (size > 8 && state.second == EMPTY_EIGHTBYTE) -> invalid_shape(),
+        state.first == |abi|::SYSV_EIGHTBYTE_INTEGER && (size <= 8 || state.second == |abi|::SYSV_EIGHTBYTE_INTEGER) -> integer,
+        size <= 8 -> invalid_shape(),
+        _ -> classified(|abi|::shape_system_v_aggregate(size, alignment, state.first, state.second))
+    };
+    result
+}
+
+// sum_offsets is indexed by field declaration, including common and case
+// fields. Discriminants are indexed by structural declaration.
+// The offset table carries the resolved offsets independently of authored storage.
+public machine classified_boundary_shape(
+    root: u64,
+    decls: @[|layout|::StructuralDecl],
+    fields: @[|layout|::StructuralFieldDecl],
+    cases: @[|layout|::StructuralCaseDecl],
+    resolved: @[|layout|::ShapeResult],
+    sum_offsets: @[u64],
+    discriminants: @[u8],
+    policy: u8
+) -> |abi|::OptValueShape {
+    let result: |abi|::OptValueShape = match decls.length <= resolved.length && root < decls.length && resolved[root].error == |layout|::LAYOUT_OK {
+        false -> invalid_shape(),
+        true -> {
+            let declaration: |layout|::StructuralDecl = decls[root];
+            let kind: u8 = declaration.shape_kind;
+            let referent: |abi|::ValueShape = resolved[root].shape;
+            match {
+                kind == |layout|::SHAPE_PRIMITIVE_SCALAR || kind == |layout|::SHAPE_REFERENCE || kind == |layout|::SHAPE_ELEMENT_VIEW || (kind == |layout|::SHAPE_BYTE_SEQUENCE && declaration.byte_seq_kind == |layout|::BYTE_SEQ_BORROWED_VIEW) ->
+                    classified(referent),
+                kind == |layout|::SHAPE_RECORD || kind == |layout|::SHAPE_FIXED_ARRAY || kind == |layout|::SHAPE_TARGET_SUM -> {
+                    mutable state: LeafClassifier = leaf_classifier(referent, policy);
+                    mutable frames: [Frame; 33];
+                    frames[0] = frame(root, 0, 0);
+                    let valid: bool8 = walk(
+                        decls,
+                        fields,
+                        cases,
+                        resolved,
+                        sum_offsets,
+                        discriminants,
+                        @mutable frames[..],
+                        0,
+                        @mutable state,
+                        18446744073709551615u64
+                    );
+                    match valid {
+                        true -> finish(state),
+                        false -> invalid_shape()
+                    }
+                },
+                _ -> invalid_shape()
+            }
+        }
+    };
+    result
+}
+
+// One frame per permitted depth (root at zero). Each step consumes a field,
+// case or repeated element, descends into a child, or returns to its parent.
+data Frame [copy] {
+    root: u64;
+    base: u32;
+    depth: u8;
+    entered: bool8;
+    index: u64;
+    remaining: u64;
+    case_index: u64;
+    cases_left: u64;
+    cursor: u32;
+    has_stride: bool8;
+    stride: u32;
+}
+
+machine frame(
+    root: u64,
+    base: u32,
+    depth: u8
+) -> Frame {
+    Frame {
+        root: root,
+        base: base,
+        depth: depth,
+        entered: false,
+        index: 0,
+        remaining: 0,
+        case_index: 0,
+        cases_left: 0,
+        cursor: 0,
+        has_stride: false,
+        stride: 0
+    }
+}
+
+const REJECT: u8 = 0u8;
+const DONE: u8 = 1u8;
+const ADVANCE: u8 = 2u8;
+const DESCEND: u8 = 3u8;
+
+machine walk(
+    decls: @[|layout|::StructuralDecl],
+    fields: @[|layout|::StructuralFieldDecl],
+    cases: @[|layout|::StructuralCaseDecl],
+    resolved: @[|layout|::ShapeResult],
+    sum_offsets: @[u64],
+    discriminants: @[u8],
+    frames: @mutable [Frame],
+    top: u64,
+    state: @mutable LeafClassifier,
+    remaining_steps: u64
+) -> bool8
+    requires decls.length <= resolved.length
+    terminates by remaining_steps
+{
+    let valid: bool8 = match top < frames.length && remaining_steps > 0 {
+        false -> false,
+        true -> {
+            mutable current: Frame = frames[top];
+            mutable child: Frame;
+            let root: u64 = current.root;
+            let action: u8 = match root < decls.length && resolved[root].error == |layout|::LAYOUT_OK && current.depth <= 32 {
+                false -> REJECT,
+                true -> {
+                    let declaration: |layout|::StructuralDecl = decls[root];
+                    match {
+                        !current.entered && declaration.shape_kind == |layout|::SHAPE_SUM ->
+                            sole_tag(decls, fields, cases, declaration, resolved[root].shape, current.base, state),
+                        !current.entered -> enter(declaration, resolved, discriminants, @mutable current, state),
+                        current.remaining > 0 && declaration.shape_kind == |layout|::SHAPE_FIXED_ARRAY ->
+                            repeat_element(declaration, @mutable current, @mutable child, state),
+                        current.remaining > 0 -> visit_field(decls, fields, resolved, sum_offsets, declaration, @mutable current, @mutable child, state),
+                        current.cases_left > 0 -> next_case(cases, @mutable current),
+                        _ -> DONE
+                    }
+                }
+            };
+            frames[top] = current;
+            match {
+                action == DONE && top == 0 -> true,
+                action == DONE && top > 0 -> walk(decls, fields, cases, resolved, sum_offsets, discriminants, frames, top - 1, state, remaining_steps - 1),
+                action == ADVANCE -> walk(decls, fields, cases, resolved, sum_offsets, discriminants, frames, top, state, remaining_steps - 1),
+                action == DESCEND && top + 1 < frames.length -> {
+                    frames[top + 1] = child;
+                    walk(decls, fields, cases, resolved, sum_offsets, discriminants, frames, top + 1, state, remaining_steps - 1)
+                },
+                _ -> false
+            }
+        }
+    };
+    valid
+}
+
+machine enter(
+    declaration: |layout|::StructuralDecl,
+    resolved: @[|layout|::ShapeResult],
+    discriminants: @[u8],
+    current: @mutable Frame,
+    state: @mutable LeafClassifier
+) -> u8 {
+    let root: u64 = current.root;
+    let kind: u8 = declaration.shape_kind;
+    current.entered = true;
+    current.index = declaration.field_start;
+    current.remaining = declaration.field_len;
+    let action: u8 = match root < resolved.length {
+        false -> REJECT,
+        true -> {
+            let shape: |abi|::ValueShape = resolved[root].shape;
+            match {
+                kind == |layout|::SHAPE_PRIMITIVE_SCALAR || kind == |layout|::SHAPE_REFERENCE || kind == |layout|::SHAPE_ELEMENT_VIEW || (kind == |layout|::SHAPE_BYTE_SEQUENCE && declaration.byte_seq_kind == |layout|::BYTE_SEQ_BORROWED_VIEW) -> {
+                    push_leaf(
+                        state,
+                        current.base,
+                        shape.byte_size,
+                        kind == |layout|::SHAPE_PRIMITIVE_SCALAR && declaration.scalar.kind == |abi|::SCALAR_IEEE_FLOAT,
+                        false
+                    );
+                    DONE
+                },
+                kind == |layout|::SHAPE_RECORD -> ADVANCE,
+                kind == |layout|::SHAPE_TARGET_SUM && declaration.target_sum_resolved && root < discriminants.length && discriminants[root] == |geometry|::SUM_DISC_TAGGED && declaration.target_tag_size >= 1 && declaration.target_tag_size <= 8 && declaration.target_byte_size == shape.byte_size && declaration.target_alignment == shape.alignment && (declaration.target_tag_offset as u64) + (declaration.target_tag_size as u64) <= (shape.byte_size as u64) -> {
+                    let tag: u64 = (current.base as u64) + (declaration.target_tag_offset as u64);
+                    match tag <= 4294967295u64 {
+                        true -> {
+                            push_leaf(state, tag as u32, declaration.target_tag_size, false, false);
+                            current.case_index = declaration.case_start;
+                            current.cases_left = declaration.case_len;
+                            ADVANCE
+                        },
+                        false -> REJECT
+                    }
+                },
+                kind == |layout|::SHAPE_FIXED_ARRAY && declaration.array_extent_kind == |layout|::EXTENT_LITERAL && declaration.referent_idx < resolved.length -> {
+                    let element: |layout|::ShapeResult = resolved[declaration.referent_idx];
+                    let natural: |abi|::OptU32 = |layout|::checked_align_up_u32(element.shape.byte_size, element.shape.alignment as u32);
+                    let stride: u32 = match current.has_stride {
+                        true -> current.stride,
+                        false -> natural.value
+                    };
+                    match element.error == |layout|::LAYOUT_OK && natural.some && stride >= element.shape.byte_size && element.shape.alignment > 0
+                            && stride % (element.shape.alignment as u32) == 0 {
+                        false -> REJECT,
+                        true -> {
+                            match stride != element.shape.byte_size {
+                                true -> {
+                                    state.hfa_possible = false;
+                                },
+                                false -> {}
+                            };
+                            current.stride = stride;
+                            current.index = 0;
+                            current.remaining = declaration.array_len;
+                            ADVANCE
+                        }
+                    }
+                },
+                _ -> REJECT
+            }
+        }
+    };
+    action
+}
+
+machine repeat_element(
+    declaration: |layout|::StructuralDecl,
+    current: @mutable Frame,
+    child: @mutable Frame,
+    state: @mutable LeafClassifier
+) -> u8 {
+    let ordinal: u64 = current.index;
+    let stride: u32 = current.stride;
+    let count: u64 = current.remaining;
+    let action: u8 = match ordinal <= 4294967295u64 && count > 0 && current.depth < 32 {
+        false -> REJECT,
+        true -> {
+            let offset: u64 = (current.base as u64) + (stride as u64) * ordinal;
+            match offset <= 4294967295u64 {
+                false -> REJECT,
+                true -> {
+                    $child = frame(declaration.referent_idx, offset as u32, current.depth + 1);
+                    // Only small SysV aggregates need all eightbyte contributions.
+                    match count > 4 && (state.policy != |abi|::POLICY_SYSTEM_V_AMD64 || state.referent.byte_size > 16 || stride == 0) {
+                        true -> {
+                            state.hfa_possible = false;
+                            current.index = match stride == 0 {
+                                true -> 0,
+                                false -> count - 1
+                            };
+                            current.remaining = 1;
+                        },
+                        false -> {
+                            current.index = ordinal + 1;
+                            current.remaining = count - 1;
+                        }
+                    };
+                    DESCEND
+                }
+            }
+        }
+    };
+    action
+}
+
+machine next_case(
+    cases: @[|layout|::StructuralCaseDecl],
+    current: @mutable Frame
+) -> u8 {
+    let index: u64 = current.case_index;
+    let action: u8 = match index < cases.length && current.cases_left > 0 {
+        false -> REJECT,
+        true -> {
+            let variant: |layout|::StructuralCaseDecl = cases[index];
+            current.index = variant.field_start;
+            current.remaining = variant.field_len;
+            current.case_index = index + 1;
+            current.cases_left = current.cases_left - 1;
+            current.cursor = 0;
+            ADVANCE
+        }
+    };
+    action
+}
+
+machine visit_field(
+    decls: @[|layout|::StructuralDecl],
+    fields: @[|layout|::StructuralFieldDecl],
+    resolved: @[|layout|::ShapeResult],
+    offsets: @[u64],
+    declaration: |layout|::StructuralDecl,
+    current: @mutable Frame,
+    child: @mutable Frame,
+    state: @mutable LeafClassifier
+) -> u8
+    requires decls.length <= resolved.length
+{
+    let index: u64 = current.index;
+    let owner: u64 = current.root;
+    let action: u8 = match index < fields.length && owner < decls.length && current.remaining > 0 {
+        false -> REJECT,
+        true -> {
+            let field: |layout|::StructuralFieldDecl = fields[index];
+            current.index = index + 1;
+            current.remaining = current.remaining - 1;
+            match {
+                field.erased || field.kind == |layout|::FIELD_KIND_ERASED -> ADVANCE,
+                field.storage_kind >= |layout|::FIELD_STORAGE_FRAGMENTED || field.kind > |layout|::FIELD_KIND_STRUCTURAL -> REJECT,
+                _ -> {
+                    let placement: |layout|::NativeFieldPlacementResult = place_field(
+                        decls,
+                        resolved,
+                        field,
+                        owner,
+                        current.cursor,
+                        declaration.shape_kind == |layout|::SHAPE_TARGET_SUM,
+                        offsets,
+                        index
+                    );
+                    let offset: u64 = (current.base as u64) + (placement.byte_offset as u64);
+                    let size: u32 = placement.shape.byte_size;
+                    match placement.error == |layout|::LAYOUT_OK && offset <= 4294967295u64 && placement.byte_offset <= 4294967295u32 - size {
+                        false -> REJECT,
+                        true -> {
+                            current.cursor = placement.byte_offset + size;
+                            match {
+                                field.storage_kind == |layout|::FIELD_STORAGE_ENCODED_SCALAR -> {
+                                    push_leaf(state, offset as u32, size, field.stored_scalar.kind == |abi|::SCALAR_IEEE_FLOAT, false);
+                                    ADVANCE
+                                },
+                                field.kind == |layout|::FIELD_KIND_STRUCTURAL -> {
+                                    match current.depth <= 30 {
+                                        true -> {
+                                            $child = frame(field.nested_type_idx, offset as u32, current.depth + 2);
+                                            child.has_stride = placement.has_element_stride;
+                                            child.stride = placement.element_stride;
+                                            DESCEND
+                                        },
+                                        false -> REJECT
+                                    }
+                                },
+                                field.kind == |layout|::FIELD_KIND_BYTE_SEQ && field.byte_seq_kind == |layout|::BYTE_SEQ_BOUNDED_OWNED -> {
+                                    match {
+                                        size == 0 -> ADVANCE,
+                                        offset + (size as u64) <= 4294967296u64 -> {
+                                            push_leaf(state, offset as u32, size, false, true);
+                                            ADVANCE
+                                        },
+                                        _ -> REJECT
+                                    }
+                                },
+                                _ -> {
+                                    push_leaf(
+                                        state,
+                                        offset as u32,
+                                        size,
+                                        field.kind == |layout|::FIELD_KIND_SCALAR && field.scalar.kind == |abi|::SCALAR_IEEE_FLOAT,
+                                        false
+                                    );
+                                    ADVANCE
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    action
+}
+
+machine place_field(
+    decls: @[|layout|::StructuralDecl],
+    resolved: @[|layout|::ShapeResult],
+    field: |layout|::StructuralFieldDecl,
+    owner: u64,
+    cursor: u32,
+    sum: bool8,
+    offsets: @[u64],
+    index: u64
+) -> |layout|::NativeFieldPlacementResult
+    requires decls.length <= resolved.length && owner < decls.length
+{
+    let invalid: |layout|::NativeFieldPlacementResult = |layout|::NativeFieldPlacementResult {
+        error: |layout|::LAYOUT_ERR_INVALID_GEOMETRY,
+        shape: |abi|::shape_integer(0, 0),
+        byte_offset: 0,
+        has_element_stride: false,
+        element_stride: 0
+    };
+    let placement: |layout|::NativeFieldPlacementResult = match {
+        !sum -> |layout|::field_placement(decls, resolved, field, owner, cursor),
+        index < offsets.length && offsets[index] <= 4294967295u64 -> {
+            let relative: u64 = offsets[index];
+            match field.storage_kind == |layout|::FIELD_STORAGE_NONE {
+                true -> {
+                    let actual: |layout|::ShapeResult = |layout|::field_shape_from_resolved(resolved, field, decls[owner].type_id);
+                    match actual.error == |layout|::LAYOUT_OK && relative + (actual.shape.byte_size as u64) <= (resolved[owner].shape.byte_size as u64) {
+                        true ->
+                            |layout|::NativeFieldPlacementResult {
+                                error: |layout|::LAYOUT_OK,
+                                shape: actual.shape,
+                                byte_offset: relative as u32,
+                                has_element_stride: false,
+                                element_stride: 0
+                            },
+                        false -> invalid
+                    }
+                },
+                false -> {
+                    let authored: |layout|::NativeFieldPlacementResult = |layout|::field_placement(decls, resolved, field, owner, 0);
+                    match relative == (authored.byte_offset as u64) {
+                        true -> authored,
+                        false -> invalid
+                    }
+                }
+            }
+        },
+        _ -> invalid
+    };
+    placement
+}
+
+// The only conventional sum admitted inside an aggregate is a single
+// i32 tag. Its case can carry empty packed records, which occupy no bytes.
+machine sole_tag(
+    decls: @[|layout|::StructuralDecl],
+    fields: @[|layout|::StructuralFieldDecl],
+    cases: @[|layout|::StructuralCaseDecl],
+    declaration: |layout|::StructuralDecl,
+    shape: |abi|::ValueShape,
+    base: u32,
+    state: @mutable LeafClassifier
+) -> u8 {
+    let action: u8 = match declaration.case_len == 1 && declaration.case_start < cases.length && shape.byte_size == 4 && shape.alignment == 4 {
+        true -> {
+            let variant: |layout|::StructuralCaseDecl = cases[declaration.case_start];
+            match empty_payload(decls, fields, variant.field_start, variant.field_len) {
+                true -> {
+                    push_leaf(state, base, 4, false, false);
+                    DONE
+                },
+                false -> REJECT
+            }
+        },
+        false -> REJECT
+    };
+    action
+}
+
+machine empty_payload(
+    decls: @[|layout|::StructuralDecl],
+    fields: @[|layout|::StructuralFieldDecl],
+    index: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let valid: bool8 = match {
+        remaining == 0 -> true,
+        remaining > 0 && index < fields.length -> {
+            let field: |layout|::StructuralFieldDecl = fields[index];
+            match field.kind == |layout|::FIELD_KIND_STRUCTURAL && field.nested_type_idx < decls.length {
+                true -> {
+                    let payload: |layout|::StructuralDecl = decls[field.nested_type_idx];
+                    match payload.shape_kind == |layout|::SHAPE_RECORD && payload.record_storage == |layout|::RECORD_STORAGE_CONVENTIONAL && payload.field_len == 0 {
+                        true -> empty_payload(decls, fields, index + 1, remaining - 1),
+                        false -> false
+                    }
+                },
+                false -> false
+            }
+        },
+        _ -> false
+    };
+    valid
+}
