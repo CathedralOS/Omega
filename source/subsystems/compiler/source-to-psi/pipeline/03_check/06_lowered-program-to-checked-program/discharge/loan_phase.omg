@@ -8138,11 +8138,43 @@ machine verify_ownership_and_restoration(
                     true -> pid_ro[v_idx],
                     false -> 0u32
                 };
-                let move_from_ref: bool8 = enforce_errors && via_ref && (v_inst.op == |lp_ir|::OP_FIELD_READ || v_inst.op == |lp_ir|::OP_INDEX_READ
+                let root_valid: bool8 = root_l != 0u32 && ((root_l - 1u32) as u64) < l_count;
+                let root_slot: u64 = match root_valid {
+                    true -> (root_l - 1u32) as u64,
+                    false -> 0u64
+                };
+                let root_is_mut_ref: bool8 = match root_valid {
+                    false -> false,
+                    true -> {
+                        let r_ty: u32 = locals[l_start + root_slot].type_id;
+                        |lowered_types|::type_kind(@program.types.pool, r_ty) == |lowered_types|::TY_KIND_REFERENCE && |lowered_types|::type_data_b(
+                            @program.types.pool,
+                            r_ty
+                        ) == |lowered_types|::REF_ACCESS_MUTABLE
+                    }
+                };
+                let direct_mut_deref_move: bool8 = via_ref && root_is_mut_ref && v_inst.op == |lp_ir|::OP_DEREF && v_inst.arg_a > 0u32 && ((v_inst.arg_a - 1u32) as u64) < insts.length
+                    && (insts[(v_inst.arg_a - 1u32) as u64].op == |lp_ir|::OP_PARAM || insts[(v_inst.arg_a - 1u32) as u64].op == |lp_ir|::OP_LOAD_LOCAL)
+                    && type_multiplicity(program, v_inst.type_id) != |semantics|::MULTIPLICITY_UNRESTRICTED;
+                let move_from_ref: bool8 = enforce_errors && via_ref && !direct_mut_deref_move && (v_inst.op == |lp_ir|::OP_FIELD_READ || v_inst.op == |lp_ir|::OP_INDEX_READ
                     || v_inst.op == |lp_ir|::OP_DEREF) && type_multiplicity(program, v_inst.type_id) != |semantics|::MULTIPLICITY_UNRESTRICTED;
                 match {
                     move_from_ref -> phase_fail(LOAN_PHASE_ERR_CONFLICT, site_block, site_inst, 0u32),
-                    root_l == 0u32 || ((root_l - 1u32) as u64) >= l_count || via_ref -> phase_ok(),
+                    direct_mut_deref_move -> {
+                        let cms_ref: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable df.cur_must_state);
+                        match root_slot >= cms_ref.length {
+                            true -> phase_ok(),
+                            false ->
+                                match enforce_errors && cms_ref[root_slot] != LOC_STATE_INIT {
+                                    true -> phase_fail(LOAN_PHASE_ERR_CONFLICT, site_block, site_inst, 0u32),
+                                    false -> {
+                                        cms_ref[root_slot] = LOC_STATE_UNINIT;
+                                        phase_ok()
+                                    }
+                                }
+                        }
+                    },
+                    !root_valid || via_ref -> phase_ok(),
                     _ -> {
                         let slot: u64 = (root_l - 1u32) as u64;
                         let loc: |lp_ir|::LoweredLocal = locals[l_start + slot];
@@ -8356,6 +8388,38 @@ machine verify_ownership_and_restoration(
         outcome
     }
 
+    machine check_mut_ref_restored_exit(
+        program: @|lp_ir|::LoweredProgram,
+        locals: @[|lp_ir|::LoweredLocal],
+        l_start: u64,
+        l_count: u64,
+        cms: @[u8],
+        csid: @[u32],
+        block_id: u32,
+        cursor: u64
+    ) -> PhaseCheckResult
+        requires l_start <= locals.length && l_count <= locals.length - l_start && cursor <= l_count
+        terminates by l_count - cursor
+        reaches none
+    {
+        let out: PhaseCheckResult = match cursor == l_count || cursor >= cms.length || cursor >= csid.length {
+            true -> phase_ok(),
+            false -> {
+                let loc: |lp_ir|::LoweredLocal = locals[l_start + cursor];
+                let is_mut_ref: bool8 = |lowered_types|::type_kind(@program.types.pool, loc.type_id) == |lowered_types|::TY_KIND_REFERENCE && |lowered_types|::type_data_b(
+                    @program.types.pool,
+                    loc.type_id
+                ) == |lowered_types|::REF_ACCESS_MUTABLE;
+                let unrestored: bool8 = is_mut_ref && (loc.is_param || csid[cursor] != 0u32) && cms[cursor] != LOC_STATE_INIT;
+                match unrestored {
+                    true -> phase_fail(LOAN_PHASE_ERR_CONFLICT, block_id, 0u32, 0u32),
+                    false -> check_mut_ref_restored_exit(program, locals, l_start, l_count, cms, csid, block_id, cursor + 1u64)
+                }
+            }
+        };
+        out
+    }
+
     machine check_linear_exit_step(
         program: @|lp_ir|::LoweredProgram,
         locals: @[|lp_ir|::LoweredLocal],
@@ -8532,7 +8596,17 @@ machine verify_ownership_and_restoration(
                                         let loc_is_ref: bool8 = |lowered_types|::type_kind(@program.types.pool, loc.type_id) == |lowered_types|::TY_KIND_REFERENCE;
                                         let is_deref_store: bool8 = loc_is_ref && inst.type_id != loc.type_id;
                                         match is_deref_store {
-                                            true -> phase_ok(),
+                                            true -> {
+                                                let is_mut_ref_store: bool8 = |lowered_types|::type_data_b(@program.types.pool, loc.type_id) == |lowered_types|::REF_ACCESS_MUTABLE;
+                                                let cms_ds: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable df.cur_must_state);
+                                                match is_mut_ref_store && lslot < cms_ds.length {
+                                                    true -> {
+                                                        cms_ds[lslot] = LOC_STATE_INIT;
+                                                    },
+                                                    false -> {}
+                                                };
+                                                phase_ok()
+                                            },
                                             false -> {
                                                 let cms: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable df.cur_must_state);
                                                 let cmf: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable df.cur_must_fields);
@@ -8742,6 +8816,27 @@ machine verify_ownership_and_restoration(
                                     inst_id,
                                     enforce_errors
                                 )
+                        }
+                    },
+                    inst.op == |lp_ir|::OP_DEREF || inst.op == |lp_ir|::OP_FIELD_READ || inst.op == |lp_ir|::OP_INDEX_READ || inst.op == |lp_ir|::OP_BORROW || inst.op == |lp_ir|::OP_BORROW_AT || inst.op == |lp_ir|::OP_COLLECTION_WINDOW -> {
+                        let r_idx: u64 = map_inst_to_idx(inst_id, inst_base, inst_span);
+                        let rl_s: @[u32] = |dynamic_buffer|::as_slice::<u32>(@buffers.val_root_local);
+                        let vr_s: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffers.val_via_ref);
+                        let r_loc: u32 = match r_idx < rl_s.length {
+                            true -> rl_s[r_idx],
+                            false -> 0u32
+                        };
+                        let r_via: bool8 = r_idx < vr_s.length && vr_s[r_idx] != 0u8;
+                        let r_slot: u64 = (r_loc as u64) -| 1u64;
+                        let cms_rd: @[u8] = |dynamic_buffer|::as_slice::<u8>(@df.cur_must_state);
+                        let moved_ref_read: bool8 = enforce_errors && r_via && r_loc != 0u32 && r_slot < l_count && r_slot < cms_rd.length && |lowered_types|::type_kind(
+                            @program.types.pool,
+                            locals[l_start + r_slot].type_id
+                        ) == |lowered_types|::TY_KIND_REFERENCE && |lowered_types|::type_data_b(@program.types.pool, locals[l_start + r_slot].type_id) == |lowered_types|::REF_ACCESS_MUTABLE
+                            && cms_rd[r_slot] != LOC_STATE_INIT;
+                        match moved_ref_read {
+                            true -> phase_fail(LOAN_PHASE_ERR_CONFLICT, block_id, inst_id, 0u32),
+                            false -> phase_ok()
                         }
                     },
                     _ -> phase_ok()
@@ -9133,8 +9228,22 @@ machine verify_ownership_and_restoration(
                                                         ),
                                                     false -> phase_ok()
                                                 };
-                                                match !r1.ok {
+                                                let r2: PhaseCheckResult = match !r1.ok {
                                                     true -> r1,
+                                                    false ->
+                                                        check_mut_ref_restored_exit(
+                                                            program,
+                                                            locals,
+                                                            l_start,
+                                                            l_count,
+                                                            |dynamic_buffer|::as_slice::<u8>(@df.cur_must_state),
+                                                            |dynamic_buffer|::as_slice::<u32>(@df.cur_may_store_id),
+                                                            block_id,
+                                                            0u64
+                                                        )
+                                                };
+                                                match !r2.ok {
+                                                    true -> r2,
                                                     false ->
                                                         check_linear_exit_step(
                                                             program,
@@ -9148,7 +9257,17 @@ machine verify_ownership_and_restoration(
                                                         )
                                                 }
                                             },
-                                            blk.terminator_kind == |lp_ir|::TERM_CRASH -> phase_ok(),
+                                            blk.terminator_kind == |lp_ir|::TERM_CRASH ->
+                                                check_mut_ref_restored_exit(
+                                                    program,
+                                                    locals,
+                                                    l_start,
+                                                    l_count,
+                                                    |dynamic_buffer|::as_slice::<u8>(@df.cur_must_state),
+                                                    |dynamic_buffer|::as_slice::<u32>(@df.cur_may_store_id),
+                                                    block_id,
+                                                    0u64
+                                                ),
                                             blk.terminator_kind == |lp_ir|::TERM_TAIL_CALL -> {
                                                 let r1: PhaseCheckResult = consume_args_left_to_right(
                                                     program,
@@ -9167,8 +9286,22 @@ machine verify_ownership_and_restoration(
                                                     0u32,
                                                     true
                                                 );
-                                                match !r1.ok {
+                                                let r2: PhaseCheckResult = match !r1.ok {
                                                     true -> r1,
+                                                    false ->
+                                                        check_mut_ref_restored_exit(
+                                                            program,
+                                                            locals,
+                                                            l_start,
+                                                            l_count,
+                                                            |dynamic_buffer|::as_slice::<u8>(@df.cur_must_state),
+                                                            |dynamic_buffer|::as_slice::<u32>(@df.cur_may_store_id),
+                                                            block_id,
+                                                            0u64
+                                                        )
+                                                };
+                                                match !r2.ok {
+                                                    true -> r2,
                                                     false ->
                                                         check_linear_exit_step(
                                                             program,
