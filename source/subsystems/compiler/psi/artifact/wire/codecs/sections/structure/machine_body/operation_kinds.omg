@@ -1,5 +1,6 @@
-// OperationKind (tags 1..=160) and individual operation payload decoders for machine_body_catalog.
+// OperationKind (tags 1..=164) and individual operation payload decoders for machine_body_catalog.
 
+use {psi_wire_block_wire}/block_wire.omg;
 use {psi_declaration_encoding}/declarations/crash_routes.omg as routes;
 use {wire}/record_views.omg as views;
 use {psi_declaration_encoding}/wire.omg;
@@ -18,7 +19,7 @@ use codecs/sections/structure/machine_body/body_fields.omg as mb_fields;
 use codecs/sections/structure/machine_body_catalog.omg as cat_root;
 
 // ============================================================================
-// OperationKind (all assigned tags 1..=160; unassigned tags fail closed)
+// OperationKind (all assigned tags 1..=164; unassigned tags fail closed)
 // ============================================================================
 
 public machine decode_operation_kind(
@@ -37,9 +38,18 @@ public machine decode_operation_kind(
     result: |mb_fields|::OperationResult
 ) -> u8 {
     let tag_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    transition tag_result.status != |codec|::CODEC_OK {
-        true -> tag_result.status,
-        false ->
+    // Only the full row has a result declaration. Payload-only walks
+    // start after the opcode and share the same operand decoder below.
+    transition {
+        tag_result.status != |codec|::CODEC_OK -> tag_result.status,
+        tag_result.value == |block_wire|::OP_SCALAR_SELECT && result.tag != |block_wire|::TAG_OP_RESULT_SCALAR -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        tag_result.value == |block_wire|::OP_SCALAR_CLASSIFY && (result.tag != |block_wire|::TAG_OP_RESULT_SCALAR || !result.is_secret) ->
+            |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        tag_result.value == |block_wire|::OP_SCALAR_DECLASSIFY && (result.tag != |block_wire|::TAG_OP_RESULT_SCALAR || result.is_secret) ->
+            |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        tag_result.value == |block_wire|::OP_RECLASSIFY_STORAGE && result.tag != |block_wire|::TAG_OP_RESULT_STRUCTURAL ->
+            |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        _ ->
             decode_operation_payload(
                 reader,
                 bytes,
@@ -110,9 +120,9 @@ public machine decode_operation_payload(
         operation_tag == 93u8 -> decode_atomic_access(reader, bytes, keys, sites, psi_operation, goals),
         operation_tag == 68u8 -> |mb_leaf|::read_record_fields_with_goals(reader, bytes, keys, sites, psi_operation, goals),
         operation_tag == 69u8 -> decode_establish_reference(reader, bytes, keys, sites, psi_operation, goals),
-        operation_tag == 112u8 || operation_tag == 115u8 || operation_tag == 123u8 || operation_tag == 124u8 || operation_tag == 140u8 || operation_tag == 141u8 || operation_tag == 146u8 || operation_tag == 147u8 || operation_tag == 164u8 ->
+        operation_tag == 112u8 || operation_tag == 115u8 || operation_tag == 123u8 || operation_tag == 124u8 || operation_tag == 140u8 || operation_tag == 141u8 || operation_tag == 146u8 || operation_tag == 147u8 || operation_tag == |block_wire|::OP_RECLASSIFY_STORAGE ->
             |mb_leaf|::read_structural_argument_with_goals(reader, bytes, keys, sites, psi_operation, goals),
-        operation_tag == 161u8 -> {
+        operation_tag == |block_wire|::OP_SCALAR_SELECT -> {
             let condition: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
             let when_true: |wire|::ReadU64Result = match condition.status == |codec|::CODEC_OK {
                 true -> |wire|::read_id(reader, bytes),
@@ -124,8 +134,8 @@ public machine decode_operation_payload(
             };
             when_false.status
         },
-        operation_tag == 162u8 -> |wire|::read_id(reader, bytes).status,
-        operation_tag == 163u8 -> {
+        operation_tag == |block_wire|::OP_SCALAR_CLASSIFY -> |wire|::read_id(reader, bytes).status,
+        operation_tag == |block_wire|::OP_SCALAR_DECLASSIFY -> {
             let value: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
             match value.status == |codec|::CODEC_OK {
                 true -> |wire|::read_optional_id(reader, bytes).status,
@@ -299,7 +309,7 @@ machine decode_operation_kind_mid(
     outcome
 }
 
-// OperationKind tags 111..=160
+// OperationKind tags 111..=159
 machine decode_operation_kind_high(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],

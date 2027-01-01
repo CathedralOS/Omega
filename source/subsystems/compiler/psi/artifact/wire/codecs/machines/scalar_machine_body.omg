@@ -490,6 +490,7 @@ public data CallSite [copy] {
 
 // The checked graph models scalar values and unit results.
 public data ScalarType [copy] {
+    is_secret: bool8;
     tag: u8;
     width: u16;
     signed: bool8;
@@ -599,12 +600,12 @@ public machine fixed_integer(
 }
 
 // Arithmetic and layout compare carriers. Value transfers across a
-// signature must preserve the nominal qualification set as well.
+// signature must preserve both nominal qualifications and secrecy.
 public machine same_qualified_type(
     left: ScalarType,
     right: ScalarType
 ) -> bool8 {
-    same_type(left, right) && left.qualifications == right.qualifications
+    same_type(left, right) && left.qualifications == right.qualifications && left.is_secret == right.is_secret
 }
 
 public machine same_type(

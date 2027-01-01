@@ -1367,6 +1367,7 @@ machine decode_single_operation(
 // A declaration starts with its fresh ID. The following canonical bytes
 // encode the call result, ending before any local qualification changes.
 public data OperationResult [copy] {
+    is_secret: bool8;
     tag: u8;
     scalar_type: |places|::ScalarTypeWire;
     start: u64;
@@ -1392,6 +1393,7 @@ public machine decode_operation_result(
             match declaration.status == |codec|::CODEC_OK {
                 true -> {
                     result.scalar_type = declaration.scalar_type;
+                    result.is_secret = declaration.is_secret;
                     result.end = reader.offset;
                     |evidence|::declare_value(values, sites, declaration.identity, declaration.scalar_type);
                 },

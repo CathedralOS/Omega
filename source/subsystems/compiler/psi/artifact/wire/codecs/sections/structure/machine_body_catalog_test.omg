@@ -1,3 +1,5 @@
+use {omega}/language/core/collections/slice.omg;
+use codecs/sections/structure/machine_columns.omg as rows;
 use codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
 use {psi_declaration_encoding}/terms/proposition_reader.omg as tables;
 use codecs/sections/structure/machine_body_catalog.omg as catalog;
@@ -1162,7 +1164,41 @@ public machine test_operation_terminator_and_assembly_exit_refusals()
     require_mutated_prefix_error(@mutable buffer[..], encoded_length, 0u64, operation_tag_offset, 0u8, |codec|::CODEC_ERR_INVALID_TAG);
     require_mutated_prefix_error(@mutable buffer[..], encoded_length, 0u64, operation_tag_offset, 48u8, |codec|::CODEC_ERR_INVALID_TAG);
     require_mutated_prefix_error(@mutable buffer[..], encoded_length, 0u64, operation_tag_offset, 109u8, |codec|::CODEC_ERR_INVALID_TAG);
-    require_mutated_prefix_error(@mutable buffer[..], encoded_length, 0u64, operation_tag_offset, 161u8, |codec|::CODEC_ERR_INVALID_TAG);
+    require_mutated_prefix_error(@mutable buffer[..], encoded_length, 0u64, operation_tag_offset, 165u8, |codec|::CODEC_ERR_INVALID_TAG);
+
+    // All four assigned secret operations reject a unit result.
+    require_mutated_prefix_error(
+        @mutable buffer[..],
+        encoded_length,
+        0u64,
+        operation_tag_offset,
+        |block_wire|::OP_SCALAR_SELECT,
+        |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
+    );
+    require_mutated_prefix_error(
+        @mutable buffer[..],
+        encoded_length,
+        0u64,
+        operation_tag_offset,
+        |block_wire|::OP_SCALAR_CLASSIFY,
+        |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
+    );
+    require_mutated_prefix_error(
+        @mutable buffer[..],
+        encoded_length,
+        0u64,
+        operation_tag_offset,
+        |block_wire|::OP_SCALAR_DECLASSIFY,
+        |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
+    );
+    require_mutated_prefix_error(
+        @mutable buffer[..],
+        encoded_length,
+        0u64,
+        operation_tag_offset,
+        |block_wire|::OP_RECLASSIFY_STORAGE,
+        |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
+    );
 
     // Invalid Terminator tag (22) and retired borrowed cleanup tags (3 and 5)
     require_mutated_prefix_error(@mutable buffer[..], encoded_length, 0u64, terminator_tag_offset, 22u8, |codec|::CODEC_ERR_INVALID_TAG);
@@ -2387,4 +2423,104 @@ public machine test_exact_minimum_bounded_counts_accept_tight_rows_and_refuse_tr
         machine done() {
         }
     }
+}
+
+machine write_scalar_operation(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    identity: u64,
+    secrecy: u8,
+    opcode: u8,
+    operand: u64
+) -> u64
+    crashes? Trap
+{
+    |support|::put_id(writer, buffer, identity);
+    |support|::put_bool(writer, buffer, false);
+    |support|::put_bool(writer, buffer, false);
+    |support|::put_u8(writer, buffer, |block_wire|::TAG_OP_RESULT_SCALAR);
+    |support|::put_id(writer, buffer, identity);
+    write_u32_scalar_type(writer, buffer);
+    |support|::put_u64(writer, buffer, 0);
+    let secrecy_offset: u64 = writer.offset;
+    |support|::put_u8(writer, buffer, secrecy);
+    |support|::put_u8(writer, buffer, opcode);
+    |support|::put_id(writer, buffer, operand);
+    secrecy_offset
+}
+
+public machine test_secret_operation_results_and_service()
+    satisfies MachineBodyCatalogTests::run
+    crashes? Trap
+{
+    mutable buffer: [u8; 512];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1);
+    let start: u64 = writer.offset;
+    write_minimal_machine_header(@mutable writer, @mutable buffer[..], 1, 0, 1);
+    |support|::put_len(@mutable writer, @mutable buffer[..], 1);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 1);
+    |support|::put_zero_lengths(@mutable writer, @mutable buffer[..], 4);
+    |support|::put_len(@mutable writer, @mutable buffer[..], 5);
+
+    let classified: u64 = write_scalar_operation(@mutable writer, @mutable buffer[..], 2, 1, 162, 1);
+    |support|::put_bool(@mutable writer, @mutable buffer[..], false);
+    let selected: u64 = write_scalar_operation(@mutable writer, @mutable buffer[..], 3, 1, 161, 6);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 2);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 1);
+    |support|::put_bool(@mutable writer, @mutable buffer[..], false);
+    let released: u64 = write_scalar_operation(@mutable writer, @mutable buffer[..], 4, 0, 163, 3);
+    let presence: u64 = writer.offset;
+    |support|::put_bool(@mutable writer, @mutable buffer[..], true);
+    let service: u64 = writer.offset;
+    |support|::put_id(@mutable writer, @mutable buffer[..], 1);
+    |support|::put_bool(@mutable writer, @mutable buffer[..], false);
+    _ = write_scalar_operation(@mutable writer, @mutable buffer[..], 5, 0, 163, 2);
+    |support|::put_bool(@mutable writer, @mutable buffer[..], false);
+    |support|::put_bool(@mutable writer, @mutable buffer[..], false);
+
+    // ReclassifyStorage produces a structural result from a shared borrow.
+    |support|::put_id(@mutable writer, @mutable buffer[..], 6);
+    |support|::put_bool(@mutable writer, @mutable buffer[..], false);
+    |support|::put_bool(@mutable writer, @mutable buffer[..], false);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], |block_wire|::TAG_OP_RESULT_STRUCTURAL);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 3);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 11);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 1);
+    |support|::put_zero_lengths(@mutable writer, @mutable buffer[..], 5);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 164);
+    let source_place: u64 = writer.offset;
+    write_structural_argument(@mutable writer, @mutable buffer[..], 2, 2);
+    |support|::put_bool(@mutable writer, @mutable buffer[..], false);
+
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 13);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 1);
+    |support|::put_len(@mutable writer, @mutable buffer[..], 0);
+    |support|::put_bool(@mutable writer, @mutable buffer[..], false);
+    let end: u64 = writer.offset;
+    |support|::require_true(start <= end && end <= buffer.length);
+    let read: |catalog|::MachineBodyPrefixResult = |catalog|::decode_machine_body_prefix(@buffer[..end], start);
+    |support|::require_true(read.status == |codec|::CODEC_OK && read.next == end && read.row.operation_count == 5);
+    require_mutated_prefix_error(@mutable buffer[..], end, start, classified, 0, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    require_mutated_prefix_error(@mutable buffer[..], end, start, selected, 2, |codec|::CODEC_ERR_INVALID_TAG);
+    require_mutated_prefix_error(@mutable buffer[..], end, start, released, 1, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    require_mutated_prefix_error(@mutable buffer[..], end, start, presence, 2, |codec|::CODEC_ERR_INVALID_TAG);
+    require_mutated_prefix_error(@mutable buffer[..], end, start, service, 0, |codec|::CODEC_ERR_ZERO_IDENTITY);
+
+    require_mutated_prefix_error(@mutable buffer[..], end, start, source_place, 0, |codec|::CODEC_ERR_ZERO_IDENTITY);
+
+    // The first compact operation has a one-byte ID. Its scalar result
+    // sets bit 5 and must survive narrowing and expansion with its service.
+    |support|::put_minimal_machine_contract(@mutable writer, @mutable buffer[..], 1);
+    let length: u64 = writer.offset;
+    |support|::require_true(length <= buffer.length);
+    mutable machines: [u8; 512];
+    mutable blocks: [u8; 512];
+    mutable operations: [u8; 512];
+    mutable expanded: [u8; 512];
+    let parts: |rows|::Rows = |rows|::split(@buffer[..length], @mutable machines[..], @mutable blocks[..], @mutable operations[..]);
+    |support|::require_true(parts.valid && parts.machines <= machines.length && parts.blocks <= blocks.length && parts.operations <= operations.length);
+    |support|::require_true(parts.operations > 1 && (operations[1] & 32u8) == 32u8);
+    let joined: u64 = |rows|::join(@machines[..parts.machines], @blocks[..parts.blocks], @operations[..parts.operations], @mutable expanded[..]);
+    |support|::require_true(joined == length && joined <= expanded.length && |slice|::bytes_equal(@buffer[..length], @expanded[..joined]));
 }

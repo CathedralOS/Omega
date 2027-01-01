@@ -1,3 +1,4 @@
+use codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
 use codecs/machines/scalar/rows/scalar_policies.omg as policies;
 use codecs/sections/contracts/prelude_and_proof_scope_catalog.omg as prelude;
 use {wire}/cursor.omg;
@@ -45,21 +46,18 @@ public machine value_decl(
     bytes: @[u8],
     cursor_position: @mutable |cursor|::Cursor
 ) -> |scalar|::ScalarValue {
-    let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
-    let scalar_type_read: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, bytes);
+    let declaration: |contracts|::ScalarDeclaration = |contracts|::decode_value_declaration(@mutable reader, bytes);
     cursor_position.offset = reader.offset;
-    let qualifications: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
-    let secrecy: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
-    mutable scalar_type: |scalar|::ScalarType = match allow_callable && scalar_type_read.value.tag == |places|::SCALAR_CALLABLE {
-        true -> |scalar|::callable_type(scalar_type_read.value.contract_id),
-        false -> |scalar|::admitted_type(scalar_type_read.value)
+    mutable carrier: |scalar|::ScalarType = match allow_callable && declaration.scalar_type.tag == |places|::SCALAR_CALLABLE {
+        true -> |scalar|::callable_type(declaration.scalar_type.contract_id),
+        false -> |scalar|::admitted_type(declaration.scalar_type)
     };
-    scalar_type.qualifications = qualifications.value;
-    let outcome: |scalar|::ScalarValue = match id.ok && id.value != 0 && scalar_type_read.status == |err|::CODEC_OK && scalar_type.tag != 0 && qualifications.ok
-            && secrecy.ok && secrecy.value <= 1u8 && |policies|::admits(rows, qualifications.value, scalar_type_read.value) {
-        true -> |scalar|::ScalarValue { id: id.value, scalar_type: scalar_type },
+    carrier.qualifications = declaration.qualifications;
+    carrier.is_secret = declaration.is_secret;
+    let admitted: bool8 = declaration.status == |err|::CODEC_OK && carrier.tag != 0 && |policies|::admits(rows, carrier.qualifications, declaration.scalar_type);
+    transition admitted {
+        true -> |scalar|::ScalarValue { id: declaration.identity, scalar_type: carrier },
         false -> |scalar|::ScalarValue { .. }
-    };
-    outcome
+    }
 }

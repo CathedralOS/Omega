@@ -106,6 +106,7 @@ machine write_full_machine_contract(
     |support|::put_id(writer, buffer, 101u64);
     |support|::put_u64_scalar_type(writer, buffer);
     |support|::put_u64(writer, buffer, 0u64); // qualifications
+    |support|::put_u8(writer, buffer, 0u8); // Public scalar
 
     // 5. parameter_order: [Scalar, Structural]
     |support|::put_u32(writer, buffer, 2u32);
@@ -323,6 +324,7 @@ machine write_full_machine_contract(
     |support|::put_id(writer, buffer, 801u64);
     |support|::put_bool8_scalar_type(writer, buffer);
     |support|::put_u64(writer, buffer, 0u64);
+    |support|::put_u8(writer, buffer, 0u8); // Public scalar
 
     // 28. erased_proof_formals: 2 formals (ValueParameter(0, id=1), GenericParameter(1, id=2))
     |support|::put_u32(writer, buffer, 2u32);
@@ -441,6 +443,7 @@ public machine test_scalar_parameter_positions_follow_the_contract()
                     false -> |support|::put_u64_scalar_type(writer, bytes)
                 };
                 |support|::put_u64(writer, bytes, 0);
+                |support|::put_u8(writer, bytes, 0u8); // Public scalar
                 write_parameters(writer, bytes, index + 1)
             }
         };
@@ -636,6 +639,7 @@ public machine test_callable_catalog_contracts_and_descriptors()
     |support|::put_id(@mutable writer, @mutable buffers.bytes[..], 1u64);
     |support|::put_u64_scalar_type(@mutable writer, @mutable buffers.bytes[..]);
     |support|::put_u64(@mutable writer, @mutable buffers.bytes[..], 0u64);
+    |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], 0u8); // Public scalar
     // parameter_order: [Scalar]
     |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 1u32);
     |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], |catalog|::PARAMETER_KIND_SCALAR);
@@ -645,11 +649,13 @@ public machine test_callable_catalog_contracts_and_descriptors()
     |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], |tags|::CALL_RESULT_SCALAR);
     |support|::put_bool8_scalar_type(@mutable writer, @mutable buffers.bytes[..]);
     |support|::put_u64(@mutable writer, @mutable buffers.bytes[..], 0u64);
+    |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], 0u8); // Public scalar
     // proof_result: MachineResult::Scalar(id=2, Boolean, qual=0)
     |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], |catalog|::MACHINE_RESULT_SCALAR);
     |support|::put_id(@mutable writer, @mutable buffers.bytes[..], 2u64);
     |support|::put_bool8_scalar_type(@mutable writer, @mutable buffers.bytes[..]);
     |support|::put_u64(@mutable writer, @mutable buffers.bytes[..], 0u64);
+    |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], 0u8); // Public scalar
     // entry_claim_paths: 1 entry (root=0, path=[])
     |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 1u32);
     |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 0u32);
