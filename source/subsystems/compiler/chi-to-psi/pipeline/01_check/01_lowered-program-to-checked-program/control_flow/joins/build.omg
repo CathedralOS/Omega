@@ -21,4 +21,5 @@ machine build(
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../proofs/search" }), @services[..]);
     _ = builder.tests.group::<|symbolic_test_mod|::SymbolicJoinsTests::run>();
     _ = builder.tests.group::<|symbolic_test_mod|::JoinStorageReadsTests::run>();
+    _ = builder.tests.group::<|symbolic_test_mod|::JoinStressTests::run>();
 }

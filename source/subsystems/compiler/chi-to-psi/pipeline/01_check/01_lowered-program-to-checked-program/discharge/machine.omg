@@ -5238,7 +5238,7 @@ machine assume_prop_write_invariant_into_prover(
     places: @|lp_bind|::PlaceTable,
     arena: @|sa|::SymbolicPropArena,
     storage_ctx: @mutable |sr_mach|::MachineStorageContext,
-    conj_scratch: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    conj_scratch: @mutable |joins|::JoinConjuncts,
     knowledge_id: u32,
     prop_id: u32,
     is_axiom: bool8,
@@ -5249,12 +5249,11 @@ machine assume_prop_write_invariant_into_prover(
     let outcome: bool8 = match !storage_ctx.has_writes {
         true -> |prover|::prover_assume_row(prover_pool, arena, knowledge_id, prop_id, is_axiom),
         false -> {
-            |dynamic_buffer|::clear::<u32>(conj_scratch);
             match !|joins|::join_collect_conjuncts(arena, prop_id, conj_scratch) {
                 true -> false,
                 false -> {
-                    let count: u64 = conj_scratch.length;
-                    assume_invariant_conjuncts(places, arena, storage_ctx, conj_scratch, knowledge_id, is_axiom, prover_pool, 0u64, count)
+                    let count: u64 = conj_scratch.values.length;
+                    assume_invariant_conjuncts(places, arena, storage_ctx, @conj_scratch.values, knowledge_id, is_axiom, prover_pool, 0u64, count)
                 }
             }
         }
@@ -5304,7 +5303,7 @@ machine assume_prop_write_invariant_with_extra_axioms(
     places: @|lp_bind|::PlaceTable,
     arena: @|sa|::SymbolicPropArena,
     storage_ctx: @mutable |sr_mach|::MachineStorageContext,
-    conj_scratch: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    conj_scratch: @mutable |joins|::JoinConjuncts,
     knowledge_id: u32,
     prop_id: u32,
     is_axiom: bool8,
@@ -5320,16 +5319,15 @@ machine assume_prop_write_invariant_with_extra_axioms(
                 prop_id
             ),
         false -> {
-            |dynamic_buffer|::clear::<u32>(conj_scratch);
             match !|joins|::join_collect_conjuncts(arena, prop_id, conj_scratch) {
                 true -> false,
                 false -> {
-                    let count: u64 = conj_scratch.length;
+                    let count: u64 = conj_scratch.values.length;
                     assume_invariant_with_extra_step(
                         places,
                         arena,
                         storage_ctx,
-                        conj_scratch,
+                        @conj_scratch.values,
                         knowledge_id,
                         is_axiom,
                         prover_pool,
@@ -5514,7 +5512,7 @@ machine seed_machine_storage_entry_facts(
     program: @|lp_ir|::LoweredProgram,
     arena: @|sa|::SymbolicPropArena,
     storage_ctx: @mutable |sr_mach|::MachineStorageContext,
-    conj_scratch: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    conj_scratch: @mutable |joins|::JoinConjuncts,
     prover_pool: @mutable |prover|::ProverScratchPool,
     discharge_scratch: @mutable |goals|::DischargeScratch
 ) -> bool8
@@ -5578,7 +5576,7 @@ machine seed_machine_storage_entry_facts(
         pl: @|lp_bind|::PlaceTable,
         ar: @|sa|::SymbolicPropArena,
         sctx: @mutable |sr_mach|::MachineStorageContext,
-        conjs: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        conjs: @mutable |joins|::JoinConjuncts,
         bucket: u8,
         base_id: u32,
         pool: @mutable |prover|::ProverScratchPool,
@@ -5671,7 +5669,7 @@ machine build_filtered_knowledge_for_point(
     join_plan: @|joins|::JoinPlan,
     arena: @|sa|::SymbolicPropArena,
     storage_ctx: @mutable |sr_mach|::MachineStorageContext,
-    conj_scratch: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    conj_scratch: @mutable |joins|::JoinConjuncts,
     obl_point: |lp_obl|::ProgramPoint,
     obl_loc: |kis|::LocatedPoint,
     out_knowledge: @mutable |lp_know|::KnowledgeTable
@@ -5715,7 +5713,7 @@ machine build_filtered_knowledge_for_point(
         prog: @|lp_ir|::LoweredProgram,
         ar: @|sa|::SymbolicPropArena,
         sctx: @mutable |sr_mach|::MachineStorageContext,
-        conjs: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        conjs: @mutable |joins|::JoinConjuncts,
         prop_id: u32,
         from_pt: |sr_flow|::Point,
         avail_from: |lp_obl|::ProgramPoint,
@@ -5725,13 +5723,12 @@ machine build_filtered_knowledge_for_point(
     ) -> bool8
         reaches |virtual_memory|::OsPageMemory
     {
-        |dynamic_buffer|::clear::<u32>(conjs);
         let collected: bool8 = |joins|::join_collect_conjuncts(ar, prop_id, conjs);
         let outcome: bool8 = match !collected {
             true -> false,
             false -> {
-                let total: u64 = conjs.length;
-                push_step(prog, ar, sctx, conjs, from_pt, avail_from, just, to_pt, out_know, 0u64, total)
+                let total: u64 = conjs.values.length;
+                push_step(prog, ar, sctx, @conjs.values, from_pt, avail_from, just, to_pt, out_know, 0u64, total)
             }
         };
         outcome
@@ -5784,7 +5781,7 @@ machine build_filtered_knowledge_for_point(
         gdom: @|kis|::SymbolicGraphDom,
         ar: @|sa|::SymbolicPropArena,
         sctx: @mutable |sr_mach|::MachineStorageContext,
-        conjs: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        conjs: @mutable |joins|::JoinConjuncts,
         rows: @[|lp_val|::KnowledgeRow],
         o_point: |lp_obl|::ProgramPoint,
         o_pt: |sr_flow|::Point,
@@ -5821,7 +5818,7 @@ machine build_filtered_knowledge_for_point(
         jplan: @|joins|::JoinPlan,
         ar: @|sa|::SymbolicPropArena,
         sctx: @mutable |sr_mach|::MachineStorageContext,
-        conjs: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        conjs: @mutable |joins|::JoinConjuncts,
         o_point: |lp_obl|::ProgramPoint,
         o_pt: |sr_flow|::Point,
         out_know: @mutable |lp_know|::KnowledgeTable,
@@ -5875,7 +5872,7 @@ machine build_filtered_knowledge_for_point(
         gdom: @|kis|::SymbolicGraphDom,
         ar: @|sa|::SymbolicPropArena,
         sctx: @mutable |sr_mach|::MachineStorageContext,
-        conjs: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        conjs: @mutable |joins|::JoinConjuncts,
         bucket: u8,
         o_point: |lp_obl|::ProgramPoint,
         o_pt: |sr_flow|::Point,
@@ -5944,7 +5941,7 @@ machine assume_block_entry_knowledge_into_prover(
     join_plan: @|joins|::JoinPlan,
     arena: @|sa|::SymbolicPropArena,
     storage_ctx: @mutable |sr_mach|::MachineStorageContext,
-    conj_scratch: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    conj_scratch: @mutable |joins|::JoinConjuncts,
     block_slot: u32,
     prover_pool: @mutable |prover|::ProverScratchPool,
     discharge_scratch: @mutable |goals|::DischargeScratch
@@ -6005,7 +6002,7 @@ machine assume_block_entry_knowledge_into_prover(
         edge_rows: @[u32],
         arena: @|sa|::SymbolicPropArena,
         storage_ctx: @mutable |sr_mach|::MachineStorageContext,
-        conj_scratch: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        conj_scratch: @mutable |joins|::JoinConjuncts,
         cursor: u64,
         end_idx: u64,
         prover_pool: @mutable |prover|::ProverScratchPool
@@ -6050,7 +6047,7 @@ machine assume_block_rows_up_to_pos(
     block_rows: @[|kis|::SymbolicBlockKnowledgeRow],
     arena: @|sa|::SymbolicPropArena,
     storage_ctx: @mutable |sr_mach|::MachineStorageContext,
-    conj_scratch: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    conj_scratch: @mutable |joins|::JoinConjuncts,
     cursor: u64,
     end_idx: u64,
     max_pos: u32,
@@ -6118,7 +6115,7 @@ machine assume_block_rows_in_range(
     kindex: @|kis|::SymbolicKnowledgeIndex,
     arena: @|sa|::SymbolicPropArena,
     storage_ctx: @mutable |sr_mach|::MachineStorageContext,
-    conj_scratch: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    conj_scratch: @mutable |joins|::JoinConjuncts,
     block_slot: u32,
     min_exclusive_pos: u32,
     max_inclusive_pos: u32,
@@ -6149,7 +6146,7 @@ machine assume_block_rows_in_range(
         block_rows: @[|kis|::SymbolicBlockKnowledgeRow],
         arena: @|sa|::SymbolicPropArena,
         storage_ctx: @mutable |sr_mach|::MachineStorageContext,
-        conj_scratch: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        conj_scratch: @mutable |joins|::JoinConjuncts,
         cursor: u64,
         end_idx: u64,
         min_excl: u32,
@@ -6638,7 +6635,7 @@ machine discharge_block_obligations_single_path(
     prepared: @mutable |prep|::MachinePreparedScratch,
     storage_ctx: @mutable |sr_mach|::MachineStorageContext,
     filtered_knowledge: @mutable |lp_know|::KnowledgeTable,
-    conj_scratch: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    conj_scratch: @mutable |joins|::JoinConjuncts,
     prover_pool: @mutable |prover|::ProverScratchPool,
     verify_scratch: @mutable |verify|::BatchVerifyScratch,
     ledger_batch: @mutable |ledger|::SymbolicLedgerBatch,
@@ -6701,7 +6698,7 @@ machine discharge_block_obligations_single_path(
         prepared: @mutable |prep|::MachinePreparedScratch,
         storage_ctx: @mutable |sr_mach|::MachineStorageContext,
         filtered_knowledge: @mutable |lp_know|::KnowledgeTable,
-        conj_scratch: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        conj_scratch: @mutable |joins|::JoinConjuncts,
         prover_pool: @mutable |prover|::ProverScratchPool,
         verify_scratch: @mutable |verify|::BatchVerifyScratch,
         ledger_batch: @mutable |ledger|::SymbolicLedgerBatch,
@@ -7296,7 +7293,7 @@ machine run_dominator_dfs_discharge(
     prepared: @mutable |prep|::MachinePreparedScratch,
     storage_ctx: @mutable |sr_mach|::MachineStorageContext,
     filtered_knowledge: @mutable |lp_know|::KnowledgeTable,
-    conj_scratch: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    conj_scratch: @mutable |joins|::JoinConjuncts,
     prover_pool: @mutable |prover|::ProverScratchPool,
     verify_scratch: @mutable |verify|::BatchVerifyScratch,
     ledger_batch: @mutable |ledger|::SymbolicLedgerBatch,
@@ -7482,7 +7479,7 @@ machine run_dominator_dfs_discharge(
         prepared: @mutable |prep|::MachinePreparedScratch,
         storage_ctx: @mutable |sr_mach|::MachineStorageContext,
         filtered_knowledge: @mutable |lp_know|::KnowledgeTable,
-        conj_scratch: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        conj_scratch: @mutable |joins|::JoinConjuncts,
         prover_pool: @mutable |prover|::ProverScratchPool,
         verify_scratch: @mutable |verify|::BatchVerifyScratch,
         ledger_batch: @mutable |ledger|::SymbolicLedgerBatch,
@@ -9506,12 +9503,12 @@ public machine check_machine_symbolic(
             let outcome: MachineCheckOutcome = match |lp_know|::knowledge_table_create() {
                 |lp_know|::KnowledgeTableCreateOutcome::Failed -> alloc_fail,
                 |lp_know|::KnowledgeTableCreateOutcome::Ok { table as fk_init } ->
-                    match |dynamic_buffer|::allocate::<u32>(0u64) {
-                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                    match |joins|::join_conjuncts_create() {
+                        |joins|::JoinConjunctsOutcome::Failed -> {
                             |lp_know|::knowledge_table_release(move fk_init);
                             alloc_fail
                         },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as conj_init } ->
+                        |joins|::JoinConjunctsOutcome::Ok { scratch as conj_init } ->
                             run_steps_3_to_5_with_storage_owned(
                                 program,
                                 machine_slot,
@@ -9571,12 +9568,12 @@ public machine check_machine_symbolic(
             storage_ctx: @mutable |sr_mach|::MachineStorageContext,
             verdict: @mutable |cverdict|::CheckedProgramVerdict,
             filtered_know_init: |lp_know|::KnowledgeTable,
-            conj_init: |dynamic_buffer|::DynamicBuffer<u32>
+            conj_init: |joins|::JoinConjuncts
         ) -> MachineCheckOutcome
             reaches |virtual_memory|::OsPageMemory
         {
             mutable filtered_knowledge: |lp_know|::KnowledgeTable = move filtered_know_init;
-            mutable conj_scratch: |dynamic_buffer|::DynamicBuffer<u32> = move conj_init;
+            mutable conj_scratch: |joins|::JoinConjuncts = move conj_init;
             let out: MachineCheckOutcome = run_steps_3_to_5_body(
                 program,
                 machine_slot,
@@ -9605,7 +9602,7 @@ public machine check_machine_symbolic(
                 gs_scratch,
                 verdict
             );
-            |dynamic_buffer|::release::<u32>(move conj_scratch);
+            |joins|::join_conjuncts_release(move conj_scratch);
             |lp_know|::knowledge_table_release(move filtered_knowledge);
             out
         }
@@ -9625,7 +9622,7 @@ public machine check_machine_symbolic(
             prepared: @mutable |prep|::MachinePreparedScratch,
             storage_ctx: @mutable |sr_mach|::MachineStorageContext,
             filtered_knowledge: @mutable |lp_know|::KnowledgeTable,
-            conj_scratch: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+            conj_scratch: @mutable |joins|::JoinConjuncts,
             prover_pool: @mutable |prover|::ProverScratchPool,
             verify_scratch: @mutable |verify|::BatchVerifyScratch,
             discharge_scratch: @mutable |goals|::DischargeScratch,
