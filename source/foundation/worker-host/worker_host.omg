@@ -1,5 +1,5 @@
-// Live OS worker-pool and CPU-topology host adapter wired to bundled
-// `{system}/worker_pool/worker_pool.omg`, `{system}/cpu_topology/cpu_topology.omg`, and `{system}/thread/thread.omg`.
+// Live OS worker-pool and CPU-topology host adapter wired to
+// `{worker_pool}/worker_pool.omg`, `{system}/cpu_topology/cpu_topology.omg`, and `{system}/thread/thread.omg`.
 // Mirrors the OS thread-pool execution layer of
 // `source-rust/subsystems/compiler/foundation/worker-budget/` while keeping
 // `source/subsystems/compiler/foundation/worker-budget/` pure and boundary-free.
@@ -8,9 +8,8 @@ use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 use {system}/cpu_topology/cpu_topology.omg as sys_topo;
 use {system}/thread/thread.omg as system_thread;
-use {system}/wait_wake/wait_wake.omg as system_wait_wake;
-use {system}/worker_pool/worker_pool.omg as sys_pool;
-use {system}/worker_pool/worker_pool_state.omg as sys_pool_state;
+use {worker_pool}/worker_pool.omg as sys_pool;
+use {worker_pool}/worker_pool_state.omg as sys_pool_state;
 
 public const WORKER_STACK_BYTES: u64 = 8388608u64;
 public const DEFAULT_MAX_WORKERS: u64 = 16u64;
@@ -215,7 +214,7 @@ public machine plan_worker_slice(
     outcome
 }
 
-// --- Live `{system}/thread/thread.omg`, `{system}/cpu_topology/cpu_topology.omg`, and `{system}/worker_pool/worker_pool.omg` probes ---
+// --- Live `{system}/thread/thread.omg`, `{system}/cpu_topology/cpu_topology.omg`, and `{worker_pool}/worker_pool.omg` probes ---
 
 public machine probe_logical_concurrency(
 ) -> u64
@@ -382,108 +381,12 @@ public machine start_task_worker_pool(
         false -> {}
     };
     let effective_workers: u64 = clamp_pool_workers(requested_workers, HARD_MAX_WORKERS);
-    mutable handles: |sys_pool_state|::WorkerPoolHandles;
-    handles.worker_count = 0u64;
-    let started_count: u64 = spawn_task_workers(pool_state, @mutable handles, 0u64, effective_workers);
-    handles.worker_count = started_count;
-    blocks? wait_for_started_workers(pool_state, started_count);
+    let handles: |sys_pool_state|::WorkerPoolHandles = blocks? |sys_pool|::start_tasks(pool_state, effective_workers);
+    let started_count: u64 = handles.worker_count;
     WorkerPoolSession {
         handles: move handles,
         configured_workers: effective_workers,
         active: started_count > 0u64
-    }
-
-    machine spawn_task_workers(
-        target_pool: @|sys_pool_state|::WorkerPoolState,
-        output_handles: @mutable |sys_pool_state|::WorkerPoolHandles,
-        worker_index: u64,
-        remaining_workers: u64
-    ) -> u64
-        requires worker_index <= HARD_MAX_WORKERS
-        requires remaining_workers <= HARD_MAX_WORKERS
-        terminates by remaining_workers
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort
-    {
-        transition remaining_workers > 0u64 && worker_index < HARD_MAX_WORKERS {
-            false -> worker_index,
-            true -> spawn_task_workers_advance(target_pool, output_handles, worker_index, remaining_workers)
-        }
-
-        machine spawn_task_workers_advance(
-            target_pool: @|sys_pool_state|::WorkerPoolState,
-            output_handles: @mutable |sys_pool_state|::WorkerPoolHandles,
-            worker_index: u64,
-            remaining_workers: u64
-        ) -> u64
-            requires worker_index <= HARD_MAX_WORKERS
-            requires remaining_workers <= HARD_MAX_WORKERS
-            terminates by remaining_workers
-            reaches |core_wait|::WaitWake
-            crashes? Trap
-            crashes? Abort
-            requires remaining_workers > 0u64 && worker_index < HARD_MAX_WORKERS
-        {
-            let os_handle: u64 = |system_thread|::TaskThreadHost::spawn_task_worker(target_pool);
-            transition os_handle == 0u64 {
-                true -> worker_index,
-                false -> spawn_task_workers_step_2(target_pool, output_handles, worker_index, remaining_workers, os_handle)
-            }
-
-            machine spawn_task_workers_step_2(
-                target_pool: @|sys_pool_state|::WorkerPoolState,
-                output_handles: @mutable |sys_pool_state|::WorkerPoolHandles,
-                worker_index: u64,
-                remaining_workers: u64,
-                os_handle: u64
-            ) -> u64
-                requires worker_index <= HARD_MAX_WORKERS
-                requires remaining_workers <= HARD_MAX_WORKERS
-                terminates by remaining_workers
-                reaches |core_wait|::WaitWake
-                crashes? Trap
-                crashes? Abort
-                requires remaining_workers > 0u64 && worker_index < HARD_MAX_WORKERS
-                requires os_handle > 0u64
-            {
-                output_handles.handles[worker_index] = os_handle;
-                spawn_task_workers(target_pool, output_handles, worker_index + 1u64, remaining_workers - 1u64)
-            }
-        }
-    }
-
-    machine wait_for_started_workers(
-        target_pool: @|sys_pool_state|::WorkerPoolState,
-        expected_workers: u64
-    )
-        reaches |core_wait|::WaitWake
-        blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort
-    {
-        let observed: u64 = target_pool.started_workers.load(Receive);
-        transition observed >= expected_workers {
-            true -> {},
-            false -> blocks? wait_for_started_workers_advance(target_pool, expected_workers, observed)
-        }
-
-        machine wait_for_started_workers_advance(
-            target_pool: @|sys_pool_state|::WorkerPoolState,
-            expected_workers: u64,
-            observed: u64
-        )
-            reaches |core_wait|::WaitWake
-            blocks?
-            terminates?
-            crashes? Trap
-            crashes? Abort
-            requires observed < expected_workers
-        {
-            let _outcome: |core_wait|::WaitOutcome = blocks? |system_wait_wake|::AtomicWaitWake::wait(@target_pool.started_workers, observed);
-            blocks? wait_for_started_workers(target_pool, expected_workers)
-        }
     }
 }
 

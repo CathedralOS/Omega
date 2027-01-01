@@ -1019,6 +1019,7 @@ edge	omega_source	source_lexer_literals	source_lexer_literals
 edge	omega_source	source_rewrite	source_rewrite
 edge	omega_source	wire	wire
 edge	omega_worker_host	system	system
+edge	omega_worker_host	worker_pool	worker_pool
 edge	operation_evidence	boundary_applications	boundary_applications
 edge	operation_evidence	compiler_foundation	compiler_foundation
 edge	operation_evidence	wire	wire
@@ -1721,6 +1722,7 @@ edge	typed_trees_type_system_indices	psi_default_integer_layouts	psi_default_int
 edge	typed_trees_type_system_indices	symbol_table	symbol_table
 edge	typed_trees_type_system_indices	syntax_trees_text	syntax_trees_text
 edge	typed_trees_type_system_indices	system	system
+edge	worker_pool	system	system
 package	access_referent	source/subsystems/compiler/psi/semantics/access/referent
 package	address_mode_fold	source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/addressing/address-mode-fold
 package	admit_abstract_lowering	source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/abstract_lowering
@@ -2363,3 +2365,4 @@ package	typed_trees_static_operand_binding	source/subsystems/compiler/source-to-
 package	typed_trees_to_prepared_typed_trees	source/subsystems/compiler/source-to-chi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees
 package	typed_trees_type_system_indices	source/subsystems/compiler/source-to-chi/representations/typed-trees/type_records/type_system_indices
 package	wire	source/foundation/wire
+package	worker_pool	source/hosted/worker-pool

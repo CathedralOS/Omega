@@ -1,5 +1,8 @@
 // End-to-end native and Psi tests for OS thread providers, `WaitWake`,
-// `WorkerPool`, `StripPool`, P/E CPU topology, and QoS hints in `source/library/system/`.
+// `WorkerPool`, `StripPool`, P/E CPU topology, and QoS hints with ordinary path dependencies.
+
+#[path = "../../support/pool_package.rs"]
+mod pool_package;
 
 #[path = "../../support/build_manifest.rs"]
 mod build_manifest;
@@ -26,6 +29,7 @@ fn run_isolated_omega(working_directory: &Path, arguments: &[&str]) -> Output {
 
 fn hosted_system_manifest(
     product_name: &str,
+    package: &str,
     entry_alias: &str,
     extra_uses: &str,
     extra_setup: &str,
@@ -57,6 +61,11 @@ fn hosted_system_manifest(
         .unwrap();
     }
     manifest.push_str("    ];\n    _ = |dependency|::add(plan, system, @system_reach[..]);\n");
+    writeln!(
+        manifest,
+        "    let pool: DependencyDescription = |dependency|::from_source(Source::Path {{ location: \"../{package}\" }});\n    _ = |dependency|::add(plan, pool, @system_reach[..]);"
+    )
+    .unwrap();
     for (trait_path, provider_path) in provider_selections {
         for target_name in build_manifest::ALL_HOSTED_TARGETS {
             writeln!(
@@ -123,17 +132,31 @@ fn build_across_all_hosted_targets(
 }
 
 #[test]
+fn thread_start_accepts_an_application_owned_context_without_a_pool() {
+    let scratch = project::stage("omega_thread_context", &[]);
+    let application = project::fixture_directory("synchronization/positive/thread_context/app");
+    let executable = build_across_all_hosted_targets(
+        scratch.path(),
+        &application,
+        "thread_context",
+        "exclusive thread context",
+    );
+    project::assert_executable_exit(&executable, 0, "thread updates context before join");
+}
+
+#[test]
 fn worker_pool_builds_across_hosted_targets_and_runs_natively_on_host() {
     let build_source = hosted_system_manifest(
         "worker_pool_test",
+        "worker-pool",
         "app",
         "use {omega}/language/core/concurrency/wait_wake.omg as core_wait;",
         "",
         &["|core_wait|::WaitWake"],
         &[],
     );
-    let main_source = r#"use {system}/worker_pool/worker_pool.omg as worker_pool;
-use {system}/worker_pool/worker_pool_state.omg as pool_state;
+    let main_source = r#"use {worker_pool}/worker_pool.omg as worker_pool;
+use {worker_pool}/worker_pool_state.omg as pool_state;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 
 machine fail() reaches none crashes? Trap {
@@ -182,6 +205,7 @@ crashes? Trap {
             ("app/main.omg", main_source),
         ],
     );
+    pool_package::stage(scratch_directory.path(), "worker-pool");
     let host_executable = build_across_all_hosted_targets(
         scratch_directory.path(),
         &scratch_directory.path().join("app"),
@@ -201,15 +225,16 @@ crashes? Trap {
 fn strip_pool_builds_across_hosted_targets_and_runs_natively_on_host() {
     let build_source = hosted_system_manifest(
         "strip_pool_test",
+        "strip-pool",
         "app",
-        "use {omega}/language/core/concurrency/wait_wake.omg as core_wait;\nuse {system}/strip_pool/strip_pool_state.omg as strip_state;\nuse {system}/virtual_memory/virtual_memory.omg as vm;",
+        "use {omega}/language/core/concurrency/wait_wake.omg as core_wait;\nuse {strip_pool}/strip_pool_state.omg as strip_state;\nuse {system}/virtual_memory/virtual_memory.omg as vm;",
         "",
         &["|vm|::OsPageMemory", "|core_wait|::WaitWake"],
         &[("|strip_state|::StripWorkerTask", "|app|::TestStripTask")],
     );
     let main_source = r#"use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
-use {system}/strip_pool/strip_pool.omg as strip_pool;
-use {system}/strip_pool/strip_pool_state.omg as strip_state;
+use {strip_pool}/strip_pool.omg as strip_pool;
+use {strip_pool}/strip_pool_state.omg as strip_state;
 use {system}/virtual_memory/virtual_memory.omg as vmem;
 
 public TestStripTask satisfies |strip_state|::StripWorkerTask {
@@ -365,6 +390,7 @@ crashes? Trap {
             ("app/main.omg", main_source),
         ],
     );
+    pool_package::stage(scratch_directory.path(), "strip-pool");
     let host_executable = build_across_all_hosted_targets(
         scratch_directory.path(),
         &scratch_directory.path().join("app"),
@@ -384,6 +410,7 @@ crashes? Trap {
 fn cpu_topology_pe_cores_and_qos_hint_build_across_hosted_targets_and_run_on_host() {
     let build_source = hosted_system_manifest(
         "pe_topology_qos_test",
+        "worker-pool",
         "app",
         "use {omega}/language/core/authority/filesystem_authority.omg as filesystem;\nuse {omega}/language/core/authority/process_authority.omg as process;\nuse {omega}/language/core/concurrency/wait_wake.omg as core_wait;",
         "",
@@ -397,7 +424,7 @@ fn cpu_topology_pe_cores_and_qos_hint_build_across_hosted_targets_and_run_on_hos
     let main_source = r#"use {system}/console/console.omg as console;
 use {system}/cpu_topology/cpu_topology.omg as cpu_topology;
 use {system}/thread/thread.omg as thread;
-use {system}/worker_pool/worker_pool.omg as worker_pool;
+use {worker_pool}/worker_pool.omg as worker_pool;
 use {omega}/language/core/authority/filesystem_authority.omg as filesystem;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
@@ -489,6 +516,7 @@ crashes? Trap {
             ("app/main.omg", main_source),
         ],
     );
+    pool_package::stage(scratch_directory.path(), "worker-pool");
     let application_directory = scratch_directory.path().join("app");
     let host_target = project::host_target_name();
     let host_executable = build_across_all_hosted_targets(
@@ -533,18 +561,9 @@ crashes? Trap {
 #[test]
 fn resident_slice_dispatch_agrees_with_the_psi_matrix_vector_fixture() {
     let scratch_directory = project::stage("omega_scoped_slice_dispatch", &[]);
-    let application_directory = scratch_directory.path().join("app");
     let destination_directory = scratch_directory.path().join("out");
-    fs::create_dir(&application_directory).unwrap();
-    let fixture_directory =
+    let application_directory =
         project::fixture_directory("synchronization/positive/scoped_slice_dispatch");
-    for file_name in ["build.omg", "main.omg"] {
-        fs::copy(
-            fixture_directory.join(file_name),
-            application_directory.join(file_name),
-        )
-        .unwrap();
-    }
     let comparison = run_isolated_omega(
         &application_directory,
         &[
@@ -584,8 +603,9 @@ fn resident_slice_dispatch_agrees_with_the_psi_matrix_vector_fixture() {
 fn byte_slice_shards_builds_across_hosted_targets_and_runs_natively_on_host() {
     let build_source = hosted_system_manifest(
         "byte_slice_shards_test",
+        "worker-pool",
         "application",
-        "use {omega}/language/core/concurrency/wait_wake.omg as core_wait;\nuse {omega}/language/core/memory/unsafe.omg as native_borrow;\nuse {omega}/language/core/process/process_exit.omg as exit_process;\nuse {system}/worker_pool/worker_pool.omg;",
+        "use {omega}/language/core/concurrency/wait_wake.omg as core_wait;\nuse {omega}/language/core/memory/unsafe.omg as native_borrow;\nuse {omega}/language/core/process/process_exit.omg as exit_process;\nuse {worker_pool}/worker_pool.omg;",
         "    Build::enable_unsafe::<|native_borrow|::RawMemoryRead>(plan);\n    Build::enable_unsafe::<|native_borrow|::RawMemoryWrite>(plan);\n",
         &[
             "|core_wait|::WaitWake",
@@ -601,8 +621,8 @@ fn byte_slice_shards_builds_across_hosted_targets_and_runs_natively_on_host() {
     let main_source = r#"use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 use {omega}/language/core/memory/unsafe.omg as native_borrow;
 use {omega}/language/core/process/process_exit.omg as exit_process;
-use {system}/worker_pool/worker_pool.omg;
-use {system}/worker_pool/worker_pool_state.omg as pool_state;
+use {worker_pool}/worker_pool.omg;
+use {worker_pool}/worker_pool_state.omg as pool_state;
 
 // The inline arm does not acquire the pool or need its Trap permission.
 machine run_inline(
@@ -714,6 +734,7 @@ public machine main()
             ("app/main.omg", main_source),
         ],
     );
+    pool_package::stage(scratch_directory.path(), "worker-pool");
     let host_executable = build_across_all_hosted_targets(
         scratch_directory.path(),
         &scratch_directory.path().join("app"),

@@ -6,6 +6,9 @@
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
 
+#[path = "../../support/pool_package.rs"]
+mod pool_package;
+
 use platform_custody::temporary_directory::TemporaryDirectory;
 use std::fs;
 use std::io::Write;
@@ -1366,12 +1369,13 @@ machine build(plan: @mutable BuildPlan) {
 #[test]
 fn worker_pool_scoped_parallel_for_ranges_threads_1_and_4() {
     let scratch = TemporaryDirectory::create("omega_prism_worker_pool_ranges", false).unwrap();
+    pool_package::stage(scratch.path(), "worker-pool");
     let application_directory = scratch.path().join("app");
     fs::create_dir(&application_directory).unwrap();
     fs::write(
         application_directory.join("main.omg"),
-        r#"use {system}/worker_pool/worker_pool.omg as pool;
-use {system}/worker_pool/worker_pool_state.omg as pool_state;
+        r#"use {worker_pool}/worker_pool.omg as pool;
+use {worker_pool}/worker_pool_state.omg as pool_state;
 use {system}/console/console.omg;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 use {omega}/language/core/authority/process_authority.omg as process;
@@ -1470,7 +1474,7 @@ crashes? Trap crashes? Abort {
 use {omega}/build/dependency.omg;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 use {omega}/language/core/authority/process_authority.omg as process;
-use {system}/worker_pool/worker_pool_state.omg as pool_state;
+use {worker_pool}/worker_pool_state.omg as pool_state;
 
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Application { name: "worker_pool_ranges_test" };
@@ -1480,6 +1484,8 @@ machine build(plan: @mutable BuildPlan) {
         Build::service::<|process|::StandardOutput>(plan)
     ];
     _ = |dependency|::add(plan, system, @reach[..]);
+    let workers: DependencyDescription = |dependency|::from_source(Source::Path { location: "../worker-pool" });
+    _ = |dependency|::add(plan, workers, @reach[0..1]);
     Build::select_provider::<|pool_state|::WorkerTask, |app|::RangeSumTask>(plan, linux_x86_64);
     Build::select_provider::<|pool_state|::WorkerTask, |app|::RangeSumTask>(plan, linux_arm64);
     Build::select_provider::<|pool_state|::WorkerTask, |app|::RangeSumTask>(plan, macos_arm64);
@@ -1515,8 +1521,8 @@ machine build(plan: @mutable BuildPlan) {
     fs::create_dir(&inline_directory).unwrap();
     fs::write(
         inline_directory.join("main.omg"),
-        r#"use {system}/worker_pool/worker_pool.omg as pool;
-use {system}/worker_pool/worker_pool_state.omg as pool_state;
+        r#"use {worker_pool}/worker_pool.omg as pool;
+use {worker_pool}/worker_pool_state.omg as pool_state;
 use {system}/console/console.omg;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 use {omega}/language/core/authority/process_authority.omg as process;
@@ -1575,7 +1581,7 @@ terminates? {
 use {omega}/build/dependency.omg;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 use {omega}/language/core/authority/process_authority.omg as process;
-use {system}/worker_pool/worker_pool_state.omg as pool_state;
+use {worker_pool}/worker_pool_state.omg as pool_state;
 
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Application { name: "inline_worker_pool_test" };
@@ -1585,6 +1591,8 @@ machine build(plan: @mutable BuildPlan) {
         Build::service::<|process|::StandardOutput>(plan)
     ];
     _ = |dependency|::add(plan, system, @reach[..]);
+    let workers: DependencyDescription = |dependency|::from_source(Source::Path { location: "../worker-pool" });
+    _ = |dependency|::add(plan, workers, @reach[0..1]);
     Build::select_provider::<|pool_state|::WorkerTask, |app|::InlineRangeTask>(plan, linux_x86_64);
     Build::select_provider::<|pool_state|::WorkerTask, |app|::InlineRangeTask>(plan, linux_arm64);
     Build::select_provider::<|pool_state|::WorkerTask, |app|::InlineRangeTask>(plan, macos_arm64);
@@ -1632,6 +1640,7 @@ machine build(plan: @mutable BuildPlan) {
 #[test]
 fn bulk_stdio_with_worker_pool_and_filesystem_builds_across_targets_and_runs_native_and_psi() {
     let scratch = TemporaryDirectory::create("omega_prism_bulk_stdio_worker_pool", false).unwrap();
+    pool_package::stage(scratch.path(), "worker-pool");
     let application_directory = scratch.path().join("app");
     fs::create_dir(&application_directory).unwrap();
     let output_file = scratch.path().join("written.txt");
@@ -1643,8 +1652,8 @@ fn bulk_stdio_with_worker_pool_and_filesystem_builds_across_targets_and_runs_nat
 use {{system}}/console/stderr.omg;
 use {{system}}/filesystem/filesystem.omg as fs;
 use {{system}}/filesystem/filesystem_host.omg as paths;
-use {{system}}/worker_pool/worker_pool.omg as pool;
-use {{system}}/worker_pool/worker_pool_state.omg as pool_state;
+use {{worker_pool}}/worker_pool.omg as pool;
+use {{worker_pool}}/worker_pool_state.omg as pool_state;
 use {{omega}}/language/core/authority/filesystem_authority.omg as fsauth;
 use {{omega}}/language/core/authority/process_authority.omg as process;
 use {{omega}}/language/core/concurrency/wait_wake.omg as core_wait;
@@ -1720,7 +1729,7 @@ use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
-use {system}/worker_pool/worker_pool_state.omg as pool_state;
+use {worker_pool}/worker_pool_state.omg as pool_state;
 
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Application { name: "bulk_stdio_worker_pool_test" };
@@ -1736,6 +1745,8 @@ machine build(plan: @mutable BuildPlan) {
         Build::service::<|core_wait|::WaitWake>(plan)
     ];
     _ = |dependency|::add(plan, system, @reach[..]);
+    let workers: DependencyDescription = |dependency|::from_source(Source::Path { location: "../worker-pool" });
+    _ = |dependency|::add(plan, workers, @reach[7..8]);
     Build::select_provider::<|pool_state|::WorkerTask, |app|::PoolCheckTask>(plan, linux_x86_64);
     Build::select_provider::<|pool_state|::WorkerTask, |app|::PoolCheckTask>(plan, linux_arm64);
     Build::select_provider::<|pool_state|::WorkerTask, |app|::PoolCheckTask>(plan, macos_arm64);

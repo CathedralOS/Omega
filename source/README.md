@@ -9,6 +9,9 @@ outputs) rather than file-for-file Rust mirroring. Do not port Rust-only
 caches, serialization workarounds, or unwired subsystems into `source/`. A
 matching path alone says nothing about which inputs the hosted compiler accepts.
 This tree also ships the [libraries](library/README.md) that programs import.
+The [hosted worker pool](hosted/worker-pool) and [strip pool](hosted/strip-pool)
+are ordinary path dependencies. Their native callbacks require the full language,
+so they live outside the [bootstrap subset](../bootstrap/omega/SUBSET.md).
 
 ## Follow a request across both trees
 

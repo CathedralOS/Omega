@@ -1,0 +1,19 @@
+use {omega}/language/core/process/external_binding.omg as native;
+
+public machine linux_create() -> |native|::ForeignBinding<9, 14, 10> {
+    |native|::ForeignBinding::DllImport {
+        import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "pthread_create", version: "GLIBC_2.34" }
+    }
+}
+
+public machine darwin_create() -> |native|::ForeignBinding<26, 15, 0> {
+    |native|::ForeignBinding::DllImport {
+        import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_pthread_create" }
+    }
+}
+
+public machine windows_create() -> |native|::ForeignBinding<12, 12, 0> {
+    |native|::ForeignBinding::DllImport {
+        import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CreateThread" }
+    }
+}

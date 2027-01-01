@@ -149,11 +149,11 @@ machine build(builder: @mutable BuildPlan) {
             ),
             (
                 "main.omg",
-                r#"use {system}/worker_pool/worker_pool.omg;
+                r#"use {system}/cpu_topology/cpu_topology.omg;
 use {omega}/language/core/concurrency/wait_wake.omg as wait;
 use {omega}/language/core/authority/filesystem_authority.omg as filesystem;
 public machine main() reaches |wait|::WaitWake + |filesystem|::FilesystemContentRead crashes? Trap crashes? Abort {
-    _ = |worker_pool|::physical_concurrency();
+    _ = |cpu_topology|::physical_core_count();
 }"#,
             ),
         ],

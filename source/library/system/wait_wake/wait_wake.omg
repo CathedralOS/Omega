@@ -3,7 +3,7 @@ use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 // Atomic-word wait/wake boundary matching `core::wait_wake::WaitWake`.
 //
 // `core::wait_wake::WaitWake` operates on `@u64` words. Concurrent protocols
-// such as `WorkerPool` store their synchronization words in `AtomicU64` so
+// store their synchronization words in `AtomicU64` so
 // publishers and waiters share coherent atomic memory without recasting.
 // Each hosted target binds both `WaitWake` and `AtomicWaitWake` to the same
 // underlying OS wait/wake primitive (`WaitOnAddress` on Windows, `SYS_futex`
