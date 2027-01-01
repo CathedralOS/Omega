@@ -44,8 +44,8 @@ mod runtime_boundary;
 pub mod embedding {
     pub use crate::executable_installation::{
         HostExecutableInstallationError, HostExecutableInstallationRequest,
-        HostExecutableReceiverGate, admit_host_executable_artifact, wx_mode_from_policy_tag,
-        wx_mode_to_policy_tag,
+        HostExecutableReceiverGate, NativeCodePlacementGate, admit_host_executable_artifact,
+        wx_mode_from_os_mode, wx_mode_from_policy_tag, wx_mode_to_policy_tag,
     };
     pub use crate::execution::{
         EstablishedEntry, HostContext, HostedTerminalProgram, establish_host_entry,
@@ -60,6 +60,13 @@ pub mod embedding {
         policy as owned_provider_policy, validate_load_provider_admission,
         validate_load_provider_policy, validate_owned_provider_carrier,
         validate_owned_provider_custody_op,
+    };
+    pub use native_provider_runtime::{
+        DecodedNativeExport, DecodedNativeProviderImage, EntryPinGuard, InstalledNativeImage,
+        NativeImageContainerFormat, NativeImageDecodeError, NativeImageInstallError,
+        OsCodePlacement, OsCodePlacementError, OsCodePlacementPhase, OsWriteXorExecuteMode,
+        StagedPlacementAccounting, StagedPlacementLedger, decode_self_contained_native_image,
+        host_write_xor_execute_mode,
     };
 }
 pub use execution::{

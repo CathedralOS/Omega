@@ -80,10 +80,16 @@ mod runtime;
 mod worker;
 
 pub(crate) use ipc::{channel, shared_backing, wire};
+pub use runtime::{code_placement, native_image};
 pub(crate) use runtime::{
     native_code, native_provider_runtime, pointer_links, provider_references,
 };
 
+pub use code_placement::{
+    EntryPinGuard, OsCodePlacement, OsCodePlacementError, OsCodePlacementPhase,
+    OsWriteXorExecuteMode, StagedPlacementAccounting, StagedPlacementLedger,
+    host_write_xor_execute_mode,
+};
 pub use host_clock::{read_host_clock_nanoseconds, read_host_monotonic_nanoseconds};
 #[cfg(target_os = "macos")]
 pub use host_filesystem::DarwinFilesystem;
@@ -99,6 +105,11 @@ pub use host_process::{linux_getpgid, linux_getpid, windows_logical_processor_in
 pub use host_windows_gui::windows_gui;
 #[cfg(windows)]
 pub use host_windows_network::windows_network;
+pub use native_image::{
+    DecodedNativeExport, DecodedNativeProviderImage, InstalledNativeImage,
+    NativeImageContainerFormat, NativeImageDecodeError, NativeImageInstallError,
+    decode_self_contained_native_image,
+};
 #[cfg(test)]
 pub use native_provider_runtime::native_provider_quarantine;
 pub use native_provider_runtime::{

@@ -497,9 +497,8 @@ fn install_admitted_slot(
         | HostExecutableInstallationError::MissingAudienceVisibilityOrQuiescence
         | HostExecutableInstallationError::QuarantinedOnIncompleteDrain
         | HostExecutableInstallationError::PlacementQuarantined
-        | HostExecutableInstallationError::NoActiveEntryPins => {
-            PROVIDER_LOAD_ERR_PLACEMENT_INCOMPLETE
-        }
+        | HostExecutableInstallationError::NoActiveEntryPins
+        | HostExecutableInstallationError::OsPlacement(_) => PROVIDER_LOAD_ERR_PLACEMENT_INCOMPLETE,
     })?;
     let slot = OwnedProviderSlot {
         era_pin,
