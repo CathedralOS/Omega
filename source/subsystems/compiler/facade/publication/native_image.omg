@@ -1,4 +1,6 @@
 use {canonical_native_pipeline}/components.omg;
+use {canonical_native_pipeline}/shared_request.omg as shared;
+use {compiler_foundation}/native_bindings.omg as bindings;
 // Native and WebAssembly emission take the same decoded program and rows.
 use {backend_target}/target_profile.omg as targets;
 use {system}/virtual_memory/virtual_memory.omg;
@@ -195,13 +197,127 @@ public machine inspect_published_program(
     }
 }
 
-public machine executable(
-    identifier: @[u8]
-) -> |components|::Request {
-    |components|::Request::Executable { identifier: identifier }
+public data Image<'storage> [copy] {
+    case Refused;
+    case Executable(identifier: @'storage [u8]);
+    case Shared(identity: @'storage [u8], rows: @'storage [|bindings|::Export], pool: @'storage [u8]);
 }
 
 public machine compile_program(
+    imports: @ExternalImports,
+    target: u8,
+    selection: Image,
+    entry: u64,
+    optimizations: OptimizationSelections,
+    program: @mutable |scalar_inspection|::ScalarProgram,
+    rl_places: @[|retained|::Place],
+    rl_fields: @[|retained|::Field],
+    rl_key_segments: @[u64],
+    rl_domains: @[|retained|::DomainRow],
+    rl_clauses: @[|conditions|::Comparison],
+    machines: @[|scalar_inspection|::MachineSummary],
+    parameters: @mutable [|scalar_body|::ScalarValue],
+    operations: @mutable [|scalar_body|::ScalarOperation],
+    arguments: @mutable [u64],
+    block_rows: @mutable [|scalar_body|::ScalarBlock],
+    block_parameters: @mutable [|scalar_body|::ScalarValue],
+    block_literals: @[u8],
+    record_rows: @[|inputs|::Input],
+    proof_rows: @[[u64; 4]],
+    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
+    workspace: @mutable Workspace,
+    wasm_workspace: @mutable WasmWorkspace,
+    image: @mutable [u8],
+    retain_stage_inputs: bool8,
+    validator_mask: u8
+) -> Emission
+    reaches |virtual_memory|::OsPageMemory
+{
+    let refused: Emission = Emission {
+        failed_stage: BRIDGE_STAGE_DECODE,
+        status_code: BRIDGE_ERR_UNSUPPORTED_SHAPE,
+        target_profile: target,
+        ..
+    };
+    let result: Emission = match selection {
+        Image::Refused -> refused,
+        Image::Executable { identifier } ->
+            compile_selected(
+                imports,
+                target,
+                |components|::Request::Executable { identifier: identifier },
+                optimizations,
+                program,
+                rl_places,
+                rl_fields,
+                rl_key_segments,
+                rl_domains,
+                rl_clauses,
+                machines,
+                parameters,
+                operations,
+                arguments,
+                block_rows,
+                block_parameters,
+                block_literals,
+                record_rows,
+                proof_rows,
+                rt_rows,
+                rr_rows,
+                workspace,
+                wasm_workspace,
+                image,
+                retain_stage_inputs,
+                validator_mask
+            ),
+        Image::Shared { identity, rows, pool } ->
+            match |shared|::allocate() {
+                |shared|::Allocation::Failed -> refused,
+                |shared|::Allocation::Ready { storage as allocated } -> {
+                    mutable storage: |shared|::Storage = move allocated;
+                    let ready: bool8 = |shared|::prepare(rows, pool, identity, target, machines, program.count, entry, image.length, @mutable storage);
+                    let outcome: Emission = match ready {
+                        false -> refused,
+                        true ->
+                            compile_selected(
+                                imports,
+                                target,
+                                |shared|::request(@mutable storage),
+                                optimizations,
+                                program,
+                                rl_places,
+                                rl_fields,
+                                rl_key_segments,
+                                rl_domains,
+                                rl_clauses,
+                                machines,
+                                parameters,
+                                operations,
+                                arguments,
+                                block_rows,
+                                block_parameters,
+                                block_literals,
+                                record_rows,
+                                proof_rows,
+                                rt_rows,
+                                rr_rows,
+                                workspace,
+                                wasm_workspace,
+                                image,
+                                retain_stage_inputs,
+                                validator_mask
+                            )
+                    };
+                    |shared|::release(move storage);
+                    outcome
+                }
+            }
+    };
+    result
+}
+
+machine compile_selected(
     imports: @ExternalImports,
     target: u8,
     request: |components|::Request,

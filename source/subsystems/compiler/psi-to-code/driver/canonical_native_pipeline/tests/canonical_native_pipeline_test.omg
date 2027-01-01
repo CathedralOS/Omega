@@ -24,6 +24,8 @@ use {native_machine_forms}/entry.omg as publication;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
+use {compiler_foundation}/native_bindings.omg as export_rows;
+use shared_request.omg;
 use {psi_artifact_wire}/codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
 use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
 use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
@@ -2981,6 +2983,90 @@ machine shared_fixture(
         @mutable bufs.pipeline_workspace,
         @mutable bufs.image_output[..]
     )
+}
+
+public machine shared_checked_exports()
+    satisfies SharedLibraryTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable bufs: SharedBuffers;
+    check_image(@mutable bufs, |target_profile_mod|::PROFILE_LINUX_X64, |abstract_ir|::TARGET_ARCH_X86_64, "linux_x86_64addtableZ", 12);
+    require_ok(bufs.image_output[16] == 3 && bufs.image_output[131072] == 90);
+    check_image(@mutable bufs, |target_profile_mod|::PROFILE_MACOS_ARM64, |abstract_ir|::TARGET_ARCH_AARCH64, "macos_arm64addtableZ", 11);
+    let payload: u64 = |wire|::u64_at(@bufs.image_output[..], 224).value;
+    require_ok(bufs.image_output[12] == 6 && payload < bufs.image_output.length && bufs.image_output[payload] == 90);
+}
+
+machine check_image(
+    bufs: @mutable SharedBuffers,
+    profile: u8,
+    arch: u8,
+    pool: @[u8],
+    offset: u64
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    seed_constant_add_input(
+        @mutable bufs.input_program,
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        @mutable bufs.ad_types[..],
+        arch
+    );
+    let target: |export_rows|::Span = |export_rows|::Span { start: 0, end: offset };
+    let function: |export_rows|::Span = |export_rows|::Span { start: offset, end: offset +| 3 };
+    let table: |export_rows|::Span = |export_rows|::Span { start: function.end, end: offset +| 8 };
+    let rows: [|export_rows|::Export; 2] = [
+        |export_rows|::Export {
+            target: target,
+            declaration: table,
+            symbol: table,
+            initializer: |export_rows|::Span { start: table.end, end: pool.length },
+            alignment: 1,
+            ..
+        },
+        |export_rows|::Export {
+            target: target,
+            declaration: function,
+            symbol: function,
+            machine_id: 1,
+            ..
+        }
+    ];
+    let machines: [|scalar_inspection|::MachineSummary; 1] = [|scalar_inspection|::MachineSummary { id: 1,.. }];
+    match |shared_request|::allocate() {
+        |shared_request|::Allocation::Failed -> {
+            crash Trap;
+        },
+        |shared_request|::Allocation::Ready { storage as owned } -> {
+            mutable storage: |shared_request|::Storage = move owned;
+            let capacity: u64 = bufs.image_output.length;
+            require_ok(!|shared_request|::prepare(@rows[..], pool, "plugin", profile, @machines[..], 1, 0, capacity, @mutable storage));
+            require_ok(|shared_request|::prepare(@rows[..], pool, "plugin", profile, @machines[..], 1, 1, capacity, @mutable storage));
+            let emitted: |driver|::CanonicalNativeResult = |driver|::compile_product(
+                |shared_request|::request(@mutable storage),
+                "",
+                @mutable bufs.input_program,
+                @bufs.ad_types[..],
+                @bufs.ad_bindings[..],
+                @bufs.ad_args[..],
+                @bufs.ad_ev_idx[..],
+                @bufs.ad_ev_rows[..],
+                @bufs.ad_fns[..],
+                @bufs.ad_blks[..],
+                @bufs.ad_ops[..],
+                profile,
+                all_opt_selections(),
+                @mutable bufs.pipeline_workspace,
+                @mutable bufs.image_output[..]
+            );
+            |shared_request|::release(move storage);
+            require_ok(emitted.admitted && emitted.image_byte_length > 0);
+        }
+    };
 }
 
 public machine shared_data_and_private_callback()

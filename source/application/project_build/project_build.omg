@@ -7431,7 +7431,11 @@ machine prepare_after_admission(
                         @buffers.root_session.returned_native,
                         @mutable buffers.child_selections
                     );
-                    let applied_providers_ok: bool8 = match natives_ok {
+                    let exports_ok: bool8 = match product.planning.validated.product_kind == |planner|::PRODUCT_KIND_SHARED_LIBRARY {
+                        true -> natives_ok && |child_selections|::capture_export_imports(@buffers.child_selections, prior_natives, @mutable product.imports),
+                        false -> true
+                    };
+                    let applied_providers_ok: bool8 = match natives_ok && exports_ok {
                         false -> false,
                         true ->
                             |child_selections|::capture_root_applied_providers(
@@ -7453,7 +7457,7 @@ machine prepare_after_admission(
                     |installed|::release_session_catalog_buffers(@mutable buffers.root_session);
                     |installed|::release_session_catalog_buffers(@mutable buffers.child_session);
                     let ready: bool8 = match {
-                        !natives_ok -> fail_child(command, root_display, "invalid native binding declaration"),
+                        !natives_ok || !exports_ok -> fail_child(command, root_display, "invalid native binding declaration"),
                         !applied_providers_ok -> fail_child(command, root_display, "invalid parameterized provider declaration"),
                         stage.is_successor ->
                             blocks? finish_application(
@@ -11477,12 +11481,15 @@ machine stage_application(
     slot: |targets|::EntrySlotInfo,
     bound_pool: @[u8]
 ) -> |frontend|::ApplicationPublication
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // A rejected bound entry can return before reaching the frontend.
     emission.publication.preflight = |frontend|::ApplicationPreflight::Entry;
-    let outcome: |frontend|::ApplicationPublication = match project.bound.machine_id != 0 {
-        true ->
+    let outcome: |frontend|::ApplicationPublication = match {
+        project.bound.machine_id != 0 && project.bound.planning.validated.product_kind == |planner|::PRODUCT_KIND_SHARED_LIBRARY ->
+            |frontend|::stage_checked_library(project.bound.machine_id, slot.owner, bound_checked, @mutable emission.publication),
+        project.bound.machine_id != 0 ->
             |executable|::stage_bound_application(
                 bound_checked,
                 slot,
@@ -11490,7 +11497,7 @@ machine stage_application(
                 project.bound.machine_id,
                 @mutable emission.publication
             ),
-        false -> |frontend|::stage_checked_application("main", slot.owner, workspace, @mutable emission.publication)
+        _ -> |frontend|::stage_checked_application("main", slot.owner, workspace, @mutable emission.publication)
     };
     outcome
 }
@@ -11609,8 +11616,12 @@ machine emit_native_source(
                 true -> |validators|::effective_capture_mask(validator_req),
                 false -> |executable|::VALIDATOR_MASK_NONE
             };
+            let identity: @[u8] = match project.bound.planning.validated.product_kind == |planner|::PRODUCT_KIND_SHARED_LIBRARY {
+                true -> |output|::native_leaf(directory),
+                false -> identifier
+            };
             let product: |executable|::Outcome = |executable|::finish_staged_application(
-                identifier,
+                identity,
                 staged,
                 slot,
                 false,
@@ -12038,6 +12049,7 @@ machine verify_checked_bound_with_pool(
                 bound.slot,
                 |bound|::name(bound, bound_pool),
                 bound.machine_id,
+                bound.planning.validated.product_kind == |planner|::PRODUCT_KIND_SHARED_LIBRARY,
                 @mutable emission_buf,
                 artifact_buffer
             );

@@ -19,6 +19,7 @@ use host/dependencies/planned_children.omg as planned;
 use host/dependencies/package_closure.omg as packages;
 use activation/returned_providers.omg as providers;
 use activation/returned_native.omg;
+use host/native/native_requests.omg;
 use {build_host_native_bindings}/locator_decoder.omg as decoder;
 use {compiler_foundation}/semantic-records/source/source_selections.omg as catalog;
 use {checked_program_to_psi}/production/build_requests.omg as sites;
@@ -497,6 +498,20 @@ machine local_tickets_accounted(
 // Authenticate the returned Application before acquiring children. Running
 // a child advances the command's activation counter, but the original issuer
 // still owns the root paths, dependency markers and provider selections.
+machine has_target_export(
+    rows: @[|returned_native|::Binding],
+    target: u8,
+    count: u64
+) -> bool8
+    terminates by count
+{
+    transition {
+        count == 0 || count > rows.length -> false,
+        rows[count - 1].target == target && (rows[count - 1].locator in |native_requests|::Locator::Export) -> true,
+        _ -> has_target_export(rows, target, count - 1)
+    }
+}
+
 public machine admit(
     invocation: |receiver|::Invocation,
     session: @|installed|::Session,
@@ -516,8 +531,10 @@ public machine admit(
     $selected = |executed|::Executed { .. };
     let outcome: Admission = match invocation {
         |receiver|::Invocation::Completed { receiver_type, root_id, proof, destination,.. } -> {
+            let shared: bool8 = |returned|::product_kind(destination) == |planner|::PRODUCT_KIND_SHARED_LIBRARY;
             let named: bool8 = match destination {
-                |product|::Destination::Named { variant, length } -> variant == |role|::PRODUCT_VARIANT_APPLICATION && length > 0 && length <= text.length,
+                |product|::Destination::Named { variant, length } ->
+                    (variant == |role|::PRODUCT_VARIANT_APPLICATION || shared) && length > 0 && length <= text.length,
                 _ -> false
             };
             let owner: |tickets|::Owner = |tickets|::Owner {
@@ -542,7 +559,7 @@ public machine admit(
                     )
             };
             let product_target: u8 = |catalog|::product_target_from_canonical_name(|targets|::profile_target_name(target));
-            let export_status: u8 = |returned_native|::validate_exports(@session.native, @session_buffers.returned_native, product_target, false);
+            let export_status: u8 = |returned_native|::validate_exports(@session.native, @session_buffers.returned_native, product_target, shared);
             let local: bool8 = |installed|::pending(session) == 0;
             match {
                 !named -> Admission::NotApplication,
@@ -551,7 +568,9 @@ public machine admit(
                 |installed|::request_free_receiver(companion, session, receiver_type) -> Admission::MissingBinding,
                 session.last_activation == 0 -> Admission::InvalidReceiver,
                 session.host.roots.original.root != root_id || session.host.roots.original.record_type != receiver_type -> Admission::InvalidReceiver,
-                session.host.roots.root_count != companion.roots.count || (session.host.roots.committed == 0 && session.host.artifact_only_requests == 0) ->
+                session.host.roots.root_count != companion.roots.count || (!shared && roots.committed == 0 && session.host.artifact_only_requests == 0) ->
+                    Admission::MissingBinding,
+                shared && (roots.committed != 0 || !has_target_export(|returned_native|::rows_slice(@session_buffers.returned_native), product_target, session.native.count)) ->
                     Admission::MissingBinding,
                 session.host.artifact_only_requests > 1 || (session.host.artifact_only_requests != 0 && roots.native_count != 0) || !unsafe_atoms_ok || roots.native_count != session.native.count || artifact_status != |checked|::ARTIFACT_OK || export_status != |decoder|::EXPORT_TABLE_OK ->
                     Admission::UnsupportedRequests,
@@ -753,8 +772,9 @@ public machine plan(
     let outcome: PlanResult = match {
         request.run_tests || request.compare_tests -> PlanResult::Refused,
         !|returned|::apply(invocation, text, @mutable planning.manifest, manifest_buffers) -> PlanResult::Refused,
-        planning.manifest.product_kind != |planner|::PRODUCT_KIND_APPLICATION -> PlanResult::Refused,
-        roots.count == 0 || roots.count > roots.rows.length -> PlanResult::Refused,
+        planning.manifest.product_kind != |planner|::PRODUCT_KIND_APPLICATION && planning.manifest.product_kind != |planner|::PRODUCT_KIND_SHARED_LIBRARY ->
+            PlanResult::Refused,
+        (planning.manifest.product_kind == |planner|::PRODUCT_KIND_APPLICATION) != (roots.count != 0) || roots.count > roots.rows.length -> PlanResult::Refused,
         !bind(roots, expressions, @mutable planning.manifest, manifest_buffers, 0) -> PlanResult::Refused,
         _ -> {
             let joined: |children|::Result = match host.registrations.count == 0 {
@@ -799,11 +819,18 @@ machine validate_application(
     let manifest_bindings: @[|planner|::AuthoredBinding] = |planner|::manifest_bindings_slice(manifest_buffers);
     let outcome: PlanResult = match {
         planning.validated.status != |planner|::PLAN_OK -> PlanResult::Invalid { status: planning.validated.status },
-        planning.validated.product_kind != |planner|::PRODUCT_KIND_APPLICATION || planning.validated.dependency_count != count -> PlanResult::Refused,
+        planning.validated.product_kind != planning.manifest.product_kind || planning.validated.dependency_count != count -> PlanResult::Refused,
         planning.validated.selected_target_profile != target || planning.validated.default_main_slot.exists -> PlanResult::Refused,
         planning.validated.evaluated_settings.proof_index_expansion_terms == 0u64 -> PlanResult::Refused,
         planning.validated.target_check_plan.status != |checked|::CHECKED_OK || bit == 0 || planning.validated.target_check_plan.realization_targets_mask != bit ->
             PlanResult::Refused,
+        planning.validated.product_kind == |planner|::PRODUCT_KIND_SHARED_LIBRARY ->
+            match {
+                planning.validated.binding_count != 0 || planning.manifest.authored_binding_count != 0 -> PlanResult::Refused,
+                count != 0 -> PlanResult::NeedsPackages,
+                provider_count != 0 -> PlanResult::NeedsProviders,
+                _ -> PlanResult::Planned
+            },
         planning.validated.binding_count != 1 || plan_indices.length < 1u64 -> PlanResult::InvalidCount { selected: planning.validated.binding_count },
         !primary.exists || planning.manifest.authored_binding_count != roots.count -> PlanResult::Refused,
         _ -> {

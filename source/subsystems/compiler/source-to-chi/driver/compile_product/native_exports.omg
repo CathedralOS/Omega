@@ -1,0 +1,273 @@
+use {compiler_foundation}/semantic-records/storage/record_layouts.omg as layouts;
+use {compiler_foundation}/semantic-records/source/source_selections.omg as catalog;
+use {compiler_foundation}/native_bindings.omg as native;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {prepared_source}/prepared_syntax_side_table.omg as prepared;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {system}/virtual_memory/dynamic_buffer.omg as buffers;
+use {system}/virtual_memory/virtual_memory.omg as memory;
+use {native_export_data}/native_export_data.omg as encoder;
+
+machine target_name(
+    target: u8
+) -> @[u8] {
+    transition target {
+        |catalog|::TARGET_LINUX_ARM64 -> |catalog|::profile_target_name(|catalog|::PROFILE_LINUX_ARM64),
+        |catalog|::TARGET_LINUX_X86_64 -> |catalog|::profile_target_name(|catalog|::PROFILE_LINUX_X64),
+        |catalog|::TARGET_MACOS_ARM64 -> |catalog|::profile_target_name(|catalog|::PROFILE_MACOS_ARM64),
+        |catalog|::TARGET_MACOS_X86_64 -> |catalog|::profile_target_name(|catalog|::PROFILE_MACOS_X64),
+        _ -> ""
+    }
+}
+
+machine append(
+    pool: @mutable |buffers|::DynamicBuffer<u8>,
+    bytes: @[u8]
+) -> |native|::Span
+    reaches |memory|::OsPageMemory
+{
+    let start: u64 = pool.length;
+    let ok: bool8 = |buffers|::extend_bytes_in_place(pool, bytes);
+    transition ok {
+        true -> |native|::Span { start: start, end: pool.length },
+        false -> |native|::Span { start: 1, end: 0 }
+    }
+}
+
+public machine bind(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    facts: @|prepared|::PreparedSyntaxSideTable,
+    program: @mutable |ir|::LoweredProgram,
+    target: u8,
+    function: u32,
+    constant: u32,
+    name: @[u8],
+    symbol: @[u8],
+    version: @[u8],
+    section: @[u8]
+) -> bool8
+    reaches |memory|::OsPageMemory
+{
+    let subject: u32 = match function == 0 {
+        true -> constant,
+        false -> function
+    };
+    let profile: @[u8] = target_name(target);
+    let slot: u64 = (subject as u64) -| 1;
+    let start: u64 = program.native_export_bytes.length;
+    let ok: bool8 = match {
+        (function == 0) == (constant == 0) || profile.length == 0 || name.length == 0 || symbol.length == 0 -> false,
+        subject > resolved.symbol_count || slot >= resolved.symbol_is_public.length || !|symbols|::symbol_is_public_get(resolved, slot) -> false,
+        _ -> {
+            mutable row: |native|::Export;
+            row.target = append(@mutable program.native_export_bytes, profile);
+            row.declaration = append(@mutable program.native_export_bytes, name);
+            row.symbol = append(@mutable program.native_export_bytes, symbol);
+            row.version = append(@mutable program.native_export_bytes, version);
+            row.section = append(@mutable program.native_export_bytes, section);
+            let bound: bool8 = match {
+                row.target.start > row.target.end || row.declaration.start > row.declaration.end || row.symbol.start > row.symbol.end || row.version.start > row.version.end || row.section.start > row.section.end ->
+                    false,
+                function != 0 -> {
+                    let spec: u32 = |prepared|::find_monomorphic_spec(@facts.specs, function);
+                    let id: u32 = |ir|::find_machine_by_spec(@($program), spec);
+                    row.machine_id = id as u64;
+
+                    spec != 0 && id != 0 && id <= program.machine_count && row.machine_id <= program.machines.length && |ir|::machines_at(
+                        @($program),
+                        row.machine_id - 1
+                    ).sym_id == function
+                },
+                slot >= typed.sym_types.length -> false,
+                _ -> {
+                    let carrier: u32 = |types|::sym_types_get(typed, slot);
+                    let selection: |types|::RecordLayoutSelection = |types|::select_record_layout(resolved, @typed.pool, carrier);
+                    let plans: |layouts|::PlansView = |prepared|::record_plans_view(@facts.record_plans);
+                    let target_id: u32 = |symbols|::lookup_name_id(@resolved.names, profile);
+                    let value: |prepared|::ConstValue = |prepared|::get_sym_const(facts, constant);
+                    selection.plan_symbol != 0 && target_id != 0 && plans.count <= plans.entries.length && materialize(
+                        typed,
+                        facts,
+                        plans,
+                        carrier,
+                        selection.schema_type,
+                        target_id,
+                        value,
+                        @mutable row,
+                        @mutable program.native_export_bytes,
+                        0
+                    )
+                }
+            };
+            bound && program.native_export_bytes.length <= 4294967295u64 && |buffers|::push_in_place::<|native|::Export>(@mutable program.native_exports, row)
+        }
+    };
+    match !ok {
+        true -> |buffers|::truncate::<u8>(@mutable program.native_export_bytes, start),
+        false -> {}
+    };
+    ok
+}
+
+machine materialize(
+    typed: @|types|::TypedSyntaxSideTable,
+    facts: @|prepared|::PreparedSyntaxSideTable,
+    plans: |layouts|::PlansView,
+    carrier: u32,
+    schema: u32,
+    target: u32,
+    value: |prepared|::ConstValue,
+    row: @mutable |native|::Export,
+    pool: @mutable |buffers|::DynamicBuffer<u8>,
+    index: u64
+) -> bool8
+    reaches |memory|::OsPageMemory
+    requires index <= plans.count && plans.count <= plans.entries.length
+    terminates by plans.count - index
+{
+    let outcome: bool8 = match index == plans.count {
+        true -> false,
+        false -> {
+            let plan: |layouts|::Plan = plans.entries[index];
+            let start: u64 = pool.length;
+            let end: u64 = start +| plan.byte_size;
+            let limit: u64 = end +| plan.byte_size;
+            match {
+                plan.application.record_type != carrier || plan.target.name != target ->
+                    materialize(typed, facts, plans, carrier, schema, target, value, row, pool, index + 1),
+                plan.application.schema_type != schema || value.kind != |prepared|::CONST_AGGREGATE || value.record_owner == 0 || value.record_owner != |types|::type_data_a(@typed.pool, schema) ->
+                    false,
+                value.u64_val == 0 || value.i64_val < 0 || (value.i64_val as u64) != plan.field_count -> false,
+                plan.byte_size == 0 || plan.byte_alignment == 0 || end > 4294967295u64 || !|buffers|::ensure_len_zeroed_in_place::<u8>(pool, limit) -> false,
+                _ -> {
+                    let storage: @mutable [u8] = |buffers|::as_mut_slice::<u8>(pool);
+                    let ok: bool8 = match start < end && end < limit && limit <= storage.length {
+                        false -> false,
+                        true ->
+                            encode(
+                                typed,
+                                |prepared|::aggregate_operands_slice(facts),
+                                plans,
+                                plan,
+                                value.u64_val - 1,
+                                @mutable storage[start..end],
+                                @mutable storage[end..limit],
+                                0
+                            )
+                    };
+                    |buffers|::truncate::<u8>(pool, end);
+                    row.initializer = |native|::Span { start: start, end: end };
+                    row.alignment = plan.byte_alignment;
+                    ok
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine encode(
+    typed: @|types|::TypedSyntaxSideTable,
+    operands: @[|prepared|::AggregateOperand],
+    plans: |layouts|::PlansView,
+    plan: |layouts|::Plan,
+    first: u64,
+    bytes: @mutable [u8],
+    occupied: @mutable [u8],
+    index: u64
+) -> bool8
+    requires index <= plan.field_count
+    terminates by plan.field_count - index
+{
+    let slot: u64 = plan.first_field +| index;
+    let ok: bool8 = match {
+        index == plan.field_count -> true,
+        slot >= plans.field_count || slot >= plans.fields.length -> false,
+        _ -> {
+            let field: |layouts|::Field = plans.fields[slot];
+            let position: u64 = field.declaration_position as u64;
+            let operand: u64 = first +| position;
+            let begin: u64 = field.first_placement;
+            let end: u64 = begin +| field.placement_count;
+            match {
+                position >= plan.field_count || operand >= operands.length || begin >= end || end > plans.placement_count || end > plans.placements.length ->
+                    false,
+                _ -> {
+                    let item: |prepared|::AggregateOperand = operands[operand];
+                    let field_id: u64 = item.field as u64;
+                    match {
+                        field_id == 0 || field_id > typed.sym_types.length -> false,
+                        _ -> {
+                            let ty: u32 = |types|::sym_types_get(typed, field_id - 1);
+                            let scalar: |encoder|::Scalar = scalar_value(@typed.pool, ty, item.value);
+                            let direct: bool8 = plans.placements[begin] in |layouts|::Placement::Direct;
+                            let width: u64 = match direct {
+                                true -> field.byte_size *| 8,
+                                false -> scalar.width
+                            };
+                            scalar.width != 0 && width >= scalar.width && |encoder|::write_field(
+                                @plans.placements[begin..end],
+                                plan.target.little_endian,
+                                |encoder|::Scalar { raw: scalar.raw, width: width },
+                                bytes,
+                                occupied
+                            ) && encode(typed, operands, plans, plan, first, bytes, occupied, index + 1)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    ok
+}
+
+machine scalar_value(
+    pool: @|types|::TypePool,
+    ty: u32,
+    value: |prepared|::ConstValue
+) -> |encoder|::Scalar {
+    let wrapper: u8 = |types|::type_kind(pool, ty);
+    let carrier: u32 = match wrapper == |types|::TY_KIND_POLICY_INTEGER || wrapper == |types|::TY_KIND_CONST_INTEGER {
+        true -> |types|::type_data_a(pool, ty),
+        false -> ty
+    };
+    let kind: u8 = |types|::type_kind(pool, carrier);
+    let first: u32 = |types|::type_data_a(pool, carrier);
+    let width: u64 = |types|::type_data_b(pool, carrier) as u64;
+    let invalid: |encoder|::Scalar = |encoder|::Scalar { .. };
+    let outcome: |encoder|::Scalar = match {
+        kind == |types|::TY_KIND_BOOL && value.kind == |prepared|::CONST_BOOL ->
+            |encoder|::Scalar {
+                raw: match value.bool_val {
+                    true -> 1,
+                    false -> 0
+                },
+                width: |types|::boolean_width(pool, carrier)
+            },
+        kind == |types|::TY_KIND_FLOAT && value.kind == |prepared|::CONST_FLOAT && ((value.bool_val && first == 64) || (!value.bool_val && first == 32)) ->
+            |encoder|::Scalar { raw: value.u64_val, width: first as u64 },
+        kind != |types|::TY_KIND_INT || width == 0 || width > 64 || first > 1 -> invalid,
+        value.kind != |prepared|::CONST_INT && value.kind != |prepared|::CONST_UINT -> invalid,
+        _ -> {
+            let negative: bool8 = value.kind == |prepared|::CONST_INT && value.i64_val < 0;
+            let raw: u64 = match value.kind == |prepared|::CONST_INT {
+                true ->
+                    match value.i64_val < 0 {
+                        true -> ~((-(value.i64_val + 1i64)) as u64),
+                        false -> value.i64_val as u64
+                    },
+                false -> value.u64_val
+            };
+            let sign: u64 = 1u64 << ((width - 1) as u32);
+            match {
+                negative && (first == 0 || raw < (0u64 -% sign)) -> invalid,
+                !negative && first == 1 && raw >= sign -> invalid,
+                first == 0 && raw >(sign | (sign -| 1)) -> invalid,
+                _ -> |encoder|::Scalar { raw: raw, width: width }
+            }
+        }
+    };
+    outcome
+}

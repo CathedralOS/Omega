@@ -224,13 +224,35 @@ public machine verify_checked_bound_application(
     slot: |targets|::EntrySlotInfo,
     name: @[u8],
     expected: u64,
+    library: bool8,
     workspace: @mutable Workspace,
     artifact_buf: @mutable [u8]
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let published: |frontend|::ApplicationPublication = publish_bound_application(checked, slot, name, expected, @mutable workspace.publication, artifact_buf);
+    let published: |frontend|::ApplicationPublication = match library {
+        false -> publish_bound_application(checked, slot, name, expected, @mutable workspace.publication, artifact_buf),
+        true -> {
+            let staged: |frontend|::ApplicationPublication = |frontend|::stage_checked_library(expected, slot.owner, checked, @mutable workspace.publication);
+            match staged.ok {
+                false -> staged,
+                true -> {
+                    let encoded: |canonical|::CanonicalPublishResult = |installed|::publish_library(
+                        slot.owner,
+                        @mutable workspace.publication.publication,
+                        artifact_buf
+                    );
+                    |frontend|::ApplicationPublication {
+                        ok: encoded.ok,
+                        written: encoded.written,
+                        entry_machine_id: expected,
+                        ..
+                    }
+                }
+            }
+        }
+    };
     verify_portable_application(published, slot.owner, false, workspace, artifact_buf) in Outcome::Portable
 }
 
@@ -1448,7 +1470,7 @@ machine decode_and_emit_with_storage(
     origin: @|facade|::Admission,
     imports: @|native|::ExternalImports,
     target: u8,
-    identifier: @[u8],
+    selection: |native|::Image,
     optimizations: |native|::OptimizationSelections,
     retain_stage_inputs: bool8,
     validator_mask: u8,
@@ -1481,7 +1503,8 @@ machine decode_and_emit_with_storage(
             let emitted: |native|::Emission = |native|::compile_program(
                 imports,
                 target,
-                |native|::executable(identifier),
+                selection,
+                entry,
                 optimizations,
                 @mutable storage.verification.inspection.summary,
                 |dynamic_buffer|::as_slice::<|retained|::Place>(@ibufs.retained.rl_places),
@@ -1532,13 +1555,19 @@ machine decode_and_emit_with_grow(
 {
     let retain_stage_inputs: bool8 = workspace.retain_stage_inputs;
     let validator_mask: u8 = workspace.stage_validator_mask;
+    let selected: |native|::Image = match $origin {
+        |facade|::Admission::InspectPublished { .. } -> |publication_api|::image(@workspace.publication.publication, identifier),
+        |facade|::Admission::VerifyNative { .. } -> |native|::Image::Executable { identifier: identifier },
+        |facade|::Admission::FullModule { .. } -> |native|::Image::Refused,
+        |facade|::Admission::Refused -> |native|::Image::Refused
+    };
     let ws_emit: @mutable [WorkspaceStorage] = |vm_pages|::as_mut_slice::<WorkspaceStorage>(@mutable workspace.storage);
     decode_and_emit_with_storage(
         artifact,
         origin,
         imports,
         target,
-        identifier,
+        selected,
         optimizations,
         retain_stage_inputs,
         validator_mask,

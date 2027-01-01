@@ -3,6 +3,8 @@
 // pure `reaches none` caller-owned slice views in `{psi_artifact_codec}`.
 
 use {compiler_foundation}/native_bindings.omg as build_bindings;
+use {psi_publication_records}/metadata_arena.omg;
+use {psi_publication_records}/published_entry.omg as pub_entry;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 use {psi_artifact_codec}/inspection/module_psi_report.omg as report;
 use {psi_artifact_codec}/integer_evidence.omg as evidence;
@@ -3580,11 +3582,8 @@ machine release_sc_callable(
 }
 
 public data EntryScratchGroup [linear] {
-    machines: |dyn|::DynamicBuffer<|at|::MachineNameEntry>;
-    callers: |dyn|::DynamicBuffer<|at|::CallerEdge>;
-    strings: |dyn|::DynamicBuffer<u8>;
-    entry_custody: |dyn|::DynamicBuffer<|at|::DeclarationOwnerRow>;
-    calling_custody: |dyn|::DynamicBuffer<|at|::DeclarationOwnerRow>;
+    records: |metadata_arena|::MetadataArena;
+    exports: |dyn|::DynamicBuffer<|build_bindings|::Export>;
 }
 
 data EntryScratchGroupOutcome {
@@ -3596,52 +3595,17 @@ machine create_metadata(
 ) -> EntryScratchGroupOutcome
     reaches |vmem|::OsPageMemory
 {
-    let outcome: EntryScratchGroupOutcome = match |dyn|::allocate::<|at|::MachineNameEntry>(0u64) {
-        |dyn|::CreateOutcome::Failed -> {
-            EntryScratchGroupOutcome::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as v_machines } ->
-            match |dyn|::allocate::<|at|::CallerEdge>(0u64) {
+    let outcome: EntryScratchGroupOutcome = match |metadata_arena|::create() {
+        |metadata_arena|::Allocation::Failed -> EntryScratchGroupOutcome::Failed,
+        |metadata_arena|::Allocation::Ok { arena } ->
+            match |dyn|::allocate::<|build_bindings|::Export>(0) {
                 |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<|at|::MachineNameEntry>(move v_machines);
+                    |metadata_arena|::release(move arena);
                     EntryScratchGroupOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as v_callers } ->
-                    match |dyn|::allocate::<u8>(0u64) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<|at|::CallerEdge>(move v_callers);
-                            |dyn|::release::<|at|::MachineNameEntry>(move v_machines);
-                            EntryScratchGroupOutcome::Failed
-                        },
-                        |dyn|::CreateOutcome::Ok { buffer as v_strings } ->
-                            match |dyn|::allocate::<|at|::DeclarationOwnerRow>(0u64) {
-                                |dyn|::CreateOutcome::Failed -> {
-                                    |dyn|::release::<u8>(move v_strings);
-                                    |dyn|::release::<|at|::CallerEdge>(move v_callers);
-                                    |dyn|::release::<|at|::MachineNameEntry>(move v_machines);
-                                    EntryScratchGroupOutcome::Failed
-                                },
-                                |dyn|::CreateOutcome::Ok { buffer as v_entry_custody } ->
-                                    match |dyn|::allocate::<|at|::DeclarationOwnerRow>(0u64) {
-                                        |dyn|::CreateOutcome::Failed -> {
-                                            |dyn|::release::<|at|::DeclarationOwnerRow>(move v_entry_custody);
-                                            |dyn|::release::<u8>(move v_strings);
-                                            |dyn|::release::<|at|::CallerEdge>(move v_callers);
-                                            |dyn|::release::<|at|::MachineNameEntry>(move v_machines);
-                                            EntryScratchGroupOutcome::Failed
-                                        },
-                                        |dyn|::CreateOutcome::Ok { buffer as v_calling_custody } ->
-                                            EntryScratchGroupOutcome::Ready {
-                                                storage: EntryScratchGroup {
-                                                    machines: move v_machines,
-                                                    callers: move v_callers,
-                                                    strings: move v_strings,
-                                                    entry_custody: move v_entry_custody,
-                                                    calling_custody: move v_calling_custody
-                                                }
-                                            }
-                                    }
-                            }
+                |dyn|::CreateOutcome::Ok { buffer } ->
+                    EntryScratchGroupOutcome::Ready {
+                        storage: EntryScratchGroup { records: move arena, exports: move buffer }
                     }
             }
     };
@@ -3653,12 +3617,9 @@ machine release_metadata(
 )
     reaches |vmem|::OsPageMemory
 {
-    let { machines, callers, strings, entry_custody, calling_custody } = move group;
-    |dyn|::release::<|at|::DeclarationOwnerRow>(move calling_custody);
-    |dyn|::release::<|at|::DeclarationOwnerRow>(move entry_custody);
-    |dyn|::release::<u8>(move strings);
-    |dyn|::release::<|at|::CallerEdge>(move callers);
-    |dyn|::release::<|at|::MachineNameEntry>(move machines);
+    let { records, exports } = move group;
+    |dyn|::release::<|build_bindings|::Export>(move exports);
+    |metadata_arena|::release(move records);
 }
 
 machine ensure_metadata(
@@ -3667,13 +3628,13 @@ machine ensure_metadata(
 ) -> bool8
     reaches |vmem|::OsPageMemory
 {
-    ensure_scratch_len_zeroed::<|at|::MachineNameEntry>(@mutable group.machines, sz.machines) && ensure_scratch_len_zeroed::<|at|::CallerEdge>(
-        @mutable group.callers,
+    ensure_scratch_len_zeroed::<|at|::MachineNameEntry>(@mutable group.records.machines, sz.machines) && ensure_scratch_len_zeroed::<|at|::CallerEdge>(
+        @mutable group.records.callers,
         sz.behavior_edges
-    ) && ensure_scratch_len_zeroed::<u8>(@mutable group.strings, sz.identity_text) && ensure_scratch_len_zeroed::<|at|::DeclarationOwnerRow>(
-        @mutable group.entry_custody,
+    ) && ensure_scratch_len_zeroed::<u8>(@mutable group.records.strings, sz.identity_text) && ensure_scratch_len_zeroed::<|at|::DeclarationOwnerRow>(
+        @mutable group.records.entry_custody,
         max_u64(sz.schemas, sz.calling_items)
-    ) && ensure_scratch_len_zeroed::<|at|::DeclarationOwnerRow>(@mutable group.calling_custody, max_u64(sz.schemas, sz.calling_items))
+    ) && ensure_scratch_len_zeroed::<|at|::DeclarationOwnerRow>(@mutable group.records.calling_custody, max_u64(sz.schemas, sz.calling_items))
 }
 
 public data RootTraversalGroup [linear] {
@@ -5161,7 +5122,8 @@ public machine scratch_sizing_for_input(
     );
     let col_records: u64 = clamp_shift(max_u64(sc.columns_used +| (ops *| 128u64) +| (machines *| 512u64) +| 262144u64, 524288u64), scale_shift);
     let col_pages: u64 = clamp_shift(max_u64(pages_used +| (ops *| 64u64) +| (machines *| 256u64) +| 262144u64, 524288u64), scale_shift);
-    let meta_bytes: u64 = clamp_shift(max_u64((machines *| 64u64) +| (boundaries *| 128u64) +| 65536u64, 131072u64), scale_shift);
+    let export_bytes: u64 = scratch.metadata.records.pool.length +| (scratch.metadata.exports.length *| 128u64);
+    let meta_bytes: u64 = export_bytes +| clamp_shift(max_u64((machines *| 64u64) +| (boundaries *| 128u64) +| 65536u64, 131072u64), scale_shift);
     let evidence_bytes: u64 = clamp_shift(max_u64((state.evidence_payload_len *| 2u64) +| (seals *| 128u64) +| 65536u64, 131072u64), scale_shift);
     let pub_bytes: u64 = meta_bytes +| evidence_bytes +| 8192u64;
     ScratchSizing {
@@ -5906,11 +5868,15 @@ public machine bind_scratch<'storage>(
         pool_lens: |dyn|::as_mut_slice::<u32>(@mutable arena.map_c.pool_lens),
         pool_buckets: |dyn|::as_mut_slice::<|at|::PropPoolBucket>(@mutable arena.map_c.pool_buckets),
         metadata: |canon|::EntryScratch {
-            machines: |dyn|::as_mut_slice::<|at|::MachineNameEntry>(@mutable arena.metadata.machines),
-            callers: |dyn|::as_mut_slice::<|at|::CallerEdge>(@mutable arena.metadata.callers),
-            strings: |dyn|::as_mut_slice::<u8>(@mutable arena.metadata.strings),
-            entry_custody: |dyn|::as_mut_slice::<|at|::DeclarationOwnerRow>(@mutable arena.metadata.entry_custody),
-            calling_custody: |dyn|::as_mut_slice::<|at|::DeclarationOwnerRow>(@mutable arena.metadata.calling_custody),
+            exported_data: |dyn|::as_mut_slice::<|pub_entry|::ExportedDataObject>(@mutable arena.metadata.records.exported_data),
+            exported_machines: |dyn|::as_mut_slice::<|pub_entry|::ExportedMachine>(@mutable arena.metadata.records.exported_machines),
+            relocs: |dyn|::as_mut_slice::<|pub_entry|::ExportedDataRelocation>(@mutable arena.metadata.records.relocs),
+            pool: |dyn|::as_mut_slice::<u8>(@mutable arena.metadata.records.pool),
+            machines: |dyn|::as_mut_slice::<|at|::MachineNameEntry>(@mutable arena.metadata.records.machines),
+            callers: |dyn|::as_mut_slice::<|at|::CallerEdge>(@mutable arena.metadata.records.callers),
+            strings: |dyn|::as_mut_slice::<u8>(@mutable arena.metadata.records.strings),
+            entry_custody: |dyn|::as_mut_slice::<|at|::DeclarationOwnerRow>(@mutable arena.metadata.records.entry_custody),
+            calling_custody: |dyn|::as_mut_slice::<|at|::DeclarationOwnerRow>(@mutable arena.metadata.records.calling_custody),
             ..
         },
         prov_bfs: |canon|::RootTraversal {

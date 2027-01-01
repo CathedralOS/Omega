@@ -56,6 +56,25 @@ machine stage_policy(
     outcome
 }
 
+// A shared object publishes the checked ABI catalog without installing
+// a hosted application startup policy.
+public machine publish_library(
+    target: u8,
+    workspace: @mutable |frontend|::CanonicalPsiartWorkspace,
+    output: @mutable [u8]
+) -> |canon|::CanonicalPublishResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let address_bits: |targets|::OptU32 = |targets|::profile_address_bits(target);
+    let accepted: |canon|::CanonicalPublishResult = match {
+        workspace.scratch.metadata.exports.length == 0 || !address_bits.some || address_bits.value > 65535u32 || output.length == 0 ->
+            |canon|::CanonicalPublishResult { .. },
+        !|publication|::publish_entry_abis(workspace, address_bits.value as u16) -> |canon|::CanonicalPublishResult { .. },
+        _ -> |publication|::encode_installed_source(workspace, output)
+    };
+    accepted
+}
+
 public machine publish_staged(
     slot: |targets|::EntrySlotInfo,
     entry_machine_id: u64,
@@ -73,6 +92,7 @@ public machine publish_staged(
             |publication|::record_diagnostic_step(workspace, 28u8);
             failed
         },
+        workspace.scratch.metadata.exports.length != 0 -> publish_library(slot.owner, workspace, output),
         !stage_policy(slot, entry_machine_id, sources, projection, workspace) -> failed,
         _ -> |publication|::encode_installed_source(workspace, output)
     };

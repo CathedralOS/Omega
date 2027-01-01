@@ -2196,6 +2196,10 @@ public data BodyColumns<'storage> {
 }
 
 public data EntryScratch<'storage> {
+    exported_data: @'storage mutable [|pub_entry|::ExportedDataObject];
+    exported_machines: @'storage mutable [|pub_entry|::ExportedMachine];
+    relocs: @'storage mutable [|pub_entry|::ExportedDataRelocation];
+    pool: @'storage mutable [u8];
     header: |pub_entry|::PublishedEntryHeader;
     machines: @'storage mutable [|provenance|::MachineNameEntry];
     callers: @'storage mutable [|provenance|::CallerEdge];
@@ -6805,6 +6809,10 @@ machine encode_publication(
                         true -> fail,
                         false -> {
                             |pub_entry|::pub_header_init(@mutable scratch.metadata.header, false);
+                            scratch.metadata.header.exported_data_count = scratch.metadata.exported_data.length;
+                            scratch.metadata.header.exported_machine_count = scratch.metadata.exported_machines.length;
+                            scratch.metadata.header.reloc_count = scratch.metadata.relocs.length;
+                            scratch.metadata.header.pool_len = scratch.metadata.pool.length;
                             match input.machine_count > input.machines.length || !|publication_provenance|::publish_provenance(
                                     rows,
                                     edges,
@@ -6818,10 +6826,7 @@ machine encode_publication(
                                     mutable writer: |record_writer|::RecordWriter;
                                     |record_writer|::rw_init(@mutable writer, |record_limits|::record_limits_default());
                                     mutable calling_locations: [|pub_entry|::CallingLocationRow; 0] = [];
-                                    mutable exported_data: [|pub_entry|::ExportedDataObject; 0] = [];
-                                    mutable exported_machines: [|pub_entry|::ExportedMachine; 0] = [];
-                                    mutable relocs: [|pub_entry|::ExportedDataRelocation; 0] = [];
-                                    mutable pool: [u8; 0] = [];
+
                                     let meta_st: |record_limits|::RecordStatus = |pub_entry|::pub_write_slices(
                                         @scratch.metadata.header,
                                         @scratch.metadata.machines[..],
@@ -6830,10 +6835,10 @@ machine encode_publication(
                                         @scratch.metadata.entry_custody[..],
                                         @scratch.metadata.calling_custody[..],
                                         @calling_locations[..],
-                                        @exported_data[..],
-                                        @exported_machines[..],
-                                        @relocs[..],
-                                        @pool[..],
+                                        @scratch.metadata.exported_data[..],
+                                        @scratch.metadata.exported_machines[..],
+                                        @scratch.metadata.relocs[..],
+                                        @scratch.metadata.pool[..],
                                         @mutable writer,
                                         @mutable scratch.meta_bytes[..]
                                     );

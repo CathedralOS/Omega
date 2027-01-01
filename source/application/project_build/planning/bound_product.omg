@@ -11,6 +11,8 @@ use {compiler_source_to_chi}/driver/source_batch/support/packed_syntax.omg as pa
 use {compiler_source_to_chi}/driver/source_batch/stages/resolve_source_batch.omg as resolver;
 use project_build/planning/local_build_imports.omg as local;
 use {build_entry}/product/local_product.omg as product;
+use {build_entry}/activation/calling_policy.omg as calling_policy_exec;
+use {compiler_foundation}/native_bindings.omg as native;
 use {build_entry}/host/dependencies/package_closure.omg as packages;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {build_entry}/product/product_imports.omg as deferred;
@@ -247,6 +249,11 @@ public machine select_imports(
     let outcome: Imports = match {
         length == 0 || length > inputs_pool.length || inputs.files[0].source.len != length -> Imports::Failed { reason: Preparation::InvalidBuild },
         count > roots.imports.length || used > roots.members.length -> Imports::Failed { reason: Preparation::InvalidImports },
+        workspace.planning.validated.product_kind == |planner|::PRODUCT_KIND_SHARED_LIBRARY ->
+            match workspace.imports.local_count > 0 && workspace.imports.local_count <= workspace.files.files.length {
+                true -> Imports::Selected { primary: 0, size: workspace.imports.local_count },
+                false -> Imports::Failed { reason: Preparation::InvalidImport }
+            },
         _ -> {
             let source: @[u8] = @inputs_pool[..length];
             let selected: |deferred|::Selection = |deferred|::select_local(
@@ -519,8 +526,9 @@ public machine select_entry(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    transition workspace.imports.count <= 2u64 {
-        true ->
+    transition {
+        workspace.planning.validated.product_kind == |planner|::PRODUCT_KIND_SHARED_LIBRARY -> select_library(target, workspace, checked),
+        workspace.imports.count <= 2u64 ->
             select_entry_small(
                 inputs,
                 inputs_pool,
@@ -535,7 +543,7 @@ public machine select_entry(
                 plan_buffers,
                 checked
             ),
-        false ->
+        _ ->
             select_entry_large(
                 inputs,
                 inputs_pool,
@@ -550,6 +558,46 @@ public machine select_entry(
                 plan_buffers,
                 checked
             )
+    }
+}
+
+machine select_library(
+    target: u8,
+    workspace: @mutable Workspace,
+    checked: @|frontend|::Stage06Workspace
+) -> Preparation {
+    let rows: @[|native|::Export] = |dynamic_buffer|::as_slice::<|native|::Export>(@checked.lowered.native_exports);
+    let entry: u64 = |frontend|::shared_entry(@checked.lowered);
+    let result: Preparation = match {
+        !checked.verdict.admitted || workspace.planning.validated.selected_target_profile != target || workspace.planning.validated.binding_count != 0 ->
+            Preparation::InvalidBinding,
+        entry == 0 || rows.length == 0 -> Preparation::MissingContract,
+        !authorized(rows, checked, workspace.enabled_unsafe_atoms, 0) -> Preparation::UnauthorizedUnsafe,
+        _ -> {
+            workspace.slot = |targets|::EntrySlotInfo { owner: target, .. };
+            workspace.machine_id = entry;
+            workspace.name = |custody|::TextSpan { .. };
+            Preparation::Ready
+        }
+    };
+    result
+
+    machine authorized(
+        rows: @[|native|::Export],
+        checked: @|frontend|::Stage06Workspace,
+        enabled: u8,
+        index: u64
+    ) -> bool8
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        let accepted: bool8 = match {
+            index == rows.length -> true,
+            rows[index].machine_id != 0 && !|calling_policy_exec|::admit_product_unsafe_entry(@checked.verdict, rows[index].machine_id, enabled, 15u8, false) ->
+                false,
+            _ -> authorized(rows, checked, enabled, index + 1)
+        };
+        accepted
     }
 }
 

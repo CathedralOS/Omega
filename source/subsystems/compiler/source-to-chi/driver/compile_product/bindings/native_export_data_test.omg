@@ -1,0 +1,106 @@
+use {compiler_foundation}/semantic-records/storage/record_layouts.omg as layouts;
+use native_export_data.omg as data_encoder;
+
+public trait ExportTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool8
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine piece(
+    container: u64,
+    destination: u64,
+    source: u64,
+    width: u64
+) -> |layouts|::Placement {
+    |layouts|::Placement::Bits {
+        container: container,
+        container_width: 16,
+        destination_lsb: destination,
+        source_lsb: source,
+        width: width
+    }
+}
+
+public machine test_split_cross_byte_initializer()
+    satisfies ExportTests::run
+    crashes? Trap
+{
+    let placements: [|layouts|::Placement; 2] = [piece(0, 6, 0, 5), piece(2, 2, 5, 3)];
+    let scalar: |data_encoder|::Scalar = |data_encoder|::Scalar { raw: 181, width: 8 };
+    mutable little: [u8; 4];
+    mutable big: [u8; 4];
+    mutable little_used: [u8; 4];
+    mutable big_used: [u8; 4];
+    check(|data_encoder|::write_field(@placements[..], true, scalar, @mutable little[..], @mutable little_used[..]));
+    check(|data_encoder|::write_field(@placements[..], false, scalar, @mutable big[..], @mutable big_used[..]));
+    check(little[0] == 64 && little[1] == 5 && little[2] == 20 && little[3] == 0);
+    check(big[0] == 5 && big[1] == 64 && big[2] == 0 && big[3] == 20);
+}
+
+// Match the Rust Header fixture. The fields share a container, and
+// the signed delta crosses into a second one.
+public machine test_shared_header_containers()
+    satisfies ExportTests::run
+    crashes? Trap
+{
+    header(true, 188, 165, 0, 48);
+    header(false, 165, 188, 48, 0);
+}
+
+machine header(
+    little: bool8,
+    first: u8,
+    second: u8,
+    third: u8,
+    fourth: u8
+)
+    crashes? Trap
+{
+    let code: [|layouts|::Placement; 2] = [piece(0, 0, 0, 4), piece(0, 8, 4, 8)];
+    let enabled: [|layouts|::Placement; 1] = [piece(0, 4, 0, 1)];
+    let delta: [|layouts|::Placement; 2] = [piece(0, 5, 0, 3), piece(2, 12, 3, 2)];
+    mutable bytes: [u8; 4];
+    mutable used: [u8; 4];
+    check(|data_encoder|::write_field(@code[..], little, |data_encoder|::Scalar { raw: 2652, width: 12 }, @mutable bytes[..], @mutable used[..]));
+    check(|data_encoder|::write_field(@enabled[..], little, |data_encoder|::Scalar { raw: 1, width: 1 }, @mutable bytes[..], @mutable used[..]));
+    check(|data_encoder|::write_field(@delta[..], little, |data_encoder|::Scalar { raw: 29, width: 5 }, @mutable bytes[..], @mutable used[..]));
+    check(bytes[0] == first && bytes[1] == second && bytes[2] == third && bytes[3] == fourth);
+    check(!|data_encoder|::write_field(@enabled[..], little, |data_encoder|::Scalar { raw: 0, width: 1 }, @mutable bytes[..], @mutable used[..]));
+}
+
+machine rejected(
+    first: |layouts|::Placement,
+    second: |layouts|::Placement
+) -> bool8 {
+    let placements: [|layouts|::Placement; 2] = [first, second];
+    mutable bytes: [u8; 4];
+    mutable occupied: [u8; 4];
+    !|data_encoder|::write_field(@placements[..], true, |data_encoder|::Scalar { raw: 0, width: 8 }, @mutable bytes[..], @mutable occupied[..])
+}
+
+public machine test_invalid_fragment_ranges()
+    satisfies ExportTests::run
+    crashes? Trap
+{
+    let first: |layouts|::Placement = piece(0, 8, 0, 4);
+    check(rejected(first, piece(1, 0, 4, 4)));
+    check(rejected(first, piece(2, 0, 5, 3)));
+    check(rejected(first, piece(2, 0, 3, 5)));
+    check(rejected(first, piece(2, 0, 4, 3)));
+    check(rejected(first, piece(2, 13, 4, 4)));
+    check(rejected(first, piece(18446744073709551615u64, 0, 4, 4)));
+    check(rejected(first, |layouts|::Placement::Direct { byte_offset: 2 }));
+}

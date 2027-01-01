@@ -1,0 +1,421 @@
+use components.omg;
+use {native_image}/shared_text.omg;
+use {native_image}/relocations.omg;
+use {image_macho}/dyld_linking/rebases.omg;
+use {compiler_foundation}/native_bindings.omg as native;
+use {psi_artifact_codec}/inspection/scalar_inspection.omg as inspection;
+use {admit_published_application}/published_application.omg as published;
+use {native_machine_forms}/entry.omg as publication;
+use {backend_target}/image/shared_library.omg as shared;
+use {backend_target}/target_profile.omg as profile;
+use {image_macho}/export_trie.omg;
+use {image_macho}/code_signature.omg as signing;
+use {image_macho}/isa.omg;
+use {system}/virtual_memory/dynamic_buffer.omg as buffers;
+use {system}/virtual_memory/virtual_memory.omg as memory;
+
+// Image storage is scoped to one synchronous shared publication.
+public data Storage [linear] {
+    empty: Empty;
+
+    exports: |buffers|::DynamicBuffer<|shared|::Export>;
+    resolutions: |buffers|::DynamicBuffer<|published|::ExportResolution>;
+    machines: |buffers|::DynamicBuffer<u64>;
+    data_ids: |buffers|::DynamicBuffer<u64>;
+    definitions: |buffers|::DynamicBuffer<|publication|::DataDefinition>;
+    initialized: |buffers|::DynamicBuffer<u8>;
+    names: |buffers|::DynamicBuffer<u8>;
+    symbols: |buffers|::DynamicBuffer<|shared|::Symbol>;
+    nodes: |buffers|::DynamicBuffer<|export_trie|::Node>;
+    signature: |buffers|::DynamicBuffer<u8>;
+    identity: |buffers|::DynamicBuffer<u8>;
+}
+
+public data Allocation {
+    case Failed;
+    case Ready(storage: Storage);
+}
+
+public machine release(
+    storage: Storage
+)
+    reaches |memory|::OsPageMemory
+{
+    let {
+        empty as _,
+        exports,
+        resolutions,
+        machines,
+        data_ids,
+        definitions,
+        initialized,
+        names,
+        symbols,
+        nodes,
+        signature,
+        identity
+    } = move storage;
+    |buffers|::release::<u8>(move identity);
+    |buffers|::release::<u8>(move signature);
+    |buffers|::release::<|export_trie|::Node>(move nodes);
+    |buffers|::release::<|shared|::Symbol>(move symbols);
+    |buffers|::release::<u8>(move names);
+    |buffers|::release::<u8>(move initialized);
+    |buffers|::release::<|publication|::DataDefinition>(move definitions);
+    |buffers|::release::<u64>(move data_ids);
+    |buffers|::release::<u64>(move machines);
+    |buffers|::release::<|published|::ExportResolution>(move resolutions);
+    |buffers|::release::<|shared|::Export>(move exports);
+}
+
+public machine allocate(
+) -> Allocation
+    reaches |memory|::OsPageMemory
+{
+    let result: Allocation = match |buffers|::allocate::<|shared|::Export>(0) {
+        |buffers|::CreateOutcome::Failed -> {
+            Allocation::Failed
+        },
+        |buffers|::CreateOutcome::Ok { buffer as exports } ->
+            match |buffers|::allocate::<|published|::ExportResolution>(0) {
+                |buffers|::CreateOutcome::Failed -> {
+                    |buffers|::release::<|shared|::Export>(move exports);
+                    Allocation::Failed
+                },
+                |buffers|::CreateOutcome::Ok { buffer as resolutions } ->
+                    match |buffers|::allocate::<u64>(0) {
+                        |buffers|::CreateOutcome::Failed -> {
+                            |buffers|::release::<|published|::ExportResolution>(move resolutions);
+                            |buffers|::release::<|shared|::Export>(move exports);
+                            Allocation::Failed
+                        },
+                        |buffers|::CreateOutcome::Ok { buffer as machines } ->
+                            match |buffers|::allocate::<u64>(0) {
+                                |buffers|::CreateOutcome::Failed -> {
+                                    |buffers|::release::<u64>(move machines);
+                                    |buffers|::release::<|published|::ExportResolution>(move resolutions);
+                                    |buffers|::release::<|shared|::Export>(move exports);
+                                    Allocation::Failed
+                                },
+                                |buffers|::CreateOutcome::Ok { buffer as data_ids } ->
+                                    match |buffers|::allocate::<|publication|::DataDefinition>(0) {
+                                        |buffers|::CreateOutcome::Failed -> {
+                                            |buffers|::release::<u64>(move data_ids);
+                                            |buffers|::release::<u64>(move machines);
+                                            |buffers|::release::<|published|::ExportResolution>(move resolutions);
+                                            |buffers|::release::<|shared|::Export>(move exports);
+                                            Allocation::Failed
+                                        },
+                                        |buffers|::CreateOutcome::Ok { buffer as definitions } ->
+                                            match |buffers|::allocate::<u8>(0) {
+                                                |buffers|::CreateOutcome::Failed -> {
+                                                    |buffers|::release::<|publication|::DataDefinition>(move definitions);
+                                                    |buffers|::release::<u64>(move data_ids);
+                                                    |buffers|::release::<u64>(move machines);
+                                                    |buffers|::release::<|published|::ExportResolution>(move resolutions);
+                                                    |buffers|::release::<|shared|::Export>(move exports);
+                                                    Allocation::Failed
+                                                },
+                                                |buffers|::CreateOutcome::Ok { buffer as initialized } ->
+                                                    match |buffers|::allocate::<u8>(0) {
+                                                        |buffers|::CreateOutcome::Failed -> {
+                                                            |buffers|::release::<u8>(move initialized);
+                                                            |buffers|::release::<|publication|::DataDefinition>(move definitions);
+                                                            |buffers|::release::<u64>(move data_ids);
+                                                            |buffers|::release::<u64>(move machines);
+                                                            |buffers|::release::<|published|::ExportResolution>(move resolutions);
+                                                            |buffers|::release::<|shared|::Export>(move exports);
+                                                            Allocation::Failed
+                                                        },
+                                                        |buffers|::CreateOutcome::Ok { buffer as names } ->
+                                                            match |buffers|::allocate::<|shared|::Symbol>(0) {
+                                                                |buffers|::CreateOutcome::Failed -> {
+                                                                    |buffers|::release::<u8>(move names);
+                                                                    |buffers|::release::<u8>(move initialized);
+                                                                    |buffers|::release::<|publication|::DataDefinition>(move definitions);
+                                                                    |buffers|::release::<u64>(move data_ids);
+                                                                    |buffers|::release::<u64>(move machines);
+                                                                    |buffers|::release::<|published|::ExportResolution>(move resolutions);
+                                                                    |buffers|::release::<|shared|::Export>(move exports);
+                                                                    Allocation::Failed
+                                                                },
+                                                                |buffers|::CreateOutcome::Ok { buffer as symbols } ->
+                                                                    match |buffers|::allocate::<|export_trie|::Node>(0) {
+                                                                        |buffers|::CreateOutcome::Failed -> {
+                                                                            |buffers|::release::<|shared|::Symbol>(move symbols);
+                                                                            |buffers|::release::<u8>(move names);
+                                                                            |buffers|::release::<u8>(move initialized);
+                                                                            |buffers|::release::<|publication|::DataDefinition>(move definitions);
+                                                                            |buffers|::release::<u64>(move data_ids);
+                                                                            |buffers|::release::<u64>(move machines);
+                                                                            |buffers|::release::<|published|::ExportResolution>(move resolutions);
+                                                                            |buffers|::release::<|shared|::Export>(move exports);
+                                                                            Allocation::Failed
+                                                                        },
+                                                                        |buffers|::CreateOutcome::Ok { buffer as nodes } ->
+                                                                            match |buffers|::allocate::<u8>(0) {
+                                                                                |buffers|::CreateOutcome::Failed -> {
+                                                                                    |buffers|::release::<|export_trie|::Node>(move nodes);
+                                                                                    |buffers|::release::<|shared|::Symbol>(move symbols);
+                                                                                    |buffers|::release::<u8>(move names);
+                                                                                    |buffers|::release::<u8>(move initialized);
+                                                                                    |buffers|::release::<|publication|::DataDefinition>(move definitions);
+                                                                                    |buffers|::release::<u64>(move data_ids);
+                                                                                    |buffers|::release::<u64>(move machines);
+                                                                                    |buffers|::release::<|published|::ExportResolution>(move resolutions);
+                                                                                    |buffers|::release::<|shared|::Export>(move exports);
+                                                                                    Allocation::Failed
+                                                                                },
+                                                                                |buffers|::CreateOutcome::Ok { buffer as signature } ->
+                                                                                    match |buffers|::allocate::<u8>(0) {
+                                                                                        |buffers|::CreateOutcome::Failed -> {
+                                                                                            |buffers|::release::<u8>(move signature);
+                                                                                            |buffers|::release::<|export_trie|::Node>(move nodes);
+                                                                                            |buffers|::release::<|shared|::Symbol>(move symbols);
+                                                                                            |buffers|::release::<u8>(move names);
+                                                                                            |buffers|::release::<u8>(move initialized);
+                                                                                            |buffers|::release::<|publication|::DataDefinition>(move definitions);
+                                                                                            |buffers|::release::<u64>(move data_ids);
+                                                                                            |buffers|::release::<u64>(move machines);
+                                                                                            |buffers|::release::<|published|::ExportResolution>(move resolutions);
+                                                                                            |buffers|::release::<|shared|::Export>(move exports);
+                                                                                            Allocation::Failed
+                                                                                        },
+                                                                                        |buffers|::CreateOutcome::Ok { buffer as identity } ->
+                                                                                            Allocation::Ready {
+                                                                                                storage: Storage {
+                                                                                                    empty: Empty { .. },
+                                                                                                    exports: move exports,
+                                                                                                    resolutions: move resolutions,
+                                                                                                    machines: move machines,
+                                                                                                    data_ids: move data_ids,
+                                                                                                    definitions: move definitions,
+                                                                                                    initialized: move initialized,
+                                                                                                    names: move names,
+                                                                                                    symbols: move symbols,
+                                                                                                    nodes: move nodes,
+                                                                                                    signature: move signature,
+                                                                                                    identity: move identity
+                                                                                                }
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    result
+}
+
+public machine prepare(
+    rows: @[|native|::Export],
+    pool: @[u8],
+    identity: @[u8],
+    target: u8,
+    machines: @[|inspection|::MachineSummary],
+    count: u64,
+    entry: u64,
+    capacity: u64,
+    storage: @mutable Storage
+) -> bool8
+    reaches |memory|::OsPageMemory
+{
+    let mac: bool8 = target == |profile|::PROFILE_MACOS_ARM64 || target == |profile|::PROFILE_MACOS_X64;
+    let arch: u8 = match target == |profile|::PROFILE_MACOS_ARM64 {
+        true -> |isa|::MACHO_ISA_AARCH64,
+        false -> |isa|::MACHO_ISA_X86_64
+    };
+    let ok: bool8 = match {
+        rows.length == 0 || identity.length == 0 || count == 0 || count > machines.length || entry == 0 -> false,
+        !mac && target != |profile|::PROFILE_LINUX_X64 && target != |profile|::PROFILE_LINUX_ARM64 -> false,
+        storage.identity.length != 0 -> false,
+        mac && !|buffers|::extend_bytes_in_place(@mutable storage.identity, "@rpath/") -> false,
+        !|buffers|::extend_bytes_in_place(@mutable storage.identity, identity) -> false,
+        !|buffers|::ensure_len_zeroed_in_place::<u64>(@mutable storage.machines, count) -> false,
+        !roster(@machines[..count], |buffers|::as_mut_slice::<u64>(@mutable storage.machines), 0) -> false,
+        !bind(rows, pool, target, storage, entry, false, 0) -> false,
+        !|buffers|::ensure_len_zeroed_in_place::<|shared|::Symbol>(@mutable storage.symbols, count +| storage.definitions.length) -> false,
+        !mac -> true,
+        capacity > 4294967295u64 || storage.identity.length > 4294967295u64 -> false,
+        _ ->
+            |buffers|::ensure_len_zeroed_in_place::<|export_trie|::Node>(@mutable storage.nodes, storage.names.length +| 1) && |buffers|::ensure_len_zeroed_in_place::<u8>(
+                @mutable storage.signature,
+                |signing|::code_signature_size(capacity, storage.identity.length, arch)
+            )
+    };
+    ok
+}
+
+// The verified module numbers its machines densely. Use the ID as a slot,
+// independent of the order in which inspection visited their bodies.
+machine roster(
+    machines: @[|inspection|::MachineSummary],
+    ids: @mutable [u64],
+    index: u64
+) -> bool8
+    requires index <= machines.length
+    terminates by machines.length - index
+{
+    let ok: bool8 = match index == machines.length {
+        true -> ids.length == machines.length,
+        false -> {
+            let id: u64 = machines[index].id;
+            match {
+                id == 0 || id > ids.length || ids[id - 1] != 0 -> false,
+                _ -> {
+                    ids[id - 1] = id;
+                    roster(machines, ids, index + 1)
+                }
+            }
+        }
+    };
+    ok
+}
+
+// As in the Rust image writer, a section is a constraint on the
+// export kind. These initialized objects contain no pointer relocations.
+machine supports_section(
+    target: u8,
+    function: bool8,
+    section: @[u8]
+) -> bool8 {
+    let mac: bool8 = target == |profile|::PROFILE_MACOS_ARM64 || target == |profile|::PROFILE_MACOS_X64;
+    let accepted: bool8 = match {
+        section.length == 0 -> true,
+        mac && function -> |profile|::bytes_eq(section, "__TEXT,__text"),
+        mac ->
+            |profile|::bytes_eq(section, "__DATA,__data") || |profile|::bytes_eq(section, "__DATA_CONST,__const") || |profile|::bytes_eq(
+                section,
+                "__TEXT,__const"
+            ),
+        function -> |profile|::bytes_eq(section, ".text"),
+        _ -> |profile|::bytes_eq(section, ".data") || |profile|::bytes_eq(section, ".data.rel.ro") || |profile|::bytes_eq(section, ".rodata")
+    };
+    accepted
+}
+
+machine bind(
+    rows: @[|native|::Export],
+    pool: @[u8],
+    target: u8,
+    storage: @mutable Storage,
+    entry: u64,
+    has_function: bool8,
+    index: u64
+) -> bool8
+    reaches |memory|::OsPageMemory
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    let ok: bool8 = match {
+        index == rows.length -> entry <= storage.machines.length,
+        !|native|::valid_export_ranges(rows[index], pool.length) -> false,
+        _ -> {
+            let row: |native|::Export = rows[index];
+            let name: @[u8] = @pool[row.symbol.start..row.symbol.end];
+            let start: u64 = storage.names.length;
+            let function: bool8 = row.machine_id != 0;
+
+            let resolution: |published|::ExportResolution = match function {
+                true -> |published|::ExportResolution {
+                        status: |published|::EXPORT_OK_FUNCTION,
+                        resolved_id: row.machine_id
+                    },
+                false -> |published|::ExportResolution {
+                        status: |published|::EXPORT_OK_DATA,
+                        resolved_id: storage.data_ids.length +| 1
+                    }
+            };
+            match {
+                !|profile|::bytes_eq(@pool[row.target.start..row.target.end], |profile|::profile_target_name(target)) -> false,
+                !supports_section(target, function, @pool[row.section.start..row.section.end]) -> false,
+                function && (row.initializer.start != row.initializer.end || row.alignment != 0) -> false,
+                !|shared|::valid_name(name, 0) || row.machine_id > storage.machines.length -> false,
+                function && !has_function && row.machine_id != entry -> false,
+                !function && !define(storage, @pool[row.initializer.start..row.initializer.end], row.alignment, resolution.resolved_id) -> false,
+                !|buffers|::extend_bytes_in_place(@mutable storage.names, name) -> false,
+                !|buffers|::push_in_place::<|shared|::Export>(@mutable storage.exports, |shared|::Export { start: start, length: name.length,.. }) -> false,
+                !|buffers|::push_in_place::<|published|::ExportResolution>(@mutable storage.resolutions, resolution) -> false,
+                _ -> bind(rows, pool, target, storage, entry, has_function || function, index + 1)
+            }
+        }
+    };
+    ok
+}
+
+machine define(
+    storage: @mutable Storage,
+    bytes: @[u8],
+    alignment: u64,
+    id: u64
+) -> bool8
+    reaches |memory|::OsPageMemory
+{
+    let size: u64 = storage.initialized.length;
+    let mask: u64 = alignment -| 1;
+    let start: u64 = (size +| mask) & (0xffff_ffff_ffff_ffffu64 ^ mask);
+    let accepted: bool8 = match {
+        bytes.length == 0 || alignment == 0 || (alignment & mask) != 0 || start < size || start > 4294967295u64 -> false,
+        !|buffers|::ensure_len_zeroed_in_place::<u8>(@mutable storage.initialized, start) -> false,
+        !|buffers|::extend_bytes_in_place(@mutable storage.initialized, bytes) -> false,
+        !|buffers|::push_in_place::<u64>(@mutable storage.data_ids, id) -> false,
+        _ ->
+            |buffers|::push_in_place::<|publication|::DataDefinition>(
+                @mutable storage.definitions,
+                |publication|::DataDefinition { offset: start, size: bytes.length, alignment: alignment, .. }
+            )
+    };
+    accepted
+}
+
+data Empty {
+    pointers: [|shared|::Pointer; 0];
+    references: [|shared_text|::Fixup; 0];
+    slots: [|relocations|::SpanEntry; 0];
+    inputs: [|rebases|::RelocationInput; 0];
+    sites: [|rebases|::MachoRebaseSite; 0];
+    stream: [u8; 0];
+}
+
+public machine request<'storage>(
+    storage: @'storage mutable Storage
+) -> |components|::Request<'storage> {
+    let component: |publication|::Component = |publication|::Component {
+        export_count: storage.exports.length,
+        function_count: storage.machines.length,
+        definition_count: storage.definitions.length,
+        initialized_size: storage.initialized.length,
+        name_size: storage.names.length,
+        identity_size: storage.identity.length,
+        bss_alignment: 8,
+        stack_supply: |profile|::POSIX_LOADER_STACK_LIMIT_BYTES,
+        ..
+    };
+    |components|::Request::Shared {
+        component: component,
+        resolutions: |buffers|::as_slice::<|published|::ExportResolution>(@storage.resolutions),
+        data_ids: |buffers|::as_slice::<u64>(@storage.data_ids),
+        library: |components|::Library {
+            identity: |buffers|::as_slice::<u8>(@storage.identity),
+            names: |buffers|::as_slice::<u8>(@storage.names),
+            exports: |buffers|::as_mut_slice::<|shared|::Export>(@mutable storage.exports),
+            machines: |buffers|::as_slice::<u64>(@storage.machines),
+            definitions: |buffers|::as_slice::<|publication|::DataDefinition>(@storage.definitions),
+            initialized: |buffers|::as_slice::<u8>(@storage.initialized),
+            pointers: @storage.empty.pointers[..],
+            references: @storage.empty.references[..],
+            symbols: |buffers|::as_mut_slice::<|shared|::Symbol>(@mutable storage.symbols),
+            slots: @mutable storage.empty.slots[..],
+            nodes: |buffers|::as_mut_slice::<|export_trie|::Node>(@mutable storage.nodes),
+            inputs: @mutable storage.empty.inputs[..],
+            sites: @mutable storage.empty.sites[..],
+            stream: @mutable storage.empty.stream[..],
+            signature: |buffers|::as_mut_slice::<u8>(@mutable storage.signature)
+        }
+    }
+}

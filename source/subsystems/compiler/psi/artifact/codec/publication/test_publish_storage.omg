@@ -558,6 +558,10 @@ public data TestMetadata [linear] {
     strings_scratch: |dyn|::DynamicBuffer<u8>;
     entry_custody_scratch: |dyn|::DynamicBuffer<|pub_entry|::DeclarationOwnerRow>;
     calling_custody_scratch: |dyn|::DynamicBuffer<|pub_entry|::DeclarationOwnerRow>;
+    exported_data_scratch: |dyn|::DynamicBuffer<|pub_entry|::ExportedDataObject>;
+    exported_machines_scratch: |dyn|::DynamicBuffer<|pub_entry|::ExportedMachine>;
+    relocs_scratch: |dyn|::DynamicBuffer<|pub_entry|::ExportedDataRelocation>;
+    pool_scratch: |dyn|::DynamicBuffer<u8>;
     queue_scratch: |dyn|::DynamicBuffer<u64>;
     visited_marks_scratch: |dyn|::DynamicBuffer<u32>;
     ext_visited_slots_scratch: |dyn|::DynamicBuffer<|direct_probe|::DirectProbeSlotU64U32>;
@@ -604,6 +608,10 @@ machine directory_metadata(
         strings_scratch: move strings_scratch,
         entry_custody_scratch: move entry_custody_scratch,
         calling_custody_scratch: move calling_custody_scratch,
+        exported_data_scratch: |metadata_fixture|::table::<|pub_entry|::ExportedDataObject>(0),
+        exported_machines_scratch: |metadata_fixture|::table::<|pub_entry|::ExportedMachine>(0),
+        relocs_scratch: |metadata_fixture|::table::<|pub_entry|::ExportedDataRelocation>(0),
+        pool_scratch: |metadata_fixture|::table::<u8>(0),
         queue_scratch: move queue_scratch,
         visited_marks_scratch: move visited_marks_scratch,
         ext_visited_slots_scratch: move ext_visited_slots_scratch,
@@ -628,6 +636,10 @@ public machine release_metadata(
         strings_scratch,
         entry_custody_scratch,
         calling_custody_scratch,
+        exported_data_scratch,
+        exported_machines_scratch,
+        relocs_scratch,
+        pool_scratch,
         queue_scratch,
         visited_marks_scratch,
         ext_visited_slots_scratch,
@@ -644,6 +656,10 @@ public machine release_metadata(
     |dyn|::release::<u8>(move strings_scratch);
     |dyn|::release::<|pub_entry|::DeclarationOwnerRow>(move entry_custody_scratch);
     |dyn|::release::<|pub_entry|::DeclarationOwnerRow>(move calling_custody_scratch);
+    |dyn|::release::<|pub_entry|::ExportedDataObject>(move exported_data_scratch);
+    |dyn|::release::<|pub_entry|::ExportedMachine>(move exported_machines_scratch);
+    |dyn|::release::<|pub_entry|::ExportedDataRelocation>(move relocs_scratch);
+    |dyn|::release::<u8>(move pool_scratch);
     |dyn|::release::<u64>(move queue_scratch);
     |dyn|::release::<u32>(move visited_marks_scratch);
     |dyn|::release::<|direct_probe|::DirectProbeSlotU64U32>(move ext_visited_slots_scratch);
@@ -842,6 +858,10 @@ public machine bind_test_scratch<'storage>(
             strings: |dyn|::as_mut_slice::<u8>(@mutable rows.strings_scratch),
             entry_custody: |dyn|::as_mut_slice::<|pub_entry|::DeclarationOwnerRow>(@mutable rows.entry_custody_scratch),
             calling_custody: |dyn|::as_mut_slice::<|pub_entry|::DeclarationOwnerRow>(@mutable rows.calling_custody_scratch),
+            exported_data: |dyn|::as_mut_slice::<|pub_entry|::ExportedDataObject>(@mutable rows.exported_data_scratch),
+            exported_machines: |dyn|::as_mut_slice::<|pub_entry|::ExportedMachine>(@mutable rows.exported_machines_scratch),
+            relocs: |dyn|::as_mut_slice::<|pub_entry|::ExportedDataRelocation>(@mutable rows.relocs_scratch),
+            pool: |dyn|::as_mut_slice::<u8>(@mutable rows.pool_scratch),
             ..
         },
         prov_bfs: |canon|::RootTraversal {
