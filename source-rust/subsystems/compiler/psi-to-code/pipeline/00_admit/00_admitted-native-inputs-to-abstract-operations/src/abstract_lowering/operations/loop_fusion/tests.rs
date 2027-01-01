@@ -478,6 +478,7 @@ fn build_two_loop_function(
         blocks,
         place_facts: Default::default(),
         inlined_origins: Default::default(),
+        secret_values: Default::default(),
     }
 }
 
@@ -1248,6 +1249,7 @@ fn build_tail_chained_machines(shift_l2_read: bool) -> Vec<AbstractFunction> {
         }],
         place_facts: Default::default(),
         inlined_origins: Default::default(),
+        secret_values: Default::default(),
     };
 
     let f_l1 = AbstractFunction {
@@ -1451,6 +1453,7 @@ fn build_tail_chained_machines(shift_l2_read: bool) -> Vec<AbstractFunction> {
         ],
         place_facts: Default::default(),
         inlined_origins: Default::default(),
+        secret_values: Default::default(),
     };
 
     let mut l2_body_ops = Vec::new();
@@ -1650,6 +1653,7 @@ fn build_tail_chained_machines(shift_l2_read: bool) -> Vec<AbstractFunction> {
         ],
         place_facts: Default::default(),
         inlined_origins: Default::default(),
+        secret_values: Default::default(),
     };
 
     vec![f_entry, f_l1, f_l2]

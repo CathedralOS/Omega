@@ -140,6 +140,7 @@ fn independent_plans_bind_operations_even_when_graph_provenance_and_uses_agree()
             }],
             place_facts: Default::default(),
             inlined_origins: Default::default(),
+            secret_values: Default::default(),
         }]
     };
     let mut plan = AbstractOperationPlan {

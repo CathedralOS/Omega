@@ -352,6 +352,9 @@ pub(super) fn collect_backed_non_exact_facts(
                 | LegalizedScalarInstructionKind::BooleanNot { .. }
                 | LegalizedScalarInstructionKind::IntegerWiden { .. }
                 | LegalizedScalarInstructionKind::ScalarRepresentationView { .. }
+                | LegalizedScalarInstructionKind::ScalarSelect { .. }
+                | LegalizedScalarInstructionKind::ScalarClassify { .. }
+                | LegalizedScalarInstructionKind::ScalarDeclassify { .. }
                 | LegalizedScalarInstructionKind::IntegerExactCast { .. }
                 | LegalizedScalarInstructionKind::Call(_)
                 | LegalizedScalarInstructionKind::BoundarySettlement(_)

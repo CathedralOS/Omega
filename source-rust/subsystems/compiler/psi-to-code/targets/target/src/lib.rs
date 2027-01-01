@@ -27,6 +27,7 @@
 pub(crate) use ::wire::codec_bytes;
 pub(crate) use ::wire::digest_encoder;
 
+mod data_oblivious;
 mod explicit_target_set;
 mod features;
 mod image;
@@ -35,6 +36,9 @@ mod microarch;
 mod target_profile;
 mod target_semantics;
 
+pub use data_oblivious::{
+    DataObliviousTimingModel, SecretTimingViolationKind, supports_secret_data,
+};
 pub use image::entry_contract;
 
 pub use features::aarch64_features::{

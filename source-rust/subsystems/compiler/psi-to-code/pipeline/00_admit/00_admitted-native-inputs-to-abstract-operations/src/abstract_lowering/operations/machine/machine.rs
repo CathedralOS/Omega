@@ -126,6 +126,33 @@ pub(super) fn lower_machine<'module>(
     }
 
     let lowered_blocks = super::assembly_adjacency::physical_blocks(machine, lowered_blocks)?;
+    let mut secret_values: Vec<semantic_vocabulary::ValueId> = Vec::new();
+    for parameter in &machine.parameters {
+        if parameter.secrecy == semantic_vocabulary::ScalarSecrecy::Secret {
+            secret_values.push(parameter.id);
+        }
+    }
+    if let Some(scalar_result) = machine.result.scalar()
+        && scalar_result.secrecy == semantic_vocabulary::ScalarSecrecy::Secret
+    {
+        secret_values.push(scalar_result.id);
+    }
+    for block in &machine.blocks {
+        for parameter in &block.parameters {
+            if parameter.secrecy == semantic_vocabulary::ScalarSecrecy::Secret {
+                secret_values.push(parameter.id);
+            }
+        }
+        for operation in &block.operations {
+            if let Some(scalar_result) = operation.result.scalar()
+                && scalar_result.secrecy == semantic_vocabulary::ScalarSecrecy::Secret
+            {
+                secret_values.push(scalar_result.id);
+            }
+        }
+    }
+    secret_values.sort_unstable();
+    secret_values.dedup();
     let mut function = AbstractFunction {
         machine: machine.id,
         attachment: machine.attachment,
@@ -156,6 +183,7 @@ pub(super) fn lower_machine<'module>(
         blocks: lowered_blocks,
         place_facts: Default::default(),
         inlined_origins: abstract_operations::InlinedProvenanceOrigins::default(),
+        secret_values: secret_values.into(),
     };
     function.place_facts = abstract_operations::compute_function_place_facts_with_table(
         &function,

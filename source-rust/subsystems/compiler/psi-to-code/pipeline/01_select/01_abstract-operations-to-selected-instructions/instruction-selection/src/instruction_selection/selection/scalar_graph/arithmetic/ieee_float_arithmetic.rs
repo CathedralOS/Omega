@@ -460,6 +460,9 @@ pub(crate) fn is_float_vec_barrier<'row>(
             | LegalizedScalarInstructionKind::IntegerWiden { .. }
             | LegalizedScalarInstructionKind::IntegerExactCast { .. }
             | LegalizedScalarInstructionKind::ScalarRepresentationView { .. }
+            | LegalizedScalarInstructionKind::ScalarSelect { .. }
+            | LegalizedScalarInstructionKind::ScalarClassify { .. }
+            | LegalizedScalarInstructionKind::ScalarDeclassify { .. }
             | LegalizedScalarInstructionKind::SaturatingBinary { .. }
             | LegalizedScalarInstructionKind::ExactShiftLeft { .. }
             | LegalizedScalarInstructionKind::ExactShiftRight { .. }

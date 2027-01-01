@@ -679,8 +679,9 @@ impl PreparedEmissionSession {
             .get(sorted_index + 1)
             .copied()
             .filter(|_| self.allows_adjacent_tails);
+        let has_secret_registers = selected.payloads.has_secret_registers();
         scratch.peephole_rewritten.clear();
-        if self.run_post_alloc_peephole && !is_checked_assembly {
+        if self.run_post_alloc_peephole && !is_checked_assembly && !has_secret_registers {
             emit.snapshot(&fragment);
             let peephole_changed = scratch
                 .post_alloc_scratch

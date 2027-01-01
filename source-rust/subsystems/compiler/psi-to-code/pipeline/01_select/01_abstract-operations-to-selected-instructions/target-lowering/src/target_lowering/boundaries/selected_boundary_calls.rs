@@ -136,6 +136,9 @@ pub(crate) fn index(
                     | AbstractOperation::IntegerWiden { .. }
                     | AbstractOperation::IntegerExactCast { .. }
                     | AbstractOperation::ScalarRepresentationView { .. }
+                    | AbstractOperation::ScalarSelect { .. }
+                    | AbstractOperation::ScalarClassify { .. }
+                    | AbstractOperation::ScalarDeclassify { .. }
                     | AbstractOperation::IntegerBitwiseAnd { .. }
                     | AbstractOperation::IntegerBitwiseOr { .. }
                     | AbstractOperation::IntegerBitwiseXor { .. }

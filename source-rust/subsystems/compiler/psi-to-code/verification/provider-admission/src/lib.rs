@@ -154,6 +154,9 @@ pub(crate) fn abstract_boundary_invocation(
         | AbstractOperation::IntegerWiden { .. }
         | AbstractOperation::IntegerExactCast { .. }
         | AbstractOperation::ScalarRepresentationView { .. }
+        | AbstractOperation::ScalarSelect { .. }
+        | AbstractOperation::ScalarClassify { .. }
+        | AbstractOperation::ScalarDeclassify { .. }
         | AbstractOperation::IntegerBitwiseAnd { .. }
         | AbstractOperation::IntegerBitwiseOr { .. }
         | AbstractOperation::IntegerBitwiseXor { .. }

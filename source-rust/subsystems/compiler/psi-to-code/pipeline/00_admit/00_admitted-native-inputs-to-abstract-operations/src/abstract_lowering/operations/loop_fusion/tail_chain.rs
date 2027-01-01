@@ -21,7 +21,7 @@ pub(crate) fn fuse_tail_chained_loop_machines<
     entry: MachineId,
     exposed_machines: &[MachineId],
 ) -> usize {
-    if functions.len() < 2 {
+    if functions.len() < 2 || functions.iter().any(AbstractFunction::has_secret_values) {
         return 0;
     }
     let max_rounds = functions.len();

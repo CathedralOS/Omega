@@ -1186,6 +1186,7 @@ mod tests {
                 }],
                 place_facts: Default::default(),
                 inlined_origins: Default::default(),
+                secret_values: Default::default(),
             }],
             proved_value_ranges: Default::default(),
         };

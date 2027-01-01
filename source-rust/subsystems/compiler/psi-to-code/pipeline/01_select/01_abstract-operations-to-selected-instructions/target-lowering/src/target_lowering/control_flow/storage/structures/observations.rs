@@ -211,6 +211,9 @@ pub(crate) fn lower<'a>(
         | AbstractOperation::IntegerWiden { .. }
         | AbstractOperation::IntegerExactCast { .. }
         | AbstractOperation::ScalarRepresentationView { .. }
+        | AbstractOperation::ScalarSelect { .. }
+        | AbstractOperation::ScalarClassify { .. }
+        | AbstractOperation::ScalarDeclassify { .. }
         | AbstractOperation::IntegerBitwiseAnd { .. }
         | AbstractOperation::IntegerBitwiseOr { .. }
         | AbstractOperation::IntegerBitwiseXor { .. }
@@ -643,6 +646,9 @@ pub(crate) fn lower<'a>(
         | abstract_operations::AbstractOperation::StructuralScalarFieldRead { .. }
         | abstract_operations::AbstractOperation::IntegerWiden { .. }
         | abstract_operations::AbstractOperation::ScalarRepresentationView { .. }
+        | abstract_operations::AbstractOperation::ScalarSelect { .. }
+        | abstract_operations::AbstractOperation::ScalarClassify { .. }
+        | abstract_operations::AbstractOperation::ScalarDeclassify { .. }
         | abstract_operations::AbstractOperation::Jump { .. }
         | abstract_operations::AbstractOperation::Conditional { .. }
         | abstract_operations::AbstractOperation::StructuralCase { .. }

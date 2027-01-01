@@ -62,6 +62,7 @@ fn function(
         blocks,
         place_facts: Default::default(),
         inlined_origins: Default::default(),
+        secret_values: Default::default(),
     }
 }
 fn body(value: u64, operations: Vec<O>) -> AbstractBlock {
@@ -504,6 +505,7 @@ fn run_slice_returned_view_preserves_caller_argument_origin() {
         )],
         place_facts: Default::default(),
         inlined_origins: Default::default(),
+        secret_values: Default::default(),
     };
 
     let caller = AbstractFunction {
@@ -554,6 +556,7 @@ fn run_slice_returned_view_preserves_caller_argument_origin() {
         )],
         place_facts: Default::default(),
         inlined_origins: Default::default(),
+        secret_values: Default::default(),
     };
 
     let opt_functions: Vec<_> = [&caller, &callee]
@@ -706,6 +709,7 @@ fn indexed_module_call_with_complete_contents_preserves_sibling_stored_reference
         )],
         place_facts: Default::default(),
         inlined_origins: Default::default(),
+        secret_values: Default::default(),
     };
 
     // Caller passes a runtime-indexed element `@view[index]` alongside
@@ -764,6 +768,7 @@ fn indexed_module_call_with_complete_contents_preserves_sibling_stored_reference
         )],
         place_facts: Default::default(),
         inlined_origins: Default::default(),
+        secret_values: Default::default(),
     };
 
     let opt_functions: Vec<_> = [&caller, &callee]

@@ -206,6 +206,7 @@ fn build_and_select(target: NativeTarget) -> selected_instructions::SelectedFunc
         )],
         place_facts: Default::default(),
         inlined_origins: Default::default(),
+        secret_values: Default::default(),
     };
     let abstract_plan = plan(names, types, function);
     let unit = reconstruct_psi_optimization_unit_seed(

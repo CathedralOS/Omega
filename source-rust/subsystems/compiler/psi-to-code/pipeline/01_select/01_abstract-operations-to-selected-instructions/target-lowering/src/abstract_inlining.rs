@@ -1564,6 +1564,9 @@ fn collect_referenced_machine_indices(
         | AbstractOperation::IntegerWiden { .. }
         | AbstractOperation::IntegerExactCast { .. }
         | AbstractOperation::ScalarRepresentationView { .. }
+        | AbstractOperation::ScalarSelect { .. }
+        | AbstractOperation::ScalarClassify { .. }
+        | AbstractOperation::ScalarDeclassify { .. }
         | AbstractOperation::IntegerBitwiseAnd { .. }
         | AbstractOperation::IntegerBitwiseOr { .. }
         | AbstractOperation::IntegerBitwiseXor { .. }
@@ -1674,6 +1677,9 @@ fn direct_callee_machine(operation: &AbstractOperation) -> Option<MachineId> {
         | AbstractOperation::IntegerWiden { .. }
         | AbstractOperation::IntegerExactCast { .. }
         | AbstractOperation::ScalarRepresentationView { .. }
+        | AbstractOperation::ScalarSelect { .. }
+        | AbstractOperation::ScalarClassify { .. }
+        | AbstractOperation::ScalarDeclassify { .. }
         | AbstractOperation::IntegerBitwiseAnd { .. }
         | AbstractOperation::IntegerBitwiseOr { .. }
         | AbstractOperation::IntegerBitwiseXor { .. }
@@ -2116,6 +2122,9 @@ fn scan_callee_body_facts(
                 | AbstractOperation::IntegerWiden { .. }
                 | AbstractOperation::IntegerExactCast { .. }
                 | AbstractOperation::ScalarRepresentationView { .. }
+                | AbstractOperation::ScalarSelect { .. }
+                | AbstractOperation::ScalarClassify { .. }
+                | AbstractOperation::ScalarDeclassify { .. }
                 | AbstractOperation::IntegerBitwiseAnd { .. }
                 | AbstractOperation::IntegerBitwiseOr { .. }
                 | AbstractOperation::IntegerBitwiseXor { .. }

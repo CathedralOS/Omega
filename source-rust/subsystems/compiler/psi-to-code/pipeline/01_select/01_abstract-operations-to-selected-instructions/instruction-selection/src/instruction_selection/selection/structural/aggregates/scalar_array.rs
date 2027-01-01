@@ -359,6 +359,9 @@ impl ByteSliceArrayAliasPlan {
                     | Kind::BooleanNot { .. }
                     | Kind::IntegerWiden { .. }
                     | Kind::ScalarRepresentationView { .. }
+                    | Kind::ScalarSelect { .. }
+                    | Kind::ScalarClassify { .. }
+                    | Kind::ScalarDeclassify { .. }
                     | Kind::IntegerExactCast { .. }
                     | Kind::Call(_)
                     | Kind::BoundarySettlement(_)
@@ -615,6 +618,9 @@ impl ByteSliceArrayAliasPlan {
                     | Kind::BooleanNot { .. }
                     | Kind::IntegerWiden { .. }
                     | Kind::ScalarRepresentationView { .. }
+                    | Kind::ScalarSelect { .. }
+                    | Kind::ScalarClassify { .. }
+                    | Kind::ScalarDeclassify { .. }
                     | Kind::IntegerExactCast { .. }
                     | Kind::Call(_)
                     | Kind::BoundarySettlement(_)
@@ -1070,6 +1076,9 @@ fn instruction_preserves_scalar_reads(kind: &Kind) -> bool {
         | Kind::BooleanNot { .. }
         | Kind::IntegerWiden { .. }
         | Kind::ScalarRepresentationView { .. }
+        | Kind::ScalarSelect { .. }
+        | Kind::ScalarClassify { .. }
+        | Kind::ScalarDeclassify { .. }
         | Kind::IntegerExactCast { .. }
         | Kind::SaturatingBinary { .. }
         | Kind::TrappingBinary { .. }

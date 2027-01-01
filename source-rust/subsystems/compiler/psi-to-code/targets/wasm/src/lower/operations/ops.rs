@@ -1472,6 +1472,11 @@ pub(in crate::wasm::lower) fn lower_operation(
                 output_instructions,
             );
         }
+        AbstractOperation::ScalarSelect { .. }
+        | AbstractOperation::ScalarClassify { .. }
+        | AbstractOperation::ScalarDeclassify { .. } => {
+            unreachable!("WebAssembly target fails closed before lowering secret operations");
+        }
         AbstractOperation::ScalarRepresentationView {
             result,
             source_type,

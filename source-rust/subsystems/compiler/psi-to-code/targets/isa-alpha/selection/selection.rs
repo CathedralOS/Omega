@@ -1442,6 +1442,9 @@ pub(crate) fn select_with_descriptors(
             | Operation::BooleanNot { .. }
             | Operation::IntegerWiden { .. }
             | Operation::ScalarRepresentationView { .. }
+            | Operation::ScalarSelect { .. }
+            | Operation::ScalarClassify { .. }
+            | Operation::ScalarDeclassify { .. }
             | Operation::IntegerExactCast { .. }
             | Operation::BoundarySettlement(_)
             | Operation::NormalizedForeignCall(_)

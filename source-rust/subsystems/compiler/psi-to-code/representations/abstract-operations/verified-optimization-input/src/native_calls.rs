@@ -596,6 +596,7 @@ fn borrow_at_scope_preserves_full_graph_origins_and_fails_closed_on_opaque_calls
             }],
             place_facts: Default::default(),
             inlined_origins: Default::default(),
+            secret_values: Default::default(),
         };
         body.place_facts = abstract_operations::compute_function_place_facts(&body, &types);
         let mut local = FunctionDemand::new(&body, &index);
@@ -974,6 +975,7 @@ fn parallel_native_calls_and_reference_slots_match_serial_bit_for_bit() {
             }],
             place_facts: Default::default(),
             inlined_origins: Default::default(),
+            secret_values: Default::default(),
         };
         func.place_facts =
             abstract_operations::compute_function_place_facts(&func, &structural_types);

@@ -1426,6 +1426,9 @@ fn stored_sources(
             | I::BooleanNot { .. }
             | I::IntegerWiden { .. }
             | I::ScalarRepresentationView { .. }
+            | I::ScalarSelect { .. }
+            | I::ScalarClassify { .. }
+            | I::ScalarDeclassify { .. }
             | I::IntegerExactCast { .. }
             | I::Call(_)
             | I::BoundarySettlement(_)

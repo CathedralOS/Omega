@@ -175,6 +175,9 @@ impl AbstractOperation {
             | Self::IntegerWiden { .. }
             | Self::IntegerExactCast { .. }
             | Self::ScalarRepresentationView { .. }
+            | Self::ScalarSelect { .. }
+            | Self::ScalarClassify { .. }
+            | Self::ScalarDeclassify { .. }
             | Self::IntegerBitwiseAnd { .. }
             | Self::IntegerBitwiseOr { .. }
             | Self::IntegerBitwiseXor { .. }

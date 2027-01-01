@@ -47,7 +47,7 @@ pub(super) fn thread_boolean_joins(
     };
 
     let vreg_count = function.virtual_registers.len();
-    if vreg_count == 0 || function.blocks.len() < 2 {
+    if vreg_count == 0 || function.blocks.len() < 2 || function.payloads.has_secret_registers() {
         return false;
     }
 
@@ -736,7 +736,7 @@ pub(super) fn fuse_materialized_boolean_branches(
     };
 
     let vreg_count = function.virtual_registers.len();
-    if vreg_count == 0 {
+    if vreg_count == 0 || function.payloads.has_secret_registers() {
         return false;
     }
     let has_candidate = function

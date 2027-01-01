@@ -249,7 +249,7 @@ use terminal_psi::{
 /// Fuse adjacent unit-stride `0..n` counted loops in `function` until fixpoint.
 /// Returns the number of loop pairs fused.
 pub(crate) fn fuse_adjacent_counted_loops(function: &mut AbstractFunction) -> usize {
-    if function.blocks.len() < 4 {
+    if function.has_secret_values() || function.blocks.len() < 4 {
         return 0;
     }
     let max_rounds = function.blocks.len();

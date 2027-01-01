@@ -815,6 +815,9 @@ impl<'a> ReadOnlyAliasIndex<'a> {
                 | Operation::IntegerWiden { .. }
                 | Operation::IntegerExactCast { .. }
                 | Operation::ScalarRepresentationView { .. }
+                | Operation::ScalarSelect { .. }
+                | Operation::ScalarClassify { .. }
+                | Operation::ScalarDeclassify { .. }
                 | Operation::IntegerBitwiseAnd { .. }
                 | Operation::IntegerBitwiseOr { .. }
                 | Operation::IntegerBitwiseXor { .. }
@@ -1428,6 +1431,9 @@ impl<'a> ReadOnlyAliasIndex<'a> {
                 | Operation::IntegerWiden { .. }
                 | Operation::IntegerExactCast { .. }
                 | Operation::ScalarRepresentationView { .. }
+                | Operation::ScalarSelect { .. }
+                | Operation::ScalarClassify { .. }
+                | Operation::ScalarDeclassify { .. }
                 | Operation::IntegerBitwiseAnd { .. }
                 | Operation::IntegerBitwiseOr { .. }
                 | Operation::IntegerBitwiseXor { .. }

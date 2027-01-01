@@ -142,6 +142,9 @@ pub(super) fn steal_result_vectors(kind: &mut Target) -> Option<StolenResultVect
         | Target::FloatResultPolicy { .. }
         | Target::IeeeFloatCompare { .. }
         | Target::ScalarRepresentationView { .. }
+        | Target::ScalarSelect { .. }
+        | Target::ScalarClassify { .. }
+        | Target::ScalarDeclassify { .. }
         | Target::ProgramImageAddress { .. }
         | Target::MachineAddress { .. }
         | Target::NearestIeeeFloatArithmetic { .. }
@@ -283,6 +286,9 @@ pub(super) fn restore_result_vectors(kind: &mut Legalized, stolen: StolenResultV
         | Legalized::BooleanNot { .. }
         | Legalized::IntegerWiden { .. }
         | Legalized::ScalarRepresentationView { .. }
+        | Legalized::ScalarSelect { .. }
+        | Legalized::ScalarClassify { .. }
+        | Legalized::ScalarDeclassify { .. }
         | Legalized::IntegerExactCast { .. }
         | Legalized::BoundarySettlement(_)
         | Legalized::SaturatingBinary { .. }

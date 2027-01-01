@@ -460,6 +460,9 @@ impl<'function> ScalarExpressions<'function> {
                     AddressDefinition::Adjust(*left, *right)
                 }
                 O::EstablishActivationClaim { .. }
+                | O::ScalarSelect { .. }
+                | O::ScalarClassify { .. }
+                | O::ScalarDeclassify { .. }
                 | O::ReleaseActivationClaim { .. }
                 | O::SplitActivationClaim { .. }
                 | O::MergeActivationClaim { .. }
@@ -661,6 +664,9 @@ impl<'function> ScalarExpressions<'function> {
                             right: term(*right)?,
                         },
                         O::EstablishActivationClaim { .. }
+                        | O::ScalarSelect { .. }
+                        | O::ScalarClassify { .. }
+                        | O::ScalarDeclassify { .. }
                         | O::ReleaseActivationClaim { .. }
                         | O::SplitActivationClaim { .. }
                         | O::MergeActivationClaim { .. }

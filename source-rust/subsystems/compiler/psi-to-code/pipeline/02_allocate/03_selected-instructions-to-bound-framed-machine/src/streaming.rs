@@ -843,6 +843,11 @@ impl PreparedAllocationSession {
             RegisterAllocationError::Admission(AllocationAdmissionError::InvariantViolation(error))
         })?;
 
+        // 2b. Mandatory post-allocation / pre-emission data-oblivious DIT/DOIT
+        // admission (runs unconditionally, even under `disable_all` and without
+        // `--validator`).
+        crate::verify_selected_function_data_oblivious(physical.model().architecture, &final_fn)?;
+
         // 3. Record manifest statistics before dropping ranges.
         let assignment_count = homes.assignments.len();
         let interference_count = interference.pair_count();

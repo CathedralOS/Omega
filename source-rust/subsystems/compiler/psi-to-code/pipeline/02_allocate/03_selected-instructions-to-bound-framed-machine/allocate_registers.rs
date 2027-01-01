@@ -192,6 +192,59 @@ pub enum RegisterAllocationError {
     Frame(PhysicalFrameError),
 }
 
+/// Mandatory post-allocation / pre-emission data-oblivious timing verifier.
+///
+/// Runs unconditionally (even under `disable_all` and without `--validator`)
+/// whenever a function carries live secret registers, checking every
+/// instruction and terminator against the target's admitted DIT/DOIT rules
+/// and failing closed on any target without an admitted timing model.
+pub fn verify_selected_function_data_oblivious(
+    architecture: target::Architecture,
+    function: &selected_instructions::SelectedFunction,
+) -> Result<(), RegisterAllocationError> {
+    if !function.payloads.has_secret_registers() {
+        return Ok(());
+    }
+    match target::DataObliviousTimingModel::for_architecture(architecture) {
+        target::DataObliviousTimingModel::X86_64Doit => {
+            target_x86_64::verify_x86_64_doit_function(function).map_err(|violation| {
+                RegisterAllocationError::Admission(
+                    AllocationAdmissionError::DataObliviousTimingViolation {
+                        machine: function.machine,
+                        instruction: Some(violation.instruction),
+                        kind: violation.kind,
+                        detail: violation.detail,
+                    },
+                )
+            })
+        }
+        target::DataObliviousTimingModel::Aarch64Dit => {
+            target_aarch64::verify_aarch64_dit_function(function).map_err(|violation| {
+                RegisterAllocationError::Admission(
+                    AllocationAdmissionError::DataObliviousTimingViolation {
+                        machine: function.machine,
+                        instruction: Some(violation.instruction),
+                        kind: violation.kind,
+                        detail: violation.detail,
+                    },
+                )
+            })
+        }
+        target::DataObliviousTimingModel::Unsupported => {
+            let kind =
+                target::SecretTimingViolationKind::UnsupportedTargetArchitecture(architecture);
+            Err(RegisterAllocationError::Admission(
+                AllocationAdmissionError::DataObliviousTimingViolation {
+                    machine: function.machine,
+                    instruction: None,
+                    kind,
+                    detail: kind.summary(),
+                },
+            ))
+        }
+    }
+}
+
 impl RegisterAllocationError {
     /// The selected optimization that this target has no implementation of, when that is
     /// why staging failed.
@@ -218,4 +271,178 @@ failed_display!(RegisterAllocationError, "register allocation failed");
 /// Release thread-local register-allocation caches retained on this thread.
 pub fn purge_thread_local_scratch() {
     allocation::purge_thread_local_scratch();
+}
+
+#[cfg(test)]
+mod data_oblivious_admission_tests {
+    use super::*;
+    use register_model::{RegisterClassId, RegisterConstraintKey, RegisterOperandAccess};
+    use selected_instructions::{
+        SelectI64Condition, SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedFunction,
+        SelectedFunctionContracts, SelectedInstruction, SelectedInstructionId,
+        SelectedInstructionKind, SelectedInstructionProvenance, SelectedOperand, SelectedOperands,
+        SelectedPayloads, SelectedTerminator, VirtualRegister, VirtualRegisterId,
+        VirtualRegisterOrigin,
+    };
+    use semantic_vocabulary::{
+        BlockId, EdgeId, IntegerSign, IntegerType, MachineId, ScalarType, ValueId,
+    };
+    use std::sync::Arc;
+    use target::{Architecture, SecretTimingViolationKind};
+
+    fn u64_ty() -> ScalarType {
+        ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap())
+    }
+
+    fn make_inst(
+        id: u32,
+        kind: SelectedInstructionKind,
+        operands: &[(u32, RegisterOperandAccess)],
+    ) -> SelectedInstruction {
+        let mut ops = SelectedOperands::default();
+        for (index, &(reg, access)) in operands.iter().enumerate() {
+            ops.push(SelectedOperand {
+                operand: index as u16,
+                virtual_register: VirtualRegisterId(reg),
+                class: RegisterClassId(0),
+                access,
+                fixed_view: None,
+                tied_to: None,
+                early_clobber: false,
+            });
+        }
+        SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: RegisterConstraintKey::instruction(0),
+            operands: ops,
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
+            provenance: SelectedInstructionProvenance::default(),
+        }
+    }
+
+    fn make_secret_fn(instructions: Vec<SelectedInstruction>) -> SelectedFunction {
+        let mut payloads = SelectedPayloads::default();
+        payloads.mark_secret_register(VirtualRegisterId(0));
+        payloads.mark_secret_register(VirtualRegisterId(1));
+        let vregs = (0..4u32)
+            .map(|raw| VirtualRegister {
+                id: VirtualRegisterId(raw),
+                scalar_type: u64_ty(),
+                class: RegisterClassId(0),
+                origin: VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(u64::from(raw) + 1).unwrap(),
+                    parameter_index: raw as usize,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            })
+            .collect();
+        let block = SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+            instructions,
+            terminator: SelectedTerminator::Return {
+                psi_return_edge: EdgeId::new(1).unwrap(),
+                instruction: make_inst(100, SelectedInstructionKind::ReturnUnit, &[]),
+            },
+        };
+        SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                payloads,
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                structural: None,
+                structural_block_parameters: Vec::new(),
+                local_storage_slots: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers: vregs,
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![block].into(),
+        }
+    }
+
+    #[test]
+    fn mandatory_verifier_admits_x86_and_aarch64_and_rejects_unsupported_targets_and_secret_branches()
+     {
+        let safe_fn = make_secret_fn(vec![
+            make_inst(
+                1,
+                SelectedInstructionKind::CompareI64,
+                &[
+                    (0, RegisterOperandAccess::Use),
+                    (1, RegisterOperandAccess::Use),
+                ],
+            ),
+            make_inst(
+                2,
+                SelectedInstructionKind::SelectI64 {
+                    condition: SelectI64Condition::Equal,
+                },
+                &[
+                    (0, RegisterOperandAccess::Use),
+                    (1, RegisterOperandAccess::Use),
+                    (2, RegisterOperandAccess::Def),
+                ],
+            ),
+        ]);
+
+        assert!(verify_selected_function_data_oblivious(Architecture::X86_64, &safe_fn).is_ok());
+        assert!(verify_selected_function_data_oblivious(Architecture::Aarch64, &safe_fn).is_ok());
+
+        for unsupported in [
+            Architecture::Wasm32,
+            Architecture::Wasm64,
+            Architecture::Riscv64,
+            Architecture::Alpha,
+        ] {
+            let err = verify_selected_function_data_oblivious(unsupported, &safe_fn)
+                .expect_err("unsupported target must fail closed on live secret registers");
+            assert!(
+                matches!(
+                    err,
+                    RegisterAllocationError::Admission(
+                        AllocationAdmissionError::DataObliviousTimingViolation {
+                            kind: SecretTimingViolationKind::UnsupportedTargetArchitecture(arch),
+                            ..
+                        }
+                    ) if arch == unsupported
+                ),
+                "unexpected error for {unsupported:?}: {err:?}"
+            );
+        }
+
+        let bad_branch = make_secret_fn(vec![
+            make_inst(
+                1,
+                SelectedInstructionKind::CompareI64Zero,
+                &[(0, RegisterOperandAccess::Use)],
+            ),
+            make_inst(2, SelectedInstructionKind::ConditionalBranchNonZero, &[]),
+        ]);
+        for arch in [Architecture::X86_64, Architecture::Aarch64] {
+            let err = verify_selected_function_data_oblivious(arch, &bad_branch)
+                .expect_err("secret conditional branch must be rejected");
+            assert!(
+                matches!(
+                    err,
+                    RegisterAllocationError::Admission(
+                        AllocationAdmissionError::DataObliviousTimingViolation {
+                            kind: SecretTimingViolationKind::SecretControlFlow,
+                            ..
+                        }
+                    )
+                ),
+                "unexpected error for {arch:?}: {err:?}"
+            );
+        }
+    }
 }

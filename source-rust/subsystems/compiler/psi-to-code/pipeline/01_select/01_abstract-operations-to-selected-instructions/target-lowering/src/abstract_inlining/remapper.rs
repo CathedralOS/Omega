@@ -227,6 +227,9 @@ pub(super) fn scan_op_max_ids(
         | AbstractOperation::IntegerWiden { .. }
         | AbstractOperation::IntegerExactCast { .. }
         | AbstractOperation::ScalarRepresentationView { .. }
+        | AbstractOperation::ScalarSelect { .. }
+        | AbstractOperation::ScalarClassify { .. }
+        | AbstractOperation::ScalarDeclassify { .. }
         | AbstractOperation::IntegerBitwiseAnd { .. }
         | AbstractOperation::IntegerBitwiseOr { .. }
         | AbstractOperation::IntegerBitwiseXor { .. }
@@ -1768,6 +1771,46 @@ impl<'a> Remapper<'a> {
                 source_type: *source_type,
                 target_type: *target_type,
                 operand: self.map_value(*operand),
+            },
+            AbstractOperation::ScalarSelect {
+                psi_operation,
+                result,
+                condition,
+                when_true,
+                when_false,
+            } => AbstractOperation::ScalarSelect {
+                psi_operation: self.map_op(*psi_operation),
+                result: abstract_operations::AbstractResult {
+                    value: self.map_value(result.value),
+                    scalar_type: result.scalar_type,
+                },
+                condition: self.map_value(*condition),
+                when_true: self.map_value(*when_true),
+                when_false: self.map_value(*when_false),
+            },
+            AbstractOperation::ScalarClassify {
+                psi_operation,
+                result,
+                value,
+            } => AbstractOperation::ScalarClassify {
+                psi_operation: self.map_op(*psi_operation),
+                result: abstract_operations::AbstractResult {
+                    value: self.map_value(result.value),
+                    scalar_type: result.scalar_type,
+                },
+                value: self.map_value(*value),
+            },
+            AbstractOperation::ScalarDeclassify {
+                psi_operation,
+                result,
+                value,
+            } => AbstractOperation::ScalarDeclassify {
+                psi_operation: self.map_op(*psi_operation),
+                result: abstract_operations::AbstractResult {
+                    value: self.map_value(result.value),
+                    scalar_type: result.scalar_type,
+                },
+                value: self.map_value(*value),
             },
             AbstractOperation::IntegerBitwiseAnd {
                 psi_operation,

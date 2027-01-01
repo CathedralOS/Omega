@@ -703,6 +703,9 @@ pub(crate) fn resolve_element_view(
             | AbstractOperation::IntegerWiden { .. }
             | AbstractOperation::IntegerExactCast { .. }
             | AbstractOperation::ScalarRepresentationView { .. }
+            | AbstractOperation::ScalarSelect { .. }
+            | AbstractOperation::ScalarClassify { .. }
+            | AbstractOperation::ScalarDeclassify { .. }
             | AbstractOperation::IntegerBitwiseAnd { .. }
             | AbstractOperation::IntegerBitwiseOr { .. }
             | AbstractOperation::IntegerBitwiseXor { .. }

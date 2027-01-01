@@ -100,6 +100,9 @@ fn scalar_constant_definitions<'a>(
             | Operation::IntegerWiden { .. }
             | Operation::IntegerExactCast { .. }
             | Operation::ScalarRepresentationView { .. }
+            | Operation::ScalarSelect { .. }
+            | Operation::ScalarClassify { .. }
+            | Operation::ScalarDeclassify { .. }
             | Operation::IntegerBitwiseAnd { .. }
             | Operation::IntegerBitwiseOr { .. }
             | Operation::IntegerBitwiseXor { .. }
@@ -263,6 +266,9 @@ pub(super) fn analyze_shared_borrow_escapes<
                 | Operation::IntegerWiden { .. }
                 | Operation::IntegerExactCast { .. }
                 | Operation::ScalarRepresentationView { .. }
+                | Operation::ScalarSelect { .. }
+                | Operation::ScalarClassify { .. }
+                | Operation::ScalarDeclassify { .. }
                 | Operation::IntegerBitwiseAnd { .. }
                 | Operation::IntegerBitwiseOr { .. }
                 | Operation::IntegerBitwiseXor { .. }
@@ -529,6 +535,9 @@ pub(super) fn collect_constant_aggregate_literals(
         | Operation::IntegerWiden { .. }
         | Operation::IntegerExactCast { .. }
         | Operation::ScalarRepresentationView { .. }
+        | Operation::ScalarSelect { .. }
+        | Operation::ScalarClassify { .. }
+        | Operation::ScalarDeclassify { .. }
         | Operation::IntegerBitwiseAnd { .. }
         | Operation::IntegerBitwiseOr { .. }
         | Operation::IntegerBitwiseXor { .. }
@@ -650,6 +659,9 @@ pub(super) fn collect_constant_aggregate_literals(
             | Operation::IntegerWiden { .. }
             | Operation::IntegerExactCast { .. }
             | Operation::ScalarRepresentationView { .. }
+            | Operation::ScalarSelect { .. }
+            | Operation::ScalarClassify { .. }
+            | Operation::ScalarDeclassify { .. }
             | Operation::IntegerBitwiseAnd { .. }
             | Operation::IntegerBitwiseOr { .. }
             | Operation::IntegerBitwiseXor { .. }
@@ -810,6 +822,9 @@ pub(super) fn collect_constant_aggregate_literals(
             | Operation::IntegerWiden { .. }
             | Operation::IntegerExactCast { .. }
             | Operation::ScalarRepresentationView { .. }
+            | Operation::ScalarSelect { .. }
+            | Operation::ScalarClassify { .. }
+            | Operation::ScalarDeclassify { .. }
             | Operation::IntegerBitwiseAnd { .. }
             | Operation::IntegerBitwiseOr { .. }
             | Operation::IntegerBitwiseXor { .. }
@@ -1003,6 +1018,9 @@ pub(super) fn collect_constant_aggregate_literals(
             | Operation::IntegerWiden { .. }
             | Operation::IntegerExactCast { .. }
             | Operation::ScalarRepresentationView { .. }
+            | Operation::ScalarSelect { .. }
+            | Operation::ScalarClassify { .. }
+            | Operation::ScalarDeclassify { .. }
             | Operation::IntegerBitwiseAnd { .. }
             | Operation::IntegerBitwiseOr { .. }
             | Operation::IntegerBitwiseXor { .. }

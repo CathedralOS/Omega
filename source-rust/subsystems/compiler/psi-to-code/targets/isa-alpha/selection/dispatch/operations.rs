@@ -145,6 +145,14 @@ impl Selector<'_> {
                         .push(Instruction::Mov(Value(destination), Value(*operand)));
                 }
             }
+            Operation::ScalarSelect { .. }
+            | Operation::ScalarClassify { .. }
+            | Operation::ScalarDeclassify { .. } => {
+                return Err(
+                    "Alpha target lacks an admitted DIT/DOIT hardware timing model for secret data"
+                        .to_owned(),
+                );
+            }
             Operation::ScalarRepresentationView {
                 operand,
                 source_type,
@@ -1093,6 +1101,9 @@ impl Selector<'_> {
                     | Operation::BooleanNot { .. }
                     | Operation::IntegerWiden { .. }
                     | Operation::ScalarRepresentationView { .. }
+                    | Operation::ScalarSelect { .. }
+                    | Operation::ScalarClassify { .. }
+                    | Operation::ScalarDeclassify { .. }
                     | Operation::IntegerExactCast { .. }
                     | Operation::Call(_)
                     | Operation::BoundarySettlement(_)

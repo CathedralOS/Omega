@@ -208,6 +208,9 @@ fn record_operation_facts(
         | Operation::IntegerWiden { .. }
         | Operation::IntegerExactCast { .. }
         | Operation::ScalarRepresentationView { .. }
+        | Operation::ScalarSelect { .. }
+        | Operation::ScalarClassify { .. }
+        | Operation::ScalarDeclassify { .. }
         | Operation::IntegerBitwiseAnd { .. }
         | Operation::IntegerBitwiseOr { .. }
         | Operation::IntegerBitwiseXor { .. }

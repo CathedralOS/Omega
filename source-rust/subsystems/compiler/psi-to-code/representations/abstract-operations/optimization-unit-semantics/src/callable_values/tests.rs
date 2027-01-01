@@ -74,6 +74,7 @@ fn function(
         }],
         place_facts: Default::default(),
         inlined_origins: Default::default(),
+        secret_values: Default::default(),
     }
 }
 fn call(id: u64, callee: AbstractCallTarget, arguments: Vec<ValueId>) -> AbstractOperation {

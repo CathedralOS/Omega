@@ -408,6 +408,9 @@ pub(super) fn packed_op_uses_zmm(
         | LegalizedScalarInstructionKind::BooleanNot { .. }
         | LegalizedScalarInstructionKind::IntegerWiden { .. }
         | LegalizedScalarInstructionKind::ScalarRepresentationView { .. }
+        | LegalizedScalarInstructionKind::ScalarSelect { .. }
+        | LegalizedScalarInstructionKind::ScalarClassify { .. }
+        | LegalizedScalarInstructionKind::ScalarDeclassify { .. }
         | LegalizedScalarInstructionKind::IntegerExactCast { .. }
         | LegalizedScalarInstructionKind::Call(_)
         | LegalizedScalarInstructionKind::BoundarySettlement(_)
@@ -1528,6 +1531,9 @@ pub(super) fn instruction_admits_vector_place<'op>(
         | LegalizedScalarInstructionKind::BooleanNot { .. }
         | LegalizedScalarInstructionKind::IntegerWiden { .. }
         | LegalizedScalarInstructionKind::ScalarRepresentationView { .. }
+        | LegalizedScalarInstructionKind::ScalarSelect { .. }
+        | LegalizedScalarInstructionKind::ScalarClassify { .. }
+        | LegalizedScalarInstructionKind::ScalarDeclassify { .. }
         | LegalizedScalarInstructionKind::IntegerExactCast { .. }
         | LegalizedScalarInstructionKind::BoundarySettlement(_)
         | LegalizedScalarInstructionKind::Call(_)

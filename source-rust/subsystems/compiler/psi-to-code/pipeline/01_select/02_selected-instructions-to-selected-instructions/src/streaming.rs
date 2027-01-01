@@ -942,6 +942,31 @@ impl PreparedSelectedOptimization {
         slab: &mut selected_instructions::SelSlab,
     ) -> Result<OptimizedFunctionOutput, SelectedInstructionOptimizationError> {
         slab.clear_retain_capacity();
+        if function.payloads.has_secret_registers() {
+            let instruction_count: u64 = function
+                .blocks
+                .iter()
+                .map(|block| (block.instructions.len() + 1) as u64)
+                .sum();
+            let snapshots = capture_snapshots.then(|| RetainedFunctionStage05Snapshots {
+                initial: function.clone(),
+                initial_value_ranges: selected_value_ranges.clone(),
+                after_addressing: function.clone(),
+                after_addressing_value_ranges: selected_value_ranges.clone(),
+                after_structural: function.clone(),
+                after_structural_value_ranges: selected_value_ranges.clone(),
+                after_pair_rules: None,
+            });
+            return Ok(OptimizedFunctionOutput {
+                function,
+                final_value_ranges: selected_value_ranges,
+                instruction_count,
+                has_structural_changes: false,
+                pair_rule_phase: None,
+                pair_rule_transformations: Vec::new(),
+                snapshots,
+            });
+        }
         let initial_snapshot =
             capture_snapshots.then(|| (function.clone(), selected_value_ranges.clone()));
 

@@ -16,6 +16,11 @@
 // only; instruction encoding and emission live in `isa-aarch64`.
 
 mod constraint_keys;
+pub mod data_oblivious;
+pub use data_oblivious::{
+    Aarch64DitFlagsEffect, Aarch64DitViolation, check_aarch64_dit_instruction,
+    verify_aarch64_dit_function,
+};
 #[path = "abi/frame_protocol.rs"]
 pub mod frame_protocol;
 #[path = "abi/import_thunk.rs"]

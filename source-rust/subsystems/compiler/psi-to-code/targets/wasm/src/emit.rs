@@ -49,6 +49,24 @@ pub struct WasmEmittedOutput {
 pub(crate) fn emit_wasm_module(
     request: WasmEmitRequest<'_>,
 ) -> Result<WasmEmittedOutput, Vec<Diagnostic>> {
+    if request
+        .plan
+        .functions
+        .iter()
+        .any(abstract_operations::AbstractFunction::has_secret_values)
+        || request.plan.operations().any(|operation| {
+            matches!(
+                operation,
+                AbstractOperation::ScalarSelect { .. }
+                    | AbstractOperation::ScalarClassify { .. }
+                    | AbstractOperation::ScalarDeclassify { .. }
+            )
+        })
+    {
+        return Err(vec![Diagnostic::error(
+            "WebAssembly target lacks an admitted data-independent timing (DIT/DOIT) hardware model for secret data",
+        )]);
+    }
     let target = &request.native_target;
     let is_memory64 = target.pointer_size == 8;
     let is_shared = plan_uses_shared_memory(request.plan);

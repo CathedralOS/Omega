@@ -14,6 +14,11 @@
 // `isa-x86_64`, and register allocation/lowering live in the pipeline crates.
 
 mod constraint_keys;
+pub mod data_oblivious;
+pub use data_oblivious::{
+    X86DoitFlagsEffect, X86DoitViolation, check_x86_64_doit_instruction,
+    verify_x86_64_doit_function,
+};
 #[path = "abi/frame_protocol.rs"]
 pub mod frame_protocol;
 #[path = "abi/import_thunk.rs"]

@@ -519,6 +519,9 @@ pub(super) fn inline_call_site_with_scratch(
                 | AbstractOperation::IntegerWiden { .. }
                 | AbstractOperation::IntegerExactCast { .. }
                 | AbstractOperation::ScalarRepresentationView { .. }
+                | AbstractOperation::ScalarSelect { .. }
+                | AbstractOperation::ScalarClassify { .. }
+                | AbstractOperation::ScalarDeclassify { .. }
                 | AbstractOperation::IntegerBitwiseAnd { .. }
                 | AbstractOperation::IntegerBitwiseOr { .. }
                 | AbstractOperation::IntegerBitwiseXor { .. }
@@ -1000,6 +1003,9 @@ pub(super) fn inline_call_site_with_scratch(
                 | AbstractOperation::IntegerWiden { .. }
                 | AbstractOperation::IntegerExactCast { .. }
                 | AbstractOperation::ScalarRepresentationView { .. }
+                | AbstractOperation::ScalarSelect { .. }
+                | AbstractOperation::ScalarClassify { .. }
+                | AbstractOperation::ScalarDeclassify { .. }
                 | AbstractOperation::IntegerBitwiseAnd { .. }
                 | AbstractOperation::IntegerBitwiseOr { .. }
                 | AbstractOperation::IntegerBitwiseXor { .. }
@@ -1361,6 +1367,9 @@ fn substitute_caller_producers_with_map(
                 | AbstractOperation::IntegerWiden { .. }
                 | AbstractOperation::IntegerExactCast { .. }
                 | AbstractOperation::ScalarRepresentationView { .. }
+                | AbstractOperation::ScalarSelect { .. }
+                | AbstractOperation::ScalarClassify { .. }
+                | AbstractOperation::ScalarDeclassify { .. }
                 | AbstractOperation::IntegerBitwiseAnd { .. }
                 | AbstractOperation::IntegerBitwiseOr { .. }
                 | AbstractOperation::IntegerBitwiseXor { .. }
@@ -1851,6 +1860,18 @@ fn substitute_caller_values_with_map(
                 | AbstractOperation::IntegerWiden { operand, .. }
                 | AbstractOperation::IntegerExactCast { operand, .. }
                 | AbstractOperation::ScalarRepresentationView { operand, .. } => sub(operand),
+                AbstractOperation::ScalarClassify { value, .. }
+                | AbstractOperation::ScalarDeclassify { value, .. } => sub(value),
+                AbstractOperation::ScalarSelect {
+                    condition,
+                    when_true,
+                    when_false,
+                    ..
+                } => {
+                    sub(condition);
+                    sub(when_true);
+                    sub(when_false);
+                }
                 AbstractOperation::IntegerShift { value, count, .. } => {
                     sub(value);
                     sub(count);
@@ -2063,6 +2084,9 @@ fn operation_introduced_places(operation: &AbstractOperation, out: &mut Vec<Plac
         | AbstractOperation::IntegerWiden { .. }
         | AbstractOperation::IntegerExactCast { .. }
         | AbstractOperation::ScalarRepresentationView { .. }
+        | AbstractOperation::ScalarSelect { .. }
+        | AbstractOperation::ScalarClassify { .. }
+        | AbstractOperation::ScalarDeclassify { .. }
         | AbstractOperation::IntegerBitwiseAnd { .. }
         | AbstractOperation::IntegerBitwiseOr { .. }
         | AbstractOperation::IntegerBitwiseXor { .. }
@@ -2295,6 +2319,9 @@ pub(super) fn fold_impossible_cpu_feature_probes_with_scratch(
                             | AbstractOperation::IntegerWiden { .. }
                             | AbstractOperation::IntegerExactCast { .. }
                             | AbstractOperation::ScalarRepresentationView { .. }
+                            | AbstractOperation::ScalarSelect { .. }
+                            | AbstractOperation::ScalarClassify { .. }
+                            | AbstractOperation::ScalarDeclassify { .. }
                             | AbstractOperation::IntegerBitwiseAnd { .. }
                             | AbstractOperation::IntegerBitwiseOr { .. }
                             | AbstractOperation::IntegerBitwiseXor { .. }
@@ -2662,6 +2689,9 @@ pub(super) fn merge_trivial_jump_blocks_with_scratch(
                 | AbstractOperation::IntegerWiden { .. }
                 | AbstractOperation::IntegerExactCast { .. }
                 | AbstractOperation::ScalarRepresentationView { .. }
+                | AbstractOperation::ScalarSelect { .. }
+                | AbstractOperation::ScalarClassify { .. }
+                | AbstractOperation::ScalarDeclassify { .. }
                 | AbstractOperation::IntegerBitwiseAnd { .. }
                 | AbstractOperation::IntegerBitwiseOr { .. }
                 | AbstractOperation::IntegerBitwiseXor { .. }

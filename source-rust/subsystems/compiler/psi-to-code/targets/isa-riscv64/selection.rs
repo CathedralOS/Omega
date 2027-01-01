@@ -478,6 +478,9 @@ impl<'a> Selector<'a> {
                 | Kind::BooleanNot { .. }
                 | Kind::IntegerWiden { .. }
                 | Kind::ScalarRepresentationView { .. }
+                | Kind::ScalarSelect { .. }
+                | Kind::ScalarClassify { .. }
+                | Kind::ScalarDeclassify { .. }
                 | Kind::IntegerExactCast { .. }
                 | Kind::BoundarySettlement(_)
                 | Kind::NormalizedForeignCall(_)
@@ -955,6 +958,9 @@ impl<'a> Selector<'a> {
             | kind @ Kind::BooleanNot { .. }
             | kind @ Kind::IntegerWiden { .. }
             | kind @ Kind::ScalarRepresentationView { .. }
+            | kind @ Kind::ScalarSelect { .. }
+            | kind @ Kind::ScalarClassify { .. }
+            | kind @ Kind::ScalarDeclassify { .. }
             | kind @ Kind::IntegerExactCast { .. }
             | kind @ Kind::BoundarySettlement(_)
             | kind @ Kind::SaturatingBinary { .. }

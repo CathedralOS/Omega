@@ -410,6 +410,9 @@ fn record_scalar_def(
         | AbstractOperation::IntegerArithmetic { result, .. }
         | AbstractOperation::TrappingInteger { result, .. }
         | AbstractOperation::WideIntegerConstant { result, .. } => Some(*result),
+        AbstractOperation::ScalarSelect { result, .. }
+        | AbstractOperation::ScalarClassify { result, .. }
+        | AbstractOperation::ScalarDeclassify { result, .. } => Some(result.value),
         AbstractOperation::CallStructural { result, .. } => match result {
             AbstractStructuralCallResult::Scalar(entry) => Some(entry.value),
             AbstractStructuralCallResult::Unit
@@ -1056,6 +1059,9 @@ fn analyze_place_mutability(
                 | AbstractOperation::IntegerWiden { .. }
                 | AbstractOperation::IntegerExactCast { .. }
                 | AbstractOperation::ScalarRepresentationView { .. }
+                | AbstractOperation::ScalarSelect { .. }
+                | AbstractOperation::ScalarClassify { .. }
+                | AbstractOperation::ScalarDeclassify { .. }
                 | AbstractOperation::IntegerBitwiseAnd { .. }
                 | AbstractOperation::IntegerBitwiseOr { .. }
                 | AbstractOperation::IntegerBitwiseXor { .. }
@@ -1376,6 +1382,9 @@ fn try_fold_constant_producer(
         | AbstractOperation::IntegerWiden { .. }
         | AbstractOperation::IntegerExactCast { .. }
         | AbstractOperation::ScalarRepresentationView { .. }
+        | AbstractOperation::ScalarSelect { .. }
+        | AbstractOperation::ScalarClassify { .. }
+        | AbstractOperation::ScalarDeclassify { .. }
         | AbstractOperation::IntegerBitwiseAnd { .. }
         | AbstractOperation::IntegerBitwiseOr { .. }
         | AbstractOperation::IntegerBitwiseXor { .. }
@@ -1925,6 +1934,9 @@ fn collect_runtime_live_places(
                 | AbstractOperation::IntegerWiden { .. }
                 | AbstractOperation::IntegerExactCast { .. }
                 | AbstractOperation::ScalarRepresentationView { .. }
+                | AbstractOperation::ScalarSelect { .. }
+                | AbstractOperation::ScalarClassify { .. }
+                | AbstractOperation::ScalarDeclassify { .. }
                 | AbstractOperation::IntegerBitwiseAnd { .. }
                 | AbstractOperation::IntegerBitwiseOr { .. }
                 | AbstractOperation::IntegerBitwiseXor { .. }
@@ -2034,6 +2046,7 @@ mod tests {
             }],
             place_facts: Default::default(),
             inlined_origins: Default::default(),
+            secret_values: Default::default(),
         }
     }
 

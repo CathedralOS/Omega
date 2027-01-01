@@ -639,6 +639,9 @@ fn invocation(kind: &O) -> CallableValueResult<Option<CallableInvocation<'_>>> {
         | O::IntegerWiden { .. }
         | O::IntegerExactCast { .. }
         | O::ScalarRepresentationView { .. }
+        | O::ScalarSelect { .. }
+        | O::ScalarClassify { .. }
+        | O::ScalarDeclassify { .. }
         | O::IntegerBitwiseAnd { .. }
         | O::IntegerBitwiseOr { .. }
         | O::IntegerBitwiseXor { .. }

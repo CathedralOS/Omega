@@ -354,6 +354,9 @@ fn audit_kind_unsupported_scalars(
         | Kind::BitOp { .. }
         | Kind::IntegerExactCast { .. }
         | Kind::ScalarRepresentationView { .. }
+        | Kind::ScalarSelect { .. }
+        | Kind::ScalarClassify { .. }
+        | Kind::ScalarDeclassify { .. }
         | Kind::TrappingConvert { .. }
         | Kind::SaturatingBinary { .. }
         | Kind::TrappingBinary { .. }
@@ -896,7 +899,18 @@ fn rewrite_kind_scalars(kind: &mut Kind, map: &DenseIdMap<ValueId, ValueId>) {
         | Kind::BitOp { operand, .. }
         | Kind::IntegerExactCast { operand, .. }
         | Kind::ScalarRepresentationView { operand, .. }
+        | Kind::ScalarClassify { value: operand }
+        | Kind::ScalarDeclassify { value: operand }
         | Kind::TrappingConvert { operand, .. } => remap_val(operand, map),
+        Kind::ScalarSelect {
+            condition,
+            when_true,
+            when_false,
+        } => {
+            remap_val(condition, map);
+            remap_val(when_true, map);
+            remap_val(when_false, map);
+        }
         Kind::Call(call) => remap_call_scalars(std::sync::Arc::make_mut(call), map),
         Kind::SaturatingBinary { left, right, .. }
         | Kind::TrappingBinary { left, right, .. }

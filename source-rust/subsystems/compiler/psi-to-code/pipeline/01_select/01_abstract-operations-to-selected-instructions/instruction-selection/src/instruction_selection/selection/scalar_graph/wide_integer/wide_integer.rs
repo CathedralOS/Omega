@@ -838,6 +838,9 @@ pub(crate) fn try_emit(
         | LegalizedScalarInstructionKind::WideIntegerConstant { .. }
         | LegalizedScalarInstructionKind::BooleanNot { .. }
         | LegalizedScalarInstructionKind::ScalarRepresentationView { .. }
+        | LegalizedScalarInstructionKind::ScalarSelect { .. }
+        | LegalizedScalarInstructionKind::ScalarClassify { .. }
+        | LegalizedScalarInstructionKind::ScalarDeclassify { .. }
         | LegalizedScalarInstructionKind::BoundarySettlement(_)
         | LegalizedScalarInstructionKind::NormalizedForeignCall(_)
         | LegalizedScalarInstructionKind::SaturatingBinary { .. }
@@ -1292,6 +1295,9 @@ pub(crate) fn try_emit(
         | LegalizedScalarInstructionKind::BooleanNot { .. }
         | LegalizedScalarInstructionKind::IntegerWiden { .. }
         | LegalizedScalarInstructionKind::ScalarRepresentationView { .. }
+        | LegalizedScalarInstructionKind::ScalarSelect { .. }
+        | LegalizedScalarInstructionKind::ScalarClassify { .. }
+        | LegalizedScalarInstructionKind::ScalarDeclassify { .. }
         | LegalizedScalarInstructionKind::IntegerExactCast { .. }
         | LegalizedScalarInstructionKind::Call(_)
         | LegalizedScalarInstructionKind::BoundarySettlement(_)

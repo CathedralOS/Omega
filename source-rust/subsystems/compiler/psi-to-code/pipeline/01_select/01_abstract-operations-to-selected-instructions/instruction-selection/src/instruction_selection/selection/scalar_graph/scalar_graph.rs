@@ -574,6 +574,7 @@ fn select_function(
     cleanup_scratch.values.pending_blocks.reserve(order.len());
     let mut builder = Builder {
         payloads: Default::default(),
+        secret_values: source.secret_values(),
         source_machine: source.machine,
         inlined_origins,
         environment,
@@ -1447,6 +1448,9 @@ fn select_function(
                 | LegalizedScalarInstructionKind::BooleanNot { .. }
                 | LegalizedScalarInstructionKind::IntegerWiden { .. }
                 | LegalizedScalarInstructionKind::ScalarRepresentationView { .. }
+                | LegalizedScalarInstructionKind::ScalarSelect { .. }
+                | LegalizedScalarInstructionKind::ScalarClassify { .. }
+                | LegalizedScalarInstructionKind::ScalarDeclassify { .. }
                 | LegalizedScalarInstructionKind::IntegerExactCast { .. }
                 | LegalizedScalarInstructionKind::Call(_)
                 | LegalizedScalarInstructionKind::BoundarySettlement(_)
@@ -1622,7 +1626,12 @@ fn select_function(
                             | LegalizedScalarInstructionKind::BitwiseXor { .. }
                             | LegalizedScalarInstructionKind::BitwiseNot { .. }
                             | LegalizedScalarInstructionKind::BitOp { .. }
-                            | LegalizedScalarInstructionKind::Compare { .. } => return Err(invalid()),
+                            | LegalizedScalarInstructionKind::Compare { .. }
+                            | LegalizedScalarInstructionKind::ScalarSelect { .. }
+                            | LegalizedScalarInstructionKind::ScalarClassify { .. }
+                            | LegalizedScalarInstructionKind::ScalarDeclassify { .. } => {
+                                return Err(invalid());
+                            }
                         };
                         if scalar_type.as_checking() != expected_type {
                             return Err(invalid());
@@ -1761,6 +1770,112 @@ fn select_function(
                     | LegalizedScalarInstructionKind::IntegerExactCast { .. }
                     | LegalizedScalarInstructionKind::ScalarRepresentationView { .. } => {
                         integer_conversion::emit(operation, &mut builder, function)?
+                    }
+                    LegalizedScalarInstructionKind::ScalarSelect {
+                        condition,
+                        when_true,
+                        when_false,
+                    } => {
+                        let result = operation
+                            .result
+                            .ok_or_else(SelectedInstructionError::custody)?;
+                        let (_, cond_register, _, cond_type) = builder
+                            .resolve(*condition)
+                            .ok_or_else(SelectedInstructionError::custody)?;
+                        let (_, true_register, _, true_type) = builder
+                            .resolve(*when_true)
+                            .ok_or_else(SelectedInstructionError::custody)?;
+                        let (_, false_register, _, false_type) = builder
+                            .resolve(*when_false)
+                            .ok_or_else(SelectedInstructionError::custody)?;
+                        if !cond_type.is_boolean()
+                            || true_type != result.scalar_type
+                            || false_type != result.scalar_type
+                        {
+                            return Err(SelectedInstructionError::custody());
+                        }
+                        let select_key = builder
+                            .constraints
+                            .select_i64
+                            .ok_or_else(SelectedInstructionError::custody)?;
+                        builder.emit(
+                            SelectedInstructionKind::CompareI64Zero,
+                            builder.constraints.compare_i64_zero,
+                            &[cond_register],
+                            structural::operation_provenance(
+                                operation,
+                                [*condition, *when_true, *when_false, result.value],
+                            ),
+                        )?;
+                        let output = builder.register(
+                            result.value,
+                            result.definition_site,
+                            result.scalar_type,
+                        )?;
+                        if builder.is_secret_value(result.value)
+                            || builder.payloads.is_secret_register(cond_register)
+                            || builder.payloads.is_secret_register(true_register)
+                            || builder.payloads.is_secret_register(false_register)
+                        {
+                            builder.payloads.mark_secret_register(output);
+                        }
+                        builder.emit(
+                            SelectedInstructionKind::SelectI64 {
+                                condition: selected_instructions::SelectI64Condition::NotEqual,
+                            },
+                            select_key,
+                            &[true_register, false_register, output],
+                            value_provenance(result.value),
+                        )?;
+                        output
+                    }
+                    LegalizedScalarInstructionKind::ScalarClassify { value } => {
+                        let result = operation
+                            .result
+                            .ok_or_else(SelectedInstructionError::custody)?;
+                        let (_, src_register, _, src_type) = builder
+                            .resolve(*value)
+                            .ok_or_else(SelectedInstructionError::custody)?;
+                        if src_type != result.scalar_type {
+                            return Err(SelectedInstructionError::custody());
+                        }
+                        let output = builder.register(
+                            result.value,
+                            result.definition_site,
+                            result.scalar_type,
+                        )?;
+                        builder.payloads.mark_secret_register(output);
+                        builder.emit(
+                            SelectedInstructionKind::CopyI64,
+                            builder.constraints.copy_i64,
+                            &[src_register, output],
+                            structural::operation_provenance(operation, [*value, result.value]),
+                        )?;
+                        output
+                    }
+                    LegalizedScalarInstructionKind::ScalarDeclassify { value } => {
+                        let result = operation
+                            .result
+                            .ok_or_else(SelectedInstructionError::custody)?;
+                        let (_, src_register, _, src_type) = builder
+                            .resolve(*value)
+                            .ok_or_else(SelectedInstructionError::custody)?;
+                        if src_type != result.scalar_type {
+                            return Err(SelectedInstructionError::custody());
+                        }
+                        let output = builder.register(
+                            result.value,
+                            result.definition_site,
+                            result.scalar_type,
+                        )?;
+                        // Explicit release: output is public; input `src_register` retains its secrecy.
+                        builder.emit(
+                            SelectedInstructionKind::CopyI64,
+                            builder.constraints.copy_i64,
+                            &[src_register, output],
+                            structural::operation_provenance(operation, [*value, result.value]),
+                        )?;
+                        output
                     }
                     LegalizedScalarInstructionKind::Constant(_)
                         if ieee_float_arithmetic::try_emit_immediate_constant(
@@ -1961,6 +2076,29 @@ fn select_function(
         &mut builder.transport.memory,
     )?;
     let owned_copies = std::mem::take(&mut builder.transport.owned_copies);
+    if !builder.secret_values.is_empty() {
+        for register in &builder.registers {
+            let source_value = match register.origin {
+                VirtualRegisterOrigin::EntryParameter { source_value, .. }
+                | VirtualRegisterOrigin::BlockParameter { source_value, .. }
+                | VirtualRegisterOrigin::InstructionResult { source_value, .. } => {
+                    Some(source_value)
+                }
+                VirtualRegisterOrigin::ActivationOwner
+                | VirtualRegisterOrigin::InstructionScratch { .. }
+                | VirtualRegisterOrigin::StructuralObservation { .. }
+                | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+                | VirtualRegisterOrigin::SpillAddress { .. }
+                | VirtualRegisterOrigin::StructuralParameter { .. }
+                | VirtualRegisterOrigin::AbiTransport { .. } => None,
+            };
+            if let Some(value) = source_value
+                && builder.is_secret_value(value)
+            {
+                builder.payloads.mark_secret_register(register.id);
+            }
+        }
+    }
     let mut selected = SelectedFunction {
         contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
             payloads: builder.payloads,
@@ -2573,6 +2711,7 @@ impl DefinitionScratch {
 
 pub(crate) struct Builder<'a> {
     pub(crate) payloads: selected_instructions::SelectedPayloads,
+    pub(crate) secret_values: &'a [ValueId],
     // Target, ABI, and pre-selection configuration (immutable during lowering).
     pub(crate) source_machine: semantic_vocabulary::MachineId,
     pub(crate) inlined_origins:
@@ -2826,6 +2965,11 @@ impl Builder<'_> {
             .map(|(_, slot, _, integer)| (slot, integer))
     }
 
+    #[inline]
+    pub(crate) fn is_secret_value(&self, value: ValueId) -> bool {
+        self.secret_values.binary_search(&value).is_ok()
+    }
+
     pub(crate) fn register(
         &mut self,
         value: ValueId,
@@ -2844,6 +2988,9 @@ impl Builder<'_> {
             definition_site: Some(site),
             entry_fixed_view: None,
         });
+        if self.is_secret_value(value) {
+            self.payloads.mark_secret_register(id);
+        }
         self.pending_result_origins.push(id);
         Ok(id)
     }

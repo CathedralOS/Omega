@@ -639,6 +639,9 @@ fn compute_function_place_facts_inner(
                 | AbstractOperation::IntegerWiden { .. }
                 | AbstractOperation::IntegerExactCast { .. }
                 | AbstractOperation::ScalarRepresentationView { .. }
+                | AbstractOperation::ScalarSelect { .. }
+                | AbstractOperation::ScalarClassify { .. }
+                | AbstractOperation::ScalarDeclassify { .. }
                 | AbstractOperation::IntegerBitwiseAnd { .. }
                 | AbstractOperation::IntegerBitwiseOr { .. }
                 | AbstractOperation::IntegerBitwiseXor { .. }
@@ -836,6 +839,7 @@ mod tests {
             published_service_ceiling: std::sync::Arc::from([]),
             place_facts: Default::default(),
             inlined_origins: Default::default(),
+            secret_values: Default::default(),
             blocks: vec![AbstractBlock {
                 block: entry_block,
                 parameters: Vec::new(),
@@ -1105,6 +1109,7 @@ mod tests {
             published_service_ceiling: std::sync::Arc::from([]),
             place_facts: Default::default(),
             inlined_origins: Default::default(),
+            secret_values: Default::default(),
             blocks: vec![AbstractBlock {
                 block: entry_block,
                 parameters: Vec::new(),

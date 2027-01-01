@@ -193,6 +193,9 @@ fn instruction_preserves_place(
         | Kind::BooleanNot { .. }
         | Kind::IntegerWiden { .. }
         | Kind::ScalarRepresentationView { .. }
+        | Kind::ScalarSelect { .. }
+        | Kind::ScalarClassify { .. }
+        | Kind::ScalarDeclassify { .. }
         | Kind::IntegerExactCast { .. }
         | Kind::SaturatingBinary { .. }
         | Kind::TrappingBinary { .. }
@@ -548,6 +551,9 @@ fn matching_full_word_field_read(
         | LegalizedScalarInstructionKind::BooleanNot { .. }
         | LegalizedScalarInstructionKind::IntegerWiden { .. }
         | LegalizedScalarInstructionKind::ScalarRepresentationView { .. }
+        | LegalizedScalarInstructionKind::ScalarSelect { .. }
+        | LegalizedScalarInstructionKind::ScalarClassify { .. }
+        | LegalizedScalarInstructionKind::ScalarDeclassify { .. }
         | LegalizedScalarInstructionKind::IntegerExactCast { .. }
         | LegalizedScalarInstructionKind::Call(_)
         | LegalizedScalarInstructionKind::BoundarySettlement(_)

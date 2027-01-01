@@ -179,6 +179,20 @@ pub enum TargetUnitOperation {
         result_home: TargetUnitScalarHomeRequirement,
         operand: TargetUnitScalarArgumentSource,
     },
+    ScalarSelect {
+        result_home: TargetUnitScalarHomeRequirement,
+        condition: TargetUnitScalarArgumentSource,
+        when_true: TargetUnitScalarArgumentSource,
+        when_false: TargetUnitScalarArgumentSource,
+    },
+    ScalarClassify {
+        result_home: TargetUnitScalarHomeRequirement,
+        value: TargetUnitScalarArgumentSource,
+    },
+    ScalarDeclassify {
+        result_home: TargetUnitScalarHomeRequirement,
+        value: TargetUnitScalarArgumentSource,
+    },
     IeeeFloatClassify {
         psi_operation: OperationId,
         boundary: BoundaryMachineId,
@@ -744,6 +758,9 @@ impl TargetUnitOperation {
             | Self::AtomicAccess { .. }
             | Self::IeeeFloatCompare { .. }
             | Self::ScalarRepresentationView { .. }
+            | Self::ScalarSelect { .. }
+            | Self::ScalarClassify { .. }
+            | Self::ScalarDeclassify { .. }
             | Self::IeeeFloatClassify { .. }
             | Self::ProgramImageAddress { .. }
             | Self::MachineAddress { .. }
@@ -1004,6 +1021,9 @@ impl TargetUnitOperation {
             | Self::AtomicAccess { .. }
             | Self::IeeeFloatCompare { .. }
             | Self::ScalarRepresentationView { .. }
+            | Self::ScalarSelect { .. }
+            | Self::ScalarClassify { .. }
+            | Self::ScalarDeclassify { .. }
             | Self::ProgramImageAddress { .. }
             | Self::MachineAddress { .. }
             | Self::NearestIeeeFloatArithmetic { .. }

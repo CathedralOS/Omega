@@ -982,11 +982,56 @@ pub(super) fn lower(
             assert_eq!((caller, site), (machine.id, operation.id));
             event
         }
-        OperationKind::ScalarSelect { .. }
-        | OperationKind::ScalarClassify { .. }
-        | OperationKind::ScalarDeclassify { .. }
-        | OperationKind::ReclassifyStorage { .. } => {
-            Err(LoweringError::UnsupportedSecretOperation(operation.id))
+        OperationKind::ScalarSelect {
+            condition,
+            when_true,
+            when_false,
+        } => {
+            let result = operation
+                .result
+                .scalar()
+                .ok_or(LoweringError::UnsupportedSecretOperation(operation.id))?;
+            Ok(AbstractOperation::ScalarSelect {
+                psi_operation: operation.id,
+                result: result.into(),
+                condition: *condition,
+                when_true: *when_true,
+                when_false: *when_false,
+            })
+        }
+        OperationKind::ScalarClassify { value } => {
+            let result = operation
+                .result
+                .scalar()
+                .ok_or(LoweringError::UnsupportedSecretOperation(operation.id))?;
+            Ok(AbstractOperation::ScalarClassify {
+                psi_operation: operation.id,
+                result: result.into(),
+                value: *value,
+            })
+        }
+        OperationKind::ScalarDeclassify { value, .. } => {
+            let result = operation
+                .result
+                .scalar()
+                .ok_or(LoweringError::UnsupportedSecretOperation(operation.id))?;
+            Ok(AbstractOperation::ScalarDeclassify {
+                psi_operation: operation.id,
+                result: result.into(),
+                value: *value,
+            })
+        }
+        OperationKind::ReclassifyStorage { source } => {
+            let result = operation
+                .result
+                .structural()
+                .ok_or(LoweringError::UnsupportedSecretOperation(operation.id))?;
+            Ok(AbstractOperation::MoveStructuralValue {
+                psi_operation: operation.id,
+                result: result.clone(),
+                source: source.clone(),
+                package_storage_type: None,
+            })
         }
     }
 }

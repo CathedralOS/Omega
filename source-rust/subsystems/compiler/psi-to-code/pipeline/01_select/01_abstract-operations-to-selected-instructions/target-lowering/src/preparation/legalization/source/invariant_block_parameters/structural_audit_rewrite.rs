@@ -454,6 +454,9 @@ pub(super) fn audit_kind_places(
         | Kind::BooleanNot { .. }
         | Kind::IntegerWiden { .. }
         | Kind::ScalarRepresentationView { .. }
+        | Kind::ScalarSelect { .. }
+        | Kind::ScalarClassify { .. }
+        | Kind::ScalarDeclassify { .. }
         | Kind::IntegerExactCast { .. }
         | Kind::SaturatingBinary { .. }
         | Kind::TrappingBinary { .. }
@@ -858,6 +861,9 @@ pub(super) fn rewrite_kind_places(
         | Kind::BooleanNot { .. }
         | Kind::IntegerWiden { .. }
         | Kind::ScalarRepresentationView { .. }
+        | Kind::ScalarSelect { .. }
+        | Kind::ScalarClassify { .. }
+        | Kind::ScalarDeclassify { .. }
         | Kind::IntegerExactCast { .. }
         | Kind::SaturatingBinary { .. }
         | Kind::TrappingBinary { .. }
