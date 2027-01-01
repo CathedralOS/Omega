@@ -848,6 +848,7 @@ public machine check_wave_symbolic(
                     @mutable session.dfs_stack,
                     @mutable session.fx_pool,
                     @mutable session.gs_scratch,
+                    @mutable session.storage_context,
                     @session.result_loan_cache,
                     verdict
                 );
@@ -2492,6 +2493,7 @@ public machine diagnose_bodies_symbolic(
                     @mutable session.dfs_stack,
                     @mutable session.fx_pool,
                     @mutable session.gs_scratch,
+                    @mutable session.storage_context,
                     @session.result_loan_cache,
                     verdict
                 );

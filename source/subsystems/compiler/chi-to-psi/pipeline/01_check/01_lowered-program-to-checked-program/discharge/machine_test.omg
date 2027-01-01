@@ -8845,3 +8845,220 @@ public machine test_p2_calls_auxiliary_gates_twins()
         }
     }
 }
+
+// Verifies cross-wave `session.storage_context.callee_effects` handoff through
+// `check_wave_symbolic` -> `check_machine_symbolic` -> `machine_storage_context_build`:
+// - Wave 0 checks helper `spec_id = 910` (mode 0 writes only field 0; mode 1 writes field 1)
+//   and caches its `CalleeParamEffect` into `session.storage_context.callee_effects`.
+// - Before Wave 1, `program.wave_start`/`program.wave_end` advance to `[1..2)` so Wave 0's
+//   body is outside the live wave window and cannot be re-analyzed directly.
+// - Wave 1 checks caller `spec_id = 911` calling `910(@mutable buf)` while relying on
+//   entry fact `10 < buf.field1`:
+//   - Positive twin (mode 0): ADMITS because cached Wave 0 summary only writes field 0.
+//   - Fail-closed negative twin (mode 1): REFUSES (`CHECK_REFUSAL_ARITHMETIC_OVERFLOW`)
+//     because cached Wave 0 summary writes field 1, invalidating `10 < buf.field1`.
+machine test_cross_wave_callee_effect_cache_handoff_twins()
+    satisfies EffectsAndSyncGateTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    run_cross_wave_case(0u8, true);
+    run_cross_wave_case(1u8, false);
+
+    machine run_cross_wave_case(
+        mode: u8,
+        expect_admitted: bool8
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        match |lp_ir|::lowered_program_create() {
+            |lp_ir|::LoweredProgramCreateOutcome::Failed -> assert_coord(false),
+            |lp_ir|::LoweredProgramCreateOutcome::Ok { program as prog_init } -> run_cross_wave_owned(mode, expect_admitted, move prog_init)
+        };
+    }
+
+    machine run_cross_wave_owned(
+        mode: u8,
+        expect_admitted: bool8,
+        prog_init: |lp_ir|::LoweredProgram
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable program: |lp_ir|::LoweredProgram = move prog_init;
+        run_cross_wave_body(mode, expect_admitted, @mutable program);
+        |lp_ir|::lowered_program_release(move program);
+    }
+
+    machine run_cross_wave_body(
+        mode: u8,
+        expect_admitted: bool8,
+        program: @mutable |lp_ir|::LoweredProgram
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        |lp_ir|::init_lowered_program(program);
+        let mut_ref_ty: u32 = register_storage_test_mut_ref_u64(@mutable program.types.pool);
+
+        // Machine 0 (Wave 0, spec_id 910): helper taking `p: @mutable Buf`, writing field 0 (mode 0) or field 1 (mode 1).
+        let l_helper_p: u32 = |lp_ir|::append_local(program, 1u32, mut_ref_ty, true, true);
+        let b0: u32 = |lp_ir|::append_block(program);
+        |lp_ir|::begin_block_insts(program, b0);
+        let op_hp: u32 = |lp_ir|::append_inst(program, b0, |lp_ir|::OP_PARAM, mut_ref_ty, l_helper_p, 0u32, 0u64);
+        let op_hc: u32 = |lp_ir|::append_inst(program, b0, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, 7u64);
+        let written_field: u64 = match mode == 0u8 {
+            true -> 0u64,
+            false -> 1u64
+        };
+        _ = |lp_ir|::append_inst(program, b0, |lp_ir|::OP_FIELD_WRITE, |lp_ty|::TYPE_UNIT, op_hp, op_hc, written_field);
+        |lp_ir|::set_block_terminator(program, b0, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+        _ = |lp_ir|::append_machine(
+            program,
+            |lp_ir|::LoweredMachine {
+                sym_id: 910u32,
+                spec_id: 910u32,
+                param_start: 0u32,
+                param_count: 1u32,
+                return_type: |lp_ty|::TYPE_UNIT,
+                entry_block: b0,
+                block_start: 0u32,
+                block_count: 1u32,
+                local_start: 0u32,
+                local_count: 1u32,
+                assembly_verbatim: false
+            }
+        );
+
+        // Machine 1 (Wave 1, spec_id 911): caller taking `buf`, borrowing `@mutable buf`, calling 910, then proving `10 < buf.field1`.
+        let l_caller_buf: u32 = |lp_ir|::append_local(program, 2u32, |lp_ty|::TYPE_U64, true, true);
+        let b1: u32 = |lp_ir|::append_block(program);
+        |lp_ir|::begin_block_insts(program, b1);
+        let op_cbuf: u32 = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_LOAD_LOCAL, |lp_ty|::TYPE_U64, l_caller_buf, 0u32, 0u64);
+        let op_cbor: u32 = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_BORROW, mut_ref_ty, op_cbuf, |lp_ty|::REF_ACCESS_MUTABLE, 0u64);
+        let arg_start: u32 = program.arg_count;
+        _ = |lp_ir|::append_arg(program, op_cbor);
+        let op_call: u32 = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_CALL, |lp_ty|::TYPE_UNIT, 910u32, arg_start, 1u64);
+        let op_zero: u32 = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, 0u64);
+        let op_add: u32 = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_ADD, |lp_ty|::TYPE_U64, op_zero, op_zero, 0u64);
+        |lp_ir|::set_block_terminator(program, b1, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+        _ = |lp_ir|::append_machine(
+            program,
+            |lp_ir|::LoweredMachine {
+                sym_id: 911u32,
+                spec_id: 911u32,
+                param_start: 1u32,
+                param_count: 1u32,
+                return_type: |lp_ty|::TYPE_UNIT,
+                entry_block: b1,
+                block_start: 1u32,
+                block_count: 1u32,
+                local_start: 1u32,
+                local_count: 1u32,
+                assembly_verbatim: false
+            }
+        );
+
+        let u64_ity: u32 = intern_u64_ity(@mutable program.wave_tables.body_props);
+        let lit10: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable program.wave_tables.body_props, u64_ity, 10u64, false);
+        let pf1: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 1u64 }];
+        let cur_f1: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+            @mutable program.wave_tables.body_props,
+            |st|::SCALAR_KIND_INTEGER_FIELD,
+            |st|::PLACE_VERSION_CURRENT,
+            0u8,
+            2u64,
+            u64_ity,
+            @pf1[..]
+        );
+        let p_f1_gt10: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable program.wave_tables.body_props, |sa|::PROP_NODE_LESS_THAN, lit10, cur_f1);
+
+        let actuals: [|lp_edges|::Actual; 1] = [|lp_edges|::Actual { kind: |lp_edges|::ACTUAL_PLACE, id: 2u64 }];
+        let empty_reqs: [u32; 0] = [];
+        assert_coord(|lp_edges|::invocation_table_push(
+            @mutable program.wave_tables.invocations,
+            b1,
+            op_call,
+            |lp_edges|::Callee { kind: |lp_edges|::CALLEE_DECLARED, id: 910u64 },
+            @actuals[..],
+            @empty_reqs[..],
+            0u32,
+            0u32,
+            false,
+            false
+        ) != 0u32);
+        assert_coord(push_return_edge(@mutable program.wave_tables, b0) != 0u32);
+        assert_coord(push_entry_knowledge(@mutable program.wave_tables, p_f1_gt10, b1 as u64) != 0u32);
+        assert_coord(push_return_edge(@mutable program.wave_tables, b1) != 0u32);
+        assert_coord(push_storage_safety_obligation(@mutable program.wave_tables, op_add, op_zero, p_f1_gt10) != 0u32);
+
+        assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
+            @mutable program.wave_tables.machine_spans,
+            |sym_tables|::MachineWaveSpan { machine_id: 1u32, edge_start: 0u32, edge_len: 1u32, .. }
+        ));
+        assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
+            @mutable program.wave_tables.machine_spans,
+            |sym_tables|::MachineWaveSpan {
+                machine_id: 2u32,
+                knowledge_start: 0u32,
+                knowledge_len: 1u32,
+                obligation_start: 0u32,
+                obligation_len: 1u32,
+                edge_start: 1u32,
+                edge_len: 1u32,
+                invocation_start: 0u32,
+                invocation_len: 1u32,
+                ..
+            }
+        ));
+        assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+            @mutable program.symbolic_catalog.machine_spans,
+            |prep|::empty_machine_contract_span(1u32)
+        ));
+        assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+            @mutable program.symbolic_catalog.machine_spans,
+            |prep|::empty_machine_contract_span(2u32)
+        ));
+
+        match |disc|::symbolic_discharge_session_create() {
+            |disc|::SymbolicDischargeSessionCreateOutcome::Failed -> assert_coord(false),
+            |disc|::SymbolicDischargeSessionCreateOutcome::Ok { session as sess_init } ->
+                match |cverdict|::verdict_create() {
+                    |cverdict|::VerdictCreateOutcome::Failed -> {
+                        |disc|::symbolic_discharge_session_release(move sess_init);
+                        assert_coord(false);
+                    },
+                    |cverdict|::VerdictCreateOutcome::Ok { verdict as verd_init } -> {
+                        mutable session: |disc|::SymbolicDischargeSession = move sess_init;
+                        mutable verdict: |cverdict|::CheckedProgramVerdict = move verd_init;
+                        let policy: |mach|::MachineCheckPolicy = |mach|::machine_check_policy_default();
+
+                        // Wave 0: [0..1) checks helper `spec_id = 910` and populates `session.storage_context.callee_effects`.
+                        program.wave_start = 0u32;
+                        program.wave_end = 1u32;
+                        let w0: |disc|::WaveCheckOutcome = |disc|::check_wave_symbolic(@$program, @mutable session, 4u64, 0u64, 1u64, policy, @mutable verdict);
+                        assert_coord(w0.ok && w0.status == |disc|::WAVE_CHECK_OK);
+
+                        // Wave 1: [1..2) checks caller `spec_id = 911` after Wave 0 is outside `[wave_start..wave_end)`.
+                        program.wave_start = 1u32;
+                        program.wave_end = 2u32;
+                        let w1: |disc|::WaveCheckOutcome = |disc|::check_wave_symbolic(@$program, @mutable session, 4u64, 1u64, 2u64, policy, @mutable verdict);
+                        match expect_admitted {
+                            true -> {
+                                assert_coord(w1.ok && w1.status == |disc|::WAVE_CHECK_OK);
+                                let fin: |disc|::FinishWavesOutcome = |disc|::finish_waves_symbolic(@$program, @mutable session, @mutable verdict);
+                                assert_coord(fin.admitted && verdict.admitted);
+                            },
+                            false -> {
+                                assert_coord(!w1.ok && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+                            }
+                        };
+
+                        |cverdict|::verdict_release(move verdict);
+                        |disc|::symbolic_discharge_session_release(move session);
+                    }
+                }
+        };
+    }
+}
