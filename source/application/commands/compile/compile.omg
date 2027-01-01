@@ -289,6 +289,19 @@ machine write_compile_report(
     selected_outcome
 }
 
+data ValidatorReportState {
+    active: bool8;
+    failure_reported: bool8;
+    header: |validators|::ValidatorReportHeader;
+    rows: [|sv|::StageValidationRow; 45];
+}
+
+data BatchValidatorFlags [copy] {
+    any_artifact_only: bool8;
+    any_is_package: bool8;
+    validator_failures: u64;
+}
+
 public machine run_build(
     request: |compile|::ProjectBuildRequest,
     names: @|compile|::TargetNames,
@@ -309,24 +322,21 @@ public machine run_build(
     let host_windows: bool8 = is_windows_host();
     let report_target: @[u8] = first_target_label(names);
     let targets: |compile|::RequestedTargets = |compile|::resolve_targets(names);
-    let no_validator_rows: [|sv|::StageValidationRow; 0] = [];
     let selected_outcome: |request_outcome|::CompilerRequestOutcome = match targets {
         |compile|::RequestedTargets::Refused { errors, first } -> blocks? report_refused_targets(names, request, errors, first, report_target, host_windows),
         |compile|::RequestedTargets::Unavailable -> blocks? report_unavailable_targets(request, report_target, host_windows),
         _ ->
             match |compile|::validator_request_active(request) {
                 true -> blocks? run_with_validators(request, targets, inputs, directories, argument, report_target, host_windows, start_ticks),
-                false ->
-                    blocks? execute_project_for_targets(
-                        request,
-                        targets,
-                        inputs,
-                        directories,
-                        argument,
-                        start_ticks,
-                        |validators|::empty_validator_report_header(),
-                        @no_validator_rows[..]
-                    )
+                false -> {
+                    mutable validator_state: ValidatorReportState = ValidatorReportState {
+                        active: false,
+                        failure_reported: false,
+                        header: |validators|::empty_validator_report_header(),
+                        ..
+                    };
+                    blocks? execute_project_for_targets(request, targets, inputs, directories, argument, report_target, start_ticks, @mutable validator_state)
+                }
             }
     };
     selected_outcome
@@ -402,14 +412,13 @@ machine execute_project_for_targets(
     inputs: @|capture|::Inventory,
     directories: @mutable |directory_inputs|::Scope,
     argument: @mutable [u8],
+    report_target: @[u8],
     start_ticks: u64,
-    validator_header: |validators|::ValidatorReportHeader,
-    validator_rows: @[|sv|::StageValidationRow]
+    validator_state: @mutable ValidatorReportState
 ) -> |request_outcome|::CompilerRequestOutcome
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch
     blocks?
     terminates?
-    requires validator_header.row_count <= validator_rows.length
     crashes? Trap
     crashes? Abort
 {
@@ -420,9 +429,9 @@ machine execute_project_for_targets(
         inputs,
         directories,
         argument,
+        report_target,
         @mutable stage_timings,
-        validator_header,
-        validator_rows
+        validator_state
     );
     emit_compile_observations(request, start_ticks, @stage_timings);
     outcome
@@ -444,39 +453,86 @@ machine run_with_validators(
     crashes? Trap
     crashes? Abort
 {
-    mutable target_profiles: [u8; 15];
-    let target_count: u64 = |validators|::resolve_validator_targets(request.mode, targets, |hosted|::HostTarget::profile(), @mutable target_profiles);
     let req: |sv|::StageValidatorRequest = |validators|::request_from_build(request);
-    let mode: u8 = |validators|::mode_reason_for_build(request.mode, false, false);
-    mutable rows: [|sv|::StageValidationRow; 45];
-    |validators|::emit_roster_if_every(req);
-    let evaluated: |validators|::BridgeOutcome = |validators|::evaluate_build(req, @target_profiles[..], target_count, mode, @mutable rows[..]);
-    let outcome: |request_outcome|::CompilerRequestOutcome = match evaluated.status == |validators|::BRIDGE_OK {
-        false -> {
-            |validators|::emit_bridge_timings_count(request.timings && (mode == |validators|::MODE_REASON_NONE || req.named_mask != 0), evaluated.row_count);
-            blocks? report_validator_failure(request, report_target, evaluated, @rows[..], mode, host_windows);
-            |request_outcome|::outcome_reject()
+    mutable validator_state: ValidatorReportState = ValidatorReportState {
+        active: true,
+        failure_reported: false,
+        header: |validators|::ValidatorReportHeader {
+            emit_roster: req.every,
+            mode_reason_code: |validators|::MODE_REASON_NONE,
+            row_count: 0u64
         },
+        ..
+    };
+    |validators|::emit_roster_if_every(req);
+    let non_native_cli_mode: bool8 = request.mode in |compile|::ProjectBuildModeKind::Check || request.mode in |compile|::ProjectBuildModeKind::EmitPsi;
+    let outcome: |request_outcome|::CompilerRequestOutcome = match non_native_cli_mode {
         true -> {
-            let header: |validators|::ValidatorReportHeader = |validators|::ValidatorReportHeader {
-                emit_roster: req.every,
-                mode_reason_code: mode,
-                row_count: evaluated.row_count
-            };
+            mutable target_profiles: [u8; 15];
+            let target_count: u64 = |validators|::resolve_validator_targets(request.mode, targets, |hosted|::HostTarget::profile(), @mutable target_profiles);
+            let mode: u8 = |validators|::mode_reason_for_build(request.mode, false, false);
+            let evaluated: |validators|::BridgeOutcome = |validators|::evaluate_build(
+                req,
+                @target_profiles[..],
+                target_count,
+                mode,
+                @mutable validator_state.rows[..]
+            );
+            match evaluated.status == |validators|::BRIDGE_OK {
+                false -> {
+                    |validators|::emit_bridge_timings_count(
+                        request.timings && (mode == |validators|::MODE_REASON_NONE || req.named_mask != 0),
+                        evaluated.row_count
+                    );
+                    blocks? report_validator_failure(request, report_target, evaluated, @validator_state.rows[..], mode, host_windows);
+                    |request_outcome|::outcome_reject()
+                },
+                true -> {
+                    validator_state.header = |validators|::ValidatorReportHeader {
+                        emit_roster: req.every,
+                        mode_reason_code: mode,
+                        row_count: evaluated.row_count
+                    };
+                    let built: |request_outcome|::CompilerRequestOutcome = blocks? execute_project_for_targets(
+                        request,
+                        targets,
+                        inputs,
+                        directories,
+                        argument,
+                        report_target,
+                        start_ticks,
+                        @mutable validator_state
+                    );
+                    match built.kind == |request_outcome|::OUTCOME_COMPLETE && validator_state.header.row_count <= validator_state.rows.length {
+                        true -> {
+                            |validators|::emit_bridge_timings_count(request.timings, validator_state.header.row_count);
+                            |validators|::emit_validation_rows(
+                                @validator_state.rows[..],
+                                validator_state.header.row_count,
+                                validator_state.header.mode_reason_code
+                            );
+                        },
+                        false -> {}
+                    };
+                    built
+                }
+            }
+        },
+        false -> {
             let built: |request_outcome|::CompilerRequestOutcome = blocks? execute_project_for_targets(
                 request,
                 targets,
                 inputs,
                 directories,
                 argument,
+                report_target,
                 start_ticks,
-                header,
-                @rows[..]
+                @mutable validator_state
             );
-            match built.kind == |request_outcome|::OUTCOME_COMPLETE {
+            match built.kind == |request_outcome|::OUTCOME_COMPLETE && validator_state.header.row_count <= validator_state.rows.length {
                 true -> {
-                    |validators|::emit_bridge_timings_count(request.timings, evaluated.row_count);
-                    |validators|::emit_validation_rows(@rows[..], evaluated.row_count, mode);
+                    |validators|::emit_bridge_timings_count(request.timings, validator_state.header.row_count);
+                    |validators|::emit_validation_rows(@validator_state.rows[..], validator_state.header.row_count, validator_state.header.mode_reason_code);
                 },
                 false -> {}
             };
@@ -589,14 +645,13 @@ machine open_project(
     inputs: @|capture|::Inventory,
     directories: @mutable |directory_inputs|::Scope,
     argument: @mutable [u8],
+    report_target: @[u8],
     output_timings: @mutable |build|::StageTimings,
-    validator_header: |validators|::ValidatorReportHeader,
-    validator_rows: @[|sv|::StageValidationRow]
+    validator_state: @mutable ValidatorReportState
 ) -> |request_outcome|::CompilerRequestOutcome
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
-    requires validator_header.row_count <= validator_rows.length
     crashes? Trap
     crashes? Abort
 {
@@ -635,9 +690,9 @@ machine open_project(
                                         request,
                                         inputs,
                                         directories,
+                                        report_target,
                                         output_timings,
-                                        validator_header,
-                                        validator_rows
+                                        validator_state
                                     ),
                                 false -> {
                                     report_internal_error("destination directory path exceeds hosted argument buffer");
@@ -676,14 +731,13 @@ machine execute_targets(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     directories: @mutable |directory_inputs|::Scope,
+    report_target: @[u8],
     output_timings: @mutable |build|::StageTimings,
-    validator_header: |validators|::ValidatorReportHeader,
-    validator_rows: @[|sv|::StageValidationRow]
+    validator_state: @mutable ValidatorReportState
 ) -> |request_outcome|::CompilerRequestOutcome
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
-    requires validator_header.row_count <= validator_rows.length
     crashes? Trap
     crashes? Abort
 {
@@ -702,10 +756,10 @@ machine execute_targets(
                 request,
                 inputs,
                 directories,
+                report_target,
                 |vm_pages|::as_mut_slice::<BatchWorkspace>(@mutable storage),
                 output_timings,
-                validator_header,
-                validator_rows
+                validator_state
             );
             |vm_pages|::release_plain::<BatchWorkspace>(move storage);
             outcome
@@ -721,15 +775,14 @@ machine execute_targets_with_storage(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     directories: @mutable |directory_inputs|::Scope,
+    report_target: @[u8],
     slots: @mutable [BatchWorkspace],
     output_timings: @mutable |build|::StageTimings,
-    validator_header: |validators|::ValidatorReportHeader,
-    validator_rows: @[|sv|::StageValidationRow]
+    validator_state: @mutable ValidatorReportState
 ) -> |request_outcome|::CompilerRequestOutcome
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
-    requires validator_header.row_count <= validator_rows.length
     crashes? Trap
     crashes? Abort
 {
@@ -746,9 +799,9 @@ machine execute_targets_with_storage(
                 request,
                 inputs,
                 directories,
+                report_target,
                 @mutable slots[0],
-                validator_header,
-                validator_rows
+                validator_state
             );
             output_timings.enabled = slots[0].project.timings.enabled;
             output_timings.open_root_build_ticks = slots[0].project.timings.open_root_build_ticks;
@@ -813,33 +866,20 @@ machine prepare_batch(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     directories: @mutable |directory_inputs|::Scope,
+    report_target: @[u8],
     batch: @mutable BatchWorkspace,
-    validator_header: |validators|::ValidatorReportHeader,
-    validator_rows: @[|sv|::StageValidationRow]
+    validator_state: @mutable ValidatorReportState
 ) -> |request_outcome|::CompilerRequestOutcome
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
-    requires validator_header.row_count <= validator_rows.length
     crashes? Trap
     crashes? Abort
 {
     let selected_outcome: |request_outcome|::CompilerRequestOutcome = match {
         !request.input.saved -> {
             mutable none: [|prefix|::IdentitySlot; 1];
-            blocks? prepare_source_entry(
-                "",
-                @mutable none[..0],
-                entry,
-                directory,
-                targets,
-                request,
-                inputs,
-                directories,
-                batch,
-                validator_header,
-                validator_rows
-            )
+            blocks? prepare_source_entry("", @mutable none[..0], entry, directory, targets, request, inputs, directories, report_target, batch, validator_state)
         },
         !request.input.trusted -> {
             |stderr|::ErrorConsole::write_line("error: saved Psi execution requires --trusted-artifact with the manifest identity supplied by the trusted producer");
@@ -872,9 +912,9 @@ machine prepare_batch(
                                 request,
                                 inputs,
                                 directories,
+                                report_target,
                                 batch,
-                                validator_header,
-                                validator_rows
+                                validator_state
                             )
                         }
                     };
@@ -896,14 +936,13 @@ machine prepare_indexed(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     directories: @mutable |directory_inputs|::Scope,
+    report_target: @[u8],
     batch: @mutable BatchWorkspace,
-    validator_header: |validators|::ValidatorReportHeader,
-    validator_rows: @[|sv|::StageValidationRow]
+    validator_state: @mutable ValidatorReportState
 ) -> |request_outcome|::CompilerRequestOutcome
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
-    requires validator_header.row_count <= validator_rows.length
     crashes? Trap
     crashes? Abort
 {
@@ -918,9 +957,9 @@ machine prepare_indexed(
         request,
         inputs,
         directories,
+        report_target,
         batch,
-        validator_header,
-        validator_rows
+        validator_state
     );
     |index_pages|::release(move active);
     accepted
@@ -933,28 +972,34 @@ machine finish_entry_report(
     manifest: @[u8],
     request: |compile|::ProjectBuildRequest,
     windows: bool8,
-    validator_header: |validators|::ValidatorReportHeader,
-    validator_rows: @[|sv|::StageValidationRow]
+    validator_state: @ValidatorReportState
 ) -> |request_outcome|::CompilerRequestOutcome
     reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::DirectoryEnumeration
     blocks?
     terminates?
-    requires validator_header.row_count <= validator_rows.length
     crashes? Trap
     crashes? Abort
 {
-    let reported: |request_outcome|::CompilerRequestOutcome = blocks? write_compile_report(
-        request.report_arg_index,
-        entry,
-        rows,
-        manifest,
-        request.floor_only,
-        request.verify,
-        windows,
-        validator_header,
-        validator_rows,
-        outcome
-    );
+    let reported: |request_outcome|::CompilerRequestOutcome = match validator_state.failure_reported {
+        true -> outcome,
+        false ->
+            match validator_state.header.row_count <= validator_state.rows.length {
+                true ->
+                    blocks? write_compile_report(
+                        request.report_arg_index,
+                        entry,
+                        rows,
+                        manifest,
+                        request.floor_only,
+                        request.verify,
+                        windows,
+                        validator_state.header,
+                        @validator_state.rows[..],
+                        outcome
+                    ),
+                false -> |request_outcome|::outcome_internal_failure()
+            }
+    };
     blocks? |output|::release(rows, 0);
     reported
 }
@@ -968,14 +1013,13 @@ machine prepare_source_entry(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     directories: @mutable |directory_inputs|::Scope,
+    report_target: @[u8],
     batch: @mutable BatchWorkspace,
-    validator_header: |validators|::ValidatorReportHeader,
-    validator_rows: @[|sv|::StageValidationRow]
+    validator_state: @mutable ValidatorReportState
 ) -> |request_outcome|::CompilerRequestOutcome
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
-    requires validator_header.row_count <= validator_rows.length
     crashes? Trap
     crashes? Abort
 {
@@ -1023,20 +1067,13 @@ machine prepare_source_entry(
                                 request,
                                 inputs,
                                 directories,
-                                @mutable batch.project
+                                report_target,
+                                @mutable batch.project,
+                                validator_state
                             ),
                         |inventory|::Admission::Refused -> |request_outcome|::outcome_reject()
                     };
-                    blocks? finish_entry_report(
-                        outcome,
-                        entry,
-                        @rows[..],
-                        @batch.project.portable.manifest[..],
-                        request,
-                        windows,
-                        validator_header,
-                        validator_rows
-                    )
+                    blocks? finish_entry_report(outcome, entry, @rows[..], @batch.project.portable.manifest[..], request, windows, @$validator_state)
                 }
             }
         }
@@ -1055,7 +1092,9 @@ machine allocate_buffers_and_compile(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     directories: @mutable |directory_inputs|::Scope,
-    project: @mutable |build|::Project
+    report_target: @[u8],
+    project: @mutable |build|::Project,
+    validator_state: @mutable ValidatorReportState
 ) -> |request_outcome|::CompilerRequestOutcome
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     blocks?
@@ -1069,7 +1108,22 @@ machine allocate_buffers_and_compile(
             |request_outcome|::outcome_internal_failure()
         },
         |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
-            blocks? compile_batch(artifact, identity_slots, rows, batch, result, entry, path, request, inputs, directories, project, move owned_slabs)
+            blocks? compile_batch(
+                artifact,
+                identity_slots,
+                rows,
+                batch,
+                result,
+                entry,
+                path,
+                request,
+                inputs,
+                directories,
+                report_target,
+                project,
+                validator_state,
+                move owned_slabs
+            )
         }
     };
     outcome
@@ -1084,14 +1138,13 @@ machine prepare_saved_snapshot(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     directories: @mutable |directory_inputs|::Scope,
+    report_target: @[u8],
     batch: @mutable BatchWorkspace,
-    validator_header: |validators|::ValidatorReportHeader,
-    validator_rows: @[|sv|::StageValidationRow]
+    validator_state: @mutable ValidatorReportState
 ) -> |request_outcome|::CompilerRequestOutcome
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
-    requires validator_header.row_count <= validator_rows.length
     crashes? Trap
     crashes? Abort
 {
@@ -1145,20 +1198,13 @@ machine prepare_saved_snapshot(
                                         request,
                                         inputs,
                                         directories,
-                                        @mutable batch.project
+                                        report_target,
+                                        @mutable batch.project,
+                                        validator_state
                                     ),
                                 |inventory|::Admission::Refused -> |request_outcome|::outcome_reject()
                             };
-                            blocks? finish_entry_report(
-                                outcome,
-                                entry,
-                                @rows[..],
-                                @batch.project.portable.manifest[..],
-                                request,
-                                windows,
-                                validator_header,
-                                validator_rows
-                            )
+                            blocks? finish_entry_report(outcome, entry, @rows[..], @batch.project.portable.manifest[..], request, windows, @$validator_state)
                         }
                     }
                 },
@@ -1183,7 +1229,9 @@ machine compile_batch(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     directories: @mutable |directory_inputs|::Scope,
+    report_target: @[u8],
     project: @mutable |build|::Project,
+    validator_state: @mutable ValidatorReportState,
     owned_root: |page_slabs|::PageStorage
 ) -> |request_outcome|::CompilerRequestOutcome
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
@@ -1265,7 +1313,9 @@ machine compile_batch(
                                                 request,
                                                 inputs,
                                                 directories,
+                                                report_target,
                                                 project,
+                                                validator_state,
                                                 @mutable subject_bytes,
                                                 @mutable library_bytes,
                                                 @mutable storage,
@@ -1398,7 +1448,9 @@ machine compile_batch_in_storage(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     directories: @mutable |directory_inputs|::Scope,
+    report_target: @[u8],
     project: @mutable |build|::Project,
+    validator_state: @mutable ValidatorReportState,
     subject_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     library_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     storage: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
@@ -1438,7 +1490,9 @@ machine compile_batch_in_storage(
                         path,
                         request,
                         inputs,
+                        report_target,
                         project,
+                        validator_state,
                         subject_bytes,
                         library_bytes,
                         storage,
@@ -1454,6 +1508,24 @@ machine compile_batch_in_storage(
     outcome
 }
 
+machine collect_row_profiles(
+    rows: @[|output|::Directory],
+    out_profiles: @mutable [u8],
+    index: u64
+)
+    requires rows.length <= out_profiles.length
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    match index == rows.length {
+        true -> {},
+        false -> {
+            out_profiles[index] = rows[index].target;
+            collect_row_profiles(rows, out_profiles, index + 1u64)
+        }
+    };
+}
+
 machine compile_loaded_batch(
     artifact: @[u8],
     identity_slots: @mutable [|prefix|::IdentitySlot],
@@ -1464,7 +1536,9 @@ machine compile_loaded_batch(
     path: @[u8],
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
+    report_target: @[u8],
     project: @mutable |build|::Project,
+    validator_state: @mutable ValidatorReportState,
     subject_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     library_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     storage: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
@@ -1492,6 +1566,8 @@ machine compile_loaded_batch(
                 false -> |request_outcome|::outcome_internal_failure(),
                 true -> {
                     mutable failed: [bool8; 15];
+                    mutable batch_verdicts: [|validators|::RetainedTargetVerdicts; 15];
+                    mutable validator_flags: BatchValidatorFlags = BatchValidatorFlags { .. };
                     let count: u64 = blocks? run_plan_targets(
                         artifact,
                         identity_slots,
@@ -1509,7 +1585,9 @@ machine compile_loaded_batch(
                         windows,
                         workspace,
                         slabs,
-                        @mutable failed[..]
+                        @mutable failed[..],
+                        @mutable batch_verdicts[..],
+                        @mutable validator_flags
                     );
                     match batch && !request.input.saved && count > 0 {
                         true -> {
@@ -1524,6 +1602,50 @@ machine compile_loaded_batch(
                     };
                     match {
                         count > 0 -> |request_outcome|::outcome_reject(),
+                        validator_state.active && request.mode in |compile|::ProjectBuildModeKind::Build -> {
+                            mutable target_profiles: [u8; 15];
+                            collect_row_profiles(@rows[..], @mutable target_profiles[..], 0u64);
+                            let req: |sv|::StageValidatorRequest = |validators|::request_from_build(request);
+                            let mode_reason: u8 = |validators|::mode_reason_for_build(
+                                request.mode,
+                                validator_flags.any_artifact_only,
+                                validator_flags.any_is_package
+                            );
+                            let evaluated: |validators|::BridgeOutcome = |validators|::evaluate_build_with_verdicts(
+                                req,
+                                @target_profiles[..],
+                                @batch_verdicts[..],
+                                rows.length,
+                                mode_reason,
+                                @mutable validator_state.rows[..]
+                            );
+                            match evaluated.status == |validators|::BRIDGE_OK {
+                                false -> {
+                                    |validators|::emit_bridge_timings_count(
+                                        request.timings && (mode_reason == |validators|::MODE_REASON_NONE || req.named_mask != 0),
+                                        evaluated.row_count
+                                    );
+                                    blocks? report_validator_failure(
+                                        request,
+                                        report_target,
+                                        evaluated,
+                                        @validator_state.rows[..],
+                                        mode_reason,
+                                        is_windows_host()
+                                    );
+                                    validator_state.failure_reported = true;
+                                    |request_outcome|::outcome_reject()
+                                },
+                                true -> {
+                                    validator_state.header = |validators|::ValidatorReportHeader {
+                                        emit_roster: req.every,
+                                        mode_reason_code: mode_reason,
+                                        row_count: evaluated.row_count
+                                    };
+                                    |request_outcome|::outcome_complete()
+                                }
+                            }
+                        },
                         request.mode in |compile|::ProjectBuildModeKind::EmitPsi ->
                             match blocks? |build|::save_portable(project, @bytes[artifact_end..], @rows[..], request.psi) {
                                 true -> |request_outcome|::outcome_complete(),
@@ -1614,12 +1736,15 @@ machine run_plan_targets(
     windows: BatchWindows,
     workspace: @mutable |frontend|::Stage06Workspace,
     slabs: @mutable |build|::BatchStorage,
-    failed: @mutable [bool8]
+    failed: @mutable [bool8],
+    batch_verdicts: @mutable [|validators|::RetainedTargetVerdicts],
+    validator_flags: @mutable BatchValidatorFlags
 ) -> u64
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     requires rows.length <= 15
     requires rows.length <= failed.length
+    requires rows.length <= batch_verdicts.length
     terminates?
     crashes? Trap
     crashes? Abort
@@ -1646,6 +1771,8 @@ machine run_plan_targets(
                 @mutable bytes[end..],
                 slabs,
                 failed,
+                batch_verdicts,
+                validator_flags,
                 0,
                 0
             )
@@ -1670,6 +1797,8 @@ machine plan_targets(
     retained_bytes: @mutable [u8],
     slabs: @mutable |build|::BatchStorage,
     failed: @mutable [bool8],
+    batch_verdicts: @mutable [|validators|::RetainedTargetVerdicts],
+    validator_flags: @mutable BatchValidatorFlags,
     index: u64,
     failures: u64
 ) -> u64
@@ -1678,6 +1807,7 @@ machine plan_targets(
     requires failures <= index
     requires index <= rows.length
     requires rows.length <= failed.length
+    requires rows.length <= batch_verdicts.length
     terminates?
     crashes? Trap
     crashes? Abort
@@ -1699,7 +1829,8 @@ machine plan_targets(
                     report_preparation(@rows[index], |staged|::Preparation::Unavailable, entry, path, request.verbose);
                     false
                 },
-                request.input.saved -> blocks? |build|::compile_saved(project, workspace, @rows[index], batch, artifact, identity_slots, request.input.identity),
+                request.input.saved ->
+                    blocks? |build|::compile_saved(project, workspace, @rows[index], batch, artifact, identity_slots, request.input.identity, request),
                 _ ->
                     match result {
                         |staged|::Preparation::Ready { root_end, name_start, end } ->
@@ -1731,8 +1862,29 @@ machine plan_targets(
                         }
                     }
             };
-            let target_ok: bool8 = ok;
-            match target_ok && !request.input.saved && request.mode in |compile|::ProjectBuildModeKind::Check {
+            let obs: |build|::TargetValidatorObservation = project.last_target_validator;
+            batch_verdicts[index] = match obs.recorded {
+                true ->
+                    |validators|::retained_verdicts_from_capture(
+                        obs.verdicts.available,
+                        obs.verdicts.object_binding_ok,
+                        obs.verdicts.root_target_op_ok,
+                        obs.verdicts.root_fixed_frame_ok,
+                        obs.verdicts.root_fact_transport_ok
+                    ),
+                false -> |validators|::unavailable_retained_verdicts()
+            };
+            validator_flags.any_artifact_only = validator_flags.any_artifact_only || obs.artifact_only;
+            validator_flags.any_is_package = validator_flags.any_is_package || obs.is_package_product;
+            let validator_only_rejection: bool8 = !ok && obs.validator_rejected;
+            match validator_only_rejection {
+                true -> {
+                    validator_flags.validator_failures = validator_flags.validator_failures +| 1u64;
+                },
+                false -> {}
+            };
+            let target_ok: bool8 = ok || validator_only_rejection;
+            match ok && !request.input.saved && request.mode in |compile|::ProjectBuildModeKind::Check {
                 true -> {
                     let selected: u64 = selected_file_count(project, slabs);
                     match selected > 0 {
@@ -1776,6 +1928,8 @@ machine plan_targets(
                         retained_bytes,
                         slabs,
                         failed,
+                        batch_verdicts,
+                        validator_flags,
                         index + 1,
                         failures
                     ),
@@ -1798,6 +1952,8 @@ machine plan_targets(
                         retained_bytes,
                         slabs,
                         failed,
+                        batch_verdicts,
+                        validator_flags,
                         index + 1,
                         failures + 1
                     )
