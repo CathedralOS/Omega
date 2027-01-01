@@ -1,4 +1,5 @@
 use goals.omg;
+use goals_symbolic.omg as g_sym;
 use knowledge_index.omg as knowledge;
 use verification.omg;
 use {compiler_foundation}/semantic-records/scalars/scalars.omg;
@@ -1026,6 +1027,123 @@ machine test_trail_alpha_and_derive()
                             |prover|::prover_pool_release(move pool);
                         }
                     }
+            }
+    };
+}
+
+public machine test_guided_counterexample_pre_split_refutation_twins()
+    satisfies SymbolicVerificationTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } ->
+            match |g_sym|::discharge_scratch_create() {
+                |g_sym|::DischargeScratchCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move arena_init);
+                    crash Trap;
+                },
+                |g_sym|::DischargeScratchCreateOutcome::Ok { scratch as d_scratch_init } -> {
+                    mutable prop_arena: |sa|::SymbolicPropArena = move arena_init;
+                    mutable d_scratch: |g_sym|::DischargeScratch = move d_scratch_init;
+                    let empty_u32: [u32; 0] = [];
+                    let u8_ty: u32 = |sa|::symbolic_arena_intern_int_type(
+                        @mutable prop_arena,
+                        |sa|::IntTypeRow {
+                            carrier: |lp_val|::INT_CARRIER_FIXED,
+                            sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                            bits: 8u16
+                        }
+                    );
+                    let u8_sty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                        @mutable prop_arena,
+                        |sa|::ScalarTypeRow {
+                            kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                            int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                            int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                            float_format: 0u8,
+                            int_bits: 8u16,
+                            callable_contract_id: 0u64
+                        }
+                    );
+                    let v1: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable prop_arena, 1u32, u8_sty);
+                    let c2: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable prop_arena, u8_ty, 2u64, false);
+                    let c4: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable prop_arena, u8_ty, 4u64, false);
+                    let c5: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable prop_arena, u8_ty, 5u64, false);
+                    let c9: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable prop_arena, u8_ty, 9u64, false);
+                    let c10: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable prop_arena, u8_ty, 10u64, false);
+                    let v1_lt_5: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable prop_arena, |sa|::PROP_NODE_LESS_THAN, v1, c5);
+                    let v1_lt_10: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable prop_arena, |sa|::PROP_NODE_LESS_THAN, v1, c10);
+                    let v1_eq_2: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable prop_arena, |sa|::PROP_NODE_EQUAL, v1, c2);
+                    let v1_eq_4: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable prop_arena, |sa|::PROP_NODE_EQUAL, v1, c4);
+                    let v1_eq_9: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable prop_arena, |sa|::PROP_NODE_EQUAL, v1, c9);
+                    let valid_disj_members: [u32; 2] = [v1_eq_2, v1_eq_4];
+                    let bad_disj_members: [u32; 2] = [v1_eq_2, v1_eq_9];
+                    let valid_disj: u32 = |sa|::symbolic_arena_intern_disjunction(@mutable prop_arena, @valid_disj_members[..]);
+                    let bad_disj: u32 = |sa|::symbolic_arena_intern_disjunction(@mutable prop_arena, @bad_disj_members[..]);
+
+                    // Twin 1 (unprovable): `v1 < 10 |- v1 < 5` MUST be refuted by guided CE.
+                    let assump_lt_10: [u32; 1] = [v1_lt_10];
+                    assert_sym_verify(|g_sym|::try_guided_counterexample_refutation(
+                        @prop_arena,
+                        v1_lt_5,
+                        @assump_lt_10[..],
+                        @empty_u32[..],
+                        4u64,
+                        @mutable d_scratch.guided_scratch
+                    ));
+
+                    // Twin 2 (valid): `v1 < 5 |- v1 < 10` MUST NOT be falsely refuted.
+                    let assump_lt_5: [u32; 1] = [v1_lt_5];
+                    assert_sym_verify(!|g_sym|::try_guided_counterexample_refutation(
+                        @prop_arena,
+                        v1_lt_10,
+                        @assump_lt_5[..],
+                        @empty_u32[..],
+                        4u64,
+                        @mutable d_scratch.guided_scratch
+                    ));
+
+                    // Twin 3 (valid disjunction): `(v1 == 2 || v1 == 4) |- v1 < 10` MUST NOT be falsely refuted.
+                    let assump_valid_disj: [u32; 1] = [valid_disj];
+                    assert_sym_verify(!|g_sym|::try_guided_counterexample_refutation(
+                        @prop_arena,
+                        v1_lt_10,
+                        @assump_valid_disj[..],
+                        @empty_u32[..],
+                        4u64,
+                        @mutable d_scratch.guided_scratch
+                    ));
+
+                    // Twin 4 (unprovable disjunction): `(v1 == 2 || v1 == 9) |- v1 < 5` MUST be refuted.
+                    let assump_bad_disj: [u32; 1] = [bad_disj];
+                    assert_sym_verify(|g_sym|::try_guided_counterexample_refutation(
+                        @prop_arena,
+                        v1_lt_5,
+                        @assump_bad_disj[..],
+                        @empty_u32[..],
+                        4u64,
+                        @mutable d_scratch.guided_scratch
+                    ));
+
+                    // Twin 5 (fail-closed foreign prop): unknown goal handle MUST NOT falsely refute.
+                    assert_sym_verify(!|g_sym|::try_guided_counterexample_refutation(
+                        @prop_arena,
+                        9999u32,
+                        @assump_lt_10[..],
+                        @empty_u32[..],
+                        4u64,
+                        @mutable d_scratch.guided_scratch
+                    ));
+
+                    |g_sym|::discharge_scratch_clear(@mutable d_scratch);
+                    assert_sym_verify(d_scratch.guided_ce_refutations == 0u64);
+                    |g_sym|::discharge_scratch_release(move d_scratch);
+                    |sa|::symbolic_arena_release(move prop_arena);
+                }
             }
     };
 }
