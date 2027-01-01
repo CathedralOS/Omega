@@ -142,15 +142,21 @@ pub(super) fn verified_descriptor_length_load(
     let ScalarType::Integer(word) = register.scalar_type else {
         return None;
     };
+    let scratch = matches!(
+        register.origin,
+        VirtualRegisterOrigin::InstructionScratch { instruction, operand }
+            if instruction == load.id && operand == length_operand as u16
+    );
+    let observation = matches!(
+        register.origin,
+        VirtualRegisterOrigin::StructuralObservation { instruction, place: observed, byte_offset: 8 }
+            if instruction == load.id && observed == place
+    );
     if contract.parameters.get(parameter_index)?.semantic.place != place
         || word.bits() != Some(64)
         || word.sign() != IntegerSign::Unsigned
         || word.is_address()
-        || !matches!(
-            register.origin,
-            VirtualRegisterOrigin::InstructionScratch { instruction, operand }
-                if instruction == load.id && operand == length_operand as u16
-        )
+        || !(scratch || observation)
     {
         return None;
     }
@@ -767,6 +773,63 @@ mod tests {
         let defs = run(&preheader_hoisted_plan, &function);
         assert!(defs.hoisted.is_empty());
         assert_eq!(defs.forwarded, vec![(machine, second_len, first_len)]);
+
+        // An outlined x86 add consumes the descriptor word without a scalar source id.
+        let observation = |observed_place, byte_offset, instruction| {
+            use crate::fact_transport::{
+                ExactArithmeticKind, ExactOperationTokenRecord, SelectedExactTokenRecord,
+                reconcile_selected_tokens_with_provenance,
+            };
+            let plan = make_plan(
+                SelectedInstructionKind::Load64 { byte_offset: 8 },
+                VirtualRegisterOrigin::StructuralObservation {
+                    instruction,
+                    place: observed_place,
+                    byte_offset,
+                },
+            );
+            let definitions = run(&plan, &function);
+            let sources = crate::fact_transport::selected_tokens::exact_operand_sources(
+                plan.function(machine).unwrap(),
+                machine,
+                &definitions,
+            );
+            let original = ExactOperationTokenRecord {
+                machine,
+                operator: ExactArithmeticKind::Add,
+                obligation: semantic_vocabulary::ObligationId::new(4).unwrap(),
+                accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes(
+                    [4; 32],
+                ),
+                left_value: Some(ValueId::new(15).unwrap()),
+                right_value: Some(first_len),
+            };
+            let selected = SelectedExactTokenRecord {
+                record: ExactOperationTokenRecord {
+                    right_value: sources[len_vreg.0 as usize],
+                    ..original
+                },
+                literals: [None, None],
+            };
+            reconcile_selected_tokens_with_provenance(
+                &[original],
+                &[],
+                &definitions,
+                &[],
+                &[],
+                vec![selected],
+                true,
+            )
+        };
+        for invalid in [
+            observation(place, 0, load_id),
+            observation(PlaceId::new(99).unwrap(), 8, load_id),
+            observation(place, 8, ret_id),
+        ] {
+            assert_eq!(invalid.silent_substitution_count(), 1);
+        }
+        let valid = observation(place, 8, load_id);
+        assert!(valid.is_clean(true), "{:?}", valid.violations);
 
         // A verified entry-block InstructionScratch length load maps to the same canonical value.
         let entry_scratch_plan = make_plan(

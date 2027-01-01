@@ -76,7 +76,7 @@ pub(super) fn collect_legalized_exact_tokens(
         // predecessor changes. A snapshot captured here can outlive the record.
         for block in &function.blocks {
             let rows = block.instructions;
-            collect_field_reads(function.machine, rows, &mut definitions.forwarded);
+            collect_field_reads(function.machine, rows, &mut definitions.repeated_fields);
             for (establish, read) in rows.iter().zip(rows.iter().skip(1)) {
                 if let Some((captured, original)) = initial_field_snapshot(module, establish, read)
                 {
@@ -278,6 +278,10 @@ pub(super) fn collect_legalized_exact_tokens(
         (row.token.machine, row.value)
     });
     sort_if_needed(&mut definitions.hoisted);
+    sort_if_needed(&mut definitions.repeated_fields);
+    definitions
+        .forwarded
+        .extend_from_slice(&definitions.repeated_fields);
     sort_if_needed(&mut definitions.forwarded);
     (tokens, retained_proofs, definitions, origin_obligations)
 }
