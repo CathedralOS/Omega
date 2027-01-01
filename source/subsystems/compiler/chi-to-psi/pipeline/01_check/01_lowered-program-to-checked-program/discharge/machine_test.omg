@@ -1152,6 +1152,16 @@ machine populate_unproved_index_read_case(
     let sty: u32 = intern_u64_sty(@mutable program.wave_tables.body_props);
     let ity: u32 = intern_u64_ity(@mutable program.wave_tables.body_props);
     let unproved_goal: u32 = intern_lt_const(@mutable program.wave_tables.body_props, sty, ity, 1u32, 100u64);
+    populate_index_read_case(program, unproved_goal, 0u32)
+}
+
+machine populate_index_read_case(
+    program: @mutable |lp_ir|::LoweredProgram,
+    goal: u32,
+    knowledge_count: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
     let pt_b1: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
         kind: |lp_obl|::PT_BLOCK_ENTRY,
         primary_id: 1u64,
@@ -1177,11 +1187,11 @@ machine populate_unproved_index_read_case(
             primary_id: 1u64,
             secondary_id: 0u64,
             aux_tag: 0u8,
-            aux_id: unproved_goal as u64,
+            aux_id: goal as u64,
             created_at: pt_b1
         }
     );
-    let reqs: [u32; 1] = [unproved_goal];
+    let reqs: [u32; 1] = [goal];
     let req_obls: [u32; 1] = [coll_obl];
     let ok2: bool8 = coll_obl == 1u32 && |sym_tables|::wave_tables_push_collection_contract(
         @mutable program.wave_tables,
@@ -1209,7 +1219,7 @@ machine populate_unproved_index_read_case(
             value_start: 0u32,
             value_len: 2u32,
             knowledge_start: 0u32,
-            knowledge_len: 0u32,
+            knowledge_len: knowledge_count,
             place_start: 0u32,
             place_len: 1u32,
             obligation_start: 0u32,
@@ -9605,9 +9615,218 @@ public trait ViewCapacityTests {
         crashes? Trap;
 }
 
+public trait WaveBoundsTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+// At the child-selection join either child can be largest. Only the right
+// child's strict guard differs between the two incoming fact sets.
+machine check_sift_down(
+    strict: bool8
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lp_ir|::lowered_program_create() {
+        |lp_ir|::LoweredProgramCreateOutcome::Failed -> assert_coord(false),
+        |lp_ir|::LoweredProgramCreateOutcome::Ok { program as created } -> {
+            mutable program: |lp_ir|::LoweredProgram = move created;
+            let arena: @mutable |sa|::SymbolicPropArena = @mutable program.wave_tables.body_props;
+            let integer: u32 = intern_u64_ity(arena);
+            let scalar: u32 = intern_u64_sty(arena);
+            let selected: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 1u32, scalar);
+            let size: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 2u32, scalar);
+            let tail: u32 = snapshot_field(1u64, arena, 1u64, integer);
+            let one: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, integer, 1u64, false);
+            let left: u32 = |sa|::symbolic_arena_intern_scalar_binary(arena, |st|::SCALAR_KIND_EXACT_SUBTRACT, size, tail, integer);
+            let after_left: u32 = |sa|::symbolic_arena_intern_scalar_binary(arena, |st|::SCALAR_KIND_EXACT_SUBTRACT, tail, one, integer);
+            let right: u32 = |sa|::symbolic_arena_intern_scalar_binary(arena, |st|::SCALAR_KIND_EXACT_SUBTRACT, size, after_left, integer);
+            let length: u32 = snapshot_extent(arena, 1u64, integer);
+            let guard: u8 = match strict {
+                true -> |sa|::PROP_NODE_LESS_THAN,
+                false -> |sa|::PROP_NODE_LESS_OR_EQUAL
+            };
+            let right_path: [u32; 2] = [
+                |sa|::symbolic_arena_intern_scalar_relation(arena, guard, one, tail),
+                |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, selected, right)
+            ];
+            let choices: [u32; 2] = [
+                |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, selected, left),
+                |sa|::symbolic_arena_intern_conjunction(arena, @right_path[..])
+            ];
+            let facts: [u32; 4] = [
+                |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, size, length),
+                |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, tail, size),
+                |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, one, tail),
+                |sa|::symbolic_arena_intern_disjunction(arena, @choices[..])
+            ];
+            let premise: u32 = |sa|::symbolic_arena_intern_conjunction(arena, @facts[..]);
+            let goal: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_THAN, selected, length);
+            assert_coord(push_entry_knowledge(@mutable program.wave_tables, premise, 1u64) == 1u32);
+            assert_coord(populate_index_read_case(@mutable program, goal, 1u32));
+            run_single_wave_expect(@program, strict, |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+            |lp_ir|::lowered_program_release(move program);
+        }
+    };
+}
+
+public machine test_sift_down_bounds()
+    satisfies WaveBoundsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    check_sift_down(true);
+    check_sift_down(false);
+}
+
+data CallProof [copy] {
+    premise: u32;
+    goal: u32;
+}
+
+machine span_product(
+    arena: @mutable |sa|::SymbolicPropArena,
+    span: u64,
+    pages: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let integer: u32 = intern_u64_ity(arena);
+    let count: u32 = snapshot_field(1u64, arena, span, integer);
+    let total: u32 = snapshot_field(2u64, arena, span, integer);
+    let stride: u32 = snapshot_field(3u64, arena, pages, integer);
+    let bytes: u32 = |sa|::symbolic_arena_intern_math_embed(arena, total);
+    let elements: u32 = |sa|::symbolic_arena_intern_math_embed(arena, count);
+    let width: u32 = |sa|::symbolic_arena_intern_math_embed(arena, stride);
+    let product: u32 = |sa|::symbolic_arena_intern_math_binary(arena, |st|::MATH_KIND_MULTIPLY, elements, width);
+    |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_EQUAL, bytes, product)
+}
+
+data SpanGuards [copy] {
+    case Both;
+    case AlignmentOnly;
+    case ProductOnly;
+}
+
+data RecordCall [copy] {
+    case Clear(guards: SpanGuards);
+    case View(guarded: bool8, same_field: bool8);
+}
+
+// checked_mul_accum promises the byte count only on success. The call
+// reverses the two record roots, so its contract must bind both arguments.
+machine clear_aligned_proof(
+    program: @mutable |lp_ir|::LoweredProgram,
+    guards: SpanGuards
+) -> CallProof
+    reaches |virtual_memory|::OsPageMemory
+{
+    let arena: @mutable |sa|::SymbolicPropArena = @mutable program.wave_tables.body_props;
+    let integer: u32 = intern_u64_ity(arena);
+    let success: u32 = snapshot_field(4u64, arena, 1u64, integer);
+    let zero: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, integer, 0u64, false);
+    let address_bits: u32 = snapshot_field(5u64, arena, 1u64, integer);
+    let alignment: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, integer, 8u64, false);
+    let remainder: u32 = |sa|::symbolic_arena_intern_scalar_binary(arena, |st|::SCALAR_KIND_EXACT_REMAINDER, address_bits, alignment, integer);
+    let aligned: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, remainder, zero);
+    let alternatives: [u32; 2] = [
+        |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, success, zero),
+        span_product(arena, 1u64, 2u64)
+    ];
+    let contract: u32 = |sa|::symbolic_arena_intern_disjunction(arena, @alternatives[..]);
+    let succeeded: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_THAN, zero, success);
+    let facts: [u32; 3] = [aligned, contract, succeeded];
+    let premise: u32 = match guards {
+        SpanGuards::Both -> |sa|::symbolic_arena_intern_conjunction(arena, @facts[..]),
+        SpanGuards::AlignmentOnly -> |sa|::symbolic_arena_intern_conjunction(arena, @facts[0..2]),
+        SpanGuards::ProductOnly -> |sa|::symbolic_arena_intern_conjunction(arena, @facts[1..3])
+    };
+    let catalog: @mutable |sa|::SymbolicPropArena = @mutable program.symbolic_catalog.contract_props;
+    let carrier: u32 = intern_u64_ity(catalog);
+    let base: u32 = snapshot_field(5u64, catalog, 2u64, carrier);
+    let embedded: u32 = |sa|::symbolic_arena_intern_math_embed(catalog, base);
+    let divisor: u32 = |sa|::symbolic_arena_intern_math_literal_inline(catalog, 8u64, false);
+    let residue: u32 = |sa|::symbolic_arena_intern_math_binary(catalog, |st|::MATH_KIND_REMAINDER, embedded, divisor);
+    let origin: u32 = |sa|::symbolic_arena_intern_math_literal_inline(catalog, 0u64, false);
+    let requirements: [u32; 2] = [
+        span_product(catalog, 2u64, 1u64),
+        |sa|::symbolic_arena_intern_math_relation(catalog, |sa|::PROP_NODE_MATH_EQUAL, residue, origin)
+    ];
+    let goal: u32 = |sa|::symbolic_arena_intern_conjunction(catalog, @requirements[..]);
+    CallProof { premise: premise, goal: goal }
+}
+
+public machine test_clear_aligned_bounds()
+    satisfies WaveBoundsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    check_record_call(RecordCall::Clear { guards: SpanGuards::Both }, true);
+    check_record_call(RecordCall::Clear { guards: SpanGuards::AlignmentOnly }, false);
+    check_record_call(RecordCall::Clear { guards: SpanGuards::ProductOnly }, false);
+}
+
+machine view_capacity_proof(
+    program: @mutable |lp_ir|::LoweredProgram,
+    guarded: bool8,
+    same_field: bool8
+) -> CallProof
+    reaches |virtual_memory|::OsPageMemory
+{
+    let arena: @mutable |sa|::SymbolicPropArena = @mutable program.wave_tables.body_props;
+    let integer: u32 = intern_u64_ity(arena);
+    let scalar: u32 = intern_u64_sty(arena);
+    let capacity: u32 = snapshot_field(11u64, arena, 1u64, integer);
+    let field: u64 = match same_field {
+        true -> 21u64,
+        false -> 22u64
+    };
+    let path: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 21u64 }];
+    let actual: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: field }];
+    let extent: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(arena, |st|::SCALAR_KIND_VIEW_EXTENT, 0u8, 0u8, 2u64, integer, @path[..]);
+
+    let projected: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(arena, |st|::SCALAR_KIND_VIEW_EXTENT, 0u8, 0u8, 3u64, integer, @path[0u64..0u64]);
+    let count: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 1u32, scalar);
+    let length: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 2u32, scalar);
+    // The sibling is strictly too short. Using its extent must fail even though
+    // the guard or entry contract establishes enough space in field 21.
+    let sibling_path: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 22u64 }];
+    let sibling: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(arena, |st|::SCALAR_KIND_VIEW_EXTENT, 0u8, 0u8, 2u64, integer, @sibling_path[..]);
+    let facts: [u32; 5] = [
+        |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_THAN, sibling, capacity),
+        |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, count, capacity),
+        |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, projected, extent),
+        |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, length, projected),
+        match guarded {
+            true -> |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, count, length),
+            false -> |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, capacity, extent)
+        }
+    ];
+    let premise: u32 = |sa|::symbolic_arena_intern_conjunction(arena, @facts[..]);
+    // Callee receives views first and caps second. Formal roots are argument positions.
+    let catalog: @mutable |sa|::SymbolicPropArena = @mutable program.symbolic_catalog.contract_props;
+    let carrier: u32 = intern_u64_ity(catalog);
+    let required: u32 = snapshot_field(11u64, catalog, 2u64, carrier);
+    let requested: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(catalog, |st|::SCALAR_KIND_VIEW_EXTENT, 0u8, 0u8, 1u64, carrier, @actual[..]);
+    let goal: u32 = |sa|::symbolic_arena_intern_scalar_relation(catalog, |sa|::PROP_NODE_LESS_OR_EQUAL, required, requested);
+    CallProof { premise: premise, goal: goal }
+}
+
 machine check_view_capacity(
     guarded: bool8,
     same_field: bool8
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    check_record_call(RecordCall::View { guarded: guarded, same_field: same_field }, same_field);
+}
+
+machine check_record_call(
+    scenario: RecordCall,
+    admitted: bool8
 )
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
@@ -9627,66 +9846,12 @@ machine check_view_capacity(
             assert_coord(|lp_bind|::place_table_intern_root(@mutable program.wave_tables.places, 3u32) == 3u32);
             assert_coord(|sym_tables|::wave_tables_push_value(@mutable program.wave_tables, test_param_value_row(0u64)) == 1u32);
             assert_coord(|sym_tables|::wave_tables_push_value(@mutable program.wave_tables, test_param_value_row(1u64)) == 2u32);
-            let arena: @mutable |sa|::SymbolicPropArena = @mutable program.wave_tables.body_props;
-            let integer: u32 = intern_u64_ity(arena);
-            let scalar: u32 = intern_u64_sty(arena);
-            let capacity: u32 = snapshot_field(11u64, arena, 1u64, integer);
-            let field: u64 = match same_field {
-                true -> 21u64,
-                false -> 22u64
+            let proof: CallProof = match scenario {
+                RecordCall::Clear { guards } -> clear_aligned_proof(@mutable program, guards),
+                RecordCall::View { guarded, same_field } -> view_capacity_proof(@mutable program, guarded, same_field)
             };
-            let path: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 21u64 }];
-            let actual: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: field }];
-            let extent: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(arena, |st|::SCALAR_KIND_VIEW_EXTENT, 0u8, 0u8, 2u64, integer, @path[..]);
-
-            let projected: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
-                arena,
-                |st|::SCALAR_KIND_VIEW_EXTENT,
-                0u8,
-                0u8,
-                3u64,
-                integer,
-                @path[0u64..0u64]
-            );
-            let count: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 1u32, scalar);
-            let length: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 2u32, scalar);
-            // The sibling is strictly too short. Using its extent must fail even though
-            // the guard or entry contract establishes enough space in field 21.
-            let sibling_path: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 22u64 }];
-            let sibling: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
-                arena,
-                |st|::SCALAR_KIND_VIEW_EXTENT,
-                0u8,
-                0u8,
-                2u64,
-                integer,
-                @sibling_path[..]
-            );
-            let facts: [u32; 5] = [
-                |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_THAN, sibling, capacity),
-                |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, count, capacity),
-                |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, projected, extent),
-                |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, length, projected),
-                match guarded {
-                    true -> |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, count, length),
-                    false -> |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, capacity, extent)
-                }
-            ];
-            let premise: u32 = |sa|::symbolic_arena_intern_conjunction(arena, @facts[..]);
-            // Callee receives views first and caps second. Formal roots are argument positions.
-            let catalog: @mutable |sa|::SymbolicPropArena = @mutable program.symbolic_catalog.contract_props;
-            let carrier: u32 = intern_u64_ity(catalog);
-            let required: u32 = snapshot_field(11u64, catalog, 2u64, carrier);
-            let requested: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
-                catalog,
-                |st|::SCALAR_KIND_VIEW_EXTENT,
-                0u8,
-                0u8,
-                1u64,
-                carrier,
-                @actual[..]
-            );
-            let goal: u32 = |sa|::symbolic_arena_intern_scalar_relation(catalog, |sa|::PROP_NODE_LESS_OR_EQUAL, required, requested);
+            let premise: u32 = proof.premise;
+            let goal: u32 = proof.goal;
             assert_coord(|sym_tables|::symbolic_catalog_push_machine_requires(
                 @mutable program.symbolic_catalog,
                 |sym_tables|::ContractClauseRow { machine_id: 2u32, prop_id: goal, .. }
@@ -9775,7 +9940,7 @@ machine check_view_capacity(
             ));
             program.wave_start = 0u32;
             program.wave_end = 2u32;
-            run_single_wave_expect(@program, same_field, |cverdict|::CHECK_REFUSAL_PRECONDITION);
+            run_single_wave_expect(@program, admitted, |cverdict|::CHECK_REFUSAL_PRECONDITION);
             |lp_ir|::lowered_program_release(move program);
         }
     };
