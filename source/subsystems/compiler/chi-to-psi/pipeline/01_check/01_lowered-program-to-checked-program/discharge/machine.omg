@@ -69,6 +69,7 @@ use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use assembly_checks.omg as asm_checks;
 use assembly_obligations.omg as asm_obl;
+use {stage06_effects_check}/operational.omg as operational_check;
 use effects_checks.omg;
 use goals_symbolic.omg as goals;
 use knowledge_index_symbolic.omg as kis;
@@ -95,6 +96,8 @@ public const MACHINE_CHECK_ERR_CALL_TARGET: u8 = 10u8;
 public const MACHINE_CHECK_ERR_FX_GS: u8 = 11u8;
 public const MACHINE_CHECK_ERR_SYNC_TERMINATION: u8 = 12u8;
 public const MACHINE_CHECK_ERR_ALLOC: u8 = 13u8;
+public const MACHINE_CHECK_ERR_SECRET_FLOW: u8 = 14u8;
+public const MACHINE_CHECK_ERR_OPERATIONAL: u8 = 15u8;
 
 // Termination summary tags stored in `MachineCrossWaveSummary.termination_kind`.
 public const TERM_SUMMARY_MUST_TERMINATE: u8 = 0u8;
@@ -2691,6 +2694,548 @@ machine inject_decl_app_unfolding_facts_range(
 // supports saturating-subtraction descent `(end -| next) < (end -| prev)`,
 // positive-quotient descent `(n / k) < n`, exact-subtraction descent, right-shift descent,
 // and preserving `<=` / lexicographic conjunctions and disjunctions.
+data PlaceScanAcc [copy] {
+    found: bool8;
+    conflict: bool8;
+    place_id: u64;
+}
+
+const CONTRACT_SELF_PLACE_ID_S06: u64 = 2147483641u64;
+
+// Extracts the unique `PlaceId` referenced by `prop_id` in `arena`.
+// Returns `0u64` (fail closed) if `prop_id` is `PROP_NODE_FALSEHOOD`, references no places,
+// or references more than one distinct `PlaceId`.
+machine extract_single_prop_place_id(
+    arena: @|sa|::SymbolicPropArena,
+    prop_id: u32
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let lk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, prop_id);
+    let outcome: u64 = match !lk.found || lk.node.kind == |sa|::PROP_NODE_FALSEHOOD {
+        true -> 0u64,
+        false ->
+            match |dynamic_buffer|::allocate::<u64>(16u64) {
+                |dynamic_buffer|::CreateOutcome::<u64>::Failed -> 0u64,
+                |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as wk_init } -> {
+                    mutable work: |dynamic_buffer|::DynamicBuffer<u64> = move wk_init;
+                    let pushed: bool8 = |dynamic_buffer|::push_in_place::<u64>(@mutable work, prop_id as u64);
+                    let acc: PlaceScanAcc = match pushed {
+                        true -> walk_worklist(arena, @mutable work, PlaceScanAcc { found: false, conflict: false, place_id: 0u64 }, 512u32),
+                        false -> PlaceScanAcc { found: false, conflict: true, place_id: 0u64 }
+                    };
+                    |dynamic_buffer|::release::<u64>(move work);
+                    match acc.found && !acc.conflict {
+                        true -> acc.place_id,
+                        false -> 0u64
+                    }
+                }
+            }
+    };
+    outcome
+
+    machine record_place(
+        acc: PlaceScanAcc,
+        pid: u64
+    ) -> PlaceScanAcc
+        reaches none
+    {
+        let out: PlaceScanAcc = match {
+            acc.conflict || pid == 0u64 -> acc,
+            !acc.found -> PlaceScanAcc { found: true, conflict: false, place_id: pid },
+            acc.place_id == pid -> acc,
+            _ -> PlaceScanAcc { found: true, conflict: true, place_id: 0u64 }
+        };
+        out
+    }
+
+    machine push_members(
+        ar: @|sa|::SymbolicPropArena,
+        node: |sa|::PropositionNode,
+        work: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        cursor: u32
+    ) -> bool8
+        requires cursor <= node.b
+        reaches |virtual_memory|::OsPageMemory
+        terminates by node.b - cursor
+    {
+        let ok: bool8 = match cursor == node.b {
+            true -> true,
+            false -> {
+                let m: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(ar, node, cursor);
+                let step_ok: bool8 = match m.found {
+                    true -> |dynamic_buffer|::push_in_place::<u64>(work, m.handle as u64),
+                    false -> true
+                };
+                match !step_ok {
+                    true -> false,
+                    false -> push_members(ar, node, work, cursor + 1u32)
+                }
+            }
+        };
+        ok
+    }
+
+    machine walk_worklist(
+        ar: @|sa|::SymbolicPropArena,
+        work: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        acc: PlaceScanAcc,
+        budget: u32
+    ) -> PlaceScanAcc
+        reaches |virtual_memory|::OsPageMemory
+        terminates by budget
+    {
+        let empty: bool8 = work.length == 0u64;
+        let stop: bool8 = empty || acc.conflict || budget == 0u32;
+        let next_acc: PlaceScanAcc = match stop {
+            true ->
+                match !empty && budget == 0u32 {
+                    true -> PlaceScanAcc { found: false, conflict: true, place_id: 0u64 },
+                    false -> acc
+                },
+            false -> {
+                let idx: u64 = work.length - 1u64;
+                let item: u64 = |dynamic_buffer|::as_slice::<u64>(@$work)[idx];
+                |dynamic_buffer|::truncate::<u64>(work, idx);
+                let is_scalar: bool8 = (item >> 32u64) != 0u64;
+                let handle: u32 = (item & 4294967295u64) as u32;
+                match is_scalar {
+                    true -> {
+                        let slk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(ar, handle);
+                        match !slk.found {
+                            true -> acc,
+                            false -> {
+                                let k: u8 = slk.node.kind;
+                                let is_cold_place: bool8 = k == |st|::SCALAR_KIND_INTEGER_FIELD || k == |st|::SCALAR_KIND_BOOLEAN_FIELD || k == |st|::SCALAR_KIND_IEEE_FLOAT_FIELD
+                                    || k == |st|::SCALAR_KIND_VIEW_EXTENT;
+                                let is_unary_sub: bool8 = k == |st|::SCALAR_KIND_INTEGER_WIDEN || k == |st|::SCALAR_KIND_INTEGER_EXACT_CAST || k == |st|::SCALAR_KIND_INTEGER_BITWISE_NOT
+                                    || k == |st|::SCALAR_KIND_BOOLEAN_NOT;
+                                let is_bin_sub: bool8 = k == |st|::SCALAR_KIND_EXACT_ADD || k == |st|::SCALAR_KIND_EXACT_SUBTRACT || k == |st|::SCALAR_KIND_EXACT_MULTIPLY
+                                    || k == |st|::SCALAR_KIND_EXACT_DIVIDE || k == |st|::SCALAR_KIND_EXACT_REMAINDER || k == |st|::SCALAR_KIND_WRAPPING_DIVIDE
+                                    || k == |st|::SCALAR_KIND_WRAPPING_REMAINDER || k == |st|::SCALAR_KIND_SATURATING_DIVIDE || k == |st|::SCALAR_KIND_SATURATING_REMAINDER
+                                    || k == |st|::SCALAR_KIND_INTEGER_BITWISE_AND || k == |st|::SCALAR_KIND_INTEGER_BITWISE_OR || k == |st|::SCALAR_KIND_INTEGER_BITWISE_XOR
+                                    || k == |st|::SCALAR_KIND_WRAPPING_SHIFT_LEFT || k == |st|::SCALAR_KIND_WRAPPING_SHIFT_RIGHT || k == |st|::SCALAR_KIND_EXACT_SHIFT_LEFT
+                                    || k == |st|::SCALAR_KIND_EXACT_SHIFT_RIGHT;
+                                match {
+                                    is_cold_place -> {
+                                        let cold: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(ar, slk.node.a);
+                                        match cold.found {
+                                            true -> record_place(acc, cold.row.primary_id),
+                                            false -> acc
+                                        }
+                                    },
+                                    is_unary_sub -> {
+                                        let ok_u: bool8 = slk.node.a == 0u32 || |dynamic_buffer|::push_in_place::<u64>(
+                                            work,
+                                            (1u64 << 32u64) | (slk.node.a as u64)
+                                        );
+                                        match ok_u {
+                                            true -> acc,
+                                            false -> PlaceScanAcc { found: false, conflict: true, place_id: 0u64 }
+                                        }
+                                    },
+                                    is_bin_sub -> {
+                                        let ok_a: bool8 = slk.node.a == 0u32 || |dynamic_buffer|::push_in_place::<u64>(
+                                            work,
+                                            (1u64 << 32u64) | (slk.node.a as u64)
+                                        );
+                                        let ok_b: bool8 = ok_a && (slk.node.b == 0u32 || |dynamic_buffer|::push_in_place::<u64>(
+                                            work,
+                                            (1u64 << 32u64) | (slk.node.b as u64)
+                                        ));
+                                        match ok_b {
+                                            true -> acc,
+                                            false -> PlaceScanAcc { found: false, conflict: true, place_id: 0u64 }
+                                        }
+                                    },
+                                    _ -> acc
+                                }
+                            }
+                        }
+                    },
+                    false -> {
+                        let plk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(ar, handle);
+                        match !plk.found {
+                            true -> acc,
+                            false -> {
+                                let k: u8 = plk.node.kind;
+                                let push_ok: bool8 = match {
+                                    k == |sa|::PROP_NODE_CONJUNCTION || k == |sa|::PROP_NODE_DISJUNCTION -> push_members(ar, plk.node, work, 0u32),
+                                    k == |sa|::PROP_NODE_IMPLICATION ->
+                                        |dynamic_buffer|::push_in_place::<u64>(work, plk.node.a as u64) && |dynamic_buffer|::push_in_place::<u64>(
+                                            work,
+                                            plk.node.b as u64
+                                        ),
+                                    k == |sa|::PROP_NODE_ATOM || k == |sa|::PROP_NODE_CASE ->
+                                        |dynamic_buffer|::push_in_place::<u64>(work, (1u64 << 32u64) | (plk.node.a as u64)),
+                                    k == |sa|::PROP_NODE_EQUAL || k == |sa|::PROP_NODE_LESS_THAN || k == |sa|::PROP_NODE_LESS_OR_EQUAL ->
+                                        |dynamic_buffer|::push_in_place::<u64>(work, (1u64 << 32u64) | (plk.node.a as u64)) && |dynamic_buffer|::push_in_place::<u64>(
+                                            work,
+                                            (1u64 << 32u64) | (plk.node.b as u64)
+                                        ),
+                                    _ -> true
+                                };
+                                match push_ok {
+                                    true -> acc,
+                                    false -> PlaceScanAcc { found: false, conflict: true, place_id: 0u64 }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        transition !stop {
+            true -> walk_worklist(ar, work, next_acc, budget - 1u32),
+            false -> next_acc
+        }
+    }
+}
+
+machine peel_ref_and_data_sym(
+    pool: @|lowered_types|::TypePool,
+    type_id: u32
+) -> u32
+    reaches none
+{
+    let inner: u32 = match |lowered_types|::type_kind(pool, type_id) == |lowered_types|::TY_KIND_REFERENCE {
+        true -> |lowered_types|::type_data_a(pool, type_id),
+        false -> type_id
+    };
+    let k: u8 = |lowered_types|::type_kind(pool, inner);
+    let outcome: u32 = match k == |lowered_types|::TY_KIND_DATA || k == |lowered_types|::TY_KIND_GENERIC_INSTANCE {
+        true -> |lowered_types|::type_data_a(pool, inner),
+        false -> 0u32
+    };
+    outcome
+}
+
+machine type_is_mut_or_write_ref(
+    pool: @|lowered_types|::TypePool,
+    type_id: u32
+) -> bool8
+    reaches none
+{
+    |lowered_types|::type_kind(pool, type_id) == |lowered_types|::TY_KIND_REFERENCE && (|lowered_types|::type_data_b(pool, type_id) == |lowered_types|::REF_ACCESS_MUTABLE
+        || |lowered_types|::type_data_b(pool, type_id) == |lowered_types|::REF_ACCESS_WRITE_ONLY)
+}
+
+// Soundly discharges a `@mutable T` parameter's `DataInvariantRow` `OBL_EXECUTABLE_MEMBERSHIP`
+// obligation at `PT_EDGE` (`aux_tag == OP_PARAM`) whenever:
+// 1. `goal_prop_id` is literally a declared `DataInvariantRow` of `data_sym` transplanted onto
+//    a single target place, AND
+// 2. For EVERY `@mutable T` / `@write T` parameter of `lowered_machine` matching `data_sym`,
+//    the invariant fields of `entry_place(param_local)` are proved completely unchanged
+//    (via `sr_mach::prop_storage_unchanged_at`) either from machine entry (`entry_pt`) OR
+//    from a dominating call (`OP_CALL`/`OP_BOUNDARY_CALL`/`OP_INDIRECT_CALL`) that passes
+//    `param_local` as `@mutable T`/`@write T` (restoring `T`'s invariants upon return).
+// Fails closed whenever any invariant field was written or any unknown write intervenes.
+machine try_prove_param_data_invariant_preservation(
+    program: @|lp_ir|::LoweredProgram,
+    lowered_machine: |lp_ir|::LoweredMachine,
+    work_arena: @mutable |sa|::SymbolicPropArena,
+    storage_ctx: @mutable |sr_mach|::MachineStorageContext,
+    data_sym: u64,
+    goal_prop_id: u32,
+    obl_loc: |kis|::LocatedPoint
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let target_place_id: u64 = extract_single_prop_place_id(@$work_arena, goal_prop_id);
+    let invs: @[|sym_tables|::DataInvariantRow] = |dynamic_buffer|::as_slice::<|sym_tables|::DataInvariantRow>(@program.symbolic_catalog.data_invariants);
+    let matched_cat_prop: u32 = match target_place_id == 0u64 || data_sym == 0u64 || data_sym > 4294967295u64 {
+        true -> |sa|::SYMBOLIC_NONE,
+        false -> find_matching_invariant_prop(work_arena, @program.symbolic_catalog.contract_props, invs, data_sym as u32, target_place_id, goal_prop_id, 0u64)
+    };
+    let obl_pt: |sr_flow|::Point = located_point_to_storage_flow_point(program, @$storage_ctx, obl_loc);
+    let entry_pt: |sr_flow|::Point = |sr_flow|::point(|sb_terms|::handle(storage_ctx.entry_block_id as u64), 0u64);
+    let p_count: u64 = lowered_machine.param_count as u64;
+    let outcome: bool8 = match matched_cat_prop == |sa|::SYMBOLIC_NONE || obl_pt.block_id == 0u32 || entry_pt.block_id == 0u32 || p_count == 0u64 {
+        true -> false,
+        false ->
+            check_all_matching_params(
+                program,
+                lowered_machine,
+                work_arena,
+                storage_ctx,
+                data_sym as u32,
+                matched_cat_prop,
+                entry_pt,
+                obl_pt,
+                p_count,
+                0u64,
+                false
+            )
+    };
+    outcome
+
+    machine find_matching_invariant_prop(
+        dst_arena: @mutable |sa|::SymbolicPropArena,
+        cat_arena: @|sa|::SymbolicPropArena,
+        invs: @[|sym_tables|::DataInvariantRow],
+        data_sym: u32,
+        target_place: u64,
+        goal_prop: u32,
+        cursor: u64
+    ) -> u32
+        requires cursor <= invs.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by invs.length - cursor
+    {
+        let out: u32 = match cursor == invs.length {
+            true -> |sa|::SYMBOLIC_NONE,
+            false -> {
+                let row: |sym_tables|::DataInvariantRow = invs[cursor];
+                let hit: bool8 = match row.type_id == data_sym && (row.flags & |sym_tables|::CATALOG_CLAUSE_FLAG_FIELD_DOMAIN_ASSUMPTION) == 0u32
+                        && row.prop_id != |sa|::SYMBOLIC_NONE {
+                    false -> false,
+                    true -> {
+                        let empty_u32: [u32; 0] = [];
+                        let from_p: [u64; 1] = [CONTRACT_SELF_PLACE_ID_S06];
+                        let to_p: [u64; 1] = [target_place];
+                        let tr: u32 = |saw|::transplant_prop_between_arenas(
+                            dst_arena,
+                            cat_arena,
+                            row.prop_id,
+                            @empty_u32[..],
+                            @empty_u32[..],
+                            @from_p[..],
+                            @to_p[..]
+                        );
+                        tr == goal_prop
+                    }
+                };
+                match hit {
+                    true -> row.prop_id,
+                    false -> find_matching_invariant_prop(dst_arena, cat_arena, invs, data_sym, target_place, goal_prop, cursor + 1u64)
+                }
+            }
+        };
+        out
+    }
+
+    machine call_passes_param_local(
+        prog: @|lp_ir|::LoweredProgram,
+        insts: @[|lp_ir|::LoweredInst],
+        inst: |lp_ir|::LoweredInst,
+        param_local: u32,
+        data_sym: u32,
+        arg_count: u64,
+        arg_cursor: u64
+    ) -> bool8
+        requires arg_cursor <= arg_count
+        reaches none
+        terminates by arg_count - arg_cursor
+    {
+        let hit: bool8 = match arg_cursor == arg_count {
+            true -> false,
+            false -> {
+                let arg_slot: u64 = (inst.arg_b as u64) +| arg_cursor;
+                let arg_val: u32 = match arg_slot < prog.args.length {
+                    true -> |lp_ir|::args_at(prog, arg_slot),
+                    false -> 0u32
+                };
+                let matches_param: bool8 = match arg_val > 0u32 && ((arg_val - 1u32) as u64) < insts.length {
+                    false -> false,
+                    true -> {
+                        let a_inst: |lp_ir|::LoweredInst = insts[(arg_val - 1u32) as u64];
+                        let is_param_val: bool8 = (a_inst.op == |lp_ir|::OP_PARAM || a_inst.op == |lp_ir|::OP_LOAD_LOCAL || a_inst.op == |lp_ir|::OP_BORROW)
+                            && a_inst.arg_a == param_local;
+                        is_param_val && type_is_mut_or_write_ref(@prog.types.pool, a_inst.type_id) && peel_ref_and_data_sym(@prog.types.pool, a_inst.type_id) == data_sym
+                    }
+                };
+                match matches_param {
+                    true -> true,
+                    false -> call_passes_param_local(prog, insts, inst, param_local, data_sym, arg_count, arg_cursor + 1u64)
+                }
+            }
+        };
+        hit
+    }
+
+    machine has_dominating_restoring_call_in_block(
+        prog: @|lp_ir|::LoweredProgram,
+        insts: @[|lp_ir|::LoweredInst],
+        ar: @|sa|::SymbolicPropArena,
+        sctx: @mutable |sr_mach|::MachineStorageContext,
+        blk_id: u32,
+        i_start: u64,
+        i_count: u64,
+        param_local: u32,
+        data_sym: u32,
+        check_prop_id: u32,
+        obl_pt: |sr_flow|::Point,
+        pos: u64
+    ) -> bool8
+        requires pos <= i_count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by i_count - pos
+    {
+        let hit: bool8 = match pos == i_count || i_start +| pos >= insts.length {
+            true -> false,
+            false -> {
+                let inst: |lp_ir|::LoweredInst = insts[i_start +| pos];
+                let is_call: bool8 = inst.op == |lp_ir|::OP_CALL || inst.op == |lp_ir|::OP_BOUNDARY_CALL || inst.op == |lp_ir|::OP_INDIRECT_CALL;
+                let call_ok: bool8 = match is_call && call_passes_param_local(prog, insts, inst, param_local, data_sym, inst.imm_u64, 0u64) {
+                    false -> false,
+                    true -> {
+                        let after_pt: |sr_flow|::Point = |sr_flow|::point(blk_id, pos +| 1u64);
+                        let dom_ok: bool8 = |sr_flow|::dominates(@|sr_flow|::Graph { program: prog, cfg: @sctx.cfg }, after_pt, obl_pt);
+                        dom_ok && |sr_mach|::prop_storage_unchanged_at(prog, ar, sctx, check_prop_id, after_pt, obl_pt)
+                    }
+                };
+                match call_ok {
+                    true -> true,
+                    false ->
+                        has_dominating_restoring_call_in_block(
+                            prog,
+                            insts,
+                            ar,
+                            sctx,
+                            blk_id,
+                            i_start,
+                            i_count,
+                            param_local,
+                            data_sym,
+                            check_prop_id,
+                            obl_pt,
+                            pos + 1u64
+                        )
+                }
+            }
+        };
+        hit
+    }
+
+    machine has_dominating_restoring_call(
+        prog: @|lp_ir|::LoweredProgram,
+        mach: |lp_ir|::LoweredMachine,
+        ar: @|sa|::SymbolicPropArena,
+        sctx: @mutable |sr_mach|::MachineStorageContext,
+        param_local: u32,
+        data_sym: u32,
+        check_prop_id: u32,
+        obl_pt: |sr_flow|::Point,
+        b_slot: u64,
+        b_count: u64
+    ) -> bool8
+        requires b_slot <= b_count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by b_count - b_slot
+    {
+        let blocks: @[|lp_ir|::LoweredBlock] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredBlock>(@prog.blocks);
+        let insts: @[|lp_ir|::LoweredInst] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredInst>(@prog.insts);
+        let b_start: u64 = mach.block_start as u64;
+        let hit: bool8 = match b_slot == b_count || b_start +| b_slot >= blocks.length {
+            true -> false,
+            false -> {
+                let blk: |lp_ir|::LoweredBlock = blocks[b_start +| b_slot];
+                let blk_id: u32 = |sb_terms|::handle(b_start +| b_slot +| 1u64);
+                let found_here: bool8 = has_dominating_restoring_call_in_block(
+                    prog,
+                    insts,
+                    ar,
+                    sctx,
+                    blk_id,
+                    blk.inst_start as u64,
+                    blk.inst_count as u64,
+                    param_local,
+                    data_sym,
+                    check_prop_id,
+                    obl_pt,
+                    0u64
+                );
+                match found_here {
+                    true -> true,
+                    false -> has_dominating_restoring_call(prog, mach, ar, sctx, param_local, data_sym, check_prop_id, obl_pt, b_slot + 1u64, b_count)
+                }
+            }
+        };
+        hit
+    }
+
+    machine check_all_matching_params(
+        prog: @|lp_ir|::LoweredProgram,
+        mach: |lp_ir|::LoweredMachine,
+        ar: @mutable |sa|::SymbolicPropArena,
+        sctx: @mutable |sr_mach|::MachineStorageContext,
+        data_sym: u32,
+        cat_prop_id: u32,
+        entry_pt: |sr_flow|::Point,
+        obl_pt: |sr_flow|::Point,
+        p_count: u64,
+        offset: u64,
+        saw_match: bool8
+    ) -> bool8
+        requires offset <= p_count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by p_count - offset
+    {
+        let out: bool8 = match offset == p_count {
+            true -> saw_match,
+            false -> {
+                let l_idx: u64 = (mach.param_start as u64) +| offset;
+                let step_res: bool8 = match l_idx >= prog.locals.length {
+                    true -> true,
+                    false -> {
+                        let loc: |lp_ir|::LoweredLocal = |lp_ir|::locals_at(prog, l_idx);
+                        let is_match: bool8 = type_is_mut_or_write_ref(@prog.types.pool, loc.type_id) && peel_ref_and_data_sym(@prog.types.pool, loc.type_id) == data_sym;
+                        match !is_match {
+                            true -> true,
+                            false -> {
+                                let param_local: u32 = ((l_idx +| 1u64) & 4294967295u64) as u32;
+                                let entry_place_id: u32 = |lp_bind|::place_table_lookup_root(@prog.wave_tables.places, param_local);
+                                match entry_place_id == 0u32 {
+                                    true -> false,
+                                    false -> {
+                                        let empty_u32: [u32; 0] = [];
+                                        let from_p: [u64; 1] = [CONTRACT_SELF_PLACE_ID_S06];
+                                        let to_p: [u64; 1] = [entry_place_id as u64];
+                                        let check_prop_id: u32 = |saw|::transplant_prop_between_arenas(
+                                            ar,
+                                            @prog.symbolic_catalog.contract_props,
+                                            cat_prop_id,
+                                            @empty_u32[..],
+                                            @empty_u32[..],
+                                            @from_p[..],
+                                            @to_p[..]
+                                        );
+                                        match check_prop_id == |sa|::SYMBOLIC_NONE {
+                                            true -> false,
+                                            false ->
+                                                |sr_mach|::prop_storage_unchanged_at(prog, @$ar, sctx, check_prop_id, entry_pt, obl_pt) || has_dominating_restoring_call(
+                                                    prog,
+                                                    mach,
+                                                    @$ar,
+                                                    sctx,
+                                                    param_local,
+                                                    data_sym,
+                                                    check_prop_id,
+                                                    obl_pt,
+                                                    0u64,
+                                                    mach.block_count as u64
+                                                )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                let next_saw: bool8 = saw_match || (l_idx < prog.locals.length && type_is_mut_or_write_ref(
+                    @prog.types.pool,
+                    |lp_ir|::locals_at(prog, l_idx).type_id
+                ) && peel_ref_and_data_sym(@prog.types.pool, |lp_ir|::locals_at(prog, l_idx).type_id) == data_sym);
+                match !step_res {
+                    true -> false,
+                    false -> check_all_matching_params(prog, mach, ar, sctx, data_sym, cat_prop_id, entry_pt, obl_pt, p_count, offset + 1u64, next_saw)
+                }
+            }
+        };
+        out
+    }
+}
+
 machine try_prove_rank_goal_symbolic(
     arena: @|sa|::SymbolicPropArena,
     assumptions: @[u32],
@@ -6425,7 +6970,22 @@ machine discharge_block_obligations_single_path(
                                                         ),
                                                     false -> false
                                                 };
-                                                let strict_ok: bool8 = |goals|::discharge_status_is_proved(d_out.status) || rank_proved;
+                                                let param_inv_proved: bool8 = match !|goals|::discharge_status_is_proved(d_out.status) && !rank_proved
+                                                        && obl_row.kind == |lp_obl|::OBL_EXECUTABLE_MEMBERSHIP && obl_row.created_at.kind == |lp_obl|::PT_EDGE
+                                                        && obl_row.aux_tag == |lp_ir|::OP_PARAM && obl_row.secondary_id > 0u64 && built.goal_prop_id != |sa|::SYMBOLIC_NONE {
+                                                    true ->
+                                                        try_prove_param_data_invariant_preservation(
+                                                            program,
+                                                            lowered_machine,
+                                                            work_arena,
+                                                            storage_ctx,
+                                                            obl_row.secondary_id,
+                                                            built.goal_prop_id,
+                                                            loc
+                                                        ),
+                                                    false -> false
+                                                };
+                                                let strict_ok: bool8 = |goals|::discharge_status_is_proved(d_out.status) || rank_proved || param_inv_proved;
                                                 let has_pres_fallback: bool8 = !strict_ok && obl_row.kind == |lp_obl|::OBL_RANK_COMPARISON && obl_row.aux_tag == 1u8
                                                     && obl_row.primary_id > 0u64 && obl_row.primary_id <= 4294967295u64;
                                                 let pres_goal_id: u32 = match has_pres_fallback {
@@ -9377,20 +9937,48 @@ public machine check_machine_symbolic(
                                         },
                                     false -> |effects_checks|::verify_machine_gs_regime(program, lowered_machine, false, gs_scratch)
                                 };
-                                match !sync_res.ok || !fx_res.ok || !gs_res.ok {
+                                // 5f. Real secret-flow verification (`effects/effects_check/secret_flow.omg`, Matrix 6A.9).
+                                let secret_res: |effects_checks|::EffectsGateOutcome = match !sync_res.ok || !fx_res.ok || !gs_res.ok {
+                                    true -> |effects_checks|::EffectsGateOutcome {
+                                            ok: true,
+                                            site_block: 0u32,
+                                            site_inst: 0u32,
+                                            detail_code: 0u32
+                                        },
+                                    false -> |effects_checks|::verify_machine_secret_flow(program, lowered_machine)
+                                };
+                                // 5g. Real operational waiting-contract verification (`effects/effects_check/operational.omg`, Matrix 6A.10).
+                                let op_res: |effects_checks|::EffectsGateOutcome = match !sync_res.ok || !fx_res.ok || !gs_res.ok || !secret_res.ok {
+                                    true -> |effects_checks|::EffectsGateOutcome {
+                                            ok: true,
+                                            site_block: 0u32,
+                                            site_inst: 0u32,
+                                            detail_code: 0u32
+                                        },
+                                    false -> |effects_checks|::verify_machine_operational(program, lowered_machine)
+                                };
+                                match !sync_res.ok || !fx_res.ok || !gs_res.ok || !secret_res.ok || !op_res.ok {
                                     true -> {
-                                        let ef_status: u8 = match !sync_res.ok {
-                                            true -> MACHINE_CHECK_ERR_SYNC_TERMINATION,
-                                            false -> MACHINE_CHECK_ERR_FX_GS
+                                        let op_err_code: u8 = (op_res.detail_code & 255u32) as u8;
+                                        let ef_status: u8 = match {
+                                            !sync_res.ok -> MACHINE_CHECK_ERR_SYNC_TERMINATION,
+                                            !fx_res.ok || !gs_res.ok -> MACHINE_CHECK_ERR_FX_GS,
+                                            !secret_res.ok -> MACHINE_CHECK_ERR_SECRET_FLOW,
+                                            _ -> MACHINE_CHECK_ERR_OPERATIONAL
                                         };
-                                        let ef_refusal: u8 = match !sync_res.ok {
-                                            true -> |cverdict|::CHECK_REFUSAL_UNRANKED_CYCLE,
-                                            false -> |cverdict|::CHECK_REFUSAL_INVALID_POLICY
+                                        let ef_refusal: u8 = match {
+                                            !sync_res.ok -> |cverdict|::CHECK_REFUSAL_UNRANKED_CYCLE,
+                                            !fx_res.ok || !gs_res.ok || !secret_res.ok -> |cverdict|::CHECK_REFUSAL_INVALID_POLICY,
+                                            op_err_code == |operational_check|::MUST_SUSPEND -> |cverdict|::CHECK_REFUSAL_MUST_SUSPEND,
+                                            op_err_code == |operational_check|::MUST_BLOCK -> |cverdict|::CHECK_REFUSAL_MUST_BLOCK,
+                                            _ -> |cverdict|::CHECK_REFUSAL_INVALID_POLICY
                                         };
                                         let failed_gate: |effects_checks|::EffectsGateOutcome = match {
                                             !sync_res.ok -> sync_res,
                                             !fx_res.ok -> fx_res,
-                                            _ -> gs_res
+                                            !gs_res.ok -> gs_res,
+                                            !secret_res.ok -> secret_res,
+                                            _ -> op_res
                                         };
                                         |bridge|::bridge_record_symbolic_refusal(
                                             verdict,
