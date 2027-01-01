@@ -1,0 +1,453 @@
+use {admit_calling_policy_plans}/plans/opaque_movements.omg as movement;
+use {omega}/language/core/collections/slice.omg as slice_ops;
+use {backend_calling_conventions}/plans/native_telescope.omg as telescope;
+use {backend_calling_conventions}/plans/call_plan_evaluation.omg as evaluation;
+use {backend_calling_conventions}/plans/callback_materializations.omg as callbacks;
+use {backend_calling_conventions}/plans/plan_identity.omg as identity;
+use {backend_calling_conventions}/vocabulary.omg as abi;
+use {backend_calling_conventions}/boundary_values.omg as graph;
+use {compiler_foundation}/language-core/machine/native_arch.omg as arch;
+use {backend_target}/target_profile.omg as targets;
+use {system}/calling/calling.omg;
+use {admit_policy_execution}/execution.omg;
+use {admit_policy_execution}/signature.omg;
+use admit_pipeline.omg;
+use policy_execution.omg;
+use admit_pipeline_support_test.omg as fixtures;
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {backend_calling_conventions}/plans/borrowed_storage.omg as storage;
+use {backend_calling_conventions}/layout/terminal_layout.omg as layout;
+use {admit_calling_policy_plans}/plans/calling_policies.omg as controls;
+use {admit_calling_policy_selection}/calling_policy_selection.omg as selection;
+public trait PlanTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine plan_word(
+    signature: |calling|::BoundarySignature,
+    width: u64
+) -> |calling|::BoundaryPlanResult {
+    mutable output: |calling|::BoundaryEntryPlan;
+    output.call.has_result = signature.has_result;
+    output.call.stack_alignment = 16;
+    output.call.result.shape = |calling|::AbiValueShape {
+        class: |calling|::AbiValueClass::Integer,
+        byte_size: signature.shapes[0].byte_size,
+        alignment: signature.shapes[0].alignment
+    };
+    output.call.result.locations[0] = |calling|::ValueLocation::Register {
+        register: |calling|::MachineRegister::Aarch64X { index: 0 },
+        value_byte_offset: 0,
+        byte_size: width
+    };
+    output.call.result.location_count = 1;
+    output.call.entry_control = |calling|::EntryControl::CallReturn;
+    output.state.initial_regime = |calling|::MachineRegime::Aarch64A64 { exception_level: 0 };
+    output.state.stack = |calling|::EntryStack::ProviderSelected;
+    output.state.preemption = |calling|::Preemption::NotApplicable;
+    output.table_arguments = |calling|::TableArguments::PassAll;
+    |calling|::BoundaryPlanResult::Accepted { plan: output }
+}
+
+WordPolicy satisfies |calling|::CallingPolicy {
+    machine plan(
+        signature: |calling|::BoundarySignature
+    ) -> |calling|::BoundaryPlanResult {
+        plan_word(signature, signature.shapes[0].byte_size)
+    }
+}
+ShortPolicy satisfies |calling|::CallingPolicy {
+    machine plan(
+        signature: |calling|::BoundarySignature
+    ) -> |calling|::BoundaryPlanResult {
+        plan_word(signature, 4)
+    }
+}
+DenyPolicy satisfies |calling|::CallingPolicy {
+    machine plan(
+        signature: |calling|::BoundarySignature
+    ) -> |calling|::BoundaryPlanResult {
+        |calling|::BoundaryPlanResult::Rejected {
+            reason: |calling|::CallingPolicyRejection { reason: "policy denied" as + |calling|::Utf8 }
+        }
+    }
+}
+
+machine invoke_fixture<const Policy: |calling|::CallingPolicy>(
+    profile: u8,
+    cells: u64
+) -> |execution|::Outcome
+    crashes? Trap
+{
+    mutable value: |calling|::BoundarySignature;
+    value.shape_count = 1;
+    value.has_result = true;
+    value.shapes[0] = |calling|::ValueShape {
+        class: |calling|::ValueClass::Integer,
+        byte_size: 8,
+        alignment: 8
+    };
+    let invocation: |execution|::Invocation = |execution|::Invocation {
+        profile: profile,
+        signature_profile: |targets|::PROFILE_MACOS_ARM64,
+        structural_result: true,
+        structural_count: 1,
+        target: |targets|::target_macos_arm64(),
+        ..
+    };
+    mutable account: |execution|::Custody = |execution|::Custody { cells: cells, bytes: 13 };
+    mutable shapes: [|graph|::BoundaryValueShape; 1];
+    shapes[0] = |graph|::BoundaryValueShape {
+        class_kind: |graph|::BV_CLASS_INTEGER,
+        byte_size: 8,
+        alignment: 8,
+        ..
+    };
+    let fields: [|graph|::BoundaryValueField; 0] = [];
+    let opaque: [u16; 0] = [];
+    mutable carriers: [|movement|::Carrier; 0];
+    mutable rows: [|telescope|::Parameter; 0];
+    mutable binders: [|callbacks|::CallbackBinderRequirement; 0];
+    mutable demands: [|callbacks|::NativeCallbackDemand; 0];
+    mutable placements: [|identity|::PlacementRef; 0];
+    mutable locations: [|abi|::ValueLocation; 1];
+    mutable registers: [|arch|::MachineRegister; 0];
+    mutable materializations: [|identity|::CallbackMatRef; 0];
+    mutable slots: [u64; 0];
+    mutable reason: [u8; 13];
+    mutable keys: [u64; 0];
+    mutable operands: [u64; 0];
+    mutable classified: [|abi|::ValueShape; 0];
+    mutable ranges: [|evaluation|::ByteInterval; 1];
+    mutable stack: [|evaluation|::ByteInterval; 1];
+
+    mutable policy: |abstract_ir|::AdmittedCallingPolicyInput = |fixtures|::fixture_policy(|abstract_ir|::TARGET_ARCH_AARCH64, 501, 1, 0);
+    let closed: [|telescope|::Parameter; 0] = [];
+    let borrowed: [|abstract_ir|::BorrowedFormal; 0] = [];
+    let types: [|storage|::StorageType; 0] = [];
+    let members: [|storage|::Member; 0] = [];
+    let tags: [|storage|::CaseTag; 0] = [];
+    mutable recipes: [|storage|::Recipe; 0];
+    mutable spans: [|abstract_ir|::StorageSpan; 0];
+    mutable frames: [|storage|::Frame; 0];
+    mutable active: [bool8; 0];
+    check(|admit_pipeline|::close_parameters(
+        @mutable policy,
+        invocation.target,
+        @closed[..],
+        @closed[..],
+        @shapes[..],
+        @borrowed[..],
+        @types[..],
+        @members[..],
+        @tags[..],
+        @mutable rows[..],
+        @mutable keys[..],
+        @mutable operands[..],
+        @mutable recipes[..],
+        @mutable spans[..],
+        @mutable frames[..],
+        @mutable active[..]
+    ) == |abstract_ir|::ADMIT_OK);
+    let prefix: |signature|::SlotEnd = |policy_execution|::prepare(
+        @mutable policy,
+        @closed[..],
+        invocation,
+        @value,
+        @shapes[..],
+        @fields[..],
+        @mutable rows[..],
+        @mutable binders[..],
+        @mutable demands[..],
+        @mutable slots[..],
+        @mutable keys[..],
+        @mutable operands[..]
+    );
+    let result: |execution|::Outcome = match prefix.valid {
+        false -> |execution|::Outcome::InvalidSignature,
+        true -> {
+            let response: |policy_execution|::Response = |policy_execution|::Response::Returned { result: Policy::plan(value) };
+            |policy_execution|::plan(
+                prefix,
+                response,
+                @mutable policy,
+                @closed[..],
+                invocation,
+                @value,
+                @mutable account,
+                @shapes[..],
+                @fields[..],
+                @opaque[..],
+                @mutable carriers[..],
+                @rows[..],
+                @binders[..],
+                @mutable demands[..],
+                @mutable placements[..],
+                @mutable locations[..],
+                @mutable registers[..],
+                @mutable materializations[..],
+                @mutable slots[..],
+                @mutable reason[..],
+                @mutable keys[..],
+                @mutable operands[..],
+                @mutable classified[..],
+                @mutable ranges[..],
+                @mutable stack[..]
+            )
+        }
+    };
+    check(policy.planned == (result in |execution|::Outcome::Accepted));
+    match result {
+        |execution|::Outcome::Accepted { application,.. } -> {
+            check(policy.locations == 1 && policy.convention == |abi|::POLICY_DARWIN_AAPCS64);
+            check(application.entry.call.result.shape.byte_size == 8 && application.entry.call.loc_count == 1 && locations[0].register.index == 0
+                && locations[0].register.wire_class == |arch|::REG_CLASS_AARCH64_X && account.cells == 0);
+        },
+        |execution|::Outcome::Rejected { reason_length } -> {
+            check(reason_length == 13 && |slice_ops|::bytes_equal(@reason[..], "policy denied") && account.bytes == 0);
+        },
+        |execution|::Outcome::InvalidPlan { application } -> {
+            check(application.error != 0);
+        },
+        |execution|::Outcome::InvalidResult -> {
+            crash Trap;
+        },
+        |execution|::Outcome::ReasonSpace -> {
+            crash Trap;
+        },
+        |execution|::Outcome::CustodyExhausted -> {
+            check(account.cells == cells);
+        },
+        |execution|::Outcome::InvalidSignature -> {
+            check(account.cells == cells);
+        }
+    };
+    result
+}
+
+public machine executes_accepted()
+    satisfies PlanTests::run
+    crashes? Trap
+{
+    check(invoke_fixture::<WordPolicy>(|targets|::PROFILE_MACOS_ARM64, |execution|::accepted_cells()) in |execution|::Outcome::Accepted);
+}
+
+public machine refuses_partial_result()
+    satisfies PlanTests::run
+    crashes? Trap
+{
+    check(invoke_fixture::<ShortPolicy>(|targets|::PROFILE_MACOS_ARM64, |execution|::accepted_cells()) in |execution|::Outcome::InvalidPlan);
+}
+
+public machine executes_rejection()
+    satisfies PlanTests::run
+    crashes? Trap
+{
+    check(invoke_fixture::<DenyPolicy>(|targets|::PROFILE_MACOS_ARM64, 3) in |execution|::Outcome::Rejected);
+}
+
+public machine refuses_wrong_target()
+    satisfies PlanTests::run
+    crashes? Trap
+{
+    check(invoke_fixture::<WordPolicy>(|targets|::PROFILE_LINUX_X64, |execution|::accepted_cells()) in |execution|::Outcome::InvalidSignature);
+}
+
+public machine refuses_custody()
+    satisfies PlanTests::run
+    crashes? Trap
+{
+    check(invoke_fixture::<WordPolicy>(|targets|::PROFILE_MACOS_ARM64, 1) in |execution|::Outcome::CustodyExhausted);
+}
+
+public machine borrowed_formal_and_default()
+    satisfies PlanTests::run
+    crashes? Trap
+{
+    let request: |abstract_ir|::PolicyRequest = |abstract_ir|::PolicyRequest {
+        has_declaration: true,
+        declaration_identifier: 42,
+        instance_count: 1,
+        declared_default_eligible: true,
+        abi_identifier: 7,
+        declaring_application_identifier: 100,
+        owner_application_identifier: 100,
+        ..
+    };
+    mutable settled: [|selection|::SettledCallingApplicationRecord; 3];
+    settled[2] = |selection|::SettledCallingApplicationRecord {
+        abi_identifier: 7,
+        target_identifier: 1,
+        application_identifier: 12,
+        ..
+    };
+    let instances: [|selection|::CallingPolicyInstanceRecord; 0] = [];
+    let formals: [|controls|::FormalParamRow; 1] = [|controls|::FormalParamRow { kind: 1,.. }];
+    mutable operands: [|controls|::OperandRow; 1];
+    let arch: u8 = |abstract_ir|::TARGET_ARCH_X86_64;
+    check(|admit_pipeline|::select_policy(request, arch, @settled[..], @instances[..], @formals[..], @operands[..]).application == 12);
+    check(|admit_pipeline|::select_policy(request, arch, @settled[..0], @instances[..], @formals[..], @operands[..]).verdict == |selection|::CALLING_SELECT_REQUIRES_EXPLICIT_POLICY);
+    operands[0].kind = 1;
+    mutable policy: |abstract_ir|::AdmittedCallingPolicyInput = |admit_pipeline|::select_policy(
+        request,
+        arch,
+        @settled[..0],
+        @instances[..],
+        @formals[..],
+        @operands[..]
+    );
+    check(policy.verdict == |selection|::CALLING_SELECT_DEFAULT_FALLBACK);
+    let semantic: [|telescope|::Parameter; 1] = [|telescope|::Parameter { identity: 5,.. }];
+    let direct: [|telescope|::Parameter; 0] = [];
+    let shapes: [|graph|::BoundaryValueShape; 1] = [|graph|::BoundaryValueShape { class_kind: |graph|::BV_CLASS_REFERENCE, byte_size: 8, alignment: 8,.. }];
+    let borrowed: [|abstract_ir|::BorrowedFormal; 1] = [|abstract_ir|::BorrowedFormal { formal: 0, root: 0 }];
+    let types: [|storage|::StorageType; 1] = [|storage|::StorageType { kind: |layout|::SHAPE_PRIMITIVE_SCALAR, byte_size: 4, alignment: 4, scalar: |layout|::ScalarSpec { closed: true, kind: |abi|::SCALAR_FIXED_INTEGER, bits: 32,.. },.. }];
+    let members: [|storage|::Member; 0] = [];
+    let tags: [|storage|::CaseTag; 0] = [];
+    mutable rows: [|telescope|::Parameter; 1];
+    mutable keys: [u64; 2];
+    mutable projection: [u64; 1];
+    mutable recipes: [|storage|::Recipe; 1];
+    mutable spans: [|abstract_ir|::StorageSpan; 1];
+    mutable frames: [|storage|::Frame; 1];
+    mutable active: [bool8; 1];
+    check(|admit_pipeline|::close_parameters(
+        @mutable policy,
+        |targets|::target_linux_x64(),
+        @semantic[..],
+        @direct[..],
+        @shapes[..],
+        @borrowed[..],
+        @types[..],
+        @members[..],
+        @tags[..],
+        @mutable rows[..],
+        @mutable keys[..],
+        @mutable projection[..],
+        @mutable recipes[..],
+        @mutable spans[..],
+        @mutable frames[..],
+        @mutable active[..]
+    ) == |abstract_ir|::ADMIT_OK);
+    check(policy.closed && !policy.planned && policy.recipe_count == 1 && spans[0].size == 4 && recipes[0].stored.bits == 32 && projection[0] == 1);
+    mutable value: |calling|::BoundarySignature;
+    value.shape_count = 1;
+    value.shapes[0] = |calling|::ValueShape {
+        class: |calling|::ValueClass::Reference,
+        byte_size: 8,
+        alignment: 8
+    };
+    value.parameter_count = 1;
+    value.native_parameter_count = 1;
+    value.native_parameters[0] = |calling|::NativeParameterIdentity {
+        identity: 5,
+        native_ordinal: 0,
+        origin: |calling|::NativeParameterOrigin::SemanticFormal { formal_ordinal: 0 },
+        shape: |calling|::NativeParameterShape::Semantic { root: 0 }
+    };
+    let invocation: |execution|::Invocation = |execution|::Invocation {
+        target: |targets|::target_linux_x64(),
+        profile: |targets|::PROFILE_LINUX_X64,
+        signature_profile: |targets|::PROFILE_LINUX_X64,
+        structural_count: 1,
+        structural_result: true,
+        ..
+    };
+    mutable account: |execution|::Custody;
+    let fields: [|graph|::BoundaryValueField; 0] = [];
+    let opaque: [u16; 0] = [];
+    mutable carriers: [|movement|::Carrier; 0];
+    mutable actual: [|telescope|::Parameter; 1];
+    mutable binders: [|callbacks|::CallbackBinderRequirement; 0];
+    mutable demands: [|callbacks|::NativeCallbackDemand; 0];
+    mutable placements: [|identity|::PlacementRef; 1];
+    mutable locations: [|abi|::ValueLocation; 2];
+    mutable registers: [|arch|::MachineRegister; 64];
+    mutable materializations: [|identity|::CallbackMatRef; 0];
+    mutable slots: [u64; 0];
+    mutable reason: [u8; 0];
+    mutable classified: [|abi|::ValueShape; 1];
+    mutable ranges: [|evaluation|::ByteInterval; 2];
+    mutable stack: [|evaluation|::ByteInterval; 2];
+    let prefix: |signature|::SlotEnd = |policy_execution|::prepare(
+        @mutable policy,
+        @rows[..],
+        invocation,
+        @value,
+        @shapes[..],
+        @fields[..],
+        @mutable actual[..],
+        @mutable binders[..],
+        @mutable demands[..],
+        @mutable slots[..],
+        @mutable keys[..],
+        @mutable projection[..]
+    );
+    let result: |execution|::Outcome = match prefix.valid {
+        false -> |execution|::Outcome::InvalidSignature,
+        true -> {
+            let response: |policy_execution|::Response = |policy_execution|::Response::Default;
+            |policy_execution|::plan(
+                prefix,
+                response,
+                @mutable policy,
+                @rows[..],
+                invocation,
+                @value,
+                @mutable account,
+                @shapes[..],
+                @fields[..],
+                @opaque[..],
+                @mutable carriers[..],
+                @actual[..],
+                @binders[..],
+                @mutable demands[..],
+                @mutable placements[..],
+                @mutable locations[..],
+                @mutable registers[..],
+                @mutable materializations[..],
+                @mutable slots[..],
+                @mutable reason[..],
+                @mutable keys[..],
+                @mutable projection[..],
+                @mutable classified[..],
+                @mutable ranges[..],
+                @mutable stack[..]
+            )
+        }
+    };
+    check(result in |execution|::Outcome::Accepted);
+    check(policy.planned && policy.convention == |abi|::POLICY_SYSTEM_V_AMD64 && policy.passed == 1 && placements[0].shape.byte_size == 8);
+    check(|admit_pipeline|::close_parameters(
+        @mutable policy,
+        |targets|::target_linux_x64(),
+        @semantic[..],
+        @direct[..],
+        @shapes[..],
+        @borrowed[..0],
+        @types[..],
+        @members[..],
+        @tags[..],
+        @mutable rows[..],
+        @mutable keys[..],
+        @mutable projection[..],
+        @mutable recipes[..],
+        @mutable spans[..],
+        @mutable frames[..],
+        @mutable active[..]
+    ) == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY && !policy.closed);
+}

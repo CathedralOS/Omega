@@ -149,6 +149,7 @@ machine select_test_slices(
         buffers.abstract_program.target_arch,
         buffers.abstract_program.entry_machine_id,
         buffers.abstract_program.entry,
+        buffers.abstract_program.component,
         @buffers.abstract_program.external_imports,
         @buffers.abstract_program.literals,
         @buffers.ab_functions[..],

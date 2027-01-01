@@ -14,6 +14,16 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "canonical_native_pipeline" };
     let vm_services: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../pipeline/03_emit/04_bound-framed-machine-to-image/image-macho" }));
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../pipeline/03_emit/04_bound-framed-machine-to-image/hosted_emit_pipeline" }),
+        @vm_services[..]
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/published_application" })
+    );
     let system_dep: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     _ = |dependency|::add(builder, system_dep, @vm_services[..]);
     _ = |dependency|::add(
@@ -86,6 +96,7 @@ machine build(
     _ = builder.tests.group::<|saved_psi_wasm_tests|::SavedPsiToWasmTests::run, |saved_psi_wasm_tests|::with_saved_psi_wasm_bufs>();
     _ = builder.tests.group::<|record_test|::RecordFieldTests::run, |record_test|::with_record_field_bufs>();
     _ = builder.tests.group::<|integer_test|::TrappingIntegerTests::run, |integer_test|::with_integer_bufs>();
+    _ = builder.tests.group::<|test|::SharedLibraryTests::run, |test|::with_canonical_native_bufs>();
     _ = builder.tests.group::<|test|::CanonicalNativePipelineTests::run, |test|::with_canonical_native_bufs>();
     _ = builder.tests.group::<|test|::CanonicalNativeEntrypointsTests::run, |test|::with_canonical_native_bufs>();
     _ = builder.tests.group::<|saved_test|::SavedPsiPipelineTests::run, |test|::with_canonical_native_bufs>();

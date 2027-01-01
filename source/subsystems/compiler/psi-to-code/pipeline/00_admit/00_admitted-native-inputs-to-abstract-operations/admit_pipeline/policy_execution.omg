@@ -1,0 +1,205 @@
+use {admit_calling_policy_plans}/plans/plan_computation.omg as computation;
+use {admit_calling_policy_plans}/plans/opaque_movements.omg as movement;
+use {admit_policy_execution}/execution.omg;
+use {admit_policy_execution}/signature.omg;
+use {backend_calling_conventions}/plans/native_telescope.omg as telescope;
+use {backend_calling_conventions}/plans/call_plan_evaluation.omg as evaluation;
+use {backend_calling_conventions}/plans/callback_materializations.omg as callbacks;
+use {backend_calling_conventions}/plans/plan_identity.omg as identity;
+use {backend_calling_conventions}/vocabulary.omg as abi;
+use {backend_calling_conventions}/boundary_values.omg as graph;
+use {compiler_foundation}/language-core/machine/native_arch.omg as arch;
+use {system}/calling/calling.omg;
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {admit_calling_policy_selection}/calling_policy_selection.omg as selection;
+use {admit_calling_policy_plans}/plans/calling_policies.omg as controls;
+
+machine same_parameters(
+    closed: @[|telescope|::Parameter],
+    actual: @[|telescope|::Parameter],
+    index: u64
+) -> bool8
+    requires index <= closed.length
+    terminates by closed.length - index
+{
+    let ok: bool8 = match {
+        index == closed.length -> true,
+        index >= actual.length -> false,
+        _ -> {
+            let left: |telescope|::Parameter = closed[index];
+            let right: |telescope|::Parameter = actual[index];
+            match left.identity == right.identity && left.ordinal == right.ordinal && left.callback == right.callback && left.formal == right.formal
+                    && left.root == right.root && left.binder == right.binder && left.requirement == right.requirement && left.pointer_size == right.pointer_size {
+                true -> same_parameters(closed, actual, index + 1),
+                false -> false
+            }
+        }
+    };
+    ok
+}
+
+// The caller invokes its installed provider only after this signature check.
+// Keep the same arena prefixes and signature through completion.
+public machine prepare(
+    policy: @mutable |abstract_ir|::AdmittedCallingPolicyInput,
+    closed: @[|telescope|::Parameter],
+    invocation: |execution|::Invocation,
+    value: @|calling|::BoundarySignature,
+    shapes: @[|graph|::BoundaryValueShape],
+    fields: @[|graph|::BoundaryValueField],
+    rows: @mutable [|telescope|::Parameter],
+    binders: @mutable [|callbacks|::CallbackBinderRequirement],
+    demands: @mutable [|callbacks|::NativeCallbackDemand],
+    slots: @mutable [u64],
+    identities: @mutable [u64],
+    operands: @mutable [u64]
+) -> |signature|::SlotEnd {
+    policy.planned = false;
+    let prefix: |signature|::SlotEnd = |execution|::prepare(invocation, value, shapes, fields, rows, binders, demands, slots, identities, operands);
+    let result: |signature|::SlotEnd = match !policy.closed || policy.architecture != invocation.target.architecture || policy.object_format != invocation.target.object_format
+            || !prefix.valid || policy.formal_count != closed.length || closed.length != value.native_parameter_count || policy.operand_count != value.parameter_count
+            || !same_parameters(closed, @rows[..], 0) || value.callback_binder_count > binders.length || (value.has_result && value.result > 65535) {
+        true -> |signature|::SlotEnd { .. },
+        false -> prefix
+    };
+    result
+}
+
+public data Response<'reason> {
+    case Default;
+    case Returned(result: |calling|::BoundaryPlanResult<'reason>);
+}
+
+public machine plan(
+    prefix: |signature|::SlotEnd,
+    response: Response,
+    policy: @mutable |abstract_ir|::AdmittedCallingPolicyInput,
+    closed: @[|telescope|::Parameter],
+    invocation: |execution|::Invocation,
+    value: @|calling|::BoundarySignature,
+    account: @mutable |execution|::Custody,
+    shapes: @[|graph|::BoundaryValueShape],
+    fields: @[|graph|::BoundaryValueField],
+    opaque_roots: @[u16],
+    carriers: @mutable [|movement|::Carrier],
+    rows: @[|telescope|::Parameter],
+    binders: @[|callbacks|::CallbackBinderRequirement],
+    demands: @mutable [|callbacks|::NativeCallbackDemand],
+    placements: @mutable [|identity|::PlacementRef],
+    locations: @mutable [|abi|::ValueLocation],
+    registers: @mutable [|arch|::MachineRegister],
+    materializations: @mutable [|identity|::CallbackMatRef],
+    slots: @mutable [u64],
+    reason: @mutable [u8],
+    identities: @mutable [u64],
+    operands: @mutable [u64],
+    classified: @mutable [|abi|::ValueShape],
+    ranges: @mutable [|evaluation|::ByteInterval],
+    stack: @mutable [|evaluation|::ByteInterval]
+) -> |execution|::Outcome {
+    policy.planned = false;
+    let outcome: |execution|::Outcome = match response {
+        Response::Returned { result as returned } -> {
+            match prefix.valid && policy.closed && policy.verdict == |selection|::CALLING_SELECT_SETTLED && policy.application != 0 {
+                false -> |execution|::Outcome::InvalidSignature,
+                true ->
+                    |execution|::complete(
+                        prefix,
+                        returned,
+                        invocation,
+                        value,
+                        account,
+                        shapes,
+                        fields,
+                        opaque_roots,
+                        carriers,
+                        @rows[..],
+                        @binders[..],
+                        @demands[..],
+                        placements,
+                        locations,
+                        registers,
+                        materializations,
+                        slots,
+                        reason,
+                        identities,
+                        operands,
+                        classified,
+                        ranges,
+                        stack
+                    )
+            }
+        },
+        Response::Default -> {
+            match prefix.valid && policy.closed && value.callback_binder_count <= binders.length && (!value.has_result || value.result <= 65535)
+                    && policy.verdict == |selection|::CALLING_SELECT_DEFAULT_FALLBACK && policy.application == 0 && policy.formal_count >= policy.operand_count
+                    && value.callback_demand_count == policy.formal_count - policy.operand_count {
+                false -> |execution|::Outcome::InvalidSignature,
+                true -> {
+                    let application: |computation|::Application = |computation|::evaluate_default(
+                        |abi|::policy_native_for_target(invocation.target),
+                        closed,
+                        value.parameter_count,
+                        false,
+                        0,
+                        shapes,
+                        fields,
+                        value.has_result,
+                        match value.has_result {
+                            true -> value.result as u16,
+                            false -> 0
+                        },
+                        opaque_roots,
+                        carriers,
+                        @binders[..value.callback_binder_count],
+                        identities,
+                        operands,
+                        classified,
+                        demands,
+                        materializations,
+                        placements,
+                        locations,
+                        registers,
+                        ranges,
+                        stack
+                    );
+                    match application.error == 0 {
+                        true -> |execution|::Outcome::Accepted {
+                                application: application,
+                                callback_count: application.projection.callbacks,
+                                slot_end: 0
+                            },
+                        false -> |execution|::Outcome::InvalidPlan { application: application }
+                    }
+                }
+            }
+        }
+    };
+    let result: |execution|::Outcome = match outcome {
+        |execution|::Outcome::Accepted { application, callback_count, slot_end } -> {
+            let call: |evaluation|::CallPlanSummary = application.entry.call;
+            let control: |abi|::EntryControl = call.entry_control;
+            match (policy.request.entry_control == |controls|::CTRL_CALL_RETURN && control.kind == |abi|::ENTRY_CTRL_CALL_RETURN) || (policy.request.binding_kind == |controls|::BINDING_SYSCALL
+                    && control.kind == |abi|::ENTRY_CTRL_SUPERVISOR_CALL && (control.immediate as u32) == policy.request.syscall_immediate) {
+                false -> |execution|::Outcome::InvalidResult,
+                true -> {
+                    policy.planned = true;
+                    policy.passed = call.param_count;
+                    policy.locations = call.loc_count;
+                    policy.clobbers = call.clobber_count;
+                    policy.callbacks = callback_count;
+                    policy.slots = slot_end;
+                    policy.convention = call.policy;
+                    outcome
+                }
+            }
+        },
+        |execution|::Outcome::Rejected { .. } -> outcome,
+        |execution|::Outcome::InvalidPlan { .. } -> outcome,
+        |execution|::Outcome::InvalidSignature -> outcome,
+        |execution|::Outcome::InvalidResult -> outcome,
+        |execution|::Outcome::CustodyExhausted -> outcome,
+        |execution|::Outcome::ReasonSpace -> outcome
+    };
+    result
+}

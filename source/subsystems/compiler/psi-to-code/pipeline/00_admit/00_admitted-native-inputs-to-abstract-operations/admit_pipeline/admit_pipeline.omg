@@ -1,3 +1,7 @@
+use {backend_calling_conventions}/plans/borrowed_storage.omg as storage;
+use {backend_calling_conventions}/plans/native_telescope.omg as telescope;
+use {backend_calling_conventions}/boundary_values.omg as graph;
+use {backend_target}/target_profile.omg as profiles;
 use {backend_runtime_abi}/hosted_imports.omg as runtime_imports;
 // Canonical Stage 00 (`00_admit`) lowering pipeline composing the ported Stage 00
 // admission subpackages (`execution-scope`, `program-entry`, `calling-policy-plans`,
@@ -3565,6 +3569,161 @@ machine lower_functions_loop(
     outcome
 }
 
+// Close the declaration once, before batch admission. The caller owns the
+// recipe and projection arenas for the lifetime of the resulting plan.
+public machine select_policy(
+    request: |abstract_ir|::PolicyRequest,
+    target_arch: u8,
+    settled: @[|call_select|::SettledCallingApplicationRecord],
+    instances: @[|call_select|::CallingPolicyInstanceRecord],
+    formals: @[|call_plans|::FormalParamRow],
+    operands: @[|call_plans|::OperandRow]
+) -> |abstract_ir|::AdmittedCallingPolicyInput {
+    let eligible: bool8 = |call_plans|::default_abi_eligible(request.declared_default_eligible, formals, operands);
+    let selection: |call_select|::CallingSelectionSummary = |call_select|::select_calling_application_or_default(
+        settled,
+        instances,
+        request.abi_identifier,
+        (target_arch as u64) + 1u64,
+        request.declaring_application_identifier,
+        request.owner_application_identifier,
+        request.has_owner_filter,
+        eligible
+    );
+    |abstract_ir|::AdmittedCallingPolicyInput {
+        request: request,
+        target_arch: target_arch,
+        verdict: selection.status_code,
+        application: selection.selected_application_identifier,
+        formal_count: formals.length,
+        operand_count: operands.length,
+        ..
+    }
+}
+
+public machine close_parameters(
+    policy: @mutable |abstract_ir|::AdmittedCallingPolicyInput,
+    target: |profiles|::NativeTarget,
+    semantic: @[|telescope|::Parameter],
+    direct: @[|telescope|::Parameter],
+    shapes: @[|graph|::BoundaryValueShape],
+    borrowed: @[|abstract_ir|::BorrowedFormal],
+    types: @[|storage|::StorageType],
+    members: @[|storage|::Member],
+    tags: @[|storage|::CaseTag],
+    rows: @mutable [|telescope|::Parameter],
+    identities: @mutable [u64],
+    operands: @mutable [u64],
+    recipes: @mutable [|storage|::Recipe],
+    spans: @mutable [|abstract_ir|::StorageSpan],
+    stack: @mutable [|storage|::Frame],
+    active: @mutable [bool8]
+) -> u32 {
+    policy.closed = false;
+    policy.planned = false;
+    let total: u64 = semantic.length +| direct.length;
+    let status: u32 = match {
+        target.architecture != to_execution_scope_arch(policy.target_arch) || total != policy.formal_count || semantic.length != policy.operand_count || total > rows.length || target.pointer_size > 65535 || target.pointer_alignment > 65535 || borrowed.length > spans.length ->
+            |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY,
+        |telescope|::close(semantic, direct, target.pointer_size as u16, target.pointer_alignment as u16, rows, identities) != 0 ->
+            |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY,
+        _ -> {
+            let projection: |telescope|::Projection = |telescope|::project(@rows[..total], semantic.length, false, 0, identities, operands);
+            let used: u64 = close_storage(semantic, shapes, target, borrowed, types, members, tags, recipes, spans, stack, active, 0, 0, 0);
+            match projection.error != 0 || used > recipes.length {
+                true -> |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY,
+                false -> {
+                    policy.architecture = target.architecture;
+                    policy.object_format = target.object_format;
+                    policy.closed = true;
+                    policy.borrowed_count = borrowed.length;
+                    policy.recipe_count = used;
+                    |abstract_ir|::ADMIT_OK
+                }
+            }
+        }
+    };
+    status
+}
+
+machine close_storage(
+    semantic: @[|telescope|::Parameter],
+    shapes: @[|graph|::BoundaryValueShape],
+    target: |profiles|::NativeTarget,
+    borrowed: @[|abstract_ir|::BorrowedFormal],
+    types: @[|storage|::StorageType],
+    members: @[|storage|::Member],
+    tags: @[|storage|::CaseTag],
+    recipes: @mutable [|storage|::Recipe],
+    spans: @mutable [|abstract_ir|::StorageSpan],
+    stack: @mutable [|storage|::Frame],
+    active: @mutable [bool8],
+    index: u64,
+    cursor: u64,
+    used: u64
+) -> u64
+    requires index <= semantic.length
+    terminates by semantic.length - index
+{
+    let invalid: u64 = 18446744073709551615u64;
+    let result: u64 = match {
+        index == semantic.length ->
+            match cursor == borrowed.length {
+                true -> used,
+                false -> invalid
+            },
+        (semantic[index].root as u64) >= shapes.length -> invalid,
+        _ -> {
+            let shape: |graph|::BoundaryValueShape = shapes[semantic[index].root as u64];
+            match {
+                shape.class_kind != |graph|::BV_CLASS_REFERENCE ->
+                    close_storage(semantic, shapes, target, borrowed, types, members, tags, recipes, spans, stack, active, index + 1, cursor, used),
+                cursor >= borrowed.length || cursor >= spans.length || borrowed[cursor].formal != index || used > recipes.length || (shape.byte_size as u64) != target.pointer_size || (shape.alignment as u64) != target.pointer_alignment ->
+                    invalid,
+                _ -> {
+                    let layout: |storage|::Layout = |storage|::borrowed_storage(
+                        types,
+                        members,
+                        tags,
+                        borrowed[cursor].root,
+                        @mutable recipes[used..],
+                        stack,
+                        active
+                    );
+                    match layout.error != 0 || layout.count == 0 || layout.count > recipes.length - used {
+                        true -> invalid,
+                        false -> {
+                            spans[cursor] = |abstract_ir|::StorageSpan {
+                                first: used,
+                                count: layout.count,
+                                size: layout.size,
+                                alignment: layout.alignment
+                            };
+                            close_storage(
+                                semantic,
+                                shapes,
+                                target,
+                                borrowed,
+                                types,
+                                members,
+                                tags,
+                                recipes,
+                                spans,
+                                stack,
+                                active,
+                                index + 1,
+                                cursor + 1,
+                                used + layout.count
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    };
+    result
+}
+
 machine resolve_declaration(
     custody: |abstract_ir|::AdmittedEntryCustodyInput,
     policy: |abstract_ir|::AdmittedCallingPolicyInput,
@@ -3586,46 +3745,23 @@ machine resolve_declaration(
         true -> {
             mutable policy_requests: [|call_select|::CallingPolicyRequestSummary; 1];
             policy_requests[0u64] = |call_select|::CallingPolicyRequestSummary {
-                has_declaration: policy.has_declaration,
-                declaration_identifier: policy.declaration_identifier,
-                instance_count: policy.instance_count
+                has_declaration: policy.request.has_declaration,
+                declaration_identifier: policy.request.declaration_identifier,
+                instance_count: policy.request.instance_count
             };
             let roster_status: u64 = |call_select|::validate_calling_policy_roster(@policy_requests[..]);
-            let ctrl_status: u32 = |call_plans|::check_binding_entry_control(policy.binding_kind, policy_arch, policy.entry_control, policy.syscall_immediate);
-            let empty_formals: [|call_plans|::FormalParamRow; 0] = [];
-            let empty_operands: [|call_plans|::OperandRow; 0] = [];
-            let default_eligible: bool8 = |call_plans|::default_abi_eligible(policy.declared_default_eligible, @empty_formals[..], @empty_operands[..]);
-            match policy.settled_count <= 2u64 && policy.policy_instance_count <= 1u64 {
+            let ctrl_status: u32 = |call_plans|::check_binding_entry_control(
+                policy.request.binding_kind,
+                policy_arch,
+                policy.request.entry_control,
+                policy.request.syscall_immediate
+            );
+            match policy.target_arch == target_arch && policy.planned && policy.closed && policy.borrowed_count <= policy.operand_count && policy.borrowed_count <= policy.recipe_count
+                    && policy.passed <= policy.formal_count {
                 false -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, 1u64),
                 true -> {
-                    mutable settled_rows: [|call_select|::SettledCallingApplicationRecord; 2];
-                    settled_rows[0u64] = |call_select|::SettledCallingApplicationRecord {
-                        abi_identifier: policy.settled_abi_0,
-                        target_identifier: policy.settled_target_0,
-                        owner_application_identifier: policy.settled_owner_0,
-                        application_identifier: policy.settled_app_0
-                    };
-                    settled_rows[1u64] = |call_select|::SettledCallingApplicationRecord {
-                        abi_identifier: policy.settled_abi_1,
-                        target_identifier: policy.settled_target_1,
-                        owner_application_identifier: policy.settled_owner_1,
-                        application_identifier: policy.settled_app_1
-                    };
-                    mutable policy_instances: [|call_select|::CallingPolicyInstanceRecord; 1];
-                    policy_instances[0u64] = |call_select|::CallingPolicyInstanceRecord {
-                        declaring_application_identifier: policy.policy_declaring_app_0
-                    };
-                    let selection: |call_select|::CallingSelectionSummary = |call_select|::select_calling_application_or_default(
-                        @settled_rows[..policy.settled_count],
-                        @policy_instances[..policy.policy_instance_count],
-                        policy.abi_identifier,
-                        (target_arch as u64) + 1u64,
-                        policy.declaring_application_identifier,
-                        policy.owner_application_identifier,
-                        policy.has_owner_filter,
-                        default_eligible
-                    );
-                    let selection_accepted: bool8 = selection.status_code == |call_select|::CALLING_SELECT_SETTLED || selection.status_code == |call_select|::CALLING_SELECT_DEFAULT_FALLBACK;
+                    let selection_accepted: bool8 = (policy.verdict == |call_select|::CALLING_SELECT_SETTLED && policy.application != 0) || (policy.verdict == |call_select|::CALLING_SELECT_DEFAULT_FALLBACK
+                        && policy.application == 0);
                     let custody_kinds_valid: bool8 = (custody.boundary_kind == |target_supply|::BOUNDARY_KIND_TRAIT || custody.boundary_kind == |target_supply|::BOUNDARY_KIND_MACHINE)
                         && |target_supply|::is_valid_execution_kind(custody.execution_kind);
                     match {
@@ -3643,8 +3779,16 @@ machine resolve_declaration(
 
                             state.entry = |publication|::AdmittedEntry::Declared {
                                 entry: |publication|::DeclaredEntry {
-                                    policy_verdict: selection.status_code,
-                                    application: selection.selected_application_identifier,
+                                    policy_verdict: policy.verdict,
+                                    convention: policy.convention,
+                                    passed: policy.passed,
+                                    locations: policy.locations,
+                                    clobbers: policy.clobbers,
+                                    callbacks: policy.callbacks,
+                                    slots: policy.slots,
+                                    borrowed_count: policy.borrowed_count,
+                                    recipe_count: policy.recipe_count,
+                                    application: policy.application,
                                     declaration_hash: leaf_key.declaration_identity_hash,
                                     callable_hash: leaf_key.callable_identity_hash
                                 }
@@ -3755,6 +3899,7 @@ public machine validate_input_for_batches(
                     out_batch.target_arch = input.target_arch;
                     out_batch.entry_machine_id = input.entry_machine_id;
                     state.literal_count = input.literals.count;
+                    out_batch.component = input.component;
                     |publication|::copy_external_imports(@mutable out_batch.external_imports, @input.external_imports);
                     out_batch.external_imports.darwin = |runtime_imports|::darwin_runtime();
                 },
@@ -3883,6 +4028,7 @@ public machine admit_batch(
                                         false -> {
                                             out_batch.target_arch = input.target_arch;
                                             out_batch.entry_machine_id = input.entry_machine_id;
+                                            out_batch.component = input.component;
                                             |publication|::copy_external_imports(@mutable out_batch.external_imports, @input.external_imports);
                                             out_batch.external_imports.darwin = |runtime_imports|::darwin_runtime();
                                         }
@@ -4007,6 +4153,7 @@ public machine admit_native_inputs_to_abstract_operations(
                                     state.refusal_site = 0;
                                     out_program.target_arch = input.target_arch;
                                     out_program.entry_machine_id = input.entry_machine_id;
+                                    out_program.component = input.component;
                                     |publication|::copy_external_imports(@mutable out_program.external_imports, @input.external_imports);
                                     out_program.external_imports.darwin = |runtime_imports|::darwin_runtime();
                                     state.function_count = function_limit;
@@ -4746,6 +4893,7 @@ public machine admit_single_function_with_inlines(
                                                 false -> {
                                                     out_batch.target_arch = input.target_arch;
                                                     out_batch.entry_machine_id = input.entry_machine_id;
+                                                    out_batch.component = input.component;
                                                     |publication|::copy_external_imports(@mutable out_batch.external_imports, @input.external_imports);
                                                     out_batch.external_imports.darwin = |runtime_imports|::darwin_runtime();
                                                 }

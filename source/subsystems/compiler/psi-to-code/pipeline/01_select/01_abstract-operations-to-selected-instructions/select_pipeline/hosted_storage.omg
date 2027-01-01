@@ -371,6 +371,7 @@ machine select_range_with_buffers_impl(
         batch.target_arch,
         batch.entry_machine_id,
         batch.entry,
+        batch.component,
         @batch.external_imports,
         @batch.literals,
         bt_functions,

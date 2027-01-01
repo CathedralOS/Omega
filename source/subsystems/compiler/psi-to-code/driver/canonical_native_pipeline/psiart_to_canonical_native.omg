@@ -1,3 +1,4 @@
+use components.omg;
 // Saved PSIART v4 -> canonical native pipeline bridge.
 // Delegates PSIART decoding and lowering to `psiart_to_admitted_input`, then
 // invokes the full hosted/Wasm `canonical_native_pipeline` driver.
@@ -1138,6 +1139,7 @@ machine compile_saved_psi_with_imports_capture_pcc_and_validators(
                                                         false -> {
                                                             |psiart_storage|::release_rows(move rows);
                                                             |driver|::run_canonical_native_pipeline_with_imports_and_stage_validators(
+                                                                |components|::Product::Executable,
                                                                 |dynamic_buffer|::as_slice::<u8>(admitted_literals),
                                                                 @workspace.input_program,
                                                                 |admission|::storage_entries(@completed_imports),
@@ -1181,6 +1183,7 @@ machine compile_saved_psi_with_imports_capture_pcc_and_validators(
                                                                     },
                                                                 |pcc_psi|::PsiExtractOutcome::Ok { index as checked_psi } -> {
                                                                     let pcc_res: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline_with_checked_psi_and_stage_validators(
+                                                                        |components|::Product::Executable,
                                                                         |dynamic_buffer|::as_slice::<u8>(admitted_literals),
                                                                         @workspace.input_program,
                                                                         |admission|::storage_entries(@completed_imports),
@@ -1522,6 +1525,7 @@ public machine compile_program_into_mapped_slice_with_imports_and_optimizations(
     reaches |virtual_memory|::OsPageMemory
 {
     compile_program_into_mapped_slice_with_stage_validators(
+        |components|::Request::Executable,
         selected_profile,
         optimizations,
         imports,
@@ -1550,6 +1554,7 @@ public machine compile_program_into_mapped_slice_with_imports_and_optimizations(
 }
 
 public machine compile_program_into_mapped_slice_with_stage_validators(
+    request: |components|::Request,
     selected_profile: u8,
     optimizations: SavedOptimizationSelections,
     imports: @ExternalImports,
@@ -1590,6 +1595,7 @@ public machine compile_program_into_mapped_slice_with_stage_validators(
             },
         false ->
             emit_inspected_program(
+                move request,
                 selected_profile,
                 optimizations,
                 imports,
@@ -1677,6 +1683,7 @@ public machine compile_program(
 }
 
 machine emit_inspected_program(
+    request: |components|::Request,
     selected_profile: u8,
     optimizations: |selections|::OptimizationSelections,
     imports: @ExternalImports,
@@ -1723,6 +1730,7 @@ machine emit_inspected_program(
                 false -> failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0, selected_profile),
                 true ->
                     emit_inspected_program_with_ad(
+                        move request,
                         selected_profile,
                         optimizations,
                         imports,
@@ -1765,6 +1773,7 @@ machine emit_inspected_program(
 }
 
 machine emit_inspected_program_with_ad(
+    request: |components|::Request,
     profile: u8,
     optimizations: |selections|::OptimizationSelections,
     imports: @ExternalImports,
@@ -1856,65 +1865,17 @@ machine emit_inspected_program_with_ad(
                         !lowered.ok -> failed_bridge(lowered.error_code, lowered.error_site, profile),
                         literal_count > block_literals.length -> failed_bridge(BRIDGE_ERR_INVALID_PSIART, literal_count, profile),
                         _ ->
-                            match |pcc_gate|::profile_requires_native_pcc(profile) {
-                                false -> {
-                                    mutable no_inputs: [|driver|::RetainedStageInputs; 0];
-                                    mutable no_targets: [|driver|::RetainedTargetOperationBody; 0];
-                                    mutable no_frames: [|driver|::RetainedFixedFrameBody; 0];
-                                    mutable no_facts: [|driver|::RetainedFactTransportBody; 0];
-                                    |driver|::run_canonical_native_pipeline_with_imports_and_stage_validators(
-                                        @block_literals[..literal_count],
-                                        input,
-                                        |admission|::storage_entries(@completed_imports),
-                                        |admission|::storage_names(@completed_imports),
-                                        |admission|::storage_params(@completed_imports),
-                                        admitted_types,
-                                        admitted_bindings,
-                                        admitted_arguments,
-                                        admitted_evidence_index,
-                                        admitted_evidence_rows,
-                                        admitted_functions,
-                                        admitted_blocks,
-                                        admitted_operations,
-                                        profile,
-                                        optimizations,
-                                        pipeline,
-                                        output,
-                                        validator_config,
-                                        @mutable no_inputs[..],
-                                        @mutable no_targets[..],
-                                        @mutable no_frames[..],
-                                        @mutable no_facts[..]
-                                    )
-                                },
-                                true ->
-                                    match |pcc_psi|::extract_psi_index_from_verified_tables(
-                                            program,
-                                            machines,
-                                            parameters,
-                                            operations,
-                                            block_rows,
-                                            block_parameters
-                                        ) {
-                                        |pcc_psi|::PsiExtractOutcome::Failed { missing_proof_ledger as _ } ->
-                                            |driver|::CanonicalNativeResult {
-                                                admitted: false,
-                                                failed_stage: |driver|::STAGE_EMIT,
-                                                status_code: |driver|::EMIT_REFUSAL_NATIVE_PCC,
-                                                refusal_site: 2u64,
-                                                entry_machine_id: input.entry_machine_id,
-                                                machine_count: input.function_count,
-                                                target_profile: profile,
-                                                ..
-                                            },
-                                        |pcc_psi|::PsiExtractOutcome::Ok { index as checked_psi } -> {
-                                            mutable empty_text: [u8; 0];
-                                            mutable empty_wit: [u8; 0];
+                            match |components|::prepare(move request, input, profile) {
+                                |components|::Preparation::Failed -> failed_bridge(BRIDGE_ERR_UNSUPPORTED_SHAPE, 0, profile),
+                                |components|::Preparation::Ready { product } ->
+                                    match |pcc_gate|::profile_requires_native_pcc(profile) {
+                                        false -> {
                                             mutable no_inputs: [|driver|::RetainedStageInputs; 0];
                                             mutable no_targets: [|driver|::RetainedTargetOperationBody; 0];
                                             mutable no_frames: [|driver|::RetainedFixedFrameBody; 0];
                                             mutable no_facts: [|driver|::RetainedFactTransportBody; 0];
-                                            let pcc_res: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline_with_checked_psi_and_stage_validators(
+                                            |driver|::run_canonical_native_pipeline_with_imports_and_stage_validators(
+                                                move product,
                                                 @block_literals[..literal_count],
                                                 input,
                                                 |admission|::storage_entries(@completed_imports),
@@ -1932,18 +1893,72 @@ machine emit_inspected_program_with_ad(
                                                 optimizations,
                                                 pipeline,
                                                 output,
-                                                @checked_psi,
-                                                @mutable empty_text[..],
-                                                @mutable empty_wit[..],
                                                 validator_config,
                                                 @mutable no_inputs[..],
                                                 @mutable no_targets[..],
                                                 @mutable no_frames[..],
                                                 @mutable no_facts[..]
-                                            );
-                                            |pcc_psi|::psi_index_release(move checked_psi);
-                                            pcc_res
-                                        }
+                                            )
+                                        },
+                                        true ->
+                                            match |pcc_psi|::extract_psi_index_from_verified_tables(
+                                                    program,
+                                                    machines,
+                                                    parameters,
+                                                    operations,
+                                                    block_rows,
+                                                    block_parameters
+                                                ) {
+                                                |pcc_psi|::PsiExtractOutcome::Failed { missing_proof_ledger as _ } ->
+                                                    |driver|::CanonicalNativeResult {
+                                                        admitted: false,
+                                                        failed_stage: |driver|::STAGE_EMIT,
+                                                        status_code: |driver|::EMIT_REFUSAL_NATIVE_PCC,
+                                                        refusal_site: 2u64,
+                                                        entry_machine_id: input.entry_machine_id,
+                                                        machine_count: input.function_count,
+                                                        target_profile: profile,
+                                                        ..
+                                                    },
+                                                |pcc_psi|::PsiExtractOutcome::Ok { index as checked_psi } -> {
+                                                    mutable empty_text: [u8; 0];
+                                                    mutable empty_wit: [u8; 0];
+                                                    mutable no_inputs: [|driver|::RetainedStageInputs; 0];
+                                                    mutable no_targets: [|driver|::RetainedTargetOperationBody; 0];
+                                                    mutable no_frames: [|driver|::RetainedFixedFrameBody; 0];
+                                                    mutable no_facts: [|driver|::RetainedFactTransportBody; 0];
+                                                    let pcc_res: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline_with_checked_psi_and_stage_validators(
+                                                        move product,
+                                                        @block_literals[..literal_count],
+                                                        input,
+                                                        |admission|::storage_entries(@completed_imports),
+                                                        |admission|::storage_names(@completed_imports),
+                                                        |admission|::storage_params(@completed_imports),
+                                                        admitted_types,
+                                                        admitted_bindings,
+                                                        admitted_arguments,
+                                                        admitted_evidence_index,
+                                                        admitted_evidence_rows,
+                                                        admitted_functions,
+                                                        admitted_blocks,
+                                                        admitted_operations,
+                                                        profile,
+                                                        optimizations,
+                                                        pipeline,
+                                                        output,
+                                                        @checked_psi,
+                                                        @mutable empty_text[..],
+                                                        @mutable empty_wit[..],
+                                                        validator_config,
+                                                        @mutable no_inputs[..],
+                                                        @mutable no_targets[..],
+                                                        @mutable no_frames[..],
+                                                        @mutable no_facts[..]
+                                                    );
+                                                    |pcc_psi|::psi_index_release(move checked_psi);
+                                                    pcc_res
+                                                }
+                                            }
                                     }
                             }
                     };

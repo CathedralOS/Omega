@@ -8,6 +8,7 @@ use {backend_wasm}/binary/validator_binary.omg as wasm_val;
 use {backend_wasm}/lowering/lower_activation.omg as wasm_act;
 use {backend_wasm}/wasm.omg as wasm_target;
 use {canonical_native_pipeline}/canonical_native_pipeline.omg as canonical_native;
+use {canonical_native_pipeline}/components.omg;
 use {canonical_native_pipeline}/psiart_to_canonical_native.omg as psiart_bridge;
 use {native_driver_saved_psi_to_native}/synchronization.omg as driver_sync;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
@@ -110,6 +111,7 @@ public machine compile_verified_psi_program_into_mapped_slice_with_stage_validat
     reaches |virtual_memory|::OsPageMemory
 {
     |psiart_bridge|::compile_program_into_mapped_slice_with_stage_validators(
+        |components|::Request::Executable,
         selected_profile,
         optimizations,
         imports,

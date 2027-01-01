@@ -1,0 +1,164 @@
+use {native_machine_forms}/entry.omg as publication;
+use {backend_target}/image/shared_library.omg as shared;
+use {admit_published_application}/published_application.omg as published;
+
+machine valid_identities(
+    machines: @[u64],
+    index: u64
+) -> bool8
+    requires index <= machines.length
+    terminates by machines.length - index
+{
+    transition {
+        index == machines.length -> true,
+        machines[index] == 0 || (index > 0 && machines[index - 1] >= machines[index]) -> false,
+        _ -> valid_identities(machines, index + 1)
+    }
+}
+
+machine valid_pointers(
+    pointers: @[|shared|::Pointer],
+    start: u64,
+    end: u64,
+    count: u64,
+    index: u64
+) -> bool8
+    requires index <= pointers.length
+    terminates by pointers.length - index
+{
+    transition {
+        index == pointers.length -> true,
+        pointers[index].symbol >= count || pointers[index].offset < start || pointers[index].offset > end || end - pointers[index].offset < 8 -> false,
+        _ -> valid_pointers(pointers, start, end, count, index + 1)
+    }
+}
+
+machine define_objects(
+    rows: @[|publication|::DataDefinition],
+    pointers: @[|shared|::Pointer],
+    size: u64,
+    symbols: @mutable [|shared|::Symbol],
+    base: u64,
+    index: u64,
+    cursor: u64,
+    first: u64
+) -> bool8
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    let ok: bool8 = match {
+        index == rows.length -> first == pointers.length && cursor == size,
+        base >= symbols.length || index >= symbols.length - base -> false,
+        _ -> {
+            let row: |publication|::DataDefinition = rows[index];
+            match {
+                row.offset < cursor || row.size == 0 || row.offset > size || row.size > size - row.offset -> false,
+                row.alignment == 0 || (row.alignment & (row.alignment - 1)) != 0 || row.offset % row.alignment != 0 -> false,
+                row.first_pointer != first || first > pointers.length || row.pointer_count > pointers.length - first -> false,
+                _ -> {
+                    let end: u64 = row.offset + row.size;
+                    let next: u64 = first + row.pointer_count;
+                    symbols[base + index] = |shared|::Symbol {
+                        kind: |shared|::OBJECT,
+                        section: |shared|::DATA,
+                        offset: row.offset,
+                        size: row.size
+                    };
+                    match valid_pointers(@pointers[first..next], row.offset, end, symbols.length, 0) {
+                        false -> false,
+                        true -> define_objects(rows, pointers, size, symbols, base, index + 1, end, next)
+                    }
+                }
+            }
+        }
+    };
+    ok
+}
+
+public machine lookup(
+    ids: @[u64],
+    id: u64,
+    low: u64,
+    high: u64
+) -> u64
+    requires low <= high && high <= ids.length
+    terminates by high - low
+{
+    let middle: u64 = low + (high - low) / 2;
+    transition {
+        low == high || middle >= high -> ids.length,
+        ids[middle] == id -> middle,
+        ids[middle] < id -> lookup(ids, id, middle + 1, high),
+        _ -> lookup(ids, id, low, middle)
+    }
+}
+
+// Resolution IDs belong to separate function and data namespaces. Convert
+// once to section-independent handles before any function is selected.
+machine bind_exports(
+    resolutions: @[|published|::ExportResolution],
+    machines: @[u64],
+    data_ids: @[u64],
+    names: @[u8],
+    exports: @mutable [|shared|::Export],
+    index: u64
+) -> bool8
+    requires index <= resolutions.length
+    terminates by resolutions.length - index
+{
+    let ok: bool8 = match {
+        index == resolutions.length -> true,
+        index >= exports.length -> false,
+        _ -> {
+            let source: |published|::ExportResolution = resolutions[index];
+            let name: |shared|::Export = exports[index];
+            let invalid: u64 = 18446744073709551615u64;
+            let handle: u64 = match source.status {
+                |published|::EXPORT_OK_DATA -> machines.length +| lookup(data_ids, source.resolved_id, 0, data_ids.length),
+                |published|::EXPORT_OK_FUNCTION -> {
+                    let slot: u64 = lookup(machines, source.resolved_id, 0, machines.length);
+                    match slot < machines.length {
+                        true -> slot,
+                        false -> invalid
+                    }
+                },
+                _ -> invalid
+            };
+            match {
+                handle >= machines.length +| data_ids.length || name.has_ordinal || name.start > names.length || name.length > names.length - name.start ->
+                    false,
+                !|shared|::valid_name(@names[name.start..name.start + name.length], 0) -> false,
+                _ -> {
+                    exports[index].symbol = handle;
+                    bind_exports(resolutions, machines, data_ids, names, exports, index + 1)
+                }
+            }
+        }
+    };
+    ok
+}
+
+public machine admit(
+    component: |publication|::Component,
+    resolutions: @[|published|::ExportResolution],
+    data_ids: @[u64],
+    identity: @[u8],
+    names: @[u8],
+    exports: @mutable [|shared|::Export],
+    machines: @[u64],
+    definitions: @[|publication|::DataDefinition],
+    initialized: @[u8],
+    pointers: @[|shared|::Pointer],
+    reference_count: u64,
+    symbols: @mutable [|shared|::Symbol]
+) -> bool8 {
+    let count: u64 = machines.length +| definitions.length;
+    let ok: bool8 = match {
+        component.export_count == 0 || component.export_count != exports.length || resolutions.length != exports.length || component.function_count != machines.length || component.definition_count != definitions.length || data_ids.length != definitions.length || component.pointer_count != pointers.length || component.reference_count != reference_count || component.initialized_size != initialized.length || component.name_size != names.length || component.identity_size != identity.length || count > symbols.length ->
+            false,
+        !|shared|::valid_name(identity, 0) || !valid_identities(machines, 0) || !valid_identities(data_ids, 0) -> false,
+        !bind_exports(resolutions, machines, data_ids, names, exports, 0) -> false,
+        _ -> define_objects(definitions, pointers, initialized.length, @mutable symbols[..count], machines.length, 0, 0, 0)
+    };
+    ok
+}

@@ -15,6 +15,14 @@ public data PublishedEntry [copy] {
 
 public data DeclaredEntry [copy] {
     policy_verdict: u64;
+    convention: u8;
+    passed: u64;
+    locations: u64;
+    clobbers: u64;
+    callbacks: u64;
+    slots: u64;
+    borrowed_count: u64;
+    recipe_count: u64;
     application: u64;
     declaration_hash: u64;
     callable_hash: u64;
@@ -35,7 +43,9 @@ public machine same_entry(
         AdmittedEntry::Declared { entry as left } ->
             match second {
                 AdmittedEntry::Declared { entry as right } ->
-                    left.policy_verdict == right.policy_verdict && left.application == right.application && left.declaration_hash == right.declaration_hash
+                    left.convention == right.convention && left.passed == right.passed && left.locations == right.locations && left.clobbers == right.clobbers
+                        && left.callbacks == right.callbacks && left.slots == right.slots && left.borrowed_count == right.borrowed_count && left.recipe_count == right.recipe_count
+                        && left.policy_verdict == right.policy_verdict && left.application == right.application && left.declaration_hash == right.declaration_hash
                         && left.callable_hash == right.callable_hash,
                 _ -> false
             },
@@ -466,4 +476,29 @@ public machine valid_linux_import(
         true -> entry.library_len == 0 && entry.symbol_len == 0 && entry.version_len == 0,
         false -> valid_elf_import(entry, names)
     }
+}
+
+// Frozen component columns are indexed by symbol handle. Function handles
+// precede data handles, including private callback targets. Zero exports
+// denotes an executable and requires an empty component.
+public data Component [copy] {
+    export_count: u64;
+    function_count: u64;
+    definition_count: u64;
+    initialized_size: u64;
+    pointer_count: u64;
+    reference_count: u64;
+    name_size: u64;
+    identity_size: u64;
+    bss_size: u64;
+    bss_alignment: u64;
+    stack_supply: u64;
+}
+
+public data DataDefinition [copy] {
+    offset: u64;
+    size: u64;
+    alignment: u64;
+    first_pointer: u64;
+    pointer_count: u64;
 }

@@ -1,0 +1,204 @@
+use {admit_published_application}/published_application.omg as published;
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {admit_native_pipeline}/component.omg as admission;
+use {native_machine_forms}/entry.omg as publication;
+use {backend_target}/image/shared_library.omg as shared;
+use {backend_target}/target_profile.omg as profile;
+use {native_image}/shared_text.omg;
+use {native_image}/relocations.omg;
+use {native_image_elf}/shared_library.omg as elf;
+use {native_image_elf}/static_executable.omg as elf_format;
+use {image_macho}/shared_library.omg as macho;
+use {image_macho}/export_trie.omg;
+use {image_macho}/dyld_linking/rebases.omg;
+use {omega}/language/core/cryptography/sha256.omg;
+use {native_stack_demand}/model/physical_stack.omg as physical;
+use {wire}/codec_bytes.omg as wire;
+
+// The immutable prefixes belong to the component. Scratch can be reused as
+// soon as the driver returns. Symbol handles index sorted machines followed
+// by definitions in increasing section offset order.
+public data Library<'storage> {
+    identity: @'storage [u8];
+    names: @'storage [u8];
+    exports: @'storage mutable [|shared|::Export];
+    machines: @'storage [u64];
+    definitions: @'storage [|publication|::DataDefinition];
+    initialized: @'storage [u8];
+    pointers: @'storage [|shared|::Pointer];
+    references: @'storage [|shared_text|::Fixup];
+    symbols: @'storage mutable [|shared|::Symbol];
+    slots: @'storage mutable [|relocations|::SpanEntry];
+    nodes: @'storage mutable [|export_trie|::Node];
+    inputs: @'storage mutable [|rebases|::RelocationInput];
+    sites: @'storage mutable [|rebases|::MachoRebaseSite];
+    stream: @'storage mutable [u8];
+    signature: @'storage mutable [u8];
+}
+
+public data Product<'storage> {
+    case Executable;
+    case Shared(library: Library<'storage>);
+}
+
+// Sizes must be measured before the stack pass sorts functions by identity.
+machine define_functions(
+    ids: @[u64],
+    functions: @[|physical|::PhysicalStackFunction],
+    offsets: @[u32],
+    symbols: @mutable [|shared|::Symbol],
+    index: u64,
+    end: u64
+) -> bool8
+    requires index <= ids.length
+    terminates by index
+{
+    let ok: bool8 = match {
+        index == 0 -> true,
+        index > functions.length || index > offsets.length -> false,
+        _ -> {
+            let start: u64 = offsets[index - 1] as u64;
+            let slot: u64 = |admission|::lookup(ids, functions[index - 1].machine_id, 0, ids.length);
+            match start >= end || slot >= ids.length || slot >= symbols.length {
+                true -> false,
+                false -> {
+                    symbols[slot] = |shared|::Symbol {
+                        kind: |shared|::FUNCTION,
+                        section: |shared|::TEXT,
+                        offset: start,
+                        size: end - start
+                    };
+                    define_functions(ids, functions, offsets, symbols, index - 1, start)
+                }
+            }
+        }
+    };
+    ok
+}
+
+data Image [copy] {
+    size: u64;
+    offset: u64;
+}
+
+machine emit(
+    component: |publication|::Component,
+    library: @mutable Library,
+    target: |profile|::NativeTarget,
+    text: @[u8],
+    output: @mutable [u8]
+) -> Image {
+    let count: u64 = component.function_count +| component.definition_count;
+    let image: Image = match {
+        count > library.symbols.length || (target.architecture != |profile|::ARCH_X86_64 && target.architecture != |profile|::ARCH_AARCH64) -> Image { .. },
+        target.object_format == |profile|::FMT_ELF -> {
+            let machine_id: u16 = match target.architecture == |profile|::ARCH_X86_64 {
+                true -> |elf_format|::EM_X86_64,
+                false -> |elf_format|::EM_AARCH64
+            };
+            let size: u64 = |elf|::emit_elf_foreign_shared_library(
+                output,
+                machine_id,
+                library.identity,
+                text,
+                library.initialized,
+                component.bss_size,
+                component.bss_alignment,
+                library.names,
+                @library.exports[..],
+                @library.symbols[..count],
+                library.pointers,
+                library.references,
+                library.slots
+            );
+            // Second PT_LOAD.p_offset in the shared writer's program headers.
+            Image { size: size, offset: |wire|::u64_at(@output[..], 128).value }
+        },
+        target.object_format == |profile|::FMT_MACHO -> {
+            mutable state: |sha256|::Sha256;
+            let size: u64 = |macho|::emit_macho_foreign_shared_library(
+                output,
+                target.architecture,
+                |profile|::MACHO_PLATFORM_MACOS,
+                library.identity,
+                text,
+                library.initialized,
+                component.bss_size,
+                component.bss_alignment,
+                library.names,
+                @library.exports[..],
+                @library.symbols[..count],
+                library.pointers,
+                library.references,
+                library.nodes,
+                library.inputs,
+                library.sites,
+                library.stream,
+                library.signature,
+                @mutable state
+            );
+            // First section_64.offset after mach_header_64 and segment_command_64.
+            Image {
+                size: size,
+                offset: |wire|::u32_at(@output[..], 152).value as u64
+            }
+        },
+        _ -> Image { .. }
+    };
+    image
+}
+
+// A request is consumed exactly once. After admission only frozen symbol
+// handles, section bytes and the program's component ranges survive.
+public data Request<'storage> {
+    case Executable;
+    case Shared(
+        component: |publication|::Component,
+        resolutions: @'storage [|published|::ExportResolution],
+        data_ids: @'storage [u64],
+        library: Library<'storage>
+    );
+}
+
+data Preparation<'storage> {
+    case Failed;
+    case Ready(product: Product<'storage>);
+}
+
+machine prepare<'storage>(
+    request: Request<'storage>,
+    input: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+    selected_profile: u8
+) -> Preparation<'storage> {
+    input.component = |publication|::Component { .. };
+    let outcome: Preparation<'storage> = match request {
+        Request::Executable -> Preparation::Ready { product: Product::Executable },
+        Request::Shared { component, resolutions, data_ids, library as supplied } -> {
+            mutable library: Library<'storage> = move supplied;
+            let supported: bool8 = (input.target_arch == |abstract_ir|::TARGET_ARCH_X86_64 && (selected_profile == |profile|::PROFILE_LINUX_X64
+                || selected_profile == |profile|::PROFILE_MACOS_X64)) || (input.target_arch == |abstract_ir|::TARGET_ARCH_AARCH64 && (selected_profile == |profile|::PROFILE_LINUX_ARM64
+                || selected_profile == |profile|::PROFILE_MACOS_ARM64));
+            match supported && input.external_imports.count == 0 && component.function_count == input.function_count && |admission|::admit(
+                    component,
+                    resolutions,
+                    data_ids,
+                    library.identity,
+                    library.names,
+                    library.exports,
+                    library.machines,
+                    library.definitions,
+                    library.initialized,
+                    library.pointers,
+                    library.references.length,
+                    library.symbols
+                ) {
+                false -> Preparation::Failed,
+                true -> {
+                    input.component = component;
+                    Preparation::Ready { product: Product::Shared { library: move library } }
+                }
+            }
+        }
+    };
+    outcome
+}
