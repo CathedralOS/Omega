@@ -1,0 +1,282 @@
+// Index bounds carried by one operand of a short-circuit guard, as in
+// sim_body_loop and rewrite_propagated_loop in the Wasm scalar lowering.
+use fixture_types.omg;
+use machine_fixture.omg as fixture;
+use check_lowered.omg as checker;
+use {lowered_program_names}/publication_facts.omg as publication;
+use {lowered_program_names}/lowered_types.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as lpir;
+use {checked_program}/checked_program_verdict.omg as cverdict;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {chi_to_lowered_program}/wave_obligations/builder.omg as wave;
+
+const EMPTY: u32 = 4294967295u32;
+
+machine require_ok(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public trait IndexGuardTests {
+    machine run()
+        reaches |vm|::OsPageMemory
+        crashes? Trap;
+}
+
+// The selected constant joins the unchanged operation before the write.
+machine rewrite(
+    operations: @mutable [u32],
+    constants: @[u32],
+    count: u64,
+    read_offset: u64,
+    written: u64
+) -> u64
+    requires count <= operations.length && read_offset <= count && written <= read_offset
+    ensures result <= count
+    terminates by count - read_offset
+{
+    let outcome: u64 = match read_offset >= count {
+        true -> written,
+        false -> {
+            let current: u32 = operations[read_offset];
+            let constant_index: u64 = current as u64;
+            let replaced: u32 = match current != 2u32 && constant_index < constants.length {
+                true -> constants[constant_index],
+                false -> current
+            };
+            operations[written] = replaced;
+            rewrite(operations, constants, count, read_offset + 1u64, written + 1u64)
+        }
+    };
+    outcome
+}
+
+// The stack bound must survive the write that clears the local.
+machine push_local(
+    locals: @mutable [u32],
+    stack: @mutable [u32],
+    location: u64,
+    depth: u64
+) -> bool8 {
+    let outcome: bool8 = match location < locals.length {
+        false -> false,
+        true -> {
+            let node: u32 = locals[location];
+            match node == EMPTY || depth >= stack.length {
+                true -> false,
+                false -> {
+                    locals[location] = EMPTY;
+                    stack[depth] = node;
+                    true
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine test_guarded_constant_read()
+    satisfies IndexGuardTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable operations: [u32; 4] = [0, 9, 2, 1];
+    let constants: [u32; 3] = [5, 6, 7];
+    let written: u64 = rewrite(@mutable operations[..], @constants[..], 4, 0, 0);
+    require_ok(written == 4 && operations[0] == 5 && operations[1] == 9 && operations[2] == 2 && operations[3] == 6);
+    check_guard(GuardCase::ConstantRead, true);
+    check_guard(GuardCase::ConstantReadAtLength, false);
+    check_guard(GuardCase::RewriteAtLength, false);
+}
+
+public machine test_guarded_stack_push()
+    satisfies IndexGuardTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable locals: [u32; 2] = [3, EMPTY];
+    mutable stack: [u32; 1] = [0];
+    require_ok(push_local(@mutable locals[..], @mutable stack[..], 0, 0) && locals[0] == EMPTY && stack[0] == 3);
+    require_ok(!push_local(@mutable locals[..], @mutable stack[..], 1, 0));
+    locals[1] = 4;
+    require_ok(!push_local(@mutable locals[..], @mutable stack[..], 1, 1) && locals[1] == 4);
+    check_guard(GuardCase::StackPush, true);
+    check_guard(GuardCase::StackPushAtLength, false);
+}
+
+data GuardCase [copy] {
+    case ConstantRead;
+    case ConstantReadAtLength;
+    case RewriteAtLength;
+    case StackPush;
+    case StackPushAtLength;
+}
+
+machine check_guard(
+    scenario: GuardCase,
+    accepted: bool8
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    match |lpir|::lowered_program_create() {
+        |lpir|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lpir|::LoweredProgramCreateOutcome::Ok { program as created } -> {
+            mutable program: |lpir|::LoweredProgram = move created;
+            build_guard(@mutable program, scenario);
+            let machine_count: u64 = program.machines.length;
+            let built: |wave|::WaveBuildOutcome = |wave|::build_wave_tables(@mutable program, 0u64, machine_count);
+            require_ok(built.ok);
+            require_ok(program.wave_tables.obligations.rows.length > 0u64);
+            check_verdict(@program, accepted);
+            |lpir|::lowered_program_release(move program);
+        }
+    };
+}
+
+machine check_verdict(
+    program: @|lpir|::LoweredProgram,
+    accepted: bool8
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    match |cverdict|::verdict_create() {
+        |cverdict|::VerdictCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |cverdict|::VerdictCreateOutcome::Ok { verdict as created } -> {
+            mutable verdict: |cverdict|::CheckedProgramVerdict = move created;
+            match |checker|::machine_check_scratch_create() {
+                |checker|::MachineCheckScratchCreateOutcome::Failed -> {
+                    crash Trap;
+                },
+                |checker|::MachineCheckScratchCreateOutcome::Ok { scratch as ready } -> {
+                    mutable scratch: |checker|::MachineCheckScratch = move ready;
+                    |checker|::check_lowered_program_in(program, @mutable scratch, @mutable verdict);
+                    |checker|::machine_check_scratch_release(move scratch);
+                }
+            };
+            require_ok(|checker|::is_admitted(@verdict) == accepted);
+            require_ok(accepted || verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+            |cverdict|::verdict_release(move verdict);
+        }
+    };
+}
+
+// Both shapes guard `position` against the first view, then test a tag and
+// `index` against the second. The Boolean crosses a join before its branch.
+machine build_guard(
+    program: @mutable |lpir|::LoweredProgram,
+    scenario: GuardCase
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    |lpir|::init_lowered_program(program);
+    |fixture_types|::seed(@mutable program.types);
+    require_ok(|types|::ensure_sym_types_capacity(@mutable program.types, 8u64));
+    require_ok(|publication|::ensure_publication_symbol_capacity(@mutable program.types.publication, 8u64));
+    program.types.symbol_count = 8u64;
+    program.types.publication.symbol_count = 8u32;
+    let push: bool8 = scenario in GuardCase::StackPush || scenario in GuardCase::StackPushAtLength;
+    let slice: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U64, 0, 0);
+    let view: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, slice);
+    let first: u32 = |lpir|::append_local(program, 1, view, true, false);
+    let second: u32 = |lpir|::append_local(program, 2, view, true, false);
+    let position_local: u32 = |lpir|::append_local(program, 3, |types|::TYPE_U64, true, false);
+    let index_local: u32 = |lpir|::append_local(program, 4, |types|::TYPE_U64, true, false);
+    let tag_local: u32 = |lpir|::append_local(program, 5, |types|::TYPE_U64, true, false);
+    let guard: u32 = |lpir|::append_local(program, 6, |types|::TYPE_BOOL, false, false);
+    let entry: u32 = |lpir|::append_block(program);
+    let test: u32 = |lpir|::append_block(program);
+    let shortcut: u32 = |lpir|::append_block(program);
+    let bound: u32 = |lpir|::append_block(program);
+    let join: u32 = |lpir|::append_block(program);
+    let selected: u32 = |lpir|::append_block(program);
+    let other: u32 = |lpir|::append_block(program);
+    let merged: u32 = |lpir|::append_block(program);
+    let done: u32 = |lpir|::append_block(program);
+
+    |lpir|::begin_block_insts(program, entry);
+    let target: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_PARAM, view, first, 0, 0);
+    let source: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_PARAM, view, second, 0, 0);
+    let position: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_PARAM, |types|::TYPE_U64, position_local, 0, 0);
+    let index: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_PARAM, |types|::TYPE_U64, index_local, 0, 0);
+    let tag: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_PARAM, |types|::TYPE_U64, tag_local, 0, 0);
+    let target_length: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, target, 0, 0);
+    let position_test: u8 = match scenario in GuardCase::RewriteAtLength {
+        true -> |lpir|::OP_LE,
+        false -> |lpir|::OP_LT
+    };
+    let fits: u32 = |lpir|::append_inst(program, entry, position_test, |types|::TYPE_BOOL, position, target_length, 0);
+    |lpir|::set_block_terminator(program, entry, |lpir|::TERM_BRANCH, fits, 0, test, done);
+
+    // `tag == 3 && ...` stops on false. `tag == 3 || ...` stops on true.
+    |lpir|::begin_block_insts(program, test);
+    let expected: u32 = |lpir|::append_inst(program, test, |lpir|::OP_CONST_UINT, |types|::TYPE_U64, 0, 0, 3);
+    let tagged: u32 = |lpir|::append_inst(program, test, |lpir|::OP_EQ, |types|::TYPE_BOOL, tag, expected, 0);
+    match push {
+        true -> |lpir|::set_block_terminator(program, test, |lpir|::TERM_BRANCH, tagged, 0, shortcut, bound),
+        false -> |lpir|::set_block_terminator(program, test, |lpir|::TERM_BRANCH, tagged, 0, bound, shortcut)
+    };
+    |lpir|::begin_block_insts(program, shortcut);
+    let decided: u64 = match push {
+        true -> 1,
+        false -> 0
+    };
+    let stopped: u32 = |lpir|::append_inst(program, shortcut, |lpir|::OP_CONST_BOOL, |types|::TYPE_BOOL, 0, 0, decided);
+    |lpir|::set_block_terminator(program, shortcut, |lpir|::TERM_JUMP, stopped, 0, join, 0);
+
+    |lpir|::begin_block_insts(program, bound);
+    let source_length: u32 = |lpir|::append_inst(program, bound, |lpir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, source, 0, 0);
+    let index_test: u8 = match scenario {
+        GuardCase::ConstantRead -> |lpir|::OP_LT,
+        GuardCase::RewriteAtLength -> |lpir|::OP_LT,
+        GuardCase::ConstantReadAtLength -> |lpir|::OP_LE,
+        GuardCase::StackPush -> |lpir|::OP_GE,
+        GuardCase::StackPushAtLength -> |lpir|::OP_GT
+    };
+    let compared: u32 = |lpir|::append_inst(program, bound, index_test, |types|::TYPE_BOOL, index, source_length, 0);
+    |lpir|::set_block_terminator(program, bound, |lpir|::TERM_JUMP, compared, 0, join, 0);
+
+    |lpir|::begin_block_insts(program, join);
+    let decision: u32 = |lpir|::append_inst(program, join, |lpir|::OP_BLOCK_PARAM, |types|::TYPE_BOOL, 0, 0, 0);
+    _ = |lpir|::append_inst(program, join, |lpir|::OP_STORE_LOCAL, |types|::TYPE_BOOL, guard, decision, 0);
+    let loaded: u32 = |lpir|::append_inst(program, join, |lpir|::OP_LOAD_LOCAL, |types|::TYPE_BOOL, guard, 0, 0);
+    match push {
+        true -> |lpir|::set_block_terminator(program, join, |lpir|::TERM_BRANCH, loaded, 0, other, selected),
+        false -> |lpir|::set_block_terminator(program, join, |lpir|::TERM_BRANCH, loaded, 0, selected, other)
+    };
+
+    |lpir|::begin_block_insts(program, selected);
+    let replacement: u32 = match push {
+        true -> {
+            _ = |lpir|::append_inst(program, selected, |lpir|::OP_INDEX_WRITE, |types|::TYPE_UNIT, target, position, expected as u64);
+            _ = |lpir|::append_inst(program, selected, |lpir|::OP_INDEX_WRITE, |types|::TYPE_UNIT, source, index, tag as u64);
+            tag
+        },
+        false -> |lpir|::append_inst(program, selected, |lpir|::OP_INDEX_READ, |types|::TYPE_U64, source, index, 0)
+    };
+    |lpir|::set_block_terminator(program, selected, |lpir|::TERM_JUMP, replacement, 0, merged, 0);
+    |lpir|::begin_block_insts(program, other);
+    |lpir|::set_block_terminator(program, other, |lpir|::TERM_JUMP, tag, 0, merged, 0);
+
+    |lpir|::begin_block_insts(program, merged);
+    let replaced: u32 = |lpir|::append_inst(program, merged, |lpir|::OP_BLOCK_PARAM, |types|::TYPE_U64, 0, 0, 0);
+    _ = |lpir|::append_inst(program, merged, |lpir|::OP_INDEX_WRITE, |types|::TYPE_UNIT, target, position, replaced as u64);
+    |lpir|::set_block_terminator(program, merged, |lpir|::TERM_RETURN, position, 0, 0, 0);
+    |lpir|::begin_block_insts(program, done);
+    |lpir|::set_block_terminator(program, done, |lpir|::TERM_RETURN, position, 0, 0, 0);
+    require_ok(|lpir|::append_machine(program, |fixture|::row(7, |types|::TYPE_U64, |fixture|::frame(0, 5, 6), |fixture|::block_range(0, entry, 9))) != 0);
+}
