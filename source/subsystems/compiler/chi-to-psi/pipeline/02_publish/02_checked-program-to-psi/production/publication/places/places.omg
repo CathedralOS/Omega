@@ -1,3 +1,4 @@
+use cleanup.omg;
 use production/values/index_evidence.omg;
 use publish_canonical_psiart.omg as publisher;
 use production/publication/translation_arenas.omg as arenas_mod;
@@ -293,7 +294,7 @@ machine emit_projection(
                         false -> |view_reads|::emit_reference_field(typed, instruction.type_id as u32, slot, place, @path, state, workspace, arenas)
                     }
                 },
-                write && non_slice_reference_field -> {
+                write && (non_slice_reference_field || (shared_slice_field && !bytes) || mutable_slice_field) -> {
                     let root_writable: bool8 = (|typed_table|::type_kind(@typed.pool, source) == |typed_table|::TY_KIND_REFERENCE && (|typed_table|::type_data_b(
                         @typed.pool,
                         source
@@ -1126,6 +1127,36 @@ machine copyable_array(
     outcome
 }
 
+// Whole arguments transfer the old home to their consumer. A join may also
+// have settled that home on its incoming edges. Projected arguments leave
+// the enclosing value live, as do arguments belonging to sibling blocks.
+machine consumed_home(
+    input: @|canonical_publish|::CanonicalPublishInput,
+    arenas: @|arenas_mod|::Stage07TranslationArenas,
+    home: u64,
+    replacement: u64,
+    first_block: u64
+) -> bool8 {
+    let marks: @[|cleanup|::PlaceUse] = |dynamic_buffer|::as_slice::<|cleanup|::PlaceUse>(@arenas.ownership.places);
+    let outcome: bool8 = match {
+        home == 0 || home > marks.length || replacement == 0 || replacement == home -> false,
+        _ -> {
+            let mark: |cleanup|::PlaceUse = marks[home - 1];
+            let owned: u64 = mark.owned;
+            match {
+                arenas.block.roots.received_place == replacement && input.blocks.count > first_block -> {
+                    let blocks: @[|cleanup|::BlockState] = |dynamic_buffer|::as_slice::<|cleanup|::BlockState>(@arenas.ownership.blocks);
+                    let target: u64 = input.blocks.count - first_block;
+                    target < blocks.length && |joins|::consumes_on_all_edges(input, blocks, blocks[target].incoming, home)
+                },
+                owned <= arenas.block.roots.first_arg || owned > input.struct_arg_count || owned > input.struct_args.length -> false,
+                _ -> input.struct_args[owned - 1].seg_count == 0
+            }
+        }
+    };
+    outcome
+}
+
 // Structural inputs and constructed arrays use places. A local alias
 // can reuse a place only without a move or write.
 machine emit_place(
@@ -1802,10 +1833,18 @@ machine emit_place(
                                     (original.prefix != 0 || original.resident_source != 0 || (original.id != 0 && original.access == |declaration|::ACCESS_SHARED_BORROW))
                                         && right == slot && (!local.is_mutable || reference_local),
                                 record ->
-                                    right == slot && (from_local || |place_uses|::establishes_storage(producer) || |place_uses|::calls_machine(producer)
-                                        || producer == |lowered_ir|::OP_FIELD_READ || producer == |lowered_ir|::OP_INDEX_READ || producer == |lowered_ir|::OP_BLOCK_PARAM
-                                        || (producer == |lowered_ir|::OP_CAST && |lowered_ir|::insts_at(program, source).imm_u64 == 0u64) || (right > block
-                                        && owned_operation_result(|lowered_ir|::insts_at(program, source), original, @workspace.input, @arenas.storage_types))),
+                                    right == slot && (from_local || (producer == |lowered_ir|::OP_INDIRECT_CALL && original.access == |declaration|::ACCESS_OWNED
+                                        && |projection|::whole(original) != 0 && original.storage != 0 && original.storage == |storage|::id_at(
+                                        @arenas.storage_types,
+                                        (local.type_id as u64) -| 1u64
+                                    )) || |place_uses|::establishes_storage(producer) || |place_uses|::calls_machine(producer) || producer == |lowered_ir|::OP_FIELD_READ
+                                        || producer == |lowered_ir|::OP_INDEX_READ || producer == |lowered_ir|::OP_BLOCK_PARAM || (producer == |lowered_ir|::OP_CAST
+                                        && |lowered_ir|::insts_at(program, source).imm_u64 == 0u64) || (right > block && owned_operation_result(
+                                        |lowered_ir|::insts_at(program, source),
+                                        original,
+                                        @workspace.input,
+                                        @arenas.storage_types
+                                    ))),
                                 local.defaulted -> right == slot && producer == |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL,
                                 affine_array ->
                                     right == slot && original.access == |declaration|::ACCESS_OWNED && (producer == |lowered_ir|::OP_ARRAY_INIT
@@ -1874,9 +1913,17 @@ machine emit_place(
                                         }
                                     }
                                 },
-                                (!record && !copyable_array_replace) || !local.is_mutable || home.access != |declaration|::ACCESS_OWNED || place.access != |declaration|::ACCESS_OWNED ->
+                                (!record && !fixed_array) || !local.is_mutable || home.access != |declaration|::ACCESS_OWNED || place.access != |declaration|::ACCESS_OWNED ->
                                     invalid,
-                                home.storage == 0 || home.storage != place.storage -> invalid,
+                                home.storage == 0 || home.storage != place.storage || home.storage > workspace.input.structural_type_count || home.storage > workspace.input.structural_types.length ->
+                                    invalid,
+                                workspace.input.structural_types[home.storage - 1].multiplicity != |declaration|::MULTIPLICITY_UNRESTRICTED && !|cleanup|::index_transfers(@workspace.input, @mutable arenas.ownership) ->
+                                    invalid,
+                                workspace.input.structural_types[home.storage - 1].multiplicity != |declaration|::MULTIPLICITY_UNRESTRICTED && consumed_home(@workspace.input, arenas, |projection|::whole(home), |projection|::whole(place), state.first_block) -> {
+                                    |arenas_mod|::set_local_places(arenas, left - 1, place);
+                                    next
+                                },
+                                !record && !copyable_array_replace -> invalid,
                                 _ -> {
                                     let root: |projection|::Projection = |projection|::Projection { .. };
                                     |place_updates|::emit_replacement(typed, program, slot, |projection|::whole(home), @root, next, workspace, arenas)

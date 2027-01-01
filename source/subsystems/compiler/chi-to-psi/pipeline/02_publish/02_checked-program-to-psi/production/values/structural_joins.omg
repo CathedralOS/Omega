@@ -534,6 +534,72 @@ public machine receive(
     outcome
 }
 
+// A predecessor may forward the old home directly or consume it in a call
+// and jump with the returned place. Check the entire incoming set. An
+// argument from a different branch cannot settle an untouched home.
+machine consumes_on_all_edges(
+    input: @|codec|::CanonicalPublishInput,
+    blocks: @[|cleanup|::BlockState],
+    edge: u64,
+    home: u64
+) -> bool8 {
+    edge != 0 && home != 0 && visit_edge(input, blocks, edge, home, blocks.length)
+
+    machine visit_edge(
+        input: @|codec|::CanonicalPublishInput,
+        blocks: @[|cleanup|::BlockState],
+        edge: u64,
+        home: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let result: bool8 = match {
+            edge == 0 -> true,
+            edge > blocks.length || remaining == 0 -> false,
+            _ -> {
+                let source: |cleanup|::BlockState = blocks[edge - 1];
+                let extension: u64 = source.extension;
+                match {
+                    extension == 0 || extension > input.block_ext_count || extension > input.block_exts.length -> false,
+                    _ -> {
+                        let row: |codec|::PublishedBlockExt = input.block_exts[extension - 1];
+                        let end: u64 = (row.first_struct_arg as u64) + 1u64;
+                        match row.struct_arg_count == 1 && end <= input.struct_arg_count && end <= input.struct_args.length && source.first_arg < end
+                                && takes_home(input, home, source.first_arg, end) {
+                            false -> false,
+                            true -> visit_edge(input, blocks, source.previous, home, remaining - 1)
+                        }
+                    }
+                }
+            }
+        };
+        result
+    }
+
+    machine takes_home(
+        input: @|codec|::CanonicalPublishInput,
+        home: u64,
+        start: u64,
+        end: u64
+    ) -> bool8
+        requires start <= end && end <= input.struct_args.length
+        terminates by end - start
+    {
+        let found: bool8 = match start == end {
+            true -> false,
+            false -> {
+                let argument: |codec|::PublishedStructArg = input.struct_args[end - 1];
+                match argument.place_id == home && argument.access == |tags|::ACCESS_OWNED && argument.seg_count == 0 {
+                    true -> true,
+                    false -> takes_home(input, home, start, end - 1)
+                }
+            }
+        };
+        found
+    }
+}
+
 machine incoming_argument(
     input: @|codec|::CanonicalPublishInput,
     extension: u64

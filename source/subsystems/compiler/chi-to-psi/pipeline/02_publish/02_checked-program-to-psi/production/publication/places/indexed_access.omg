@@ -356,7 +356,7 @@ public machine emit_byte_sequence_equal(
         scalar_type: |scalar_body|::unsigned_type(64)
     };
     let outcome: |block_state|::MachineBlockState = match {
-        left_source.id == 0 || right_source.id == 0 || left_argument >= workspace.input.struct_args.length || !|scalar_body|::is_boolean(result_type) ->
+        !readable_byte_source(left_source) || !readable_byte_source(right_source) || left_argument >= workspace.input.struct_args.length || !|scalar_body|::is_boolean(result_type) ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
         !|collection_views|::measure_with_access(@mutable workspace.input, left_source, |declaration|::ACCESS_SHARED_BORROW, |structural|::OP_BYTE_SEQUENCE_LENGTH, state.next_op_id, left_length) ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
@@ -411,6 +411,14 @@ public machine emit_byte_sequence_equal(
         }
     };
     outcome
+}
+
+// Measuring a byte sequence requires read access before the operand
+// can be reborrowed as shared for the comparison.
+machine readable_byte_source(
+    source: |projection|::Place
+) -> bool8 {
+    source.id != 0 && (source.access == |declaration|::ACCESS_SHARED_BORROW || source.access == |declaration|::ACCESS_MUTABLE_BORROW || source.access == |declaration|::ACCESS_OWNED)
 }
 
 // A whole-view predicate reuses the length operand. It consumes no index

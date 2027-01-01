@@ -43,6 +43,7 @@ public data CallSite [copy] {
 }
 
 public data BlockScratch [linear] {
+    roots: |cleanup|::BlockRoots;
     calls: |dynamic_buffer|::DynamicBuffer<CallSite>;
     changed_homes: |dynamic_buffer|::DynamicBuffer<bool8>;
     projections: |dynamic_buffer|::DynamicBuffer<u8>;

@@ -50,6 +50,8 @@ public data IncomingEdge [copy] {
 }
 
 public data BlockState [copy] {
+    // Like extension and previous, this range follows emitted block order.
+    first_arg: u64;
     inherited: InheritedLocals;
     parameters: ParameterState;
     seen: bool8;
