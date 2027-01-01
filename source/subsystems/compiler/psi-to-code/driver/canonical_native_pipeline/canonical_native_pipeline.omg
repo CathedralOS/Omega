@@ -3539,7 +3539,7 @@ machine verify_component_roots(
 }
 
 machine link_component(
-    library: @mutable |components|::Library,
+    supplied: |components|::Library,
     component: |publication|::Component,
     selected_profile: u8,
     literal_bytes: @[u8],
@@ -3559,6 +3559,7 @@ machine link_component(
 ) -> |stage04_emit|::EmittedNativeImage
     reaches |virtual_memory|::OsPageMemory
 {
+    mutable library: |components|::Library = move supplied;
     let failure: |stage04_emit|::EmittedNativeImage = |stage04_emit|::EmittedNativeImage { status: |stage04_emit|::EMIT_REFUSAL_IMAGE_EMISSION, .. };
     let count: u64 = component.function_count;
     let length: u64 = totals.text_length;
@@ -3573,7 +3574,7 @@ machine link_component(
 
         !|components|::define_functions(library.machines, @functions[..count], @offsets[..count], library.symbols, library.machines.length, length) -> failure,
         !|hosted_stack|::sort_functions_by_machine_id(functions, offsets, count) -> failure,
-        !verify_component_roots(library, @functions[..count], calls, nodes, stack, path, contributors, state.call_patch_count, selected_profile, component.stack_supply, library.exports.length +| library.pointers.length) ->
+        !verify_component_roots(@library, @functions[..count], calls, nodes, stack, path, contributors, state.call_patch_count, selected_profile, component.stack_supply, library.exports.length +| library.pointers.length) ->
             failure,
         !|code_patches|::apply_call_patches(@mutable text[..length], @scratch, @functions[..count], @offsets[..count], patches, calls, count, target.architecture) ->
             failure,
@@ -3587,12 +3588,12 @@ machine link_component(
             match total < length || total > text.length {
                 true -> failure,
                 false -> {
-                    let image: |components|::Image = |components|::emit(component, library, target, @text[..total], output);
+                    let image: |components|::Image = |components|::emit(component, move library, target, @text[..total], output);
                     match image.size == 0 || image.size > output.length || image.offset == 0 || image.offset > image.size || total > image.size - image.offset {
                         true -> failure,
                         false -> {
                             // The witness and verifier must see the relocated instruction bytes.
-                            match library.references.length != 0 {
+                            match component.reference_count != 0 {
                                 true -> copy_pcc_capture_bytes(@output[image.offset..image.offset + length], @mutable text[..length], 0),
                                 false -> {}
                             };
@@ -3621,6 +3622,89 @@ machine link_component(
         }
     };
     result
+}
+
+machine link_product(
+    product: |components|::Product,
+    literal_bytes: @[u8],
+    unwind_tables: @mutable |hosted_image|::HostedUnwindTables,
+    emit_link: @mutable EmitLinkBufs,
+    phase1: StreamPhaseOutcome,
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_names: @[u8],
+    import_params: @[u8],
+    selected_profile: u8,
+    workspace: @mutable CanonicalNativeWorkspace,
+    image_output: @mutable [u8],
+    link_scratch: @mutable Phase2LinkScratch
+) -> |stage04_emit|::EmittedNativeImage
+    reaches |virtual_memory|::OsPageMemory
+{
+    let text_bytes: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable emit_link.text_bytes);
+    let functions: @mutable [|physical|::PhysicalStackFunction] = |dynamic_buffer|::as_mut_slice::<|physical|::PhysicalStackFunction>(@mutable emit_link.functions);
+    let function_offsets: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable emit_link.function_offsets);
+    let calls: @[|physical|::PhysicalStackCall] = |dynamic_buffer|::as_slice::<|physical|::PhysicalStackCall>(@emit_link.calls);
+    let call_patch_offsets: @[u32] = |dynamic_buffer|::as_slice::<u32>(@emit_link.call_patch_offsets);
+    let nodes: @mutable [|demand|::VisitNode] = |dynamic_buffer|::as_mut_slice::<|demand|::VisitNode>(@mutable emit_link.nodes);
+    let stack: @mutable [|demand|::DfsFrame] = |dynamic_buffer|::as_mut_slice::<|demand|::DfsFrame>(@mutable emit_link.stack);
+    let path: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable emit_link.path);
+    let contributors: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable emit_link.contributors);
+    let slot_calls: @[|imports_and_thunks|::SlotCallSite] = |dynamic_buffer|::as_slice::<|imports_and_thunks|::SlotCallSite>(@emit_link.slot_calls);
+    let signature_scratch: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable link_scratch.signature_scratch);
+    let container_scratch: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable link_scratch.container_scratch);
+    transition product {
+        |components|::Product::Shared { library } ->
+            link_component(
+                move library,
+                workspace.bound_program.component,
+                selected_profile,
+                literal_bytes,
+                unwind_tables,
+                text_bytes,
+                phase1.totals,
+                functions,
+                function_offsets,
+                calls,
+                call_patch_offsets,
+                @workspace.emit_workspace.state,
+                nodes,
+                stack,
+                path,
+                contributors,
+                image_output
+            ),
+        |components|::Product::Executable ->
+            |stage04_emit|::link_streamed_image_with_storage(
+                literal_bytes,
+                unwind_tables,
+                text_bytes,
+                phase1.totals.text_length,
+                input.function_count,
+                phase1.totals.encoded_instructions,
+                input.entry_machine_id,
+                @workspace.abstract_batch.external_imports,
+                import_entries,
+                import_names,
+                import_params,
+                selected_profile,
+                @mutable workspace.emit_workspace.state,
+                functions,
+                function_offsets,
+                slot_calls,
+                call_patch_offsets,
+                calls,
+                workspace.emit_workspace.state.call_patch_count,
+                workspace.emit_workspace.state.slot_call_count,
+                nodes,
+                stack,
+                path,
+                contributors,
+                signature_scratch,
+                container_scratch,
+                image_output
+            )
+    }
 }
 
 machine run_hosted_link_phase(
@@ -3707,60 +3791,21 @@ machine run_hosted_link_phase(
                             },
                         Phase2LinkScratchOutcome::Ready { scratch as raw_p2 } -> {
                             mutable link_scratch: Phase2LinkScratch = move raw_p2;
-                            let emitted: |stage04_emit|::EmittedNativeImage = match product {
-                                |components|::Product::Shared { library as supplied } -> {
-                                    mutable library: |components|::Library = move supplied;
-                                    link_component(
-                                        @mutable library,
-                                        workspace.bound_program.component,
-                                        selected_profile,
-                                        literal_bytes,
-                                        unwind_tables,
-                                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable emit_link.text_bytes),
-                                        phase1.totals,
-                                        |dynamic_buffer|::as_mut_slice::<|physical|::PhysicalStackFunction>(@mutable emit_link.functions),
-                                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable emit_link.function_offsets),
-                                        |dynamic_buffer|::as_slice::<|physical|::PhysicalStackCall>(@emit_link.calls),
-                                        |dynamic_buffer|::as_slice::<u32>(@emit_link.call_patch_offsets),
-                                        @workspace.emit_workspace.state,
-                                        |dynamic_buffer|::as_mut_slice::<|demand|::VisitNode>(@mutable emit_link.nodes),
-                                        |dynamic_buffer|::as_mut_slice::<|demand|::DfsFrame>(@mutable emit_link.stack),
-                                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable emit_link.path),
-                                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable emit_link.contributors),
-                                        image_output
-                                    )
-                                },
-                                |components|::Product::Executable ->
-                                    |stage04_emit|::link_streamed_image_with_storage(
-                                        literal_bytes,
-                                        unwind_tables,
-                                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable emit_link.text_bytes),
-                                        phase1.totals.text_length,
-                                        input.function_count,
-                                        phase1.totals.encoded_instructions,
-                                        input.entry_machine_id,
-                                        @workspace.abstract_batch.external_imports,
-                                        import_entries,
-                                        import_names,
-                                        import_params,
-                                        selected_profile,
-                                        @mutable workspace.emit_workspace.state,
-                                        |dynamic_buffer|::as_mut_slice::<|physical|::PhysicalStackFunction>(@mutable emit_link.functions),
-                                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable emit_link.function_offsets),
-                                        |dynamic_buffer|::as_slice::<|imports_and_thunks|::SlotCallSite>(@emit_link.slot_calls),
-                                        |dynamic_buffer|::as_slice::<u32>(@emit_link.call_patch_offsets),
-                                        |dynamic_buffer|::as_slice::<|physical|::PhysicalStackCall>(@emit_link.calls),
-                                        workspace.emit_workspace.state.call_patch_count,
-                                        workspace.emit_workspace.state.slot_call_count,
-                                        |dynamic_buffer|::as_mut_slice::<|demand|::VisitNode>(@mutable emit_link.nodes),
-                                        |dynamic_buffer|::as_mut_slice::<|demand|::DfsFrame>(@mutable emit_link.stack),
-                                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable emit_link.path),
-                                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable emit_link.contributors),
-                                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable link_scratch.signature_scratch),
-                                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable link_scratch.container_scratch),
-                                        image_output
-                                    )
-                            };
+                            let emitted: |stage04_emit|::EmittedNativeImage = link_product(
+                                move product,
+                                literal_bytes,
+                                unwind_tables,
+                                emit_link,
+                                phase1,
+                                input,
+                                import_entries,
+                                import_names,
+                                import_params,
+                                selected_profile,
+                                workspace,
+                                image_output,
+                                @mutable link_scratch
+                            );
                             let res_link: CanonicalNativeResult = match !emitted.admitted || emitted.status != EMIT_OK || emitted.image_byte_length == 0u64
                                     || emitted.image_byte_length > image_output.length {
                                 true ->
