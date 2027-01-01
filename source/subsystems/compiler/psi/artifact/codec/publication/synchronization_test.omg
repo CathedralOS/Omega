@@ -727,7 +727,7 @@ public machine test_sync_build_waits_and_callback_registrations()
 
 data InterruptScopeFixture {
     registrations: [|synchronization|::InterruptRegistrationRow; 1];
-    selections: [|synchronization|::InterruptMachineSelectionRow; 6];
+    selections: [|synchronization|::InterruptMachineSelectionRow; 5];
     inbounds: [|synchronization|::CallbackInboundBoundaryRow; 1];
     bodies: [|synchronization|::CallbackBodyDeclRow; 5];
 }
@@ -748,16 +748,12 @@ public machine test_sync_static_interrupt_scope_review()
     let digest_published: [u8; 32] = |entry_fixture|::sample_digest(66u8);
 
     // Selections pool:
-    //   [0..4] for StaticInterruptInstall (ordinal 0 is predicate placeholder, 1..=3 are helpers)
-    //   [4..5] for StaticInterruptBeginCompletion (ordinal 0 is controller helper)
-    //   [5..6] for registrar callback entry 0
+    //   [0..3] for StaticInterruptInstall (the predicate has no executable body)
+    //   [3..4] for StaticInterruptBeginCompletion (ordinal 0 is controller helper)
+    //   [4..5] for registrar callback entry 0
     let fixture: InterruptScopeFixture = InterruptScopeFixture {
-        registrations: [|synchronization|::InterruptRegistrationRow { registrar_boundary_id: 52u64, installer_boundary_id: 50u64, registrar_selection_start: 5u64, registrar_selection_count: 1u64, callback_start: 0u64, callback_count: 1u64 }],
+        registrations: [|synchronization|::InterruptRegistrationRow { machine_id: 10u64, operation_id: 1u64, registrar_boundary_id: 52u64, installer_boundary_id: 50u64, registrar_selection_start: 4u64, registrar_selection_count: 1u64, callback_start: 0u64, callback_count: 1u64 }],
         selections: [
-            |synchronization|::InterruptMachineSelectionRow {
-                identity_id: 0u64,
-                contract_commitment: |entry_fixture|::sample_digest(0u8)
-            },
             |synchronization|::InterruptMachineSelectionRow { identity_id: 101u64, contract_commitment: digest_helper_1 },
             |synchronization|::InterruptMachineSelectionRow { identity_id: 102u64, contract_commitment: digest_helper_2 },
             |synchronization|::InterruptMachineSelectionRow { identity_id: 103u64, contract_commitment: digest_helper_3 },
@@ -801,7 +797,7 @@ public machine test_sync_static_interrupt_scope_review()
             boundary_has_callbacks: true,
             execution_kind: |synchronization|::INTERRUPT_EXEC_INSTALL,
             selection_start: 0u64,
-            selection_count: 4u64
+            selection_count: 3u64
         },
         |synchronization|::InterruptHelperCallRow {
             machine_id: 10u64,
@@ -809,7 +805,7 @@ public machine test_sync_static_interrupt_scope_review()
             boundary_id: 51u64,
             boundary_has_callbacks: false,
             execution_kind: |synchronization|::INTERRUPT_EXEC_BEGIN_COMPLETION,
-            selection_start: 4u64,
+            selection_start: 3u64,
             selection_count: 1u64
         }
     ];
@@ -819,11 +815,26 @@ public machine test_sync_static_interrupt_scope_review()
         interrupt_helper_app(1u64, 3u32, 103u64, 203u64, digest_helper_3),
         interrupt_helper_app(2u64, 0u32, 104u64, 204u64, digest_controller)
     ];
-    let registration_callbacks: [|synchronization|::InterruptRegistrationCallbackRow; 1] = [|synchronization|::InterruptRegistrationCallbackRow { static_machine_ordinal: 0u32, has_boundary: true, boundary_id: 60u64, requirement_digest: 900u64, published_contract_digest: digest_published, body_identity_id: 105u64, body_declaration_id: 205u64, body_contract_digest: digest_callback }];
+    let registration_callbacks: [|synchronization|::InterruptRegistrationCallbackRow; 1] = [|synchronization|::InterruptRegistrationCallbackRow { registrar_machine_id: 10u64, registrar_operation_id: 1u64, entry_admitted: true, static_machine_ordinal: 0u32, has_boundary: true, boundary_id: 60u64, requirement_digest: 900u64, published_contract_digest: digest_published, body_identity_id: 105u64, body_declaration_id: 205u64, body_contract_digest: digest_callback }];
     mutable matched: [bool8; 4] = [false, false, false, false];
 
     // 1. Positive: full static interrupt scope passes cleanly.
     require_true(check_interrupt_scope(@fixture, true, @calls[..], @helpers[..], @registration_callbacks[..], @mutable matched[..]));
+
+    // Reusing a local operation number must not transfer ownership between machines.
+    mutable detached: [|synchronization|::InterruptRegistrationCallbackRow; 1] = registration_callbacks;
+    detached[0u64].registrar_machine_id = 11u64;
+    require_true(!check_interrupt_scope(@fixture, true, @calls[..], @helpers[..], @detached[..], @mutable matched[..]));
+    detached[0u64].registrar_machine_id = 10u64;
+    detached[0u64].entry_admitted = false;
+    require_true(!check_interrupt_scope(@fixture, true, @calls[..], @helpers[..], @detached[..], @mutable matched[..]));
+    let repeated_calls: [|synchronization|::InterruptHelperCallRow; 3] = [calls[0u64], calls[0u64], calls[1u64]];
+    require_true(!check_interrupt_scope(@fixture, true, @repeated_calls[..], @helpers[..], @registration_callbacks[..], @mutable matched[..]));
+
+    // A fourth executable selection cannot be hidden in the predicate slot.
+    mutable extra: [|synchronization|::InterruptHelperCallRow; 2] = calls;
+    extra[0u64].selection_count = 4u64;
+    require_true(!check_interrupt_scope(@fixture, true, @extra[..], @helpers[..], @registration_callbacks[..], @mutable matched[..]));
 
     // 2. Negative: failed sealing validation refuses immediately.
     require_true(!check_interrupt_scope(@fixture, false, @calls[..], @helpers[..], @registration_callbacks[..], @mutable matched[..]));
@@ -842,6 +853,10 @@ public machine test_sync_static_interrupt_scope_review()
         }
     ];
     require_true(!check_interrupt_scope(@fixture, true, @unrelated_calls[..], @helpers[..], @registration_callbacks[..], @mutable matched[..]));
+    mutable unknown: [|synchronization|::InterruptHelperCallRow; 3] = unrelated_calls;
+    unknown[2u64].boundary_has_callbacks = false;
+    unknown[2u64].execution_kind = 255u8;
+    require_true(!check_interrupt_scope(@fixture, true, @unknown[..], @helpers[..], @registration_callbacks[..], @mutable matched[..]));
 
     // 4. Negative: helper with mismatched write-frame committed contract is refused.
     mutable mismatched_helpers: [|synchronization|::InterruptHelperAppRow; 4] = helpers;
@@ -857,6 +872,10 @@ public machine test_sync_static_interrupt_scope_review()
     mutable bad_registration_callbacks: [|synchronization|::InterruptRegistrationCallbackRow; 1] = registration_callbacks;
     bad_registration_callbacks[0u64].published_contract_digest = digest_callback;
     require_true(!check_interrupt_scope(@fixture, true, @calls[..], @helpers[..], @bad_registration_callbacks[..], @mutable matched[..]));
+
+    mutable other_owner: InterruptScopeFixture = fixture;
+    other_owner.registrations[0u64].machine_id = 11u64;
+    require_true(!check_interrupt_scope(@other_owner, true, @calls[..], @helpers[..], @registration_callbacks[..], @mutable matched[..]));
 
     machine check_interrupt_scope(
         fixture: @InterruptScopeFixture,

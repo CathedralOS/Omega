@@ -120,6 +120,82 @@ pub enum ValueIndexExpectation {
     SameAsSlot(usize),
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub enum DescriptorControlOperation {
+    ReadTaskRegister {
+        source_service: semantic_vocabulary::ServiceReachId,
+        service: semantic_vocabulary::ServiceId,
+    },
+    ReadSegmentSelector {
+        register: language_core::descriptor_tables::SegmentRegister,
+        source_service: semantic_vocabulary::ServiceReachId,
+        service: semantic_vocabulary::ServiceId,
+    },
+    ReloadSegmentDescriptors {
+        kind: language_core::descriptor_tables::SegmentReload,
+        entries: u16,
+        gdt: Arc<Expression>,
+        selector: Arc<Expression>,
+        scratch: Arc<Expression>,
+        source_service: semantic_vocabulary::ServiceReachId,
+        service: semantic_vocabulary::ServiceId,
+    },
+    ActivateTaskRegister {
+        entries: u16,
+        gdt: Arc<Expression>,
+        task_state: Arc<Expression>,
+        task_state_access: language_core::ReferenceAccess,
+        selector: Arc<Expression>,
+        scratch: Arc<Expression>,
+        source_service: semantic_vocabulary::ServiceReachId,
+        service: semantic_vocabulary::ServiceId,
+    },
+}
+
+impl DescriptorControlOperation {
+    pub(crate) fn source_service(&self) -> semantic_vocabulary::ServiceReachId {
+        match self {
+            Self::ReadTaskRegister { source_service, .. }
+            | Self::ReadSegmentSelector { source_service, .. }
+            | Self::ReloadSegmentDescriptors { source_service, .. }
+            | Self::ActivateTaskRegister { source_service, .. } => *source_service,
+        }
+    }
+
+    /// Returns operands in evaluation order with whether each is mutably borrowed.
+    pub fn inputs(&self) -> Vec<(&Expression, bool)> {
+        match self {
+            Self::ReadTaskRegister { .. } | Self::ReadSegmentSelector { .. } => Vec::new(),
+            Self::ReloadSegmentDescriptors {
+                gdt,
+                selector,
+                scratch,
+                ..
+            } => vec![
+                (gdt.as_ref(), true),
+                (selector.as_ref(), false),
+                (scratch.as_ref(), true),
+            ],
+            Self::ActivateTaskRegister {
+                gdt,
+                task_state,
+                task_state_access,
+                selector,
+                scratch,
+                ..
+            } => vec![
+                (gdt.as_ref(), true),
+                (
+                    task_state.as_ref(),
+                    *task_state_access != language_core::ReferenceAccess::Shared,
+                ),
+                (selector.as_ref(), false),
+                (scratch.as_ref(), true),
+            ],
+        }
+    }
+}
+
 /// Core collection contract read from `source/library/core/collections/indexing.omg`
 /// and passed from Stage 05 reading to lowering
 /// (`wiki/spec/language/expressions.md#contract-gated-core-operations`).
@@ -170,6 +246,8 @@ pub enum ExpressionKind {
         source_service: Option<semantic_vocabulary::ServiceReachId>,
         service: Option<semantic_vocabulary::ServiceId>,
     },
+    /// x86 segment-selector and task-register ops lowered directly to Terminal Psi.
+    DescriptorControl(DescriptorControlOperation),
     /// Fact-only theorem application without a runtime call (`source` is a
     /// proof parameter or a pure named theorem machine).
     TheoremApplication {

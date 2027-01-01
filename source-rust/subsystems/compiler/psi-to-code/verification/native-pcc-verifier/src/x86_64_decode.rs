@@ -64,6 +64,8 @@ pub enum X86InsnKind {
     Return,
     Trap,
     Syscall,
+    SoftwareInterrupt { vector: u8 },
+    CodeReload,
     FenceOrSystem,
     StringOp,
     Atomic,
@@ -356,11 +358,11 @@ const fn build_primary_lut() -> [OpcodeLutEntry; 256] {
         kind: PRIMARY_KIND_JMP_REL8,
     };
 
-    let special_opcodes: [usize; 54] = [
+    let special_opcodes: [usize; 55] = [
         0x68, 0x69, 0x6A, 0x6B, 0x80, 0x81, 0x83, 0x86, 0x87, 0x8C, 0x8E, 0x8F, 0x91, 0x92, 0x93,
         0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9C, 0x9D, 0xA4, 0xA5, 0xA6, 0xA7, 0xAA, 0xAB, 0xAC,
         0xAD, 0xAE, 0xAF, 0xC0, 0xC1, 0xC2, 0xC6, 0xC7, 0xD0, 0xD1, 0xD2, 0xD3, 0xE4, 0xE5, 0xE6,
-        0xE7, 0xEC, 0xED, 0xEE, 0xEF, 0xF4, 0xF5, 0xF6, 0xF7,
+        0xE7, 0xEC, 0xED, 0xEE, 0xEF, 0xF4, 0xF5, 0xF6, 0xF7, 0xCD,
     ];
     let mut index = 0usize;
     while index < special_opcodes.len() {
@@ -1515,6 +1517,24 @@ fn decode_primary_specialized(
 ) -> Result<DecodedX86Insn, X86DecodeError> {
     let imm_word_len = imm_word_len(prefixes);
     match opcode {
+        0xCD => {
+            if *cursor != 1 {
+                return Err(X86DecodeError::InvalidOperandForm);
+            }
+            let vector = take_byte(bytes, cursor)?;
+            finish_insn(
+                *cursor,
+                X86InsnKind::SoftwareInterrupt { vector },
+                0,
+                0,
+                0,
+                0,
+                None,
+                0,
+                None,
+                false,
+            )
+        }
         0x68 => {
             skip_bytes(bytes, cursor, imm_word_len)?;
             finish_insn(
@@ -2970,6 +2990,23 @@ fn decode_0f_specialized(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn software_interrupt_retains_the_exact_vector_and_requires_canonical_bytes() {
+        for vector in 0..=u8::MAX {
+            let instruction = decode_x86_64_instruction(&[0xcd, vector, 0xc3]).unwrap();
+            assert_eq!(instruction.len, 2);
+            assert_eq!(instruction.kind, X86InsnKind::SoftwareInterrupt { vector });
+            assert_eq!(instruction.stack_delta, 0);
+        }
+        assert_eq!(
+            decode_x86_64_instruction(&[0xcd]),
+            Err(X86DecodeError::TruncatedInstruction)
+        );
+        for prefix in [0xf0, 0xf3, 0x48, 0x66] {
+            assert!(decode_x86_64_instruction(&[prefix, 0xcd, 0x30]).is_err());
+        }
+    }
 
     #[test]
     fn decodes_count_and_scan_register_effects() {

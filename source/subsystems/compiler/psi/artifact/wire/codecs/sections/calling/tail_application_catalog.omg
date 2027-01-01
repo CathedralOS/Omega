@@ -228,6 +228,8 @@ public data TailApplicationCatalogsResult [copy] {
     boundary_demand_count: u64;
     callback_application_count: u64;
     installed_interrupt_count: u64;
+    single_installation_machine: u64;
+    single_installation_operation: u64;
     boundary_candidate_count: u64;
     task_activation_demand_count: u64;
     package_schema_count: u64;
@@ -1191,7 +1193,8 @@ machine decode_installed_interrupts_stream(
                             total_callbacks: 0u64
                         },
                     _ -> {
-                        match should_record && row_index < destination.length {
+                        // Keep a unique installation available to the report writer.
+                        match (should_record || row_count == 1u64) && row_index < destination.length {
                             true -> {
                                 destination[row_index] = parsed_row;
                             },
@@ -2676,6 +2679,8 @@ machine failed_tail_catalogs(
         boundary_demand_count: 0u64,
         callback_application_count: 0u64,
         installed_interrupt_count: 0u64,
+        single_installation_machine: 0u64,
+        single_installation_operation: 0u64,
         boundary_candidate_count: 0u64,
         task_activation_demand_count: 0u64,
         package_schema_count: 0u64,
@@ -2695,7 +2700,7 @@ public machine decode_tail_application_catalogs(
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
     mutable empty_demands: [BoundaryDemandRow; 1];
     mutable empty_callbacks: [CallbackApplicationRow; 1];
-    mutable empty_interrupts: [InstalledInterruptRow; 1];
+    mutable single_interrupt: [InstalledInterruptRow; 1];
     mutable empty_candidates: [BoundaryCandidateRow; 1];
     mutable empty_tasks: [TaskActivationDemandRow; 1];
     mutable empty_schemas: [PackageSchemaRow; 1];
@@ -2714,7 +2719,7 @@ public machine decode_tail_application_catalogs(
                 registration_count: 0u64,
                 total_callbacks: 0u64
             },
-        true -> decode_installed_interrupts_stream(@mutable reader, bytes, false, @mutable empty_interrupts[0..0], parameter_types_scratch)
+        true -> decode_installed_interrupts_stream(@mutable reader, bytes, false, @mutable single_interrupt[..], parameter_types_scratch)
     };
     let candidates_result: ReadCountResult = match interrupts_result.status == |codec|::CODEC_OK {
         false -> ReadCountResult { status: interrupts_result.status, count: 0u64 },
@@ -2761,6 +2766,8 @@ public machine decode_tail_application_catalogs(
                 boundary_demand_count: demands_result.count,
                 callback_application_count: callbacks_result.count,
                 installed_interrupt_count: interrupts_result.registration_count,
+                single_installation_machine: single_interrupt[0].machine_id,
+                single_installation_operation: single_interrupt[0].operation_id,
                 boundary_candidate_count: candidates_result.count,
                 task_activation_demand_count: tasks_result.demand_count,
                 package_schema_count: packages_result.schema_count,

@@ -10,8 +10,9 @@ use semantic_vocabulary::{
 };
 
 use crate::body::{
-    ArmGuard, AtomicOperation, Body, CallTarget, CaseSelector, Expression, ExpressionKind, Ranking,
-    Selector, Signature, Statement, Target, ValueIndexExpectation, ValueType,
+    ArmGuard, AtomicOperation, Body, CallTarget, CaseSelector, DescriptorControlOperation,
+    Expression, ExpressionKind, Ranking, Selector, Signature, Statement, Target,
+    ValueIndexExpectation, ValueType,
 };
 
 const INLINE_ID_MAP_LIMIT: usize = 16;
@@ -530,6 +531,32 @@ impl FrameTypeMap {
                     }
                 });
             }
+            ExpressionKind::DescriptorControl(operation) => match operation {
+                DescriptorControlOperation::ReadTaskRegister { .. }
+                | DescriptorControlOperation::ReadSegmentSelector { .. } => {}
+                DescriptorControlOperation::ReloadSegmentDescriptors {
+                    gdt,
+                    selector,
+                    scratch,
+                    ..
+                } => {
+                    self.rebind_arc_expression(gdt);
+                    self.rebind_arc_expression(selector);
+                    self.rebind_arc_expression(scratch);
+                }
+                DescriptorControlOperation::ActivateTaskRegister {
+                    gdt,
+                    task_state,
+                    selector,
+                    scratch,
+                    ..
+                } => {
+                    self.rebind_arc_expression(gdt);
+                    self.rebind_arc_expression(task_state);
+                    self.rebind_arc_expression(selector);
+                    self.rebind_arc_expression(scratch);
+                }
+            },
             ExpressionKind::TheoremApplication {
                 arguments,
                 fields,

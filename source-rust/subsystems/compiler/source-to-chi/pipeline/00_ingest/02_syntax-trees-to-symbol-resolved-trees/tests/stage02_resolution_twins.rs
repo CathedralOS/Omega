@@ -50,6 +50,30 @@ fn nested_operator_chains_resolve_both_sides_of_the_call() {
 }
 
 #[test]
+fn sibling_callback_receivers_share_only_the_declaring_method() {
+    let program = resolve_program(
+        r#"
+        boundary trait Entry { machine enter() reaches none; }
+        boundary trait First: Entry {}
+        boundary trait Second: Entry {}
+        boundary trait Install {
+            machine register<const A: First::enter, const B: Second::enter>() reaches none;
+        }
+    "#,
+    );
+    assert!(program.is_ok(), "{:?}", program.resolution_diagnostics());
+    let resolved = &program.side_table;
+    let receivers = &resolved.inherited_receivers;
+    assert_eq!(receivers.len(), 2);
+    assert_ne!(receivers[0].1, receivers[1].1);
+    let first = program.type_symbol(receivers[0].0).unwrap();
+    let second = program.type_symbol(receivers[1].0).unwrap();
+    assert_eq!(first, second);
+    let (declaring, _) = resolved.trait_method(first).unwrap();
+    assert!(receivers.iter().all(|&(_, owner)| owner != declaring));
+}
+
+#[test]
 fn trait_parents_inherit_members_and_refuse_unknown_member() {
     let positive = r#"
 data NoState {}

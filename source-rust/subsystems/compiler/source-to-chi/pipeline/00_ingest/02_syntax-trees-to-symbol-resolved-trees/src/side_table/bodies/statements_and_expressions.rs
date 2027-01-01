@@ -716,6 +716,13 @@ fn resolve_expression_inner(
                             );
                             return None;
                         }
+                        if let Some(receiver) = super::type_references::inherited_receiver(
+                            sink, symbols, scope, source_id, symbol, segments,
+                        ) {
+                            sink.side_table
+                                .inherited_expression_receivers
+                                .push((handle, receiver));
+                        }
                         sink.bind_expression_symbol(handle, symbol);
                         Some(symbol)
                     }

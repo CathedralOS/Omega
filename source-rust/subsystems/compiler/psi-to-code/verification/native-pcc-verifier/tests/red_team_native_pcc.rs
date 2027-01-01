@@ -1053,6 +1053,126 @@ fn red_team_corrupted_callee_saved_restore_and_stack_adjust_rejected_after_rehas
 }
 
 #[test]
+fn software_interrupt_requires_its_vector_once_across_split_spans() {
+    let mut module = two_machine_module();
+    let mut identities = module.identities.into_builder();
+    let service = semantic_vocabulary::ServiceId::new(1).unwrap();
+    module
+        .interfaces
+        .services
+        .push(terminal_psi::ServiceDeclaration {
+            id: service,
+            identity: identities.intern("omega::assembly::InterruptControl"),
+            parents: vec![],
+        });
+    module.identities = identities.build();
+    module.machines[0].published_service_ceiling.push(service);
+    let block = &mut module.machines[0].blocks[0];
+    block.operations[1].result = OperationResult::Unit;
+    if let Terminator::Return { value, .. } = &mut block.terminator {
+        *value = ValueId::new(3).unwrap();
+    }
+    module.machines[0].blocks[0].operations[1].kind = OperationKind::RegisterAccess {
+        service: Some(service),
+        event: terminal_psi::RegisterAccessEvent::SoftwareInterrupt { vector: 48 },
+    };
+    let optimization = build_identity_optimization_execution_record(&module).unwrap();
+    let artifact = CanonicalTerminalArtifact::from_parts(module, optimization, None).unwrap();
+    let identity = artifact.view().identity();
+    let verify = |bytes: [u8; 4]| {
+        let mut text = vec![0x90];
+        text.extend(bytes);
+        text.extend([0xc3, 0x48, 0x89, 0xf8, 0x48, 0x29, 0xf0, 0xc3]);
+        let mut builder = WitnessBuilder::new(
+            WitnessArchitecture::X86_64,
+            WitnessAbi::SystemVAmd64,
+            identity.vocabulary_marker.get(),
+            *identity.program_fingerprint.as_bytes(),
+        )
+        .unwrap();
+        let descriptor = FunctionWitnessDescriptor {
+            machine_id: 1,
+            section_offset: 0,
+            code_byte_count: 6,
+            prologue_len: 0,
+            epilogue_count: 0,
+            committed_frame_bytes: 0,
+            red_zone_bytes: 0,
+            stack_probe_touches: 0,
+            callee_saved_gpr_mask: 0,
+            callee_saved_vec_mask: 0,
+            function_flags: 0,
+        };
+        let span = |psi_op_id, code_offset, code_len, flags| OpSpan {
+            psi_op_id,
+            code_offset,
+            code_len,
+            flags,
+        };
+        builder
+            .push_function(
+                descriptor,
+                &[
+                    span(2, 0, 1, OP_SPAN_FLAG_BODY_OP),
+                    span(2, 1, 2, OP_SPAN_FLAG_BODY_OP),
+                    span(2, 3, 2, OP_SPAN_FLAG_BODY_OP),
+                    span(0, 5, 1, OP_SPAN_FLAG_RETURN),
+                ],
+                &[],
+                &[],
+            )
+            .unwrap();
+        builder
+            .push_function(
+                FunctionWitnessDescriptor {
+                    machine_id: 2,
+                    section_offset: 6,
+                    code_byte_count: 7,
+                    ..descriptor
+                },
+                &[
+                    span(10, 0, 6, OP_SPAN_FLAG_BODY_OP),
+                    span(0, 6, 1, OP_SPAN_FLAG_RETURN),
+                ],
+                &[],
+                &[],
+            )
+            .unwrap();
+        verify_native_body(&artifact, &text, &builder.finish(&text).unwrap())
+    };
+    verify([0xcd, 48, 0x90, 0x90]).unwrap();
+    for bad in [[0xcd, 49, 0x90, 0x90], [0x90; 4], [0xcd, 48, 0xcd, 48]] {
+        assert!(matches!(
+            verify(bad),
+            Err(NativePccError::SoftwareInterruptMismatch { .. })
+        ));
+    }
+}
+
+#[test]
+fn reject_unrequested_software_interrupt_and_far_return_after_rehash() {
+    let fixture = build_valid_x86_fixture(true);
+    for vector in 0..=u8::MAX {
+        let mut text = fixture.text.clone();
+        let mut witness = fixture.witness.clone();
+        text[5..8].copy_from_slice(&[0xcd, vector, 0x90]);
+        recompute_witness_outer_hashes(&mut witness, &text).unwrap();
+        assert!(
+            matches!(verify_native_body(&fixture.artifact, &text, &witness),
+            Err(NativePccError::SoftwareInterruptMismatch { expected: None, actual: Some(actual), .. }) if actual == vector)
+        );
+    }
+    let mut text = fixture.text.clone();
+    let mut witness = fixture.witness.clone();
+    text[5..8].copy_from_slice(&[0x48, 0xcb, 0x90]);
+    recompute_witness_outer_hashes(&mut witness, &text).unwrap();
+    assert!(matches!(
+        verify_native_body(&fixture.artifact, &text, &witness),
+        Err(NativePccError::X86DecodeFailed { offset: 5, .. })
+    ));
+}
+
+#[test]
 fn red_team_outer_rehash_still_rejects_stray_padding_unknown_opcode_mid_branch_and_bad_cert() {
     let fixture = build_valid_x86_fixture(true);
 

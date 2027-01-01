@@ -743,8 +743,19 @@ pub struct PreparedFieldStorage {
 pub struct PreparedPrivateFieldStorage {
     /// Stage 02 symbol ID of the `PrivateCallbackSlot` conformance declaration.
     pub slot_symbol_id: u32,
-    /// Byte offset inside the enclosing `LayoutStorage` object.
-    pub byte_offset: u64,
+    /// Present only for direct placements in the evaluated entry state.
+    pub selection: Option<PreparedPrivateSelection>,
+    /// Whole pointer or exact fragment inside the enclosing layout.
+    pub placement: layout_plans::LayoutPlacementReport,
+}
+
+/// Exact source symbols retained before expression storage is released.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PreparedPrivateSelection {
+    pub placement_machine: u32,
+    pub reflection_machine: u32,
+    pub receiver: u32,
+    pub member: u32,
 }
 
 /// Settled compile-time `FixedLayout<Value>` evaluation for one closed

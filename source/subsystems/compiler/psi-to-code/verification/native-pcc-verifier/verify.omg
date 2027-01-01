@@ -1614,6 +1614,8 @@ machine x86_kind_is_control_flow(
         |x86|::X86InsnKind::Return -> true,
         |x86|::X86InsnKind::Trap -> true,
         |x86|::X86InsnKind::Syscall -> true,
+        |x86|::X86InsnKind::CodeReload -> true,
+        |x86|::X86InsnKind::SoftwareInterrupt { vector as _ } -> true,
         _ -> false
     }
 }
@@ -1836,6 +1838,39 @@ machine load_and_validate_homes(
     transition_result
 }
 
+// A Psi operation can cover several spans including argument shuffles.
+// Each slot is unseen (0), pending (1), or discharged (2).
+machine finish_control_effects(
+    machine_id: u64,
+    effects: @[u32],
+    pos: u64,
+    base: u64,
+    index: @|psi|::PsiVerificationIndex
+) -> NativePccError
+    requires pos <= effects.length
+    terminates by effects.length - pos
+    reaches none
+{
+    let outcome: NativePccError = match pos == effects.length {
+        true -> NativePccError::None,
+        false ->
+            match effects[pos] == 1u32 {
+                true -> {
+                    let id: u64 = |psi|::psi_index_operation(index, base +| pos).id;
+                    NativePccError::UnknownPsiOperation {
+                        machine_id: machine_id,
+                        psi_op_id: match id <= 4294967295u64 {
+                            true -> id as u32,
+                            false -> 0u32
+                        }
+                    }
+                },
+                false -> finish_control_effects(machine_id, effects, pos + 1u64, base, index)
+            }
+    };
+    outcome
+}
+
 machine decode_x86_span_loop(
     view: @|witness|::WitnessView,
     witness_bytes: @[u8],
@@ -1845,6 +1880,8 @@ machine decode_x86_span_loop(
     psi_index: @|psi|::PsiVerificationIndex,
     op_spans: @mutable |dynamic_buffer|::DynamicBuffer<|witness|::OpSpan>,
     decoded_insns: @mutable |dynamic_buffer|::DynamicBuffer<DecodedX86Record>,
+    effects: @mutable [u32],
+    base: u64,
     cursor: @mutable u32,
     observed_epilogues: @mutable u16,
     span_index: u64,
@@ -1855,7 +1892,7 @@ machine decode_x86_span_loop(
     reaches |virtual_memory|::OsPageMemory
 {
     let transition_result: NativePccError = match span_index == span_count {
-        true -> NativePccError::None,
+        true -> finish_control_effects(func.machine_id, @effects[..], 0u64, base, psi_index),
         false -> {
             let machine_id: u64 = func.machine_id;
             let code_len: u32 = func.code_byte_count;
@@ -1901,15 +1938,46 @@ machine decode_x86_span_loop(
                                         },
                                         false -> {}
                                     };
-                                    let dec_err: NativePccError = decode_x86_span_insns(
-                                        machine_id,
-                                        code_bytes,
-                                        span,
-                                        span_end,
-                                        span_index,
-                                        decoded_insns,
-                                        span.code_offset
-                                    );
+                                    let op_slot: u64 = |psi|::psi_index_find_operation(psi_index, machine_slot, span.psi_op_id);
+                                    let tag: u16 = match span.psi_op_id != 0u32 && op_slot != |psi|::NO_INDEX {
+                                        true -> |psi|::psi_index_operation(psi_index, op_slot).control_tag,
+                                        false -> 0u16
+                                    };
+                                    let slot: u64 = op_slot -| base;
+                                    let expected: u16 = match slot < effects.length && effects[slot] != 2u32 {
+                                        true -> tag,
+                                        false -> 0u16
+                                    };
+                                    mutable discharged: bool8 = false;
+                                    let dec_err: NativePccError = match tag != 0u16 && func.red_zone_bytes != 0u16 {
+                                        true ->
+                                            NativePccError::RedZoneViolation {
+                                                machine_id: machine_id,
+                                                offset: span.code_offset,
+                                                code: RED_ZONE_ERR_TOO_LARGE_OR_CALL
+                                            },
+                                        false ->
+                                            decode_x86_span_insns(
+                                                machine_id,
+                                                code_bytes,
+                                                span,
+                                                span_end,
+                                                span_index,
+                                                expected,
+                                                @mutable discharged,
+                                                decoded_insns,
+                                                span.code_offset
+                                            )
+                                    };
+                                    match expected != 0u16 && slot < effects.length {
+                                        true -> {
+                                            effects[slot] = match discharged {
+                                                true -> 2u32,
+                                                false -> 1u32
+                                            };
+                                        },
+                                        false -> {}
+                                    };
                                     match dec_err {
                                         NativePccError::None -> {
                                             let records: @[DecodedX86Record] = |dynamic_buffer|::as_slice::<DecodedX86Record>(decoded_insns);
@@ -1943,6 +2011,8 @@ machine decode_x86_span_loop(
                                                                 psi_index,
                                                                 op_spans,
                                                                 decoded_insns,
+                                                                effects,
+                                                                base,
                                                                 cursor,
                                                                 observed_epilogues,
                                                                 span_index + 1u64,
@@ -1969,6 +2039,8 @@ machine decode_x86_span_loop(
         span: |witness|::OpSpan,
         span_end: u32,
         span_idx: u64,
+        expected: u16,
+        discharged: @mutable bool8,
         out_records: @mutable |dynamic_buffer|::DynamicBuffer<DecodedX86Record>,
         insn_cursor: u32
     ) -> NativePccError
@@ -1977,9 +2049,16 @@ machine decode_x86_span_loop(
         reaches |virtual_memory|::OsPageMemory
     {
         let transition_result: NativePccError = match insn_cursor == span_end {
-            true -> NativePccError::None,
+            true -> {
+                $discharged = expected == 0u16;
+                NativePccError::None
+            },
             false -> {
-                let decoded: |x86|::X86DecodeOutcome = |x86|::decode_x86_64_instruction(@code[insn_cursor as u64..]);
+                let reload: bool8 = expected == |psi|::CODE_RELOAD && |x86|::code_reload_prefix(@code[insn_cursor as u64..span_end as u64]);
+                let decoded: |x86|::X86DecodeOutcome = match reload {
+                    true -> |x86|::code_reload_record(),
+                    false -> |x86|::decode_x86_64_instruction(@code[insn_cursor as u64..])
+                };
                 match decoded {
                     |x86|::X86DecodeOutcome::Failed { error } -> NativePccError::X86DecodeFailed { machine_id: machine_id, offset: insn_cursor, error: error },
                     |x86|::X86DecodeOutcome::Ok { insn } -> {
@@ -1989,7 +2068,17 @@ machine decode_x86_span_loop(
                             true -> next_off_u64 as u32,
                             false -> 4294967295u32
                         };
-                        match step == 0u32 {
+                        let actual: u16 = match insn.kind {
+                            |x86|::X86InsnKind::SoftwareInterrupt { vector } -> |psi|::INT_BASE | (vector as u16),
+                            |x86|::X86InsnKind::CodeReload -> |psi|::CODE_RELOAD,
+                            _ -> 0u16
+                        };
+                        let invalid: bool8 = actual != 0u16 && (actual != expected || (span.flags & (|witness|::OP_SPAN_FLAG_PROLOGUE | |witness|::OP_SPAN_FLAG_EPILOGUE)) != 0u16);
+                        let remaining: u16 = match actual == 0u16 {
+                            true -> expected,
+                            false -> 0u16
+                        };
+                        match step == 0u32 || invalid {
                             true ->
                                 NativePccError::SpanInstructionBoundaryMismatch {
                                     machine_id: machine_id,
@@ -2014,7 +2103,18 @@ machine decode_x86_span_loop(
                                         );
                                         match pushed {
                                             false -> NativePccError::AllocationFailed,
-                                            true -> decode_x86_span_insns(machine_id, code, span, span_end, span_idx, out_records, next_cursor)
+                                            true ->
+                                                decode_x86_span_insns(
+                                                    machine_id,
+                                                    code,
+                                                    span,
+                                                    span_end,
+                                                    span_idx,
+                                                    remaining,
+                                                    discharged,
+                                                    out_records,
+                                                    next_cursor
+                                                )
                                         }
                                     }
                                 }
@@ -2067,20 +2167,28 @@ machine verify_x86_64_core(
             report.verified_homes = report.verified_homes +| (func.home_count as u64);
             mutable cursor: u32 = 0u32;
             mutable observed_epilogues: u16 = 0u16;
-            let span_err: NativePccError = decode_x86_span_loop(
-                view,
-                witness_bytes,
-                func,
-                code_bytes,
-                machine_slot,
-                psi_index,
-                op_spans,
-                decoded_insns,
-                @mutable cursor,
-                @mutable observed_epilogues,
-                0u64,
-                func.op_span_count as u64
-            );
+            let row: |psi|::PsiMachineRow = |psi|::psi_index_machine_row(psi_index, machine_slot);
+            let span_err: NativePccError = match |dynamic_buffer|::resize_fill_in_place::<u32>(emitted_psi_ops, row.operations_len as u64, 0u32) {
+                false -> NativePccError::AllocationFailed,
+                true ->
+                    decode_x86_span_loop(
+                        view,
+                        witness_bytes,
+                        func,
+                        code_bytes,
+                        machine_slot,
+                        psi_index,
+                        op_spans,
+                        decoded_insns,
+                        |dynamic_buffer|::as_mut_slice::<u32>(emitted_psi_ops),
+                        row.operations_start as u64,
+                        @mutable cursor,
+                        @mutable observed_epilogues,
+                        0u64,
+                        func.op_span_count as u64
+                    )
+            };
+            |dynamic_buffer|::clear::<u32>(emitted_psi_ops);
             match span_err {
                 NativePccError::None -> {
                     let spans_slice: @[|witness|::OpSpan] = |dynamic_buffer|::as_slice::<|witness|::OpSpan>(op_spans);
@@ -3910,6 +4018,8 @@ machine check_x86_body_insn(
                     |x86|::X86InsnKind::Return -> temp_save_first_dirty_error(ts, m_id),
                     |x86|::X86InsnKind::Trap -> temp_save_first_dirty_error(ts, m_id),
                     |x86|::X86InsnKind::Syscall -> temp_save_first_dirty_error(ts, m_id),
+                    |x86|::X86InsnKind::CodeReload -> temp_save_first_dirty_error(ts, m_id),
+                    |x86|::X86InsnKind::SoftwareInterrupt { vector as _ } -> temp_save_first_dirty_error(ts, m_id),
                     |x86|::X86InsnKind::Nop -> NativePccError::None,
                     |x86|::X86InsnKind::Push { reg as _ } -> NativePccError::None,
                     |x86|::X86InsnKind::Pop { reg as _ } -> NativePccError::None,
@@ -4201,6 +4311,8 @@ machine compute_x86_span_reg_effects(
                     |x86|::X86InsnKind::CondJumpRel -> {},
                     |x86|::X86InsnKind::Trap -> {},
                     |x86|::X86InsnKind::Syscall -> {},
+                    |x86|::X86InsnKind::CodeReload -> {},
+                    |x86|::X86InsnKind::SoftwareInterrupt { vector as _ } -> {},
                     |x86|::X86InsnKind::FenceOrSystem -> {},
                     |x86|::X86InsnKind::StringOp -> {},
                     |x86|::X86InsnKind::Atomic -> {}

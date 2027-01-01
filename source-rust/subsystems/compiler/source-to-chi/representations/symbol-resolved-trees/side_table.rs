@@ -983,6 +983,11 @@ pub struct ResolvedSideTable {
     /// The owner and signature ordinal identify a nominal method, even
     /// when another trait has an identical signature.
     pub trait_members: Vec<(SymbolId, SymbolId, u32)>,
+    /// Inherited method references retain the written receiving trait as
+    /// well as the declaring member in type_syms. Sibling receivers can
+    /// share a signature without sharing their callback obligations.
+    pub inherited_expression_receivers: Vec<(ExpressionHandle, SymbolId)>,
+    pub inherited_receivers: Vec<(TypeReferenceHandle, SymbolId)>,
     /// A projected slot and the concrete machine it selects have distinct identities.
     pub selected_machines: Vec<(SymbolId, SymbolId)>,
     pub conformance_traits: Vec<(SymbolId, SymbolId)>,
@@ -1063,6 +1068,8 @@ impl PartialEq for ResolvedSideTable {
             && self.boundary_members == other.boundary_members
             && self.system_entries == other.system_entries
             && self.trait_members == other.trait_members
+            && self.inherited_expression_receivers == other.inherited_expression_receivers
+            && self.inherited_receivers == other.inherited_receivers
             && self.selected_machines == other.selected_machines
             && self.conformance_traits == other.conformance_traits
             && self.satisfied_traits == other.satisfied_traits
@@ -1151,6 +1158,8 @@ impl ResolvedSideTable {
             boundary_members: Vec::new(),
             system_entries: Vec::new(),
             trait_members: Vec::new(),
+            inherited_expression_receivers: Vec::new(),
+            inherited_receivers: Vec::new(),
             selected_machines: Vec::new(),
             conformance_traits: Vec::new(),
             satisfied_traits: Vec::new(),
@@ -1303,6 +1312,18 @@ impl ResolvedSideTable {
             self.constraint_domains.upsert(entry);
         }
 
+        self.inherited_expression_receivers.extend(
+            chunk
+                .inherited_expression_receivers
+                .into_iter()
+                .map(|(expression, receiver)| (expression, remap_id(receiver))),
+        );
+        self.inherited_receivers.extend(
+            chunk
+                .inherited_receivers
+                .into_iter()
+                .map(|(reference, receiver)| (reference, remap_id(receiver))),
+        );
         for (span, descriptor) in chunk.static_descriptors.rows {
             let remapped = match descriptor {
                 StaticDescriptor::Declaration(symbol) => {
@@ -1763,6 +1784,12 @@ impl ResolvedSideTable {
             .parameter_symbols
             .find_matching(span, |entry| predicate(entry.1))?;
         Some(self.parameter_symbols[position].1)
+    }
+
+    pub fn inherited_receiver(&self, reference: TypeReferenceHandle) -> Option<SymbolId> {
+        self.inherited_receivers
+            .iter()
+            .find_map(|&(candidate, receiver)| (candidate == reference).then_some(receiver))
     }
 
     pub fn trait_method(&self, member: SymbolId) -> Option<(SymbolId, u32)> {

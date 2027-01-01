@@ -420,7 +420,7 @@ machine trace_origin_slice_loop(
         },
         true -> {
             let slot: u64 = place * cut_count + cut;
-            match (slot < links.length && slot < seen.length) {
+            match (slot < links.length && slot < seen.length && !seen[slot]) {
                 false -> {
                     OwnedOriginResult {
                         found: false,
@@ -463,34 +463,9 @@ machine trace_origin_slice_loop(
                                             }
                                         },
                                         true -> {
-                                            let next_slot: u64 = na * cut_count + nb;
-                                            match (next_slot < seen.length) {
-                                                false -> {
-                                                    OwnedOriginResult {
-                                                        found: false,
-                                                        opening_index: 0u64,
-                                                        producer_op: 0u64,
-                                                        steps: steps
-                                                    }
-                                                },
-                                                true -> {
-                                                    let is_cycle: bool8 = next_slot == slot || seen[next_slot];
-                                                    match (is_cycle) {
-                                                        true -> {
-                                                            OwnedOriginResult {
-                                                                found: false,
-                                                                opening_index: 0u64,
-                                                                producer_op: 0u64,
-                                                                steps: steps + 1u64
-                                                            }
-                                                        },
-                                                        false -> {
-                                                            seen[slot] = true;
-                                                            trace_origin_slice_loop(links, place_count, cut_count, total_slots, na, nb, steps + 1u64, seen)
-                                                        }
-                                                    }
-                                                }
-                                            }
+                                            // Check for revisits at the destination, after validating its coordinates.
+                                            seen[slot] = true;
+                                            trace_origin_slice_loop(links, place_count, cut_count, total_slots, na, nb, steps + 1u64, seen)
                                         }
                                     }
                                 }

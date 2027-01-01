@@ -147,8 +147,34 @@ pub fn finish_extracted_side_table_bodies(
     drop(signatures);
     drop(domains);
 
+    let installed = interrupt_helpers::publish(&pre_extracted.interrupts, &mut elaboration.module)
+        .map_err(|reason| Unserved::Machine(reason).at_machine(entry))?;
+    interrupt_helpers::publish_interrupt_disposals(
+        &pre_extracted.interrupts,
+        &mut elaboration.module,
+    );
     let pre_roots = pre_extracted.provider_roots;
-    let post_storage_sources = pre_extracted.post_storage_sources;
+    let mut post_storage_sources = pre_extracted.post_storage_sources;
+    post_storage_sources.native_callbacks.retain(|row| {
+        let callback = &row.callback;
+        callback.native_ordinal.is_some()
+            || installed.iter().any(|entry| {
+                entry.registrar_boundary == callback.registrar_boundary
+                    && entry.static_machine_ordinal == callback.static_machine_ordinal
+            })
+    });
+    for callback in &installed {
+        if let Some(span) = callback.body_span {
+            for row in detached
+                .lowered_requirements
+                .iter_mut()
+                .filter(|row| row.boundary == callback.registrar_boundary)
+            {
+                row.callbacks
+                    .push((callback.generic_formal_ordinal as usize, span));
+            }
+        }
+    }
 
     if let Some(files) = sources {
         elaboration.boundary_files = pre_roots
@@ -198,7 +224,7 @@ pub fn finish_extracted_side_table_bodies(
             added_identities,
         })
     });
-    let (policy_selections, native_boundaries) = prepare_provider_contracts(
+    let (mut policy_selections, native_boundaries) = prepare_provider_contracts(
         entry,
         &mut elaboration,
         PreparedProviderInputs {
@@ -209,6 +235,48 @@ pub fn finish_extracted_side_table_bodies(
             roots: &roots,
         },
     )?;
+    // An installed entry needs its receiver's checked policy and the same
+    // conformance proof as a direct callback. It has no runtime parameter.
+    let unsupported = |reason| Unserved::Declaration(reason).at_machine(entry);
+    for callback in &installed {
+        let boundary = callback.inbound_boundary;
+        if policy_selections
+            .iter()
+            .any(|sel| sel.selected && sel.methods.iter().any(|m| m.boundary_id == Some(boundary)))
+        {
+            continue;
+        }
+        let (_, policy, origin) = roots
+            .policy_machines
+            .iter()
+            .find(|(owner, _, _)| *owner == callback.inbound_trait_symbol)
+            .ok_or_else(|| unsupported("installed entry requires its receiver's calling policy"))?;
+        let package = roots
+            .boundary_source(boundary)
+            .and_then(|id| sources?.get(id))
+            .and_then(|file| file.package_identity);
+        let requirement = elaboration
+            .module
+            .boundary_machine(boundary)
+            .and_then(|row| elaboration.module.identities.text(row.identity))
+            .ok_or_else(|| unsupported("installed entry lost its requirement"))?;
+        policy_selections.push(OwnedProviderPolicySelection {
+            calling_origin: origin.clone(),
+            composition_mode: semantic_vocabulary::source_selections::CompositionMode::Fused,
+            schema_name: callback.inbound_owner_name.clone(),
+            schema_application: None,
+            package,
+            calling_policy: Some(*policy),
+            selected: true,
+            exported: false,
+            methods: vec![OwnedProviderPolicyMethod {
+                boundary_id: Some(boundary),
+                requirement_owner: callback.inbound_owner_name.clone(),
+                requirement_name: requirement.into(),
+                physical_entry: None,
+            }],
+        });
+    }
     let post_storage = assemble_post_storage(
         post_storage_sources,
         &callback_plans,
@@ -291,14 +359,7 @@ pub fn finish_lowered_side_table_compilation(
         }),
         _ => None,
     };
-    if !extra_roots.policy_machines.is_empty() {
-        populate_side_table_proof_scope(
-            &mut elaboration,
-            semantic_vocabulary::compiler_evaluation::DeclarationCustody::Missing,
-            sources.map(|files| (&extra_roots, files)),
-        );
-    }
-    apply_post_storage(entry, &mut elaboration, post_storage)?;
+    apply_post_storage(entry, &mut elaboration, post_storage, &extra_roots, sources)?;
     elaboration.private_helpers = extra_roots
         .private_helpers
         .iter()

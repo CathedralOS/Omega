@@ -421,7 +421,10 @@ machine build_two_machine_index(
             let machine1_obligations: [u32; 1] = [1u32];
             let machine1_op_ids: [u64; 2] = [1u64, 2u64];
             let machine1_op_callees: [u64; 2] = [0u64, 0u64];
-            let machine1_op_traps: [bool8; 2] = [false, true];
+            let machine1_op_traps: [|psi_extract|::OperationEffects; 2] = [
+                |psi_extract|::OperationEffects { .. },
+                |psi_extract|::OperationEffects { requires_runtime_trap: true, control_tag: 0u16 }
+            ];
             let machine1_op_obligation_starts: [u32; 2] = [0u32, 1u32];
             let machine1_op_obligation_lengths: [u32; 2] = [1u32, 0u32];
             let machine1_op_obligations: [u64; 1] = [1u64];
@@ -442,7 +445,7 @@ machine build_two_machine_index(
             let machine2_obligations: [u32; 1] = [20u32];
             let machine2_op_ids: [u64; 1] = [10u64];
             let machine2_op_callees: [u64; 1] = [0u64];
-            let machine2_op_traps: [bool8; 1] = [false];
+            let machine2_op_traps: [|psi_extract|::OperationEffects; 1] = [|psi_extract|::OperationEffects { .. }];
             let machine2_op_obligation_starts: [u32; 1] = [0u32];
             let machine2_op_obligation_lengths: [u32; 1] = [1u32];
             let machine2_op_obligations: [u64; 1] = [20u64];
@@ -517,7 +520,7 @@ machine build_minimal_machine_index(
             mutable psi_index: |psi_extract|::PsiVerificationIndex = move raw_index;
             let empty_u32: [u32; 0] = [];
             let empty_u64: [u64; 0] = [];
-            let empty_bool: [bool8; 0] = [];
+            let empty_bool: [|psi_extract|::OperationEffects; 0] = [];
             let first_ok: bool8 = |psi_extract|::psi_index_push_machine(
                 @mutable psi_index,
                 1u64,

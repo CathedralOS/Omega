@@ -196,7 +196,7 @@ pub fn prepare_source_cohort_program(
         target::TargetProfile,
     ) -> Result<super::components::ComponentSourcePublication, Vec<Diagnostic>>,
     timings: &mut CompileTimings,
-    receive: impl FnOnce(&crate::NativeProgram) -> Result<(), Vec<Diagnostic>>,
+    receive: impl FnOnce(&crate::NativeProgram) -> Result<Vec<usize>, Vec<Diagnostic>>,
 ) -> Result<crate::NativeProgram, provider_realization::TargetPreparationError> {
     let SourceCohortProgramRequest {
         authorization,
@@ -223,7 +223,7 @@ pub fn prepare_source_cohort_program(
         },
     )?;
     let supplied = super::components::verify(packages, target.profile, publish)?;
-    let program = prepare_issued_program(
+    let mut program = prepare_issued_program(
         authorization.into(),
         ProductPolicySource::SourceBuild,
         issued,
@@ -235,7 +235,29 @@ pub fn prepare_source_cohort_program(
         target.isolated_execution_grant,
         timings,
     )?;
-    receive(&program)?;
+    let grants = receive(&program)?;
+    if !program
+        .semantic_module()
+        .interfaces
+        .installed_interrupt_registrations
+        .is_empty()
+    {
+        let proposal = program.native_realization_proposal();
+        let conditions = provider_admission::installation_conditions_for_source(
+            program.terminal.artifact().view(),
+            proposal.target_profile(),
+            proposal.scope_source().root().semantic_entry(),
+            &proposal.providers().selection,
+            &grants,
+        )
+        .map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+            ]
+        })?;
+        program.installation_assumptions.extend(conditions);
+    }
     Ok(program)
 }
 

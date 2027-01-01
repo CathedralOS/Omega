@@ -885,6 +885,7 @@ pub(in super::super) fn compile_product_for_extent_target(
     > = None;
     let mut provider_conformance_symbols: Vec<(u32, bool)> = Vec::new();
     let mut calling_policy_specs: Vec<SideTableCallingPolicySpec> = Vec::new();
+    let mut inbound_policy_owners = Vec::new();
     let mut prepared_provider_selections: Vec<PreparedProviderSelection> = Vec::new();
     for selection in prepared_product
         .providers
@@ -1199,6 +1200,88 @@ pub(in super::super) fn compile_product_for_extent_target(
             .iter()
             .any(|existing| existing.owner_trait_symbol == policy_spec.owner_trait_symbol)
         {
+            // A registrar can bind private entries that have no ordinary
+            // source call. Retain the policies of their receiving traits,
+            // including projections of an inherited entry requirement.
+            for method in &methods {
+                let signature = typed.ast.tables.items.state_signature(
+                    syntax_trees::item::StateSignatureHandle::from_parts(
+                        method.requirement.signature_index,
+                        method.requirement.signature_generation,
+                    ),
+                );
+                for formal in typed
+                    .ast
+                    .tables
+                    .items
+                    .type_parameters(signature.type_parameters)
+                {
+                    let syntax_trees::item::TypeParameterKind::Const { type_reference } =
+                        formal.kind
+                    else {
+                        continue;
+                    };
+                    let Some(symbol) = typed
+                        .resolved
+                        .type_symbol(&typed.dense_index, type_reference)
+                    else {
+                        continue;
+                    };
+                    let receiver = if let Some((owner, _)) = typed.resolved.trait_method(symbol) {
+                        typed
+                            .resolved
+                            .inherited_receiver(type_reference)
+                            .unwrap_or(owner)
+                    } else if matches!(
+                        typed
+                            .ast
+                            .tables
+                            .type_references
+                            .type_reference(type_reference),
+                        syntax_trees::types::TypeReferenceNode::StaticSelection(_)
+                    ) {
+                        symbol
+                    } else {
+                        continue;
+                    };
+                    if calling_policy_specs
+                        .iter()
+                        .any(|row| row.owner_trait_symbol == receiver.raw())
+                    {
+                        continue;
+                    }
+                    let Some(handle) = root_index.item_by_symbol(receiver) else {
+                        continue;
+                    };
+                    let syntax_trees::item::Item::Trait(inbound) = typed.ast.root_item(handle)
+                    else {
+                        continue;
+                    };
+                    if inbound.is_boundary
+                        && let Some(spec) = calling_policy_spec_for_trait(
+                            &typed.ast,
+                            &typed.dense_index,
+                            &typed.resolved,
+                            receiver.raw(),
+                            inbound,
+                        )
+                        .map_err(|reason| {
+                            vec![
+                                Diagnostic::error(reason)
+                                    .with_source_span(formal.name.source_span()),
+                            ]
+                        })?
+                    {
+                        inbound_policy_owners.push((
+                            spec.owner_trait_symbol,
+                            Arc::<str>::from(inbound.name.as_str(&typed.ast)),
+                            inbound.name.source_span(),
+                            spec.calling_span,
+                        ));
+                        calling_policy_specs.push(spec);
+                    }
+                }
+            }
             calling_policy_specs.push(policy_spec);
         }
         let target_names: Vec<&str> = match selection.target {
@@ -1347,6 +1430,14 @@ pub(in super::super) fn compile_product_for_extent_target(
         })
         .collect();
 
+    for spec in &calling_policy_specs {
+        if root_membership
+            .insert(spec.policy_member_symbol.raw(), ())
+            .is_none()
+        {
+            extra_root_symbols.push(spec.policy_member_symbol.raw());
+        }
+    }
     // Full package review retains declarations for every admitted target, including
     // their callback registration sites. Keep the same ABI and supply evidence
     // for those sites. Executable products still select their requested targets.
@@ -2231,6 +2322,66 @@ pub(in super::super) fn compile_product_for_extent_target(
                 },
             );
         }
+    }
+    // Inherited interrupt requirements may have no direct provider
+    // selection. Authenticate the receiving declaration at its own source,
+    // and only for the exact Calling parent retained during lowering.
+    for (symbol, owner, declaration, parent) in inbound_policy_owners {
+        use semantic_vocabulary::compiler_evaluation::DeclarationCustody;
+        let Some(policy) = extra_root_machines.policy_machine_for_trait(symbol) else {
+            continue;
+        };
+        if !elaboration.calling_policy_requests.iter().any(|row| {
+            row.origin
+                .as_ref()
+                .is_some_and(|origin| origin.span == parent)
+                && row
+                    .request
+                    .declaration
+                    .as_ref()
+                    .ok()
+                    .and_then(|id| elaboration.module.identities.text(*id))
+                    == Some(owner.as_ref())
+                && row.request.instances.as_ref().is_ok_and(|instances| {
+                    instances.iter().any(|instance| {
+                        instance.policy.as_ref().ok()
+                            == Some(&terminal_psi::TargetMachineCallable::Machine(policy))
+                    })
+                })
+        }) {
+            continue;
+        }
+        let file = source.parsed.files.file_at(declaration).ok_or_else(|| {
+            vec![
+                Diagnostic::error("installed calling policy lost its receiver source")
+                    .with_source_span(declaration),
+            ]
+        })?;
+        let custody = file
+            .package_identity
+            .or(source.product.subject)
+            .map_or(DeclarationCustody::UnownedUser, DeclarationCustody::Package);
+        if let Some(existing) = selection_declarations
+            .iter()
+            .find(|row| row.identity == owner)
+        {
+            if existing.custody != custody {
+                return Err(vec![
+                    Diagnostic::error("conflicting calling policy receiver ownership")
+                        .with_source_span(declaration),
+                ]);
+            }
+            continue;
+        }
+        selection_declarations.push(
+            semantic_vocabulary::source_selections::SelectionDeclaration {
+                identity: Arc::clone(&owner),
+                callable_identity: None,
+                name: owner,
+                custody,
+                purpose: semantic_vocabulary::source_selections::SelectionPurpose::Product,
+            },
+        );
     }
     let behavior_exclusions: Vec<_> = prepared_product
         .policy

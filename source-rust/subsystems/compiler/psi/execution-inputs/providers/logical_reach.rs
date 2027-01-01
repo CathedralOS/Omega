@@ -1255,11 +1255,15 @@ fn close_roots_with_analyses<'a>(
         .map_or(0, |max_id| max_id.saturating_add(1))
         .min(module.machines.len().saturating_mul(4).saturating_add(64));
     let mut invoked_machines = InvokedMachineSet::with_dense_bound(machine_id_bound);
-    let callbacks = if module
+    let callbacks = if !module
         .interfaces
-        .callback_applications
-        .iter()
-        .any(|row| row.entry_admitted && row.boundary.is_some())
+        .installed_interrupt_registrations
+        .is_empty()
+        || module
+            .interfaces
+            .callback_applications
+            .iter()
+            .any(|row| row.entry_admitted && row.boundary.is_some())
     {
         terminal_semantics::callable_values::callback_roots(module).ok()
     } else {

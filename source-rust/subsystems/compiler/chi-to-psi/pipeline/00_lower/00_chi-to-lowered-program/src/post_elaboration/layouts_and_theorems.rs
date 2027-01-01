@@ -446,11 +446,19 @@ pub(super) fn publish_layouts_and_theorems(
                     }
                 }
             }
+            let semantic = elaboration
+                .module
+                .identities
+                .text(data_identity)
+                .ok_or_else(|| {
+                    Unserved::Declaration("missing layout data identity").at_machine(entry)
+                })?;
             let native_realizations: Vec<_> = target_inputs
                 .iter()
                 .zip(&realizations)
-                .map(
-                    |(target_input, realization)| terminal_psi::NativeLayoutRealization {
+                .zip(extracted.destinations)
+                .map(|((target_input, realization), source)| {
+                    Ok(terminal_psi::NativeLayoutRealization {
                         target: Some(target_input.clone()),
                         report: layout_plans::NativeLayoutPlanReport {
                             layout: layout_plans::LayoutPlanReport {
@@ -460,11 +468,15 @@ pub(super) fn publish_layouts_and_theorems(
                                 size: Some(realization.storage.byte_size),
                                 align: realization.storage.byte_alignment,
                             },
-                            private_callback_demands: Vec::new(),
+                            private_callback_demands: private_destinations::demands(
+                                source,
+                                semantic,
+                                &extracted.policy_name,
+                            ),
                         },
-                    },
-                )
-                .collect();
+                    })
+                })
+                .collect::<Checked<Vec<_>>>()?;
             elaboration.module.layouts.native_layouts.set_target_layout(
                 layout_row.record_id,
                 data_identity,
@@ -484,6 +496,10 @@ pub(super) fn publish_layouts_and_theorems(
                 },
             );
         }
+    }
+    if !pre.interrupts.selections.is_empty() {
+        private_destinations::bind_paths(&mut elaboration.module)
+            .map_err(|reason| Unserved::Declaration(reason).at_machine(entry))?;
     }
     elaboration.record_spans = std::mem::take(&mut pre.record_spans);
     elaboration.build_record_names = std::mem::take(&mut pre.build_record_names);

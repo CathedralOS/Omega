@@ -107,6 +107,11 @@ pub(super) fn record_expression_binding_spans(
                 record_expression_binding_spans(input, binder, output_machine_names);
             }
         }
+        ExpressionKind::DescriptorControl(operation) => {
+            for (input, _) in operation.inputs() {
+                record_expression_binding_spans(input, binder, output_machine_names);
+            }
+        }
         ExpressionKind::SavedSubject(_)
         | ExpressionKind::Integer(_)
         | ExpressionKind::WideInteger(_)

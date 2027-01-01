@@ -851,12 +851,17 @@ fn privilege_exit_is_admitted_post_publication_with_interrupt_control_and_reject
     // Positive 1: ConfigurationLease::require admits PrivilegeExit in Work and handlers,
     // and require_masked admits terminal PrivilegeExit in installed handlers.
     let mut lease = ConfigurationLease::new(machine_control);
+    let calls = terminal_semantics::synchronous_calls::SynchronousCallGraph::new(&module).unwrap();
     assert!(
-        lease.require(&module, &closure_of(work_with_ic_id)).is_ok(),
+        lease
+            .require(&module, &calls, &closure_of(work_with_ic_id))
+            .is_ok(),
         "PrivilegeExit inside Work must be admitted by ConfigurationLease"
     );
     assert!(
-        lease.require(&module, &closure_of(handler_exit_id)).is_ok(),
+        lease
+            .require(&module, &calls, &closure_of(handler_exit_id))
+            .is_ok(),
         "PrivilegeExit inside installed handler must be admitted by ConfigurationLease"
     );
     assert!(
@@ -912,7 +917,6 @@ fn privilege_exit_is_admitted_post_publication_with_interrupt_control_and_reject
     );
 
     // Negative 4: Pre-publication PrivilegeExit on an installer branch before Install rejects.
-    let calls = terminal_semantics::synchronous_calls::SynchronousCallGraph::new(&module).unwrap();
     let err = require_masked_before_install(
         &module,
         pre_pub_installer_id,
@@ -925,9 +929,30 @@ fn privilege_exit_is_admitted_post_publication_with_interrupt_control_and_reject
 
     // Negative 5: Configuration-replacing instructions (lgdt) remain rejected.
     assert!(
-        lease.require(&module, &closure_of(lgdt_id)).is_err(),
+        lease
+            .require(&module, &calls, &closure_of(lgdt_id))
+            .is_err(),
         "lgdt inside installed scope must remain rejected"
     );
+
+    // A machine-control call requires its selected implementation in
+    // the checked closure. A different body cannot stand in for it.
+    module.interfaces.boundary_machines.push(installer_with_ic);
+    let check = |selection: Option<MachineId>, reached: MachineId| {
+        let graph = terminal_semantics::synchronous_calls::SynchronousCallGraph::new(&module)
+            .unwrap()
+            .with_boundary_calls(selection.map(|id| (installer_boundary_id, id)))
+            .unwrap();
+        let closure = SynchronousCallClosure {
+            machines: vec![module.machine(reached).unwrap()],
+            boundaries: vec![installer_boundary_id],
+        };
+        ConfigurationLease::new(machine_control).require(&module, &graph, &closure)
+    };
+    assert!(check(None, work_with_ic_id).is_err());
+    assert!(check(Some(handler_exit_id), work_with_ic_id).is_err());
+    assert!(check(Some(lgdt_id), lgdt_id).is_err());
+    assert!(check(Some(work_with_ic_id), work_with_ic_id).is_ok());
 }
 
 #[test]
@@ -1215,4 +1240,93 @@ fn work_with_state_enforces_shared_context_and_exclusive_state_borrows() {
     assert!(require_work_input(&module, work_wrong_type_id, ctx_type, Some(state_type)).is_err());
     assert!(require_work_input(&module, work_single_arg_id, ctx_type, Some(state_type)).is_err());
     assert!(require_work_input(&module, work_ok_id, ctx_type, None).is_err());
+}
+#[test]
+fn work_helper_cannot_be_replaced_with_an_inbound_callback_or_changed_contract() {
+    use super::super::arrival_helpers::selected_body;
+    let mut module = TerminalModule::declarations();
+    let mut identities = terminal_psi::TerminalIdentityTable::default().into_builder();
+    let name = identities.intern("Work::run");
+    module.identities = identities.build();
+    let boundary = BoundaryMachineId::new(1).unwrap();
+    let installer = machine(1, boundary);
+    let mut work = machine(2, boundary);
+    let site = (installer.id, OperationId::new(1).unwrap());
+    let published_contract = [1; 32];
+    work.contract.published_writes = None;
+    let body = terminal_psi::CheckedMachineDeclaration {
+        crypto_round: None,
+        machine: NominalDeclarationIdentity::new(name),
+        state: NominalDeclarationIdentity::new(name),
+        semantic_declaration: name,
+        parameter_types: Vec::new(),
+        callable: name,
+        result_type: name,
+        contract: terminal_psi::commit_published_write_frame(published_contract, None),
+        published_may_suspend: false,
+        published_may_block: false,
+        specialization: None,
+    };
+    work.declaration = Some(body.clone());
+    let work_id = work.id;
+    module.machines = vec![installer, work];
+    let selection = terminal_psi::TerminalCallbackApplication {
+        application_index: 0,
+        registrar_machine: site.0,
+        registrar: site.1,
+        static_machine_ordinal: 2,
+        requirement: "Work::run".into(),
+        calling_owner_application: "Work".into(),
+        boundary: None,
+        published_contract,
+        entry_admitted: false,
+        body,
+    };
+    module
+        .interfaces
+        .callback_applications
+        .push(selection.clone());
+    let resolve = |module: &TerminalModule| selected_body(module, site.0, site.1, 2);
+    assert_eq!(resolve(&module).unwrap(), work_id);
+    module.machines[1].contract.published_writes = Some(Vec::new());
+    assert!(resolve(&module).is_err());
+    module.machines[1].contract.published_writes = None;
+    module.interfaces.callback_applications[0].published_contract = selection.body.contract;
+    assert!(resolve(&module).is_err());
+    module.interfaces.callback_applications[0] = selection.clone();
+    module.interfaces.callback_applications[0].entry_admitted = true;
+    assert!(resolve(&module).is_err());
+    module.interfaces.callback_applications[0] = selection.clone();
+    module.interfaces.callback_applications[0].boundary = Some(boundary);
+    assert!(resolve(&module).is_err());
+    module.interfaces.callback_applications[0] = selection.clone();
+    module.interfaces.callback_applications[0].published_contract[0] ^= 1;
+    assert!(resolve(&module).is_err());
+    module.interfaces.callback_applications[0] = selection.clone();
+    module.interfaces.callback_applications.push(selection);
+    assert!(resolve(&module).is_err());
+}
+
+#[test]
+fn work_state_requires_a_disjoint_place_for_every_retained_operand() {
+    use semantic_vocabulary::PlaceId;
+    use terminal_psi::{StructuralAccess, StructuralArgument, StructuralPathSegment};
+    let mut inputs = (1..=6)
+        .map(|id| {
+            StructuralArgument::whole(PlaceId::new(id).unwrap(), StructuralAccess::SharedBorrow)
+        })
+        .collect::<Vec<_>>();
+    let mut state =
+        StructuralArgument::whole(PlaceId::new(7).unwrap(), StructuralAccess::MutableBorrow);
+    assert!(super::require_separate_work_place(&state, &inputs).is_ok());
+    for argument in &inputs {
+        state.place = argument.place;
+        assert!(super::require_separate_work_place(&state, &inputs).is_err());
+    }
+    state.path = vec![StructuralPathSegment::FixedIndex(1)].into();
+    assert!(super::require_separate_work_place(&state, &inputs).is_err());
+    inputs[5].path = vec![StructuralPathSegment::FixedIndex(0)].into();
+    assert!(super::require_separate_work_place(&state, &inputs).is_ok());
+    inputs[5].path = vec![StructuralPathSegment::AllElements].into();
+    assert!(super::require_separate_work_place(&state, &inputs).is_err());
 }

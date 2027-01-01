@@ -2,10 +2,21 @@ use hardware/assembly.omg;
 use hardware/interrupt.omg;
 use types/never.omg;
 use memory/representation.omg;
+use memory/layout.omg;
 
 // Install handlers while keeping their table, stacks and shared context alive.
-// Build selects the registrar and callback slot; the compiler checks their
-// exact contracts before publishing the interrupt table.
+// Build selects the registrar. Its x86 implementation selects the recovery
+// gate layout. The compiler checks its unique private destination.
+//
+// The x86 full-exception profile relies on two external conditions.
+// From physical entry through publication, the environment excludes NMI,
+// machine checks and physical failure. While installed, external agents
+// must respect exclusive table, TSS and stack ownership. External routing
+// must match the installed origins, with genuine NMI and machine checks on
+// 2 and 18. The environment supplies a clean initial debug state and excludes
+// debug injection. Program changes remain subject to instruction checks.
+// The selected registrar's root Build grant covers these premises.
+// Actual deployment requires independent acceptance of both intervals.
 
 // Concrete memory layout for `InterruptAcknowledgement` used by the static
 // interrupt provider. Constructing this record directly does not produce an
@@ -23,7 +34,13 @@ public StaticInterruptAcknowledgementRepresentation satisfies |representation|::
 // before installation. Returning `true` certifies the policy on `table` before
 // the table is published; returning `false` aborts installation without
 // entering `Work`. Validation cannot crash and does not have to terminate.
-public data StaticInterruptTablePredicate<Table> = machine(accepted: bool8, table: @Table) -> bool8 reaches none;
+public trait StaticInterruptTablePredicate<Table> {
+    machine test(
+        accepted: bool8,
+        table: @Table
+    ) -> bool8
+        reaches none;
+}
 
 public boundary trait StaticInterruptTableValidation<Table, const Valid: StaticInterruptTablePredicate<Table>> {
     machine validate(
@@ -31,7 +48,7 @@ public boundary trait StaticInterruptTableValidation<Table, const Valid: StaticI
     ) -> bool8
         reaches none
         terminates?
-        ensures Valid(result, table);
+        ensures Valid::test(result, table);
 }
 
 // Non-returning work routine entered after the interrupt table is installed,
@@ -94,14 +111,14 @@ public boundary trait X86StaticInterruptArrival {
 public data X86StaticInterruptScope {}
 
 // Validates `table`, installs the x86-64 interrupt table, and enters `Work`.
-// The compiler binds the registrar and callback slot metadata at the call
-// site, verifying they refer to the same `table`.
+// Recovery identifies the gate layout used to locate the active control
+// block on a dedicated interrupt stack. It grants no memory authority.
 //
 // Returns `false` if validation fails without installing the table. Once
 // installed, `Work` never returns, keeping all borrowed tables, stacks, and
 // `context` alive until shutdown. Exhausting invocation IDs traps before
 // wrapping.
-public boundary machine X86StaticInterruptScope::run<Table, Context, const Valid: StaticInterruptTablePredicate<Table>, const Validate: StaticInterruptTableValidation<Table, Valid>::validate, const Work: StaticInterruptWork<Context>::run, const Completion: |interrupt|::InterruptAcknowledgementCompletion::complete, const GdtEntries: u64>(
+public boundary machine X86StaticInterruptScope::run<Table, Context, const Valid: StaticInterruptTablePredicate<Table>, const Validate: StaticInterruptTableValidation<Table, Valid>::validate, const Work: StaticInterruptWork<Context>::run, const Completion: |interrupt|::InterruptAcknowledgementCompletion::complete, const GdtEntries: u64, Gate, const Recovery: |layout|::Layout<Gate>>(
     table: @mutable Table,
     gdt: @mutable [u64; GdtEntries],
     task_state: @[u8; 104],
@@ -121,7 +138,7 @@ public boundary machine X86StaticInterruptScope::run<Table, Context, const Valid
 // exclusive `@mutable State` borrow solely to `Work::run`, keeping `state`
 // unreachable from interrupt handlers (`view_static_interrupt_context` still
 // borrows only `@Context`).
-public boundary machine X86StaticInterruptScope::run_with_state<Table, Context, State, const Valid: StaticInterruptTablePredicate<Table>, const Validate: StaticInterruptTableValidation<Table, Valid>::validate, const Work: StaticInterruptWorkWithState<Context, State>::run, const Completion: |interrupt|::InterruptAcknowledgementCompletion::complete, const GdtEntries: u64>(
+public boundary machine X86StaticInterruptScope::run_with_state<Table, Context, State, const Valid: StaticInterruptTablePredicate<Table>, const Validate: StaticInterruptTableValidation<Table, Valid>::validate, const Work: StaticInterruptWorkWithState<Context, State>::run, const Completion: |interrupt|::InterruptAcknowledgementCompletion::complete, const GdtEntries: u64, Gate, const Recovery: |layout|::Layout<Gate>>(
     table: @mutable Table,
     gdt: @mutable [u64; GdtEntries],
     task_state: @[u8; 104],
@@ -176,13 +193,28 @@ boundary machine finish_static_interrupt_completion(
 )
     reaches none;
 
+// A shared completion with no additional device action. Only the installed
+// entry can supply Pending. Its contract and the selected device protocol
+// must establish all effects before settlement, including earlier helpers.
+// The enclosing permit remains live until finish_static_interrupt_completion.
+public InstalledCompletion satisfies |interrupt|::InterruptAcknowledgementCompletion {
+    asm machine complete(
+        acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
+    )
+        reaches none
+    {
+        ret;
+    }
+}
+
 // Runs `Completion` for `acknowledgement` and marks the interrupt complete.
 // `Completion` must return normally with no crash route so the installed
 // controller finishes before the interrupt is marked done.
 public machine complete_installed_interrupt<const Completion: |interrupt|::InterruptAcknowledgementCompletion::complete>(
     acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
 )
-    reaches |assembly|::MachineControl + |assembly|::PortIo {
+    reaches |assembly|::MachineControl + |assembly|::PortIo
+{
     let permit: StaticInterruptCompletionPermit = begin_static_interrupt_completion::<Completion>(@acknowledgement);
     Completion(acknowledgement);
     finish_static_interrupt_completion(permit);

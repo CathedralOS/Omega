@@ -7,6 +7,7 @@ use crate::{
     AdmittedInterruptContextAnchor,
 };
 use arena::IdSet;
+mod controller_access;
 use language_core::inline_assembly::AsmGlobalDescriptorTableOperation;
 use language_core::static_interrupts::StaticInterruptOperation;
 use semantic_vocabulary::{BoundaryMachineId, MachineId, OperationId, ServiceId};
@@ -219,15 +220,20 @@ pub(super) fn prepare(
             || arguments[0].access != StructuralAccess::MutableBorrow
             || arguments[1].access != StructuralAccess::MutableBorrow
             || arguments[2].access != StructuralAccess::SharedBorrow
+            || arguments[3].access != StructuralAccess::MutableBorrow
+            || arguments[4].access != StructuralAccess::SharedBorrow
             || arguments[5].access != StructuralAccess::SharedBorrow
             || arguments
                 .get(6)
                 .is_some_and(|state| state.access != StructuralAccess::MutableBorrow)
         {
             return Err(
-                "installation changed its exclusive table/GDT/state or shared TSS/context loans"
+                "installation changed its exclusive table/GDT/stacks/state or shared TSS/arrivals/context loans"
                     .into(),
             );
+        }
+        if let Some(state) = arguments.get(6) {
+            require_separate_work_place(state, &arguments[..6]).map_err(failure)?;
         }
         let validator =
             super::arrival_helpers::selected_body(module, registration.machine, operation.id, 1)?;
@@ -255,7 +261,7 @@ pub(super) fn prepare(
         require_retained_work(module, work)?;
         let mut configuration = ConfigurationLease::new(registration.service);
         let work_closure = calls.from_root(work)?;
-        configuration.require(module, &work_closure)?;
+        configuration.require(module, &calls, &work_closure)?;
         // Reject early interrupt enablement and privilege exit before table
         // publication (in Validate or on any pre-publication path in the installer).
         let validator_closure = calls.from_root(validator)?;
@@ -300,7 +306,7 @@ pub(super) fn prepare(
         for entry in &ordered_entries[first..last] {
             let body = entry.entry().machine();
             let closure = calls.from_root(body)?;
-            configuration.require(module, &closure)?;
+            configuration.require(module, &calls, &closure)?;
             configuration.require_masked(&closure)?;
             let gate = context_anchor(entry)?;
             if table_bytes.is_some_and(|prior| prior != gate.table_bytes) {
@@ -344,7 +350,7 @@ pub(super) fn prepare(
                 if entry.placement.application_index == acknowledgement_application
                     && anchor.replace(gate.clone()).is_some()
                 {
-                    return Err("installation repeats its designated timer entry".into());
+                    return Err("installation repeats its selected context recovery entry".into());
                 }
                 require_authorized_handler_privilege_exit(module, body, declaration, &closure)?;
                 acknowledgement_entries.push(
@@ -396,7 +402,7 @@ pub(super) fn prepare(
         }
         let installation_reached = reached.binary_search(&installation).is_ok();
         if anchor.is_none() && installation_reached {
-            return Err("executing installation has no designated timer gate".into());
+            return Err("executing installation has no selected context recovery gate".into());
         }
         if acknowledgement_entries.len() > 1
             && !acknowledgement_entries.is_sorted_by_key(|entry| entry.application)
@@ -408,6 +414,12 @@ pub(super) fn prepare(
         }
         if installation_reached {
             require_authorized_software_interrupt_targets(&work_closure, &acknowledgement_entries)?;
+            let protected =
+                controller_access::Protected::from_entries(module, &acknowledgement_entries)?;
+            protected.exclude_interference(&work_closure)?;
+            for entry in &fatal_entries {
+                protected.exclude_interference(&calls.from_root(entry.machine())?)?;
+            }
         }
         let mut installation_assumptions = Vec::new();
         for assumption in request
@@ -453,8 +465,8 @@ pub(super) fn prepare(
             if bootstrap.is_none() {
                 return Err("installation requires an explicit bootstrap environment assumption through publication".into());
             }
-            if !fatal_entries.is_empty() && delivery.is_none() {
-                return Err("fatal installation requires an explicit interrupt delivery assumption for its installed lifetime".into());
+            if delivery.is_none() {
+                return Err("installation requires an explicit interrupt delivery assumption for its installed lifetime".into());
             }
         }
         scopes.push(AdmittedInstalledInterruptScope::issue(
@@ -606,6 +618,22 @@ fn require_helper_input(
     }
     if !valid_helper_result(module, &body.result, expected_result)? {
         return Err("installation helper changed its checked result".into());
+    }
+    Ok(())
+}
+
+// Preserve the distinction between sibling projections when one owner
+// supplies several operands. This checks the actual places at the install
+// site in addition to the ordinary borrow checks on their referents.
+fn require_separate_work_place(
+    state: &terminal_psi::StructuralArgument,
+    retained: &[terminal_psi::StructuralArgument],
+) -> Result<(), String> {
+    if retained.iter().any(|input| {
+        input.place == state.place
+            && terminal_semantics::structural_paths_may_overlap(&input.path, &state.path)
+    }) {
+        return Err("exclusive work state overlaps a retained installation operand".into());
     }
     Ok(())
 }
@@ -762,6 +790,7 @@ impl ConfigurationLease {
     fn require(
         &mut self,
         module: &TerminalModule,
+        calls: &terminal_semantics::synchronous_calls::SynchronousCallGraph<'_>,
         closure: &terminal_semantics::synchronous_calls::SynchronousCallClosure<'_>,
     ) -> Result<(), String> {
         for body in &closure.machines {
@@ -940,6 +969,14 @@ impl ConfigurationLease {
                     .published_service_ceiling
                     .contains(&self.machine_control) =>
                 {
+                    // A selected checked provider is part of the same call
+                    // closure. Its exact body and callees were scanned above.
+                    // An opaque boundary has no such evidence.
+                    if let Some(callee) = calls.boundary_callee(boundary)?
+                        && closure.machines.iter().any(|body| body.id == callee)
+                    {
+                        continue;
+                    }
                     return Err(format!(
                         "installed context requires a checked configuration-preserving body for machine-control boundary {boundary:?}",
                     ));

@@ -243,12 +243,10 @@ pub fn measure_streamed_installed_handler(
     )
     .map_err(InstalledHandlerError::Demand)?;
 
-    let fault_exclusion = if execution.scope().fatal_entries().is_empty() {
-        None
-    } else {
+    let fault_exclusion = {
         if execution.scope().interrupt_delivery_assumption().is_none() {
             return Err(InstalledHandlerError::Mismatch(
-                "installed fatal closure lacks its delivery condition",
+                "installed handler closure lacks its delivery condition",
             ));
         }
         if program.psi != facts.semantic.program.psi
@@ -281,7 +279,7 @@ pub fn measure_streamed_installed_handler(
             }
             StreamedFatalFaultCheck::NotApplicable => {
                 return Err(InstalledHandlerError::Mismatch(
-                    "installed fatal closure was not verified during streaming allocation",
+                    "installed handler closure was not verified during streaming allocation",
                 ));
             }
             StreamedFatalFaultCheck::Verified => {}

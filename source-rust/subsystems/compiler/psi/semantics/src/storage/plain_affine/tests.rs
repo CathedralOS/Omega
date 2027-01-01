@@ -5189,6 +5189,75 @@ fn pack_machine_into_cleared_slab(
     (slab, span, cleared)
 }
 
+#[test]
+fn slab_completion_checks_the_actual_write_with_cleared_blocks() {
+    use semantic_vocabulary::{
+        IntegerSign, IntegerType, IntegerValue, Proposition, ScalarTerm, ScalarType,
+    };
+    use terminal_psi::{
+        ContractClause, Operation, OperationKind, OperationResult, RegisterAccessEvent,
+        ValueDeclaration,
+    };
+
+    let integer = |bits| IntegerType::new(IntegerSign::Unsigned, bits).unwrap();
+    let literal = |bits, value| ScalarTerm::Integer {
+        scalar_type: integer(bits),
+        value: IntegerValue::Unsigned(value),
+    };
+    let constant = |slot, bits, value| {
+        Operation::unsuspended(
+            id(slot),
+            OperationResult::Scalar(ValueDeclaration {
+                secrecy: Default::default(),
+                id: id(slot),
+                scalar_type: ScalarType::Integer(integer(bits)),
+                qualifications: Default::default(),
+            }),
+            OperationKind::IntegerConstant {
+                value: IntegerValue::Unsigned(value),
+            },
+        )
+    };
+    let write = |slot| {
+        Operation::unsuspended(
+            id(slot),
+            OperationResult::Unit,
+            OperationKind::RegisterAccess {
+                service: None,
+                event: RegisterAccessEvent::PortWrite {
+                    port: id(1),
+                    value: id(2),
+                },
+            },
+        )
+    };
+    let mut machine = returning_relay(true);
+    machine.contract.ensures.push(ContractClause {
+        obligation: id(1),
+        proposition: Proposition::PortWritten {
+            port: literal(16, 32),
+            byte: literal(8, 32),
+        },
+    });
+    for (byte, writes) in [(32, 1), (32, 0), (32, 2), (33, 1)] {
+        let mut ops = vec![constant(1, 16, 32), constant(2, 8, byte)];
+        ops.extend((3..3 + writes).map(write));
+        machine.blocks[0].operations = ops.into();
+        let (slab, span, cleared) = pack_machine_into_cleared_slab(&machine);
+        let result = walk::compute_must_execute_completion_effect(
+            &cleared,
+            BodyView::Slab { slab: &slab, span },
+            0,
+            true,
+        );
+        if writes > 1 || byte != 32 {
+            assert!(result.is_err());
+        } else {
+            assert_eq!(result.unwrap(), vec![writes == 1; 2]);
+        }
+    }
+}
+
 fn assert_unavailable_eq(left: &Unavailable, right: &Unavailable) {
     assert_eq!(left.site, right.site);
     assert_eq!(left.place, right.place);

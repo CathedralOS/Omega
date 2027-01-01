@@ -19,6 +19,7 @@ use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {wire}/cursor.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_wire_call_operations}/call_operations.omg as call_ops;
 use {psi_artifact_wire}/codecs/machines/packed_selectors.omg as packed_sel;
 use {psi_artifact_wire}/codecs/sections/structure/expanded_module.omg as expanded;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as mod_cat;
@@ -40,7 +41,31 @@ const PRIV_EXIT_SYSTEM_FULL_WIRE: u8 = 3u8;
 const MAX_U32_U64: u64 = 4294967295u64;
 const MAX_U32_SENTINEL: u32 = 4294967295u32;
 
+public const CODE_RELOAD: u16 = |call_ops|::TAG_SEGMENT_RELOAD_BASE;
+public const INT_BASE: u16 = |call_ops|::TAG_SOFTWARE_INTERRUPT_BASE;
+
+public data OperationEffects [copy] {
+    requires_runtime_trap: bool8;
+    control_tag: u16;
+}
+
+public machine operation_effects(
+    op: @|scalar|::ScalarOperation
+) -> OperationEffects {
+    let base: u64 = |call_ops|::TAG_SOFTWARE_INTERRUPT_BASE as u64;
+    let tag: u16 = match {
+        op.kind == |call_ops|::OP_REGISTER_ACCESS_SERVICE && op.constant >= base && op.constant <= base + 255u64 -> op.constant as u16,
+        op.kind == |scalar|::OP_RELOAD_SEGMENT_DESCRIPTORS && (op.constant >> 16u64) == 0u64 -> CODE_RELOAD,
+        _ -> 0u16
+    };
+    OperationEffects {
+        requires_runtime_trap: op_requires_runtime_trap(op),
+        control_tag: tag
+    }
+}
+
 public data PsiOpSummary [copy] {
+    control_tag: u16;
     direct_callee: u64;
     id: u64;
     obligations_start: u32;
@@ -241,7 +266,7 @@ public machine psi_index_push_machine(
     valid_obligations: @[u32],
     op_ids: @[u64],
     op_callees: @[u64],
-    op_traps: @[bool8],
+    op_traps: @[OperationEffects],
     op_obl_starts: @[u32],
     op_obl_lens: @[u32],
     op_obls: @[u64]
@@ -322,7 +347,7 @@ public machine psi_index_push_machine(
         ops_buf: @mutable |dynamic_buffer|::DynamicBuffer<PsiOpSummary>,
         ids: @[u64],
         callees: @[u64],
-        traps: @[bool8],
+        traps: @[OperationEffects],
         starts: @[u32],
         lens: @[u32],
         obls_base: u64,
@@ -347,7 +372,8 @@ public machine psi_index_push_machine(
                                 id: ids[pos],
                                 obligations_start: abs_start as u32,
                                 obligations_len: lens[pos],
-                                requires_runtime_trap: traps[pos]
+                                requires_runtime_trap: traps[pos].requires_runtime_trap,
+                                control_tag: traps[pos].control_tag
                             }
                         );
                         match pushed {
@@ -1938,14 +1964,14 @@ machine extract_machines_with_scratch(
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as callees_raw } -> {
                     mutable op_callees: |dynamic_buffer|::DynamicBuffer<u64> = move callees_raw;
-                    match |dynamic_buffer|::allocate::<bool8>(64u64) {
+                    match |dynamic_buffer|::allocate::<OperationEffects>(64u64) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
                             |dynamic_buffer|::release::<u64>(move op_callees);
                             |dynamic_buffer|::release::<u64>(move op_ids);
                             false
                         },
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as traps_raw } -> {
-                            mutable op_traps: |dynamic_buffer|::DynamicBuffer<bool8> = move traps_raw;
+                            mutable op_traps: |dynamic_buffer|::DynamicBuffer<OperationEffects> = move traps_raw;
                             let ok3: bool8 = alloc_op_obl_scratch(
                                 index,
                                 count,
@@ -1962,7 +1988,7 @@ machine extract_machines_with_scratch(
                                 @mutable op_callees,
                                 @mutable op_traps
                             );
-                            |dynamic_buffer|::release::<bool8>(move op_traps);
+                            |dynamic_buffer|::release::<OperationEffects>(move op_traps);
                             |dynamic_buffer|::release::<u64>(move op_callees);
                             |dynamic_buffer|::release::<u64>(move op_ids);
                             ok3
@@ -1988,7 +2014,7 @@ machine extract_machines_with_scratch(
         s_obls: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         s_op_ids: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
         s_op_callees: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
-        s_op_traps: @mutable |dynamic_buffer|::DynamicBuffer<bool8>
+        s_op_traps: @mutable |dynamic_buffer|::DynamicBuffer<OperationEffects>
     ) -> bool8
         requires total <= machs.length
         reaches |virtual_memory|::OsPageMemory
@@ -2060,7 +2086,7 @@ machine extract_machines_with_scratch(
         s_obls: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         s_op_ids: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
         s_op_callees: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
-        s_op_traps: @mutable |dynamic_buffer|::DynamicBuffer<bool8>,
+        s_op_traps: @mutable |dynamic_buffer|::DynamicBuffer<OperationEffects>,
         s_starts: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         s_lens: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         s_op_obls: @mutable |dynamic_buffer|::DynamicBuffer<u64>
@@ -2076,7 +2102,7 @@ machine extract_machines_with_scratch(
                 |dynamic_buffer|::clear::<u32>(s_obls);
                 |dynamic_buffer|::clear::<u64>(s_op_ids);
                 |dynamic_buffer|::clear::<u64>(s_op_callees);
-                |dynamic_buffer|::clear::<bool8>(s_op_traps);
+                |dynamic_buffer|::clear::<OperationEffects>(s_op_traps);
                 |dynamic_buffer|::clear::<u32>(s_starts);
                 |dynamic_buffer|::clear::<u32>(s_lens);
                 |dynamic_buffer|::clear::<u64>(s_op_obls);
@@ -2131,7 +2157,7 @@ machine extract_machines_with_scratch(
                             |dynamic_buffer|::as_slice::<u32>(s_obls),
                             |dynamic_buffer|::as_slice::<u64>(s_op_ids),
                             |dynamic_buffer|::as_slice::<u64>(s_op_callees),
-                            |dynamic_buffer|::as_slice::<bool8>(s_op_traps),
+                            |dynamic_buffer|::as_slice::<OperationEffects>(s_op_traps),
                             |dynamic_buffer|::as_slice::<u32>(s_starts),
                             |dynamic_buffer|::as_slice::<u32>(s_lens),
                             |dynamic_buffer|::as_slice::<u64>(s_op_obls)
@@ -2283,7 +2309,7 @@ machine extract_machines_with_scratch(
         out_obls: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         out_op_ids: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
         out_callees: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
-        out_traps: @mutable |dynamic_buffer|::DynamicBuffer<bool8>,
+        out_traps: @mutable |dynamic_buffer|::DynamicBuffer<OperationEffects>,
         out_starts: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         out_lens: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         out_op_obls: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
@@ -2320,7 +2346,7 @@ machine extract_machines_with_scratch(
                                 |dynamic_buffer|::push_in_place::<u64>(out_op_ids, op.id) && |dynamic_buffer|::push_in_place::<u64>(
                                     out_callees,
                                     op_direct_callee(@op)
-                                ) && |dynamic_buffer|::push_in_place::<bool8>(out_traps, op_requires_runtime_trap(@op)) && |dynamic_buffer|::push_in_place::<u32>(
+                                ) && |dynamic_buffer|::push_in_place::<OperationEffects>(out_traps, operation_effects(@op)) && |dynamic_buffer|::push_in_place::<u32>(
                                     out_starts,
                                     obls_start as u32
                                 ) && |dynamic_buffer|::push_in_place::<u32>(out_lens, obls_len as u32),

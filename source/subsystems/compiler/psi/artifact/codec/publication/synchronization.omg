@@ -4671,6 +4671,9 @@ public data InterruptHelperAppRow [copy] {
 }
 
 public data InterruptRegistrationCallbackRow [copy] {
+    registrar_machine_id: u64;
+    registrar_operation_id: u64;
+    entry_admitted: bool8;
     static_machine_ordinal: u32;
     has_boundary: bool8;
     boundary_id: u64;
@@ -4682,6 +4685,8 @@ public data InterruptRegistrationCallbackRow [copy] {
 }
 
 public data InterruptRegistrationRow [copy] {
+    machine_id: u64;
+    operation_id: u64;
     registrar_boundary_id: u64;
     installer_boundary_id: u64;
     registrar_selection_start: u64;
@@ -4836,6 +4841,7 @@ machine find_helper_slot(
 machine match_helper_ordinal(
     call: @InterruptHelperCallRow,
     ordinal: u32,
+    selection_index: u64,
     selections: @[InterruptMachineSelectionRow],
     helpers: @[InterruptHelperAppRow],
     matched_flags: @mutable [bool8]
@@ -4847,17 +4853,16 @@ machine match_helper_ordinal(
         false -> false,
         true -> {
             let helper: InterruptHelperAppRow = helpers[h_idx];
-            let ordinal_u64: u64 = ordinal as u64;
             let sel_start: u64 = call.selection_start;
             let sel_count: u64 = call.selection_count;
             match !helper.entry_admitted && !helper.has_boundary && sel_start <= selections.length {
                 false -> false,
                 true -> {
                     let tail: @[InterruptMachineSelectionRow] = @selections[sel_start..];
-                    match ordinal_u64 < sel_count && sel_count <= tail.length && ordinal_u64 < tail.length {
+                    match selection_index < sel_count && sel_count <= tail.length && selection_index < tail.length {
                         false -> false,
                         true -> {
-                            let sel_ok: bool8 = interrupt_selection_matches(@tail[ordinal_u64], helper.body_identity_id, @helper.body_contract_digest);
+                            let sel_ok: bool8 = interrupt_selection_matches(@tail[selection_index], helper.body_identity_id, @helper.body_contract_digest);
                             match sel_ok {
                                 false -> false,
                                 true -> {
@@ -4895,17 +4900,18 @@ machine match_interrupt_helper_calls(
                 false -> {
                     let call_ok: bool8 = match call.execution_kind == INTERRUPT_EXEC_INSTALL {
                         true ->
-                            match_helper_ordinal(@call, 1u32, selections, helpers, matched_flags) && match_helper_ordinal(
+                            call.selection_count == 3u64 && match_helper_ordinal(@call, 1u32, 0u64, selections, helpers, matched_flags) && match_helper_ordinal(
                                 @call,
                                 2u32,
+                                1u64,
                                 selections,
                                 helpers,
                                 matched_flags
-                            ) && match_helper_ordinal(@call, 3u32, selections, helpers, matched_flags),
+                            ) && match_helper_ordinal(@call, 3u32, 2u64, selections, helpers, matched_flags),
                         false ->
                             match call.execution_kind == INTERRUPT_EXEC_BEGIN_COMPLETION {
-                                true -> match_helper_ordinal(@call, 0u32, selections, helpers, matched_flags),
-                                false -> true
+                                true -> call.selection_count == 1u64 && match_helper_ordinal(@call, 0u32, 0u64, selections, helpers, matched_flags),
+                                false -> call.execution_kind == INTERRUPT_EXEC_OTHER
                             }
                     };
                     match !call_ok {
@@ -4972,6 +4978,57 @@ machine verify_interrupt_helper_bodies(
     outcome
 }
 
+// An installer boundary can occur more than once. Operation numbers are
+// local to the calling machine, so neither coordinate alone identifies it.
+machine unique_install_call(
+    calls: @[InterruptHelperCallRow],
+    index: u64,
+    registration: @InterruptRegistrationRow,
+    found: bool8
+) -> bool8
+    requires index <= calls.length
+    terminates by calls.length - index
+{
+    let result_value: bool8 = match index < calls.length {
+        false -> found,
+        true -> {
+            let call: InterruptHelperCallRow = calls[index];
+            match call.machine_id == registration.machine_id && call.operation_id == registration.operation_id {
+                true ->
+                    match found || call.execution_kind != INTERRUPT_EXEC_INSTALL || call.boundary_id != registration.installer_boundary_id {
+                        true -> false,
+                        false -> unique_install_call(calls, index + 1u64, registration, true)
+                    },
+                false -> unique_install_call(calls, index + 1u64, registration, found)
+            }
+        }
+    };
+    result_value
+}
+
+machine install_count_matches(
+    calls: @[InterruptHelperCallRow],
+    index: u64,
+    remaining: u64
+) -> bool8
+    requires index <= calls.length
+    terminates by calls.length - index
+{
+    let result_value: bool8 = match index < calls.length {
+        false -> remaining == 0u64,
+        true ->
+            match calls[index].execution_kind == INTERRUPT_EXEC_INSTALL {
+                true ->
+                    match remaining == 0u64 {
+                        true -> false,
+                        false -> install_count_matches(calls, index + 1u64, remaining - 1u64)
+                    },
+                false -> install_count_matches(calls, index + 1u64, remaining)
+            }
+    };
+    result_value
+}
+
 machine verify_registration_callbacks(
     register: @InterruptRegistrationRow,
     cb_offset: u64,
@@ -4991,7 +5048,8 @@ machine verify_registration_callbacks(
         false -> true,
         true -> {
             let interrupt_registration_callback_row: InterruptRegistrationCallbackRow = reg_callbacks[register.callback_start + cb_offset];
-            match !interrupt_registration_callback_row.has_boundary || (interrupt_registration_callback_row.static_machine_ordinal as u64) != cb_offset {
+            match !interrupt_registration_callback_row.has_boundary || !interrupt_registration_callback_row.entry_admitted || interrupt_registration_callback_row.registrar_machine_id != register.machine_id
+                    || interrupt_registration_callback_row.registrar_operation_id != register.operation_id || (interrupt_registration_callback_row.static_machine_ordinal as u64) != cb_offset {
                 true -> false,
                 false -> {
                     let inb_index: u64 = find_inbound_boundary(inbounds, 0u64, interrupt_registration_callback_row.boundary_id);
@@ -5028,6 +5086,7 @@ machine verify_registration_callbacks(
 }
 
 machine verify_interrupt_registrations_loop(
+    calls: @[InterruptHelperCallRow],
     registrations: @[InterruptRegistrationRow],
     index: u64,
     selections: @[InterruptMachineSelectionRow],
@@ -5042,15 +5101,22 @@ machine verify_interrupt_registrations_loop(
         false -> true,
         true -> {
             let register: InterruptRegistrationRow = registrations[index];
-            let ranges_ok: bool8 = register.callback_count == register.registrar_selection_count && register.registrar_selection_start <= selections.length
+            let ordered: bool8 = match index == 0u64 {
+                true -> true,
+                false -> {
+                    let previous: InterruptRegistrationRow = registrations[index - 1u64];
+                    previous.machine_id < register.machine_id || (previous.machine_id == register.machine_id && previous.operation_id < register.operation_id)
+                }
+            };
+            let ranges_ok: bool8 = register.callback_count > 0u64 && register.callback_count == register.registrar_selection_count && register.registrar_selection_start <= selections.length
                 && register.registrar_selection_count <= selections.length - register.registrar_selection_start && register.callback_start <= reg_callbacks.length
                 && register.callback_count <= reg_callbacks.length - register.callback_start;
-            match !ranges_ok {
+            match !ranges_ok || !ordered || !unique_install_call(calls, 0u64, @register, false) {
                 true -> false,
                 false ->
                     match !verify_registration_callbacks(@register, 0u64, selections, reg_callbacks, inbounds, bodies) {
                         true -> false,
-                        false -> verify_interrupt_registrations_loop(registrations, index + 1u64, selections, reg_callbacks, inbounds, bodies)
+                        false -> verify_interrupt_registrations_loop(calls, registrations, index + 1u64, selections, reg_callbacks, inbounds, bodies)
                     }
             }
         }
@@ -5074,8 +5140,14 @@ public machine review_static_interrupt_scope(
 ) -> bool8
     requires helpers.length <= matched_flags_scratch.length
 {
-    registrations.length > 0u64 && sealing_valid && review_static_interrupt_helpers(calls, registrations, selections, helpers, matched_flags_scratch)
-        && verify_interrupt_helper_bodies(helpers, 0u64, bodies) && verify_interrupt_registrations_loop(
+    registrations.length > 0u64 && sealing_valid && install_count_matches(calls, 0u64, registrations.length) && review_static_interrupt_helpers(
+        calls,
+        registrations,
+        selections,
+        helpers,
+        matched_flags_scratch
+    ) && verify_interrupt_helper_bodies(helpers, 0u64, bodies) && verify_interrupt_registrations_loop(
+        calls,
         registrations,
         0u64,
         selections,

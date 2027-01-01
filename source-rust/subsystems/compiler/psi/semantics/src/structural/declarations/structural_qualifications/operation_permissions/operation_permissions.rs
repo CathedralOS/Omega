@@ -1078,6 +1078,7 @@ mod boundary_accesses;
 #[cfg(test)]
 mod caller_benchmark;
 mod caller_walk;
+mod installation_entries;
 mod isolated_requirement;
 #[cfg(test)]
 pub(super) mod qualification_benchmark;

@@ -73,6 +73,8 @@ public data X86InsnKind [copy] {
     case Return;
     case Trap;
     case Syscall;
+    case SoftwareInterrupt(vector: u8);
+    case CodeReload;
     case FenceOrSystem;
     case StringOp;
     case Atomic;
@@ -652,6 +654,44 @@ machine consume_legacy_prefixes(
         }
     };
     outcome
+}
+
+// Treat the complete selector push, RIP-relative continuation push and
+// same-level retfq as one boundary within a checked CS reload span.
+public machine code_reload_prefix(
+    bytes: @[u8]
+) -> bool8
+    reaches none
+{
+    transition bytes.length >= 17u64 {
+        false -> false,
+        true ->
+            bytes[0u64] == 0x44u8 && bytes[1u64] == 0xfu8 && bytes[2u64] == 0xb7u8 && bytes[3u64] == 0xd2u8 && bytes[4u64] == 0x41u8 && bytes[5u64] == 0x52u8
+                && bytes[6u64] == 0x4cu8 && bytes[7u64] == 0x8du8 && bytes[8u64] == 0x15u8 && bytes[9u64] == 0x4u8 && bytes[10u64] == 0x0u8 && bytes[11u64] == 0x0u8
+                && bytes[12u64] == 0x0u8 && bytes[13u64] == 0x41u8 && bytes[14u64] == 0x52u8 && bytes[15u64] == 0x48u8 && bytes[16u64] == 0xcbu8
+    }
+}
+
+public machine code_reload_record(
+) -> X86DecodeOutcome
+    reaches none
+{
+    X86DecodeOutcome::Ok {
+        insn: DecodedX86Insn {
+            len: 17u8,
+            kind: X86InsnKind::CodeReload,
+            gpr_reads: gpr_bit(X86_REG_RDX) | gpr_bit(X86_REG_RSP),
+            gpr_writes: gpr_bit(X86_REG_R10),
+            vec_reads: 0u32,
+            vec_writes: 0u32,
+            has_mem_access: false,
+            mem_access: empty_mem_access(),
+            stack_delta: 0i32,
+            has_rel_branch_target: false,
+            rel_branch_target: 0i32,
+            is_zero_idiom: false
+        }
+    }
 }
 
 public machine decode_x86_64_instruction(
@@ -2115,6 +2155,16 @@ machine decode_primary_high(
                 true -> finish_no_mem($cursor, X86InsnKind::Return, 0u16, 0u16, 0u32, 0u32, 0i32, false, 0i32, false)
             },
         opcode == 0xC3u8 || opcode == 0xCFu8 -> finish_no_mem($cursor, X86InsnKind::Return, 0u16, 0u16, 0u32, 0u32, 0i32, false, 0i32, false),
+        opcode == 0xCDu8 ->
+            match $cursor == 1u64 {
+                false -> X86DecodeOutcome::Failed { error: X86DecodeError::InvalidOperandForm },
+                true ->
+                    match take_byte(bytes, cursor) {
+                        ByteOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+                        ByteOutcome::Ok { value } ->
+                            finish_no_mem($cursor, X86InsnKind::SoftwareInterrupt { vector: value }, 0u16, 0u16, 0u32, 0u32, 0i32, false, 0i32, false)
+                    }
+            },
         opcode == 0xC6u8 || opcode == 0xC7u8 -> {
             let modrm_out: ModRmOutcome = decode_modrm(bytes, cursor, prefixes.rex_r, prefixes.rex_x, prefixes.rex_b, 1i32);
             match modrm_out {

@@ -936,6 +936,14 @@ fn encode_laid_out_value<F: Fn(SymbolId) -> Option<semantic_vocabulary::MachineI
     } = context;
 
     for private_field in &layout.private_fields {
+        let layout_plans::LayoutPlacementReport::At { offset } = private_field.placement else {
+            return Err(format!(
+                "exported data `{export_path}` needs a whole pointer relocation for its private callback slot"
+            ));
+        };
+        let offset = base_offset
+            .checked_add(offset)
+            .ok_or_else(|| format!("exported data `{export_path}` callback offset overflow"))?;
         let (impl_symbol, impl_label) = if let Some(binding) = callback_bindings
             .iter()
             .find(|binding| binding.slot_symbol.raw() == private_field.slot_symbol_id)
@@ -956,7 +964,7 @@ fn encode_laid_out_value<F: Fn(SymbolId) -> Option<semantic_vocabulary::MachineI
         } else {
             return Err(format!(
                 "exported data `{export_path}` has an unbound `PrivateCallbackSlot` at offset {}",
-                base_offset + private_field.byte_offset
+                offset
             ));
         };
         let Some(target_machine) = resolve_machine(impl_symbol) else {
@@ -965,7 +973,7 @@ fn encode_laid_out_value<F: Fn(SymbolId) -> Option<semantic_vocabulary::MachineI
             ));
         };
         relocations.push(checked_program_to_psi::ExportedDataRelocation {
-            offset: base_offset + private_field.byte_offset,
+            offset,
             target_machine,
         });
     }

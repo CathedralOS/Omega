@@ -4,6 +4,27 @@
 use machine_code::cpu_origins::*;
 use selected_instructions::{RegisterOperation, SelectedInstructionKind};
 
+// Restoring IF in a checked, non-fallthrough exit transfers control out of
+// the handler. A raw register effect or mismatched exit still fails closed.
+pub fn terminal_privilege_exit(
+    function: &selected_instructions::SelectedFunction,
+    instruction: &selected_instructions::SelectedInstruction,
+) -> bool {
+    let SelectedInstructionKind::RegisterAccess {
+        operation: RegisterOperation::PrivilegeExit(expected),
+    } = instruction.kind
+    else {
+        return false;
+    };
+    function.blocks.iter().any(|block| {
+        matches!(
+            &block.terminator,
+            selected_instructions::SelectedTerminator::PrivilegeExit { instruction: exit, kind, .. }
+                if *kind == expected && exit.id == instruction.id && exit.kind == instruction.kind
+        )
+    })
+}
+
 pub fn capture(
     program: &post_allocation_machine::PostAllocationMachineProgram,
 ) -> PhysicalCpuOrigins {
@@ -51,6 +72,11 @@ pub fn capture_function(
                 result
                     .unmasks_interrupts
                     .push(InterruptMaskChange::Enable(instruction.id));
+                continue;
+            }
+            RegisterOperation::PrivilegeExit(_)
+                if terminal_privilege_exit(function, instruction) =>
+            {
                 continue;
             }
             RegisterOperation::SystemWrite(terminal_psi::SystemRegister::Rflags)
@@ -198,7 +224,7 @@ mod tests {
     }
 
     #[test]
-    fn captures_privilege_exit_unmasking_and_indirect_calls_in_terminators() {
+    fn distinguishes_terminal_privilege_exit_from_unmasking_inside_the_handler() {
         let privilege_exit_id = SelectedInstructionId(10);
         let tail_call_indirect_id = SelectedInstructionId(20);
         let tail_call_direct_id = SelectedInstructionId(30);
@@ -212,7 +238,14 @@ mod tests {
             SelectedBlock {
                 id: SelectedBlockId(0),
                 origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
-                instructions: Vec::new(),
+                instructions: vec![make_instruction(
+                    9,
+                    SelectedInstructionKind::RegisterAccess {
+                        operation: RegisterOperation::PrivilegeExit(
+                            terminal_psi::PrivilegeExitKind::InterruptReturn,
+                        ),
+                    },
+                )],
                 terminator: SelectedTerminator::PrivilegeExit {
                     instruction: make_instruction(
                         privilege_exit_id.0,
@@ -273,7 +306,9 @@ mod tests {
         let observed = capture_function(&function);
         assert_eq!(
             observed.unmasks_interrupts,
-            vec![InterruptMaskChange::RestoreUnknownFlags(privilege_exit_id)]
+            vec![InterruptMaskChange::RestoreUnknownFlags(
+                SelectedInstructionId(9)
+            )]
         );
         assert_eq!(
             observed.indirect_calls,

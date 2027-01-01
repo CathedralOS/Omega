@@ -4116,13 +4116,17 @@ machine location(
             let array: ArrayHome = arrays_buffer[place - 1];
             let element: |abi|::ValueShape = field_geometry(locals.layout.array_elements[place - 1]);
             let stride: u64 = |zeroed|::compute_aligned_stride(element.byte_size as u64, element.alignment as u64);
-            match projection <= (array.extent as u64) && stride > 0 && stride <= 8 {
-                true -> Location {
+            match {
+                projection > array.extent as u64 -> invalid,
+                stride == 0 || stride > 8 -> invalid,
+                _ -> {
+                    let position: u32 = projection as u32;
+                    Location {
                         alignment: element.alignment as u64,
-                        offset: (projection -| 1) * stride,
+                        offset: ((position -| 1u32) as u64) * stride,
                         stride: stride
-                    },
-                false -> invalid
+                    }
+                }
             }
         },
         homes_buffer[place - 1].count == 0 -> invalid,

@@ -971,6 +971,7 @@ impl BodyLowerer<'_, '_> {
                     ExpressionKind::CpuSupports(..)
                     | ExpressionKind::Atomic(..)
                     | ExpressionKind::RegisterAccess { .. }
+                    | ExpressionKind::DescriptorControl(..)
                     | ExpressionKind::TheoremApplication { .. }
                     | ExpressionKind::SavedSubject(..)
                     | ExpressionKind::TestMembership { .. }

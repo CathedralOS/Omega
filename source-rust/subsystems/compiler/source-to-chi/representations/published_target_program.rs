@@ -218,6 +218,29 @@ impl RuntimePermissionDeclarations {
         Self::from_parts(grants, services)
     }
 
+    /// A dependency can supply a provider but cannot grant its own external
+    /// premises. Only grants issued by this Product's root Build participate.
+    pub fn installation_provider_grants(
+        &self,
+        root: Option<semantic_vocabulary::PackageKeyIdentity>,
+    ) -> Vec<symbols::root_grants::AuthoredRootGrant> {
+        let Some(root) = root else {
+            return Vec::new();
+        };
+        self.root_grants
+            .iter()
+            .zip(self.root_grant_packages.iter())
+            .filter(|(grant, issuer)| {
+                **issuer == Some(root)
+                    && matches!(
+                        grant.subject,
+                        symbols::root_grants::RootGrantSubject::Provider { .. }
+                    )
+            })
+            .map(|(grant, _)| grant.clone())
+            .collect()
+    }
+
     /// Only the root's own checked Build may authorize a provider for the locked product.
     pub fn root_provider_grants(
         &self,

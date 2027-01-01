@@ -165,14 +165,14 @@ machine populate_admitted_machines(
                     },
                     |dynamic_buffer|::CreateOutcome::Ok { buffer as callees_raw } -> {
                         mutable op_callees: |dynamic_buffer|::DynamicBuffer<u64> = move callees_raw;
-                        match |dynamic_buffer|::allocate::<bool8>(64u64) {
+                        match |dynamic_buffer|::allocate::<|pcc_psi|::OperationEffects>(64u64) {
                             |dynamic_buffer|::CreateOutcome::Failed -> {
                                 |dynamic_buffer|::release::<u64>(move op_callees);
                                 |dynamic_buffer|::release::<u64>(move op_ids);
                                 false
                             },
-                            |dynamic_buffer|::CreateOutcome::Ok { buffer as traps_raw } -> {
-                                mutable op_traps: |dynamic_buffer|::DynamicBuffer<bool8> = move traps_raw;
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as effects_raw } -> {
+                                mutable op_effects: |dynamic_buffer|::DynamicBuffer<|pcc_psi|::OperationEffects> = move effects_raw;
                                 let ok: bool8 = alloc_obl_spans(
                                     idx,
                                     total,
@@ -184,9 +184,9 @@ machine populate_admitted_machines(
                                     s_obls,
                                     @mutable op_ids,
                                     @mutable op_callees,
-                                    @mutable op_traps
+                                    @mutable op_effects
                                 );
-                                |dynamic_buffer|::release::<bool8>(move op_traps);
+                                |dynamic_buffer|::release::<|pcc_psi|::OperationEffects>(move op_effects);
                                 |dynamic_buffer|::release::<u64>(move op_callees);
                                 |dynamic_buffer|::release::<u64>(move op_ids);
                                 ok
@@ -210,7 +210,7 @@ machine populate_admitted_machines(
         s_obls: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         s_op_ids: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
         s_op_callees: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
-        s_op_traps: @mutable |dynamic_buffer|::DynamicBuffer<bool8>
+        s_op_effects: @mutable |dynamic_buffer|::DynamicBuffer<|pcc_psi|::OperationEffects>
     ) -> bool8
         requires total <= fns.length
         reaches |virtual_memory|::OsPageMemory
@@ -246,7 +246,7 @@ machine populate_admitted_machines(
                                     s_obls,
                                     s_op_ids,
                                     s_op_callees,
-                                    s_op_traps,
+                                    s_op_effects,
                                     @mutable s_starts,
                                     @mutable s_lens,
                                     @mutable s_op_obls
@@ -338,7 +338,7 @@ machine populate_admitted_machines(
         out_obls: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         out_op_ids: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
         out_callees: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
-        out_traps: @mutable |dynamic_buffer|::DynamicBuffer<bool8>,
+        out_effects: @mutable |dynamic_buffer|::DynamicBuffer<|pcc_psi|::OperationEffects>,
         out_starts: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         out_lens: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         out_op_obls: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
@@ -380,13 +380,18 @@ machine populate_admitted_machines(
                                             true -> op.call_target_id,
                                             false -> 0u64
                                         };
-                                        let req_trap: bool8 = op.operation_kind == |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER;
+                                        // AdmittedOpInput has no interrupt or code-segment reload operation.
+                                        // Only verified Psi can supply those control tags.
+                                        let effects: |pcc_psi|::OperationEffects = |pcc_psi|::OperationEffects {
+                                            requires_runtime_trap: op.operation_kind == |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER,
+                                            control_tag: 0u16
+                                        };
                                         match pushed_obl && obls_start <= MAX_U32_U64 && obls_len <= MAX_U32_U64 {
                                             true ->
                                                 |dynamic_buffer|::push_in_place::<u64>(out_op_ids, op.psi_operation) && |dynamic_buffer|::push_in_place::<u64>(
                                                     out_callees,
                                                     callee_id
-                                                ) && |dynamic_buffer|::push_in_place::<bool8>(out_traps, req_trap) && |dynamic_buffer|::push_in_place::<u32>(
+                                                ) && |dynamic_buffer|::push_in_place::<|pcc_psi|::OperationEffects>(out_effects, effects) && |dynamic_buffer|::push_in_place::<u32>(
                                                     out_starts,
                                                     obls_start as u32
                                                 ) && |dynamic_buffer|::push_in_place::<u32>(out_lens, obls_len as u32),
@@ -406,7 +411,7 @@ machine populate_admitted_machines(
                                     out_obls,
                                     out_op_ids,
                                     out_callees,
-                                    out_traps,
+                                    out_effects,
                                     out_starts,
                                     out_lens,
                                     out_op_obls,
@@ -430,7 +435,7 @@ machine populate_admitted_machines(
         out_obls: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         out_op_ids: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
         out_callees: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
-        out_traps: @mutable |dynamic_buffer|::DynamicBuffer<bool8>,
+        out_effects: @mutable |dynamic_buffer|::DynamicBuffer<|pcc_psi|::OperationEffects>,
         out_starts: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         out_lens: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         out_op_obls: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
@@ -465,7 +470,7 @@ machine populate_admitted_machines(
                                     out_obls,
                                     out_op_ids,
                                     out_callees,
-                                    out_traps,
+                                    out_effects,
                                     out_starts,
                                     out_lens,
                                     out_op_obls,
@@ -486,7 +491,7 @@ machine populate_admitted_machines(
                                     out_obls,
                                     out_op_ids,
                                     out_callees,
-                                    out_traps,
+                                    out_effects,
                                     out_starts,
                                     out_lens,
                                     out_op_obls,
@@ -512,7 +517,7 @@ machine populate_admitted_machines(
         s_obls: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         s_op_ids: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
         s_op_callees: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
-        s_op_traps: @mutable |dynamic_buffer|::DynamicBuffer<bool8>,
+        s_op_effects: @mutable |dynamic_buffer|::DynamicBuffer<|pcc_psi|::OperationEffects>,
         s_starts: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         s_lens: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         s_op_obls: @mutable |dynamic_buffer|::DynamicBuffer<u64>
@@ -528,7 +533,7 @@ machine populate_admitted_machines(
                 |dynamic_buffer|::clear::<u32>(s_obls);
                 |dynamic_buffer|::clear::<u64>(s_op_ids);
                 |dynamic_buffer|::clear::<u64>(s_op_callees);
-                |dynamic_buffer|::clear::<bool8>(s_op_traps);
+                |dynamic_buffer|::clear::<|pcc_psi|::OperationEffects>(s_op_effects);
                 |dynamic_buffer|::clear::<u32>(s_starts);
                 |dynamic_buffer|::clear::<u32>(s_lens);
                 |dynamic_buffer|::clear::<u64>(s_op_obls);
@@ -547,7 +552,7 @@ machine populate_admitted_machines(
                             s_obls,
                             s_op_ids,
                             s_op_callees,
-                            s_op_traps,
+                            s_op_effects,
                             s_starts,
                             s_lens,
                             s_op_obls,
@@ -566,7 +571,7 @@ machine populate_admitted_machines(
                             |dynamic_buffer|::as_slice::<u32>(s_obls),
                             |dynamic_buffer|::as_slice::<u64>(s_op_ids),
                             |dynamic_buffer|::as_slice::<u64>(s_op_callees),
-                            |dynamic_buffer|::as_slice::<bool8>(s_op_traps),
+                            |dynamic_buffer|::as_slice::<|pcc_psi|::OperationEffects>(s_op_effects),
                             |dynamic_buffer|::as_slice::<u32>(s_starts),
                             |dynamic_buffer|::as_slice::<u32>(s_lens),
                             |dynamic_buffer|::as_slice::<u64>(s_op_obls)
@@ -586,7 +591,7 @@ machine populate_admitted_machines(
                                     s_obls,
                                     s_op_ids,
                                     s_op_callees,
-                                    s_op_traps,
+                                    s_op_effects,
                                     s_starts,
                                     s_lens,
                                     s_op_obls

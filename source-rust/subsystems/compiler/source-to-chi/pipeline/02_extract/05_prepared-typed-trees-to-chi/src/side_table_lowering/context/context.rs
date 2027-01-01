@@ -1105,6 +1105,7 @@ pub(crate) struct SideTableContext<'a> {
     pub(super) delegated_boundaries: Vec<super::contracts::DelegatedBoundaryRecord>,
     pub(super) last_boundary_delegation: Option<super::contracts::BoundaryDelegationEvaluation>,
     pub(super) disambiguated_boundaries: Vec<(BoundaryMachineId, std::sync::Arc<str>)>,
+    pub(super) interrupt_applications: Vec<InterruptApplication>,
     pub(crate) specialized_boundary_methods: Vec<SpecializedBoundaryMethod>,
     pub(crate) deferred_boundary_refusal: Option<terminal_check_tables::Refusal>,
     /// Synthetic specializations for generic provider conformance members planned in Pass 4.
@@ -1538,6 +1539,7 @@ impl<'a> SideTableContext<'a> {
             delegated_boundaries: Vec::new(),
             last_boundary_delegation: None,
             disambiguated_boundaries: Vec::new(),
+            interrupt_applications: Vec::new(),
             specialized_boundary_methods: Vec::new(),
             deferred_boundary_refusal: None,
             synthetic_conformance_specs: Vec::new(),
@@ -2625,4 +2627,12 @@ fn flat_context_pools_preserve_spans_and_nested_scopes() {
     assert!(outer.spans.is_empty());
     assert!(outer.frame_params.is_empty());
     assert!(outer.values.is_empty());
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct InterruptApplication {
+    pub boundary: semantic_vocabulary::BoundaryMachineId,
+    pub arguments: Box<[u32]>,
+    pub requirements: Box<[(usize, super::BoundaryRequirement)]>,
+    pub install: bool,
 }

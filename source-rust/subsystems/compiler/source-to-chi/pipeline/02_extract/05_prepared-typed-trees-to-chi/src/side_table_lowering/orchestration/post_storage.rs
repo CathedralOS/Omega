@@ -637,7 +637,7 @@ fn sorted_conformance_member_index_preserves_first_match_order() {
         generic_formal_ordinal: 0,
         static_machine_ordinal: 0,
         binder_id: semantic_vocabulary::StaticMachineBinderId::new(1).unwrap(),
-        native_ordinal: 0,
+        native_ordinal: Some(0),
         inbound_boundary: semantic_vocabulary::BoundaryMachineId::new(2).unwrap(),
         inbound_trait_symbol: 1,
         inbound_owner_name: std::sync::Arc::from("Inbound"),

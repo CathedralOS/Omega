@@ -1904,6 +1904,23 @@ pub fn portable_write_frame(
     Ok(Some(paths))
 }
 
+/// An internal helper publishes its original header. Its selected body must
+/// commit that header and the complete portable write frame, including the
+/// distinction between an opaque ceiling and a proven empty frame.
+pub fn matches_helper_contract(
+    module: &terminal_psi::TerminalModule,
+    helper: &terminal_psi::TerminalCallbackApplication,
+    body: &terminal_psi::TerminalMachine,
+) -> bool {
+    !helper.entry_admitted
+        && helper.boundary.is_none()
+        && body.declaration.as_ref() == Some(&helper.body)
+        && portable_write_frame(module, &body.contract).is_ok_and(|frame| {
+            terminal_psi::commit_published_write_frame(helper.published_contract, frame.as_deref())
+                == helper.body.contract
+        })
+}
+
 /// Convert a module-local write-frame dependency term to its portable form
 /// for template commitment.
 pub fn portable_write_frame_dependency(

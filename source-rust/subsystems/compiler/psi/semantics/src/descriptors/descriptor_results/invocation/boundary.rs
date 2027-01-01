@@ -289,6 +289,27 @@ pub(crate) fn boundary_call_write_effect_for_row_indexed_with_providers(
     {
         return ProviderWriteEffect::None;
     }
+    // The sealed begin step observes Pending and constructs a fresh permit.
+    // It neither writes the caller's storage nor invokes the selected
+    // controller. The separate controller call keeps its own write frame.
+    if declaration.declaration.as_ref().is_some_and(|checked| {
+        matches!(
+            checked.execution,
+            terminal_psi::CheckedBoundaryExecution::StaticInterruptBeginCompletion
+        )
+    }) && has_closed_service_reach(declaration)
+        && !declaration.service_reach_is_installation_bound
+        && completion_receipts.is_empty()
+        && declaration.scalar_parameters.is_empty()
+        && matches!(structural_arguments.as_slice(), [actual] if actual.access == StructuralAccess::SharedBorrow)
+        && declaration.structural_parameters[0].access == StructuralAccess::SharedBorrow
+        && matches!((&declaration.result, &operation.result),
+            (BoundaryMachineResult::Structural(expected), OperationResult::Structural(actual))
+            if actual.structural_type == expected.structural_type
+                && actual.multiplicity == terminal_psi::StructuralMultiplicity::Linear)
+    {
+        return ProviderWriteEffect::None;
+    }
     // Generated `AccessView` field accessors (`read`, `write`, `swap`, `take`)
     // may carry erased completion receipts transferring an owned linear field
     // value (`argument_index == 1`) into external/resident storage. Check them

@@ -253,10 +253,7 @@ impl<'m, 'g> Permissions<'_, 'm, 'g> {
                 declaration.source.published_may_block
             }
         };
-        if header.service_reach_is_installation_bound
-            || !header.published_synchronous_entries.is_empty()
-            || declaration.source.published_may_suspend
-        {
+        if header.service_reach_is_installation_bound || declaration.source.published_may_suspend {
             return false;
         }
         let Some(bodies) =
@@ -265,6 +262,17 @@ impl<'m, 'g> Permissions<'_, 'm, 'g> {
             return false;
         };
         if requires_installation && bodies.is_empty() {
+            return false;
+        }
+        // The only synchronous calls we can account for here are the
+        // closed validator and work calls of a checked installer. Still
+        // prove every actual operand and backing below and at the caller.
+        if !header.published_synchronous_entries.is_empty()
+            && (bodies.is_empty()
+                || bodies
+                    .iter()
+                    .any(|&body| !installation_entries::checked(self.module, header, body)))
+        {
             return false;
         }
         header.structural_parameters.iter().all(|formal| {

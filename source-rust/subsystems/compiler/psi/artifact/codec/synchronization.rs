@@ -63,6 +63,7 @@ pub(crate) struct ClosedSynchronization {
     pub native: Option<(u64, u8)>,
     preparation: Option<(u64, u8)>,
     publication: Option<(u64, u8)>,
+    registration_failure: Option<&'static str>,
 }
 
 impl ClosedSynchronization {
@@ -345,15 +346,20 @@ impl ClosedSynchronization {
                 .then(|| (machine.map_or(0, |body| body.id.get()), row.tag()))
             });
         }
+        let rejection = [result.preparation, result.publication]
+            .into_iter()
+            .flatten()
+            .find(|&(_, tag)| matches!(tag, 152 | 153));
+        result.registration_failure = admission::registration_failure(module, rejection);
         result
     }
 
     pub fn admit_preparation(&self) -> Result<(), String> {
-        admission_result(self.preparation)
+        admission_result(self.preparation, self.registration_failure)
     }
 
     pub fn admit_publication(&self) -> Result<(), String> {
-        admission_result(self.publication)
+        admission_result(self.publication, self.registration_failure)
     }
 }
 

@@ -15,7 +15,7 @@ pub(super) fn entry(cell: &Value) -> Result<(u64, FieldPlan), String> {
     Ok((count(key, "layout key")?, field_plan(representation)?))
 }
 
-fn field_plan(value: &Value) -> Result<FieldPlan, String> {
+pub(super) fn field_plan(value: &Value) -> Result<FieldPlan, String> {
     let Value::Case { variant, payload } = value else {
         return Err("layout representation is not a FieldPlan case".into());
     };

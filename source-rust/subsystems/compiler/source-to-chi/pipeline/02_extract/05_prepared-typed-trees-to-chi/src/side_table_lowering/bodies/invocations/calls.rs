@@ -1278,6 +1278,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 source,
             ));
         }
+        if let CallTarget::Boundary { .. } = callee
+            && let Some(operation) = self.descriptor_control(handle, &arguments, source)?
+        {
+            return Ok(Expression::new(
+                ExpressionKind::DescriptorControl(operation),
+                callee_result_type.or(result_type),
+                source,
+            ));
+        }
         let mut expression = Expression::new(
             ExpressionKind::Call {
                 callee,

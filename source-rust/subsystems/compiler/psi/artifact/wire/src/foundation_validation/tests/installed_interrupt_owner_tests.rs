@@ -109,6 +109,35 @@ fn installed_module() -> TerminalModule {
 }
 
 #[test]
+fn one_registration_cannot_cover_duplicate_install_operations() {
+    let mut module = installed_module();
+    let operations = &mut module.machines[0].blocks[0].operations;
+    operations.push(operations[0].clone());
+    assert_eq!(
+        validate(&module),
+        Err(CodecError::MalformedStructuralFoundation(
+            "interrupt installation has no unique exact core operation"
+        ))
+    );
+}
+
+#[test]
+fn installed_callbacks_require_their_ordered_inbound_application() {
+    let module = installed_module();
+    let change: [fn(&mut TerminalCallbackApplication); 4] = [
+        |row| row.static_machine_ordinal = 1,
+        |row| row.boundary = None,
+        |row| row.calling_owner_application = "".into(),
+        |row| row.requirement = "".into(),
+    ];
+    for mutate in change {
+        let mut damaged = module.clone();
+        mutate(&mut damaged.interfaces.installed_interrupt_registrations[0].callbacks[0]);
+        assert!(validate(&damaged).is_err());
+    }
+}
+
+#[test]
 fn installed_interrupts_keep_machine_owners_when_operation_ids_repeat() {
     let module = installed_module();
     validate(&module).unwrap();

@@ -79,6 +79,9 @@ fn helpers_match(module: &TerminalModule) -> bool {
                 | CheckedBoundaryExecution::AlphaConsoleReadByte
                 | CheckedBoundaryExecution::AlphaConsoleWriteByte => continue,
             };
+            // The predicate is a conformance, so the first executable
+            // selection is the validator at static ordinal one.
+            let mut executable = selections(callable);
             for ordinal in ordinals {
                 let Ok(helper_index) =
                     helpers.binary_search_by_key(&(machine.id, operation.id, ordinal), key)
@@ -88,13 +91,14 @@ fn helpers_match(module: &TerminalModule) -> bool {
                 let helper = helpers[helper_index];
                 if helper.entry_admitted
                     || helper.boundary.is_some()
-                    || !selections(callable)
-                        .nth(ordinal as usize)
-                        .is_some_and(|arg| selected(arg, helper))
+                    || !executable.next().is_some_and(|arg| selected(arg, helper))
                 {
                     return false;
                 }
                 matched += 1;
+            }
+            if executable.next().is_some() {
+                return false;
             }
         }
     }
@@ -128,16 +132,7 @@ pub(super) fn reviewed(module: &TerminalModule) -> bool {
         let Some(body) = local(helper) else {
             return false;
         };
-        // A helper carries the original contract. Lowering commits its
-        // inferred writes into the selected body and closed machine argument.
-        let Ok(frame) =
-            terminal_semantics::borrowed_storage::portable_write_frame(module, &body.contract)
-        else {
-            return false;
-        };
-        if terminal_psi::commit_published_write_frame(helper.published_contract, frame.as_deref())
-            != helper.body.contract
-        {
+        if !terminal_semantics::borrowed_storage::matches_helper_contract(module, helper, body) {
             return false;
         }
     }

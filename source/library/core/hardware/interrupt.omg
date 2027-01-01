@@ -57,6 +57,10 @@ public boundary trait InterruptEntry {
         crashes? Trap;
 }
 
+// An installed receiver with this contract requires no device action.
+// Its acknowledgement remains linear and must still be settled exactly once.
+public boundary trait NoDeviceAction: InterruptEntry {}
+
 public boundary trait InterruptMaskRestore {
     machine restore(
         guard: InterruptMaskGuard in Active

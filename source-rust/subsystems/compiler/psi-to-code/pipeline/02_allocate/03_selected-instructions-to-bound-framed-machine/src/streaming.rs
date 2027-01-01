@@ -598,10 +598,7 @@ impl PreparedAllocationSession {
         } else {
             None
         };
-        let fatal_fault_check = config
-            .installations
-            .installed_entry_execution()
-            .is_some_and(|execution| !execution.scope().fatal_entries().is_empty());
+        let fatal_fault_check = config.installations.installed_entry_execution().is_some();
         let frame_constants =
             crate::frame_layout::resolve_target_frame_constants(&config.environment, abi).map_err(
                 |error| RegisterAllocationError::Frame(PhysicalFrameError::FrameLayout(error)),

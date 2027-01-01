@@ -2,6 +2,9 @@
 
 use super::*;
 
+mod interrupt_sources;
+mod private_destinations;
+
 pub(in crate::side_table_lowering) mod pre_extract;
 
 // A type argument contributes its identity even when no value of that

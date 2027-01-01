@@ -403,7 +403,8 @@ pub struct LoweredNativeCallback {
     pub generic_formal_ordinal: u32,
     pub static_machine_ordinal: u32,
     pub binder_id: semantic_vocabulary::StaticMachineBinderId,
-    pub native_ordinal: u32,
+    // Installed entries occupy private fields, never ABI parameters.
+    pub native_ordinal: Option<u32>,
     pub inbound_boundary: BoundaryMachineId,
     pub inbound_trait_symbol: u32,
     pub inbound_owner_name: Arc<str>,
@@ -810,7 +811,15 @@ pub struct PreExtractedViews {
     pub lifecycle_fixed_layouts: Vec<Vec<PreExtractedLifecycleFixedLayout>>,
 }
 
+pub struct PrivateDestination {
+    pub declaration: String,
+    pub callback: String,
+    pub requirement: String,
+    pub placements: Vec<layout_plans::LayoutPlacementReport>,
+}
+
 pub struct PreExtractedLayoutApplication {
+    pub destinations: Vec<Vec<PrivateDestination>>,
     pub policy_name: Box<str>,
     pub plan_name: Box<str>,
     pub target_inputs: Vec<terminal_psi::TargetLayoutInput>,
@@ -949,7 +958,33 @@ pub struct PreExtractedPostStorage {
     pub boundary_slot_specs: Vec<PreExtractedBoundarySlotSpec>,
 }
 
+pub struct InterruptHelper {
+    pub selected: MachineId,
+    pub requirement: Arc<str>,
+    pub owner: Arc<str>,
+}
+
+pub struct InterruptSelection {
+    pub boundary: BoundaryMachineId,
+    pub helpers: Vec<InterruptHelper>,
+    pub recovery_record: Option<StructuralTypeId>,
+}
+
+pub struct InterruptRegistrar {
+    pub owner: Arc<str>,
+    pub handlers: Vec<(LoweredNativeCallback, bool)>,
+}
+
+#[derive(Default)]
+pub struct InterruptSources {
+    pub selections: Vec<InterruptSelection>,
+    pub owners: Vec<(MachineId, BoundaryMachineId)>,
+    pub registrars: Vec<(BoundaryMachineId, Result<InterruptRegistrar, &'static str>)>,
+    pub completions: Vec<(MachineId, bool)>,
+}
+
 pub struct PreExtractedPostElaboration {
+    pub interrupts: InterruptSources,
     pub activation: PreExtractedActivation,
     pub task_runtime_workers: Vec<(BoundaryMachineId, MachineId)>,
     pub delegated_boundary_workers: Vec<Vec<Option<MachineId>>>,

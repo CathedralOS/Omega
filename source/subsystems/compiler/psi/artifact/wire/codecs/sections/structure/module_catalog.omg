@@ -150,6 +150,8 @@ public data ModuleSectionCounts [copy] {
     boundary_demand_count: u64;
     callback_application_count: u64;
     installed_interrupt_count: u64;
+    single_installation_machine: u64;
+    single_installation_operation: u64;
     boundary_candidate_count: u64;
     task_activation_demand_count: u64;
     package_schema_count: u64;
@@ -341,6 +343,8 @@ public machine zero_module_section_counts(
         boundary_demand_count: 0u64,
         callback_application_count: 0u64,
         installed_interrupt_count: 0u64,
+        single_installation_machine: 0u64,
+        single_installation_operation: 0u64,
         boundary_candidate_count: 0u64,
         task_activation_demand_count: 0u64,
         package_schema_count: 0u64,
@@ -913,6 +917,8 @@ machine decode_module_layout_and_tail_stages(
                             counts.boundary_demand_count = tail_result.boundary_demand_count;
                             counts.callback_application_count = tail_result.callback_application_count;
                             counts.installed_interrupt_count = tail_result.installed_interrupt_count;
+                            counts.single_installation_machine = tail_result.single_installation_machine;
+                            counts.single_installation_operation = tail_result.single_installation_operation;
                             counts.boundary_candidate_count = tail_result.boundary_candidate_count;
                             counts.task_activation_demand_count = tail_result.task_activation_demand_count;
                             counts.package_schema_count = tail_result.package_schema_count;

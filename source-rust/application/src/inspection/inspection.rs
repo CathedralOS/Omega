@@ -15,6 +15,7 @@
 
 mod origins;
 mod summary;
+pub(crate) use summary::format_entry;
 
 pub use origins::inspect_source_with_origins;
 pub use summary::terminal_summary;

@@ -374,13 +374,20 @@ impl<'input> ResolvedTraits<'input> {
         };
         let (owner, ordinal) = self.resolved.trait_method(member)?;
         let definition = self.definition(owner.raw())?;
+        let receiver = match parameter.kind {
+            TypeParameterKind::Const { type_reference } => self
+                .resolved
+                .inherited_receiver(type_reference)
+                .unwrap_or(owner),
+            _ => owner,
+        };
         let signature = *self
             .syntax
             .items
             .state_signatures(definition.machines)
             .get(ordinal as usize)?;
         Some((
-            owner.raw(),
+            receiver.raw(),
             self.syntax
                 .items
                 .state_signature(signature)

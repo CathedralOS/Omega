@@ -2043,6 +2043,41 @@ pub(super) fn register_specialized_generic_boundary_machines(
                     boundary.execution = Some(execution);
                     if matches!(
                         execution,
+                        terminal_psi::CheckedBoundaryExecution::StaticInterruptInstall
+                            | terminal_psi::CheckedBoundaryExecution::StaticInterruptBeginCompletion
+                    ) {
+                        // Static selections hold their applied member in the expression
+                        // arena, which the product driver releases after Stage 05a.
+                        // Retain the exact declaration handles before that handoff.
+                        let requirements =
+                            context
+                                .syntax
+                                .items
+                                .type_parameters(machine_decl.type_parameters)
+                                .iter()
+                                .enumerate()
+                                .filter_map(|(index, parameter)| {
+                                    let syntax_trees::item::TypeParameterKind::Const {
+                                        type_reference,
+                                    } = parameter.kind
+                                    else {
+                                        return None;
+                                    };
+                                    Some((index, context.callback_requirement(type_reference)?))
+                                })
+                                .collect();
+                        context
+                            .interrupt_applications
+                            .push(super::super::context::InterruptApplication {
+                            install: execution
+                                == terminal_psi::CheckedBoundaryExecution::StaticInterruptInstall,
+                            boundary: boundary_id,
+                            arguments: type_args.clone().into_boxed_slice(),
+                            requirements,
+                        });
+                    }
+                    if matches!(
+                        execution,
                         terminal_psi::CheckedBoundaryExecution::OwnedActivation(_)
                     ) {
                         context.activation_applications.push((
@@ -2106,6 +2141,34 @@ pub(super) fn register_specialized_generic_boundary_machines(
                 super::super::context::BoundaryCallSiteScope::Spec,
             );
             context.bind_call_site_boundary(call_site_scope, call_slot, boundary_id);
+            // The installed handlers are static binders of the selected
+            // provider's registrar. Never infer their owner from a name,
+            // a matching signature or the order of provider declarations.
+            if context.boundaries.rows.get(boundary_id).is_some_and(|row| {
+                row.execution
+                    == Some(terminal_psi::CheckedBoundaryExecution::StaticInterruptInstall)
+            }) && let Some(spec) = spec_opt
+                && let Some(caller) = context.machine_for_spec(spec)
+                && let Some(owner) = context
+                    .machine_plan(caller)
+                    .and_then(|plan| plan.synthetic_spec)
+                && let Some(registrar) = context
+                    .synthetic_conformance_specs
+                    .get(owner)
+                    .and_then(|provider| provider.boundary_id)
+                && let Some(method) = context
+                    .specialized_boundary_methods
+                    .iter()
+                    .find(|method| method.boundary_id == registrar)
+            {
+                let signature = method.requirement.signature;
+                super::boundary_methods::ensure_callback_inbound_boundaries(
+                    context,
+                    bootstrap_machine,
+                    signature,
+                    super::boundary_methods::CallbackDestination::InstalledField,
+                );
+            }
         }
     }
     Ok(())
@@ -2130,14 +2193,8 @@ pub(in super::super) fn resolve_callback_bound_signature_handle(
             let symbol = context
                 .resolved
                 .type_symbol(context.dense_index, type_reference)?;
-            if let Some((owner, ordinal)) = context.resolved.trait_method(symbol) {
-                let definition = context.trait_definition(owner)?;
-                return context
-                    .syntax
-                    .items
-                    .state_signatures(definition.machines)
-                    .get(ordinal as usize)
-                    .copied();
+            if let Some(requirement) = context.callback_requirement(type_reference) {
+                return Some(requirement.signature);
             }
             let handle = context.item_for_symbol(symbol.raw())?;
             let target = match context.syntax.items.item(handle) {

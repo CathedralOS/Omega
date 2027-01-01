@@ -77,6 +77,38 @@ pub(crate) fn run(arguments: InspectTerminalArguments, diagnostics: DiagnosticOu
             std::process::exit(1);
         }
     }
+    let module = inspection.artifact.semantic_module();
+    let identity = inspection.artifact.view().identity();
+    let fingerprint = std::fmt::from_fn(|formatter| {
+        for byte in identity.program_fingerprint.as_bytes() {
+            write!(formatter, "{byte:02x}")?;
+        }
+        Ok(())
+    });
+    match module
+        .interfaces
+        .installed_interrupt_registrations
+        .as_slice()
+    {
+        [] => {}
+        [registration] => {
+            println!(
+                "psi interrupt_installation count=1 entry={} machine={} operation={} vocabulary={} fingerprint={fingerprint}",
+                crate::inspection::format_entry(module.entry),
+                registration.machine.get(),
+                registration.operation.get(),
+                identity.vocabulary_marker.get(),
+            );
+            match compiler::installed_completion_contract(module, registration) {
+                Ok(cases) => println!("psi interrupt_completion operands={cases}"),
+                Err(reason) => {
+                    eprintln!("cannot inspect installed completion contract: {reason}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        many => println!("psi interrupt_installation count={}", many.len()),
+    }
     print!(
         "{}",
         terminal_summary(&selected, inspection.artifact.semantic_module())
@@ -95,18 +127,6 @@ pub(crate) fn run(arguments: InspectTerminalArguments, diagnostics: DiagnosticOu
             .closed_module()
             .synchronization_control()
     );
-    let fingerprint = std::fmt::from_fn(|formatter| {
-        for byte in inspection
-            .artifact
-            .view()
-            .identity()
-            .program_fingerprint
-            .as_bytes()
-        {
-            write!(formatter, "{byte:02x}")?;
-        }
-        Ok(())
-    });
     println!("psi program_fingerprint={fingerprint}");
 }
 

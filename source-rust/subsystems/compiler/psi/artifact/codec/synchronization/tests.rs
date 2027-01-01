@@ -224,6 +224,23 @@ fn callback_inventory() -> TerminalModule {
 }
 
 #[test]
+fn missing_installation_reports_the_failed_registration_obligation() {
+    let mut module = callback_inventory();
+    module.interfaces.boundary_machines[0]
+        .declaration
+        .as_mut()
+        .unwrap()
+        .execution = terminal_psi::CheckedBoundaryExecution::StaticInterruptInstall;
+    let review = ClosedSynchronization::inspect(&module).admit_publication();
+    assert_eq!(review, admit_psi_publication(&module));
+    let error = review.unwrap_err();
+    assert!(
+        error.contains("interrupt installation call has no checked registrar and slot record"),
+        "{error}"
+    );
+}
+
+#[test]
 fn serial_entry_must_prove_reviewed_registrars_are_dormant() {
     let mut module = callback_inventory();
     let registrar = module.machines[0].id;

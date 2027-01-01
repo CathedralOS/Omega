@@ -247,12 +247,19 @@ pub fn validate_access_lifecycle_plans(module: &TerminalModule) -> Result<(), &'
                         == plan.target.as_ref().map(|target| target.target.as_ref())
             })
         {
+            // A single layout can be observed through ReadOnly and ReadWrite
+            // BackedRange specializations. Each has its own field IDs and
+            // Backed grant, checked against its parameter and profile above.
+            // Never let two uses of the same carrier disagree on those IDs.
+            if earlier.storage.carrier == plan.storage.carrier
+                && (earlier.storage.base != plan.storage.base
+                    || earlier.storage.length != plan.storage.length
+                    || earlier.storage.granted != plan.storage.granted)
+            {
+                return Err("access lifecycle operations disagree on backing geometry or grant");
+            }
             if earlier.schema != plan.schema
                 || earlier.image_fields != plan.image_fields
-                || earlier.storage.carrier != plan.storage.carrier
-                || earlier.storage.base != plan.storage.base
-                || earlier.storage.length != plan.storage.length
-                || earlier.storage.granted != plan.storage.granted
                 || earlier.policy_plan_machine_identity != plan.policy_plan_machine_identity
                 || earlier.placement != plan.placement
                 || earlier.target != plan.target

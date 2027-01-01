@@ -309,6 +309,17 @@ machine format_summary(
                 false -> ReportWriteResult { ok: false, written: 0u64 },
                 true -> {
                     mutable cursor: |format_primitives|::ReportCursor = |format_primitives|::ReportCursor { pos: 0u64, ok: true };
+                    let install_fp: [u8; 32] = summary.identity.program_fingerprint;
+                    |format_primitives|::write_installation(
+                        @mutable cursor,
+                        output_bytes,
+                        summary.entry,
+                        counts.installed_interrupt_count,
+                        counts.single_installation_machine,
+                        counts.single_installation_operation,
+                        summary.identity.vocabulary_marker as u64,
+                        @install_fp
+                    );
                     |format_primitives|::write_header(@mutable cursor, output_bytes, summary.entry, selected);
                     |format_primitives|::write_provider_candidates(@mutable cursor, output_bytes, semantic, live_identities, live_candidates, 0u64);
                     |format_primitives|::write_provider_exports(

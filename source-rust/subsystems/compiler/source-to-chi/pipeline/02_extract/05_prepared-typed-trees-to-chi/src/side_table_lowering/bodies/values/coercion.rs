@@ -1139,6 +1139,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     ExpressionKind::CpuSupports(_)
                     | ExpressionKind::Atomic(_)
                     | ExpressionKind::RegisterAccess { .. }
+                    | ExpressionKind::DescriptorControl(_)
                     | ExpressionKind::TheoremApplication { .. }
                     | ExpressionKind::SavedSubject(_)
                     | ExpressionKind::TestMembership { .. }
@@ -1828,6 +1829,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             ExpressionKind::CpuSupports(_)
             | ExpressionKind::Atomic(_)
             | ExpressionKind::RegisterAccess { .. }
+            | ExpressionKind::DescriptorControl(_)
             | ExpressionKind::TheoremApplication { .. }
             | ExpressionKind::SavedSubject(_)
             | ExpressionKind::TestMembership { .. }

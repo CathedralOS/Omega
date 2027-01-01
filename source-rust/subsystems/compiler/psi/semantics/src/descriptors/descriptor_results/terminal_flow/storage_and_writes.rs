@@ -438,7 +438,7 @@ impl FlowAdapter<'_> {
             && formal.access == StructuralAccess::SharedBorrow
             && formal.structural_type == carrier
             && plain_owned_shape_indexed(types, carrier)
-            && crate::shared_mutation_indexed(types, carrier, &[]) == crate::SharedMutation::None
+            && super::super::owned_shape::immutable_shared_owner(self.module, types, carrier)
     }
 
     pub(super) fn record_storage_uses(

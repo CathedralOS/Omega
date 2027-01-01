@@ -1,0 +1,140 @@
+// Derive a conditional installation record after exact provider selection.
+// The deployment receiver must independently accept the reported statement.
+use {backend_target}/target_profile.omg;
+use {wire}/hashes/sha256.omg;
+use {wire}/codec_bytes.omg;
+use layout_and_identity/artifact_identity_v20.omg as identity;
+
+public data Installation [copy] {
+    root_product: [u8; 32];
+    owner: u64;
+    boundary: u64;
+    selected_plans: [u8; 32];
+    slot: [u8; 32];
+}
+
+public data CheckedSelection [copy] {
+    boundary: u64;
+
+    machine: u64;
+
+    plan: u64;
+}
+
+// Publication resolves the issuing Build to its returned Product. The
+// package supplying the selected provider may have a different owner.
+public data CheckedGrant [copy] {
+    issuing_product: [u8; 32];
+    plan: u64;
+}
+
+public machine authorized(
+    site: @Installation,
+    selected: @[CheckedSelection],
+    root_grants: @[CheckedGrant]
+) -> bool8 {
+    find(site, selected, root_grants, 0u64, false)
+
+    machine find(
+        site: @Installation,
+        selected: @[CheckedSelection],
+        grants: @[CheckedGrant],
+        index: u64,
+        found: bool8
+    ) -> bool8
+        requires index <= selected.length
+        terminates by selected.length - index
+    {
+        let ok: bool8 = match index == selected.length {
+            true -> found,
+            false -> {
+                let row: CheckedSelection = selected[index];
+                match row.boundary == site.boundary {
+                    false -> find(site, selected, grants, index + 1u64, found),
+                    true ->
+                        match found || row.plan == 0u64 || row.machine != site.owner || !unique(site, grants, row.plan, 0u64, false) {
+                            true -> false,
+                            false -> find(site, selected, grants, index + 1u64, true)
+                        }
+                }
+            }
+        };
+        ok
+    }
+
+    machine unique(
+        site: @Installation,
+        grants: @[CheckedGrant],
+        plan: u64,
+        index: u64,
+        found: bool8
+    ) -> bool8
+        requires index <= grants.length
+        terminates by grants.length - index
+    {
+        let ok: bool8 = match index == grants.length {
+            true -> found,
+            false -> {
+                let accepted: bool8 = grants[index].plan == plan && |target_profile|::bytes_eq(@site.root_product[..], @grants[index].issuing_product[..]);
+                match accepted && found {
+                    true -> false,
+                    false -> unique(site, grants, plan, index + 1u64, found || accepted)
+                }
+            }
+        };
+        ok
+    }
+}
+
+public machine bind_requirement(
+    site: @Installation,
+    selected: @[CheckedSelection],
+    root_grants: @[CheckedGrant],
+    profile: u8,
+    profile_bytes: @[u8],
+    row: @mutable |identity|::InstallAssumptionRow
+) -> bool8 {
+    let start: u64 = row.profile_identity.start;
+    let count: u64 = row.profile_identity.len;
+    let supported: bool8 = profile == |target_profile|::PROFILE_LINUX_X64 || profile == |target_profile|::PROFILE_WINDOWS_X64 || profile == |target_profile|::PROFILE_MACOS_X64
+        || profile == |target_profile|::PROFILE_UEFI_X64;
+    let condition_ok: bool8 = match row.condition_tag {
+        |identity|::ASSUMP_BOOTSTRAP -> !row.is_interrupt_delivery,
+        |identity|::ASSUMP_INTERRUPT_DELIVERY -> row.is_interrupt_delivery,
+        _ -> false
+    };
+    let admitted: bool8 = supported && condition_ok && site.owner > 0u64 && site.boundary > 0u64 && row.entry_id > 0u64 && row.installation_id > 0u64
+        && start <= profile_bytes.length && count <= profile_bytes.length - start && |target_profile|::bytes_eq(
+        @profile_bytes[start..start + count],
+        |target_profile|::profile_identity(profile)
+    ) && authorized(site, selected, root_grants);
+    match admitted {
+        false -> {},
+        true -> {
+            let statement: @[u8] = match row.condition_tag == |identity|::ASSUMP_BOOTSTRAP {
+                true -> "no asynchronous NMI, machine check or physical failure from the named entry until IDT publication",
+                false ->
+                    "while this Scope is installed, one execution context owns its table/TSS/stacks; ordinary external interrupts use vectors 32..255; vectors 2/18 use true NMI/MCE delivery and architectural blocking; guest debug injection, tracing and active hardware breakpoints are absent"
+            };
+            let entry: [u8; 8] = |codec_bytes|::u64_to_le_bytes(row.entry_id);
+            let owner: [u8; 8] = |codec_bytes|::u64_to_le_bytes(site.owner);
+            let operation: [u8; 8] = |codec_bytes|::u64_to_le_bytes(row.installation_id);
+            let zero: [u8; 1] = [0u8];
+            mutable hash: |sha256|::Sha256;
+            |sha256|::sha256_init(@mutable hash);
+            |sha256|::sha256_update(@mutable hash, "omega.installation.requirement.v1");
+            |sha256|::sha256_update(@mutable hash, @zero[..]);
+            |sha256|::sha256_update(@mutable hash, @row.psi_fingerprint[..]);
+            |sha256|::sha256_update(@mutable hash, @site.selected_plans[..]);
+            |sha256|::sha256_update(@mutable hash, @site.slot[..]);
+            |sha256|::sha256_update(@mutable hash, @entry[..]);
+            |sha256|::sha256_update(@mutable hash, @owner[..]);
+            |sha256|::sha256_update(@mutable hash, @operation[..]);
+            |sha256|::sha256_update(@mutable hash, |target_profile|::profile_target_name(profile));
+            |sha256|::sha256_update(@mutable hash, @zero[..]);
+            |sha256|::sha256_update(@mutable hash, statement);
+            row.env_description_sha256 = |sha256|::sha256_finalize(@mutable hash);
+        }
+    };
+    admitted
+}

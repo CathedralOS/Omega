@@ -8,6 +8,26 @@ use host_provider_inputs::ProviderExecutionOrigins;
 use semantic_vocabulary::BoundaryMachineId;
 use std::sync::Arc;
 
+// Logical provider reach lists selectable requirements. A sealed installer
+// has no provider to select. Plan the same admitted entries that publication
+// will materialize, including handlers installed inside a registrar.
+pub(crate) fn inbound_entries(
+    module: &terminal_psi::TerminalModule,
+) -> impl Iterator<Item = &terminal_psi::TerminalCallbackApplication> {
+    module
+        .interfaces
+        .callback_applications
+        .iter()
+        .chain(
+            module
+                .interfaces
+                .installed_interrupt_registrations
+                .iter()
+                .flat_map(|registration| registration.callbacks.iter()),
+        )
+        .filter(|entry| entry.entry_admitted)
+}
+
 pub(crate) fn plan_inputs_and_review(
     origins: ProviderExecutionOrigins,
     profile: target::TargetProfile,
@@ -230,7 +250,7 @@ pub(crate) fn plan_inputs_and_review(
         .filter(|choice| choice.target.as_ref() == profile.target_name())
         .map(|choice| (choice.schema_declaration, choice.schema_application))
         .collect::<Vec<_>>();
-    // Admitted inbound callbacks, reached installed interrupt handlers, and
+    // Admitted inbound callbacks, installed interrupt handlers, and
     // foreign shared-library exports (functions and `PrivateCallbackSlot`
     // data-table callbacks) can carry custom `Calling` policies (such as
     // `InterruptEntry` or `WindowsX86_64CCalling`). Include their declaring
@@ -275,14 +295,8 @@ pub(crate) fn plan_inputs_and_review(
         }
     }
     let mut requirements_extended = false;
-    if !module.interfaces.callback_applications.is_empty()
-        || !foreign_export_boundaries.is_empty()
-        || module
-            .interfaces
-            .installed_interrupt_registrations
-            .iter()
-            .any(|registration| reached.contains(&registration.installer))
-    {
+    let mut callbacks = inbound_entries(module).peekable();
+    if callbacks.peek().is_some() || !foreign_export_boundaries.is_empty() {
         let mut schemas_by_application = module
             .interfaces
             .service_schemas
@@ -326,17 +340,7 @@ pub(crate) fn plan_inputs_and_review(
                 provider_schemas.push((*decl, *app));
             }
         }
-        for callback in module.interfaces.callback_applications.iter().chain(
-            module
-                .interfaces
-                .installed_interrupt_registrations
-                .iter()
-                .filter(|registration| reached.contains(&registration.installer))
-                .flat_map(|registration| registration.callbacks.iter()),
-        ) {
-            if !callback.entry_admitted {
-                continue;
-            }
+        for callback in callbacks {
             let Some(boundary) = callback.boundary else {
                 continue;
             };

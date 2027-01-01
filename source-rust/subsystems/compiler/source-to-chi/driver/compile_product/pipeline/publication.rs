@@ -516,12 +516,31 @@ pub(in super::super) fn authored_root_grant_from_side_table<'a>(
     symbols::root_grants::AuthoredRootGrant,
     Option<semantic_vocabulary::PackageKeyIdentity>,
 ) {
+    // The Build capture and its returned Product may have distinct owners.
+    // Use the same checked source correspondence that authenticated the
+    // grant author. Only that Build can issue a grant for the returned root.
     let issuer = sources
         .get(grant.source_span.source_id)
-        .and_then(|file| file.package_identity);
+        .and_then(|file| sources.rejoined_source_id(file))
+        .and_then(|id| {
+            sources.product_owner_at(source_text::SourceSpan::new(id, grant.source_span.span))
+        });
+    // A selected bundled conformance is instantiated in the Product, just
+    // as in prepared provider selection. Never infer ownership for an
+    // unnamed user file or for a foreign boundary requirement.
     let subject_package = sources
         .get(grant.declaration_span.source_id)
-        .and_then(|file| file.package_identity);
+        .and_then(|file| {
+            file.package_identity.or_else(|| {
+                if file.origin.is_toolchain()
+                    && matches!(grant.subject, SideTableRootGrantSubject::Provider { .. })
+                {
+                    issuer
+                } else {
+                    None
+                }
+            })
+        });
     let mut selected_targets = Vec::new();
     let (selector, subject) = match &grant.subject {
         SideTableRootGrantSubject::Provider { symbol, path } => {
@@ -946,6 +965,17 @@ mod grant_publication_tests {
     #[test]
     fn grant_uses_the_selected_application_and_distinguishes_issuer_from_provider() {
         let mut sources = crate::source_inputs::SourceMap::default();
+        let original = sources
+            .add_checked_instance(
+                "root/main.omg".into(),
+                "machine entry() {}",
+                "root".into(),
+                None,
+                source_admission::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Build,
+            )
+            .source_id;
         let mut file = |name: &str, byte, scope| {
             let owner = semantic_vocabulary::PackageKeyIdentity::from_digest([byte; 32]).unwrap();
             let id = sources
@@ -964,6 +994,8 @@ mod grant_publication_tests {
         let (source_span, issuer) = file("root", 1, source_provenance::DependencyScope::Build);
         let (declaration_span, subject) =
             file("child", 2, source_provenance::DependencyScope::Product);
+        let (_, product) = file("root", 3, source_provenance::DependencyScope::Product);
+        let (foreign, dependency) = file("other", 4, source_provenance::DependencyScope::Build);
         let symbol = SymbolId::new(3).unwrap();
         let grant = SideTableAuthoredRootGrant {
             subject: SideTableRootGrantSubject::Provider {
@@ -1016,6 +1048,47 @@ mod grant_publication_tests {
             .map(AsRef::as_ref)
             .collect();
         assert_eq!(selected_targets, ["linux_x86_64", "windows_x86_64"]);
+        let mut captured = grant.clone();
+        captured.source_span = SourceSpan::new(original, source_span.span);
+        assert_eq!(
+            authored_root_grant_from_side_table(&captured, rows.iter(), &sources).1,
+            None
+        );
+        sources.retain_selected_sources(|file| file.source_id != original);
+        sources
+            .retain_source_rejoin(original, source_span.source_id)
+            .unwrap();
+        sources.retain_returned_product("root".into(), issuer, product);
+        let (returned, owner) =
+            authored_root_grant_from_side_table(&captured, rows.iter(), &sources);
+        assert_eq!(owner, Some(product));
+        assert_eq!(returned.subject_package, Some(subject));
+        for (origin, expected) in [
+            (source_admission::SourceOrigin::Toolchain, Some(product)),
+            (source_admission::SourceOrigin::User, None),
+        ] {
+            let id = sources
+                .add_checked_instance(
+                    "library/driver.omg".into(),
+                    "machine entry() {}",
+                    "library".into(),
+                    None,
+                    origin,
+                    source_admission::SourceResolutionStratum::Base,
+                    source_provenance::DependencyScope::Product,
+                )
+                .source_id;
+            let mut local = captured.clone();
+            local.declaration_span = SourceSpan::new(id, declaration_span.span);
+            let (published, _) = authored_root_grant_from_side_table(&local, rows.iter(), &sources);
+            assert_eq!(published.subject_package, expected);
+        }
+        let mut foreign_grant = grant.clone();
+        foreign_grant.source_span = foreign;
+        assert_eq!(
+            authored_root_grant_from_side_table(&foreign_grant, rows.iter(), &sources).1,
+            Some(dependency)
+        );
         rows.push(choice(3, "Driver<Word>", None));
         assert!(
             authored_root_grant_from_side_table(&grant, rows.iter(), &sources)

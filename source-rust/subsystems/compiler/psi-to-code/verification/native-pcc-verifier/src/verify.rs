@@ -30,6 +30,13 @@ use native_pcc_witness::{
     WitnessAbi, WitnessArchitecture, WitnessCodecError, WitnessView, compute_text_digest_with,
 };
 use semantic_vocabulary::{MachineId, ObligationId};
+
+// movzx r10d,dx; push r10; lea r10,[rip+4]; push r10; retfq.
+// One boundary prevents branches into the two-word frame construction.
+// The continuation is exactly the next byte and consumes both words.
+const CODE_RELOAD: [u8; 17] = [
+    0x44, 0x0f, 0xb7, 0xd2, 0x41, 0x52, 0x4c, 0x8d, 0x15, 4, 0, 0, 0, 0x41, 0x52, 0x48, 0xcb,
+];
 use terminal_codec::CanonicalTerminalArtifact;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,6 +84,17 @@ pub enum NativePccError {
         machine_id: u64,
         offset: u32,
         error: X86DecodeError,
+    },
+    CodeReloadMismatch {
+        machine_id: u64,
+        offset: u32,
+    },
+    SoftwareInterruptMismatch {
+        machine_id: u64,
+        offset: u32,
+        psi_op_id: u32,
+        expected: Option<u8>,
+        actual: Option<u8>,
     },
     Aarch64DecodeFailed {
         machine_id: u64,
@@ -653,6 +671,7 @@ struct PccVerifyScratch {
     decoded_insns: Vec<DecodedX86Record>,
     decoded_aarch64_insns: Vec<DecodedAarch64Record>,
     emitted_psi_ops: Vec<u32>,
+    control_effects: Vec<u8>,
     protected_temp_save_spans: Vec<(u32, u32)>,
     verified_cpu_probe_spans: Vec<usize>,
     unreachable_data_ranges: Vec<(u32, u32)>,
@@ -730,6 +749,11 @@ fn verify_x86_64_function(
     let mut cursor = 0u32;
     let mut observed_epilogues = 0u16;
     let mut observed_verbatim_nops = 0u32;
+    // Argument shuffles and the effect itself may have separate spans.
+    // Zero is unobserved, one is pending, two is discharged.
+    let effects = &mut scratch.control_effects;
+    effects.clear();
+    effects.resize(psi_summary.operations.len(), 0);
 
     for span_index in 0..(function.op_span_count as usize) {
         let span = view.function_op_span(function, span_index)?;
@@ -759,8 +783,8 @@ fn verify_x86_64_function(
         }
 
         // Validate every non-zero psi_op_id belongs to THIS function's TerminalMachine!
-        let span_psi_op = if span.psi_op_id != 0 {
-            Some(psi_summary.operation(span.psi_op_id).ok_or(
+        let op_slot = if span.psi_op_id != 0 {
+            Some(psi_summary.operation_slot(span.psi_op_id).ok_or(
                 NativePccError::UnknownPsiOperation {
                     machine_id,
                     psi_op_id: span.psi_op_id,
@@ -769,6 +793,7 @@ fn verify_x86_64_function(
         } else {
             None
         };
+        let span_psi_op = op_slot.map(|slot| &psi_summary.operations[slot]);
         if is_verbatim_assembly
             && span_psi_op.is_some_and(|op| op.is_cpu_nop)
             && code_bytes[span.code_offset as usize..span_end as usize] != [0x90]
@@ -791,17 +816,65 @@ fn verify_x86_64_function(
             observed_epilogues = observed_epilogues.saturating_add(1);
         }
         let is_body_span = (span.flags & (OP_SPAN_FLAG_PROLOGUE | OP_SPAN_FLAG_EPILOGUE)) == 0;
+        let effect_slot = op_slot.filter(|&slot| {
+            let op = &psi_summary.operations[slot];
+            op.software_interrupt.is_some() || op.reload_code
+        });
+        let pending = effect_slot.is_some_and(|slot| {
+            effects[slot] = effects[slot].max(1);
+            effects[slot] == 1
+        });
+        let mut interrupt = span_psi_op
+            .filter(|_| pending)
+            .and_then(|op| op.software_interrupt);
+        let mut reload = pending && span_psi_op.is_some_and(|op| op.reload_code);
+        if (reload || interrupt.is_some()) && function.red_zone_bytes != 0 {
+            return Err(NativePccError::RedZoneViolation {
+                machine_id,
+                offset: span.code_offset,
+                detail: "interrupt or code reload can overwrite the red zone",
+            });
+        }
 
         let mut insn_cursor = span.code_offset;
         while insn_cursor < span_end {
-            let decoded = decode_x86_64_instruction(&code_bytes[insn_cursor as usize..]).map_err(
-                |error| NativePccError::X86DecodeFailed {
-                    machine_id,
-                    offset: insn_cursor,
-                    error,
-                },
-            )?;
+            let bytes = &code_bytes[insn_cursor as usize..span_end as usize];
+            let decoded = if is_body_span && reload && bytes.starts_with(&CODE_RELOAD) {
+                reload = false;
+                DecodedX86Insn {
+                    len: CODE_RELOAD.len() as u8,
+                    kind: X86InsnKind::CodeReload,
+                    gpr_reads: gpr_bit(X86_REG_RDX) | gpr_bit(X86_REG_RSP),
+                    gpr_writes: gpr_bit(X86_REG_R10),
+                    vec_reads: 0,
+                    vec_writes: 0,
+                    mem_access: None,
+                    stack_delta: 0,
+                    rel_branch_target: None,
+                    is_zero_idiom: false,
+                }
+            } else {
+                decode_x86_64_instruction(&code_bytes[insn_cursor as usize..]).map_err(|error| {
+                    NativePccError::X86DecodeFailed {
+                        machine_id,
+                        offset: insn_cursor,
+                        error,
+                    }
+                })?
+            };
             let next_offset = insn_cursor + u32::from(decoded.len);
+            if let X86InsnKind::SoftwareInterrupt { vector } = decoded.kind {
+                if !is_body_span || interrupt != Some(vector) {
+                    return Err(NativePccError::SoftwareInterruptMismatch {
+                        machine_id,
+                        offset: insn_cursor,
+                        psi_op_id: span.psi_op_id,
+                        expected: interrupt,
+                        actual: Some(vector),
+                    });
+                }
+                interrupt = None;
+            }
             if next_offset > span_end {
                 return Err(NativePccError::SpanInstructionBoundaryMismatch {
                     machine_id,
@@ -823,6 +896,12 @@ fn verify_x86_64_function(
                 span_index,
             });
             insn_cursor = next_offset;
+        }
+        if let Some(slot) = effect_slot
+            && !reload
+            && interrupt.is_none()
+        {
+            effects[slot] = 2;
         }
         if (span.flags & OP_SPAN_FLAG_RETURN) != 0
             && !decoded_insns
@@ -856,6 +935,24 @@ fn verify_x86_64_function(
         op_spans.push(span);
     }
 
+    if let Some(slot) = effects.iter().position(|s| *s == 1) {
+        let op = &psi_summary.operations[slot];
+        let psi_op_id = op.id.get() as u32;
+        let offset = op_spans
+            .iter()
+            .find(|span| span.psi_op_id == psi_op_id)
+            .map_or(0, |span| span.code_offset);
+        if op.reload_code {
+            return Err(NativePccError::CodeReloadMismatch { machine_id, offset });
+        }
+        return Err(NativePccError::SoftwareInterruptMismatch {
+            machine_id,
+            offset,
+            psi_op_id,
+            expected: op.software_interrupt,
+            actual: None,
+        });
+    }
     if cursor != code_len {
         return Err(NativePccError::UncoveredOrOverlappingSpan {
             machine_id,
@@ -1002,6 +1099,8 @@ fn verify_x86_64_function(
             | X86InsnKind::Return
             | X86InsnKind::Trap
             | X86InsnKind::Syscall
+            | X86InsnKind::CodeReload
+            | X86InsnKind::SoftwareInterrupt { .. }
             | X86InsnKind::FenceOrSystem
             | X86InsnKind::StringOp
             | X86InsnKind::Atomic => {
@@ -1198,6 +1297,8 @@ fn verify_x86_64_function(
             | X86InsnKind::Return
             | X86InsnKind::Trap
             | X86InsnKind::Syscall
+            | X86InsnKind::CodeReload
+            | X86InsnKind::SoftwareInterrupt { .. }
             | X86InsnKind::FenceOrSystem
             | X86InsnKind::StringOp
             | X86InsnKind::Atomic => {}
@@ -1251,6 +1352,8 @@ fn verify_x86_64_function(
                 | X86InsnKind::Return
                 | X86InsnKind::Trap
                 | X86InsnKind::Syscall
+                | X86InsnKind::CodeReload
+                | X86InsnKind::SoftwareInterrupt { .. }
                 | X86InsnKind::FenceOrSystem
                 | X86InsnKind::StringOp
                 | X86InsnKind::Atomic => {
@@ -1292,6 +1395,8 @@ fn verify_x86_64_function(
                     | X86InsnKind::Return
                     | X86InsnKind::Trap
                     | X86InsnKind::Syscall
+                    | X86InsnKind::CodeReload
+                    | X86InsnKind::SoftwareInterrupt { .. }
             );
             if is_control_flow && body_span_sp_delta != 0 {
                 return Err(NativePccError::StackPointerUnbalanced {
@@ -1457,7 +1562,9 @@ fn verify_x86_64_function(
                     | X86InsnKind::JumpIndirect
                     | X86InsnKind::Return
                     | X86InsnKind::Trap
-                    | X86InsnKind::Syscall => {
+                    | X86InsnKind::Syscall
+                    | X86InsnKind::CodeReload
+                    | X86InsnKind::SoftwareInterrupt { .. } => {
                         if let Some(err) = body_span_temp_save.first_dirty_error(machine_id) {
                             return Err(err);
                         }
@@ -1682,6 +1789,8 @@ fn verify_x86_64_function(
                     | X86InsnKind::CondJumpRel
                     | X86InsnKind::Trap
                     | X86InsnKind::Syscall
+                    | X86InsnKind::CodeReload
+                    | X86InsnKind::SoftwareInterrupt { .. }
                     | X86InsnKind::FenceOrSystem
                     | X86InsnKind::StringOp
                     | X86InsnKind::Atomic => {}

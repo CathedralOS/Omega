@@ -31,6 +31,8 @@ pub struct PsiOpSummary {
     pub obligations_len: u32,
     pub requires_runtime_trap: bool,
     pub is_cpu_nop: bool,
+    pub software_interrupt: Option<u8>,
+    pub reload_code: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -139,6 +141,22 @@ impl PsiMachineSummary {
                     obligations_len,
                     requires_runtime_trap,
                     is_cpu_nop,
+                    reload_code: matches!(
+                        operation.kind,
+                        OperationKind::ReloadSegmentDescriptors {
+                            kind: terminal_psi::SegmentReload::Code,
+                            ..
+                        }
+                    ),
+                    software_interrupt: if let OperationKind::RegisterAccess {
+                        event: RegisterAccessEvent::SoftwareInterrupt { vector },
+                        ..
+                    } = operation.kind
+                    {
+                        Some(vector)
+                    } else {
+                        None
+                    },
                 });
             }
             collect_terminator_obligations(
@@ -195,12 +213,14 @@ impl PsiMachineSummary {
     }
 
     pub fn operation(&self, operation_id: u32) -> Option<&PsiOpSummary> {
+        self.operations.get(self.operation_slot(operation_id)?)
+    }
+
+    pub(crate) fn operation_slot(&self, operation_id: u32) -> Option<usize> {
         let target = u64::from(operation_id);
-        let index = self
-            .operations
+        self.operations
             .binary_search_by_key(&target, |entry| entry.id.get())
-            .ok()?;
-        self.operations.get(index)
+            .ok()
     }
 
     pub fn operation_obligations(&self, summary: &PsiOpSummary) -> &[ObligationId] {

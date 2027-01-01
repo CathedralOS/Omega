@@ -51,6 +51,43 @@ fn check_reading(source: &str) -> (std::process::Output, String) {
     project::run_combined(scratch.path(), &["--check", "build.omg"])
 }
 
+#[test]
+fn private_gate_checks_the_whole_pointer_and_preserves_public_fields() {
+    let path = fixture(
+        "source-rust/subsystems/compiler/tests/fixtures/layouts/pass/private_callback_gate",
+    );
+    let source = std::fs::read_to_string(path.join("main.omg")).unwrap();
+    let build = std::fs::read_to_string(path.join("build.omg")).unwrap();
+    let (output, message) = project::run_combined(&path, &["run", "build.omg"]);
+    assert!(output.status.success(), "{message}");
+    for (before, after, reason) in [
+        (
+            "source_lsb: 32",
+            "source_lsb: 31",
+            "missing or overlapping source bits",
+        ),
+        (
+            "container: 6",
+            "container: 0",
+            "overlap in destination storage",
+        ),
+        (
+            "container: 6",
+            "container: 2",
+            "overlaps a public layout field",
+        ),
+    ] {
+        let malformed = source.replace(before, after);
+        assert_ne!(source, malformed);
+        project::stage_and_assert_omega_refused(
+            "malformed-private-gate",
+            &[("main.omg", &malformed), ("build.omg", &build)],
+            &["run", "build.omg"],
+            &[reason],
+        );
+    }
+}
+
 fn assert_reading_refused(source: &str, expected_fragment: &str) {
     let (output, _) = check_reading(source);
     project::assert_output_refused(&output, &[expected_fragment], "tagged-reading --check");

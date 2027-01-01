@@ -803,6 +803,27 @@ public machine test_console_provider_needs_the_declared_slice_spelling()
         input.boundary_machines[0].owner_start = start;
         input.boundary_machines[0].owner_len = owner.length;
         input.boundary_machines[0].source.package_key = |publication_checks|::default_package_key();
+        // An absent application must not select the valid first slot.
+        let missing: [u32; 1] = [0u32];
+        let outside: [u32; 1] = [4294967295u32];
+        require_ok(!|native_services|::attach(
+            resolved,
+            typed,
+            @missing[..],
+            @bindings[..],
+            input,
+            @mutable scratch.encoded[..],
+            @mutable scratch.surface_scratch
+        ));
+        require_ok(!|native_services|::attach(
+            resolved,
+            typed,
+            @outside[..],
+            @bindings[..],
+            input,
+            @mutable scratch.encoded[..],
+            @mutable scratch.surface_scratch
+        ));
         require_ok(|native_services|::attach(resolved, typed, @calls[..], @bindings[..], input, @mutable scratch.encoded[..], @mutable scratch.surface_scratch));
         require_ok(input.boundary_machines[0].source.present && input.boundary_machines[0].source.service in |codec|::ServiceDeclaration::Native);
         require_ok(input.interfaces.schema_count == 1 && input.interfaces.provider_count == 0);

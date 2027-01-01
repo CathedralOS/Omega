@@ -142,6 +142,47 @@ public machine test_joins_case_roots_and_capture_return()
     require_true(kept_count == 2u64 && kept[0u64].dep_kind == |membership_analysis|::DEP_REFERENT && kept[1u64].fact_root == 2u64);
 }
 
+public machine test_linear_membership_survives_only_unmodified_fallthrough()
+    satisfies MembershipAnalysisTests::run
+    crashes? Trap
+{
+    // The shared observation leaves the input membership intact. A write to
+    // the same image invalidates it before the consuming call.
+    mutable nodes: [|membership_analysis|::FlowNode; 3] = [
+        flow_node(true, false, 0u64, 0u64, 1u64),
+        flow_node(false, false, 0u64, 1u64, 1u64),
+        flow_node(false, true, 0u64, 2u64, 0u64)
+    ];
+    nodes[2].required_mask = 1u64;
+    nodes[2].required_site = 42u64;
+    let edges: [|membership_analysis|::FlowEdge; 2] = [flow_edge(1u64, 0u64, 0u64), flow_edge(2u64, 0u64, 0u64)];
+    mutable before: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable positions: [|membership_analysis|::MembershipPosition; 3] = zero_value::<[|membership_analysis|::MembershipPosition; 3]>();
+    let kept: |membership_analysis|::DataflowResult = |membership_analysis|::run_membership_dataflow_into(
+        @nodes[..],
+        @edges[..],
+        0u64,
+        1u64,
+        0u64,
+        false,
+        @mutable before[..],
+        @mutable positions[..]
+    );
+    require_true(kept.status == |membership_analysis|::STATUS_OK && kept.straight_line_steps == 2u64 && before[2] == 1u64);
+    nodes[1].invalidate_mask = 1u64;
+    let lost: |membership_analysis|::DataflowResult = |membership_analysis|::run_membership_dataflow_into(
+        @nodes[..],
+        @edges[..],
+        0u64,
+        1u64,
+        0u64,
+        false,
+        @mutable before[..],
+        @mutable positions[..]
+    );
+    require_true(lost.status == |membership_analysis|::STATUS_UNMET_INPUT && lost.blamed_site == 42u64);
+}
+
 public machine test_membership_dataflow_fixpoint_and_checks()
     satisfies MembershipAnalysisTests::run
     crashes? Trap

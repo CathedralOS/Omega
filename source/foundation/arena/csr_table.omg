@@ -220,7 +220,7 @@ public machine csr_fill_push_u32(
             let cursor: u32 = cursors[row_u64];
             let row_end: u32 = offsets[row_u64 + 1u64];
             match {
-                cursor == row_end || cursor > row_end -> csr_err(CSR_ERR_ROW_OVERFILLED, row, header.row_count),
+                cursor >= row_end -> csr_err(CSR_ERR_ROW_OVERFILLED, row, header.row_count),
                 (cursor as u64) >= items.length -> csr_err(CSR_ERR_BUFFER_TOO_SMALL, row, header.row_count),
                 _ -> {
                     items[cursor as u64] = item;

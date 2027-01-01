@@ -101,7 +101,12 @@ pub(super) fn pre_extract_post_elaboration(
         };
         let mut target_inputs = Vec::with_capacity(matching_entries.len());
         let mut realizations = Vec::with_capacity(matching_entries.len());
+        let mut destinations = Vec::with_capacity(matching_entries.len());
         for layout_entry in &matching_entries {
+            destinations.push(
+                private_destinations::demands(context, layout_entry)
+                    .map_err(|reason| Unserved::Declaration(reason).at_machine(entry))?,
+            );
             let target: Arc<str> = layout_entry.target_name.as_ref().into();
             target_inputs.push(terminal_psi::TargetLayoutInput {
                 target: Arc::clone(&target),
@@ -283,6 +288,7 @@ pub(super) fn pre_extract_post_elaboration(
             });
         }
         layout_applications.push(Some(PreExtractedLayoutApplication {
+            destinations,
             policy_name,
             plan_name,
             target_inputs,
@@ -711,26 +717,7 @@ pub(super) fn pre_extract_post_elaboration(
         .iter()
         .filter(|plan| plan.state_index == 0)
         .filter_map(|plan| {
-            let conformance_item = plan.source.conformance()?;
-            let conformance_symbol = context
-                .resolved
-                .item_symbol(context.dense_index, conformance_item)?;
-            let method_name = context
-                .machine_decl(plan.source)?
-                .name
-                .as_str(context.syntax);
-            let requirement = match plan.source {
-                context::MachineSource::ConformanceMember { member_index, .. } => context
-                    .boundary_requirement_for_member(
-                        conformance_item,
-                        conformance_symbol.raw(),
-                        member_index,
-                        method_name,
-                    ),
-                context::MachineSource::Item(_) | context::MachineSource::TraitDefault { .. } => {
-                    context.boundary_requirement(conformance_item, method_name)
-                }
-            };
+            let (conformance_symbol, requirement) = context.conformance_requirement(plan.source)?;
             if plan.synthetic_spec.is_some_and(|spec_index| {
                 context
                     .synthetic_conformance_specs
@@ -971,7 +958,7 @@ pub(super) fn pre_extract_post_elaboration(
                 generic_formal_ordinal: method_param_index as u32,
                 static_machine_ordinal: ordinal,
                 binder_id,
-                native_ordinal: native_callback.native_ordinal,
+                native_ordinal: Some(native_callback.native_ordinal),
                 inbound_boundary,
                 inbound_trait_symbol,
                 inbound_owner_name: Arc::from(inbound_owner_name),
@@ -1052,15 +1039,32 @@ pub(super) fn pre_extract_post_elaboration(
         .collect();
     let indexed_helpers = indexed_helpers(context);
 
+    let interrupts = interrupt_sources::extract(context, &conformance_members)
+        .map_err(|reason| Unserved::Machine(reason).at_machine(entry))?;
+    // Carry provider metadata for potential installed entries separately
+    // from native parameters. Publication keeps only actual installations.
+    let mut candidates = Vec::new();
+    for (_, selection) in &interrupts.registrars {
+        if let Ok(registrar) = selection {
+            candidates.extend(
+                registrar
+                    .handlers
+                    .iter()
+                    .map(|(handler, _)| handler.clone()),
+            );
+        }
+    }
+    candidates.extend_from_slice(&native_callbacks);
     let post_storage_sources = post_storage::pre_extract_post_storage_sources(
         context,
         &callback_plan_candidates,
-        &native_callbacks,
+        &candidates,
         &conformance_members,
         sources,
     );
 
     Ok(PreExtractedPostElaboration {
+        interrupts,
         activation,
         task_runtime_workers,
         delegated_boundary_workers,
