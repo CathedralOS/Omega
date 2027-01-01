@@ -1,6 +1,7 @@
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/math/nat.omg;
 use window/platforms/linux/imports.omg;
+use window/window.omg as api;
 
 // Coordinates are in root-window pixels. Physical measurements come
 // from the first output driven by the active CRTC, in millimeters.
@@ -28,6 +29,66 @@ public machine contains_point(
         Position::Point { x, y } ->
             (x as i64) >= left && (x as i64) < left + (monitor.width as i64) && (y as i64) >= top && (y as i64) < top + (monitor.height as i64),
         Position::Unknown -> false
+    }
+}
+
+// Widen signed origins before adding extents. The intersection is at
+// most u32::MAX pixels per axis, even across negative root coordinates.
+public machine overlap_area(
+    monitor: @Monitor,
+    bounds: |api|::WindowBounds
+) -> u64 {
+    let width: u64 = intersection(monitor.left, monitor.width, bounds.left, bounds.width);
+    let height: u64 = intersection(monitor.top, monitor.height, bounds.top, bounds.height);
+    width *| height
+
+    machine intersection(
+        first: i32,
+        first_size: u32,
+        second: i32,
+        second_size: u32
+    ) -> u64 {
+        let first_end: i64 = (first as i64) + (first_size as i64);
+        let second_end: i64 = (second as i64) + (second_size as i64);
+        let start: i64 = match first > second {
+            true -> first as i64,
+            false -> second as i64
+        };
+        let end: i64 = match first_end < second_end {
+            true -> first_end,
+            false -> second_end
+        };
+        transition end > start {
+            true -> (end - start) as u64,
+            false -> 0
+        }
+    }
+}
+
+machine client_origin(
+    display: u64,
+    window: u64,
+    root: u64,
+    library: u64
+) -> Position {
+    let symbol: |imports|::Symbol in |imports|::Entry::Loaded = |imports|::resolve_symbol::<22>(library, "XTranslateCoordinates\0");
+    mutable child: u64;
+    mutable x: i32;
+    mutable y: i32;
+    let translated: bool8 = symbol.target != (0 as address) && |imports|::Calls::translate_coordinates(
+        display,
+        window,
+        root,
+        0,
+        0,
+        @mutable x,
+        @mutable y,
+        @mutable child,
+        @symbol
+    ) != 0;
+    transition translated {
+        true -> Position::Point { x: x, y: y },
+        false -> Position::Unknown
     }
 }
 
@@ -102,7 +163,7 @@ machine query(
     display: u64,
     root: u64,
     handle: u64,
-    position: Position
+    bounds: |api|::WindowBounds
 ) -> Monitor {
     let functions: Functions = load(handle);
     mutable event_base: i32;
@@ -119,7 +180,7 @@ machine query(
     };
     let result: Monitor = match resources != 0 {
         true -> {
-            let selected: Monitor = select_monitor(display, resources, @functions, position);
+            let selected: Monitor = select_monitor(display, resources, @functions, bounds);
             |imports|::Calls::randr_free(resources, @functions.free_resources);
             selected
         },
@@ -135,7 +196,7 @@ machine select_monitor(
     display: u64,
     resources: u64,
     functions: @Functions,
-    position: Position
+    bounds: |api|::WindowBounds
 ) -> Monitor {
     mutable header: [u8; 32];
     _ = |imports|::ResourceMemory::copy(@mutable header[0], resources, 32);
@@ -143,7 +204,7 @@ machine select_monitor(
     let ids: u64 = |bytes|::load_u64_le(@header[..], 24);
     let first: Monitor = Monitor { .. };
     transition count > 0 && count <= 2147483647 && ids != 0 && ids <= 18446744073709551615 - count * 8 {
-        true -> visit(display, resources, functions, position, ids, count, 0, first),
+        true -> visit(display, resources, functions, bounds, ids, count, 0, first, 0),
         false -> first
     }
 
@@ -151,26 +212,32 @@ machine select_monitor(
         display: u64,
         resources: u64,
         functions: @Functions,
-        position: Position,
+        bounds: |api|::WindowBounds,
         ids: u64,
         count: u64,
         index: u64,
-        first: Monitor
+        best: Monitor,
+        best_area: u64
     ) -> Monitor
         requires index < count && count <= 2147483647 && ids <= 18446744073709551615 - count * 8
         terminates by (index, count) -> |nat|::Nat::BoundedDistance
     {
         let id: u64 = identifier(ids + index * 8);
         let current: Monitor = controller(display, resources, functions, id);
-        let fallback: Monitor = match first.width > 0 {
-            true -> first,
-            false -> current
+        let area: u64 = overlap_area(@current, bounds);
+        let replace: bool8 = current.width != 0 && (best.width == 0 || area > best_area);
+        let selected: Monitor = match replace {
+            true -> current,
+            false -> best
         };
-        let hit: bool8 = contains_point(@current, position);
-        transition {
-            hit -> current,
-            index + 1 >= count || (fallback.width > 0 && position in Position::Unknown) -> fallback,
-            _ -> visit(display, resources, functions, position, ids, count, index + 1, fallback)
+        let selected_area: u64 = match replace {
+            true -> area,
+            false -> best_area
+        };
+        let total: u64 = (bounds.width as u64) * (bounds.height as u64);
+        transition index + 1 >= count || (selected.width != 0 && selected_area == total) {
+            true -> selected,
+            false -> visit(display, resources, functions, bounds, ids, count, index + 1, selected, selected_area)
         }
     }
 }

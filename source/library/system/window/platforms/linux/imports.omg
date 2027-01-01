@@ -59,6 +59,7 @@ public data Symbols {
     normal_hints: Symbol in Entry::Loaded;
     map_window: Symbol in Entry::Loaded;
     flush: Symbol in Entry::Loaded;
+    connection_number: Symbol in Entry::Loaded;
     pending: Symbol in Entry::Loaded;
     next_event: Symbol in Entry::Loaded;
     peek_event: Symbol in Entry::Loaded;
@@ -110,6 +111,7 @@ public machine resolve(
         normal_hints: resolve_symbol::<18>(handle, "XSetWMNormalHints\0"),
         map_window: resolve_symbol::<11>(handle, "XMapWindow\0"),
         flush: resolve_symbol::<7>(handle, "XFlush\0"),
+        connection_number: resolve_symbol::<18>(handle, "XConnectionNumber\0"),
         pending: resolve_symbol::<9>(handle, "XPending\0"),
         next_event: resolve_symbol::<11>(handle, "XNextEvent\0"),
         peek_event: resolve_symbol::<11>(handle, "XPeekEvent\0"),
@@ -191,6 +193,24 @@ machine available(
 ) -> bool8 {
     functions.xcb_connection.target != (0 as address) && functions.selection_owner.target != (0 as address) && functions.get_property.target != (0 as address)
         && functions.property_reply.target != (0 as address)
+}
+
+// Linux pollfd on x86-64 and arm64. One descriptor is sufficient for
+// a timed wait on the Xlib connection. Xlib retains ownership of the fd.
+data PollDescriptor {
+    descriptor: i32;
+    events: i16;
+    returned: i16;
+}
+
+boundary trait DisplayWait {
+    machine poll(
+        descriptor: @mutable PollDescriptor,
+        count: u64,
+        milliseconds: i32
+    ) -> i32
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation
+        blocks?;
 }
 
 boundary trait ResourceMemory {
@@ -334,6 +354,19 @@ public boundary trait Calls {
         symbol: @Symbol in Entry::Loaded
     ) -> i32
         reaches |unsafe|::ForeignCodeExecution + |presentation|::GlobalInputObservation;
+
+    machine translate_coordinates(
+        display: u64,
+        source: u64,
+        destination: u64,
+        x: i32,
+        y: i32,
+        root_x: @mutable i32,
+        root_y: @mutable i32,
+        child: @mutable u64,
+        symbol: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
     machine randr_query(
         display: u64,
@@ -646,6 +679,12 @@ public boundary trait Calls {
     ) -> i32
         reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
+    machine connection_number(
+        display: u64,
+        symbols: @Symbols
+    ) -> i32
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
     machine pending(
         display: u64,
         symbols: @Symbols
@@ -782,6 +821,19 @@ boundary trait X64Imports: |abi|::Calling<X64Calling> {
         table: @Symbol in Entry::Loaded
     ) -> i32
         reaches |unsafe|::ForeignCodeExecution + |presentation|::GlobalInputObservation;
+
+    machine translate_coordinates(
+        display: u64,
+        source: u64,
+        destination: u64,
+        x: i32,
+        y: i32,
+        root_x: @mutable i32,
+        root_y: @mutable i32,
+        child: @mutable u64,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
     machine randr_query(
         display: u64,
@@ -1102,6 +1154,12 @@ boundary trait X64Imports: |abi|::Calling<X64Calling> {
     ) -> i32
         reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
+    machine connection_number(
+        display: u64,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
     machine pending(
         display: u64,
         table: @Symbol in Entry::Loaded
@@ -1193,6 +1251,20 @@ X64Calls satisfies Calls {
         symbol: @Symbol in Entry::Loaded
     ) -> i32 {
         X64Imports::query_pointer(display, root, root_return, child, root_x, root_y, local_x, local_y, modifiers, symbol)
+    }
+
+    machine translate_coordinates(
+        display: u64,
+        source: u64,
+        destination: u64,
+        x: i32,
+        y: i32,
+        root_x: @mutable i32,
+        root_y: @mutable i32,
+        child: @mutable u64,
+        symbol: @Symbol in Entry::Loaded
+    ) -> i32 {
+        X64Imports::translate_coordinates(display, source, destination, x, y, root_x, root_y, child, symbol)
     }
 
     machine randr_query(
@@ -1549,6 +1621,13 @@ X64Calls satisfies Calls {
         X64Imports::flush(display, @symbols.flush)
     }
 
+    machine connection_number(
+        display: u64,
+        symbols: @Symbols
+    ) -> i32 {
+        X64Imports::connection_number(display, @symbols.connection_number)
+    }
+
     machine pending(
         display: u64,
         symbols: @Symbols
@@ -1651,6 +1730,19 @@ boundary trait Arm64Imports: |abi|::Calling<Arm64Calling> {
         table: @Symbol in Entry::Loaded
     ) -> i32
         reaches |unsafe|::ForeignCodeExecution + |presentation|::GlobalInputObservation;
+
+    machine translate_coordinates(
+        display: u64,
+        source: u64,
+        destination: u64,
+        x: i32,
+        y: i32,
+        root_x: @mutable i32,
+        root_y: @mutable i32,
+        child: @mutable u64,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
     machine randr_query(
         display: u64,
@@ -1971,6 +2063,12 @@ boundary trait Arm64Imports: |abi|::Calling<Arm64Calling> {
     ) -> i32
         reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
+    machine connection_number(
+        display: u64,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
     machine pending(
         display: u64,
         table: @Symbol in Entry::Loaded
@@ -2062,6 +2160,20 @@ Arm64Calls satisfies Calls {
         symbol: @Symbol in Entry::Loaded
     ) -> i32 {
         Arm64Imports::query_pointer(display, root, root_return, child, root_x, root_y, local_x, local_y, modifiers, symbol)
+    }
+
+    machine translate_coordinates(
+        display: u64,
+        source: u64,
+        destination: u64,
+        x: i32,
+        y: i32,
+        root_x: @mutable i32,
+        root_y: @mutable i32,
+        child: @mutable u64,
+        symbol: @Symbol in Entry::Loaded
+    ) -> i32 {
+        Arm64Imports::translate_coordinates(display, source, destination, x, y, root_x, root_y, child, symbol)
     }
 
     machine randr_query(
@@ -2416,6 +2528,13 @@ Arm64Calls satisfies Calls {
         symbols: @Symbols
     ) -> i32 {
         Arm64Imports::flush(display, @symbols.flush)
+    }
+
+    machine connection_number(
+        display: u64,
+        symbols: @Symbols
+    ) -> i32 {
+        Arm64Imports::connection_number(display, @symbols.connection_number)
     }
 
     machine pending(

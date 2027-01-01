@@ -347,6 +347,49 @@ public machine x11_monitor(
     window: @mutable |api|::Window,
     position: |randr|::Position
 ) -> |randr|::Monitor {
+    let bounds: |api|::WindowBounds = match position {
+        |randr|::Position::Point { x, y } -> |api|::WindowBounds { left: x, top: y, width: 1, height: 1 },
+        |randr|::Position::Unknown -> |api|::WindowBounds { .. }
+    };
+    monitor_at(window, bounds)
+}
+
+// The window manager can reparent the client. Ask Xlib for the root
+// position instead of treating parent-relative ConfigureNotify as global.
+public machine x11_client_monitor(
+    window: @mutable |api|::Window
+) -> |randr|::Monitor {
+    let origin: |randr|::Position = match window.cache {
+        |imports|::Cache::Ready { symbols } -> {
+            match window.backend == 2 && !window.hidden && window.display != 0 && window.handle != 0 && window.library != 0 {
+                true -> {
+                    let root: u64 = |imports|::Calls::default_root(window.display, @symbols);
+                    |randr|::client_origin(window.display, window.handle, root, window.library)
+                },
+                false -> |randr|::Position::Unknown
+            }
+        },
+        _ -> |randr|::Position::Unknown
+    };
+    let bounds: |api|::WindowBounds = match origin {
+        |randr|::Position::Point { x, y } -> |api|::WindowBounds {
+                left: x,
+                top: y,
+                width: window.client_width,
+                height: window.client_height
+            },
+        |randr|::Position::Unknown -> |api|::WindowBounds { .. }
+    };
+    transition bounds.width != 0 && bounds.height != 0 {
+        true -> monitor_at(window, bounds),
+        false -> |randr|::Monitor { .. }
+    }
+}
+
+machine monitor_at(
+    window: @mutable |api|::Window,
+    bounds: |api|::WindowBounds
+) -> |randr|::Monitor {
     match window.backend == 2 && window.display != 0 && window.x11_randr == 0 {
         true -> {
             window.x11_randr = |imports|::load_randr();
@@ -358,7 +401,7 @@ public machine x11_monitor(
             match window.backend == 2 && window.display != 0 && window.x11_randr != 0 {
                 true -> {
                     let root: u64 = |imports|::Calls::default_root(window.display, @symbols);
-                    |randr|::query(window.display, root, window.x11_randr, position)
+                    |randr|::query(window.display, root, window.x11_randr, bounds)
                 },
                 false -> |randr|::Monitor { .. }
             }
@@ -461,6 +504,44 @@ machine set_minimum(
     };
 }
 
+machine valid_resize(
+    width: u32,
+    height: u32,
+    minimum_width: u32,
+    minimum_height: u32
+) -> bool8 {
+    width > 0 && width <= 8192 && height > 0 && height <= 8192 && minimum_width <= width && minimum_height <= height
+}
+
+// A mapped window's manager may constrain or reject the request. Publish
+// new hints first, then wait for ConfigureNotify to report the client size.
+public machine x11_request_resize(
+    window: @mutable |api|::Window,
+    width: u32,
+    height: u32,
+    minimum_width: u32,
+    minimum_height: u32
+) -> bool8 {
+    let valid: bool8 = valid_resize(width, height, minimum_width, minimum_height);
+    let requested: bool8 = match window.cache {
+        |imports|::Cache::Ready { symbols } -> {
+            match window.backend == 2 && !window.hidden && valid {
+                true -> {
+                    window.minimum_width = minimum_width;
+                    window.minimum_height = minimum_height;
+                    set_minimum(window, @symbols);
+                    let sent: bool8 = |imports|::Calls::resize_window(window.display, window.handle, width, height, @symbols) != 0;
+                    _ = |imports|::Calls::flush(window.display, @symbols);
+                    sent
+                },
+                false -> false
+            }
+        },
+        _ -> false
+    };
+    requested
+}
+
 // Before mapping, XResizeWindow sets the initial client size directly.
 // As with ConfigureNotify, the drawing buffer is independent.
 public machine x11_resize_hidden(
@@ -470,11 +551,11 @@ public machine x11_resize_hidden(
     minimum_width: u32,
     minimum_height: u32
 ) -> bool8 {
+    let valid: bool8 = valid_resize(width, height, minimum_width, minimum_height);
     let outcome: bool8 = match window.cache {
         |imports|::Cache::Ready { symbols } -> {
             match {
-                window.backend != 2 || !window.hidden -> false,
-                width == 0 || width > 8192 || height == 0 || height > 8192 || minimum_width > width || minimum_height > height -> false,
+                window.backend != 2 || !window.hidden || !valid -> false,
                 |imports|::Calls::resize_window(window.display, window.handle, width, height, @symbols) == 0 -> false,
                 _ -> {
                     window.client_width = width;
@@ -656,6 +737,39 @@ machine x_close(
         },
         _ -> {}
     };
+}
+
+// XPeekEvent waits indefinitely. Flush and check the local queue before
+// polling the connection so already buffered input never waits for a timer.
+public machine x11_wait_for(
+    window: @|api|::Window,
+    milliseconds: i32
+) -> bool8
+    blocks?
+{
+    let ready: bool8 = match window.cache {
+        |imports|::Cache::Ready { symbols } -> {
+            match {
+                window.backend != 2 || window.display == 0 || milliseconds < 0 -> false,
+                window.input.pending != 0 || |imports|::Calls::pending(window.display, @symbols) > 0 -> true,
+                symbols.connection_number.target == (0 as address) -> false,
+                _ -> {
+                    let connection: i32 = |imports|::Calls::connection_number(window.display, @symbols);
+                    match connection >= 0 {
+                        true -> {
+                            // Request POLLIN. Reject POLLERR, POLLHUP and POLLNVAL.
+                            mutable descriptor: |imports|::PollDescriptor = |imports|::PollDescriptor { descriptor: connection, events: 1, .. };
+                            let count: i32 = blocks? |imports|::DisplayWait::poll(@mutable descriptor, 1, milliseconds);
+                            count >= 0 && (descriptor.returned & (8 | 16 | 32)) == 0
+                        },
+                        false -> false
+                    }
+                }
+            }
+        },
+        _ -> false
+    };
+    ready
 }
 
 machine x_wait(

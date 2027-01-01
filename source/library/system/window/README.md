@@ -105,6 +105,12 @@ means no monitor was found. An output may report zero physical dimensions.
 The first query loads `libXrandr.so.2` if available and requires RandR 1.2
 or newer. Closing the display releases the library.
 
+Use `linux::x11_client_monitor` to locate a mapped window independently
+of the pointer. It translates the client origin into root coordinates
+and selects the active monitor with the largest overlap in pixels.
+Ties, including a fully offscreen client, favor the first active monitor
+among the tied outputs. An unavailable translation returns zero width.
+
 The X11 backend opens `libX11-xcb.so.1` when available. It sends a
 checked property request on the existing X connection so a disappearing
 settings owner can fail without closing the application. A missing bridge
@@ -112,7 +118,16 @@ or manager, a short buffer or a non-X11 window gives a zero length.
 The read is a snapshot. It does not subscribe to future changes.
 
 Before showing the window, `x11_resize_hidden` can revise the client and
-minimum sizes in pixels. This leaves the drawing buffer unchanged.
+minimum sizes in pixels. After mapping, `x11_request_resize` sets the
+minimum size hints and asks the window manager for a new client size.
+A successful request leaves the reported client size intact until
+`ConfigureNotify` arrives. Both operations leave the drawing buffer unchanged.
+
+For an event loop with a deadline, `linux::x11_wait_for` takes a
+nonnegative timeout in milliseconds. It returns true for queued input,
+connection activity or timeout, without consuming an event. Poll the
+window to distinguish events from a timeout. A failed wait or a non-X11
+window returns false.
 
 Call `WindowHost::show(@mutable window)` once the initial layout is ready.
 It is safe to call again. Submit the first frame after showing the window.

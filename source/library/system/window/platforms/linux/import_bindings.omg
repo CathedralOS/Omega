@@ -27,6 +27,8 @@ machine entry_field(
 machine configure<'selection>(
     builder: @mutable BuildPlan
 ) {
+    Build::bind_native::<|imports|::DisplayWait::poll>(builder, linux_x86_64, libc_binding::<4, 11>("poll", "GLIBC_2.2.5"));
+    Build::bind_native::<|imports|::DisplayWait::poll>(builder, linux_arm64, libc_binding::<4, 10>("poll", "GLIBC_2.17"));
     Build::bind_native::<|imports|::ResourceMemory::release>(builder, linux_x86_64, libc_binding::<4, 11>("free", "GLIBC_2.2.5"));
     Build::bind_native::<|imports|::ResourceMemory::release>(builder, linux_arm64, libc_binding::<4, 10>("free", "GLIBC_2.17"));
     Build::bind_native::<|imports|::ResourceMemory::length>(builder, linux_x86_64, libc_binding::<7, 11>("strnlen", "GLIBC_2.2.5"));
@@ -45,6 +47,11 @@ machine configure<'selection>(
         builder,
         linux_x86_64,
         entry_field(|reflect|::parameter(|imports|::X64Imports::query_pointer::table))
+    );
+    Build::bind_native::<|imports|::X64Imports::translate_coordinates>(
+        builder,
+        linux_x86_64,
+        entry_field(|reflect|::parameter(|imports|::X64Imports::translate_coordinates::table))
     );
     Build::bind_native::<|imports|::X64Imports::randr_query>(
         builder,
@@ -166,6 +173,11 @@ machine configure<'selection>(
     );
     Build::bind_native::<|imports|::X64Imports::map_window>(builder, linux_x86_64, entry_field(|reflect|::parameter(|imports|::X64Imports::map_window::table)));
     Build::bind_native::<|imports|::X64Imports::flush>(builder, linux_x86_64, entry_field(|reflect|::parameter(|imports|::X64Imports::flush::table)));
+    Build::bind_native::<|imports|::X64Imports::connection_number>(
+        builder,
+        linux_x86_64,
+        entry_field(|reflect|::parameter(|imports|::X64Imports::connection_number::table))
+    );
     Build::bind_native::<|imports|::X64Imports::pending>(builder, linux_x86_64, entry_field(|reflect|::parameter(|imports|::X64Imports::pending::table)));
     Build::bind_native::<|imports|::X64Imports::next_event>(builder, linux_x86_64, entry_field(|reflect|::parameter(|imports|::X64Imports::next_event::table)));
     Build::bind_native::<|imports|::X64Imports::peek_event>(builder, linux_x86_64, entry_field(|reflect|::parameter(|imports|::X64Imports::peek_event::table)));
@@ -219,6 +231,11 @@ machine configure<'selection>(
         builder,
         linux_arm64,
         entry_field(|reflect|::parameter(|imports|::Arm64Imports::query_pointer::table))
+    );
+    Build::bind_native::<|imports|::Arm64Imports::translate_coordinates>(
+        builder,
+        linux_arm64,
+        entry_field(|reflect|::parameter(|imports|::Arm64Imports::translate_coordinates::table))
     );
     Build::bind_native::<|imports|::Arm64Imports::randr_query>(
         builder,
@@ -356,6 +373,11 @@ machine configure<'selection>(
         entry_field(|reflect|::parameter(|imports|::Arm64Imports::map_window::table))
     );
     Build::bind_native::<|imports|::Arm64Imports::flush>(builder, linux_arm64, entry_field(|reflect|::parameter(|imports|::Arm64Imports::flush::table)));
+    Build::bind_native::<|imports|::Arm64Imports::connection_number>(
+        builder,
+        linux_arm64,
+        entry_field(|reflect|::parameter(|imports|::Arm64Imports::connection_number::table))
+    );
     Build::bind_native::<|imports|::Arm64Imports::pending>(builder, linux_arm64, entry_field(|reflect|::parameter(|imports|::Arm64Imports::pending::table)));
     Build::bind_native::<|imports|::Arm64Imports::next_event>(
         builder,

@@ -57,6 +57,7 @@ public machine linux_main()
     blocks?
     terminates?
 {
+    check_overlap();
     check_configure();
     check_window_requests();
     check_buffer_scale();
@@ -73,7 +74,7 @@ public machine linux_main()
         96,
         80,
         60
-    ) && |api|::WindowHost::present(@mutable window, @pixels[..]);
+    ) && blocks? check_wait(@window) && adjust_mapped(@mutable window) && |api|::WindowHost::present(@mutable window, @pixels[..]);
     |api|::WindowHost::close(@mutable window);
     transition adjusted && window.backend == 0 && window.x11_bridge == 0 && window.x11_randr == 0 && window.x11_screen == 0 {
         true -> {},
@@ -377,9 +378,93 @@ machine check_monitor(
     result
 }
 
+machine check_wait(
+    window: @|api|::Window
+) -> bool8
+    blocks?
+{
+    let rejected: bool8 = !(blocks? |linux|::x11_wait_for(window, -1));
+    let waited: bool8 = blocks? |linux|::x11_wait_for(window, 5);
+    rejected && waited == (window.backend == 2)
+}
+
+machine check_overlap()
+    crashes? Trap
+{
+    let monitor: |randr|::Monitor = |randr|::Monitor { left: -320, top: -120, width: 320, height: 240, .. };
+    let partial: |api|::WindowBounds = |api|::WindowBounds { left: -80, top: 100, width: 200, height: 40 };
+    let adjacent: |api|::WindowBounds = |api|::WindowBounds { left: 0, top: -120, width: 320, height: 240 };
+    let large: |randr|::Monitor = |randr|::Monitor {
+        left: 2147483647,
+        top: -2147483648,
+        width: 4294967295,
+        height: 4294967295,
+        ..
+    };
+    let full: |api|::WindowBounds = |api|::WindowBounds {
+        left: large.left,
+        top: large.top,
+        width: large.width,
+        height: large.height
+    };
+    let clipped: u64 = |randr|::overlap_area(@monitor, partial);
+    let empty: u64 = |randr|::overlap_area(@monitor, adjacent);
+    let maximum: u64 = |randr|::overlap_area(@large, full);
+    transition clipped == 1600 && empty == 0 && maximum == 18446744065119617025 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine adjust_mapped(
+    window: @mutable |api|::Window
+) -> bool8
+    terminates?
+{
+    let monitor: |randr|::Monitor = |linux|::x11_client_monitor(window);
+    let origin: |randr|::Position = |randr|::Position::Point { x: monitor.left, y: monitor.top };
+    let expected: bool8 = check_monitor(window, @monitor, origin);
+    let rejected: bool8 = !|linux|::x11_request_resize(window, 0, 90, 80, 60) && !|linux|::x11_request_resize(window, 144, 90, 80, 91);
+    let requested: bool8 = |linux|::x11_request_resize(window, 144, 90, 80, 60);
+    let pending: bool8 = window.client_width == 160 && window.client_height == 120 && window.minimum_width == 80 && window.minimum_height == 60
+        && window.width == 128 && window.height == 96;
+    // Bare Xvfb has no window manager to override the requested size.
+    // A synchronous translation orders the pending ConfigureNotify.
+    let after: |randr|::Monitor = |linux|::x11_client_monitor(window);
+    mutable setting: [u8; 1];
+    let server: |arguments|::EnvironmentRead = |arguments|::ProcessEnvironmentReader::read_variable("OMEGA_TEST_X11_RANDR", @mutable setting[..]);
+    transition {
+        !expected || !rejected || after.width != monitor.width -> false,
+        window.backend != 2 -> !requested && monitor.width == 0,
+        !requested || !pending -> false,
+        server in |arguments|::EnvironmentRead::Missing -> true,
+        _ -> configured(window, 32)
+    }
+
+    machine configured(
+        window: @mutable |api|::Window,
+        remaining: u32
+    ) -> bool8
+        terminates?
+    {
+        mutable event: |api|::Event;
+        let polled: bool8 = |api|::WindowHost::poll(window, @mutable event);
+        transition {
+            polled && event.kind == |api|::RESIZED && event.width == 144 && event.height == 90 ->
+                window.client_width == 144 && window.client_height == 90 && window.width == 128 && window.height == 96,
+            remaining == 0 -> false,
+            _ -> configured(window, remaining - 1)
+        }
+    }
+}
+
 machine adjust_hidden(
     window: @mutable |api|::Window
 ) -> bool8 {
+    let hidden: |randr|::Monitor = |linux|::x11_client_monitor(window);
+    let rejected: bool8 = !|linux|::x11_request_resize(window, 160, 120, 100, 75);
     let pointer: |randr|::Position = |linux|::x11_pointer_position(window);
     let monitor: |randr|::Monitor = |linux|::x11_monitor(window, pointer);
     let origin: |randr|::Position = |randr|::Position::Point { x: monitor.left, y: monitor.top };
@@ -390,7 +475,7 @@ machine adjust_hidden(
     let settings_length: u64 = |linux|::x11_settings(window, @mutable settings[..]);
     let length: u64 = |linux|::x11_default(window, "Xft\0", "dpi\0", @mutable value[..]);
     let outcome: bool8 = match {
-        !expected -> false,
+        !expected || !rejected || hidden.width != 0 -> false,
         window.backend != 2 && (monitor.width != 0 || window.x11_randr != 0 || pointer in |randr|::Position::Point) -> false,
         monitor.width > 0 && (!contains_origin || window.x11_randr == 0) -> false,
         monitor.width == 0 && (contains_origin || monitor.height != 0) -> false,
