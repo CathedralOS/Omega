@@ -2406,3 +2406,376 @@ public machine prepare_response(
     };
     ready
 }
+
+// ============================================================================
+// Contained Execution Policy & Retained Artifact Bundle Adapters
+// (1:1 with `source-rust/application/src/execution/{contained,retained_artifacts}.rs`)
+// ============================================================================
+
+public const CONTAINED_OUTPUT_STDOUT_BYTES: u64 = 16777216u64;
+public const CONTAINED_OUTPUT_STDERR_BYTES: u64 = 16777216u64;
+public const CONTAINED_OUTPUT_COMBINED_BYTES: u64 = 33554432u64;
+public const CONTAINED_LIVE_STORAGE_CELLS: u64 = 4194304u64;
+public const CONTAINED_LIVE_PAYLOAD_BYTES: u64 = 268435456u64;
+public const CONTAINED_LIVE_WAIT_NANOSECONDS: u64 = 60000000000u64;
+
+public const CONTAINED_FS_ACCESS_NONE: u8 = 0u8;
+public const CONTAINED_FS_ACCESS_READ_ONLY: u8 = 1u8;
+public const CONTAINED_FS_ACCESS_READ_WRITE: u8 = 2u8;
+
+public const CONTAINED_NATIVE_SERVICES_UNPROVIDED: u8 = 0u8;
+public const CONTAINED_DOMAIN_EXIT_ISOLATED: u8 = 1u8;
+public const CONTAINED_MEMORY_ORDERING_PRIVATE_SEQ: u8 = 1u8;
+
+public const CONTAINED_ERR_NONE: u8 = 0u8;
+public const CONTAINED_ERR_ZERO_WORK_BUDGET: u8 = 1u8;
+public const CONTAINED_ERR_NATIVE_PROVIDER_FORBIDDEN: u8 = 2u8;
+public const CONTAINED_ERR_NATIVE_SERVICES_FORBIDDEN: u8 = 3u8;
+public const CONTAINED_ERR_DOMAIN_EXIT_FORBIDDEN: u8 = 4u8;
+public const CONTAINED_ERR_MEMORY_ORDERING_FORBIDDEN: u8 = 5u8;
+public const CONTAINED_ERR_OUTPUT_LIMITS_EXCEEDED: u8 = 6u8;
+public const CONTAINED_ERR_STORAGE_LIMITS_EXCEEDED: u8 = 7u8;
+public const CONTAINED_ERR_WAIT_CEILING_EXCEEDED: u8 = 8u8;
+public const CONTAINED_ERR_MISSING_WORKING_DIR: u8 = 9u8;
+
+public data ContainedOutputLimits [copy] {
+    stdout_bytes: u64;
+    stderr_bytes: u64;
+    combined_bytes: u64;
+}
+
+public data ContainedSponsorLimits [copy] {
+    work_budget: u64;
+    max_invocations: u64;
+    max_steps_per_frame: u64;
+    max_depth: u64;
+    live_storage_cells: u64;
+    live_payload_bytes: u64;
+    peak_storage_cells: u64;
+    peak_payload_bytes: u64;
+}
+
+public data ContainedExecutionRequest [copy] {
+    has_native_provider: bool8;
+    native_services_mode: u8;
+    domain_exit_mode: u8;
+    memory_ordering_mode: u8;
+    has_explicit_directory_mappings: bool8;
+    default_root_access: u8;
+    output_limits: ContainedOutputLimits;
+    sponsor_limits: ContainedSponsorLimits;
+    remaining_wait_nanoseconds: u64;
+}
+
+public data ContainedPlanOutcome [copy] {
+    ok: bool8;
+    error_code: u8;
+    request: ContainedExecutionRequest;
+}
+
+public machine default_contained_output_limits(
+) -> ContainedOutputLimits
+    reaches none
+{
+    ContainedOutputLimits {
+        stdout_bytes: CONTAINED_OUTPUT_STDOUT_BYTES,
+        stderr_bytes: CONTAINED_OUTPUT_STDERR_BYTES,
+        combined_bytes: CONTAINED_OUTPUT_COMBINED_BYTES
+    }
+}
+
+public machine build_contained_execution_request(
+    psi_work_budget: u64,
+    has_explicit_directory_mappings: bool8,
+    has_working_directory: bool8
+) -> ContainedPlanOutcome
+    reaches none
+{
+    let empty_req: ContainedExecutionRequest = ContainedExecutionRequest { .. };
+    let outcome: ContainedPlanOutcome = match {
+        psi_work_budget == 0u64 -> ContainedPlanOutcome {
+                ok: false,
+                error_code: CONTAINED_ERR_ZERO_WORK_BUDGET,
+                request: empty_req
+            },
+        !has_explicit_directory_mappings && !has_working_directory ->
+            ContainedPlanOutcome {
+                ok: false,
+                error_code: CONTAINED_ERR_MISSING_WORKING_DIR,
+                request: empty_req
+            },
+        _ -> {
+            let root_access: u8 = match has_explicit_directory_mappings {
+                true -> CONTAINED_FS_ACCESS_NONE,
+                false -> CONTAINED_FS_ACCESS_READ_WRITE
+            };
+            let request: ContainedExecutionRequest = ContainedExecutionRequest {
+                has_native_provider: false,
+                native_services_mode: CONTAINED_NATIVE_SERVICES_UNPROVIDED,
+                domain_exit_mode: CONTAINED_DOMAIN_EXIT_ISOLATED,
+                memory_ordering_mode: CONTAINED_MEMORY_ORDERING_PRIVATE_SEQ,
+                has_explicit_directory_mappings: has_explicit_directory_mappings,
+                default_root_access: root_access,
+                output_limits: default_contained_output_limits(),
+                sponsor_limits: ContainedSponsorLimits {
+                    work_budget: psi_work_budget,
+                    max_invocations: 1u64,
+                    max_steps_per_frame: 1u64,
+                    max_depth: 1u64,
+                    live_storage_cells: CONTAINED_LIVE_STORAGE_CELLS,
+                    live_payload_bytes: CONTAINED_LIVE_PAYLOAD_BYTES,
+                    peak_storage_cells: CONTAINED_LIVE_STORAGE_CELLS,
+                    peak_payload_bytes: CONTAINED_LIVE_PAYLOAD_BYTES
+                },
+                remaining_wait_nanoseconds: CONTAINED_LIVE_WAIT_NANOSECONDS
+            };
+            ContainedPlanOutcome { ok: true, error_code: CONTAINED_ERR_NONE, request: request }
+        }
+    };
+    outcome
+}
+
+public machine validate_contained_execution_request(
+    request: ContainedExecutionRequest
+) -> u8
+    reaches none
+{
+    let output_exceeded: bool8 = request.output_limits.stdout_bytes > CONTAINED_OUTPUT_STDOUT_BYTES || request.output_limits.stderr_bytes > CONTAINED_OUTPUT_STDERR_BYTES
+        || request.output_limits.combined_bytes > CONTAINED_OUTPUT_COMBINED_BYTES;
+    let storage_exceeded: bool8 = request.sponsor_limits.max_invocations == 0u64 || request.sponsor_limits.max_steps_per_frame == 0u64 || request.sponsor_limits.max_depth == 0u64
+        || request.sponsor_limits.live_storage_cells > CONTAINED_LIVE_STORAGE_CELLS || request.sponsor_limits.live_payload_bytes > CONTAINED_LIVE_PAYLOAD_BYTES
+        || request.sponsor_limits.peak_storage_cells > CONTAINED_LIVE_STORAGE_CELLS || request.sponsor_limits.peak_payload_bytes > CONTAINED_LIVE_PAYLOAD_BYTES;
+    transition {
+        request.sponsor_limits.work_budget == 0u64 -> CONTAINED_ERR_ZERO_WORK_BUDGET,
+        request.has_native_provider -> CONTAINED_ERR_NATIVE_PROVIDER_FORBIDDEN,
+        request.native_services_mode != CONTAINED_NATIVE_SERVICES_UNPROVIDED -> CONTAINED_ERR_NATIVE_SERVICES_FORBIDDEN,
+        request.domain_exit_mode != CONTAINED_DOMAIN_EXIT_ISOLATED -> CONTAINED_ERR_DOMAIN_EXIT_FORBIDDEN,
+        request.memory_ordering_mode != CONTAINED_MEMORY_ORDERING_PRIVATE_SEQ -> CONTAINED_ERR_MEMORY_ORDERING_FORBIDDEN,
+        output_exceeded -> CONTAINED_ERR_OUTPUT_LIMITS_EXCEEDED,
+        storage_exceeded -> CONTAINED_ERR_STORAGE_LIMITS_EXCEEDED,
+        request.remaining_wait_nanoseconds > CONTAINED_LIVE_WAIT_NANOSECONDS -> CONTAINED_ERR_WAIT_CEILING_EXCEEDED,
+        !request.has_explicit_directory_mappings && request.default_root_access != CONTAINED_FS_ACCESS_READ_WRITE -> CONTAINED_ERR_MISSING_WORKING_DIR,
+        _ -> CONTAINED_ERR_NONE
+    }
+}
+
+public const RETAINED_IDENTITY_BYTES_LEN: u64 = 66u64;
+public const RETAINED_RECEIVER_BYTES_LEN: u64 = 98u64;
+
+public const RETAINED_ERR_NONE: u8 = 0u8;
+public const RETAINED_ERR_MISSING_ARTIFACT: u8 = 1u8;
+public const RETAINED_ERR_INVALID_VOCABULARY: u8 = 2u8;
+public const RETAINED_ERR_ZERO_IDENTITY: u8 = 3u8;
+public const RETAINED_ERR_BUFFER_TOO_SMALL: u8 = 4u8;
+public const RETAINED_ERR_EMPTY_CONTROL: u8 = 5u8;
+public const RETAINED_ERR_RECEIVER_MISMATCH: u8 = 6u8;
+public const RETAINED_ERR_MISSING_RECEIVER_LOCK: u8 = 7u8;
+
+public data RetainedBundleMetadata [copy] {
+    vocabulary_marker: u16;
+    program_fingerprint: [u8; 32];
+    manifest_identity: [u8; 32];
+    has_receiver_lock: bool8;
+    receiver_lock: [u8; 32];
+}
+
+public data RetainedEncodeOutcome [copy] {
+    ok: bool8;
+    error_code: u8;
+    bytes_written: u64;
+}
+
+machine digest_nonzero_32(
+    digest: @[u8]
+) -> bool8
+    requires digest.length == 32u64
+    reaches none
+{
+    scan_nonzero(digest, 0u64)
+
+    machine scan_nonzero(
+        bytes: @[u8],
+        idx: u64
+    ) -> bool8
+        requires bytes.length == 32u64 && idx <= 32u64
+        reaches none
+        terminates by 32u64 - idx
+    {
+        transition {
+            idx == 32u64 -> false,
+            bytes[idx] != 0u8 -> true,
+            _ -> scan_nonzero(bytes, idx + 1u64)
+        }
+    }
+}
+
+machine copy_fixed_32(
+    dest: @mutable [u8],
+    dest_offset: u64,
+    src: @[u8]
+)
+    requires src.length == 32u64 && dest_offset <= dest.length && dest.length - dest_offset >= 32u64
+    reaches none
+{
+    copy_step(dest, dest_offset, src, 0u64);
+
+    machine copy_step(
+        target: @mutable [u8],
+        base: u64,
+        source: @[u8],
+        idx: u64
+    )
+        requires source.length == 32u64 && base <= target.length && target.length - base >= 32u64 && idx <= 32u64
+        reaches none
+        terminates by 32u64 - idx
+    {
+        match idx == 32u64 {
+            true -> {},
+            false -> {
+                target [base + idx] = source[idx];
+                copy_step(target, base, source, idx + 1u64)
+            }
+        };
+    }
+}
+
+machine bytes_equal_range(
+    left: @[u8],
+    right: @[u8],
+    count: u64
+) -> bool8
+    requires count <= left.length && count <= right.length
+    reaches none
+{
+    cmp_step(left, right, count, 0u64)
+
+    machine cmp_step(
+        a: @[u8],
+        b: @[u8],
+        limit: u64,
+        idx: u64
+    ) -> bool8
+        requires limit <= a.length && limit <= b.length && idx <= limit
+        reaches none
+        terminates by limit - idx
+    {
+        transition {
+            idx == limit -> true,
+            a[idx] != b[idx] -> false,
+            _ -> cmp_step(a, b, limit, idx + 1u64)
+        }
+    }
+}
+
+public machine encode_retained_psi_identity(
+    meta: RetainedBundleMetadata,
+    out: @mutable [u8]
+) -> RetainedEncodeOutcome
+    reaches none
+{
+    let outcome: RetainedEncodeOutcome = match {
+        meta.vocabulary_marker == 0u16 -> RetainedEncodeOutcome {
+                ok: false,
+                error_code: RETAINED_ERR_INVALID_VOCABULARY,
+                bytes_written: 0u64
+            },
+        !digest_nonzero_32(@meta.program_fingerprint[..]) || !digest_nonzero_32(@meta.manifest_identity[..]) ->
+            RetainedEncodeOutcome {
+                ok: false,
+                error_code: RETAINED_ERR_ZERO_IDENTITY,
+                bytes_written: 0u64
+            },
+        out.length < RETAINED_IDENTITY_BYTES_LEN -> RetainedEncodeOutcome {
+                ok: false,
+                error_code: RETAINED_ERR_BUFFER_TOO_SMALL,
+                bytes_written: 0u64
+            },
+        _ -> {
+            out[0] = (meta.vocabulary_marker & 255u16) as u8;
+            out[1] = ((meta.vocabulary_marker >> 8u16) & 255u16) as u8;
+            copy_fixed_32(out, 2u64, @meta.program_fingerprint[..]);
+            copy_fixed_32(out, 34u64, @meta.manifest_identity[..]);
+            RetainedEncodeOutcome {
+                ok: true,
+                error_code: RETAINED_ERR_NONE,
+                bytes_written: RETAINED_IDENTITY_BYTES_LEN
+            }
+        }
+    };
+    outcome
+}
+
+public machine encode_retained_psi_receiver(
+    meta: RetainedBundleMetadata,
+    out: @mutable [u8]
+) -> RetainedEncodeOutcome
+    reaches none
+{
+    let outcome: RetainedEncodeOutcome = match {
+        !meta.has_receiver_lock -> RetainedEncodeOutcome {
+                ok: false,
+                error_code: RETAINED_ERR_MISSING_RECEIVER_LOCK,
+                bytes_written: 0u64
+            },
+        !digest_nonzero_32(@meta.receiver_lock[..]) -> RetainedEncodeOutcome {
+                ok: false,
+                error_code: RETAINED_ERR_ZERO_IDENTITY,
+                bytes_written: 0u64
+            },
+        out.length < RETAINED_RECEIVER_BYTES_LEN -> RetainedEncodeOutcome {
+                ok: false,
+                error_code: RETAINED_ERR_BUFFER_TOO_SMALL,
+                bytes_written: 0u64
+            },
+        _ -> {
+            let prefix: RetainedEncodeOutcome = encode_retained_psi_identity(meta, out);
+            match !prefix.ok {
+                true -> prefix,
+                false -> {
+                    copy_fixed_32(out, RETAINED_IDENTITY_BYTES_LEN, @meta.receiver_lock[..]);
+                    RetainedEncodeOutcome {
+                        ok: true,
+                        error_code: RETAINED_ERR_NONE,
+                        bytes_written: RETAINED_RECEIVER_BYTES_LEN
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine validate_retained_bundle_outputs(
+    meta: RetainedBundleMetadata,
+    identity_bytes: @[u8],
+    has_receiver_bytes: bool8,
+    receiver_bytes: @[u8],
+    control_bytes: @[u8],
+    oterm_bytes: @[u8]
+) -> u8
+    reaches none
+{
+    mutable expected_identity: [u8; 66];
+    let id_enc: RetainedEncodeOutcome = encode_retained_psi_identity(meta, @mutable expected_identity[..]);
+    let status: u8 = match {
+        !id_enc.ok -> id_enc.error_code,
+        oterm_bytes.length == 0u64 -> RETAINED_ERR_MISSING_ARTIFACT,
+        control_bytes.length == 0u64 -> RETAINED_ERR_EMPTY_CONTROL,
+        identity_bytes.length != RETAINED_IDENTITY_BYTES_LEN -> RETAINED_ERR_BUFFER_TOO_SMALL,
+        !bytes_equal_range(identity_bytes, @expected_identity[..], RETAINED_IDENTITY_BYTES_LEN) -> RETAINED_ERR_RECEIVER_MISMATCH,
+        meta.has_receiver_lock && !has_receiver_bytes -> RETAINED_ERR_MISSING_RECEIVER_LOCK,
+        !meta.has_receiver_lock && has_receiver_bytes -> RETAINED_ERR_RECEIVER_MISMATCH,
+        has_receiver_bytes -> {
+            mutable expected_receiver: [u8; 98];
+            let rec_enc: RetainedEncodeOutcome = encode_retained_psi_receiver(meta, @mutable expected_receiver[..]);
+            match {
+                !rec_enc.ok -> rec_enc.error_code,
+                receiver_bytes.length != RETAINED_RECEIVER_BYTES_LEN -> RETAINED_ERR_BUFFER_TOO_SMALL,
+                !bytes_equal_range(receiver_bytes, @expected_receiver[..], RETAINED_RECEIVER_BYTES_LEN) -> RETAINED_ERR_RECEIVER_MISMATCH,
+                _ -> RETAINED_ERR_NONE
+            }
+        },
+        _ -> RETAINED_ERR_NONE
+    };
+    status
+}
