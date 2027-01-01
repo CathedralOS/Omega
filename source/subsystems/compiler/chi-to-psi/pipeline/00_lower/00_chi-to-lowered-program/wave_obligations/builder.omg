@@ -3181,6 +3181,26 @@ machine maybe_emit_fixed_array_extent(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
+    maybe_emit_fixed_array_extent_at_point(
+        program,
+        |lp_obl|::ProgramPoint {
+            kind: |lp_obl|::PT_BLOCK_ENTRY,
+            primary_id: entry_block as u64,
+            action_ordinal: 0u32
+        },
+        coll_place,
+        coll_type_id
+    )
+}
+
+machine maybe_emit_fixed_array_extent_at_point(
+    program: @mutable |lowered_program|::LoweredProgram,
+    available_from: |lp_obl|::ProgramPoint,
+    coll_place: u32,
+    coll_type_id: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
     let inner_ty: u32 = peel_ref_type_once(@program.types.pool, coll_type_id);
     let outcome: bool8 = match coll_place == 0u32 || inner_ty == 0u32 {
         true -> true,
@@ -3207,11 +3227,7 @@ machine maybe_emit_fixed_array_extent(
                     eq_p != |sa|::SYMBOLIC_NONE && |lp_know|::knowledge_table_push(
                         @mutable program.wave_tables.knowledge,
                         eq_p,
-                        |lp_obl|::ProgramPoint {
-                            kind: |lp_obl|::PT_BLOCK_ENTRY,
-                            primary_id: entry_block as u64,
-                            action_ordinal: 0u32
-                        },
+                        available_from,
                         |lp_val|::Justification {
                             kind: |lp_val|::JUST_FORMAL_TYPE,
                             primary_id: coll_place as u64,
@@ -15609,7 +15625,7 @@ machine build_machine_with_scratch(
                     false -> mapped
                 };
                 let fr_arr_base_ok: bool8 = match eff_proj_ok && op == |lowered_program|::OP_FIELD_READ && eff_proj_place != 0u32 {
-                    true -> maybe_emit_fixed_array_extent(program, block_id, eff_proj_place, inst.type_id),
+                    true -> maybe_emit_fixed_array_extent_at_point(program, pt_after, eff_proj_place, inst.type_id),
                     false -> eff_proj_ok
                 };
                 let fr_arr_ok: bool8 = match fr_arr_base_ok && op == |lowered_program|::OP_FIELD_READ && eff_proj_place != 0u32 && nominal_data_symbol_for_type(
@@ -16454,7 +16470,7 @@ machine build_machine_with_scratch(
                     |dynamic_buffer|::as_slice::<u32>(@scratch.coll_obls)
                 );
                 let coll_ty: u32 = read_u32_map(@scratch.extra.inst_type_ids, inst.arg_a);
-                let arr_ok: bool8 = mapped && safe_obl != 0u32 && row_id != 0u32 && maybe_emit_fixed_array_extent(program, block_id, coll_place, coll_ty);
+                let arr_ok: bool8 = mapped && safe_obl != 0u32 && row_id != 0u32 && maybe_emit_fixed_array_extent_at_point(program, before, coll_place, coll_ty);
                 let win_ext_ok: bool8 = match arr_ok && op == |lowered_program|::OP_COLLECTION_WINDOW {
                     false -> arr_ok,
                     true ->
@@ -17329,7 +17345,7 @@ machine build_machine_with_scratch(
                 );
                 let eq: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable program.wave_tables.body_props, |sa|::PROP_NODE_EQUAL, val_term, ext_term);
                 let coll_ty_l: u32 = read_u32_map(@scratch.extra.inst_type_ids, inst.arg_a);
-                mapped && maybe_emit_fixed_array_extent(program, block_id, coll_place, coll_ty_l) && emit_op_semantics_fact(
+                mapped && maybe_emit_fixed_array_extent_at_point(program, before, coll_place, coll_ty_l) && emit_op_semantics_fact(
                     program,
                     @$scratch,
                     inst_id,

@@ -5215,3 +5215,134 @@ public machine test_boundary_call_does_not_collide_with_machine_spec_id_twins()
         out
     }
 }
+
+// Regression twin test for `materialize_entry` (`kind=12`) fixed-array extent survival:
+// - Positive twin: `OP_INDEX_WRITE` on a fixed-size array `[u8; 256]` after an earlier instruction
+//   in the same block MUST emit `JUST_FORMAL_TYPE` `VIEW_EXTENT == 256` at `before`
+//   (`PT_AFTER_OPERATION(prev_inst)`), not `PT_BLOCK_ENTRY`, so an intervening `@mutable` call
+//   earlier in the same block cannot invalidate it.
+// - Negative twin: `OP_INDEX_WRITE` on a non-fixed-array (`TYPE_U64`) MUST emit 0
+//   `JUST_FORMAL_TYPE` extent facts at its `before` point.
+public machine test_fixed_array_index_extent_emitted_at_operation_point_twins()
+    satisfies WaveObligationsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lowered_program|::lowered_program_create() {
+        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lowered_program|::LoweredProgramCreateOutcome::Ok { program as program_init } -> {
+            mutable program: |lowered_program|::LoweredProgram = move program_init;
+            |lowered_program|::init_lowered_program(@mutable program);
+
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_types|::FixedArrayLength>(
+                @mutable program.types.pool.lengths,
+                |lowered_types|::FixedArrayLength::Literal { value: 256u64 }
+            ));
+            assert_true(program.types.pool.lengths.length <= 1024u64);
+            program.types.pool.length_count = program.types.pool.lengths.length as u32;
+            let len_id: u32 = program.types.pool.length_count;
+            assert_true(|dynamic_buffer|::push_in_place::<u8>(@mutable program.types.pool.kind, |lowered_types|::TY_KIND_ARRAY));
+            assert_true(|dynamic_buffer|::push_in_place::<u32>(@mutable program.types.pool.data_a, |lowered_types|::TYPE_U8));
+            assert_true(|dynamic_buffer|::push_in_place::<u32>(@mutable program.types.pool.data_b, len_id));
+            assert_true(|dynamic_buffer|::push_in_place::<u32>(@mutable program.types.pool.data_c, 0u32));
+            assert_true(program.types.pool.kind.length <= 1024u64);
+            program.types.pool.count = program.types.pool.kind.length as u32;
+            let arr_ty: u32 = program.types.pool.count;
+            assert_true(arr_ty != |lowered_types|::TYPE_NONE);
+
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredLocal>(
+                @mutable program.locals,
+                |lowered_program|::LoweredLocal { type_id: arr_ty, .. }
+            ));
+            program.local_count = 1u32;
+
+            let b1: u32 = |lowered_program|::append_block(@mutable program);
+            assert_true(b1 == 1u32);
+            // Inst 1: load fixed array `[u8; 256]`
+            let arr_inst: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_LOAD_LOCAL, arr_ty, 1u32, 0u32, 0u64);
+            // Inst 2: const 0u64 index
+            let idx_val: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                b1,
+                |lowered_program|::OP_CONST_UINT,
+                |lowered_types|::TYPE_U64,
+                0u32,
+                0u32,
+                0u64
+            );
+            // Inst 3 (positive twin): OP_INDEX_WRITE on fixed `[u8; 256]` (`before` = PT_AFTER_OPERATION(idx_val))
+            let pos_write: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                b1,
+                |lowered_program|::OP_INDEX_WRITE,
+                |lowered_types|::TYPE_UNIT,
+                arr_inst,
+                idx_val,
+                0u64
+            );
+            // Inst 4 (negative twin): OP_INDEX_WRITE on non-array `TYPE_U64` (`before` = PT_AFTER_OPERATION(pos_write))
+            let neg_write: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                b1,
+                |lowered_program|::OP_INDEX_WRITE,
+                |lowered_types|::TYPE_UNIT,
+                idx_val,
+                idx_val,
+                0u64
+            );
+            assert_true(arr_inst != 0u32 && idx_val != 0u32 && pos_write != 0u32 && neg_write != 0u32);
+            |lowered_program|::set_block_terminator(@mutable program, b1, |lowered_program|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+
+            assert_true(|lowered_program|::append_machine(
+                @mutable program,
+                |lowered_program|::LoweredMachine {
+                    sym_id: 7801u32,
+                    spec_id: 7801u32,
+                    block_start: 0u32,
+                    block_count: 1u32,
+                    local_start: 0u32,
+                    local_count: 1u32,
+                    return_type: |lowered_types|::TYPE_UNIT,
+                    ..
+                }
+            ) == 1u32);
+
+            let res: |wave_builder|::WaveBuildOutcome = |wave_builder|::build_wave_tables(@mutable program, 0u64, 1u64);
+            assert_true(res.ok && res.machines_built == 1u32);
+
+            let knows: @[|lp_val|::KnowledgeRow] = |dynamic_buffer|::as_slice::<|lp_val|::KnowledgeRow>(@program.wave_tables.knowledge.rows);
+            let pos_hits: u64 = count_formal_type_after(knows, idx_val as u64, 0u64, 0u64);
+            let neg_hits: u64 = count_formal_type_after(knows, pos_write as u64, 0u64, 0u64);
+            assert_true(pos_hits == 1u64 && neg_hits == 0u64);
+
+            |lowered_program|::lowered_program_release(move program);
+        }
+    };
+
+    machine count_formal_type_after(
+        rows: @[|lp_val|::KnowledgeRow],
+        target_inst: u64,
+        cursor: u64,
+        acc: u64
+    ) -> u64
+        requires cursor <= rows.length
+        reaches none
+        terminates by rows.length - cursor
+    {
+        let out: u64 = match cursor == rows.length {
+            true -> acc,
+            false -> {
+                let r: |lp_val|::KnowledgeRow = rows[cursor];
+                let hit: bool8 = r.justification.kind == |lp_val|::JUST_FORMAL_TYPE && r.available_from.kind == |lp_obl|::PT_AFTER_OPERATION && r.available_from.primary_id == target_inst;
+                let next_acc: u64 = match hit {
+                    true -> acc +| 1u64,
+                    false -> acc
+                };
+                count_formal_type_after(rows, target_inst, cursor + 1u64, next_acc)
+            }
+        };
+        out
+    }
+}
