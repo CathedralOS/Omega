@@ -1,0 +1,211 @@
+// Accept only installed trait identities and members present in the checked
+// Product. A similarly named user trait confers no wire authority.
+use {build_evaluation_host_results}/wire_product.omg as wire;
+use {compiler_source_to_chi}/source_to_chi_envelope.omg as frontend;
+use {compiler_source_to_chi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {syntax_trees_text}/names/machine_declarations.omg as methods;
+use {syntax_trees_text}/types/types.omg as refs;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {prepared_source}/prepared_syntax_side_table.omg as prepared;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+machine installed(
+    table: @|symbols|::ResolvedSyntaxSideTable,
+    symbol: u32,
+    path: @[u8]
+) -> bool8 {
+    let parent: u32 = |symbols|::symbol_parent_get(table, (symbol as u64) -| 1);
+    let file: |symbols|::ModuleFile = |symbols|::declaration_file(table, parent);
+    symbol > 0 && symbol <= table.symbol_count && parent != 0 && file.scope == parent && file.owner in |symbols|::FileOwner::Toolchain && |symbols|::name_equals(
+        @table.names,
+        file.filename,
+        path
+    )
+}
+
+machine argument(
+    product: @|frontend|::Stage06Workspace,
+    position: u64
+) -> u32 {
+    let tables: @|refs|::TypeReferenceTable = @product.parsed.roots.tables.type_references;
+    let result_id: u32 = match position > 0 && position <= tables.arguments.length {
+        false -> 0,
+        true -> {
+            let handle: u64 = |refs|::tref_arguments_get(tables, position - 1).arena_index as u64;
+            match handle != 0 && handle <= product.resolved.type_syms.length {
+                true -> |symbols|::type_syms_get(@product.resolved, handle - 1),
+                false -> 0
+            }
+        }
+    };
+    result_id
+}
+
+machine realization(
+    product: @|frontend|::Stage06Workspace,
+    owner: u32,
+    index: u64,
+    limit: u64,
+    provenance: u8
+) -> u8
+    requires index <= limit
+    terminates by limit - index
+{
+    let next: u8 = match {
+        index == limit -> provenance,
+        owner == 0 || limit > product.parsed.roots.conformances.items.length || limit >(product.parsed.roots.conformances.used as u64) -> 0,
+        _ ->
+            match |methods|::conf_items_get(@product.parsed.roots.conformances, index) {
+                |methods|::ConformanceMember::Selection { .. } -> 0,
+                |methods|::ConformanceMember::Machine { declaration,.. } -> {
+                    let member: u32 = |symbols|::find_child_by_decl_and_kind(@product.resolved, owner, index as u32, |symbols|::KIND_MACHINE);
+                    let specialization: u32 = |prepared|::find_monomorphic_spec(@product.prepared.specs, member);
+                    let id: u64 = |ir|::find_machine_by_spec(@product.lowered, specialization) as u64;
+                    match {
+                        member == 0 || specialization == 0 || id == 0 || id > product.lowered.machines.length || id >(product.lowered.machine_count as u64) -> 0,
+                        _ -> {
+                            let body: |ir|::LoweredMachine = |ir|::machines_at(@product.lowered, id - 1);
+                            match {
+                                body.sym_id != member || body.spec_id != specialization -> 0,
+                                declaration.boundary || body.assembly_verbatim || provenance == |wire|::PROVIDER -> |wire|::PROVIDER,
+                                body.block_count != 0 || provenance == |wire|::DERIVED -> |wire|::DERIVED,
+                                _ -> |wire|::COMPILER
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    transition {
+        index == limit || next == 0 -> next,
+        _ -> realization(product, owner, index + 1, limit, next)
+    }
+}
+
+machine record(
+    product: @|frontend|::Stage06Workspace,
+    domain: u64,
+    first_page: bool8,
+    row: @mutable |wire|::Operand,
+    edges: @mutable |dynamic_buffer|::DynamicBuffer<|wire|::Migration>,
+    index: u64,
+    item: |methods|::ConformanceItem
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let table: @|symbols|::ResolvedSyntaxSideTable = @product.resolved;
+    let handle: u64 = item.trait_reference.arena_index as u64;
+    let subject: u32 = match handle != 0 && handle <= table.type_syms.length {
+        true -> |symbols|::type_syms_get(table, handle - 1),
+        false -> 0
+    };
+    let slot: u64 = (subject as u64) -| 1;
+    let name: u32 = |symbols|::symbol_name_get(table, slot);
+    let migration: bool8 = first_page && installed(table, subject, "wire/format_lineage.omg") && |symbols|::name_equals(@table.names, name, "FormatMigration");
+    let codec: bool8 = installed(table, subject, "wire/wire.omg");
+    let ok: bool8 = match {
+        !migration && !codec -> true,
+        handle == 0 || handle > product.parsed.roots.tables.type_references.nodes.length || |symbols|::symbol_kind_get(table, slot) != |symbols|::KIND_TRAIT ->
+            false,
+        _ ->
+            match |refs|::tref_nodes_get(@product.parsed.roots.tables.type_references, handle - 1) {
+                |refs|::TypeReferenceNode::Generic { arguments,.. } -> {
+                    let start: u64 = arguments.start.arena_index as u64;
+                    let first: u32 = argument(product, start);
+                    let second: u32 = argument(product, start +| 1);
+                    let owner: u32 = |symbols|::find_child_by_decl_and_kind(table, table.active_module, index as u32, |symbols|::KIND_CONFORMANCE);
+                    let offset: u64 = (item.members.start.arena_index as u64) -| 1;
+                    let stop: u64 = offset +| (item.members.count as u64);
+                    let proof: u8 = match offset < stop && item.members.start.arena_index != 0 {
+                        true -> realization(product, owner, offset, stop, |wire|::COMPILER),
+                        false -> 0
+                    };
+                    match {
+                        proof == 0 -> true,
+                        migration && arguments.count == 3 -> {
+                            let third: u32 = argument(product, start +| 2);
+                            let base: u64 = domain << 32u64;
+                            first != 0 && second != 0 && third != 0 && |dynamic_buffer|::push_in_place::<|wire|::Migration>(
+                                edges,
+                                |wire|::Migration {
+                                    lineage_symbol: base | (first as u64),
+                                    old_symbol: base | (second as u64),
+                                    new_symbol: base | (third as u64),
+                                    is_checked: true
+                                }
+                            )
+                        },
+                        !codec || arguments.count != 2 || second != row.symbol -> true,
+                        |symbols|::name_equals(@table.names, name, "Encode") -> {
+                            let canonical: bool8 = proof == |wire|::DERIVED && installed(table, first, "wire/compact_binary.omg");
+                            match !row.codec.has_checked_encode || canonical {
+                                true -> {
+                                    row.codec.has_checked_encode = true;
+                                    row.codec.encode_provenance = proof;
+                                    row.codec.canonical_proved = canonical;
+                                },
+                                false -> {}
+                            };
+                            true
+                        },
+                        _ -> {
+                            let kind: u8 = match {
+                                |symbols|::name_equals(@table.names, name, "PreservingDecode") -> |wire|::PRESERVING,
+                                |symbols|::name_equals(@table.names, name, "ProjectingDecode") -> |wire|::PROJECTING,
+                                |symbols|::name_equals(@table.names, name, "StrictDecode") -> |wire|::STRICT,
+                                _ -> 0
+                            };
+                            match kind > row.codec.decoder_kind {
+                                true -> {
+                                    row.codec.decoder_checked = true;
+                                    row.codec.decoder_kind = kind;
+                                    row.codec.decoder_provenance = proof;
+                                },
+                                false -> {}
+                            };
+                            true
+                        }
+                    }
+                },
+                _ -> false
+            }
+    };
+    ok
+}
+
+public machine capture(
+    product: @|frontend|::Stage06Workspace,
+    domain: u64,
+    first_page: bool8,
+    row: @mutable |wire|::Operand,
+    edges: @mutable |dynamic_buffer|::DynamicBuffer<|wire|::Migration>,
+    index: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    requires index <= product.parsed.roots.count
+    terminates by product.parsed.roots.count - index
+{
+    let ok: bool8 = match {
+        index == product.parsed.roots.count -> true,
+        index >= product.parsed.roots.items.length -> false,
+        _ ->
+            match |parser|::root_items_get(@product.parsed.roots, index) {
+                |parser|::Root::Conformance { declaration } -> record(product, domain, first_page, row, edges, index, declaration),
+                |parser|::Root::Data { .. } -> true,
+                |parser|::Root::Measure { .. } -> true,
+                |parser|::Root::Mathematical { .. } -> true,
+                |parser|::Root::Domain { .. } -> true,
+                |parser|::Root::Constant { .. } -> true,
+                |parser|::Root::Trait { .. } -> true,
+                |parser|::Root::Package { .. } -> true,
+                |parser|::Root::Machine { .. } -> true,
+                |parser|::Root::Use { .. } -> true
+            }
+    };
+    transition {
+        !ok || index == product.parsed.roots.count -> ok,
+        _ -> capture(product, domain, first_page, row, edges, index + 1)
+    }
+}

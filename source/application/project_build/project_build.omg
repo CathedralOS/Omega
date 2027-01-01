@@ -1,3 +1,5 @@
+use {build_evaluation_host_results}/wire_product.omg;
+use project_build/queries/wire_demands.omg;
 use commands/run/directories.omg as mapped;
 use commands/run/open_files.omg as handles;
 use commands/compile/validators.omg;
@@ -9833,6 +9835,73 @@ machine run_build_root_and_admit_in_slice(
     );
     // Resolve common Product declarations before tests or target selection
     // can release the Build pages that own their imports.
+    let wire_ok: bool8 = match {
+        project.execution.dependencies.host.roots.wire_count == 0 -> buffers.root_session.activation.wire_events.length == 0,
+        logical_path.length > manifest_path.length -> false,
+        _ ->
+            match outcome {
+                |plan_core|::BuildInputResult::Activation { result,.. } ->
+                    match result {
+                        |initial|::Invocation::Completed { destination,.. } ->
+                            match |applied|::admits_wire(
+                                    destination,
+                                    plan_request.is_successor,
+                                    project.execution.dependencies.host.artifact_only_requests != 0,
+                                    project.execution.dependencies.last_activation,
+                                    @project.execution.dependencies.host.roots,
+                                    @buffers.root_session.activation
+                                ) {
+                                false -> false,
+                                true ->
+                                    match |wire_product|::create() {
+                                        |wire_product|::Create::Failed -> false,
+                                        |wire_product|::Create::Ready { snapshot as owned } -> {
+                                            mutable snapshot: |wire_product|::Snapshot = move owned;
+                                            let verdict: |wire_product|::Verdict = blocks? |wire_demands|::resolve(
+                                                @mutable snapshot,
+                                                @buffers.root_session.activation,
+                                                |installed|::service_names(@buffers.root_session.published_names),
+                                                @workspace.parsed.roots,
+                                                @project.build_inputs,
+                                                @slabs.root,
+                                                @mutable buffers.child_packages,
+                                                @manifest_path[..manifest_path.length - logical_path.length],
+                                                inventory,
+                                                @mutable project.product,
+                                                subject_bytes,
+                                                @mutable project.child.inputs,
+                                                @mutable slabs.child,
+                                                @mutable project.query.imports
+                                            );
+                                            let accepted: bool8 = match verdict {
+                                                |wire_product|::Verdict::Invalid -> false,
+                                                |wire_product|::Verdict::Report { unmet } -> {
+                                                    let installed_report: bool8 = blocks? publish_wire_protocol_report_before_failure(
+                                                        directory,
+                                                        |dynamic_buffer|::as_slice::<u8>(@snapshot.report)
+                                                    );
+                                                    match {
+                                                        !installed_report -> |stderr|::ErrorConsole::write_line("omega: cannot publish 04_wire_protocols.txt"),
+                                                        unmet != 0 -> |wire_demands|::diagnose(unmet),
+                                                        _ -> {}
+                                                    };
+                                                    installed_report && unmet == 0
+                                                }
+                                            };
+                                            |wire_product|::release(move snapshot);
+                                            accepted
+                                        }
+                                    }
+                            },
+                        _ -> false
+                    },
+                _ -> false
+            }
+    };
+    match !wire_ok {
+        true -> |stderr|::ErrorConsole::write_line("omega: wire compatibility requires a valid root Build demand and checked Product evidence"),
+        false -> {}
+    };
     let export_status: |mathematical_exports|::Outcome = match project.execution.dependencies.host.roots.mathematics_exports == 0 {
         true -> |mathematical_exports|::Outcome::Accepted,
         false ->
@@ -9897,7 +9966,7 @@ machine run_build_root_and_admit_in_slice(
     app_request.run_tests = false;
     app_request.compare_tests = false;
     let is_named_package: bool8 = is_named_package_activation(outcome, project.execution.product_text.length);
-    let need_admit: bool8 = exports_ok && !selected && !(outcome in |plan_core|::BuildInputResult::SuccessorRefused) && !(plan_request.check_only
+    let need_admit: bool8 = wire_ok && exports_ok && !selected && !(outcome in |plan_core|::BuildInputResult::SuccessorRefused) && !(plan_request.check_only
         && !app_request.is_successor && !testing && is_named_package && project.execution.dependencies.host.roots.committed == 0);
     let admission: |local|::Admission = match need_admit {
         true ->
@@ -9914,7 +9983,7 @@ machine run_build_root_and_admit_in_slice(
         false -> |local|::Admission::NotApplication
     };
     BuildRootOutcome {
-        ok: exports_ok,
+        ok: wire_ok && exports_ok,
         outcome: outcome,
         selected: selected,
         admission: admission
@@ -11309,81 +11378,36 @@ machine publish_product(
     outcome
 }
 
-// Pre-failure publication hook for `<build_dir>/04_wire_protocols.txt`
-// (`wiki/spec/build/configuration.md#directional-wire-compatibility`):
-// writes the rendered directional wire compatibility report atomically via a
-// staged `.pending` file before unmet demands fail the build, and emits
-// nothing when no `Build::require_wire_compatibility` demands executed.
-public machine publish_wire_protocol_report_before_failure(
-    directory: @[u8],
-    windows: bool8,
-    has_wire_compatibility_demands: bool8,
-    report_bytes: @[u8]
+// Install one complete report before propagating any unmet demand.
+// Check without an explicit build directory has no publication destination.
+machine publish_wire_protocol_report_before_failure(
+    directory: @|output|::Directory,
+    report: @[u8]
 ) -> bool8
-    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
+    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
     blocks?
     terminates?
 {
-    let outcome: bool8 = match !has_wire_compatibility_demands || report_bytes.length == 0u64 {
-        true -> true,
-        false -> {
-            mutable pending_path: [u8; 4096];
-            mutable final_path: [u8; 4096];
-            let separator: @[u8] = match windows {
-                true -> "\\",
-                false -> "/"
-            };
-            let dir_end: u64 = |source_tools|::append_bytes(@mutable final_path[..], 0u64, directory);
-            let sep_end: u64 = |source_tools|::append_bytes(@mutable final_path[..], dir_end, separator);
-            let final_end: u64 = |source_tools|::append_bytes(@mutable final_path[..], sep_end, "04_wire_protocols.txt");
-
-            let p_dir_end: u64 = |source_tools|::append_bytes(@mutable pending_path[..], 0u64, directory);
-            let p_sep_end: u64 = |source_tools|::append_bytes(@mutable pending_path[..], p_dir_end, separator);
-            let pending_end: u64 = |source_tools|::append_bytes(@mutable pending_path[..], p_sep_end, ".04_wire_protocols.txt.pending");
-
-            let final_slice: @[u8] = @final_path[..final_end];
-            let pending_slice: @[u8] = @pending_path[..pending_end];
-            match directory.length > 0u64 && directory.length <= 4000u64 {
-                false -> false,
+    let host: u8 = |hosted|::HostTarget::profile();
+    let windows: bool8 = host == |targets|::PROFILE_WINDOWS_X64 || host == |targets|::PROFILE_WINDOWS_ARM64;
+    let published: bool8 = match directory.destination {
+        |output|::Destination::Native { directory_end,.. } ->
+            match directory_end > 0 && directory_end <= directory.storage.length && report.length != 0 {
                 true ->
-                    match final_end == directory.length + 22u64 && pending_end == directory.length + 31u64 {
-                        false -> false,
-                        true ->
-                            match |byte_obs|::no_nul(pending_slice) {
-                                false -> false,
-                                true ->
-                                    match |byte_obs|::no_nul(final_slice) {
-                                        false -> false,
-                                        true -> blocks? write_and_rename_wire_report(pending_slice, final_slice, report_bytes)
-                                    }
-                            }
-                    }
-            }
-        }
-    };
-    outcome
-}
-
-machine write_and_rename_wire_report(
-    pending_path: @[u8],
-    final_path: @[u8],
-    report_bytes: @[u8]
-) -> bool8
-    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
-    blocks?
-    terminates?
-    requires |byte_obs|::no_nul(pending_path)
-    requires |byte_obs|::no_nul(final_path)
-{
-    let outcome: bool8 = match blocks? |filesystem|::Filesystem::write_all(pending_path as + |fs_host|::Path, report_bytes) {
-        |filesystem|::UnitResult::Ok ->
-            match blocks? |filesystem|::Filesystem::rename(pending_path as + |fs_host|::Path, final_path as + |fs_host|::Path) {
-                |filesystem|::UnitResult::Ok -> true,
-                |filesystem|::UnitResult::Error { kind as _ } -> false
+                    blocks? |output|::publish_sidecar(
+                        @directory.storage[..directory_end],
+                        windows,
+                        "04_wire_protocols.txt",
+                        ".04_wire_protocols.txt.pending",
+                        report
+                    ),
+                false -> false
             },
-        |filesystem|::UnitResult::Error { kind as _ } -> false
+        |output|::Destination::Check { .. } -> report.length != 0,
+        |output|::Destination::Psi { .. } -> report.length != 0,
+        |output|::Destination::Refused { .. } -> false
     };
-    outcome
+    published
 }
 
 // Match save_shared_psi_with_quota. A failed target leaves no output,

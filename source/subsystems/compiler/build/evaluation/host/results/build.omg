@@ -9,6 +9,11 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "build_evaluation_host_results" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../planning/product" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../../source-to-chi/driver/compile_product/policy/product_declarations" })
+    );
     let vm_reach: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @vm_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/wire" }));

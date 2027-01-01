@@ -527,7 +527,7 @@ machine empty_child_bindings(
         && host.option_count == 0 && host.service_bytes == 0;
     let no_policy: bool8 = host.unsafe_enables == 0 && host.enabled_unsafe_atoms.bits == 0 && host.boundary_acceptances == 0 && host.representation_selections == 0
         && host.service_audits == 0 && buffers.service_audit_paths.length == 0 && host.service_exclusions == 0 && buffers.service_exclusion_paths.length == 0
-        && host.mathematics_exports == 0 && buffers.mathematics.length == 0;
+        && host.wire_count == 0 && buffers.wire_events.length == 0 && host.mathematics_exports == 0 && buffers.mathematics.length == 0;
     let no_bindings: bool8 = host.provider_sites == 0 && host.provider_count == 0 && buffers.providers.length == 0 && host.native_sites == 0 && host.native_count == 0
         && buffers.native_rows.length == 0;
     let no_groups: bool8 = host.group_sites == 0 && host.group_count == 0 && host.tags.count == 0 && host.tags.used == 0 && buffers.streams.slots.length == 0
@@ -560,8 +560,8 @@ public machine enforce_child_audit_policy(
         false ->
             |tickets|::returned_to(host, host.owner) && host.original.root != 0 && host.original.record_type != 0 && host.count == buffers.pairs.length
                 && host.issued == buffers.pending.length && (host.issued == 0 || host.count != 0) && host.service_exclusions == buffers.service_exclusion_paths.length
-                && host.mathematics_exports == buffers.mathematics.length && host.provider_count == buffers.providers.length && host.native_count == buffers.native_rows.length
-                && tickets_retired(|tickets|::pending_slice(buffers), 0)
+                && host.wire_count == buffers.wire_events.length && host.mathematics_exports == buffers.mathematics.length && host.provider_count == buffers.providers.length
+                && host.native_count == buffers.native_rows.length && tickets_retired(|tickets|::pending_slice(buffers), 0)
     };
     transition {
         host.service_audits != 0 -> LivePolicyOutcome::AuditServiceRefused {

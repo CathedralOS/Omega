@@ -1,3 +1,4 @@
+use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 // Commit the executed product and canonical settings before the caller reuses
 // its activation buffers. Keep the source selection and any registered rows.
 // Only the planner can validate the resulting manifest for a target.
@@ -228,4 +229,20 @@ public machine uses_default_proof_limit(
     plan: @|planner|::ValidatedBuildPlan
 ) -> bool8 {
     plan.evaluated_settings.proof_index_expansion_terms == |settings|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS
+}
+
+// A dependency or successor cannot impose compatibility obligations on its caller.
+public machine admits_wire(
+    destination: |product|::Destination,
+    successor: bool8,
+    artifact_only: bool8,
+    activation: u64,
+    host: @|tickets|::Activation,
+    buffers: @|tickets|::ActivationBuffers
+) -> bool8 {
+    let kind: u8 = product_kind(destination);
+    let supported: bool8 = destination in |product|::Destination::Unselected || kind == |planner|::PRODUCT_KIND_APPLICATION || kind == |planner|::PRODUCT_KIND_PACKAGE
+        || kind == |planner|::PRODUCT_KIND_SHARED_LIBRARY;
+    supported && !successor && !artifact_only && activation != 0 && host.owner.invocation == activation && |tickets|::returned_to(host, host.owner)
+        && host.wire_count == buffers.wire_events.length && host.wire_count <= host.consumed
 }

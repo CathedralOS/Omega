@@ -82,15 +82,11 @@ machine slice_contains_u64(
     requires cursor <= values.length
     terminates by values.length - cursor
 {
-    let outcome: bool8 = match cursor < values.length {
-        false -> false,
-        true ->
-            match values[cursor] == target {
-                true -> true,
-                false -> slice_contains_u64(values, target, cursor + 1u64)
-            }
-    };
-    outcome
+    transition {
+        cursor == values.length -> false,
+        values[cursor] == target -> true,
+        _ -> slice_contains_u64(values, target, cursor + 1)
+    }
 }
 
 machine find_field_by_number(
@@ -103,15 +99,11 @@ machine find_field_by_number(
     ensures result <= fields.length
     terminates by fields.length - cursor
 {
-    let outcome: u64 = match cursor < fields.length {
-        false -> fields.length,
-        true ->
-            match fields[cursor].number == number {
-                true -> cursor,
-                false -> find_field_by_number(fields, number, cursor + 1u64)
-            }
-    };
-    outcome
+    transition {
+        cursor == fields.length -> cursor,
+        fields[cursor].number == number -> cursor,
+        _ -> find_field_by_number(fields, number, cursor + 1)
+    }
 }
 
 machine field_has_duplicate_after(
@@ -123,15 +115,11 @@ machine field_has_duplicate_after(
     requires cursor <= fields.length
     terminates by fields.length - cursor
 {
-    let outcome: bool8 = match cursor < fields.length {
-        false -> false,
-        true ->
-            match fields[cursor].number == number {
-                true -> true,
-                false -> field_has_duplicate_after(fields, number, cursor + 1u64)
-            }
-    };
-    outcome
+    transition {
+        cursor == fields.length -> false,
+        fields[cursor].number == number -> true,
+        _ -> field_has_duplicate_after(fields, number, cursor + 1)
+    }
 }
 
 // Validates retired-number disjointness and member-number uniqueness for one
@@ -153,21 +141,16 @@ public machine validate_schema_disjointness(
         requires cursor <= members.length
         terminates by members.length - cursor
     {
-        let outcome: u8 = match cursor < members.length {
-            false -> REASON_SATISFIED,
-            true -> {
-                let member_number: u64 = members[cursor].number;
-                match slice_contains_u64(retired_ids, member_number, 0u64) {
-                    true -> REASON_RETIRED_COLLISION,
-                    false ->
-                        match field_has_duplicate_after(members, member_number, cursor + 1u64) {
-                            true -> REASON_DUPLICATE_MEMBER_NUMBER,
-                            false -> scan(members, retired_ids, cursor + 1u64)
-                        }
-                }
-            }
+        let reason: u8 = match {
+            cursor >= members.length -> REASON_SATISFIED,
+            slice_contains_u64(retired_ids, members[cursor].number, 0) -> REASON_RETIRED_COLLISION,
+            field_has_duplicate_after(members, members[cursor].number, cursor + 1) -> REASON_DUPLICATE_MEMBER_NUMBER,
+            _ -> REASON_SATISFIED
         };
-        outcome
+        transition {
+            cursor >= members.length || reason != REASON_SATISFIED -> reason,
+            _ -> scan(members, retired_ids, cursor + 1)
+        }
     }
 }
 
@@ -193,7 +176,7 @@ public machine evaluate_directional_decode(
 ) -> u8
     reaches none
 {
-    let outcome: u8 = match !receiver_codec.decoder_checked || receiver_codec.decoder_kind == DECODE_NONE {
+    let outcome: u8 = match !receiver_codec.decoder_checked || receiver_codec.decoder_kind == DECODE_NONE || receiver_codec.decoder_kind > DECODE_PRESERVING {
         true -> REASON_MISSING_DECODER,
         false -> {
             let sender_valid: u8 = validate_schema_disjointness(sender_fields, sender_retired);
@@ -227,26 +210,22 @@ public machine evaluate_directional_decode(
         requires cursor <= receiver.length
         terminates by receiver.length - cursor
     {
-        let verdict: u8 = match cursor < receiver.length {
+        let reason: u8 = match cursor < receiver.length {
             false -> REASON_SATISFIED,
             true -> {
-                let target_field: WireSchemaField = receiver[cursor];
-                let sender_pos: u64 = find_field_by_number(sender, target_field.number, 0u64);
-                match sender_pos < sender.length {
-                    true ->
-                        match field_types_compatible(sender[sender_pos], target_field) {
-                            true -> check_receiver_requirements(sender, receiver, cursor + 1u64),
-                            false -> REASON_TYPE_MISMATCH
-                        },
-                    false ->
-                        match target_field.is_optional {
-                            true -> check_receiver_requirements(sender, receiver, cursor + 1u64),
-                            false -> REASON_MISSING_REQUIRED_FIELD
-                        }
+                let field: WireSchemaField = receiver[cursor];
+                let position: u64 = find_field_by_number(sender, field.number, 0);
+                match {
+                    position < sender.length && !field_types_compatible(sender[position], field) -> REASON_TYPE_MISMATCH,
+                    position >= sender.length && !field.is_optional -> REASON_MISSING_REQUIRED_FIELD,
+                    _ -> REASON_SATISFIED
                 }
             }
         };
-        verdict
+        transition {
+            cursor >= receiver.length || reason != REASON_SATISFIED -> reason,
+            _ -> check_receiver_requirements(sender, receiver, cursor + 1)
+        }
     }
 
     machine check_sender_members(
@@ -260,23 +239,16 @@ public machine evaluate_directional_decode(
         requires cursor <= sender.length
         terminates by sender.length - cursor
     {
-        let verdict: u8 = match cursor < sender.length {
-            false -> REASON_SATISFIED,
-            true -> {
-                let number: u64 = sender[cursor].number;
-                match slice_contains_u64(receiver_retired_ids, number, 0u64) {
-                    true -> REASON_RETIRED_COLLISION,
-                    false -> {
-                        let receiver_pos: u64 = find_field_by_number(receiver, number, 0u64);
-                        match receiver_pos == receiver.length && reject_unknown {
-                            true -> REASON_STRICT_REJECTS_UNKNOWN,
-                            false -> check_sender_members(sender, receiver, receiver_retired_ids, reject_unknown, cursor + 1u64)
-                        }
-                    }
-                }
-            }
+        let reason: u8 = match {
+            cursor >= sender.length -> REASON_SATISFIED,
+            slice_contains_u64(receiver_retired_ids, sender[cursor].number, 0) -> REASON_RETIRED_COLLISION,
+            reject_unknown && find_field_by_number(receiver, sender[cursor].number, 0) == receiver.length -> REASON_STRICT_REJECTS_UNKNOWN,
+            _ -> REASON_SATISFIED
         };
-        verdict
+        transition {
+            cursor >= sender.length || reason != REASON_SATISFIED -> reason,
+            _ -> check_sender_members(sender, receiver, receiver_retired_ids, reject_unknown, cursor + 1)
+        }
     }
 }
 
@@ -317,149 +289,96 @@ public data MigrationReachResult [copy] {
     hops: u64;
 }
 
-data BfsRoundOutcome [copy] {
-    reachable: bool8;
-    hops: u64;
-    visited_count: u64;
+// The first column is keyed by edge, the remaining columns by queue slot.
+// A checked edge enters the queue once, so one row per edge suffices.
+public data Visit [copy] {
+    seen: bool8;
+    symbol: u64;
+    depth: u64;
 }
 
-// Pure bounded BFS reachability from `peer_symbol` to `local_symbol` using
-// ONLY checked `FormatMigration` edges matching `lineage_symbol` exactly.
 public machine find_migration_reachability(
     edges: @[MigrationEdge],
     lineage_symbol: u64,
     peer_symbol: u64,
-    local_symbol: u64
+    local_symbol: u64,
+    scratch: @mutable [Visit]
 ) -> MigrationReachResult
-    reaches none
+    requires scratch.length >= edges.length
 {
-    let outcome: MigrationReachResult = match peer_symbol == local_symbol {
-        true -> MigrationReachResult { reachable: true, hops: 0u64 },
-        false -> run_bfs(edges, lineage_symbol, peer_symbol, local_symbol)
-    };
-    outcome
-
-    machine run_bfs(
-        edge_list: @[MigrationEdge],
-        lineage: u64,
-        start_symbol: u64,
-        goal_symbol: u64
-    ) -> MigrationReachResult
-        reaches none
-    {
-        mutable visited: [u64; 64];
-        mutable dist: [u64; 64];
-        visited[0u64] = start_symbol;
-        dist[0u64] = 0u64;
-        let max_rounds: u64 = match edge_list.length <= 64u64 {
-            true -> edge_list.length,
-            false -> 64u64
-        };
-        relax_rounds(edge_list, lineage, goal_symbol, @mutable visited[..], @mutable dist[..], 1u64, 0u64, max_rounds)
+    clear(scratch, edges.length);
+    transition peer_symbol == local_symbol {
+        true -> MigrationReachResult { reachable: true, hops: 0 },
+        false -> search(edges, lineage_symbol, local_symbol, scratch, peer_symbol, 0, 0, 0)
     }
 
-    machine find_visited_slot(
-        visited: @[u64],
-        count: u64,
-        target: u64,
-        cursor: u64
+    machine clear(
+        rows: @mutable [Visit],
+        remaining: u64
+    )
+        requires remaining <= rows.length
+        terminates by remaining
+    {
+        match remaining > 0 {
+            true -> {
+                rows[remaining - 1].seen = false;
+            },
+            false -> {}
+        };
+        transition remaining > 0 {
+            true -> clear(rows, remaining - 1),
+            false -> {}
+        }
+    }
+
+    machine search(
+        edges: @[MigrationEdge],
+        lineage: u64,
+        goal: u64,
+        rows: @mutable [Visit],
+        current: u64,
+        depth: u64,
+        head: u64,
+        tail: u64
+    ) -> MigrationReachResult
+        requires edges.length <= rows.length && head <= tail && tail <= edges.length
+        terminates by edges.length - head
+    {
+        let next: u64 = expand(edges, lineage, rows, current, depth, tail, 0);
+        transition {
+            head >= next -> MigrationReachResult { reachable: false, hops: 0 },
+            rows[head].symbol == goal -> MigrationReachResult { reachable: true, hops: rows[head].depth },
+            _ -> search(edges, lineage, goal, rows, rows[head].symbol, rows[head].depth, head + 1, next)
+        }
+    }
+
+    machine expand(
+        edges: @[MigrationEdge],
+        lineage: u64,
+        rows: @mutable [Visit],
+        current: u64,
+        depth: u64,
+        tail: u64,
+        index: u64
     ) -> u64
-        reaches none
-        requires count <= visited.length && cursor <= count
-        ensures result <= count
-        terminates by count - cursor
+        requires edges.length <= rows.length && tail <= edges.length && index <= edges.length
+        ensures result <= edges.length
+        terminates by edges.length - index
     {
-        let found: u64 = match cursor < count {
-            false -> count,
-            true ->
-                match visited[cursor] == target {
-                    true -> cursor,
-                    false -> find_visited_slot(visited, count, target, cursor + 1u64)
-                }
+        let next: u64 = match {
+            index >= edges.length || tail >= edges.length -> tail,
+            !rows[index].seen && edges[index].is_checked && edges[index].lineage_symbol == lineage && edges[index].old_symbol == current -> {
+                rows[index].seen = true;
+                rows[tail].symbol = edges[index].new_symbol;
+                rows[tail].depth = depth +| 1;
+                tail + 1
+            },
+            _ -> tail
         };
-        found
-    }
-
-    machine relax_rounds(
-        edge_list: @[MigrationEdge],
-        lineage: u64,
-        goal_symbol: u64,
-        visited: @mutable [u64],
-        dist: @mutable [u64],
-        visited_count: u64,
-        round: u64,
-        max_rounds: u64
-    ) -> MigrationReachResult
-        reaches none
-        requires visited.length == 64u64 && dist.length == 64u64 && max_rounds <= 64u64 && round <= max_rounds && visited_count <= 64u64
-        terminates by max_rounds - round
-    {
-        let verdict: MigrationReachResult = match round < max_rounds {
-            false -> MigrationReachResult { reachable: false, hops: 0u64 },
-            true -> {
-                let step_result: BfsRoundOutcome = relax_edges(edge_list, lineage, goal_symbol, visited, dist, visited_count, round, 0u64);
-                match step_result.reachable {
-                    true -> MigrationReachResult { reachable: true, hops: step_result.hops },
-                    false -> relax_rounds(edge_list, lineage, goal_symbol, visited, dist, step_result.visited_count, round + 1u64, max_rounds)
-                }
-            }
-        };
-        verdict
-    }
-
-    machine relax_edges(
-        edge_list: @[MigrationEdge],
-        lineage: u64,
-        goal_symbol: u64,
-        visited: @mutable [u64],
-        dist: @mutable [u64],
-        visited_count: u64,
-        current_round: u64,
-        edge_cursor: u64
-    ) -> BfsRoundOutcome
-        reaches none
-        requires visited.length == 64u64 && dist.length == 64u64 && current_round < 64u64 && edge_cursor <= edge_list.length && visited_count <= 64u64
-        ensures result.visited_count <= 64u64
-        terminates by edge_list.length - edge_cursor
-    {
-        let verdict: BfsRoundOutcome = match edge_cursor < edge_list.length {
-            false -> BfsRoundOutcome { reachable: false, hops: 0u64, visited_count: visited_count },
-            true -> {
-                let edge: MigrationEdge = edge_list[edge_cursor];
-                match edge.is_checked && edge.lineage_symbol == lineage {
-                    false -> relax_edges(edge_list, lineage, goal_symbol, visited, dist, visited_count, current_round, edge_cursor + 1u64),
-                    true -> {
-                        let old_slot: u64 = find_visited_slot(@visited[..], visited_count, edge.old_symbol, 0u64);
-                        match old_slot < visited_count && dist[old_slot] == current_round {
-                            false -> relax_edges(edge_list, lineage, goal_symbol, visited, dist, visited_count, current_round, edge_cursor + 1u64),
-                            true -> {
-                                let next_hops: u64 = current_round + 1u64;
-                                match edge.new_symbol == goal_symbol {
-                                    true -> BfsRoundOutcome {
-                                            reachable: true,
-                                            hops: next_hops,
-                                            visited_count: visited_count
-                                        },
-                                    false -> {
-                                        let new_slot: u64 = find_visited_slot(@visited[..], visited_count, edge.new_symbol, 0u64);
-                                        let next_count: u64 = match new_slot == visited_count && visited_count < 64u64 {
-                                            true -> {
-                                                visited[visited_count] = edge.new_symbol;
-                                                dist[visited_count] = next_hops;
-                                                visited_count + 1u64
-                                            },
-                                            false -> visited_count
-                                        };
-                                        relax_edges(edge_list, lineage, goal_symbol, visited, dist, next_count, current_round, edge_cursor + 1u64)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        };
-        verdict
+        transition {
+            index >= edges.length || next >= edges.length -> next,
+            _ -> expand(edges, lineage, rows, current, depth, next, index + 1)
+        }
     }
 }
 
@@ -477,8 +396,10 @@ public machine evaluate_wire_demand(
     peer_retired: @[u64],
     local_codec: WireCodecEvidence,
     peer_codec: WireCodecEvidence,
-    migrations: @[MigrationEdge]
+    migrations: @[MigrationEdge],
+    scratch: @mutable [Visit]
 ) -> WireEvaluationOutcome
+    requires scratch.length >= migrations.length
     reaches none
 {
     let outcome: WireEvaluationOutcome = match edge_symbol == 0u64 || lineage_symbol == 0u64 || local_symbol == 0u64 || peer_symbol == 0u64 {
@@ -513,7 +434,7 @@ public machine evaluate_wire_demand(
                     let writable_reason: u8 = evaluate_directional_decode(local_fields, local_retired, peer_fields, peer_retired, peer_codec);
                     let preserve_reason: u8 = evaluate_preserve_unknown_fact(local_codec);
                     let canonical_reason: u8 = evaluate_canonical_fact(local_codec);
-                    let mig: MigrationReachResult = find_migration_reachability(migrations, lineage_symbol, peer_symbol, local_symbol);
+                    let mig: MigrationReachResult = find_migration_reachability(migrations, lineage_symbol, peer_symbol, local_symbol, scratch);
                     let migration_reason: u8 = match mig.reachable {
                         true -> REASON_SATISFIED,
                         false -> REASON_MIGRATION_MISSING
@@ -562,6 +483,26 @@ public machine evaluate_wire_demand(
     outcome
 }
 
+// Reasons remain independent of whether the caller requested the fact.
+public machine explanation(
+    reason: u8
+) -> @[u8] {
+    transition {
+        reason == REASON_SATISFIED -> "checked evidence satisfies the demand",
+        reason == REASON_MISSING_DECODER -> "no Stage 06 checked decoder conformance",
+        reason == REASON_RETIRED_COLLISION -> "retired member identity reused",
+        reason == REASON_DUPLICATE_MEMBER_NUMBER -> "duplicate member identity",
+        reason == REASON_MISSING_REQUIRED_FIELD -> "required receiver field missing",
+        reason == REASON_TYPE_MISMATCH -> "incompatible member type or presence",
+        reason == REASON_STRICT_REJECTS_UNKNOWN -> "StrictDecode rejects unknown members",
+        reason == REASON_STRICT_CANNOT_PRESERVE -> "StrictDecode cannot preserve unknown members",
+        reason == REASON_PROJECTING_CANNOT_PRESERVE -> "ProjectingDecode drops unknown members",
+        reason == REASON_CANONICAL_UNPROVED -> "no checked canonical encoding evidence",
+        reason == REASON_MIGRATION_MISSING -> "no directed checked FormatMigration path in this lineage",
+        _ -> "invalid wire evaluation reason"
+    }
+}
+
 machine append_bytes(
     out: @mutable [u8],
     cursor: u64,
@@ -584,14 +525,16 @@ machine append_bytes(
         ensures result <= destination.length
         terminates by source.length - src_cursor
     {
-        let next_pos: u64 = match src_cursor < source.length && dest_cursor < destination.length {
-            false -> dest_cursor,
+        match src_cursor < source.length && dest_cursor < destination.length {
             true -> {
                 destination[dest_cursor] = source[src_cursor];
-                copy_loop(destination, dest_cursor + 1u64, source, src_cursor + 1u64)
-            }
+            },
+            false -> {}
         };
-        next_pos
+        transition src_cursor < source.length && dest_cursor < destination.length {
+            true -> copy_loop(destination, dest_cursor + 1, source, src_cursor + 1),
+            false -> dest_cursor
+        }
     }
 }
 
@@ -600,7 +543,8 @@ machine append_fact_line(
     cursor: u64,
     fact_name: @[u8],
     demanded: bool8,
-    satisfied: bool8
+    satisfied: bool8,
+    reason: u8
 ) -> u64
     reaches none
     requires cursor <= out.length
@@ -613,10 +557,11 @@ machine append_fact_line(
         false -> append_bytes(out, after_name, " [omitted] ")
     };
     let after_verdict: u64 = match satisfied {
-        true -> append_bytes(out, after_demand, "SATISFIED\n"),
-        false -> append_bytes(out, after_demand, "UNMET\n")
+        true -> append_bytes(out, after_demand, "SATISFIED: "),
+        false -> append_bytes(out, after_demand, "UNMET: ")
     };
-    after_verdict
+    let detail: u64 = append_bytes(out, after_verdict, explanation(reason));
+    append_bytes(out, detail, "\n")
 }
 
 // Deterministic, zero-allocation `04_wire_protocols.txt` formatter writing all
@@ -631,13 +576,17 @@ public machine format_wire_protocol_report(
     reaches none
     ensures result <= out.length
 {
-    let pos0: u64 = append_bytes(out, 0u64, "# 04_wire_protocols.txt\n");
+    let pos0: u64 = 0u64;
     let pos1: u64 = append_bytes(out, pos0, "unknown_member_behavior: ");
-    let pos2: u64 = match local_codec.decoder_kind {
-        3u8 -> append_bytes(out, pos1, "Preserving\n"),
-        2u8 -> append_bytes(out, pos1, "Projecting\n"),
-        1u8 -> append_bytes(out, pos1, "Strict\n"),
-        _ -> append_bytes(out, pos1, "None\n")
+    let decoder: u8 = match local_codec.decoder_checked {
+        true -> local_codec.decoder_kind,
+        false -> DECODE_NONE
+    };
+    let pos2: u64 = match decoder {
+        3u8 -> append_bytes(out, pos1, "Preserving (retains unknown members in OpaqueWireRemainder)\n"),
+        2u8 -> append_bytes(out, pos1, "Projecting (drops unknown members)\n"),
+        1u8 -> append_bytes(out, pos1, "Strict (rejects unknown members)\n"),
+        _ -> append_bytes(out, pos1, "None (no checked local decoder)\n")
     };
     let pos3: u64 = append_bytes(out, pos2, "provenance: ");
     let pos4: u64 = match local_codec.decoder_provenance {
@@ -646,23 +595,53 @@ public machine format_wire_protocol_report(
         3u8 -> append_bytes(out, pos3, "Admitted(provider)\n"),
         _ -> append_bytes(out, pos3, "None\n")
     };
-    let pos5: u64 = append_bytes(out, pos4, "directional_facts:\n");
-    let pos6: u64 = append_fact_line(out, pos5, "Readable", (demanded_facts_mask & FACT_READABLE) != 0u8, (outcome.proved_facts_mask & FACT_READABLE) != 0u8);
-    let pos7: u64 = append_fact_line(out, pos6, "Writable", (demanded_facts_mask & FACT_WRITABLE) != 0u8, (outcome.proved_facts_mask & FACT_WRITABLE) != 0u8);
+    let canonical: u64 = match outcome.canonical_reason == REASON_SATISFIED {
+        true -> append_bytes(out, pos4, "canonicalization: proved\n"),
+        false -> append_bytes(out, pos4, "canonicalization: unproved\n")
+    };
+    let pos5: u64 = append_bytes(out, canonical, "directional_facts:\n");
+    let pos6: u64 = append_fact_line(
+        out,
+        pos5,
+        "Readable",
+        (demanded_facts_mask & FACT_READABLE) != 0u8,
+        (outcome.proved_facts_mask & FACT_READABLE) != 0u8,
+        outcome.readable_reason
+    );
+    let pos7: u64 = append_fact_line(
+        out,
+        pos6,
+        "Writable",
+        (demanded_facts_mask & FACT_WRITABLE) != 0u8,
+        (outcome.proved_facts_mask & FACT_WRITABLE) != 0u8,
+        outcome.writable_reason
+    );
     let pos8: u64 = append_fact_line(
         out,
         pos7,
         "PreserveUnknown",
         (demanded_facts_mask & FACT_PRESERVE_UNKNOWN) != 0u8,
-        (outcome.proved_facts_mask & FACT_PRESERVE_UNKNOWN) != 0u8
+        (outcome.proved_facts_mask & FACT_PRESERVE_UNKNOWN) != 0u8,
+        outcome.preserve_unknown_reason
     );
-    let pos9: u64 = append_fact_line(out, pos8, "Canonical", (demanded_facts_mask & FACT_CANONICAL) != 0u8, (outcome.proved_facts_mask & FACT_CANONICAL) != 0u8);
+    let pos9: u64 = append_fact_line(
+        out,
+        pos8,
+        "Canonical",
+        (demanded_facts_mask & FACT_CANONICAL) != 0u8,
+        (outcome.proved_facts_mask & FACT_CANONICAL) != 0u8,
+        outcome.canonical_reason
+    );
     let pos10: u64 = append_fact_line(
         out,
         pos9,
         "CompleteMigration",
         (demanded_facts_mask & FACT_COMPLETE_MIGRATION) != 0u8,
-        (outcome.proved_facts_mask & FACT_COMPLETE_MIGRATION) != 0u8
+        (outcome.proved_facts_mask & FACT_COMPLETE_MIGRATION) != 0u8,
+        outcome.complete_migration_reason
     );
-    pos10
+    transition pos10 < out.length {
+        true -> pos10,
+        false -> 0u64
+    }
 }

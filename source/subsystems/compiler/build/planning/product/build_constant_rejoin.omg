@@ -123,29 +123,16 @@ public machine rejoinable_const_index_rejoin(
         requires const_index.entry_count <= const_index.entries.length && entry_index <= const_index.entry_count
         terminates by const_index.entry_count - entry_index
     {
-        let result: RejoinLookupOutcome = match entry_index < const_index.entry_count {
-            false ->
-                match has_selected {
-                    true -> RejoinLookupOutcome { status: REJOIN_OK, const_ordinal: selected_ordinal },
-                    false -> RejoinLookupOutcome { status: REJOIN_ERR_DECLARATION_ABSENT, const_ordinal: 0u64 }
-                },
-            true -> {
-                let entry: RejoinableConstEntry = const_index.entries[entry_index];
-                let matches_entry: bool8 = entry.declaration_id == target_declaration_id && entry.is_const_symbol && entry.continues_capture;
-                match matches_entry {
-                    false -> scan_entries(const_index, target_declaration_id, entry_index + 1u64, has_selected, selected_ordinal),
-                    true ->
-                        match has_selected && selected_ordinal != entry.const_ordinal {
-                            true -> RejoinLookupOutcome {
-                                    status: REJOIN_ERR_AMBIGUOUS_DECLARATION,
-                                    const_ordinal: 0u64
-                                },
-                            false -> scan_entries(const_index, target_declaration_id, entry_index + 1u64, true, entry.const_ordinal)
-                        }
-                }
-            }
-        };
-        result
+        let matches_entry: bool8 = entry_index < const_index.entry_count && const_index.entries[entry_index].declaration_id == target_declaration_id
+            && const_index.entries[entry_index].is_const_symbol && const_index.entries[entry_index].continues_capture;
+        transition {
+            entry_index == const_index.entry_count && !has_selected -> RejoinLookupOutcome { status: REJOIN_ERR_DECLARATION_ABSENT, const_ordinal: 0 },
+            entry_index == const_index.entry_count -> RejoinLookupOutcome { status: REJOIN_OK, const_ordinal: selected_ordinal },
+            !matches_entry -> scan_entries(const_index, target_declaration_id, entry_index + 1, has_selected, selected_ordinal),
+            has_selected && selected_ordinal != const_index.entries[entry_index].const_ordinal ->
+                RejoinLookupOutcome { status: REJOIN_ERR_AMBIGUOUS_DECLARATION, const_ordinal: 0 },
+            _ -> scan_entries(const_index, target_declaration_id, entry_index + 1, true, const_index.entries[entry_index].const_ordinal)
+        }
     }
 }
 
@@ -185,11 +172,14 @@ public machine build_recheck_required(
                 let record: BuildConstantReadRecord = read_slice[read_index];
                 match !record.has_declaration || !record.is_toolchain_origin || record.folded_under_providers {
                     true -> true,
-                    false -> any_recheck_trigger(read_slice, read_count, read_index + 1u64)
+                    false -> false
                 }
             }
         };
-        found
+        transition {
+            read_index == read_count || found -> found,
+            _ -> any_recheck_trigger(read_slice, read_count, read_index + 1u64)
+        }
     }
 }
 
@@ -226,12 +216,15 @@ machine check_reads_well_formed(
                                 failing_index: read_index,
                                 failing_declaration_id: record.declaration_id
                             },
-                        false -> check_reads_well_formed(summary_folded_under_providers, reads, read_count, read_index + 1u64)
+                        false -> RejoinSettlementOutcome { status: REJOIN_OK, .. }
                     }
             }
         }
     };
-    outcome
+    transition {
+        read_index == read_count || outcome.status != REJOIN_OK -> outcome,
+        _ -> check_reads_well_formed(summary_folded_under_providers, reads, read_count, read_index + 1u64)
+    }
 }
 
 machine validate_reads_against_index(
@@ -267,13 +260,16 @@ machine validate_reads_against_index(
                                 failing_index: read_index,
                                 failing_declaration_id: record.declaration_id
                             },
-                        false -> validate_reads_against_index(reads, read_count, const_index, read_index + 1u64)
+                        false -> RejoinSettlementOutcome { status: REJOIN_OK, .. }
                     }
                 }
             }
         }
     };
-    outcome
+    transition {
+        read_index == read_count || outcome.status != REJOIN_OK -> outcome,
+        _ -> validate_reads_against_index(reads, read_count, const_index, read_index + 1u64)
+    }
 }
 
 machine has_conflicting_value_in_same_side(
@@ -295,11 +291,14 @@ machine has_conflicting_value_in_same_side(
             let lookup: RejoinLookupOutcome = rejoinable_const_index_rejoin(const_index, record.declaration_id);
             match lookup.status == REJOIN_OK && lookup.const_ordinal == target_ordinal && record.value_digest != expected_value_digest {
                 true -> true,
-                false -> has_conflicting_value_in_same_side(reads, read_count, const_index, target_ordinal, expected_value_digest, scan_index + 1u64)
+                false -> false
             }
         }
     };
-    conflict
+    transition {
+        scan_index == read_count || conflict -> conflict,
+        _ -> has_conflicting_value_in_same_side(reads, read_count, const_index, target_ordinal, expected_value_digest, scan_index + 1u64)
+    }
 }
 
 machine contains_resolved_pair(
@@ -321,11 +320,14 @@ machine contains_resolved_pair(
             let lookup: RejoinLookupOutcome = rejoinable_const_index_rejoin(const_index, record.declaration_id);
             match lookup.status == REJOIN_OK && lookup.const_ordinal == target_ordinal && record.value_digest == target_value_digest {
                 true -> true,
-                false -> contains_resolved_pair(reads, read_count, const_index, target_ordinal, target_value_digest, scan_index + 1u64)
+                false -> false
             }
         }
     };
-    found
+    transition {
+        scan_index == read_count || found -> found,
+        _ -> contains_resolved_pair(reads, read_count, const_index, target_ordinal, target_value_digest, scan_index + 1u64)
+    }
 }
 
 machine check_side_subset_and_consistency(
@@ -378,13 +380,16 @@ machine check_side_subset_and_consistency(
                                         failing_index: source_index,
                                         failing_declaration_id: record.declaration_id
                                     },
-                                true -> check_side_subset_and_consistency(source_reads, source_count, peer_reads, peer_count, const_index, source_index + 1u64)
+                                true -> RejoinSettlementOutcome { status: REJOIN_OK, .. }
                             }
                     }
             }
         }
     };
-    outcome
+    transition {
+        source_index == source_count || outcome.status != REJOIN_OK -> outcome,
+        _ -> check_side_subset_and_consistency(source_reads, source_count, peer_reads, peer_count, const_index, source_index + 1u64)
+    }
 }
 
 // Mirrors `compare_rejoined_constants` (`checking.rs:104-149`):
@@ -540,49 +545,33 @@ public machine verify_multi_target_const_provider_agreement(
         requires target_index <= target_selections.length
         terminates by target_selections.length - target_index
     {
-        let result: MultiTargetProviderAgreementOutcome = match target_index < target_selections.length {
-            false ->
+        transition {
+            target_index == target_selections.length ->
                 MultiTargetProviderAgreementOutcome {
                     status: REJOIN_OK,
                     baseline_target_index: baseline_index,
-                    diverging_target_index: 0u64,
                     baseline_provider_digest: baseline_digest,
-                    diverging_provider_digest: 0u64
+                    ..
                 },
-            true -> {
-                let selection: TargetConstProviderSelection = target_selections[target_index];
-                match !selection.is_realized {
-                    true -> scan_targets(target_selections, target_index + 1u64, has_baseline, baseline_index, baseline_digest),
-                    false ->
-                        match !selection.has_provider_digest {
-                            true ->
-                                MultiTargetProviderAgreementOutcome {
-                                    status: REJOIN_ERR_MISSING_PROVIDER_DIGEST,
-                                    baseline_target_index: baseline_index,
-                                    diverging_target_index: target_index,
-                                    baseline_provider_digest: baseline_digest,
-                                    diverging_provider_digest: 0u64
-                                },
-                            false ->
-                                match !has_baseline {
-                                    true -> scan_targets(target_selections, target_index + 1u64, true, target_index, selection.provider_digest),
-                                    false ->
-                                        match selection.provider_digest != baseline_digest {
-                                            true ->
-                                                MultiTargetProviderAgreementOutcome {
-                                                    status: REJOIN_ERR_TARGET_PROVIDER_DIVERGENCE,
-                                                    baseline_target_index: baseline_index,
-                                                    diverging_target_index: target_index,
-                                                    baseline_provider_digest: baseline_digest,
-                                                    diverging_provider_digest: selection.provider_digest
-                                                },
-                                            false -> scan_targets(target_selections, target_index + 1u64, true, baseline_index, baseline_digest)
-                                        }
-                                }
-                        }
-                }
-            }
-        };
-        result
+            !target_selections[target_index].is_realized -> scan_targets(target_selections, target_index + 1, has_baseline, baseline_index, baseline_digest),
+            !target_selections[target_index].has_provider_digest ->
+                MultiTargetProviderAgreementOutcome {
+                    status: REJOIN_ERR_MISSING_PROVIDER_DIGEST,
+                    baseline_target_index: baseline_index,
+                    baseline_provider_digest: baseline_digest,
+                    diverging_target_index: target_index,
+                    ..
+                },
+            !has_baseline -> scan_targets(target_selections, target_index + 1, true, target_index, target_selections[target_index].provider_digest),
+            target_selections[target_index].provider_digest != baseline_digest ->
+                MultiTargetProviderAgreementOutcome {
+                    status: REJOIN_ERR_TARGET_PROVIDER_DIVERGENCE,
+                    baseline_target_index: baseline_index,
+                    baseline_provider_digest: baseline_digest,
+                    diverging_target_index: target_index,
+                    diverging_provider_digest: target_selections[target_index].provider_digest
+                },
+            _ -> scan_targets(target_selections, target_index + 1, true, baseline_index, baseline_digest)
+        }
     }
 }

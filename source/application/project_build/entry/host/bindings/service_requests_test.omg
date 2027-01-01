@@ -1,3 +1,6 @@
+use {system}/virtual_memory/dynamic_buffer.omg;
+use activation/returned_plan.omg as plan;
+use activation/returned_product.omg as returned;
 use {system}/virtual_memory/virtual_memory.omg;
 use {lowered_program_names}/lowered_types.omg as published_types;
 use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
@@ -610,4 +613,81 @@ public machine test_representation_selection_installs_paired_operands_and_refuse
     check(|tickets|::dispatch(@mutable host, @mutable buffers.session_buffers.activation, owner, select, |tickets|::Arguments::Unsigned { ticket: 0 }) in |tickets|::Result::Unit);
     check(|tickets|::finish(@mutable host, @mutable buffers.session_buffers.activation, owner, true) in |tickets|::Completion::Returned);
     check(host.representation_selections == 1u64);
+}
+
+public machine test_wire_pair_and_returned_demand(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies ServiceRequestTests::run
+    reaches |virtual_memory|::OsPageMemory
+    terminates?
+    crashes? Trap
+{
+    mutable host: |tickets|::Activation;
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 3, .. };
+    let receiver: |tickets|::Receiver = |tickets|::Receiver { root: 2, record_type: 8 };
+    |tickets|::begin(@mutable host, @mutable buffers.session_buffers.activation, owner, receiver);
+    |companion_names|::companion_names_clear(@mutable buffers.session_buffers.published_names.services);
+    mutable operands: [|published_types|::ProductOperands; 6];
+    operands[0].source_span.span.start = 1;
+    operands[0].source_span.span.end = 22;
+    operands[0].subject.name = |companion_names|::intern_name(@mutable buffers.session_buffers.published_names.services, "Edge");
+    operands[0].subject.written.start = 24;
+    operands[0].subject.written.end = 28;
+    operands[1].source_span.span.start = 1;
+    operands[1].source_span.span.end = 22;
+    operands[1].subject.name = |companion_names|::intern_name(@mutable buffers.session_buffers.published_names.services, "Lineage");
+    operands[1].subject.written.start = 30;
+    operands[1].subject.written.end = 37;
+    operands[2].source_span.span.start = 1;
+    operands[2].source_span.span.end = 22;
+    operands[2].subject.name = |companion_names|::intern_name(@mutable buffers.session_buffers.published_names.services, "Local");
+    operands[2].subject.written.start = 39;
+    operands[2].subject.written.end = 44;
+    operands[3].source_span.span.start = 1;
+    operands[3].source_span.span.end = 22;
+    operands[3].subject.name = |companion_names|::intern_name(@mutable buffers.session_buffers.published_names.services, "Peer");
+    operands[3].subject.written.start = 46;
+    operands[3].subject.written.end = 50;
+    operands[4].source_span.span.start = 1;
+    operands[4].source_span.span.end = 22;
+    operands[4].subject.name = |companion_names|::intern_name(@mutable buffers.session_buffers.published_names.services, "Readable");
+    operands[4].subject.written.start = 52;
+    operands[4].subject.written.end = 60;
+    operands[5].source_span.span.start = 1;
+    operands[5].source_span.span.end = 22;
+    operands[5].subject.name = |companion_names|::intern_name(@mutable buffers.session_buffers.published_names.services, "Readable");
+    operands[5].subject.written.start = 62;
+    operands[5].subject.written.end = 70;
+    let prepare: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 1, boundary_id: 4 };
+    let select: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 2, boundary_id: 8 };
+    check(!|adapter|::install_wire_pair(
+        @mutable host,
+        @mutable buffers.session_buffers.activation,
+        prepare,
+        select,
+        1,
+        @buffers.session_buffers.published_names.services,
+        @operands[..],
+        @operands[..]
+    ));
+    check(|adapter|::install_wire_pair(
+        @mutable host,
+        @mutable buffers.session_buffers.activation,
+        prepare,
+        select,
+        1,
+        @buffers.session_buffers.published_names.services,
+        @operands[..5],
+        @operands[..5]
+    ));
+    check(host.wire_count == 0);
+    check(|tickets|::dispatch(@mutable host, @mutable buffers.session_buffers.activation, owner, prepare, |tickets|::Arguments::Original { receiver: receiver }) in |tickets|::Result::Ticket);
+    check(|tickets|::dispatch(@mutable host, @mutable buffers.session_buffers.activation, owner, select, |tickets|::Arguments::Unsigned { ticket: 0 }) in |tickets|::Result::Unit);
+    check(|tickets|::finish(@mutable host, @mutable buffers.session_buffers.activation, owner, true) in |tickets|::Completion::Returned);
+    check(host.wire_count == 1);
+    check(|plan|::admits_wire(|returned|::Destination::Unselected, false, false, 3, @host, @buffers.session_buffers.activation));
+    check(!|plan|::admits_wire(|returned|::Destination::Unselected, true, false, 3, @host, @buffers.session_buffers.activation));
+    let sites: @[|tickets|::WireRequest] = |dynamic_buffer|::as_slice::<|tickets|::WireRequest>(@buffers.session_buffers.activation.wire_sites);
+    check(sites.length == 1 && sites[0].facts == 1 && sites[0].names[3] == operands[3].subject.name);
 }
