@@ -6547,3 +6547,142 @@ public machine bad_negate_one()
         "false Real identity negate(one()) == one() must fail closed: {report}"
     );
 }
+
+#[test]
+fn quotient_wrapper_congruence_and_complex_real_laws_and_refusals() {
+    const PASS: &str = r#"use {omega}/language/core/math/real.omg as real;
+use {omega}/language/core/proof/foundation.omg as proof;
+
+public data Complex {
+    re: |real|::Real;
+    im: |real|::Real;
+}
+
+public machine one() -> Complex {
+    Complex { re: |real|::one(), im: |real|::zero() }
+}
+
+public machine imaginary_unit() -> Complex {
+    Complex { re: |real|::zero(), im: |real|::one() }
+}
+
+public machine conjugate(value: Complex) -> Complex {
+    Complex { re: value.re, im: |real|::negate(value.im) }
+}
+
+public machine multiply(left: Complex, right: Complex) -> Complex {
+    Complex {
+        re: |real|::subtract(|real|::multiply(left.re, right.re), |real|::multiply(left.im, right.im)),
+        im: |real|::add(|real|::multiply(left.re, right.im), |real|::multiply(left.im, right.re))
+    }
+}
+
+public machine norm_sq(value: Complex) -> |real|::Real {
+    |real|::add(|real|::multiply(value.re, value.re), |real|::multiply(value.im, value.im))
+}
+
+public machine add_right_congruence(x: |real|::Real, y: |real|::Real)
+    ensures |proof|::Identity::<|real|::Real>(
+        |real|::add(x, |real|::negate(|real|::negate(y))),
+        |real|::add(x, y)
+    )
+{
+    |real|::negate_involutive(y);
+}
+
+public machine mul_one_right_re(value: Complex)
+    ensures |proof|::Identity::<|real|::Real>(multiply(value, one()).re, value.re)
+{
+    |real|::mul_one_right(value.re);
+    |real|::mul_zero_right(value.im);
+    |real|::sub_zero_right(value.re);
+}
+
+public machine mul_i_i_re()
+    ensures |proof|::Identity::<|real|::Real>(
+        multiply(imaginary_unit(), imaginary_unit()).re,
+        |real|::negate(|real|::one())
+    )
+{
+    |real|::mul_zero_right(|real|::zero());
+    |real|::mul_one_right(|real|::one());
+    |real|::zero_sub(|real|::one());
+}
+
+public machine norm_sq_conjugate(value: Complex)
+    ensures |proof|::Identity::<|real|::Real>(norm_sq(conjugate(value)), norm_sq(value))
+{
+    |real|::negate_mul_negate(value.im, value.im);
+}
+"#;
+    let (output, report) = invoke(PASS, &["--check", "--verify"]);
+    assert!(
+        output.status.success(),
+        "2-arg quotient wrapper right-arg congruence and Complex over Real laws must verify: {report}"
+    );
+
+    const MISSING_CITATION: &str = r#"use {omega}/language/core/math/real.omg as real;
+use {omega}/language/core/proof/foundation.omg as proof;
+
+public data Complex {
+    re: |real|::Real;
+    im: |real|::Real;
+}
+
+public machine conjugate(value: Complex) -> Complex {
+    Complex { re: value.re, im: |real|::negate(value.im) }
+}
+
+public machine norm_sq(value: Complex) -> |real|::Real {
+    |real|::add(|real|::multiply(value.re, value.re), |real|::multiply(value.im, value.im))
+}
+
+public machine norm_sq_conjugate_missing(value: Complex)
+    ensures |proof|::Identity::<|real|::Real>(norm_sq(conjugate(value)), norm_sq(value))
+{
+}
+"#;
+    let (output, report) = invoke(MISSING_CITATION, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "norm_sq_conjugate without negate_mul_negate must fail closed: {report}"
+    );
+
+    const FALSE_I_SQUARED: &str = r#"use {omega}/language/core/math/real.omg as real;
+use {omega}/language/core/proof/foundation.omg as proof;
+
+public data Complex {
+    re: |real|::Real;
+    im: |real|::Real;
+}
+
+public machine imaginary_unit() -> Complex {
+    Complex { re: |real|::zero(), im: |real|::one() }
+}
+
+public machine multiply(left: Complex, right: Complex) -> Complex {
+    Complex {
+        re: |real|::subtract(|real|::multiply(left.re, right.re), |real|::multiply(left.im, right.im)),
+        im: |real|::add(|real|::multiply(left.re, right.im), |real|::multiply(left.im, right.re))
+    }
+}
+
+public machine mul_i_i_false_eq_one()
+    ensures |proof|::Identity::<|real|::Real>(
+        multiply(imaginary_unit(), imaginary_unit()).re,
+        |real|::one()
+    )
+{
+    |real|::mul_zero_right(|real|::zero());
+    |real|::mul_one_right(|real|::one());
+    |real|::zero_sub(|real|::one());
+}
+"#;
+    let (output, report) = invoke(FALSE_I_SQUARED, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "false i^2 == 1 claim must fail closed: {report}"
+    );
+}

@@ -275,6 +275,9 @@ pub(super) fn licensed<'l>(
 /// Structural total order on terms, independent of arena indices.
 pub(super) fn order(arena: &TermArena, left: TermHandle, right: TermHandle) -> std::cmp::Ordering {
     use std::cmp::Ordering;
+    if left == right {
+        return Ordering::Equal;
+    }
     let rank = |term: &Term| match term {
         Term::Variable(_) => 0u8,
         Term::Constant { .. } => 1,
@@ -517,8 +520,31 @@ pub(super) fn rearrange(
     licenses: &[License],
     distributions: &[Distribution],
     index_expansion_terms: usize,
+    term: TermHandle,
+    search_steps: &mut usize,
+) -> Result<(TermHandle, Vec<Step>), SearchError> {
+    rearrange_bounded(
+        arena,
+        licenses,
+        distributions,
+        index_expansion_terms,
+        term,
+        search_steps,
+        None,
+    )
+}
+
+/// Like [`rearrange`], stopping with [`SearchError::NoProof`] as soon as
+/// `arena.len()` exceeds `ceiling` so completion does not spend steps building
+/// rearrangements that [`settled`] immediately discards.
+pub(super) fn rearrange_bounded(
+    arena: &mut TermArena,
+    licenses: &[License],
+    distributions: &[Distribution],
+    index_expansion_terms: usize,
     mut term: TermHandle,
     search_steps: &mut usize,
+    ceiling: Option<usize>,
 ) -> Result<(TermHandle, Vec<Step>), SearchError> {
     let mut taken = Vec::new();
     if licenses.is_empty() && distributions.is_empty() {
@@ -534,6 +560,9 @@ pub(super) fn rearrange(
     )? {
         for step in steps {
             charge(search_steps)?;
+            if ceiling.is_some_and(|limit| arena.len() > limit) {
+                return Err(SearchError::NoProof);
+            }
             let path = path_to(arena, term, &step.slots).ok_or(SearchError::NoProof)?;
             term = plug(arena, &path, step.rule.to, 0);
             taken.push(step);

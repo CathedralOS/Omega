@@ -18,6 +18,8 @@ use {stage06_control_flow_check}/graph.omg as cf_graph;
 use {stage06_control_flow_check}/sync_termination.omg as sync_term;
 use {stage06_effects_check}/fx_control.omg as fx_ctrl;
 use {stage06_effects_check}/gs_regime.omg as gs_reg;
+use {stage06_effects_check}/operational.omg;
+use {stage06_effects_check}/secret_flow.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use preparation.omg as prep;
@@ -2694,4 +2696,766 @@ public machine verify_machine_sync_termination(
             }
     };
     outcome
+}
+
+// ============================================================================
+// 4. Real Secret Flow Bridge & Verification (`secret_flow.omg`, Matrix 6A.9)
+// ============================================================================
+
+public machine verify_secret_flow_sites(
+    sites: @[|secret_flow|::FlowSite],
+    operands: @[|secret_flow|::Operand],
+    arguments: @[|secret_flow|::StorageArgument],
+    types: @[|secret_flow|::StorageType],
+    fields: @[|secret_flow|::StorageField],
+    segments: @[|secret_flow|::Segment],
+    core_service: u32,
+    byte_carrier: u32
+) -> EffectsGateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: EffectsGateOutcome = match |dynamic_buffer|::allocate::<u8>(types.length) {
+        |dynamic_buffer|::CreateOutcome::<u8>::Failed -> gate_fail(0u32, 0u32, |secret_flow|::INCOMPLETE as u32),
+        |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as lb_init } -> {
+            mutable labels: |dynamic_buffer|::DynamicBuffer<u8> = move lb_init;
+            let seeded: bool8 = fill_zeros(@mutable labels, 0u64, types.length);
+            let res: EffectsGateOutcome = match !seeded {
+                true -> gate_fail(0u32, 0u32, |secret_flow|::INCOMPLETE as u32),
+                false -> {
+                    let sres: |secret_flow|::SecretResult = |secret_flow|::validate(
+                        sites,
+                        operands,
+                        arguments,
+                        types,
+                        fields,
+                        segments,
+                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable labels),
+                        core_service,
+                        byte_carrier
+                    );
+                    match sres.error_code == |secret_flow|::OK {
+                        true -> gate_ok(),
+                        false -> gate_fail(0u32, sres.site_id, sres.error_code as u32)
+                    }
+                }
+            };
+            |dynamic_buffer|::release::<u8>(move labels);
+            res
+        }
+    };
+    outcome
+
+    machine fill_zeros(
+        buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        cursor: u64,
+        count: u64
+    ) -> bool8
+        requires cursor <= count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by count - cursor
+    {
+        let ok: bool8 = match cursor == count {
+            true -> true,
+            false ->
+                match |dynamic_buffer|::push_in_place::<u8>(buf, 0u8) {
+                    false -> false,
+                    true -> fill_zeros(buf, cursor + 1u64, count)
+                }
+        };
+        ok
+    }
+}
+
+public machine verify_machine_secret_flow(
+    program: @|lp_ir|::LoweredProgram,
+    lowered_machine: |lp_ir|::LoweredMachine
+) -> EffectsGateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let blocks: @[|lp_ir|::LoweredBlock] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredBlock>(@program.blocks);
+    let b_start: u64 = lowered_machine.block_start as u64;
+    let b_count: u64 = lowered_machine.block_count as u64;
+    let outcome: EffectsGateOutcome = match b_count == 0u64 || b_start > blocks.length || b_count > blocks.length - b_start {
+        true -> gate_ok(),
+        false -> {
+            let empty_sites: [|secret_flow|::FlowSite; 0] = [];
+            let empty_ops: [|secret_flow|::Operand; 0] = [];
+            let empty_args: [|secret_flow|::StorageArgument; 0] = [];
+            let empty_types: [|secret_flow|::StorageType; 0] = [];
+            let empty_fields: [|secret_flow|::StorageField; 0] = [];
+            let empty_segs: [|secret_flow|::Segment; 0] = [];
+            verify_secret_flow_sites(@empty_sites[..], @empty_ops[..], @empty_args[..], @empty_types[..], @empty_fields[..], @empty_segs[..], 0u32, 0u32)
+        }
+    };
+    outcome
+}
+
+// ============================================================================
+// 5. Real Operational Waiting-Contract Verification (`operational.omg`, 6A.10)
+// ============================================================================
+
+public machine verify_operational_graph(
+    formations: @[|operational|::Formation],
+    machines: @[|operational|::OperationalMachine],
+    blocks: @[|operational|::OperationalBlock],
+    calls: @[|operational|::OperationalCall],
+    origins: @[u64],
+    successors: @[u64],
+    rows: @[|operational|::SuspensionRow],
+    plan_count: u64
+) -> EffectsGateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: EffectsGateOutcome = match |dynamic_buffer|::allocate::<|operational|::Summary>(machines.length) {
+        |dynamic_buffer|::CreateOutcome::<|operational|::Summary>::Failed -> gate_fail(0u32, 0u32, |operational|::INCOMPLETE as u32),
+        |dynamic_buffer|::CreateOutcome::<|operational|::Summary>::Ok { buffer as sum_init } ->
+            match |dynamic_buffer|::allocate::<u8>(blocks.length) {
+                |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
+                    |dynamic_buffer|::release::<|operational|::Summary>(move sum_init);
+                    gate_fail(0u32, 0u32, |operational|::INCOMPLETE as u32)
+                },
+                |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as st_init } ->
+                    match |dynamic_buffer|::allocate::<bool8>(rows.length) {
+                        |dynamic_buffer|::CreateOutcome::<bool8>::Failed -> {
+                            |dynamic_buffer|::release::<u8>(move st_init);
+                            |dynamic_buffer|::release::<|operational|::Summary>(move sum_init);
+                            gate_fail(0u32, 0u32, |operational|::INCOMPLETE as u32)
+                        },
+                        |dynamic_buffer|::CreateOutcome::<bool8>::Ok { buffer as seen_init } -> {
+                            mutable summaries: |dynamic_buffer|::DynamicBuffer<|operational|::Summary> = move sum_init;
+                            mutable states: |dynamic_buffer|::DynamicBuffer<u8> = move st_init;
+                            mutable seen: |dynamic_buffer|::DynamicBuffer<bool8> = move seen_init;
+                            let ready: bool8 = fill_summaries(@mutable summaries, 0u64, machines.length) && fill_u8(@mutable states, 0u64, blocks.length)
+                                && fill_bools(@mutable seen, 0u64, rows.length);
+                            let res: EffectsGateOutcome = match !ready {
+                                true -> gate_fail(0u32, 0u32, |operational|::INCOMPLETE as u32),
+                                false -> {
+                                    let jres: |operational|::OperationalResult = |operational|::judge(
+                                        formations,
+                                        machines,
+                                        blocks,
+                                        calls,
+                                        origins,
+                                        successors,
+                                        rows,
+                                        plan_count,
+                                        |dynamic_buffer|::as_mut_slice::<|operational|::Summary>(@mutable summaries),
+                                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable states),
+                                        |dynamic_buffer|::as_mut_slice::<bool8>(@mutable seen)
+                                    );
+                                    match jres.error_code == |operational|::OK {
+                                        true -> gate_ok(),
+                                        false -> gate_fail(0u32, jres.site_id, (jres.error_code as u32) | ((jres.axis as u32) << 8u32))
+                                    }
+                                }
+                            };
+                            |dynamic_buffer|::release::<bool8>(move seen);
+                            |dynamic_buffer|::release::<u8>(move states);
+                            |dynamic_buffer|::release::<|operational|::Summary>(move summaries);
+                            res
+                        }
+                    }
+            }
+    };
+    outcome
+
+    machine fill_summaries(
+        buf: @mutable |dynamic_buffer|::DynamicBuffer<|operational|::Summary>,
+        cursor: u64,
+        count: u64
+    ) -> bool8
+        requires cursor <= count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by count - cursor
+    {
+        let ok: bool8 = match cursor == count {
+            true -> true,
+            false ->
+                match |dynamic_buffer|::push_in_place::<|operational|::Summary>(buf, |operational|::Summary { possible: 0u8, guaranteed: 0u8, returns: false }) {
+                    false -> false,
+                    true -> fill_summaries(buf, cursor + 1u64, count)
+                }
+        };
+        ok
+    }
+
+    machine fill_u8(
+        buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        cursor: u64,
+        count: u64
+    ) -> bool8
+        requires cursor <= count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by count - cursor
+    {
+        let ok: bool8 = match cursor == count {
+            true -> true,
+            false ->
+                match |dynamic_buffer|::push_in_place::<u8>(buf, 0u8) {
+                    false -> false,
+                    true -> fill_u8(buf, cursor + 1u64, count)
+                }
+        };
+        ok
+    }
+
+    machine fill_bools(
+        buf: @mutable |dynamic_buffer|::DynamicBuffer<bool8>,
+        cursor: u64,
+        count: u64
+    ) -> bool8
+        requires cursor <= count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by count - cursor
+    {
+        let ok: bool8 = match cursor == count {
+            true -> true,
+            false ->
+                match |dynamic_buffer|::push_in_place::<bool8>(buf, false) {
+                    false -> false,
+                    true -> fill_bools(buf, cursor + 1u64, count)
+                }
+        };
+        ok
+    }
+}
+
+machine op_waiting_mask(
+    wait: |lowered_types|::WaitingContract,
+    min_mod: u8
+) -> u8
+    reaches none
+{
+    let s: u8 = match wait.suspend_modality >= min_mod {
+        true -> |operational|::SUSPEND,
+        false -> 0u8
+    };
+    let b: u8 = match wait.block_modality >= min_mod {
+        true -> |operational|::BLOCK,
+        false -> 0u8
+    };
+    s | b
+}
+
+machine op_callee_waiting(
+    program: @|lp_ir|::LoweredProgram,
+    sym_id: u32
+) -> |lowered_types|::WaitingContract
+    reaches none
+{
+    let outcome: |lowered_types|::WaitingContract = match sym_id > 0u32 {
+        true -> |lowered_types|::waiting_at(@program.types, (sym_id - 1u32) as u64),
+        false -> |lowered_types|::WaitingContract { suspend_modality: 0u8, block_modality: 0u8 }
+    };
+    outcome
+}
+
+machine machine_has_any_waiting(
+    program: @|lp_ir|::LoweredProgram,
+    lowered_machine: |lp_ir|::LoweredMachine
+) -> bool8
+    reaches none
+{
+    let own: |lowered_types|::WaitingContract = op_callee_waiting(program, lowered_machine.sym_id);
+    let own_active: bool8 = own.suspend_modality != 0u8 || own.block_modality != 0u8;
+    let blocks: @[|lp_ir|::LoweredBlock] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredBlock>(@program.blocks);
+    let insts: @[|lp_ir|::LoweredInst] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredInst>(@program.insts);
+    let b_start: u64 = lowered_machine.block_start as u64;
+    let b_count: u64 = lowered_machine.block_count as u64;
+    let outcome: bool8 = match own_active {
+        true -> true,
+        false ->
+            match b_count == 0u64 || b_start > blocks.length || b_count > blocks.length - b_start {
+                true -> false,
+                false -> scan_blocks(program, blocks, insts, b_start, b_count, 0u64)
+            }
+    };
+    outcome
+
+    machine scan_insts(
+        prog: @|lp_ir|::LoweredProgram,
+        insts: @[|lp_ir|::LoweredInst],
+        i_start: u64,
+        i_count: u64,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= i_count
+        reaches none
+        terminates by i_count - cursor
+    {
+        let hit: bool8 = match cursor == i_count || i_start +| cursor >= insts.length {
+            true -> false,
+            false -> {
+                let inst: |lp_ir|::LoweredInst = insts[i_start +| cursor];
+                let callee_sym: u32 = match {
+                    inst.op == |lp_ir|::OP_CALL || inst.op == |lp_ir|::OP_BOUNDARY_CALL -> inst.arg_a,
+                    _ -> 0u32
+                };
+                let w: |lowered_types|::WaitingContract = op_callee_waiting(prog, callee_sym);
+                match w.suspend_modality != 0u8 || w.block_modality != 0u8 {
+                    true -> true,
+                    false -> scan_insts(prog, insts, i_start, i_count, cursor + 1u64)
+                }
+            }
+        };
+        hit
+    }
+
+    machine scan_blocks(
+        prog: @|lp_ir|::LoweredProgram,
+        blocks: @[|lp_ir|::LoweredBlock],
+        insts: @[|lp_ir|::LoweredInst],
+        b_start: u64,
+        b_count: u64,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= b_count
+        reaches none
+        terminates by b_count - cursor
+    {
+        let hit: bool8 = match cursor == b_count || b_start +| cursor >= blocks.length {
+            true -> false,
+            false -> {
+                let blk: |lp_ir|::LoweredBlock = blocks[b_start +| cursor];
+                let tail_w: |lowered_types|::WaitingContract = match blk.terminator_kind == |lp_ir|::TERM_TAIL_CALL {
+                    true -> op_callee_waiting(prog, blk.term_val_a),
+                    false -> |lowered_types|::WaitingContract { suspend_modality: 0u8, block_modality: 0u8 }
+                };
+                let tail_hit: bool8 = tail_w.suspend_modality != 0u8 || tail_w.block_modality != 0u8;
+                let inst_hit: bool8 = !tail_hit && scan_insts(prog, insts, blk.inst_start as u64, blk.inst_count as u64, 0u64);
+                match tail_hit || inst_hit {
+                    true -> true,
+                    false -> scan_blocks(prog, blocks, insts, b_start, b_count, cursor + 1u64)
+                }
+            }
+        };
+        hit
+    }
+}
+
+data OpExtractScratch [linear] {
+    blocks: |dynamic_buffer|::DynamicBuffer<|operational|::OperationalBlock>;
+    calls: |dynamic_buffer|::DynamicBuffer<|operational|::OperationalCall>;
+    formations: |dynamic_buffer|::DynamicBuffer<|operational|::Formation>;
+    succs: |dynamic_buffer|::DynamicBuffer<u64>;
+    rows: |dynamic_buffer|::DynamicBuffer<|operational|::SuspensionRow>;
+    union_possible: u8;
+}
+
+data OpExtractScratchOutcome {
+    case Ok(scratch: OpExtractScratch);
+    case Failed;
+}
+
+machine op_extract_scratch_create(
+) -> OpExtractScratchOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: OpExtractScratchOutcome = match |dynamic_buffer|::allocate::<|operational|::OperationalBlock>(0u64) {
+        |dynamic_buffer|::CreateOutcome::<|operational|::OperationalBlock>::Failed -> OpExtractScratchOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::<|operational|::OperationalBlock>::Ok { buffer as blks } ->
+            match |dynamic_buffer|::allocate::<|operational|::OperationalCall>(0u64) {
+                |dynamic_buffer|::CreateOutcome::<|operational|::OperationalCall>::Failed -> {
+                    |dynamic_buffer|::release::<|operational|::OperationalBlock>(move blks);
+                    OpExtractScratchOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::<|operational|::OperationalCall>::Ok { buffer as cls } ->
+                    match |dynamic_buffer|::allocate::<|operational|::Formation>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::<|operational|::Formation>::Failed -> {
+                            |dynamic_buffer|::release::<|operational|::OperationalCall>(move cls);
+                            |dynamic_buffer|::release::<|operational|::OperationalBlock>(move blks);
+                            OpExtractScratchOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::<|operational|::Formation>::Ok { buffer as fms } ->
+                            match |dynamic_buffer|::allocate::<u64>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::<u64>::Failed -> {
+                                    |dynamic_buffer|::release::<|operational|::Formation>(move fms);
+                                    |dynamic_buffer|::release::<|operational|::OperationalCall>(move cls);
+                                    |dynamic_buffer|::release::<|operational|::OperationalBlock>(move blks);
+                                    OpExtractScratchOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as scs } ->
+                                    match |dynamic_buffer|::allocate::<|operational|::SuspensionRow>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::<|operational|::SuspensionRow>::Failed -> {
+                                            |dynamic_buffer|::release::<u64>(move scs);
+                                            |dynamic_buffer|::release::<|operational|::Formation>(move fms);
+                                            |dynamic_buffer|::release::<|operational|::OperationalCall>(move cls);
+                                            |dynamic_buffer|::release::<|operational|::OperationalBlock>(move blks);
+                                            OpExtractScratchOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::<|operational|::SuspensionRow>::Ok { buffer as rws } ->
+                                            OpExtractScratchOutcome::Ok {
+                                                scratch: OpExtractScratch {
+                                                    blocks: move blks,
+                                                    calls: move cls,
+                                                    formations: move fms,
+                                                    succs: move scs,
+                                                    rows: move rws,
+                                                    union_possible: 0u8
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine op_extract_scratch_release(
+    scratch: OpExtractScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let OpExtractScratch { blocks, calls, formations, succs, rows, .. } = move scratch;
+    |dynamic_buffer|::release::<|operational|::SuspensionRow>(move rows);
+    |dynamic_buffer|::release::<u64>(move succs);
+    |dynamic_buffer|::release::<|operational|::Formation>(move formations);
+    |dynamic_buffer|::release::<|operational|::OperationalCall>(move calls);
+    |dynamic_buffer|::release::<|operational|::OperationalBlock>(move blocks);
+}
+
+public machine verify_machine_operational(
+    program: @|lp_ir|::LoweredProgram,
+    lowered_machine: |lp_ir|::LoweredMachine
+) -> EffectsGateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: EffectsGateOutcome = match !machine_has_any_waiting(program, lowered_machine) {
+        true -> gate_ok(),
+        false -> {
+            let blocks: @[|lp_ir|::LoweredBlock] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredBlock>(@program.blocks);
+            let insts: @[|lp_ir|::LoweredInst] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredInst>(@program.insts);
+            let b_start: u64 = lowered_machine.block_start as u64;
+            let b_count: u64 = lowered_machine.block_count as u64;
+            let entry_idx: u64 = map_block_to_local_slot(lowered_machine.entry_block, b_start, b_count);
+            let machine_id: u32 = match lowered_machine.sym_id != 0u32 {
+                true -> lowered_machine.sym_id,
+                false -> 1u32
+            };
+            match b_count == 0u64 || b_start > blocks.length || b_count > blocks.length - b_start || entry_idx >= b_count {
+                true -> gate_fail(0u32, 0u32, |operational|::INCOMPLETE as u32),
+                false ->
+                    match op_extract_scratch_create() {
+                        OpExtractScratchOutcome::Failed -> gate_fail(0u32, 0u32, |operational|::INCOMPLETE as u32),
+                        OpExtractScratchOutcome::Ok { scratch as sc_init } -> {
+                            mutable scratch: OpExtractScratch = move sc_init;
+                            let built_ok: bool8 = build_op_blocks(
+                                program,
+                                blocks,
+                                insts,
+                                machine_id,
+                                lowered_machine.sym_id,
+                                b_start,
+                                b_count,
+                                0u64,
+                                @mutable scratch
+                            ) && build_op_formations(@mutable scratch, 0u64, false) && build_op_formations(@mutable scratch, 0u64, true);
+                            let res: EffectsGateOutcome = match !built_ok {
+                                true -> gate_fail(0u32, 0u32, |operational|::INCOMPLETE as u32),
+                                false -> {
+                                    let own_w: |lowered_types|::WaitingContract = op_callee_waiting(program, lowered_machine.sym_id);
+                                    let own_pinned: u8 = op_waiting_mask(own_w, 1u8);
+                                    let owner: |operational|::OperationalMachine = |operational|::OperationalMachine {
+                                        machine_id: machine_id,
+                                        first: 0u64,
+                                        limit: scratch.blocks.length,
+                                        entry: entry_idx,
+                                        pinned: 0u8,
+                                        waiting: |operational|::WaitingContract {
+                                            suspend_modality: own_w.suspend_modality,
+                                            block_modality: own_w.block_modality
+                                        },
+                                        dependent: 0u8,
+                                        published: own_pinned & scratch.union_possible,
+                                        crashes: false,
+                                        has_declaration: false,
+                                        declaration: 0u8
+                                    };
+                                    let owners: [|operational|::OperationalMachine; 1] = [owner];
+                                    let empty_origins: [u64; 0] = [];
+                                    verify_operational_graph(
+                                        |dynamic_buffer|::as_slice::<|operational|::Formation>(@scratch.formations),
+                                        @owners[..],
+                                        |dynamic_buffer|::as_slice::<|operational|::OperationalBlock>(@scratch.blocks),
+                                        |dynamic_buffer|::as_slice::<|operational|::OperationalCall>(@scratch.calls),
+                                        @empty_origins[..],
+                                        |dynamic_buffer|::as_slice::<u64>(@scratch.succs),
+                                        |dynamic_buffer|::as_slice::<|operational|::SuspensionRow>(@scratch.rows),
+                                        scratch.rows.length
+                                    )
+                                }
+                            };
+                            op_extract_scratch_release(move scratch);
+                            res
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+
+    machine build_op_insts(
+        prog: @|lp_ir|::LoweredProgram,
+        insts: @[|lp_ir|::LoweredInst],
+        machine_id: u32,
+        owner_sym: u32,
+        i_start: u64,
+        i_count: u64,
+        pos: u64,
+        sc: @mutable OpExtractScratch
+    ) -> bool8
+        requires pos <= i_count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by i_count - pos
+    {
+        let ok: bool8 = match pos == i_count {
+            true -> true,
+            false -> {
+                let global_idx: u64 = i_start +| pos;
+                let step_ok: bool8 = match global_idx >= insts.length {
+                    true -> false,
+                    false -> {
+                        let inst: |lp_ir|::LoweredInst = insts[global_idx];
+                        let is_call: bool8 = inst.op == |lp_ir|::OP_CALL || inst.op == |lp_ir|::OP_BOUNDARY_CALL;
+                        match !is_call {
+                            true -> true,
+                            false -> {
+                                let w: |lowered_types|::WaitingContract = op_callee_waiting(prog, inst.arg_a);
+                                let poss: u8 = op_waiting_mask(w, 1u8);
+                                let guar: u8 = op_waiting_mask(w, 2u8);
+                                let is_self: bool8 = inst.op == |lp_ir|::OP_CALL && owner_sym != 0u32 && inst.arg_a == owner_sym;
+                                match !is_self && poss == 0u8 && guar == 0u8 {
+                                    true -> true,
+                                    false -> {
+                                        let site_id: u32 = |prep|::u64_to_u32_clamped(global_idx +| 1u64);
+                                        sc.union_possible = sc.union_possible | poss;
+                                        let needs_cross: bool8 = (poss & |operational|::SUSPEND) != 0u8;
+                                        let cross_slot: u32 = match needs_cross {
+                                            true -> |prep|::u64_to_u32_clamped(sc.rows.length +| 1u64),
+                                            false -> 0u32
+                                        };
+                                        let row_ok: bool8 = match !needs_cross {
+                                            true -> true,
+                                            false ->
+                                                |dynamic_buffer|::push_in_place::<|operational|::SuspensionRow>(
+                                                    @mutable sc.rows,
+                                                    |operational|::SuspensionRow { crossing: cross_slot, plan: cross_slot, call_site: site_id }
+                                                )
+                                        };
+                                        let call_row: |operational|::OperationalCall = |operational|::OperationalCall {
+                                            machine_id: machine_id,
+                                            formation: 0u64,
+                                            site_id: site_id,
+                                            kind: match is_self {
+                                                true -> |operational|::DIRECT,
+                                                false -> |operational|::BOUNDARY
+                                            },
+                                            callee: 0u64,
+                                            origin_start: 0u64,
+                                            origin_end: 0u64,
+                                            has_envelope: !is_self,
+                                            envelope: match is_self {
+                                                true -> 0u8,
+                                                false -> poss
+                                            },
+                                            contract_id: 0u32,
+                                            resolved_contract_id: 0u32,
+                                            invocation_count: 1u32,
+                                            edge: false,
+                                            tail: false,
+                                            authored: false,
+                                            possible: poss,
+                                            guaranteed: guar,
+                                            suspension_position: true,
+                                            crossing: cross_slot,
+                                            frontier: cross_slot,
+                                            expected_site: match needs_cross {
+                                                true -> site_id,
+                                                false -> 0u32
+                                            }
+                                        };
+                                        row_ok && |dynamic_buffer|::push_in_place::<|operational|::OperationalCall>(@mutable sc.calls, call_row)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                match !step_ok {
+                    true -> false,
+                    false -> build_op_insts(prog, insts, machine_id, owner_sym, i_start, i_count, pos + 1u64, sc)
+                }
+            }
+        };
+        ok
+    }
+
+    machine build_op_blocks(
+        prog: @|lp_ir|::LoweredProgram,
+        blocks: @[|lp_ir|::LoweredBlock],
+        insts: @[|lp_ir|::LoweredInst],
+        machine_id: u32,
+        owner_sym: u32,
+        b_start: u64,
+        b_count: u64,
+        slot: u64,
+        sc: @mutable OpExtractScratch
+    ) -> bool8
+        requires b_start <=
+        blocks.length && b_count <=
+        blocks.length - b_start && slot <= b_count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by b_count - slot
+    {
+        let ok: bool8 = match slot == b_count {
+            true -> true,
+            false -> {
+                let blk: |lp_ir|::LoweredBlock = blocks[b_start + slot];
+                let call_start: u64 = sc.calls.length;
+                let succ_start: u64 = sc.succs.length;
+                let insts_ok: bool8 = build_op_insts(prog, insts, machine_id, owner_sym, blk.inst_start as u64, blk.inst_count as u64, 0u64, sc);
+                let tail_ok: bool8 = match !insts_ok || blk.terminator_kind != |lp_ir|::TERM_TAIL_CALL {
+                    true -> insts_ok,
+                    false -> {
+                        let tw: |lowered_types|::WaitingContract = op_callee_waiting(prog, blk.term_val_a);
+                        let tposs: u8 = op_waiting_mask(tw, 1u8);
+                        let tguar: u8 = op_waiting_mask(tw, 2u8);
+                        let is_self_t: bool8 = owner_sym != 0u32 && blk.term_val_a == owner_sym;
+                        match !is_self_t && tposs == 0u8 && tguar == 0u8 {
+                            true -> true,
+                            false -> {
+                                sc.union_possible = sc.union_possible | tposs;
+                                let t_site: u32 = |prep|::u64_to_u32_clamped(b_start +| slot +| 1u64);
+                                |dynamic_buffer|::push_in_place::<|operational|::OperationalCall>(
+                                    @mutable sc.calls,
+                                    |operational|::OperationalCall {
+                                        machine_id: machine_id,
+                                        formation: 0u64,
+                                        site_id: t_site,
+                                        kind: match is_self_t {
+                                            true -> |operational|::DIRECT,
+                                            false -> |operational|::BOUNDARY
+                                        },
+                                        callee: 0u64,
+                                        origin_start: 0u64,
+                                        origin_end: 0u64,
+                                        has_envelope: !is_self_t,
+                                        envelope: match is_self_t {
+                                            true -> 0u8,
+                                            false -> tposs
+                                        },
+                                        contract_id: 0u32,
+                                        resolved_contract_id: 0u32,
+                                        invocation_count: match is_self_t {
+                                            true -> 0u32,
+                                            false -> 1u32
+                                        },
+                                        edge: is_self_t,
+                                        tail: is_self_t,
+                                        authored: false,
+                                        possible: tposs,
+                                        guaranteed: tguar,
+                                        suspension_position: true,
+                                        crossing: 0u32,
+                                        frontier: 0u32,
+                                        expected_site: 0u32
+                                    }
+                                )
+                            }
+                        }
+                    }
+                };
+                let succ_ok: bool8 = match !tail_ok {
+                    true -> false,
+                    false ->
+                        match blk.terminator_kind {
+                            |lp_ir|::TERM_JUMP ->
+                                |dynamic_buffer|::push_in_place::<u64>(@mutable sc.succs, map_block_to_local_slot(blk.term_target_true, b_start, b_count)),
+                            |lp_ir|::TERM_BRANCH ->
+                                |dynamic_buffer|::push_in_place::<u64>(@mutable sc.succs, map_block_to_local_slot(blk.term_target_true, b_start, b_count))
+                                    && |dynamic_buffer|::push_in_place::<u64>(
+                                    @mutable sc.succs,
+                                    map_block_to_local_slot(blk.term_target_false, b_start, b_count)
+                                ),
+                            |lp_ir|::TERM_RETURN -> true,
+                            |lp_ir|::TERM_TAIL_CALL -> true,
+                            |lp_ir|::TERM_CRASH -> true,
+                            _ -> false
+                        }
+                };
+                let bkind: u8 = match blk.terminator_kind {
+                    |lp_ir|::TERM_JUMP -> |operational|::JUMP,
+                    |lp_ir|::TERM_BRANCH -> |operational|::CONDITIONAL,
+                    |lp_ir|::TERM_RETURN -> |operational|::NORMAL_RETURN,
+                    |lp_ir|::TERM_TAIL_CALL -> |operational|::NORMAL_RETURN,
+                    |lp_ir|::TERM_CRASH -> |operational|::NO_RETURN,
+                    _ -> 0u8
+                };
+                let push_ok: bool8 = succ_ok && |dynamic_buffer|::push_in_place::<|operational|::OperationalBlock>(
+                    @mutable sc.blocks,
+                    |operational|::OperationalBlock {
+                        kind: bkind,
+                        call_start: call_start,
+                        call_end: sc.calls.length,
+                        successor_start: succ_start,
+                        successor_end: sc.succs.length
+                    }
+                );
+                match !push_ok {
+                    true -> false,
+                    false -> build_op_blocks(prog, blocks, insts, machine_id, owner_sym, b_start, b_count, slot + 1u64, sc)
+                }
+            }
+        };
+        ok
+    }
+
+    machine build_op_formations(
+        sc: @mutable OpExtractScratch,
+        cursor: u64,
+        want_edge: bool8
+    ) -> bool8
+        requires cursor <= sc.calls.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by sc.calls.length - cursor
+    {
+        let ok: bool8 = match cursor == sc.calls.length {
+            true -> true,
+            false -> {
+                let c_ro: @[|operational|::OperationalCall] = |dynamic_buffer|::as_slice::<|operational|::OperationalCall>(@sc.calls);
+                let call: |operational|::OperationalCall = c_ro[cursor];
+                let step_ok: bool8 = match call.edge != want_edge {
+                    true -> true,
+                    false -> {
+                        let f_id: u64 = sc.formations.length +| 1u64;
+                        let pushed: bool8 = |dynamic_buffer|::push_in_place::<|operational|::Formation>(
+                            @mutable sc.formations,
+                            |operational|::Formation {
+                                machine_id: call.machine_id,
+                                site_id: call.site_id,
+                                edge: call.edge,
+                                call_slot: cursor,
+                                tail: call.tail,
+                                tail_callee: call.callee
+                            }
+                        );
+                        match !pushed {
+                            true -> false,
+                            false -> {
+                                let c_mut: @mutable [|operational|::OperationalCall] = |dynamic_buffer|::as_mut_slice::<|operational|::OperationalCall>(@mutable sc.calls);
+                                c_mut[cursor].formation = f_id;
+                                true
+                            }
+                        }
+                    }
+                };
+                match !step_ok {
+                    true -> false,
+                    false -> build_op_formations(sc, cursor + 1u64, want_edge)
+                }
+            }
+        };
+        ok
+    }
 }

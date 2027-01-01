@@ -4,6 +4,7 @@
 // `typed_trees_type_system_indices` representation package so numbered
 // pipeline stages never import each other (`check-boundary`).
 
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {compiler_foundation}/semantic-records/storage/record_layouts.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/language-core/build_ops.omg;
@@ -115,6 +116,120 @@ public const TY_KIND_ATOMIC: u8 = 23u8;
 public const TY_KIND_CLASSIFIED_SCALAR: u8 = 24u8;
 public const SECRECY_MODALITY_SECRET: u32 = 0u32;
 public const SECRECY_MODALITY_PARAM: u32 = 1u32;
+
+// Only installed declarations have a core vocabulary entry. Keep user
+// declarations with the same spelling out of the classification rules.
+public machine secret_declaration(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    symbol: u32,
+    role: u8
+) -> bool8 {
+    let index: u64 = symbol as u64;
+    let outcome: bool8 = match index > 0 && index <= resolved.core_vocabulary.length && symbol <= resolved.symbol_count {
+        false -> false,
+        true -> {
+            let identity: |vocabulary|::CoreVocabularyResult = |symbols|::core_vocabulary_get(resolved, index - 1);
+            let kind: u8 = |symbols|::symbol_kind_get(resolved, index - 1);
+            identity.found && identity.vocab.tag == |vocabulary|::CV_SECRET && identity.vocab.sub == role && match role {
+                |vocabulary|::SECRET_ALIAS -> kind == |symbols|::KIND_TYPE_ALIAS,
+                |vocabulary|::SECRET_DECLASSIFICATION_SERVICE -> kind == |symbols|::KIND_TRAIT,
+                |vocabulary|::SECRET_SECRECY -> kind == |symbols|::KIND_DATA,
+                |vocabulary|::SECRET_CLASSIFIED -> kind == |symbols|::KIND_DATA,
+                _ -> false
+            }
+        }
+    };
+    outcome
+}
+
+public machine secrecy_case(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    owner: u32,
+    secret: bool8
+) -> u32 {
+    let outcome: u32 = match secret_declaration(resolved, owner, |vocabulary|::SECRET_SECRECY) {
+        false -> 0,
+        true -> {
+            let name: u32 = match secret {
+                true -> |symbols|::lookup_name_id(@resolved.names, "Secret"),
+                false -> |symbols|::lookup_name_id(@resolved.names, "Public")
+            };
+            |symbols|::find_child_by_name_and_kind(resolved, owner, name, |symbols|::KIND_VARIANT)
+        }
+    };
+    outcome
+}
+
+// A closed choice is a variant symbol. A forwarded choice is the
+// caller's const binder. Preserve both identities through specialization.
+public machine inferred_secrecy(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @TypedSyntaxSideTable,
+    formal: u32,
+    actual: u32,
+    binder: u32
+) -> u32 {
+    let index: u64 = binder as u64;
+    let carrier: u32 = scalar_carrier(@typed.pool, actual);
+    let required: u32 = scalar_carrier(@typed.pool, formal);
+    let outcome: u32 = match {
+        index == 0 || index > typed.sym_types.length || !classified(@typed.pool, formal) || type_data_c(@typed.pool, formal) != binder -> 0,
+        !scalar_admitted(@typed.pool, carrier) || (carrier != required && type_kind(@typed.pool, required) != TY_KIND_GENERIC_PARAM) -> 0,
+        _ -> {
+            let declared: u32 = sym_types_get(typed, index - 1);
+            let owner: u32 = type_data_a(@typed.pool, declared);
+            let forwarded: u32 = type_data_c(@typed.pool, actual);
+            match {
+                type_kind(@typed.pool, declared) != TY_KIND_DATA || !secret_declaration(resolved, owner, |vocabulary|::SECRET_SECRECY) -> 0,
+                classified(@typed.pool, actual) && forwarded != 0 -> forwarded,
+                _ -> secrecy_case(resolved, owner, classified(@typed.pool, actual))
+            }
+        }
+    };
+    outcome
+}
+
+public machine classified(
+    pool: @TypePool,
+    subject: u32
+) -> bool8 {
+    type_kind(pool, subject) == TY_KIND_CLASSIFIED_SCALAR
+}
+
+public machine scalar_carrier(
+    pool: @TypePool,
+    subject: u32
+) -> u32 {
+    let outcome: u32 = match classified(pool, subject) {
+        true -> type_data_a(pool, subject),
+        false -> subject
+    };
+    outcome
+}
+
+public machine scalar_admitted(
+    pool: @TypePool,
+    subject: u32
+) -> bool8 {
+    let kind: u8 = type_kind(pool, subject);
+    kind == TY_KIND_BOOL || (kind == TY_KIND_INT && type_data_b(pool, subject) != 0)
+}
+
+public machine classified_scalar(
+    pool: @mutable TypePool,
+    carrier: u32,
+    parameter: u32
+) -> u32 {
+    let modality: u32 = match parameter == 0 {
+        true -> SECRECY_MODALITY_SECRET,
+        false -> SECRECY_MODALITY_PARAM
+    };
+    let outcome: u32 = match scalar_admitted(pool, carrier) || type_kind(pool, carrier) == TY_KIND_GENERIC_PARAM {
+        true -> intern_type(pool, TY_KIND_CLASSIFIED_SCALAR, carrier, modality, parameter),
+        false -> TYPE_NONE
+    };
+    outcome
+}
 
 public data IndexValue [copy] {
     case Unknown;
@@ -5519,7 +5634,7 @@ public machine primitive_geometry(
     subject: u32,
     field: bool8
 ) -> PrimitiveGeometry {
-    let base_subject: u32 = match type_kind(pool, subject) == TY_KIND_ATOMIC {
+    let base_subject: u32 = match type_kind(pool, subject) == TY_KIND_ATOMIC || classified(pool, subject) {
         true -> type_data_a(pool, subject),
         false -> subject
     };
@@ -7055,6 +7170,8 @@ machine argument_edges(
                 true -> ArgumentEdges::Leaf,
                 false -> ArgumentEdges::Child { id: count as u64 }
             },
+        kind == TY_KIND_CLASSIFIED_SCALAR && right == SECRECY_MODALITY_SECRET && count == 0 && left <= MAX_U32_AS_U64 && scalar_admitted(pool, left as u32) ->
+            ArgumentEdges::Child { id: left },
         kind == TY_KIND_SLICE || kind == TY_KIND_ATOMIC || (kind == TY_KIND_REFERENCE && !boundary && (right == REF_ACCESS_SHARED || right == REF_ACCESS_MUTABLE)) || (kind == TY_KIND_ARRAY && match array_length(pool, (slot + 1) as u32) { FixedArrayLength::Literal { .. } -> true, _ -> false }) ->
             ArgumentEdges::Child { id: left },
         (kind == TY_KIND_DATA || kind == TY_KIND_GENERIC_INSTANCE) && left > 0 && left <= |symbols|::SYMBOL_HANDLE_LIMIT && left <= (resolved.symbol_count as u64) && (|symbols|::symbol_kind_get(resolved, left - 1) == owner || (!boundary && !root && |symbols|::symbol_kind_get(resolved, left - 1) == |symbols|::KIND_CONFORMANCE)) && |symbols|::type_parameters_get(resolved, left - 1).count == count ->
@@ -7245,7 +7362,7 @@ machine closed_argument(
     let kind: u8 = type_kind(pool, ty);
     let limit: u64 = ty as u64;
     let outcome: u32 = match {
-        limit == 0 || limit > MAX_U32_AS_U64 || (kind != TY_KIND_REFERENCE && kind != TY_KIND_SLICE && kind != TY_KIND_ARRAY && kind != TY_KIND_ATOMIC && kind != TY_KIND_GENERIC_INSTANCE && kind != TY_KIND_POLICY_INTEGER) ->
+        limit == 0 || limit > MAX_U32_AS_U64 || (kind != TY_KIND_REFERENCE && kind != TY_KIND_SLICE && kind != TY_KIND_ARRAY && kind != TY_KIND_ATOMIC && kind != TY_KIND_CLASSIFIED_SCALAR && kind != TY_KIND_GENERIC_INSTANCE && kind != TY_KIND_POLICY_INTEGER) ->
             TYPE_NONE,
         canonical_argument(pool, ty) ->
             match closed_dependencies(resolved, pool, limit, boundary) {

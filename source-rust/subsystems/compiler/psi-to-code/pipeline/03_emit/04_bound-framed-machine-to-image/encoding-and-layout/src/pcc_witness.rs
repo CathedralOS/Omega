@@ -266,6 +266,20 @@ fn span_operation(
     operations.first().copied()
 }
 
+/// A caller-owned copy can have a synthetic selected ID even when the owner
+/// stays the same. Only the resolved Psi ID belongs in the caller's table.
+/// Zero denotes a span without a local operation, never a truncated ID.
+fn witness_operation_id(
+    resolved: Option<(MachineId, OperationId)>,
+    is_inlined: bool,
+) -> Result<u32, WitnessCodecError> {
+    let local_id = match (is_inlined, resolved) {
+        (false, Some((_, operation))) => operation.get(),
+        (false, None) | (true, _) => 0,
+    };
+    u32::try_from(local_id).map_err(|_| WitnessCodecError::CountOverflow)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn capture_function_witness(
     selected: &SelectedFunction,
@@ -861,13 +875,8 @@ fn capture_function_witness_impl(
             let op_is_abstract_inlined = resolved_operation
                 .is_some_and(|(owner, _)| owner != selected.machine && owner != source_machine);
             let is_inlined = span.provenance.inlined_machine().is_some() || op_is_abstract_inlined;
-            let psi_op_id = if is_inlined {
-                0
-            } else {
-                resolved_operation
-                    .and_then(|(_, origin_op)| u32::try_from(origin_op.get()).ok())
-                    .unwrap_or(0)
-            };
+            let psi_op_id = witness_operation_id(resolved_operation, is_inlined)
+                .map_err(crate::FunctionTextLayoutError::PccWitness)?;
 
             if span.bytes.is_empty() {
                 let is_elided_tail = matches!(
@@ -1566,6 +1575,20 @@ mod tests {
             Err(1)
         );
         assert!(obligations.is_empty());
+    }
+
+    #[test]
+    fn local_psi_operation_cannot_overflow_into_an_unattributed_span() {
+        let owner = MachineId::new(3).unwrap();
+        let resolved = |raw| Some((owner, OperationId::new(raw).unwrap()));
+        let limit = u64::from(u32::MAX);
+        assert_eq!(witness_operation_id(resolved(limit), false), Ok(u32::MAX));
+        assert_eq!(
+            witness_operation_id(resolved(limit + 1), false),
+            Err(WitnessCodecError::CountOverflow)
+        );
+        assert_eq!(witness_operation_id(resolved(15), true), Ok(0));
+        assert_eq!(witness_operation_id(None, false), Ok(0));
     }
 
     #[test]

@@ -238,8 +238,64 @@ pub(crate) fn prove_licensed(
         | Term::BoxEliminate { .. }
         | Term::Constant { .. } => {}
     }
+    const FOLDED_PASS_CONVERSION_STEPS: u32 = 32_768;
+    const FOLDED_PASS_SEARCH_STEPS: usize = 16_384;
+
+    let saved_mode = env.definitions.unfolding_mode();
+    let is_quotient_goal = env.definitions.has_quotient_wrappers()
+        && env.definitions.is_quotient_equality_goal(env.arena, head);
+    if is_quotient_goal {
+        let folded_citations = env.definitions.filter_out_lift_beta(env.arena, citations);
+        env.definitions.set_unfolding_mode(UnfoldingMode::FoldAll);
+        let mut folded_all_budget =
+            Budget::new(env.conversion.remaining().min(FOLDED_PASS_CONVERSION_STEPS));
+        let mut folded_all_env = EqualitySearchEnv {
+            arena: env.arena,
+            context: env.context,
+            definitions: env.definitions,
+            conversion: &mut folded_all_budget,
+        };
+        let as_written = prove_as(
+            &mut folded_all_env,
+            goal,
+            &folded_citations,
+            licenses,
+            search_steps.min(FOLDED_PASS_SEARCH_STEPS),
+        );
+        env.definitions.set_unfolding_mode(saved_mode);
+        match as_written {
+            Err(SearchError::NoProof | SearchError::Budget(_)) => {}
+            found => return found,
+        }
+
+        if env.definitions.abbreviates() && env.definitions.mentions_abbreviation(env.arena, head) {
+            env.definitions
+                .set_unfolding_mode(UnfoldingMode::FoldQuotientWrappers);
+            let mut folded_quotients_budget =
+                Budget::new(env.conversion.remaining().min(FOLDED_PASS_CONVERSION_STEPS));
+            let mut folded_quotients_env = EqualitySearchEnv {
+                arena: env.arena,
+                context: env.context,
+                definitions: env.definitions,
+                conversion: &mut folded_quotients_budget,
+            };
+            let folded_quotients = prove_as(
+                &mut folded_quotients_env,
+                goal,
+                &folded_citations,
+                licenses,
+                search_steps.min(FOLDED_PASS_SEARCH_STEPS),
+            );
+            env.definitions.set_unfolding_mode(saved_mode);
+            match folded_quotients {
+                Err(SearchError::NoProof | SearchError::Budget(_)) => {}
+                found => return found,
+            }
+        }
+    }
     if env.definitions.abbreviates() {
-        env.definitions.2.set(true);
+        env.definitions
+            .set_unfolding_mode(UnfoldingMode::FoldAbbreviations);
         let mut abbreviated_budget = Budget::new(env.conversion.remaining());
         let mut abbreviated_env = EqualitySearchEnv {
             arena: env.arena,
@@ -254,7 +310,7 @@ pub(crate) fn prove_licensed(
             licenses,
             search_steps,
         );
-        env.definitions.2.set(false);
+        env.definitions.set_unfolding_mode(saved_mode);
         match as_written {
             Err(SearchError::NoProof | SearchError::Budget(_)) => {}
             found => return found,
@@ -659,13 +715,14 @@ pub(super) fn settled(
         }
         // As after any rewrite, the kernel converts the computed form.
         at.term = normal(arena, context, definitions, at.term, conversion)?;
-        let (_, arrange) = rearrange(
+        let (_, arrange) = rearrange_bounded(
             arena,
             licenses.operations,
             licenses.distributions,
             licenses.index_expansion_terms,
             at.term,
             steps,
+            Some(ceiling),
         )?;
         // A single rearrangement can produce thousands of proof steps.
         // Stop the attempt once it exceeds its allowance, including when

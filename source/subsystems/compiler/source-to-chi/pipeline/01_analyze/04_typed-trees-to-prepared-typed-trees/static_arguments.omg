@@ -216,6 +216,8 @@ public machine static_structure(
 ) -> u32 {
     let kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, supplied);
     let outcome: u32 = match {
+        |typed_syntax_side_table|::classified(@typed.pool, supplied) && caller_binder(resolved, caller, |typed_syntax_side_table|::type_data_c(@typed.pool, supplied)) ->
+            supplied,
         enclosing_generic_owner(resolved, caller) != |resolved_syntax_side_table|::SYMBOL_NONE && (kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE || kind == |typed_syntax_side_table|::TY_KIND_ARRAY || kind == |typed_syntax_side_table|::TY_KIND_ATOMIC || kind == |typed_syntax_side_table|::TY_KIND_REFERENCE || kind == |typed_syntax_side_table|::TY_KIND_SLICE || kind == |typed_syntax_side_table|::TY_KIND_POLICY_INTEGER) ->
             supplied,
         _ -> |typed_syntax_side_table|::structured_argument(resolved, @typed.pool, supplied)
@@ -670,6 +672,13 @@ machine match_current_param(
     let actual_kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, actual_type);
     let outcome: InferredStaticArg = match {
         formal_type == |typed_syntax_side_table|::TYPE_NONE || actual_type == |typed_syntax_side_table|::TYPE_NONE -> InferredStaticArg { .. },
+        formal_kind == |typed_syntax_side_table|::TY_KIND_CLASSIFIED_SCALAR -> {
+            let choice: u32 = |typed_syntax_side_table|::inferred_secrecy(resolved, typed, formal_type, actual_type, param_symbol);
+            match choice != 0 && (caller_binder(resolved, caller, choice) || concrete_type_symbol(resolved, choice) != 0) {
+                true -> InferredStaticArg { found: true, symbol: choice, .. },
+                false -> InferredStaticArg { .. }
+            }
+        },
         formal_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM ->
             match |typed_syntax_side_table|::type_data_a(@typed.pool, formal_type) == param_symbol {
                 true -> inferred_arg_from_type(resolved, typed, caller, actual_type),
