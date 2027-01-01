@@ -1,0 +1,61 @@
+use store_frontier.omg as frontier;
+
+public trait ClaimFrontierTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine path(
+    tag: u64,
+    leading: u64,
+    nested: bool8
+) -> |frontier|::ClaimPath {
+    |frontier|::ClaimPath { path_tag: tag, leading_case: leading, nested_case: nested }
+}
+
+public machine active_sum_cases()
+    satisfies ClaimFrontierTests::run
+    crashes? Trap
+{
+    let expected: [|frontier|::ClaimPath; 4] = [
+        path(1u64, 1u64, false),
+        path(2u64, 1u64, false),
+        path(3u64, 2u64, false),
+        path(4u64, 2u64, true)
+    ];
+    let cases: [u64; 3] = [1u64, 2u64, 3u64];
+    check(|frontier|::validate_store_claim_frontier(@expected[..], @expected[..2u64], @cases[..], 1u64, false, true, true, false));
+    check(!|frontier|::validate_store_claim_frontier(@expected[..], @expected[..1u64], @cases[..], 1u64, false, true, true, false));
+    check(!|frontier|::validate_store_claim_frontier(@expected[..], @expected[..2u64], @cases[..], 2u64, false, true, true, false));
+    check(!|frontier|::validate_store_claim_frontier(@expected[..], @expected[..3u64], @cases[..], 0u64, false, true, true, false));
+    check(|frontier|::validate_store_claim_frontier(@expected[..], @expected[2u64..3u64], @cases[..], 0u64, false, true, true, false));
+    check(!|frontier|::validate_store_claim_frontier(@expected[..], @expected[..0u64], @cases[..2u64], 0u64, false, true, true, false));
+    check(|frontier|::validate_store_claim_frontier(@expected[..], @expected[..0u64], @cases[..], 0u64, false, true, true, false));
+}
+
+public machine custody_and_partial_initialization()
+    satisfies ClaimFrontierTests::run
+    crashes? Trap
+{
+    let expected: [|frontier|::ClaimPath; 2] = [path(1u64, 0u64, false), path(2u64, 0u64, false)];
+    let cases: [u64; 0] = [];
+    check(|frontier|::validate_store_claim_frontier(@expected[..], @expected[..1u64], @cases[..], 0u64, true, false, true, false));
+    check(!|frontier|::validate_store_claim_frontier(@expected[..], @expected[..1u64], @cases[..], 0u64, true, true, true, false));
+    check(!|frontier|::validate_store_claim_frontier(@expected[..], @expected[..], @cases[..], 0u64, false, true, false, false));
+    check(!|frontier|::validate_store_claim_frontier(@expected[..], @expected[..], @cases[..], 0u64, false, true, true, true));
+    check(!|frontier|::validate_store_claim_frontier(@expected[..1u64], @expected[..], @cases[..], 0u64, false, true, true, false));
+    check(!|frontier|::validate_store_claim_frontier(@expected[..0u64], @expected[..], @cases[..], 0u64, false, true, true, false));
+}

@@ -34,6 +34,7 @@ public machine test_root_tracking_and_fast_paths()
         false,
         false,
         false,
+        false,
         false
     );
     assert_true(!r_plain.tracked && r_plain.copyable_owned && !r_plain.needs_region);
@@ -50,6 +51,7 @@ public machine test_root_tracking_and_fast_paths()
         false,
         false,
         true,
+        false,
         false
     );
     assert_true(!r_retire.tracked && r_retire.copyable_owned && r_retire.needs_region);
@@ -66,7 +68,8 @@ public machine test_root_tracking_and_fast_paths()
         false,
         false,
         false,
-        true
+        true,
+        false
     );
     assert_true(!r_hdr.tracked && !r_hdr.copyable_owned && r_hdr.needs_region);
 
@@ -358,9 +361,12 @@ public machine test_plain_affine_walk_unbounded_csr_slices()
             true -> {},
             false -> {
                 buffer[index] = value;
-                fill_bool_range(buffer, index + 1u64, end, value)
             }
         };
+        transition index < end {
+            true -> fill_bool_range(buffer, index + 1u64, end, value),
+            false -> {}
+        }
     }
 
     machine assert_bool_range(
@@ -377,9 +383,12 @@ public machine test_plain_affine_walk_unbounded_csr_slices()
             true -> {},
             false -> {
                 assert_true(buffer[index] == expected);
-                assert_bool_range(buffer, index + 1u64, end, expected)
             }
         };
+        transition index < end {
+            true -> assert_bool_range(buffer, index + 1u64, end, expected),
+            false -> {}
+        }
     }
 
     machine build_chain_edges(
@@ -397,9 +406,12 @@ public machine test_plain_affine_walk_unbounded_csr_slices()
             false -> {
                 offsets[current] = edge_pos;
                 targets[edge_pos] = current + 1u64;
-                build_chain_edges(offsets, targets, current + 1u64, end, edge_pos + 1u64)
             }
         };
+        transition current < end && edge_pos < targets.length && edge_pos < 1000u64 {
+            true -> build_chain_edges(offsets, targets, current + 1u64, end, edge_pos + 1u64),
+            false -> {}
+        }
     }
 }
 

@@ -1,0 +1,31 @@
+// Storage projection of structural declarations. Keep only the columns
+// consulted by the affine walk. Domain ids are dense and one-based.
+public data StructuralDomainDecl [copy] {
+    id: u64;
+    semantic_domain: u64;
+    carrier: u64;
+    required_start: u64;
+    required_len: u64;
+    has_content_projection: bool8;
+    has_required_memberships: bool8;
+    has_establishment_routes: bool8;
+    access_policy_has_operation_rules: bool8;
+}
+
+public const SEG_FIELD: u8 = 0u8;
+public const SEG_FIXED_INDEX: u8 = 2u8;
+public const SEG_RUNTIME_INDEX: u8 = 3u8;
+public const SEG_ALL_ELEMENTS: u8 = 4u8;
+
+public data PathSegment [copy] {
+    kind: u8;
+    value: u64;
+}
+
+public machine seg_matches_selection(
+    declared: PathSegment,
+    selected: PathSegment
+) -> bool8 {
+    (declared.kind == selected.kind && declared.value == selected.value) || (declared.kind == SEG_ALL_ELEMENTS && (selected.kind == SEG_FIXED_INDEX
+        || selected.kind == SEG_RUNTIME_INDEX))
+}

@@ -1,0 +1,100 @@
+use restoration_types.omg as types;
+
+// Half-open ranges in the shared structural segment slab.
+public data Path [copy] {
+    start: u64;
+    end: u64;
+}
+
+public machine valid(
+    path: Path,
+    length: u64
+) -> bool8 {
+    path.start <= path.end && path.end <= length
+}
+
+machine matches_prefix(
+    segments: @[|types|::PathSegment],
+    declared: u64,
+    selected: u64,
+    end: u64
+) -> bool8
+    requires selected <= end && end <= segments.length
+    terminates by end - selected
+{
+    let same: bool8 = match selected < end && declared < segments.length {
+        false -> false,
+        true -> |types|::seg_matches_selection(segments[declared], segments[selected])
+    };
+    transition {
+        selected == end -> true,
+        declared >= segments.length || !same -> false,
+        _ -> matches_prefix(segments, declared + 1u64, selected + 1u64, end)
+    }
+}
+
+public machine selects(
+    segments: @[|types|::PathSegment],
+    declared: Path,
+    selected: Path
+) -> bool8 {
+    let result: bool8 = match declared.start <= declared.end && declared.end <= segments.length && selected.start <= selected.end && selected.end <= segments.length {
+        false -> false,
+        true -> declared.end - declared.start >= selected.end - selected.start && matches_prefix(segments, declared.start, selected.start, selected.end)
+    };
+    result
+}
+
+public machine overlaps(
+    segments: @[|types|::PathSegment],
+    left: Path,
+    right: Path
+) -> bool8 {
+    selects(segments, left, right) || selects(segments, right, left)
+}
+
+public machine relative(
+    path: Path,
+    prefix: Path
+) -> Path {
+    let result: Path = match {
+        path.start > path.end || prefix.start > prefix.end -> Path { start: 1u64, end: 0u64 },
+        prefix.end - prefix.start >= path.end - path.start -> Path { start: path.end, end: path.end },
+        _ -> Path {
+                start: path.end - ((path.end - path.start) - (prefix.end - prefix.start)),
+                end: path.end
+            }
+    };
+    result
+}
+
+public machine same_extent(
+    left: Path,
+    right: Path
+) -> bool8 {
+    let equal: bool8 = match left.start <= left.end && right.start <= right.end {
+        true -> left.end - left.start == right.end - right.start,
+        false -> false
+    };
+    equal
+}
+
+// The domain can be above or below the selected backing. Compare only
+// their shared depth, allowing AllElements on either of the two prefixes.
+public machine policy_applies(
+    segments: @[|types|::PathSegment],
+    domain: Path,
+    backing: Path
+) -> bool8 {
+    let result: bool8 = match domain.start <= domain.end && backing.start <= backing.end {
+        false -> false,
+        true -> {
+            let domain_suffix: Path = relative(domain, backing);
+            let backing_suffix: Path = relative(backing, domain);
+            let domain_prefix: Path = Path { start: domain.start, end: domain_suffix.start };
+            let backing_prefix: Path = Path { start: backing.start, end: backing_suffix.start };
+            overlaps(segments, domain_prefix, backing_prefix)
+        }
+    };
+    result
+}

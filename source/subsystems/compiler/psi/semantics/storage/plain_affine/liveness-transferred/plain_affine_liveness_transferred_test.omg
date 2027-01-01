@@ -507,8 +507,11 @@ public machine test_unbounded_300_blocks_dominates_and_live_entries_fixpoint()
             true -> {
                 offsets[index] = index;
                 succs[index] = index + 1u64;
-                fill_300_blocks(offsets, succs, index + 1u64)
             }
         };
+        transition index < 300u64 {
+            true -> fill_300_blocks(offsets, succs, index + 1u64),
+            false -> {}
+        }
     }
 }
