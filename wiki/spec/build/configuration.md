@@ -72,6 +72,14 @@ Each ISA extension on a target row takes one of three policies:
 
 Implied features follow the ISA catalog automatically: marking an extension `Guaranteed` guarantees every prerequisite it implies, and marking a prerequisite `Disabled` rejects any contradictory `Guaranteed` setting on a dependent extension in the same target row. Target CPU feature policies stay build-owned per target row and never probe the build host.
 
+For [processor timing state](../language/secret_data.md#admission-and-establishment),
+`Guaranteed` covers availability only. On AArch64, DIT access (`Dit`) and
+the speculation barrier (`Sb`) have separate feature requirements. Neither
+implies an active DIT interval. A `Runtime` policy needs a checked supported
+path before relying on either feature. A `Disabled` feature cannot supply
+protection. OS-managed state needed by a timing model requires the exact
+platform admission even when the instruction set is guaranteed.
+
 The x86-64 catalog treats `Sse4_2` as implying `Popcnt`. A target can also guarantee `Popcnt` alone. `Lzcnt` requires its own guarantee or runtime probe, independent of `Bmi1` and `Avx2`. Each of `Avx512Vbmi`, `Avx512Vbmi2`, and `Avx512Bitalg` implies `Avx512bw` and its prerequisites.
 
 The `macos_arm64` baseline guarantees `Neon`, `DotProd`, `Pmull`, `Sha3`, `Lse`, `Fp16`, `Rdm`, `Crc32`, `Aes`, and `Sha2`. `Sve`, `I8mm`, and `Cssc` remain optional.

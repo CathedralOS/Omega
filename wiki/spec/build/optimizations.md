@@ -22,6 +22,24 @@ Preserve these obligations through legalization, allocation and final emission.
 Ordinary admission must reject an unsupported realization even without
 [independent validators](command_line.md#independent-stage-validators).
 
+## Timing state verification
+
+Track [timing protection](../language/secret_data.md#processor-timing-state)
+through the final instruction sequence and all control edges, including
+prologues, epilogues, generated copies, spill code, call bridges and resume
+paths. Check each instruction's sensitive operands, feature availability,
+active state and required synchronization. Verify matching restoration on
+every relevant exit. A check over selected instructions alone is insufficient
+if later lowering, rewriting, layout or linking can change those facts.
+Recheck affected operations or verify preservation through each later
+transformation before publishing the artifact.
+
+The compiler may share an interval across inlined or separately called
+machines when it proves coverage at every entry, preservation throughout,
+and restoration on exit. Respect explicit state observations and
+[verbatim bodies](../language/assembly.md#verbatim-assembly). Neither
+disabling optimization nor omitting optional validators relaxes these checks.
+
 ## Exact selection
 
 `BuildPlan.optimizations` starts with the owner-approved set of proven-sound,

@@ -56,6 +56,15 @@ carriers have identical layout. Reject inconsistent or missing evidence
 for a protected flow. Release applies only to its result. No later pass
 may reinterpret a secret source or another use of it as public.
 
+For [checked timing-state operations](../language/assembly.md#checked-timing-state),
+retain exact architectural effects, feature and synchronization requirements,
+and the relationships between saves, protected uses and restorations.
+Independent checking must reject invalid or missing evidence. A matching
+scalar value alone cannot stand in for a saved state.
+Ordinary classified operations remain portable. Native timing transitions
+chosen during lowering need no source-level guard or target-specific
+parameter in a portable signature.
+
 Interpretation and native publication each require a compliant realization
 for the protected flows they execute. Containment alone supplies no timing
 guarantee. Ordinary trust rules still govern separately supplied artifacts.
