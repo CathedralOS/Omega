@@ -78,6 +78,7 @@ machine local_operation(
         tag == 58u8 || tag == 59u8 || tag == 60u8 || tag == 86u8 || tag == 100u8 -> true,
         tag == 95u8 || tag == 96u8 || tag == 104u8 || tag == 77u8 || tag == 107u8 -> true,
         tag == 160u8 || tag == 97u8 || tag == 144u8 || tag == 147u8 -> true,
+        tag >= 161u8 && tag <= 164u8 -> true,
         tag >= 1u8 && tag <= 32u8 -> true,
         tag == 37u8 || tag == 40u8 || tag == 42u8 || tag == 43u8 || tag == 44u8 || tag == 46u8 || tag == 47u8 -> true,
         tag == 62u8 || tag == 64u8 || tag == 66u8 || tag == 68u8 || tag == 69u8 || tag == 70u8 || tag == 78u8 || tag == 79u8 -> true,
@@ -720,6 +721,7 @@ machine read_terminator(
 const INDEX_STATUS_UNAVAILABLE: u8 = 250u8;
 
 machine validate_value_declarations_loop(
+    secret_mode: @mutable bool8,
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     remaining: u64
@@ -730,10 +732,11 @@ machine validate_value_declarations_loop(
         true -> |codec|::CODEC_OK,
         false -> {
             let declaration: |callable|::ScalarDeclaration = |callable|::decode_value_declaration(reader, semantic);
+            $secret_mode = $secret_mode || declaration.is_secret;
             match {
                 declaration.status != |codec|::CODEC_OK -> declaration.status,
                 !|scalar_values|::is_supported_scalar_type(declaration.scalar_type) -> INDEX_STATUS_UNAVAILABLE,
-                _ -> validate_value_declarations_loop(reader, semantic, remaining - 1u64)
+                _ -> validate_value_declarations_loop(secret_mode, reader, semantic, remaining - 1u64)
             }
         }
     };
@@ -741,13 +744,14 @@ machine validate_value_declarations_loop(
 }
 
 machine validate_value_declarations(
+    secret_mode: @mutable bool8,
     reader: @mutable |wire|::WireReader,
     semantic: @[u8]
 ) -> u8 {
     let count: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
     transition count.status != |codec|::CODEC_OK {
         true -> count.status,
-        false -> validate_value_declarations_loop(reader, semantic, count.value as u64)
+        false -> validate_value_declarations_loop(secret_mode, reader, semantic, count.value as u64)
     }
 }
 
@@ -1321,6 +1325,7 @@ machine decode_fast_op(
 }
 
 machine skip_ops_for_index(
+    secret_mode: @mutable bool8,
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     machines: @[|catalog|::MachineEntryRow],
@@ -1339,6 +1344,7 @@ machine skip_ops_for_index(
             let after_offset: u64 = reader.offset;
             // The package's synthetic handler tests also build this index.
             // Only admitted_operation can authorize actual dispatch.
+            $secret_mode = $secret_mode || site.scalar.is_secret || site.tag >= 161u8;
             let synthetic: bool8 = site.tag == 35u8;
             let scalar_ok: bool8 = site.scalar.identity == 0u64 || |scalar_values|::is_supported_scalar_type(site.scalar.scalar_type);
             let current_slot: u64 = $operation_slot;
@@ -1361,7 +1367,7 @@ machine skip_ops_for_index(
                     };
                     mutable_fast_operations[current_slot] = fast;
                     $operation_slot = current_slot + 1u64;
-                    skip_ops_for_index(reader, semantic, machines, mutable_operations, mutable_fast_operations, operation_slot, remaining - 1u64)
+                    skip_ops_for_index(secret_mode, reader, semantic, machines, mutable_operations, mutable_fast_operations, operation_slot, remaining - 1u64)
                 }
             }
         }
@@ -1415,11 +1421,12 @@ machine index_request(
 }
 
 machine read_block_count(
+    secret_mode: @mutable bool8,
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     is_entry: bool8
 ) -> |wire|::ReadU32Result {
-    let parameters_status: u8 = validate_value_declarations(reader, semantic);
+    let parameters_status: u8 = validate_value_declarations(secret_mode, reader, semantic);
     let erased_status: u8 = match parameters_status == |codec|::CODEC_OK {
         true -> |machine_body|::skip_value_declarations(reader, semantic),
         false -> parameters_status
@@ -1546,6 +1553,7 @@ machine run_skip_ops_for_index(
                             mutable operation_cursor: u64 = operation_start;
                             let mutable_fast_operations: @mutable [|storage|::FastOp] = |dynamic_buffer|::as_mut_slice::<|storage|::FastOp>(@mutable fb);
                             let st_operations: u8 = skip_ops_for_index(
+                                @mutable interpreter.secret_mode,
                                 reader,
                                 semantic,
                                 machines,
@@ -1590,7 +1598,12 @@ machine index_machine_blocks_loop(
                         false -> |engine|::INIT_ERR_CAPACITY,
                         true -> {
                             interpreter.block_total = slot + 1u64;
-                            let count: |wire|::ReadU32Result = read_block_count(reader, semantic, block_id.value == entry_block);
+                            let count: |wire|::ReadU32Result = read_block_count(
+                                @mutable interpreter.secret_mode,
+                                reader,
+                                semantic,
+                                block_id.value == entry_block
+                            );
                             let body_offset: u64 = reader.offset;
                             let is_zero_parameters: bool8 = body_offset >= after_block_id && body_offset - after_block_id == 20u64;
                             let operation_start: u64 = interpreter.indexed_op_total;
@@ -2831,7 +2844,14 @@ machine index_single_machine_body(
     let machine_entry: |catalog|::MachineEntryRow = machines[machine_index];
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: machine_entry.body.blocks_start };
     let bcnt: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, semantic);
-    let outcome: u8 = match bcnt.status != |codec|::CODEC_OK {
+    mutable parameters: |wire|::WireReader = |wire|::WireReader { offset: machine_entry.contract.parameters_start };
+    let parameter_status: u8 = match machine_entry.contract.scalar_parameter_count != 0 {
+        true -> validate_value_declarations(@mutable interpreter.secret_mode, @mutable parameters, semantic),
+        false -> |codec|::CODEC_OK
+    };
+    let result_secret: bool8 = machine_result_secret(semantic, @machine_entry);
+    interpreter.secret_mode = interpreter.secret_mode || result_secret;
+    let outcome: u8 = match bcnt.status != |codec|::CODEC_OK || parameter_status != |codec|::CODEC_OK {
         true -> |engine|::INIT_ERR_MALFORMED,
         false -> {
             let start_slot: u64 = interpreter.block_total;
@@ -3820,4 +3840,17 @@ machine scalar_field_path(
         false -> |storage|::SEG_KIND_FIELD
     };
     |storage|::path_append(parent, tag, identity)
+}
+
+machine machine_result_secret(
+    semantic: @[u8],
+    entry: @|catalog|::MachineEntryRow
+) -> bool8 {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: entry.contract.result_start };
+    let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, semantic);
+    let accepted: bool8 = match entry.contract.result_tag == |callable|::MACHINE_RESULT_SCALAR && tag.status == |codec|::CODEC_OK && tag.value == |callable|::MACHINE_RESULT_SCALAR {
+        true -> |callable|::decode_value_declaration(@mutable reader, semantic).is_secret,
+        false -> false
+    };
+    accepted
 }

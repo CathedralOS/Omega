@@ -330,6 +330,9 @@ public data IndexedBlock [copy] {
     meta: BlockMeta;
 }
 
+// A true bit means Secret. An absent side column means every slot is Public.
+public data ScalarSecrecy = bool8;
+
 public data ScalarSlot [copy] {
     id: u64;
     val: |scalar_values|::ScalarVal;
@@ -414,6 +417,8 @@ public data CallFrame [copy] {
     ops_remaining: u64;
     term_tag: u8;
     no_normal: bool8;
+    expects_secret: bool8;
+    returns_secret: bool8;
     has_scalar_result: bool8;
     result_value_id: u64;
     has_struct_result: bool8;
@@ -1022,6 +1027,8 @@ public data InterpreterState [linear] {
     // True when executing untrusted/unverified bytes under strict containment.
     contained: bool8;
     // True once `index_all_machines` has verified every machine in the current launch.
+    secret_mode: bool8;
+    writing_storage: bool8;
     all_machines_indexed: bool8;
     // True when the active request site list is strictly sorted by `(machine_id, operation_id)`.
     calls_strictly_ordered: bool8;
@@ -1147,6 +1154,10 @@ public data InterpreterState [linear] {
     stdout_bytes_written: u64;
     stderr_bytes_written: u64;
 
+    store_operands: OptionalBuffer<bool8>;
+    scalar_secrecy: OptionalBuffer<ScalarSecrecy>;
+    argument_secrecy: OptionalBuffer<ScalarSecrecy>;
+    cleanup_secrecy: OptionalBuffer<ScalarSecrecy>;
     tmp_scalars: OptionalBuffer<|scalar_values|::ScalarVal>;
     tmp_places: OptionalBuffer<PlaceBinding>;
     tmp_place_quals: OptionalBuffer<ArgumentQualifications>;
@@ -1277,6 +1288,10 @@ public machine create_interpreter_state(
                             byte_arena: move byte_arena,
                             out_buf: opt_empty::<u8>(),
                             backing_roots: opt_empty::<u64>(),
+                            store_operands: opt_empty::<bool8>(),
+                            scalar_secrecy: opt_empty::<bool8>(),
+                            argument_secrecy: opt_empty::<bool8>(),
+                            cleanup_secrecy: opt_empty::<bool8>(),
                             tmp_scalars: opt_empty::<|scalar_values|::ScalarVal>(),
                             tmp_places: opt_empty::<PlaceBinding>(),
                             tmp_place_quals: opt_empty::<ArgumentQualifications>(),
@@ -1350,6 +1365,10 @@ public machine release_interpreter_state(
         byte_arena,
         out_buf,
         backing_roots,
+        store_operands,
+        scalar_secrecy,
+        argument_secrecy,
+        cleanup_secrecy,
         tmp_scalars,
         tmp_places,
         tmp_place_quals,
@@ -1393,6 +1412,10 @@ public machine release_interpreter_state(
     opt_release::<u64>(move tmp_ids);
     opt_release::<ArgumentQualifications>(move tmp_place_quals);
     opt_release::<PlaceBinding>(move tmp_places);
+    opt_release::<bool8>(move store_operands);
+    opt_release::<bool8>(move scalar_secrecy);
+    opt_release::<bool8>(move argument_secrecy);
+    opt_release::<bool8>(move cleanup_secrecy);
     opt_release::<|scalar_values|::ScalarVal>(move tmp_scalars);
     opt_release::<u64>(move backing_roots);
     opt_release::<u8>(move out_buf);
@@ -1600,6 +1623,8 @@ public machine reset_interpreter_state(
     vm.waiting = |requests|::Waiting { .. };
     vm.cpu_observations = CpuFeatureObservations::Absent;
     vm.contained = false;
+    vm.secret_mode = false;
+    vm.writing_storage = false;
     vm.all_machines_indexed = false;
     vm.calls_strictly_ordered = false;
     vm.cell_compaction_epoch = 0u64;
@@ -1717,6 +1742,10 @@ public machine reset_run_buffers(
     |dynamic_buffer|::clear::<u8>(@mutable vm.byte_arena);
     opt_clear::<u8>(@mutable vm.out_buf);
     opt_clear::<u64>(@mutable vm.backing_roots);
+    opt_clear::<bool8>(@mutable vm.store_operands);
+    opt_clear::<bool8>(@mutable vm.scalar_secrecy);
+    opt_clear::<bool8>(@mutable vm.argument_secrecy);
+    opt_clear::<bool8>(@mutable vm.cleanup_secrecy);
     opt_clear::<|scalar_values|::ScalarVal>(@mutable vm.tmp_scalars);
     opt_clear::<PlaceBinding>(@mutable vm.tmp_places);
     opt_clear::<ArgumentQualifications>(@mutable vm.tmp_place_quals);
@@ -2528,13 +2557,13 @@ machine lookup_scalar_slot_in_frame(
     outcome
 }
 
-public machine frame_get_scalar(
+machine frame_scalar_index(
     vm: @InterpreterState,
     value_id: u64
-) -> ScalarLookupResult {
+) -> IndexLookupResult {
     let frames: @[CallFrame] = |dynamic_buffer|::as_slice::<CallFrame>(@vm.frames);
-    let outcome: ScalarLookupResult = match vm.frame_depth > 0u64 && vm.frame_depth <= frames.length {
-        false -> ScalarLookupResult { .. },
+    let outcome: IndexLookupResult = match vm.frame_depth > 0u64 && vm.frame_depth <= frames.length {
+        false -> IndexLookupResult { .. },
         true -> {
             let frame_index: u64 = vm.frame_depth - 1u64;
             let max_id: u64 = frames[frame_index].max_scalar_id;
@@ -2543,19 +2572,84 @@ public machine frame_get_scalar(
             let dir_epoch: u32 = frames[frame_index].dir_epoch;
             let scalars: @[ScalarSlot] = opt_as_slice::<ScalarSlot>(@vm.scalars);
             match value_id == 0u64 || value_id > max_id || base > scalars.length || count > scalars.length - base {
-                true -> ScalarLookupResult { .. },
+                true -> IndexLookupResult { .. },
                 false -> {
                     let directory: @[FrameDirPair] = opt_as_slice::<FrameDirPair>(@vm.top_frame_dir);
                     let found: IndexLookupResult = lookup_scalar_slot_in_frame(scalars, directory, dir_epoch, value_id, base, base + count);
-                    match found.found && found.index < scalars.length {
-                        true -> ScalarLookupResult { found: true, val: scalars[found.index].val },
-                        false -> ScalarLookupResult { .. }
-                    }
+                    found
                 }
             }
         }
     };
     outcome
+}
+
+// Dense side columns follow physical slots, including sparse SSA identities.
+// Public writes clear reused slots without extending a column.
+public machine secrecy_at(
+    flags: @OptionalBuffer<bool8>,
+    index: u64
+) -> bool8 {
+    let bits: @[bool8] = opt_as_slice::<bool8>(flags);
+    index < bits.length && bits[index]
+}
+
+public machine write_secrecy(
+    flags: @mutable OptionalBuffer<bool8>,
+    index: u64,
+    secret: bool8
+) -> bool8 {
+    let accepted: bool8 = match {
+        index < opt_len::<bool8>(flags) -> opt_set_at::<bool8>(flags, index, secret),
+        !secret -> true,
+        index < MAX_U64 -> opt_ensure_len_zeroed_in_place::<bool8>(flags, index + 1u64) && opt_set_at::<bool8>(flags, index, true),
+        _ -> false
+    };
+    accepted
+}
+
+public machine is_secret(
+    vm: @InterpreterState,
+    value_id: u64
+) -> bool8 {
+    let slot: IndexLookupResult = frame_scalar_index(vm, value_id);
+    slot.found && secrecy_at(@vm.scalar_secrecy, slot.index)
+}
+
+public machine mark_secret(
+    vm: @mutable InterpreterState,
+    value_id: u64
+) -> bool8 {
+    let slot: IndexLookupResult = frame_scalar_index(vm, value_id);
+    vm.secret_mode = true;
+    slot.found && write_secrecy(@mutable vm.scalar_secrecy, slot.index, true)
+}
+
+// Only operations that validate and propagate secrecy may read classified data.
+public machine frame_read_classified(
+    vm: @InterpreterState,
+    value_id: u64
+) -> ScalarLookupResult {
+    let slot: IndexLookupResult = frame_scalar_index(vm, value_id);
+    let scalars: @[ScalarSlot] = opt_as_slice::<ScalarSlot>(@vm.scalars);
+    let accepted: ScalarLookupResult = match slot.found && slot.index < scalars.length {
+        true -> ScalarLookupResult { found: true, val: scalars[slot.index].val },
+        false -> ScalarLookupResult { .. }
+    };
+    accepted
+}
+
+public machine frame_get_scalar(
+    vm: @InterpreterState,
+    value_id: u64
+) -> ScalarLookupResult {
+    let slot: IndexLookupResult = frame_scalar_index(vm, value_id);
+    let scalars: @[ScalarSlot] = opt_as_slice::<ScalarSlot>(@vm.scalars);
+    let allowed: bool8 = !vm.secret_mode || !secrecy_at(@vm.scalar_secrecy, slot.index) || (vm.writing_storage && secrecy_at(@vm.store_operands, slot.index));
+    transition allowed && slot.found && slot.index < scalars.length {
+        true -> ScalarLookupResult { found: true, val: scalars[slot.index].val },
+        false -> ScalarLookupResult { .. }
+    }
 }
 
 public machine frame_set_scalar(
@@ -2587,7 +2681,11 @@ public machine frame_set_scalar(
                     // Hot SSA append path: fresh id > max_id with pre-allocated slot and directory entry.
                     match value_id > max_id && end < slots_length && end < MAX_U32_ENTRY_INDEX && count < MAX_U64 && dir_epoch != 0u32 && value_id < opt_len::<FrameDirPair>(@vm.top_frame_dir) {
                         true -> {
-                            let wrote_ok: bool8 = opt_set_at::<ScalarSlot>(@mutable vm.scalars, end, ScalarSlot { id: value_id, val: value });
+                            let wrote_ok: bool8 = (!vm.secret_mode || write_secrecy(@mutable vm.scalar_secrecy, end, false)) && opt_set_at::<ScalarSlot>(
+                                @mutable vm.scalars,
+                                end,
+                                ScalarSlot { id: value_id, val: value }
+                            );
                             let frames_mut: @mutable [CallFrame] = |dynamic_buffer|::as_mut_slice::<CallFrame>(@mutable vm.frames);
                             match wrote_ok && frame_index < frames_mut.length {
                                 false -> false,
@@ -2609,7 +2707,11 @@ public machine frame_set_scalar(
                             };
                             match found.found && found.index < slots_length {
                                 true -> {
-                                    match opt_set_at::<ScalarSlot>(@mutable vm.scalars, found.index, ScalarSlot { id: value_id, val: value }) {
+                                    match (!vm.secret_mode || write_secrecy(@mutable vm.scalar_secrecy, found.index, false)) && opt_set_at::<ScalarSlot>(
+                                            @mutable vm.scalars,
+                                            found.index,
+                                            ScalarSlot { id: value_id, val: value }
+                                        ) {
                                         false -> false,
                                         true -> {
                                             set_frame_dir_entry_opt(@mutable vm.top_frame_dir, value_id, dir_epoch, found.index, false);
@@ -2650,7 +2752,11 @@ machine append_frame_scalar(
             match ensured {
                 false -> false,
                 true -> {
-                    let wrote_ok: bool8 = opt_set_at::<ScalarSlot>(@mutable vm.scalars, end, ScalarSlot { id: value_id, val: value });
+                    let wrote_ok: bool8 = (!vm.secret_mode || write_secrecy(@mutable vm.scalar_secrecy, end, false)) && opt_set_at::<ScalarSlot>(
+                        @mutable vm.scalars,
+                        end,
+                        ScalarSlot { id: value_id, val: value }
+                    );
                     let frames_mut: @mutable [CallFrame] = |dynamic_buffer|::as_mut_slice::<CallFrame>(@mutable vm.frames);
                     match wrote_ok && frame_index < frames_mut.length {
                         false -> false,
