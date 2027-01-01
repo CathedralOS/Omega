@@ -1,0 +1,121 @@
+// Positive and fail-closed negative twins for `build_authority_program` (Matrix T.5).
+
+use program.omg as prog;
+use ipc_codec.omg as ipc;
+
+public trait BuildAuthorityProgramTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_static_elf_pe_program_admission_twins()
+    satisfies BuildAuthorityProgramTests::run
+    crashes? Trap
+{
+    let elf_hdr: [u8; 20] = [
+        0x7fu8, 0x45u8, 0x4cu8, 0x46u8, 2u8, 1u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 2u8, 0u8, 0x3eu8, 0u8
+    ];
+    let ok_elf: |prog|::ProgramAdmissionOutcome = |prog|::admit_static_program_image(
+        |prog|::ReviewedProgramHeader {
+            image_format: |prog|::IMAGE_ELF64_STATIC,
+            byte_length: 4096u64,
+            sha256_lo: 11u64,
+            sha256_hi: 22u64,
+            has_dynamic_interp: false,
+            has_import_directory: false
+        },
+        @elf_hdr[..],
+        65536u64
+    );
+    require_ok(ok_elf.admitted && ok_elf.status == |prog|::PROG_ADMIT_OK);
+
+    // Negative twin 1: dynamic ELF interpreter fails closed.
+    let dyn_elf: |prog|::ProgramAdmissionOutcome = |prog|::admit_static_program_image(
+        |prog|::ReviewedProgramHeader {
+            image_format: |prog|::IMAGE_ELF64_STATIC,
+            byte_length: 4096u64,
+            sha256_lo: 11u64,
+            sha256_hi: 22u64,
+            has_dynamic_interp: true,
+            has_import_directory: false
+        },
+        @elf_hdr[..],
+        65536u64
+    );
+    require_ok(!dyn_elf.admitted && dyn_elf.status == |prog|::PROG_ERR_DYNAMIC_FORBIDDEN);
+
+    // Negative twin 2: corrupted magic fails closed.
+    let bad_hdr: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let bad_pe: |prog|::ProgramAdmissionOutcome = |prog|::admit_static_program_image(
+        |prog|::ReviewedProgramHeader {
+            image_format: |prog|::IMAGE_PE64_STATIC,
+            byte_length: 4096u64,
+            sha256_lo: 11u64,
+            sha256_hi: 22u64,
+            has_dynamic_interp: false,
+            has_import_directory: false
+        },
+        @bad_hdr[..],
+        65536u64
+    );
+    require_ok(!bad_pe.admitted && bad_pe.status == |prog|::PROG_ERR_INVALID_MAGIC);
+
+    // Program installation delegation twins.
+    let ok_pol: |prog|::ProgramInstallationPolicy = |prog|::ProgramInstallationPolicy {
+        launch_grant_enabled: true,
+        allowed_program_count: 2u64,
+        delegation_depth: 1u32,
+        max_delegation_depth: 2u32,
+        uses_files: true,
+        read_grant_count: 1u64,
+        write_grant_count: 0u64
+    };
+    require_ok(|prog|::admit_program_installation(ok_pol, 0u64) == |prog|::PROG_ADMIT_OK);
+    let ungranted: |prog|::ProgramInstallationPolicy = |prog|::ProgramInstallationPolicy {
+        launch_grant_enabled: false,
+        allowed_program_count: 2u64,
+        delegation_depth: 0u32,
+        max_delegation_depth: 2u32,
+        uses_files: false,
+        read_grant_count: 0u64,
+        write_grant_count: 0u64
+    };
+    require_ok(|prog|::admit_program_installation(ungranted, 0u64) == |prog|::PROG_ERR_UNGRANTED_LAUNCH);
+}
+
+public machine test_ipc_frame_header_roundtrip_and_refusal_twins()
+    satisfies BuildAuthorityProgramTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 16];
+    let enc_status: u8 = |ipc|::encode_ipc_frame_header(
+        |ipc|::IpcFrameHeader {
+            kind: |ipc|::IPC_KIND_LAUNCH,
+            payload_length: 256u32,
+            request_id: 9u32
+        },
+        @mutable buf[..]
+    );
+    require_ok(enc_status == |ipc|::IPC_OK);
+    let decoded: |ipc|::IpcHeaderDecodeOutcome = |ipc|::decode_ipc_frame_header(@buf[..]);
+    require_ok(decoded.ok && decoded.header.kind == |ipc|::IPC_KIND_LAUNCH && decoded.header.payload_length == 256u32 && decoded.header.request_id == 9u32);
+
+    // Negative twin: corrupt magic fails closed.
+    buf[0] = 0u8;
+    let bad: |ipc|::IpcHeaderDecodeOutcome = |ipc|::decode_ipc_frame_header(@buf[..]);
+    require_ok(!bad.ok && bad.status == |ipc|::IPC_ERR_BAD_MAGIC);
+}

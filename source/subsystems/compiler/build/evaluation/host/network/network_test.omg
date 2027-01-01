@@ -1,0 +1,55 @@
+// Positive and fail-closed negative twins for `build_host_network` (Matrix T.6).
+
+use network.omg as net;
+
+public trait BuildHostNetworkTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_datagram_install_and_send_receive_twins()
+    satisfies BuildHostNetworkTests::run
+    crashes? Trap
+{
+    let pol: |net|::DatagramChannelPolicy = |net|::DatagramChannelPolicy {
+        network_grant_enabled: true,
+        allow_send: true,
+        allow_receive: true,
+        active_channels: 0u32,
+        max_channels: 4u32,
+        datagrams_used: 0u64,
+        max_datagrams: 16u64
+    };
+    require_ok(|net|::admit_datagram_install(pol) == |net|::NET_OK);
+    require_ok(|net|::admit_datagram_operation(pol, |net|::DATAGRAM_OP_SEND, 5353u16, 1200u32) == |net|::NET_OK);
+    require_ok(|net|::admit_datagram_operation(pol, |net|::DATAGRAM_OP_RECEIVE, 5353u16, 65507u32) == |net|::NET_OK);
+
+    // Negative twins: payload > 65507, port 0, and ungranted network fail closed.
+    require_ok(|net|::admit_datagram_operation(pol, |net|::DATAGRAM_OP_SEND, 5353u16, 65508u32) == |net|::NET_ERR_PAYLOAD_TOO_LARGE);
+    require_ok(|net|::admit_datagram_operation(pol, |net|::DATAGRAM_OP_SEND, 0u16, 64u32) == |net|::NET_ERR_PORT_ZERO);
+    let ungranted: |net|::DatagramChannelPolicy = |net|::DatagramChannelPolicy {
+        network_grant_enabled: false,
+        allow_send: true,
+        allow_receive: true,
+        active_channels: 0u32,
+        max_channels: 4u32,
+        datagrams_used: 0u64,
+        max_datagrams: 16u64
+    };
+    require_ok(|net|::admit_datagram_install(ungranted) == |net|::NET_ERR_UNGRANTED);
+    require_ok(|net|::admit_datagram_operation(ungranted, |net|::DATAGRAM_OP_SEND, 5353u16, 64u32) == |net|::NET_ERR_UNGRANTED);
+}

@@ -1,0 +1,8 @@
+use program_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "build_authority_program" };
+    _ = builder.tests.group::<|test|::BuildAuthorityProgramTests::run>();
+}

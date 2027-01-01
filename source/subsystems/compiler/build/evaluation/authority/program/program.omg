@@ -1,0 +1,143 @@
+// Confined Build-time external program admission (static ELF64/PE64 gate and
+// program installation delegation checks).
+// Mirrors `source-rust/subsystems/compiler/build/evaluation/authority/program/program.rs`
+// and `source-rust/subsystems/compiler/build/evaluation/host/programs/{admission,programs}.rs`.
+
+public const IMAGE_ELF64_STATIC: u8 = 1u8;
+public const IMAGE_PE64_STATIC: u8 = 2u8;
+
+public const RUN_STATUS_EXITED: u8 = 1u8;
+public const RUN_STATUS_TIMED_OUT: u8 = 2u8;
+public const RUN_STATUS_KILLED: u8 = 3u8;
+public const RUN_STATUS_REFUSED: u8 = 4u8;
+
+public const PROG_ADMIT_OK: u8 = 0u8;
+public const PROG_ERR_UNSUPPORTED_FORMAT: u8 = 1u8;
+public const PROG_ERR_INVALID_MAGIC: u8 = 2u8;
+public const PROG_ERR_DYNAMIC_FORBIDDEN: u8 = 3u8;
+public const PROG_ERR_MISSING_DIGEST: u8 = 4u8;
+public const PROG_ERR_SIZE_LIMIT: u8 = 5u8;
+public const PROG_ERR_UNGRANTED_LAUNCH: u8 = 6u8;
+public const PROG_ERR_DELEGATION_DEPTH: u8 = 7u8;
+public const PROG_ERR_MISSING_FILE_GRANTS: u8 = 8u8;
+public const PROG_ERR_UNKNOWN_PROGRAM: u8 = 9u8;
+
+public data ReviewedProgramHeader [copy] {
+    image_format: u8;
+    byte_length: u64;
+    sha256_lo: u64;
+    sha256_hi: u64;
+    has_dynamic_interp: bool8;
+    has_import_directory: bool8;
+}
+
+public data ProgramAdmissionOutcome [copy] {
+    admitted: bool8;
+    status: u8;
+    image_format: u8;
+    byte_length: u64;
+}
+
+public data ProgramInstallationPolicy [copy] {
+    launch_grant_enabled: bool8;
+    allowed_program_count: u64;
+    delegation_depth: u32;
+    max_delegation_depth: u32;
+    uses_files: bool8;
+    read_grant_count: u64;
+    write_grant_count: u64;
+}
+
+machine has_elf64_exec_magic(
+    header_bytes: @[u8]
+) -> bool8 {
+    let outcome: bool8 = match header_bytes.length < 18u64 {
+        true -> false,
+        false ->
+            header_bytes[0] == 0x7fu8 && header_bytes[1] == 0x45u8 && header_bytes[2] == 0x4cu8 && header_bytes[3] == 0x46u8 && header_bytes[4] == 2u8
+                && header_bytes[16] == 2u8 && header_bytes[17] == 0u8
+    };
+    outcome
+}
+
+machine has_pe_mz_magic(
+    header_bytes: @[u8]
+) -> bool8 {
+    let outcome: bool8 = match header_bytes.length < 2u64 {
+        true -> false,
+        false -> header_bytes[0] == 0x4du8 && header_bytes[1] == 0x5au8
+    };
+    outcome
+}
+
+public machine admit_static_program_image(
+    header: ReviewedProgramHeader,
+    header_bytes: @[u8],
+    max_image_bytes: u64
+) -> ProgramAdmissionOutcome {
+    let digest_ok: bool8 = header.sha256_lo != 0u64 || header.sha256_hi != 0u64;
+    let outcome: ProgramAdmissionOutcome = match {
+        header.image_format != IMAGE_ELF64_STATIC && header.image_format != IMAGE_PE64_STATIC ->
+            ProgramAdmissionOutcome {
+                admitted: false,
+                status: PROG_ERR_UNSUPPORTED_FORMAT,
+                image_format: 0u8,
+                byte_length: 0u64
+            },
+        header.byte_length == 0u64 || header.byte_length > max_image_bytes ->
+            ProgramAdmissionOutcome {
+                admitted: false,
+                status: PROG_ERR_SIZE_LIMIT,
+                image_format: 0u8,
+                byte_length: 0u64
+            },
+        !digest_ok -> ProgramAdmissionOutcome {
+                admitted: false,
+                status: PROG_ERR_MISSING_DIGEST,
+                image_format: 0u8,
+                byte_length: 0u64
+            },
+        header.has_dynamic_interp || header.has_import_directory ->
+            ProgramAdmissionOutcome {
+                admitted: false,
+                status: PROG_ERR_DYNAMIC_FORBIDDEN,
+                image_format: 0u8,
+                byte_length: 0u64
+            },
+        header.image_format == IMAGE_ELF64_STATIC && !has_elf64_exec_magic(header_bytes) ->
+            ProgramAdmissionOutcome {
+                admitted: false,
+                status: PROG_ERR_INVALID_MAGIC,
+                image_format: 0u8,
+                byte_length: 0u64
+            },
+        header.image_format == IMAGE_PE64_STATIC && !has_pe_mz_magic(header_bytes) ->
+            ProgramAdmissionOutcome {
+                admitted: false,
+                status: PROG_ERR_INVALID_MAGIC,
+                image_format: 0u8,
+                byte_length: 0u64
+            },
+        _ -> ProgramAdmissionOutcome {
+                admitted: true,
+                status: PROG_ADMIT_OK,
+                image_format: header.image_format,
+                byte_length: header.byte_length
+            }
+    };
+    outcome
+}
+
+public machine admit_program_installation(
+    policy: ProgramInstallationPolicy,
+    requested_program_index: u64
+) -> u8 {
+    let outcome: u8 = match {
+        !policy.launch_grant_enabled -> PROG_ERR_UNGRANTED_LAUNCH,
+        policy.delegation_depth > policy.max_delegation_depth -> PROG_ERR_DELEGATION_DEPTH,
+        requested_program_index >= policy.allowed_program_count -> PROG_ERR_UNKNOWN_PROGRAM,
+        policy.uses_files && policy.read_grant_count == 0u64 && policy.write_grant_count == 0u64 -> PROG_ERR_MISSING_FILE_GRANTS,
+        _ -> PROG_ADMIT_OK
+    };
+    outcome
+}
