@@ -1817,3 +1817,108 @@ public machine test_carrier_bound_exact_offset_u64_twins()
         }
     };
 }
+
+public machine test_wide_product_bounds()
+    satisfies OrderingTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as initial } -> {
+            mutable arena: |sa|::SymbolicPropArena = move initial;
+            match |ord|::order_scratch_create() {
+                |ord|::OrderScratchCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move arena);
+                    crash Trap;
+                },
+                |ord|::OrderScratchCreateOutcome::Ok { scratch as storage } -> {
+                    mutable scratch: |ord|::OrderScratch = move storage;
+                    let carrier: u32 = |sa|::symbolic_arena_intern_int_type(
+                        @mutable arena,
+                        |sa|::IntTypeRow {
+                            carrier: |lp_val|::INT_CARRIER_FIXED,
+                            bits: 128u16,
+                            sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED
+                        }
+                    );
+                    let scalar_type: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                        @mutable arena,
+                        |sa|::ScalarTypeRow {
+                            kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                            int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                            int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                            int_bits: 128u16,
+                            ..
+                        }
+                    );
+                    let numerator: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 1u32, scalar_type);
+                    // 10^32, in little-endian limbs.
+                    let limit_words: [u64; 2] = [9632337040368467968u64, 5421010862427u64];
+                    let maximum_words: [u64; 2] = [18446744073709551615u64, 18446744073709551615u64];
+                    let limit: u32 = |sa|::symbolic_arena_intern_scalar_wide_int(@mutable arena, carrier, false, @limit_words[..]);
+                    let maximum: u32 = |sa|::symbolic_arena_intern_math_literal_wide(@mutable arena, false, @maximum_words[..]);
+                    let premise: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, numerator, limit);
+                    let facts: [|ord|::OrderFactRow; 1] = [|ord|::OrderFactRow { prop_id: premise, source_id: 1u32, is_axiom: false }];
+                    let operand: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable arena, numerator);
+                    let scale: u32 = |sa|::symbolic_arena_intern_math_literal_inline(@mutable arena, 10000u64, false);
+                    let excessive: u32 = |sa|::symbolic_arena_intern_math_literal_inline(@mutable arena, 4000000u64, false);
+                    let product: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_MULTIPLY, operand, scale);
+                    let overflow: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_MULTIPLY, operand, excessive);
+                    let safe_goal: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, product, maximum);
+                    let unsafe_goal: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, overflow, maximum);
+                    let safe: |ord|::OrderProofOutcome = |ord|::prove_order_goal(@arena, @facts[..], safe_goal, @mutable scratch);
+                    let unsafe_product: |ord|::OrderProofOutcome = |ord|::prove_order_goal(@arena, @facts[..], unsafe_goal, @mutable scratch);
+                    let unbounded: |ord|::OrderProofOutcome = |ord|::prove_order_goal(@arena, @facts[0u64..0u64], safe_goal, @mutable scratch);
+                    let denominator: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 2u32, scalar_type);
+                    let zero: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, carrier, 0u64, false);
+                    let positive: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, zero, denominator);
+                    let bounded: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, denominator, limit);
+                    let guards: [|ord|::OrderFactRow; 3] = [
+                        facts[0u64],
+                        |ord|::OrderFactRow { prop_id: bounded, source_id: 2u32, is_axiom: false },
+                        |ord|::OrderFactRow { prop_id: positive, source_id: 3u32, is_axiom: false }
+                    ];
+                    let divisor: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable arena, denominator);
+                    let quotient: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_QUOTIENT, product, divisor);
+                    let remainder: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_REMAINDER, product, divisor);
+                    let one: u32 = |sa|::symbolic_arena_intern_math_literal_inline(@mutable arena, 1u64, false);
+                    let two: u32 = |sa|::symbolic_arena_intern_math_literal_inline(@mutable arena, 2u64, false);
+                    let rounded: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_ADD, quotient, one);
+                    let twice: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_MULTIPLY, remainder, two);
+                    let rounding_goal: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, rounded, maximum);
+                    let twice_goal: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, twice, maximum);
+                    let rounding: |ord|::OrderProofOutcome = |ord|::prove_order_goal(@arena, @guards[..], rounding_goal, @mutable scratch);
+                    let doubling: |ord|::OrderProofOutcome = |ord|::prove_order_goal(@arena, @guards[..], twice_goal, @mutable scratch);
+                    let missing_guard: |ord|::OrderProofOutcome = |ord|::prove_order_goal(@arena, @guards[0u64..2u64], rounding_goal, @mutable scratch);
+                    assert_true(rounding.proved && doubling.proved && !missing_guard.proved);
+                    let scaled: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 3u32, scalar_type);
+                    let factor: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, carrier, 10000u64, false);
+                    let scaled_term: u32 = |sa|::symbolic_arena_intern_scalar_binary(
+                        @mutable arena,
+                        |st|::SCALAR_KIND_EXACT_MULTIPLY,
+                        numerator,
+                        factor,
+                        carrier
+                    );
+                    let definition: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, scaled, scaled_term);
+                    let with_definition: [|ord|::OrderFactRow; 2] = [
+                        facts[0u64],
+                        |ord|::OrderFactRow { prop_id: definition, source_id: 4u32, is_axiom: true }
+                    ];
+                    let scaled_value: u32 = |sa|::symbolic_arena_intern_math_value(@mutable arena, carrier, 3u32);
+                    let increment: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_ADD, scaled_value, one);
+                    let increment_goal: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, increment, maximum);
+                    let increment_safe: |ord|::OrderProofOutcome = |ord|::prove_order_goal(@arena, @with_definition[..], increment_goal, @mutable scratch);
+                    let undefined_value: |ord|::OrderProofOutcome = |ord|::prove_order_goal(@arena, @facts[..], increment_goal, @mutable scratch);
+                    assert_true(increment_safe.proved && !undefined_value.proved);
+                    |ord|::order_scratch_release(move scratch);
+                    |sa|::symbolic_arena_release(move arena);
+                    assert_true(safe_goal != 0u32 && unsafe_goal != 0u32 && safe.proved && !unsafe_product.proved && !unbounded.proved);
+                }
+            };
+        }
+    };
+}

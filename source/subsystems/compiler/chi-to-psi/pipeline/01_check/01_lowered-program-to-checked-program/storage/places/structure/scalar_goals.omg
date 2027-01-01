@@ -138,7 +138,7 @@ machine bound(
     }
 }
 
-machine representable(
+public machine representable(
     arena: @mutable |sa|::SymbolicPropArena,
     row: |sa|::ScalarTypeRow,
     expression: u32,
