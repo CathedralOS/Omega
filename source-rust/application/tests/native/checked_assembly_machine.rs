@@ -756,6 +756,53 @@ machine main() crashes? Trap {
 }
 
 #[test]
+fn immediate_shifts_mask_counts_and_publish_only_defined_status() {
+    let source = r#"
+asm machine carry(seed: u32) -> u32 {
+    mov eax, seed;
+    mov ecx, 77;
+    shl eax, 33;
+    cmovc eax, ecx;
+    ret;
+}
+asm machine rotated(seed: u32) -> u32 {
+    mov eax, seed;
+    mov ecx, 55;
+    cmp eax, eax;
+    rol eax, 1;
+    ror eax, 2;
+    shr eax, 32;
+    cmovne eax, ecx;
+    ret;
+}
+asm machine sign(seed: u64) -> u64 {
+    mov rax, seed;
+    sar rax, 63;
+    ret;
+}
+machine main() crashes? Trap {
+    let taken: u32 = carry(2147483649u32);
+    let clear: u32 = carry(2u32);
+    let word: u32 = rotated(1u32);
+    let negative: u64 = sign(9223372036854775808u64);
+    transition taken == 77u32 && clear == 4u32 && word == 2147483648u32 && negative == 18446744073709551615u64 { true -> ok(), false -> bad() }
+    machine ok() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    check_assembly_program(stage_source(source).path(), "linux_x86_64", "main.omg");
+    assert_x86_check_refused(
+        &source.replace("shl eax, 33", "shl eax, 256"),
+        &["in-range shift count"],
+    );
+    assert_x86_check_refused(
+        &source.replace("cmovne eax, ecx", "cmovo eax, ecx"),
+        &["register before"],
+    );
+    assert_x86_check_refused(&source.replace("cmp eax, eax;", ""), &["register before"]);
+}
+
+#[test]
 fn x86_products_preserve_independent_chains_and_require_target_features() {
     let build = r#"
 use main.omg as app;
@@ -768,7 +815,51 @@ machine build(builder: @mutable BuildPlan) {
     builder.cpu_features.linux_x86_64[1] = CpuFeatureSetting::<|chip|::Feature>::Set {
         feature: |chip|::Feature::Bmi2, policy: CpuFeaturePolicy::Guaranteed
     };
+    builder.cpu_features.linux_x86_64[2] = CpuFeatureSetting::<|chip|::Feature>::Set {
+        feature: |chip|::Feature::Lzcnt, policy: CpuFeaturePolicy::Guaranteed
+    };
+    builder.cpu_features.linux_x86_64[3] = CpuFeatureSetting::<|chip|::Feature>::Set {
+        feature: |chip|::Feature::Bmi1, policy: CpuFeaturePolicy::Guaranteed
+    };
+    builder.cpu_features.linux_x86_64[4] = CpuFeatureSetting::<|chip|::Feature>::Set {
+        feature: |chip|::Feature::Popcnt, policy: CpuFeaturePolicy::Guaranteed
+    };
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+}
+"#;
+    let shifts = r#"
+asm machine counts(seed: u32) -> u32 {
+    mov eax, seed;
+    mov ecx, 99;
+    lzcnt edx, eax;
+    cmovc edx, ecx;
+    tzcnt ebx, eax;
+    cmovz ebx, ecx;
+    popcnt eax, eax;
+    cmovp eax, ecx;
+    add eax, edx;
+    add eax, ebx;
+    ret;
+}
+asm machine rotate(seed: u32, distance: u32) -> u32 {
+    mov eax, seed;
+    mov ebx, distance;
+    cmp eax, eax;
+    shlx eax, eax, ebx;
+    sarx ebx, eax, ebx;
+    shrx eax, eax, ebx;
+    rorx eax, ebx, 255;
+    cmovne eax, ebx;
+    ret;
+}
+machine main() crashes? Trap {
+    let result: u32 = rotate(1073741824u32, 33u32);
+    let zero: u32 = counts(0u32);
+    let odd: u32 = counts(1u32);
+    let even: u32 = counts(12u32);
+    transition result == 2147483649u32 && zero == 131u32 && odd == 131u32 && even == 32u32 { true -> ok(), false -> bad() }
+    machine ok() {}
+    machine bad() crashes Trap { crash Trap; }
 }
 "#;
     let source = r#"
@@ -799,7 +890,33 @@ machine main() crashes? Trap {
     };
     let target = "linux_x86_64";
     check_assembly_program(stage(source, build).path(), target, "build.omg");
+    check_assembly_program(stage(shifts, build).path(), target, "build.omg");
     for (invalid, settings, reason) in [
+        (
+            shifts.replace("255;", "256;"),
+            build.to_owned(),
+            "in-range shift count",
+        ),
+        (
+            shifts.replace("255;", "ebx;"),
+            build.to_owned(),
+            "in-range shift count",
+        ),
+        (
+            shifts.replace("shrx eax, eax, ebx", "shrx eax, eax, 1"),
+            build.to_owned(),
+            "in-range shift count",
+        ),
+        (
+            shifts.to_owned(),
+            build.replace("Guaranteed", "Disabled"),
+            "disabled CPU feature",
+        ),
+        (
+            shifts.replace("cmovc edx", "cmovo edx"),
+            build.to_owned(),
+            "register before",
+        ),
         (
             source.replace("mov rdx, seed;", ""),
             build.to_owned(),
@@ -869,6 +986,551 @@ machine main() {
         &source.replace("-> u32 {", "-> u32 verbatim {"),
         &["verbatim", "arithmetic"],
     );
+}
+
+#[test]
+fn logical_word_forms_observe_old_sources_and_preserve_arm_flags() {
+    for (target, body) in [
+        (
+            "linux_x86_64",
+            "mov rax, 15; mov rcx, 10; and rax, rcx; or rax, 16; xor rax, rcx; ret;",
+        ),
+        (
+            "linux_arm64",
+            "mov x0, 15; mov x1, 10; mov x2, 16; cmp x0, x0; and x0, x1, x0; orr x0, x2, x0; eor x0, x1, x0; add x0, x0, 1; sub x0, x0, 1; b.eq done; transition -> wrong; asm machine wrong { mov x0, 0; ret; } asm machine done { ret; }",
+        ),
+    ] {
+        let source = format!(
+            r#"
+asm machine bits() -> u64 {{
+    {body}
+}}
+machine main() crashes? Trap {{
+    let result: u64 = bits();
+    transition result == 16 {{ true -> ok(), false -> bad() }}
+    machine ok() {{}}
+    machine bad() crashes Trap {{ crash Trap; }}
+}}
+"#
+        );
+        let directory = stage_source(&source);
+        check_assembly_program(directory.path(), target, "main.omg");
+        let invalid = source
+            .replace("xor rax, rcx", "xor rax, ecx")
+            .replace("eor x0, x1, x0", "eor x0, x1, 3");
+        let (output, _) = observations::run(
+            &stage_source(&invalid),
+            &["--check", "--target", target],
+            &["main.omg"],
+        );
+        project::assert_output_refused(&output, &["source"], target);
+    }
+}
+
+#[test]
+fn scalar_transforms_use_the_selected_word_width_and_snapshot_the_count() {
+    for (target, body, expected, invalid) in [
+        (
+            "linux_x86_64",
+            "mov eax, 16909060; cmp eax, eax; bswap eax; not eax; jne wrong;",
+            !0x0403_0201u32,
+            "bswap eax, eax",
+        ),
+        (
+            "linux_arm64",
+            "mov w0, 1; mov w1, 33; cmp w0, w0; rbit w0, w0; asr w0, w0, 31; lsl w1, w0, w1; mvn w0, w1; rev w0, w0; clz w0, w0; mul w0, w0, w0; lsr w0, w0, 1; ror w0, w0, 0; b.ne wrong;",
+            24u32,
+            "asr w0, w0, 32",
+        ),
+    ] {
+        let (result, valid) = if target == "linux_arm64" {
+            ("w0", "asr w0, w0, 31")
+        } else {
+            ("eax", "bswap eax")
+        };
+        let source = format!(
+            r#"
+asm machine bits() -> u32 {{
+    {body}
+    transition -> done;
+    asm machine done {{ ret; }}
+    asm machine wrong {{ mov {result}, 0; ret; }}
+}}
+machine main() crashes? Trap {{
+    let value: u32 = bits();
+    transition value == {expected}u32 {{ true -> ok(), false -> bad() }}
+    machine ok() {{}}
+    machine bad() crashes Trap {{ crash Trap; }}
+}}"#
+        );
+        check_assembly_program(stage_source(&source).path(), target, "main.omg");
+        let (output, _) = observations::run(
+            &stage_source(&source.replace(valid, invalid)),
+            &["--check", "--target", target],
+            &["main.omg"],
+        );
+        project::assert_output_refused(&output, &["word operation requires"], target);
+    }
+}
+
+#[test]
+fn arm_division_is_total_and_preserves_flags() {
+    let source = r#"
+asm machine signed(dividend: u32, divisor: u32) -> u32 {
+    mov w0, divisor;
+    mov w1, dividend;
+    cmp w1, w1;
+    sdiv w0, w1, w0;
+    csel w0, w0, w1, eq;
+    ret;
+}
+asm machine unsigned(dividend: u64, divisor: u64) -> u64 {
+    mov x0, dividend;
+    mov x1, divisor;
+    udiv x0, x0, x1;
+    ret;
+}
+machine main() crashes? Trap {
+    let minimum: u32 = signed(2147483648u32, 4294967295u32);
+    let truncated: u32 = signed(4294967289u32, 2);
+    let none: u32 = signed(4294967295u32, 0);
+    let wide: u64 = unsigned(18446744073709551615u64, 3);
+    let empty: u64 = unsigned(7, 0);
+    transition minimum == 2147483648u32 && truncated == 4294967293u32 && none == 0 && wide == 6148914691236517205u64 && empty == 0 { true -> ok(), false -> bad() }
+    machine ok() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    check_assembly_program(stage_source(source).path(), "linux_arm64", "main.omg");
+}
+
+#[test]
+fn register_rotates_reduce_the_count_modulo_the_word_size() {
+    let source = r#"
+asm machine rotate(input: u64, count: u64) -> u64 {
+    mov x1, input;
+    mov x0, count;
+    rorv x0, x1, x0;
+    ret;
+}
+machine main() crashes? Trap {
+    let identity: u64 = rotate(33, 64);
+    let wrapped: u64 = rotate(1, 65);
+    let limit: u64 = rotate(1, 63);
+    transition identity == 33 && wrapped == 9223372036854775808u64 && limit == 2 { true -> ok(), false -> bad() }
+    machine ok() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    check_assembly_program(stage_source(source).path(), "linux_arm64", "main.omg");
+    let (output, _) = observations::run(
+        &stage_source(&source.replace("rorv x0, x1, x0", "rorv x0, x1, 1")),
+        &["--check", "--target", "linux_arm64"],
+        &["main.omg"],
+    );
+    project::assert_output_refused(&output, &["word operation requires"], "linux_arm64");
+}
+
+#[test]
+fn conditional_bytes_require_tracked_writable_storage() {
+    let source = r#"
+asm machine write_bit(output: @mutable u8, first: u32, second: u32) {
+    mov eax, first;
+    mov ecx, second;
+    cmp eax, ecx;
+    setge $output;
+    ret;
+}
+machine main() crashes? Trap {
+    mutable first: u8 = 9u8;
+    mutable second: u8 = 9u8;
+    write_bit(@mutable first, 4294967295u32, 1);
+    write_bit(@mutable second, 1, 1);
+    transition first == 0u8 && second == 1u8 { true -> ok(), false -> bad() }
+    machine ok() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    check_assembly_program(stage_source(source).path(), "linux_x86_64", "main.omg");
+    assert_x86_check_refused(
+        &source.replace("setge $output", "setge eax"),
+        &["tracked memory place"],
+    );
+    assert_x86_check_refused(
+        &source.replace("setge $output", "setge al"),
+        &["tracked memory place"],
+    );
+}
+
+#[test]
+fn x86_products_use_the_original_pair_and_invalidate_unrelated_status() {
+    let source = r#"
+asm machine top(left: u64, right: u64) -> u64 {
+    mov rax, left;
+    mov rdx, right;
+    mul rdx;
+    mov rax, rdx;
+    ret;
+}
+asm machine signed_top(left: u64, right: u64) -> u64 {
+    mov rax, left;
+    mov rdx, right;
+    imul rdx;
+    mov rax, rdx;
+    ret;
+}
+asm machine low(left: u32, right: u32) -> u32 {
+    mov eax, left;
+    mov ecx, right;
+    imul eax, ecx;
+    mov edx, 17;
+    cmovo eax, edx;
+    ret;
+}
+machine main() crashes? Trap {
+    let high: u64 = top(18446744073709551615u64, 3u64);
+    let negative: u64 = signed_top(18446744073709551615u64, 3u64);
+    let fits: u32 = low(4294967295u32, 3u32);
+    let overflow: u32 = low(2147483648u32, 4294967295u32);
+    transition high == 2u64 && negative == 18446744073709551615u64 && fits == 4294967293u32 && overflow == 17u32 { true -> ok(), false -> bad() }
+    machine ok() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    check_assembly_program(stage_source(source).path(), "linux_x86_64", "main.omg");
+    for invalid in [
+        source
+            .replace("imul eax, ecx;", "cmp eax, ecx; imul eax, ecx;")
+            .replace("cmovo", "cmovz"),
+        source.replace("mov rax, left;", ""),
+        source.replace("imul eax, ecx;", "imul eax, rcx;"),
+    ] {
+        let (output, report) = observations::run(
+            &stage_source(&invalid),
+            &["--check", "--target", "linux_x86_64"],
+            &["main.omg"],
+        );
+        assert!(
+            !output.status.success() && !report.contains("internal compiler error"),
+            "{report}"
+        );
+    }
+}
+
+#[test]
+fn pairs_capture_the_index_and_check_both_elements() {
+    let source = r#"
+asm machine fold(input: @[u64; 4], output: @mutable [u64; 4], offset: u64) -> u64
+    requires offset < 3u64
+{
+    mov x0, offset;
+    ldp x0, x1, input[x0];
+    stp x1, x0, output[1];
+    add x0, x0, x1;
+    ret;
+}
+machine main() crashes? Trap {
+    let input: [u64; 4] = [3u64, 5u64, 8u64, 13u64];
+    mutable output: [u64; 4] = [7u64, 7u64, 7u64, 7u64];
+    let total: u64 = fold(@input, @mutable output, 2u64);
+    transition total == 21u64 && output[0] == 7u64 && output[1] == 13u64 && output[2] == 8u64 && output[3] == 7u64 { true -> ok(), false -> bad() }
+    machine ok() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    check_assembly_program(stage_source(source).path(), "linux_arm64", "main.omg");
+    for invalid in [
+        source.replace("ldp x0, x1", "ldp x0, x0"),
+        source.replace("ldp x0, x1", "ldp x0, w1"),
+        source.replace("output[1];", "output[3];"),
+        source.replace("requires offset < 3u64", "requires offset < 4u64"),
+        source.replace("stp x1, x0, output", "stp x1, x0, input"),
+        source.replace("input[x0];", "input[x0], 16;"),
+    ] {
+        let (output, report) = observations::run(
+            &stage_source(&invalid),
+            &["--check", "--target", "linux_arm64"],
+            &["main.omg"],
+        );
+        assert!(
+            !output.status.success() && !report.contains("internal compiler error"),
+            "{report}"
+        );
+    }
+}
+
+#[test]
+fn effective_address_is_arithmetic_without_a_load_or_a_flag_write() {
+    let source = r#"
+asm machine combine(base: u64, index: u64) -> u64 {
+    mov rax, base;
+    mov rcx, index;
+    cmp rax, rax;
+    lea rax, rax + rcx * 4 + 8;
+    lea rax, rax - 1;
+    cmovne rax, rcx;
+    ret;
+}
+machine main() crashes? Trap {
+    let ordinary: u64 = combine(2,3);
+    let wrapped: u64 = combine(18446744073709551615u64,1);
+    transition ordinary == 21u64 && wrapped == 10u64 { true -> ok(), false -> bad() }
+    machine ok() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    check_assembly_program(stage_source(source).path(), "linux_x86_64", "main.omg");
+    for invalid in ["rcx * 3", "ecx * 4", "rcx * 16"] {
+        assert_x86_check_refused(&source.replace("rcx * 4", invalid), &["LEA requires"]);
+    }
+}
+
+#[test]
+fn indexed_moves_require_a_proved_offset_and_a_live_register() {
+    let source = r#"
+asm machine read(words: @[u32; 4], index: u64) -> u32
+    requires index < 2u64
+{
+    mov rcx, index;
+    mov eax, words[rcx * 2u64];
+    ret;
+}
+machine main() crashes? Trap {
+    let words: [u32; 4] = [11u32, 13u32, 17u32, 19u32];
+    let result: u32 = read(@words, 1u64);
+    transition result == 17u32 { true -> ok(), false -> bad() }
+    machine ok() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    check_assembly_program(stage_source(source).path(), "linux_x86_64", "main.omg");
+    assert_x86_check_refused(&source.replace("mov rcx, index;", ""), &["register before"]);
+    assert_x86_check_refused(&source.replace("< 2u64", "< 3u64"), &["cannot prove"]);
+}
+
+#[test]
+fn narrow_memory_uses_the_place_width_for_loads_and_stores() {
+    let source = r#"
+asm machine extend(input: @u8, output: @mutable u16) -> u64 {
+    ldrb w1, $input;
+    mov w2, 2147483648;
+    orr w1, w1, w2;
+    sturh w1, $output;
+    ldursb x0, $input;
+    ret;
+}
+machine main() crashes? Trap {
+    let byte: u8 = 129u8;
+    mutable half: u16 = 0u16;
+    let result: u64 = extend(@byte, @mutable half);
+    transition result == 18446744073709551489u64 && half == 129u16 { true -> ok(), false -> bad() }
+    machine ok() {}
+    machine bad() crashes Trap { crash Trap; }
+}"#;
+    check_assembly_program(stage_source(source).path(), "linux_arm64", "main.omg");
+    for invalid in [
+        source.replace("ldrb w1", "ldrh w1"),
+        source.replace("ldrb w1", "ldrb x1"),
+        source.replace("ldursb x0", "ldursw x0"),
+        source.replace("sturh w1", "sturb w1"),
+        source.replace("ldrb w1, $input", "ldrb w1, w2"),
+    ] {
+        let (output, _) = observations::run(
+            &stage_source(&invalid),
+            &["--check", "--target", "linux_arm64"],
+            &["main.omg"],
+        );
+        project::assert_output_refused(&output, &["tracked memory place"], "linux_arm64");
+    }
+}
+
+#[test]
+fn conditional_edges_observe_independent_status_bits() {
+    for (target, left, right, branches) in [
+        (
+            "linux_x86_64",
+            "eax",
+            "ecx",
+            ["jb", "ja", "jle", "jg", "jo", "js", "jp", "jne"],
+        ),
+        (
+            "linux_arm64",
+            "w0",
+            "w1",
+            [
+                "b.lo", "b.hi", "b.le", "b.gt", "b.vs", "b.mi", "b.eq", "b.ne",
+            ],
+        ),
+    ] {
+        use std::fmt::Write;
+        let mut program = String::new();
+        let mut bindings = String::new();
+        let mut checks = Vec::new();
+        for (index, branch) in branches.iter().enumerate() {
+            writeln!(
+                program,
+                r#"
+asm machine condition_{index}(first: u32, second: u32) -> u32 {{
+    mov {left}, first;
+    mov {right}, second;
+    cmp {left}, {right};
+    {branch} taken;
+    transition -> adjacent;
+    asm machine adjacent {{ mov {left}, 0; ret; }}
+    asm machine taken {{ mov {left}, 1; ret; }}
+}}"#
+            )
+            .unwrap();
+            for (first, second) in [(0u32, 1u32), (7, 7), (0x8000_0000, 1), (5, 2)] {
+                let difference = first.wrapping_sub(second);
+                let expected = match *branch {
+                    "jb" | "b.lo" => first < second,
+                    "ja" | "b.hi" => first > second,
+                    "jle" | "b.le" => (first as i32) <= second as i32,
+                    "jg" | "b.gt" => (first as i32) > second as i32,
+                    "jo" | "b.vs" => (first as i32).overflowing_sub(second as i32).1,
+                    "js" | "b.mi" => (difference as i32) < 0,
+                    "jp" => (difference as u8).count_ones().is_multiple_of(2),
+                    "b.eq" => first == second,
+                    "jne" | "b.ne" => first != second,
+                    _ => panic!("unrecognized test condition"),
+                };
+                let result = checks.len();
+                writeln!(
+                    bindings,
+                    "    let result_{result}: u32 = condition_{index}({first}u32, {second}u32);"
+                )
+                .unwrap();
+                checks.push(format!("result_{result} == {}u32", u32::from(expected)));
+            }
+        }
+        writeln!(
+            program,
+            r#"
+machine main() crashes? Trap {{
+{bindings}
+    transition {} {{ true -> ok(), false -> bad() }}
+    machine ok() {{}}
+    machine bad() crashes Trap {{ crash Trap; }}
+}}"#,
+            checks.join(" && ")
+        )
+        .unwrap();
+        let directory = stage_source(&program);
+        check_assembly_program(directory.path(), target, "main.omg");
+        let missing = program.replacen(&format!("cmp {left}, {right};"), "", 1);
+        let (output, _) = observations::run(
+            &stage_source(&missing),
+            &["--check", "--target", target],
+            &["main.omg"],
+        );
+        assert!(
+            !output.status.success(),
+            "{target} accepted a read of an undefined flag"
+        );
+    }
+}
+
+#[test]
+fn secret_words_cannot_be_reclassified_by_a_public_condition() {
+    let source = r#"
+use {omega}/language/core/secret.omg as secret;
+asm machine compare(input: |secret|::Secret<u32>) -> u32 {
+    mov eax, input;
+    cmp eax, 1;
+    jb smaller;
+    transition -> other;
+    asm machine other { mov eax, 0; ret; }
+    asm machine smaller { mov eax, 1; ret; }
+}
+machine main() crashes? Trap {
+    let input: |secret|::Secret<u32> = 0u32 as |secret|::Secret<u32>;
+    let result: u32 = compare(input);
+    transition result == 1 { true -> ok(), false -> bad() }
+    machine ok() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    let ordinary = source
+        .replace("0u32 as |secret|::Secret<u32>", "0u32")
+        .replace("|secret|::Secret<u32>", "u32");
+    assert_x86_run_silent(&ordinary);
+    assert_x86_check_refused(source, &["matching register widths"]);
+}
+
+#[test]
+fn a_backedge_cannot_supply_the_first_condition_input() {
+    let source = r#"
+asm machine check_entry(seed: u32) -> u32 terminates? {
+    mov eax, seed;
+    cmp eax, 1;
+    transition -> head;
+    asm machine head {
+        jb done;
+        transition -> again;
+        asm machine again { mov eax, 0; cmp eax, 1; jmp head; }
+    }
+    asm machine done { ret; }
+}
+machine main() terminates? crashes? Trap {
+    let result: u32 = check_entry(2);
+    transition result == 0 { true -> ok(), false -> bad() }
+    machine ok() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    assert_x86_run_silent(source);
+    assert_x86_check_refused(
+        &source.replacen("cmp eax, 1;", "", 1),
+        &["assembly reads a register before an instruction or entry binding initialized it"],
+    );
+}
+
+#[test]
+fn conditional_writes_keep_the_original_flags_and_read_both_sources() {
+    for (target, body) in [
+        (
+            "linux_x86_64",
+            "mov eax, first; mov ecx, second; cmp eax, ecx; cmovb eax, ecx; cmove eax, ecx;",
+        ),
+        (
+            "linux_arm64",
+            "mov w0, first; mov w1, second; cmp w0, w1; csel w0, w1, w0, lo; cset w2, ne; add w0, w0, w2;",
+        ),
+    ] {
+        let extra = u32::from(target == "linux_arm64");
+        let source = format!(
+            r#"
+asm machine pick(first: u32, second: u32) -> u32 {{
+    {body}
+    ret;
+}}
+machine main() crashes? Trap {{
+    let less: u32 = pick(1, 7);
+    let greater: u32 = pick(9, 2);
+    let equal: u32 = pick(5, 5);
+    transition less == {}u32 && greater == {}u32 && equal == 5u32 {{ true -> ok(), false -> bad() }}
+    machine ok() {{}}
+    machine bad() crashes Trap {{ crash Trap; }}
+}}
+"#,
+            7 + extra,
+            9 + extra
+        );
+        check_assembly_program(stage_source(&source).path(), target, "main.omg");
+        let invalid = source
+            .replace("cmovb eax, ecx", "cmovb eax, r8d")
+            .replace("csel w0, w1", "csel w0, w8");
+        let (output, _) = observations::run(
+            &stage_source(&invalid),
+            &["--check", "--target", target],
+            &["main.omg"],
+        );
+        assert!(
+            !output.status.success(),
+            "{target} allowed an uninitialized source"
+        );
+    }
 }
 
 #[test]

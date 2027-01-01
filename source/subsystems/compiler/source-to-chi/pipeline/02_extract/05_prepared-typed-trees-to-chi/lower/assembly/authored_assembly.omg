@@ -365,7 +365,8 @@ public machine needs_proof(
                 let shape: u8 = entry.contract.shape;
                 match entry.entry_kind == |catalog|::ASM_CATALOG_CONTRACT && (shape == |catalog|::ASM_SHAPE_REGISTER_MOVE || shape == |catalog|::ASM_SHAPE_MEMORY_TRANSFER
                         || shape == |catalog|::ASM_SHAPE_ARITHMETIC || shape == |catalog|::ASM_SHAPE_FLAGS_RESTORE || shape == |catalog|::ASM_SHAPE_FLAGS_SNAPSHOT
-                        || shape == |catalog|::ASM_SHAPE_JUMP_ZERO_FLAG || shape == |catalog|::ASM_SHAPE_JUMP_STATE) {
+                        || shape == |catalog|::ASM_SHAPE_CONDITIONAL_MOVE || shape == |catalog|::ASM_SHAPE_CONDITIONAL_SELECT || shape == |catalog|::ASM_SHAPE_CONDITIONAL_SET
+                        || shape == |catalog|::ASM_SHAPE_CONDITIONAL_JUMP || shape == |catalog|::ASM_SHAPE_JUMP_STATE) {
                     true -> true,
                     false -> has_values(tables, list, generation, remaining - 1)
                 }

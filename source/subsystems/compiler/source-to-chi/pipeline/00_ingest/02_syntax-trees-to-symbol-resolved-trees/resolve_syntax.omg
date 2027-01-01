@@ -2868,7 +2868,8 @@ machine drain_worklist(
                         |assembly|::AssemblyOperands::Transition { .. } -> {},
                         |assembly|::AssemblyOperands::Expressions { handles } -> {
                             match |assembly|::walks_expressions(inst, generation) {
-                                true -> enqueue_operands(source, tables, handles, 0u32, generation, scope_symbol, stack, resolved),
+                                true ->
+                                    enqueue_operands(source, tables, |assembly|::value_operands(inst, handles), 0u32, generation, scope_symbol, stack, resolved),
                                 false -> {}
                             };
                         }

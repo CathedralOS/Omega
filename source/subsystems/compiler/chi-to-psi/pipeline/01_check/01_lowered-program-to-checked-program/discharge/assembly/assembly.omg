@@ -115,28 +115,35 @@ machine branch(
     entries: @mutable [|scalar|::Value],
     state: @[|scalar|::Value],
     source: u32,
-    when_zero: bool8,
+    test: u16,
+    when_set: bool8,
     taken: u32,
     adjacent: u32
 ) -> u8 {
     let slot: u64 = |registers|::ASM_ZERO_FLAG_SLOT;
     let failure: u8 = match {
         slot >= state.length || state[slot].carrier != |types|::TYPE_U64 -> |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL,
+        |catalog|::condition_inputs(test) == 0 -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+        ((state[slot].defined_status as u64) & |catalog|::condition_inputs(test)) != |catalog|::condition_inputs(test) ->
+            |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL,
         taken == 0 || adjacent == 0 || (taken as u64) > nodes.length || (adjacent as u64) > nodes.length -> |verdict|::CHECK_REFUSAL_INVALID_BLOCK_TARGET,
         _ -> {
             let flags: |scalar|::Value = state[slot];
-            let certain: bool8 = (flags.mask & |scalar|::ZERO_FLAG) != 0;
-            let zero: bool8 = (flags.bits & |scalar|::ZERO_FLAG) != 0;
-            let positive: |flow|::Condition = match when_zero {
-                true -> |flow|::Condition::Zero,
-                false -> |flow|::Condition::Nonzero
+            let inputs: u64 = |catalog|::condition_inputs(test);
+            let certain: bool8 = (flags.mask & inputs) == inputs;
+            let result: bool8 = |catalog|::condition_value(test, flags.bits);
+            let positive: |flow|::Condition = match {
+                test != |catalog|::TEST_ZERO -> |flow|::Condition::Always,
+                when_set -> |flow|::Condition::Zero,
+                _ -> |flow|::Condition::Nonzero
             };
-            let negative: |flow|::Condition = match when_zero {
-                true -> |flow|::Condition::Nonzero,
-                false -> |flow|::Condition::Zero
+            let negative: |flow|::Condition = match {
+                test != |catalog|::TEST_ZERO -> |flow|::Condition::Always,
+                when_set -> |flow|::Condition::Nonzero,
+                _ -> |flow|::Condition::Zero
             };
-            let first: bool8 = (certain && zero != when_zero) || |flow|::enter(nodes, queue, entries, state, source, taken, positive, false);
-            let second: bool8 = (certain && zero == when_zero) || |flow|::enter(nodes, queue, entries, state, source, adjacent, negative, true);
+            let first: bool8 = (certain && result != when_set) || |flow|::enter(nodes, queue, entries, state, source, taken, positive, false);
+            let second: bool8 = (certain && result == when_set) || |flow|::enter(nodes, queue, entries, state, source, adjacent, negative, true);
             match first && second {
                 true -> |verdict|::CHECK_REFUSAL_NONE,
                 false -> |verdict|::CHECK_REFUSAL_INVALID_BLOCK_TARGET
@@ -157,7 +164,7 @@ machine transfer(
 ) -> u8 {
     let failure: u8 = match exit {
         |plan|::Exit::Missing -> |verdict|::CHECK_REFUSAL_MISSING_TERMINATOR,
-        |plan|::Exit::Branch { when_zero, taken, adjacent } -> branch(nodes, queue, entries, state, origin, when_zero, taken, adjacent),
+        |plan|::Exit::Branch { test, when_set, taken, adjacent } -> branch(nodes, queue, entries, state, origin, test, when_set, taken, adjacent),
         |plan|::Exit::Jump { target } ->
             match |flow|::enter(nodes, queue, entries, state, origin, target, |flow|::Condition::Always, false) {
                 true -> |verdict|::CHECK_REFUSAL_NONE,

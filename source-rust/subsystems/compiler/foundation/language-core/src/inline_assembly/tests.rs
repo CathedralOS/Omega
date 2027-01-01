@@ -500,17 +500,18 @@ fn catalog_names_semantic_refusal_classes() {
     };
     assert_eq!(
         branch.shape,
-        AsmInstructionShape::JumpZeroFlag { when_set: false }
+        AsmInstructionShape::ConditionalJump {
+            test: super::FlagTest::Zero,
+            when_set: false
+        }
     );
-    assert_eq!(branch.flags_data_flow, AsmFlagsDataFlow::ZeroFlagBranch);
+    assert_eq!(branch.flags_data_flow, AsmFlagsDataFlow::ConditionalBranch);
     for mnemonic in [
         "retq", "retn", "retw", "retaa", "retab", "retf", "lret", "iret", "iretd", "iretw", "call",
         "callq", "callf", "lcall", "jmpq", "jmpf", "jmpl", "ljmp", "ljmpl", "br", "blr", "bl",
         "bx", "blx", "bc", "braa", "brab", "braaz", "brabz", "blraa", "blrab", "blraaz", "blrabz",
         "eretaa", "eretab", "drps", "cbz", "cbnz", "tbz", "tbnz", "loop", "loope", "loopne",
-        "loopz", "loopnz", "jcxz", "jecxz", "jrcxz", "int1", "int3", "into", "je", "jne", "ja",
-        "jae", "jb", "jbe", "jna", "jnae", "jnb", "jnbe", "jg", "jge", "jl", "jle", "jng", "jnge",
-        "jnl", "jnle", "jo", "jno", "js", "jns", "jp", "jpe", "jnp", "jpo", "jc", "jnc",
+        "loopz", "loopnz", "jcxz", "jecxz", "jrcxz", "int1", "int3", "into",
     ] {
         assert_eq!(
             asm_catalog_entry(mnemonic),
@@ -529,8 +530,6 @@ fn catalog_names_semantic_refusal_classes() {
         }))
     ));
     for mnemonic in [
-        "ldp",
-        "stp",
         "ldpsw",
         "ldnp",
         "stnp",
@@ -554,22 +553,6 @@ fn catalog_names_semantic_refusal_classes() {
         "popfd",
         "enter",
         "leave",
-        "ldrb",
-        "ldrh",
-        "ldrsb",
-        "ldrsh",
-        "ldrsw",
-        "strb",
-        "strh",
-        "ldur",
-        "stur",
-        "ldurb",
-        "ldurh",
-        "ldursb",
-        "ldursh",
-        "ldursw",
-        "sturb",
-        "sturh",
         "ldtr",
         "ldtrb",
         "ldtrh",
@@ -896,7 +879,7 @@ fn catalog_names_semantic_refusal_classes() {
         );
         assert_eq!(contract.target, AsmTargetApplicability::X86_64);
     }
-    for mnemonic in ["db", "svc", "hvc", "smc", "brk", "lea", "dsb"] {
+    for mnemonic in ["db", "svc", "hvc", "smc", "brk", "dsb"] {
         assert_eq!(
             asm_catalog_entry(mnemonic),
             None,
@@ -908,6 +891,10 @@ fn catalog_names_semantic_refusal_classes() {
 #[test]
 fn memory_transfer_contracts_pin_place_operands_and_operand_order() {
     for (mnemonic, kind) in [
+        ("ldp", AsmMemoryTransferKind::LoadPair),
+        ("stp", AsmMemoryTransferKind::StorePair),
+        ("ldur", AsmMemoryTransferKind::Load),
+        ("stur", AsmMemoryTransferKind::Store),
         ("ldr", AsmMemoryTransferKind::Load),
         ("str", AsmMemoryTransferKind::Store),
     ] {
@@ -927,9 +914,7 @@ fn memory_transfer_contracts_pin_place_operands_and_operand_order() {
         assert!(contract.operands.is_empty());
         assert!(contract.clobbers.is_empty());
     }
-    for mnemonic in [
-        "ldrb", "ldrsw", "strh", "ldur", "sturh", "ldxr", "stxrh", "ldar",
-    ] {
+    for mnemonic in ["ldpsw", "ldxr", "stxrh", "ldar"] {
         assert_eq!(
             asm_catalog_entry(mnemonic),
             Some(AsmCatalogEntry::Refused(
@@ -1165,9 +1150,15 @@ fn zero_flag_branches_retain_polarity_without_effects_or_authority() {
         };
         assert_eq!(
             contract.shape,
-            AsmInstructionShape::JumpZeroFlag { when_set }
+            AsmInstructionShape::ConditionalJump {
+                test: super::FlagTest::Zero,
+                when_set
+            }
         );
-        assert_eq!(contract.flags_data_flow, AsmFlagsDataFlow::ZeroFlagBranch);
+        assert_eq!(
+            contract.flags_data_flow,
+            AsmFlagsDataFlow::ConditionalBranch
+        );
         assert_eq!(
             contract.availability,
             AsmInstructionAvailability::UserChecked
@@ -1234,10 +1225,19 @@ fn comparison_and_arm_local_edges_retain_catalog_target_demands() {
     assert_eq!(compare.required_authority, AsmAuthorityRequirement::None);
     for (mnemonic, shape) in [
         ("b", AsmInstructionShape::JumpState),
-        ("b.eq", AsmInstructionShape::JumpZeroFlag { when_set: true }),
+        (
+            "b.eq",
+            AsmInstructionShape::ConditionalJump {
+                test: super::FlagTest::Zero,
+                when_set: true,
+            },
+        ),
         (
             "b.ne",
-            AsmInstructionShape::JumpZeroFlag { when_set: false },
+            AsmInstructionShape::ConditionalJump {
+                test: super::FlagTest::Zero,
+                when_set: false,
+            },
         ),
     ] {
         let Some(AsmCatalogEntry::Contract(branch)) = asm_catalog_entry(mnemonic) else {
@@ -1408,7 +1408,7 @@ fn arithmetic_chains_define_only_their_own_status_bits() {
         let Some(AsmCatalogEntry::Contract(contract)) = asm_catalog_entry(mnemonic) else {
             panic!("{mnemonic}")
         };
-        assert_eq!(contract.shape, AsmInstructionShape::UnsignedProduct(form));
+        assert_eq!(contract.shape, AsmInstructionShape::Product(form));
         assert_eq!(contract.word_feature(), feature.map(CpuFeature::X86_64));
         assert_eq!(contract.flags_data_flow, AsmFlagsDataFlow::None);
     }
@@ -1421,10 +1421,12 @@ fn catalog_exposure_counts_distinguish_aliases_and_refused_forms() {
     use crate::sealed_intrinsics::PackedIntegerPrimitive;
     use AsmInstructionShape::*;
 
-    let ordinary = "mulx umulh adcx adox adcs add sub test adds subs cmp b b.eq b.ne jnz jz jmp hlt \
+    let ordinary = "setz sete setnz setne setb setc setnae setae setnb setnc seto setno sets setns setp setpe setnp setpo setl setnge setge setnl setle setng setg setnle setbe setna seta setnbe \
+        ldrb ldurb ldrh ldurh ldrsb ldursb ldrsh ldursh ldrsw ldursw strb sturb strh sturh popcnt lzcnt tzcnt shl sal shr sar rol shlx shrx sarx rorx bswap not rev mvn clz rbit mul udiv sdiv lslv lsrv asrv rorv lsl lsr asr ror cmovz cmove cmovnz cmovne cmovb cmovc cmovnae cmovae cmovnb cmovnc cmovo cmovno cmovs cmovns cmovp cmovpe cmovnp cmovpo cmovl cmovnge cmovge cmovnl cmovle cmovng cmovg cmovnle cmovbe cmovna cmova cmovnbe \
+        and or xor orr eor imul mulx umulh adcx adox adcs add sub test adds subs cmp b jz je jnz jne b.eq b.ne jb jc jnae jae jnb jnc b.cs b.hs b.cc b.lo jo jno b.vs b.vc js jns b.mi b.pl jp jpe jnp jpo jl jnge jge jnl b.lt b.ge jle jng jg jnle b.le b.gt jbe jna ja jnbe b.ls b.hi jmp hlt \
         swapgs int out in outw inw outl inl rdtsc lfence sfence mfence dmb cli sti popfq \
         rdmsr wrmsr serialize isb pause yield nop wfe wfi sev sevl wbinvd invd wbnoinvd \
-        sgdt lgdt lidt fxsave64 fxrstor64 iretq sysret sysretq eret ret mov movq ldr \
+        sgdt lgdt lidt fxsave64 fxrstor64 iretq sysret sysretq eret ret mov movq lea ldp stp ldur stur ldr \
         str";
     let names = ordinary
         .split_ascii_whitespace()
@@ -1451,6 +1453,36 @@ fn catalog_exposure_counts_distinguish_aliases_and_refused_forms() {
             contracts.push(form);
         }
     }
+    for name in ["and", "add", "sub"] {
+        let Some(AsmCatalogEntry::Contract(form)) = super::resolve_asm_form(name, Some(3), None)
+        else {
+            panic!("missing three-register form for {name}");
+        };
+        assert_eq!(form.target, AsmTargetApplicability::Aarch64);
+        assert_eq!(form.flags_data_flow, AsmFlagsDataFlow::None);
+        assert!(!contracts.contains(&form));
+        contracts.push(form);
+    }
+    let Some(AsmCatalogEntry::Contract(rotate)) = super::resolve_asm_form("ror", Some(2), None)
+    else {
+        panic!("missing x86 rotate");
+    };
+    assert_eq!(rotate.target, AsmTargetApplicability::X86_64);
+    assert_eq!(rotate.flags_data_flow, AsmFlagsDataFlow::ArithmeticResult);
+    contracts.push(rotate);
+    for name in ["csel", "cset"] {
+        spellings += 1;
+        for suffix in "eq ne cs hs cc lo vs vc mi pl lt ge le gt ls hi".split_whitespace() {
+            let Some(AsmCatalogEntry::Contract(form)) =
+                super::resolve_asm_form(name, None, Some(suffix))
+            else {
+                panic!("missing {name} condition {suffix}");
+            };
+            if !contracts.contains(&form) {
+                contracts.push(form);
+            }
+        }
+    }
     let mut counts = [0usize; 6];
     for contract in &contracts {
         let group = match contract.shape {
@@ -1463,12 +1495,17 @@ fn catalog_exposure_counts_distinguish_aliases_and_refused_forms() {
             }
             InstructionSerialization(_) | CacheOperation(_) => 1,
             Arithmetic(_)
-            | UnsignedProduct(_)
+            | Transform(..)
+            | Product(_)
             | CheckedReturn
             | JumpState
-            | JumpZeroFlag { .. }
+            | ConditionalJump { .. }
+            | ConditionalMove { .. }
+            | ConditionalSelect { .. }
+            | ConditionalSet { .. }
             | RegisterMove
-            | MemoryTransfer(_) => 2,
+            | MemoryTransfer(_)
+            | NarrowTransfer { .. } => 2,
             PackedInteger(_) => 3,
             SchedulingHint(AsmSchedulingHintKind::Nop) => 4,
             Halt
@@ -1506,6 +1543,6 @@ fn catalog_exposure_counts_distinguish_aliases_and_refused_forms() {
     }
     assert_eq!(
         (spellings, contracts.len(), counts),
-        (484, 482, [2, 5, 21, 398, 1, 55])
+        (642, 616, [2, 5, 155, 398, 1, 55])
     );
 }

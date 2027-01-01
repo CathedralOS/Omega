@@ -28,6 +28,9 @@ public data Value [copy] {
     carrier: u32;
     order: Order;
     zero_source: bool8;
+    // At the flag slot, defined bits need not have known values. A join
+    // admits a consumer only if every incoming path defines its inputs.
+    defined_status: u16;
 }
 
 public machine width(
@@ -35,6 +38,8 @@ public machine width(
 ) -> u32 {
     transition carrier {
         |types|::TYPE_BOOL -> 1u32,
+        |types|::TYPE_U8 -> 8u32,
+        |types|::TYPE_U16 -> 16u32,
         |types|::TYPE_U32 -> 32u32,
         |types|::TYPE_U64 -> 64u32,
         |types|::TYPE_UNTYPED_INT -> 64u32,
@@ -140,7 +145,7 @@ public machine same(
         Order::Smaller -> right.order in Order::Smaller
     };
     rank && left.formal == right.formal && left.field == right.field && left.minimum == right.minimum && left.maximum == right.maximum && left.mask == right.mask
-        && left.bits == right.bits && left.carrier == right.carrier && left.zero_source == right.zero_source
+        && left.bits == right.bits && left.carrier == right.carrier && left.zero_source == right.zero_source && left.defined_status == right.defined_status
 }
 
 // On backedges an expanding bound immediately reaches the next stable
@@ -180,6 +185,7 @@ public machine join(
                 formal: formal,
                 field: field,
                 carrier: current.carrier,
+                defined_status: current.defined_status & incoming.defined_status,
                 zero_source: current.zero_source && incoming.zero_source,
                 order: Order::Unknown
             },
@@ -326,6 +332,11 @@ public machine calculate(
         (carrier != |types|::TYPE_U32 && carrier != |types|::TYPE_U64) || right.carrier != carrier || left.minimum > left.maximum || right.minimum > right.maximum || left.minimum > limit || right.minimum > limit || left.maximum > limit || right.maximum > limit ->
             Value { .. },
         right.maximum == 0 && ((kind in |plan|::Arithmetic::Add) || (kind in |plan|::Arithmetic::Subtract)) -> left,
+        kind in |plan|::Arithmetic::Logical ->
+            match kind.operation == |ir|::OP_BIT_AND || kind.operation == |ir|::OP_BIT_OR || kind.operation == |ir|::OP_BIT_XOR {
+                true -> arithmetic_term(kind.operation, left, right, identical),
+                false -> Value { .. }
+            },
         kind in |plan|::Arithmetic::Test ->
             match identical {
                 true -> left,
@@ -380,12 +391,14 @@ public machine flags(
                 |plan|::Arithmetic::Add -> after < before || (after == before && operand != 0),
                 |plan|::Arithmetic::Compare -> before < operand,
                 |plan|::Arithmetic::Subtract -> before < operand,
+                |plan|::Arithmetic::Logical { .. } -> false,
                 |plan|::Arithmetic::Test -> false
             };
             let overflow: u64 = match kind {
                 |plan|::Arithmetic::Add -> (before ^ after) & (operand ^ after),
                 |plan|::Arithmetic::Subtract -> (before ^ after) & (before ^ operand),
                 |plan|::Arithmetic::Compare -> (before ^ after) & (before ^ operand),
+                |plan|::Arithmetic::Logical { .. } -> 0u64,
                 |plan|::Arithmetic::Test -> 0u64
             };
             let folded: u64 = (after ^ (after >> 4u64)) & 15u64;
@@ -401,7 +414,7 @@ public machine flags(
                 false -> 0u64
             };
             let bits: u64 = carried | parity | auxiliary | zero | sign | (((overflow >> top) & 1u64) << 11u64);
-            let mask: u64 = match kind in |plan|::Arithmetic::Test {
+            let mask: u64 = match (kind in |plan|::Arithmetic::Test) || (kind in |plan|::Arithmetic::Logical) {
                 true -> |catalog|::X86_FLAGS_ARITHMETIC_MASK & ~16u64,
                 false -> |catalog|::X86_FLAGS_ARITHMETIC_MASK
             };
@@ -412,7 +425,7 @@ public machine flags(
                 true -> ZERO_FLAG,
                 false -> 0u64
             };
-            let clear: u64 = match kind in |plan|::Arithmetic::Test {
+            let clear: u64 = match (kind in |plan|::Arithmetic::Test) || (kind in |plan|::Arithmetic::Logical) {
                 true -> 2049u64,
                 false -> 0u64
             };
@@ -449,6 +462,53 @@ public machine product(
     result
 }
 
+public machine product_high(
+    left: Value,
+    right: Value,
+    signed: bool8
+) -> Value {
+    let top: Value = product(left, right, true);
+    let limit: u64 = |known|::all_bits_u64(width(top.carrier));
+    let sign: u64 = limit ^ (limit >> 1u64);
+    let correction_left: u64 = match (left.minimum & sign) != 0 {
+        true -> right.minimum,
+        false -> 0u64
+    };
+    let correction_right: u64 = match (right.minimum & sign) != 0 {
+        true -> left.minimum,
+        false -> 0u64
+    };
+    transition signed && top.carrier != 0 && top.minimum == top.maximum {
+        true -> exact(top.carrier, (top.minimum -% correction_left -% correction_right) & limit),
+        false -> top
+    }
+}
+
+public machine product_status(
+    top: Value,
+    bottom: Value,
+    signed: bool8
+) -> Value {
+    let limit: u64 = |known|::all_bits_u64(width(bottom.carrier));
+    let extension: u64 = match signed && bottom.minimum >(limit >> 1u64) {
+        true -> limit,
+        false -> 0u64
+    };
+    mutable status: Value = interval(|types|::TYPE_U64, 0, 18446744073709551615u64);
+    status.defined_status = 2049u16;
+    match top.minimum == top.maximum && bottom.minimum == bottom.maximum {
+        true -> {
+            status.mask = 2049u64;
+            status.bits = match top.minimum == extension {
+                true -> 0u64,
+                false -> 2049u64
+            };
+        },
+        false -> {}
+    };
+    status
+}
+
 public machine accumulate(
     partial: Value,
     previous: Value,
@@ -469,6 +529,34 @@ public machine accumulate(
     result
 }
 
+// Preserve Z, S and P for rotates. Shifts replace all three. The shifted
+// out bit defines carry and only a single step defines overflow.
+public machine shift_status(
+    previous: Value,
+    rotate: bool8,
+    distance: u64
+) -> Value {
+    let preserve: u64 = match rotate {
+        true -> 196u64,
+        false -> 0u64
+    };
+    mutable status: Value = with_bits(interval(|types|::TYPE_U64, 0, 18446744073709551615u64), previous.mask & preserve, previous.bits & preserve);
+    status.defined_status = match rotate {
+        true -> (previous.defined_status & 196u16) | 1u16,
+        false -> 197u16
+    };
+    match distance == 1 {
+        true -> {
+            status.defined_status = status.defined_status | 2048u16;
+        },
+        false -> {}
+    };
+    transition distance == 0 {
+        true -> previous,
+        false -> status
+    }
+}
+
 public machine update_flags(
     previous: Value,
     produced: Value,
@@ -477,7 +565,7 @@ public machine update_flags(
     subtraction: bool8
 ) -> Value {
     let unknown: Value = interval(|types|::TYPE_U64, 0, 18446744073709551615u64);
-    let result: Value = match {
+    mutable result: Value = match {
         arm && subtraction -> with_bits(unknown, produced.mask, produced.bits ^ (produced.mask & 1u64)),
         arm || chain == 0 -> produced,
         _ -> {
@@ -491,6 +579,13 @@ public machine update_flags(
             };
             with_bits(unknown, (previous.mask & ~chain) | known, (previous.bits & ~chain) | value)
         }
+    };
+    result.defined_status = match {
+        arm -> 2241u16,
+        chain == 0 -> 2245u16,
+        chain == 1 -> previous.defined_status | 1u16,
+        chain == 2048 -> previous.defined_status | 2048u16,
+        _ -> 0u16
     };
     result
 }

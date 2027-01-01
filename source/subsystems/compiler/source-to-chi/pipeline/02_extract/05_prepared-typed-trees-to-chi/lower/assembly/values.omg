@@ -107,6 +107,24 @@ machine load(
     }
 }
 
+machine position(
+    program: @mutable |ir|::LoweredProgram,
+    block: Block,
+    frame: @|hardware|::AsmRegisterState,
+    index: u64,
+    view: u32
+) -> u32
+    reaches |memory|::OsPageMemory
+{
+    let result: u32 = match {
+        view == 0 -> |ir|::append_inst(program, block.id, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0, 0, index),
+        view >= 128 && index == 0 && |registers|::valid_view(view) ->
+            |hardware|::register_read(program, block.id, frame, |registers|::parent(view), |types|::TYPE_U64),
+        _ -> |ir|::VALUE_NONE
+    };
+    result
+}
+
 public machine source(
     program: @mutable |ir|::LoweredProgram,
     typed: @|typing|::TypedSyntaxSideTable,
@@ -119,6 +137,10 @@ public machine source(
 {
     let row: |plan|::Row = |plan|::read(@program.types.assembly, handle);
     let value: u32 = match {
+        expected == |types|::TYPE_U8 && (row in |plan|::Row::Integer) && row.carrier == expected && row.value <= 1 ->
+            |ir|::append_inst(program, block.id, |ir|::OP_CONST_UINT, expected, 0, 0, row.value),
+        (expected == |types|::TYPE_U8 || expected == |types|::TYPE_U16) && ((row in |plan|::Row::Dereference) || (row in |plan|::Row::Element)) ->
+            read_place(program, typed, block, frame, row, expected),
         expected != |types|::TYPE_U32 && expected != |types|::TYPE_U64 -> |ir|::VALUE_NONE,
         _ ->
             match row {
@@ -157,9 +179,9 @@ public machine source(
                         let base: u32 = load(program, block, local_id(block, local));
                         |ir|::append_inst(program, block.id, |ir|::OP_FIELD_READ, expected, base, position - 1, 0)
                     },
-                    |plan|::Row::Element { local, index } -> {
+                    |plan|::Row::Element { local, index, view } -> {
                         let base: u32 = load(program, block, local_id(block, local));
-                        let subscript: u32 = |ir|::append_inst(program, block.id, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0, 0, index);
+                        let subscript: u32 = position(program, block, frame, index, view);
                         |ir|::append_inst(program, block.id, |ir|::OP_INDEX_READ, expected, base, subscript, 0)
                     },
                     _ -> |ir|::VALUE_NONE
@@ -202,13 +224,99 @@ public machine store(
                         0
                     ) != 0
                 },
-                |plan|::Row::Element { local, index } -> {
+                |plan|::Row::Element { local, index, view } -> {
                     let base: u32 = load(program, block, local_id(block, local));
-                    let subscript: u32 = |ir|::append_inst(program, block.id, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0, 0, index);
+                    let subscript: u32 = position(program, block, frame, index, view);
                     |ir|::append_inst(program, block.id, |ir|::OP_INDEX_WRITE, type_id, base, subscript, value as u64) != 0
                 },
                 _ -> false
             }
     };
     stored
+}
+
+public machine address(
+    program: @mutable |ir|::LoweredProgram,
+    typed: @|typing|::TypedSyntaxSideTable,
+    block: Block,
+    frame: @mutable |hardware|::AsmRegisterState,
+    destination: u32,
+    base: u32,
+    index: u32,
+    scale: u32,
+    displacement: u32,
+    subtract: bool8
+) -> bool8
+    reaches |memory|::OsPageMemory
+{
+    let word: u32 = carrier(program, typed, block, |plan|::read(@program.types.assembly, destination));
+    let start: u32 = source(program, typed, block, frame, base, word);
+    let sum: u32 = match index == 0 {
+        true -> start,
+        false -> {
+            let factor: u32 = source(program, typed, block, frame, index, word);
+            let scaled: u32 = match scale == 0 {
+                true -> factor,
+                false -> {
+                    let amount: u32 = source(program, typed, block, frame, scale, word);
+                    |ir|::append_inst(program, block.id, |ir|::OP_MUL, word, factor, amount, 1u64)
+                }
+            };
+            |ir|::append_inst(program, block.id, |ir|::OP_ADD, word, start, scaled, 1u64)
+        }
+    };
+    let result: u32 = match displacement == 0 {
+        true -> sum,
+        false -> {
+            let offset: u32 = source(program, typed, block, frame, displacement, word);
+            let opcode: u8 = match subtract {
+                true -> |ir|::OP_SUB,
+                false -> |ir|::OP_ADD
+            };
+            |ir|::append_inst(program, block.id, opcode, word, sum, offset, 1u64)
+        }
+    };
+    start != 0 && sum != 0 && store(program, typed, block, frame, destination, word, result)
+}
+
+// Capture the address once. Both loads precede either register write, even
+// when an output occupies the same physical slot as the subscript.
+public machine pair(
+    program: @mutable |ir|::LoweredProgram,
+    typed: @|typing|::TypedSyntaxSideTable,
+    block: Block,
+    frame: @mutable |hardware|::AsmRegisterState,
+    writing: bool8,
+    first: u32,
+    second: u32,
+    place: u32
+) -> bool8
+    reaches |memory|::OsPageMemory
+{
+    let memory_place: |plan|::Row = |plan|::read(@program.types.assembly, place);
+    let word: u32 = carrier(program, typed, block, memory_place);
+    let valid: bool8 = match memory_place {
+        |plan|::Row::Element { local, index, view } if word == |types|::TYPE_U32 || word == |types|::TYPE_U64 -> {
+            let base: u32 = load(program, block, local_id(block, local));
+            let start: u32 = position(program, block, frame, index, view);
+            let one: u32 = |ir|::append_inst(program, block.id, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0, 0, 1u64);
+            let next: u32 = |ir|::append_inst(program, block.id, |ir|::OP_ADD, |types|::TYPE_U64, start, one, 0u64);
+            match {
+                base == 0 || start == 0 || one == 0 || next == 0 -> false,
+                writing -> {
+                    let left: u32 = source(program, typed, block, frame, first, word);
+                    let right: u32 = source(program, typed, block, frame, second, word);
+                    left != 0 && right != 0 && |ir|::append_inst(program, block.id, |ir|::OP_INDEX_WRITE, word, base, start, left as u64) != 0
+                        && |ir|::append_inst(program, block.id, |ir|::OP_INDEX_WRITE, word, base, next, right as u64) != 0
+                },
+                _ -> {
+                    let left: u32 = |ir|::append_inst(program, block.id, |ir|::OP_INDEX_READ, word, base, start, 0u64);
+                    let right: u32 = |ir|::append_inst(program, block.id, |ir|::OP_INDEX_READ, word, base, next, 0u64);
+                    store(program, typed, block, frame, first, word, left) && store(program, typed, block, frame, second, word, right)
+                }
+            }
+        },
+        _ -> false
+    };
+    valid
 }

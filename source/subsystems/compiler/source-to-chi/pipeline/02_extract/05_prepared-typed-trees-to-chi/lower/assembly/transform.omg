@@ -1,0 +1,213 @@
+// Word operations. Resolve the register reads before any store.
+use {lowered_program_names}/assembly_contracts.omg as plan;
+use {system}/virtual_memory/virtual_memory.omg as memory;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typing;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_types.omg as types;
+use {compiler_foundation}/language-core/machine/inline_assembly.omg as catalog;
+use lower/authored_assembly_lower.omg as hardware;
+use lower/assembly/values.omg;
+use lower/assembly/flags.omg;
+
+machine reverse_lanes(
+    program: @mutable |ir|::LoweredProgram,
+    block: u32,
+    carrier: u32,
+    input: u32,
+    mask: u64,
+    shift: u64
+) -> u32
+    reaches |memory|::OsPageMemory
+{
+    let lanes: u32 = |flags|::constant(program, block, carrier, mask);
+    let count: u32 = |flags|::constant(program, block, carrier, shift);
+    let high: u32 = |flags|::word(program, block, carrier, |ir|::OP_SHR, input, count);
+    let low: u32 = |flags|::word(program, block, carrier, |ir|::OP_BIT_AND, input, lanes);
+    let right: u32 = |flags|::word(program, block, carrier, |ir|::OP_BIT_AND, high, lanes);
+    let left: u32 = |flags|::word(program, block, carrier, |ir|::OP_SHL, low, count);
+    |flags|::word(program, block, carrier, |ir|::OP_BIT_OR, left, right)
+}
+
+machine shift(
+    program: @mutable |ir|::LoweredProgram,
+    block: u32,
+    carrier: u32,
+    operation: u16,
+    input: u32,
+    other: u32
+) -> u32
+    reaches |memory|::OsPageMemory
+{
+    let last: u64 = match carrier == |types|::TYPE_U64 {
+        true -> 63u64,
+        false -> 31u64
+    };
+    let boundary: u32 = |flags|::constant(program, block, carrier, last);
+    let count: u32 = |flags|::word(program, block, carrier, |ir|::OP_BIT_AND, other, boundary);
+    let result: u32 = match operation {
+        |catalog|::TRANSFORM_SHIFT_LEFT -> |flags|::word(program, block, carrier, |ir|::OP_SHL, input, count),
+        |catalog|::TRANSFORM_SHIFT_RIGHT -> |flags|::word(program, block, carrier, |ir|::OP_SHR, input, count),
+        |catalog|::TRANSFORM_SIGNED_SHIFT_RIGHT -> {
+            let zero: u32 = |flags|::constant(program, block, carrier, 0);
+            let sign: u32 = |flags|::word(program, block, carrier, |ir|::OP_SHR, input, boundary);
+            let fill: u32 = |flags|::word(program, block, carrier, |ir|::OP_SUB, zero, sign);
+            let positive: u32 = |flags|::word(program, block, carrier, |ir|::OP_BIT_XOR, input, fill);
+            let moved: u32 = |flags|::word(program, block, carrier, |ir|::OP_SHR, positive, count);
+            |flags|::word(program, block, carrier, |ir|::OP_BIT_XOR, moved, fill)
+        },
+        |catalog|::TRANSFORM_ROTATE_RIGHT -> rotate(program, block, carrier, input, count, boundary, false),
+        |catalog|::TRANSFORM_ROTATE_LEFT -> rotate(program, block, carrier, input, count, boundary, true),
+        _ -> 0u32
+    };
+    result
+}
+
+machine rotate(
+    program: @mutable |ir|::LoweredProgram,
+    block: u32,
+    carrier: u32,
+    input: u32,
+    count: u32,
+    boundary: u32,
+    left: bool8
+) -> u32
+    reaches |memory|::OsPageMemory
+{
+    let zero: u32 = |flags|::constant(program, block, carrier, 0);
+    let negative: u32 = |flags|::word(program, block, carrier, |ir|::OP_SUB, zero, count);
+    let complement: u32 = |flags|::word(program, block, carrier, |ir|::OP_BIT_AND, negative, boundary);
+    let up: u32 = match left {
+        true -> count,
+        false -> complement
+    };
+    let down: u32 = match left {
+        true -> complement,
+        false -> count
+    };
+    let high: u32 = |flags|::word(program, block, carrier, |ir|::OP_SHL, input, up);
+    let low: u32 = |flags|::word(program, block, carrier, |ir|::OP_SHR, input, down);
+    |flags|::word(program, block, carrier, |ir|::OP_BIT_OR, high, low)
+}
+
+machine apply_sign(
+    program: @mutable |ir|::LoweredProgram,
+    block: u32,
+    carrier: u32,
+    value: u32,
+    mask: u32
+) -> u32
+    reaches |memory|::OsPageMemory
+{
+    let inverted: u32 = |flags|::word(program, block, carrier, |ir|::OP_BIT_XOR, value, mask);
+    |flags|::word(program, block, carrier, |ir|::OP_SUB, inverted, mask)
+}
+
+// Divide unsigned magnitudes. Saturating subtraction and addition clamp
+// the divisor to at least one, and the original zero case clears the numerator.
+machine divide(
+    program: @mutable |ir|::LoweredProgram,
+    block: u32,
+    carrier: u32,
+    dividend: u32,
+    divisor: u32,
+    signed: bool8
+) -> u32
+    reaches |memory|::OsPageMemory
+{
+    let top: u64 = match carrier == |types|::TYPE_U64 {
+        true -> 63u64,
+        false -> 31u64
+    };
+    let count: u32 = |flags|::constant(program, block, carrier, top);
+    let zero: u32 = |flags|::constant(program, block, carrier, 0);
+    let one: u32 = |flags|::constant(program, block, carrier, 1);
+    mutable left: u32 = dividend;
+    mutable right: u32 = divisor;
+    mutable sign: u32 = zero;
+    match signed {
+        true -> {
+            let first: u32 = |flags|::word(program, block, carrier, |ir|::OP_SHR, dividend, count);
+            let second: u32 = |flags|::word(program, block, carrier, |ir|::OP_SHR, divisor, count);
+            let left_mask: u32 = |flags|::word(program, block, carrier, |ir|::OP_SUB, zero, first);
+            let right_mask: u32 = |flags|::word(program, block, carrier, |ir|::OP_SUB, zero, second);
+            left = apply_sign(program, block, carrier, dividend, left_mask);
+            right = apply_sign(program, block, carrier, divisor, right_mask);
+            sign = |flags|::word(program, block, carrier, |ir|::OP_BIT_XOR, left_mask, right_mask);
+        },
+        false -> {}
+    };
+    let predecessor: u32 = |ir|::append_inst(program, block, |ir|::OP_SUB, carrier, right, one, 2u64);
+    let safe: u32 = |ir|::append_inst(program, block, |ir|::OP_ADD, carrier, predecessor, one, 2u64);
+    let negative: u32 = |flags|::word(program, block, carrier, |ir|::OP_SUB, zero, right);
+    let either: u32 = |flags|::word(program, block, carrier, |ir|::OP_BIT_OR, right, negative);
+    let nonzero: u32 = |flags|::word(program, block, carrier, |ir|::OP_SHR, either, count);
+    let mask: u32 = |flags|::word(program, block, carrier, |ir|::OP_SUB, zero, nonzero);
+    let numerator: u32 = |flags|::word(program, block, carrier, |ir|::OP_BIT_AND, left, mask);
+    let quotient: u32 = |flags|::word(program, block, carrier, |ir|::OP_DIV, numerator, safe);
+    transition signed {
+        true -> apply_sign(program, block, carrier, quotient, sign),
+        false -> quotient
+    }
+}
+
+public machine emit(
+    program: @mutable |ir|::LoweredProgram,
+    typed: @|typing|::TypedSyntaxSideTable,
+    body: |values|::Block,
+    frame: @mutable |hardware|::AsmRegisterState,
+    operation: u16,
+    writes_flags: bool8,
+    destination: u32,
+    input: u32,
+    other: u32
+) -> bool8
+    reaches |memory|::OsPageMemory
+{
+    let carrier: u32 = |values|::carrier(program, typed, body, |plan|::read(@program.types.assembly, input));
+    let first: u32 = |values|::source(program, typed, body, frame, input, carrier);
+    let second: u32 = match other == 0 {
+        true -> 0u32,
+        false -> |values|::source(program, typed, body, frame, other, carrier)
+    };
+    let block: u32 = body.id;
+    let mask: u64 = match carrier == |types|::TYPE_U64 {
+        true -> 18446744073709551615u64,
+        false -> 4294967295u64
+    };
+    let result: u32 = match {
+        first == 0 -> 0u32,
+        operation == |catalog|::TRANSFORM_INVERT -> {
+            let all: u32 = |flags|::constant(program, block, carrier, mask);
+            |flags|::word(program, block, carrier, |ir|::OP_BIT_XOR, first, all)
+        },
+        operation == |catalog|::TRANSFORM_SWAP_BYTES ->
+            |ir|::append_inst(program, block, |ir|::OP_SCALAR_BIT, carrier, |ir|::SCALAR_BIT_OP_SWAP_BYTES, first, 0u64),
+        operation == |catalog|::TRANSFORM_COUNT_ONES ->
+            |ir|::append_inst(program, block, |ir|::OP_SCALAR_BIT, carrier, |ir|::SCALAR_BIT_OP_COUNT_ONES, first, 0u64),
+        operation == |catalog|::TRANSFORM_TRAILING_ZEROS ->
+            |ir|::append_inst(program, block, |ir|::OP_SCALAR_BIT, carrier, |ir|::SCALAR_BIT_OP_TRAILING_ZEROS, first, 0u64),
+        operation == |catalog|::TRANSFORM_LEADING_ZEROS ->
+            |ir|::append_inst(program, block, |ir|::OP_SCALAR_BIT, carrier, |ir|::SCALAR_BIT_OP_LEADING_ZEROS, first, 0u64),
+        operation == |catalog|::TRANSFORM_REVERSE_BITS -> {
+            let pairs: u32 = reverse_lanes(program, block, carrier, first, mask & 6148914691236517205u64, 1);
+            let groups: u32 = reverse_lanes(program, block, carrier, pairs, mask & 3689348814741910323u64, 2);
+            let bytes: u32 = reverse_lanes(program, block, carrier, groups, mask & 1085102592571150095u64, 4);
+            |ir|::append_inst(program, block, |ir|::OP_SCALAR_BIT, carrier, |ir|::SCALAR_BIT_OP_SWAP_BYTES, bytes, 0u64)
+        },
+        second == 0 -> 0u32,
+        operation == |catalog|::TRANSFORM_UNSIGNED_DIVIDE || operation == |catalog|::TRANSFORM_SIGNED_DIVIDE ->
+            divide(program, block, carrier, first, second, operation == |catalog|::TRANSFORM_SIGNED_DIVIDE),
+        operation == |catalog|::TRANSFORM_MULTIPLY -> |flags|::word(program, block, carrier, |ir|::OP_MUL, first, second),
+        _ -> shift(program, block, carrier, operation, first, second)
+    };
+    let ready: bool8 = match {
+        writes_flags && result != 0 && other == 0 -> |flags|::count_status(program, block, carrier, frame, operation, first, result),
+        !writes_flags || result == 0 -> result != 0,
+        _ ->
+            match |plan|::read(@program.types.assembly, other) {
+                |plan|::Row::Integer { value,.. } -> |flags|::shift_status(program, block, carrier, frame, operation, first, result, value),
+                _ -> false
+            }
+    };
+    ready && |values|::store(program, typed, body, frame, destination, carrier, result)
+}
