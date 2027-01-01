@@ -161,6 +161,7 @@ data LoanLinkRow [copy] {
 }
 
 data LocalBoundSlot [copy] {
+    borrowed_root: u32;
     store_count: u32;
     bound_valid: u8;
     has_write: u8;
@@ -4667,6 +4668,23 @@ machine build_provenance_and_loans(
                             true -> ol_orig[arg_idx],
                             false -> 0u32
                         };
+                        // A reference with one possible lender retains its backing storage.
+                        // Keep all loan links even when no single root can represent the result.
+                        let access: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffers.val_access);
+                        let single_source: bool8 = cursor < 64u64 && arg_count <= 64u64 && param_mask == (1u64 << cursor);
+                        match single_source && dst_idx < access.length && access[dst_idx] == ACCESS_SHARED && arg_idx < access.length && access[arg_idx] == ACCESS_SHARED
+                                && arg_ok == ORIGIN_LOCAL {
+                            true -> {
+                                let roots: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.val_root_local);
+                                match arg_idx < roots.length && dst_idx < roots.length && roots[arg_idx] == arg_ol {
+                                    true -> {
+                                        roots[dst_idx] = arg_ol;
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            false -> {}
+                        };
                         match arg_ok == ORIGIN_LOCAL {
                             true -> {
                                 let ok_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.val_origin_kind);
@@ -4950,7 +4968,23 @@ machine build_provenance_and_loans(
                                         let ol_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.val_origin_local);
                                         match idx < rl_mut.length && idx < acc_mut.length && idx < vr_mut.length && idx < ok_mut.length && idx < ol_mut.length {
                                             true -> {
-                                                rl_mut[idx] = u64_to_u32_clamped(lslot +| 1u64);
+                                                let bounds: @[LocalBoundSlot] = |dynamic_buffer|::as_slice::<LocalBoundSlot>(@$local_bounds);
+                                                let borrowed_root: u32 = match loc_acc == ACCESS_SHARED && !loc.is_mutable && !loc.is_param && lslot < bounds.length
+                                                        && bounds[lslot].store_count == 1u32 {
+                                                    true -> bounds[lslot].borrowed_root,
+                                                    false -> 0u32
+                                                };
+                                                rl_mut[idx] = match borrowed_root != 0u32 {
+                                                    true -> borrowed_root,
+                                                    false -> u64_to_u32_clamped(lslot +| 1u64)
+                                                };
+                                                match borrowed_root != 0u32 {
+                                                    true -> {
+                                                        ok_mut[idx] = ORIGIN_LOCAL;
+                                                        ol_mut[idx] = borrowed_root;
+                                                    },
+                                                    false -> {}
+                                                };
                                                 acc_mut[idx] = loc_acc;
                                                 vr_mut[idx] = match loc_acc != ACCESS_NONE {
                                                     true -> 1u8,
@@ -5091,6 +5125,14 @@ machine build_provenance_and_loans(
                                                             true -> {
                                                                 let prev_count: u32 = lb_mut[lslot].store_count;
                                                                 lb_mut[lslot].store_count = prev_count +| 1u32;
+                                                                let roots: @[u32] = |dynamic_buffer|::as_slice::<u32>(@buffers.val_root_local);
+                                                                let origins: @[u32] = |dynamic_buffer|::as_slice::<u32>(@buffers.val_origin_local);
+                                                                lb_mut[lslot].borrowed_root = match prev_count == 0u32 && loc_is_ref && (inst_base +| rhs_idx) < insts.length
+                                                                        && insts[inst_base +| rhs_idx].op == |lp_ir|::OP_CALL && rhs_idx < roots.length
+                                                                        && rhs_idx < origins.length && roots[rhs_idx] == origins[rhs_idx] {
+                                                                    true -> roots[rhs_idx],
+                                                                    false -> 0u32
+                                                                };
                                                                 match prev_count == 0u32 && rhs_idx < cv_ro.length && rhs_idx < cval_ro.length
                                                                         && cv_ro[rhs_idx] != 0u8 {
                                                                     true -> {
@@ -9104,10 +9146,57 @@ machine verify_ownership_and_restoration(
         outcome
     }
 
-    // Returns true strictly when Step 3 (`discharge/machine.omg`) already has minted
-    // `OBL_EXECUTABLE_MEMBERSHIP` obligations covering EVERY non-assumption `DataInvariantRow`
-    // of `root_type_id` on an outgoing edge of `site_block`, AND no nested sub-record written
-    // under `local_slot` has its own un-emitted `DataInvariantRow`s.
+    // Stage 05 emits the source record's clauses at a whole-value consumer.
+    // Require that exact operand, not just another obligation of the same type.
+    machine consumes_record(
+        program: @|lp_ir|::LoweredProgram,
+        instruction: |lp_ir|::LoweredInst,
+        load: u32,
+        record_type: u32
+    ) -> bool8
+        reaches none
+    {
+        let operation: u8 = instruction.op;
+        let result: bool8 = match {
+            operation == |lp_ir|::OP_BORROW -> instruction.arg_a == load && type_ref_access(program, instruction.type_id) == ACCESS_SHARED,
+            operation == |lp_ir|::OP_STORE_LOCAL || operation == |lp_ir|::OP_FIELD_WRITE -> instruction.arg_b == load,
+            operation == |lp_ir|::OP_INDEX_WRITE -> instruction.imm_u64 == (load as u64),
+            operation == |lp_ir|::OP_STRUCT_INIT || operation == |lp_ir|::OP_CASE_INIT || operation == |lp_ir|::OP_ARRAY_INIT ->
+                instruction.type_id != record_type && unique_operand(program, instruction.arg_a as u64, instruction.arg_b as u64, load, record_type, false),
+            operation == |lp_ir|::OP_CALL || operation == |lp_ir|::OP_INDIRECT_CALL || operation == |lp_ir|::OP_BOUNDARY_CALL ->
+                unique_operand(program, instruction.arg_b as u64, instruction.imm_u64, load, record_type, false),
+            _ -> false
+        };
+        result
+
+        machine unique_operand(
+            program: @|lp_ir|::LoweredProgram,
+            start: u64,
+            remaining: u64,
+            load: u32,
+            record_type: u32,
+            found: bool8
+        ) -> bool8
+            terminates by remaining
+            reaches none
+        {
+            let result: bool8 = match {
+                remaining == 0u64 -> found,
+                start >= program.args.length || start >= (program.arg_count as u64) -> false,
+                _ -> {
+                    let argument: u32 = |lp_ir|::args_at(program, start);
+                    match {
+                        argument == 0u32 || (argument as u64) > program.insts.length -> false,
+                        argument == load && !found -> unique_operand(program, start +| 1u64, remaining - 1u64, load, record_type, true),
+                        |lp_ir|::insts_at(program, (argument - 1u32) as u64).type_id == record_type -> false,
+                        _ -> unique_operand(program, start +| 1u64, remaining - 1u64, load, record_type, found)
+                    }
+                }
+            };
+            result
+        }
+    }
+
     machine symbolic_block_exit_covers_local_invariants(
         program: @|lp_ir|::LoweredProgram,
         wave_span: |sym_tables|::MachineWaveSpan,
@@ -9122,7 +9211,7 @@ machine verify_ownership_and_restoration(
     {
         let data_sym: u32 = nominal_data_symbol(program, root_type_id);
         let invariants: @[|sym_tables|::DataInvariantRow] = |dynamic_buffer|::as_slice::<|sym_tables|::DataInvariantRow>(@program.symbolic_catalog.data_invariants);
-        let expected: u64 = match site_inst == 0u32 && data_sym != 0u32 && invariants.length > 0u64 {
+        let expected: u64 = match data_sym != 0u32 && invariants.length > 0u64 {
             true -> count_type_invariant_clauses(invariants, data_sym, 0u64, 0u64),
             false -> 0u64
         };
@@ -9132,13 +9221,44 @@ machine verify_ownership_and_restoration(
                 match has_nested_subrecord_invariants(program, invariants, paths, root_type_id, data_sym, writes, local_slot, 0u64) {
                     true -> false,
                     false -> {
-                        let obls: @[|lp_obl|::ObligationRow] = |dynamic_buffer|::as_slice::<|lp_obl|::ObligationRow>(@program.wave_tables.obligations.rows);
-                        let edges: @[|lp_edges|::EdgeRow] = |dynamic_buffer|::as_slice::<|lp_edges|::EdgeRow>(@program.wave_tables.edges.edges);
-                        let o_start: u64 = wave_span.obligation_start as u64;
-                        let o_len: u64 = wave_span.obligation_len as u64;
-                        match o_start <= obls.length && o_len <= obls.length - o_start {
-                            true -> count_block_exit_membership_obls(obls, edges, o_start, o_len, site_block, data_sym as u64, 0u64, 0u64) >= expected,
-                            false -> false
+                        let blocks: @[|lp_ir|::LoweredBlock] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredBlock>(@program.blocks);
+                        let insts: @[|lp_ir|::LoweredInst] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredInst>(@program.insts);
+                        match site_block == 0u32 || (site_block as u64) > blocks.length {
+                            true -> false,
+                            false -> {
+                                let block: |lp_ir|::LoweredBlock = blocks[(site_block - 1u32) as u64];
+                                let start: u64 = block.inst_start as u64;
+                                let last: u64 = start +| (block.inst_count as u64);
+                                let load: u64 = site_inst as u64;
+                                let obligations: @[|lp_obl|::ObligationRow] = |dynamic_buffer|::as_slice::<|lp_obl|::ObligationRow>(@program.wave_tables.obligations.rows);
+                                let edges: @[|lp_edges|::EdgeRow] = |dynamic_buffer|::as_slice::<|lp_edges|::EdgeRow>(@program.wave_tables.edges.edges);
+                                let first: u64 = wave_span.obligation_start as u64;
+                                let end: u64 = first +| (wave_span.obligation_len as u64);
+                                let goals: u64 = program.wave_tables.body_props.props.prop_nodes.length;
+                                match {
+                                    first > end || end > obligations.length -> false,
+                                    site_inst == 0u32 ->
+                                        count_observation_clauses(obligations, edges, first, end, goals, site_block, |lp_ir|::OP_PARAM, data_sym, load, 0u64) >= expected,
+                                    load <= start || load > last || last > insts.length -> false,
+                                    insts[load - 1u64].op != |lp_ir|::OP_LOAD_LOCAL || insts[load - 1u64].type_id != root_type_id -> false,
+                                    load < last && consumes_record(program, insts[load], site_inst, root_type_id) ->
+                                        count_observation_clauses(obligations, edges, first, end, goals, site_block, insts[load].op, root_type_id, load, 0u64) == expected,
+                                    block.terminator_kind == |lp_ir|::TERM_RETURN && block.term_val_a == site_inst && load == last ->
+                                        count_observation_clauses(
+                                            obligations,
+                                            edges,
+                                            first,
+                                            end,
+                                            goals,
+                                            site_block,
+                                            |lp_ir|::OP_LOAD_LOCAL,
+                                            data_sym,
+                                            load,
+                                            0u64
+                                        ) == expected,
+                                    _ -> false
+                                }
+                            }
                         }
                     }
                 }
@@ -9245,34 +9365,47 @@ machine verify_ownership_and_restoration(
             out
         }
 
-        machine count_block_exit_membership_obls(
-            obls: @[|lp_obl|::ObligationRow],
+        // A whole-value consumer uses the concrete type and the point immediately
+        // after its source load. Return edges use the nominal data symbol,
+        // distinguishing returned loads from restored mutable parameters.
+        machine count_observation_clauses(
+            obligations: @[|lp_obl|::ObligationRow],
             edges: @[|lp_edges|::EdgeRow],
-            start: u64,
-            count: u64,
-            site_block: u32,
-            target_sym: u64,
-            offset: u64,
-            acc: u64
+            cursor: u64,
+            end: u64,
+            goals: u64,
+            block: u32,
+            operation: u8,
+            subject: u32,
+            load: u64,
+            covered: u64
         ) -> u64
-            requires start <= obls.length && count <= obls.length - start && offset <= count
-            terminates by count - offset
+            requires cursor <= end && end <= obligations.length
+            terminates by end - cursor
             reaches none
         {
-            let out: u64 = match offset == count {
-                true -> acc,
+            let result: u64 = match cursor == end {
+                true -> covered,
                 false -> {
-                    let row: |lp_obl|::ObligationRow = obls[start + offset];
-                    let edge_ok: bool8 = row.kind == |lp_obl|::OBL_EXECUTABLE_MEMBERSHIP && row.secondary_id == target_sym && row.created_at.kind == |lp_obl|::PT_EDGE
-                        && row.created_at.primary_id > 0u64 && (row.created_at.primary_id - 1u64) < edges.length && edges[row.created_at.primary_id - 1u64].source_block == site_block;
-                    let next_acc: u64 = match edge_ok {
-                        true -> acc +| 1u64,
-                        false -> acc
+                    let row: |lp_obl|::ObligationRow = obligations[cursor];
+                    let matches: bool8 = row.aux_tag == operation && row.secondary_id == (subject as u64) && row.aux_id > 0u64 && row.aux_id <= goals
+                        && row.created_at.action_ordinal == 0u32 && match {
+                        row.kind == |lp_obl|::OBL_DATA_DOMAIN && operation != |lp_ir|::OP_LOAD_LOCAL && operation != |lp_ir|::OP_PARAM ->
+                            row.primary_id == load +| 1u64 && row.created_at.kind == |lp_obl|::PT_AFTER_OPERATION && row.created_at.primary_id == load,
+                        operation == |lp_ir|::OP_LOAD_LOCAL || operation == |lp_ir|::OP_PARAM ->
+                            row.kind == |lp_obl|::OBL_EXECUTABLE_MEMBERSHIP && row.created_at.kind == |lp_obl|::PT_EDGE && row.primary_id == row.created_at.primary_id
+                                && row.primary_id > 0u64 && row.primary_id <= edges.length && edges[row.primary_id - 1u64].source_block == block
+                                && edges[row.primary_id - 1u64].destination.kind == |lp_edges|::DEST_RETURN,
+                        _ -> false
                     };
-                    count_block_exit_membership_obls(obls, edges, start, count, site_block, target_sym, offset + 1u64, next_acc)
+                    let next: u64 = match matches {
+                        true -> covered +| 1u64,
+                        false -> covered
+                    };
+                    count_observation_clauses(obligations, edges, cursor + 1u64, end, goals, block, operation, subject, load, next)
                 }
             };
-            out
+            result
         }
     }
 
