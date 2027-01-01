@@ -1213,3 +1213,58 @@ public machine artifact_footprint_bytes(
 {
     artifact.descriptor.footprint_bytes
 }
+
+// ---------------------------------------------------------------------------
+// Verified native entry point resolved from an `Installed` `CodePlacement`
+// ---------------------------------------------------------------------------
+
+// Single-word function-entry carrier for `FunctionFieldBinding` dispatch into
+// an installed W^X `CodePlacement`. `InstalledEntryAccess` seals issuance to
+// `resolve_installed_entry` with an empty writer list so callers can never
+// forge or overwrite `target`.
+public data InstalledEntry [copy] {
+    target: address;
+}
+
+public domain InstalledEntry::Verified access InstalledEntryAccess;
+
+InstalledEntryAccess satisfies |layout|::AccessPolicy {
+    machine plan(
+        schema: |reflect|::TypeSchema
+    ) -> |layout|::AccessPlan
+        reaches none
+    {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(resolve_installed_entry)] });
+        |access|::allow_writers(@mutable plan, schema, []);
+        plan
+    }
+}
+
+public data InstalledEntryResult [copy] {
+    case Ok(entry: InstalledEntry in InstalledEntry::Verified);
+    case Rejected(error: CodePlacementError);
+}
+
+// Resolves a verified, aligned executable entry address at `entry_offset`
+// inside an `Installed` W^X `CodePlacement`. Fails closed unless the placement
+// is currently `Installed`, `entry_offset` lies strictly within the validated
+// materialized footprint, and `entry_offset` is 4-byte aligned.
+public machine resolve_installed_entry(
+    placement: @CodePlacement,
+    entry_offset: u64
+) -> InstalledEntryResult
+    reaches none
+{
+    let base: u64 = placement.custody.base;
+    let materialized: u64 = placement.custody.materialized_bytes;
+    let is_installed: bool8 = placement.custody.phase_code == PHASE_INSTALLED;
+    let is_aligned: bool8 = (entry_offset & 3u64) == 0u64;
+    let in_bounds: bool8 = base != 0u64 && entry_offset < materialized && base <= 18446744073709551615u64 - entry_offset;
+    let outcome: InstalledEntryResult = match is_installed && is_aligned && in_bounds {
+        false -> InstalledEntryResult::Rejected { error: CodePlacementError::InvalidPhase },
+        true -> InstalledEntryResult::Ok {
+                entry: InstalledEntry { target: (base + entry_offset) as address } as + InstalledEntry::Verified
+            }
+    };
+    outcome
+}

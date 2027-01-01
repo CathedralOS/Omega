@@ -12,7 +12,7 @@
 // current working directory when confined environments (such as Windows
 // `ProgramLaunch`) deny access to `C:\Windows`.
 mod compilation;
-mod compiler_invocation;
+pub(crate) mod compiler_invocation;
 mod contained;
 mod psi;
 mod retained_artifacts;

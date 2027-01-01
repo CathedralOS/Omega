@@ -1029,6 +1029,17 @@ impl Permissions<'_, '_, '_> {
             .zip(structural_arguments)
             .zip(&call.argument_contents)
         {
+            let domain_allows_shared_read = |domain: semantic_vocabulary::StructuralDomainId| {
+                !has_operation_rules(self.module, domain)
+                    || (formal.access == terminal_psi::StructuralAccess::SharedBorrow
+                        && self.module.structural_domain(domain).is_some_and(|decl| {
+                            decl.access_policy.as_ref().is_some_and(|policy| {
+                                policy.readers.is_empty()
+                                    && policy.observations.is_empty()
+                                    && policy.reach.services().len() == 0
+                            })
+                        }))
+            };
             if formal.access != actual.access
                 || !matches!(
                     formal.access,
@@ -1036,7 +1047,7 @@ impl Permissions<'_, '_, '_> {
                         | terminal_psi::StructuralAccess::SharedBorrow
                         | terminal_psi::StructuralAccess::MutableBorrow
                 )
-                || formal
+                || !formal
                     .qualifications
                     .iter()
                     .copied()
@@ -1047,7 +1058,7 @@ impl Permissions<'_, '_, '_> {
                             .chain(&formal.additional_input_qualifications)
                             .map(|row| row.domain),
                     )
-                    .any(|domain| has_operation_rules(self.module, domain))
+                    .all(domain_allows_shared_read)
                 || self.governed_scalars.contains(formal.structural_type)
             {
                 return None;
@@ -1106,6 +1117,56 @@ impl Permissions<'_, '_, '_> {
                     }
                 }
             }
+            let is_sealed_readonly_address_handle = formal.access
+                == terminal_psi::StructuralAccess::SharedBorrow
+                && crate::shared_mutation_indexed(types, formal.structural_type, &[])
+                    == crate::SharedMutation::None
+                && types.find(formal.structural_type).is_some_and(|decl| {
+                    let StructuralTypeShape::Record {
+                        storage: terminal_psi::StructuralRecordStorage::Packed,
+                        fields,
+                    } = &decl.shape
+                    else {
+                        return false;
+                    };
+                    let mut live_fields =
+                        fields.iter().filter(|field| !field.relevance.is_erased());
+                    let Some(single_field) = live_fields.next() else {
+                        return false;
+                    };
+                    live_fields.next().is_none()
+                        && matches!(
+                            single_field.field_type,
+                            terminal_psi::StructuralFieldType::Scalar(
+                                semantic_vocabulary::ScalarType::Integer(integer)
+                            ) if integer.is_address()
+                        )
+                })
+                && formal.qualifications.iter().any(|&domain_id| {
+                    self.module
+                        .structural_domain(domain_id)
+                        .is_some_and(|decl| {
+                            decl.access_policy.as_ref().is_some_and(|policy| {
+                                policy.issuance.is_some()
+                                    && policy.readers.is_empty()
+                                    && policy.observations.is_empty()
+                                    && policy.reach.services().len() == 0
+                                    && policy.writers.iter().any(|((node, path), callers)| {
+                                        *node == policy.schema.root()
+                                            && path.as_deref() == Some(&[])
+                                            && callers.is_empty()
+                                    })
+                            })
+                        })
+                });
+            if is_sealed_readonly_address_handle {
+                accesses.push(BoundaryAccess {
+                    operation: AccessOperation::Read,
+                    query: query.clone()?,
+                    bytes: None,
+                });
+                continue;
+            }
             if has_mutable_input && !inline_data(types, formal.structural_type) {
                 if crate::shared_mutation_indexed(types, formal.structural_type, &[])
                     == crate::SharedMutation::None
@@ -1162,7 +1223,7 @@ impl Permissions<'_, '_, '_> {
     /// a `MutableBorrow` packed-record parameter and every lifetime dependency
     /// originates from an input parameter of the same call (without upgrading
     /// a shared borrow into a mutable one).
-    fn reference_outputs_bounded_by_inputs(
+    pub(super) fn reference_outputs_bounded_by_inputs(
         &self,
         header: &terminal_psi::BoundaryMachineDeclaration,
         effects: &[crate::descriptor_results::DescriptorStoredEffect],
@@ -1231,7 +1292,7 @@ impl Permissions<'_, '_, '_> {
     /// inline-element views. Checks the record storage itself and projects
     /// every borrowed view field so caller access policies still apply to
     /// every backing slice.
-    fn push_packed_record_borrow_accesses(
+    pub(super) fn push_packed_record_borrow_accesses(
         &self,
         types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
         record_type: StructuralTypeId,

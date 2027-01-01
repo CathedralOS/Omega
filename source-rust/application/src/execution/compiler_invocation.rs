@@ -47,12 +47,12 @@ use terminal_runtime::{
 };
 
 #[derive(Default)]
-pub(super) struct ToolchainCompilerInvocationHost {
+pub(crate) struct ToolchainCompilerInvocationHost {
     sessions: RefCell<Vec<TargetProfile>>,
 }
 
 impl ToolchainCompilerInvocationHost {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::default()
     }
 

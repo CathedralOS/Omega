@@ -1,0 +1,1027 @@
+use executable_installation/executable_installation.omg as install;
+use virtual_memory/virtual_memory.omg;
+use {omega}/language/core/collections/slice.omg as slices;
+use {omega}/language/core/cryptography/blake3_portable.omg as blake3;
+
+// Pure-Omega, zero-`Unsafe`, zero-`dlopen` verifier and container decoder for
+// self-contained native provider images emitted by `omega chi compile-provider`
+// or `CompilerInvocation::compile_chi_to_provider`.
+//
+// Enforces:
+// 1. Schema-4 `OMGCMPD\0` header and cryptographic BLAKE3 `realization_identity`
+//    binding (`DomainDigestEncoder("omega.component-shared-image.v1")`).
+// 2. Self-contained ELF64 (`ET_DYN`) container checks: zero `PT_INTERP`, zero
+//    `PT_TLS`, zero RWX segments, zero executable `PT_GNU_STACK`, zero
+//    `DT_NEEDED`, zero `DT_INIT`/`DT_FINI`/`DT_*_ARRAY`, zero relocations.
+// 3. Linear W^X `CodePlacement` installation (`admit -> new_writable ->
+//    materialize -> freeze -> validate -> install`) with zero leaked pages on
+//    any rejection path.
+
+public const ELF_MACHINE_X86_64: u16 = 0x003eu16;
+public const ELF_MACHINE_AARCH64: u16 = 0x00b7u16;
+
+const ELF_TYPE_DYN: u16 = 3u16;
+const ELF_PT_LOAD: u32 = 1u32;
+const ELF_PT_DYNAMIC: u32 = 2u32;
+const ELF_PT_INTERP: u32 = 3u32;
+const ELF_PT_TLS: u32 = 7u32;
+const ELF_PT_GNU_STACK: u32 = 0x6474e551u32;
+const ELF_PF_X: u32 = 1u32;
+const ELF_PF_W: u32 = 2u32;
+const ELF_PF_R: u32 = 4u32;
+
+const ELF_SHT_STRTAB: u32 = 3u32;
+const ELF_SHT_DYNSYM: u32 = 11u32;
+
+const ELF_DT_NULL: u64 = 0u64;
+const ELF_DT_NEEDED: u64 = 1u64;
+const ELF_DT_PLTRELSZ: u64 = 2u64;
+const ELF_DT_RELASZ: u64 = 8u64;
+const ELF_DT_INIT: u64 = 12u64;
+const ELF_DT_FINI: u64 = 13u64;
+const ELF_DT_REL: u64 = 17u64;
+const ELF_DT_RELSZ: u64 = 18u64;
+const ELF_DT_JMPREL: u64 = 23u64;
+const ELF_DT_INIT_ARRAY: u64 = 25u64;
+const ELF_DT_FINI_ARRAY: u64 = 26u64;
+const ELF_DT_PREINIT_ARRAY: u64 = 32u64;
+
+const COMPONENT_DESCRIPTION_SCHEMA: u32 = 4u32;
+const U64_MAX: u64 = 0xffffffffffffffffu64;
+
+public data NativeImageError [copy] {
+    case DescriptionDigestMismatch;
+    case InvalidHeader;
+    case TargetMismatch;
+    case ForbiddenAmbientImport;
+    case ForbiddenConstructorOrTls;
+    case ForbiddenWritableExecutableSegment;
+    case ForbiddenRelocation;
+    case MissingCodeSegment;
+    case OutputBufferTooSmall;
+    case ExportNotFound;
+    case ExportOutOfCodeRange;
+    case PlacementFailed(error: |install|::CodePlacementError);
+}
+
+public data DecodedElfLayout [copy] {
+    base_vaddr: u64;
+    flat_size: u64;
+    code_start: u64;
+    code_end: u64;
+}
+
+public data NativeImageDecodeResult [copy] {
+    case Ok(layout: DecodedElfLayout);
+    case Rejected(error: NativeImageError);
+}
+
+public data NativeExportLookupResult [copy] {
+    case Ok(offset: u64);
+    case Rejected(error: NativeImageError);
+}
+
+public data VerifiedNativeInstallResult {
+    case Ok(placement: |install|::CodePlacement, layout: DecodedElfLayout);
+    case Rejected(error: NativeImageError);
+}
+
+// ---------------------------------------------------------------------------
+// Little-endian integer helpers (strictly bounds-checked)
+// ---------------------------------------------------------------------------
+
+machine read_u16_le(
+    bytes: @[u8],
+    offset: u64
+) -> u16
+    requires offset <= bytes.length && 2u64 <= bytes.length - offset
+    reaches none
+{
+    let low: u16 = bytes[offset] as u16;
+    let high: u16 = bytes[offset + 1u64] as u16;
+    low | (high << 8u16)
+}
+
+machine read_u32_le(
+    bytes: @[u8],
+    offset: u64
+) -> u32
+    requires offset <= bytes.length && 4u64 <= bytes.length - offset
+    reaches none
+{
+    let b0: u32 = bytes[offset] as u32;
+    let b1: u32 = bytes[offset + 1u64] as u32;
+    let b2: u32 = bytes[offset + 2u64] as u32;
+    let b3: u32 = bytes[offset + 3u64] as u32;
+    b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32)
+}
+
+machine read_u64_le(
+    bytes: @[u8],
+    offset: u64
+) -> u64
+    requires offset <= bytes.length && 8u64 <= bytes.length - offset
+    reaches none
+{
+    let low: u64 = read_u32_le(bytes, offset) as u64;
+    let high: u64 = read_u32_le(bytes, offset + 4u64) as u64;
+    low | (high << 32u64)
+}
+
+machine encode_u64_le(
+    value: u64
+) -> [u8; 8]
+    reaches none
+{
+    [
+        (value & 0xffu64) as u8,
+        ((value >> 8u64) & 0xffu64) as u8,
+        ((value >> 16u64) & 0xffu64) as u8,
+        ((value >> 24u64) & 0xffu64) as u8,
+        ((value >> 32u64) & 0xffu64) as u8,
+        ((value >> 40u64) & 0xffu64) as u8,
+        ((value >> 48u64) & 0xffu64) as u8,
+        ((value >> 56u64) & 0xffu64) as u8
+    ]
+}
+
+// ---------------------------------------------------------------------------
+// Schema-4 `OMGCMPD\0` realization identity verification
+// ---------------------------------------------------------------------------
+
+// Computes `DomainDigestEncoder("omega.component-shared-image.v1")` over
+// `(target_name, image_bytes)` matching `native_provider_realization_identity`.
+public machine compute_realization_identity(
+    target_name: @[u8],
+    image_bytes: @[u8]
+) -> [u8; 32]
+    reaches none
+{
+    mutable hasher: |blake3|::Hasher = |blake3|::init();
+    |blake3|::update_slice(@mutable hasher, "omega.component-shared-image.v1");
+    let target_len_le: [u8; 8] = encode_u64_le(target_name.length);
+    |blake3|::update_slice(@mutable hasher, @target_len_le[..]);
+    |blake3|::update_slice(@mutable hasher, target_name);
+    let image_len_le: [u8; 8] = encode_u64_le(image_bytes.length);
+    |blake3|::update_slice(@mutable hasher, @image_len_le[..]);
+    |blake3|::update_slice(@mutable hasher, image_bytes);
+    |blake3|::finalize(@hasher)
+}
+
+// Verifies that `description_bytes` is a schema-4 `OMGCMPD\0` component
+// description whose trailing 32-byte `realization_identity` matches
+// `(target_name, image_bytes)`.
+public machine verify_description_realization(
+    description_bytes: @[u8],
+    target_name: @[u8],
+    image_bytes: @[u8]
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match description_bytes.length >= 46u64 {
+        false -> false,
+        true -> {
+            let magic_ok: bool8 = description_bytes[0u64] == 0x4fu8 && description_bytes[1u64] == 0x4du8 && description_bytes[2u64] == 0x47u8
+                && description_bytes[3u64] == 0x43u8 && description_bytes[4u64] == 0x4du8 && description_bytes[5u64] == 0x50u8 && description_bytes[6u64] == 0x44u8
+                && description_bytes[7u64] == 0x00u8;
+            let schema: u32 = read_u32_le(description_bytes, 8u64);
+            let presence_offset: u64 = description_bytes.length - 33u64;
+            let digest_offset: u64 = description_bytes.length - 32u64;
+            match magic_ok && schema == COMPONENT_DESCRIPTION_SCHEMA && description_bytes[presence_offset] == 1u8 {
+                false -> false,
+                true -> {
+                    let expected: [u8; 32] = compute_realization_identity(target_name, image_bytes);
+                    slice_matches_digest32(description_bytes, digest_offset, @expected, 0u64)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine slice_matches_digest32(
+    buffer: @[u8],
+    start: u64,
+    digest: @[u8; 32],
+    byte_index: u64
+) -> bool8
+    requires start <= buffer.length && 32u64 <= buffer.length - start && byte_index <= 32u64
+    reaches none
+    terminates by 32u64 - byte_index
+{
+    transition byte_index == 32u64 {
+        true -> true,
+        false -> check_byte(buffer, start, digest, byte_index)
+    }
+
+    machine check_byte(
+        buffer: @[u8],
+        start: u64,
+        digest: @[u8; 32],
+        byte_index: u64
+    ) -> bool8
+        requires start <= buffer.length && 32u64 <= buffer.length - start && byte_index < 32u64
+        reaches none
+        terminates by 32u64 - byte_index
+    {
+        transition buffer[start + byte_index] == digest[byte_index] {
+            false -> false,
+            true -> slice_matches_digest32(buffer, start, digest, byte_index + 1u64)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Self-contained ELF64 decoder & security verifier
+// ---------------------------------------------------------------------------
+
+data ElfScanState [copy] {
+    ok: bool8;
+    error: NativeImageError;
+    has_load: bool8;
+    base_vaddr: u64;
+    has_dynamic: bool8;
+    dynamic_offset: u64;
+    dynamic_size: u64;
+}
+
+data ElfLayoutState [copy] {
+    ok: bool8;
+    error: NativeImageError;
+    flat_size: u64;
+    has_code: bool8;
+    code_start: u64;
+    code_end: u64;
+}
+
+machine zero_slice(
+    destination: @mutable [u8],
+    byte_index: u64,
+    count: u64
+)
+    requires byte_index <= count && count <= destination.length
+    reaches none
+    terminates by count - byte_index
+{
+    match byte_index < count {
+        false -> {},
+        true -> {
+            destination[byte_index] = 0u8;
+        }
+    };
+    transition byte_index < count {
+        false -> {},
+        true -> zero_slice(destination, byte_index + 1u64, count)
+    }
+}
+
+// Validates a self-contained ELF64 shared object, zero-fills and materializes
+// its `PT_LOAD` segments into `flat_output`, and returns the verified virtual
+// layout (`base_vaddr`, `flat_size`, `code_start`, `code_end`).
+public machine decode_self_contained_elf64(
+    image_bytes: @[u8],
+    expected_machine: u16,
+    flat_output: @mutable [u8]
+) -> NativeImageDecodeResult
+    reaches none
+{
+    let outcome: NativeImageDecodeResult = match image_bytes.length >= 64u64 {
+        false -> NativeImageDecodeResult::Rejected { error: NativeImageError::InvalidHeader },
+        true -> {
+            let magic_ok: bool8 = image_bytes[0u64] == 0x7fu8 && image_bytes[1u64] == 0x45u8 && image_bytes[2u64] == 0x4cu8 && image_bytes[3u64] == 0x46u8;
+            let class_ok: bool8 = image_bytes[4u64] == 2u8 && image_bytes[5u64] == 1u8 && image_bytes[6u64] == 1u8;
+            let elf_type: u16 = read_u16_le(image_bytes, 16u64);
+            let elf_machine: u16 = read_u16_le(image_bytes, 18u64);
+            let phoff: u64 = read_u64_le(image_bytes, 32u64);
+            let phentsize: u64 = read_u16_le(image_bytes, 54u64) as u64;
+            let phnum: u64 = read_u16_le(image_bytes, 56u64) as u64;
+            match {
+                !magic_ok -> NativeImageDecodeResult::Rejected { error: NativeImageError::TargetMismatch },
+                !class_ok || elf_type != ELF_TYPE_DYN -> NativeImageDecodeResult::Rejected { error: NativeImageError::InvalidHeader },
+                elf_machine != expected_machine -> NativeImageDecodeResult::Rejected { error: NativeImageError::TargetMismatch },
+                phentsize != 56u64 || phnum == 0u64 || phnum > 1024u64 -> NativeImageDecodeResult::Rejected { error: NativeImageError::InvalidHeader },
+                _ -> decode_elf64_program_headers(image_bytes, phoff, phnum, flat_output)
+            }
+        }
+    };
+    outcome
+}
+
+machine decode_elf64_program_headers(
+    image_bytes: @[u8],
+    phoff: u64,
+    phnum: u64,
+    flat_output: @mutable [u8]
+) -> NativeImageDecodeResult
+    requires phnum > 0u64 && phnum <= 1024u64
+    reaches none
+{
+    let table_bytes: u64 = phnum * 56u64;
+    let outcome: NativeImageDecodeResult = match phoff <= image_bytes.length && table_bytes <= image_bytes.length - phoff {
+        false -> NativeImageDecodeResult::Rejected { error: NativeImageError::InvalidHeader },
+        true -> {
+            mutable scan: ElfScanState = ElfScanState {
+                ok: true,
+                error: NativeImageError::InvalidHeader,
+                has_load: false,
+                base_vaddr: U64_MAX,
+                has_dynamic: false,
+                dynamic_offset: 0u64,
+                dynamic_size: 0u64
+            };
+            scan_program_headers(image_bytes, phoff, phnum, 0u64, @mutable scan);
+            match {
+                !scan.ok -> NativeImageDecodeResult::Rejected { error: scan.error },
+                !scan.has_load -> NativeImageDecodeResult::Rejected { error: NativeImageError::MissingCodeSegment },
+                _ -> {
+                    let dynamic_check: NativeImageError = check_dynamic_section(image_bytes, scan.has_dynamic, scan.dynamic_offset, scan.dynamic_size);
+                    match dynamic_check {
+                        NativeImageError::ExportNotFound -> finish_elf64_load(image_bytes, phoff, phnum, scan.base_vaddr, flat_output),
+                        other -> NativeImageDecodeResult::Rejected { error: other }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine scan_program_headers(
+    image_bytes: @[u8],
+    phoff: u64,
+    phnum: u64,
+    header_index: u64,
+    scan: @mutable ElfScanState
+)
+    requires phnum <= 1024u64 && phoff <= image_bytes.length && phnum * 56u64 <= image_bytes.length - phoff && header_index <= phnum
+    reaches none
+    terminates by phnum - header_index
+{
+    let keep_going: bool8 = header_index < phnum && scan.ok;
+    match keep_going {
+        false -> {},
+        true -> {
+            let entry_offset: u64 = phoff + header_index * 56u64;
+            match entry_offset <= image_bytes.length && 56u64 <= image_bytes.length - entry_offset {
+                false -> {
+                    scan.ok = false;
+                    scan.error = NativeImageError::InvalidHeader;
+                },
+                true -> {
+                    let program_header: @[u8] = @image_bytes[entry_offset..entry_offset + 56u64];
+                    let p_type: u32 = read_u32_le(program_header, 0u64);
+                    let p_flags: u32 = read_u32_le(program_header, 4u64);
+                    let p_offset: u64 = read_u64_le(program_header, 8u64);
+                    let p_vaddr: u64 = read_u64_le(program_header, 16u64);
+                    let p_filesz: u64 = read_u64_le(program_header, 32u64);
+                    let p_memsz: u64 = read_u64_le(program_header, 40u64);
+                    match {
+                        p_type == ELF_PT_INTERP -> {
+                            scan.ok = false;
+                            scan.error = NativeImageError::ForbiddenAmbientImport;
+                        },
+                        p_type == ELF_PT_TLS -> {
+                            scan.ok = false;
+                            scan.error = NativeImageError::ForbiddenConstructorOrTls;
+                        },
+                        p_type == ELF_PT_GNU_STACK ->
+                            match (p_flags & ELF_PF_X) != 0u32 {
+                                true -> {
+                                    scan.ok = false;
+                                    scan.error = NativeImageError::ForbiddenWritableExecutableSegment;
+                                },
+                                false -> {}
+                            },
+                        p_type == ELF_PT_LOAD ->
+                            match {
+                                (p_flags & ELF_PF_W) != 0u32 && (p_flags & ELF_PF_X) != 0u32 -> {
+                                    scan.ok = false;
+                                    scan.error = NativeImageError::ForbiddenWritableExecutableSegment;
+                                },
+                                p_filesz > p_memsz || p_offset > image_bytes.length || p_filesz > image_bytes.length - p_offset -> {
+                                    scan.ok = false;
+                                    scan.error = NativeImageError::InvalidHeader;
+                                },
+                                _ -> {
+                                    scan.has_load = true;
+                                    match p_vaddr < scan.base_vaddr {
+                                        true -> {
+                                            scan.base_vaddr = p_vaddr;
+                                        },
+                                        false -> {}
+                                    };
+                                }
+                            },
+                        p_type == ELF_PT_DYNAMIC ->
+                            match p_offset > image_bytes.length || p_filesz > image_bytes.length - p_offset || (p_filesz & 15u64) != 0u64 {
+                                true -> {
+                                    scan.ok = false;
+                                    scan.error = NativeImageError::InvalidHeader;
+                                },
+                                false -> {
+                                    scan.has_dynamic = true;
+                                    scan.dynamic_offset = p_offset;
+                                    scan.dynamic_size = p_filesz;
+                                }
+                            },
+                        _ -> {}
+                    };
+                }
+            };
+        }
+    };
+    transition keep_going {
+        false -> {},
+        true -> scan_program_headers(image_bytes, phoff, phnum, header_index + 1u64, scan)
+    }
+}
+
+// Returns `NativeImageError::ExportNotFound` as the sentinel for "clean" so we
+// need no separate status enum; any other variant is an actual refusal reason.
+machine check_dynamic_section(
+    image_bytes: @[u8],
+    has_dynamic: bool8,
+    dynamic_offset: u64,
+    dynamic_size: u64
+) -> NativeImageError
+    reaches none
+{
+    let outcome: NativeImageError = match has_dynamic {
+        false -> NativeImageError::ExportNotFound,
+        true ->
+            match dynamic_offset <= image_bytes.length && dynamic_size <= image_bytes.length - dynamic_offset && (dynamic_size & 15u64) == 0u64 {
+                false -> NativeImageError::InvalidHeader,
+                true -> scan_dynamic_entries(@image_bytes[dynamic_offset..dynamic_offset + dynamic_size], 0u64)
+            }
+    };
+    outcome
+}
+
+machine scan_dynamic_entries(
+    dynamic_bytes: @[u8],
+    cursor: u64
+) -> NativeImageError
+    requires cursor <= dynamic_bytes.length
+    reaches none
+    terminates by dynamic_bytes.length - cursor
+{
+    let has_entry: bool8 = 16u64 <= dynamic_bytes.length - cursor;
+    transition has_entry {
+        false -> NativeImageError::ExportNotFound,
+        true -> inspect_dynamic_entry(dynamic_bytes, cursor)
+    }
+
+    machine inspect_dynamic_entry(
+        dynamic_bytes: @[u8],
+        cursor: u64
+    ) -> NativeImageError
+        requires cursor <= dynamic_bytes.length && 16u64 <= dynamic_bytes.length - cursor
+        reaches none
+        terminates by dynamic_bytes.length - cursor
+    {
+        let entry_slice: @[u8] = @dynamic_bytes[cursor..cursor + 16u64];
+        let tag: u64 = read_u64_le(entry_slice, 0u64);
+        let value: u64 = read_u64_le(entry_slice, 8u64);
+        let rejection: NativeImageError = match {
+            tag == ELF_DT_NEEDED -> NativeImageError::ForbiddenAmbientImport,
+            tag == ELF_DT_JMPREL -> NativeImageError::ForbiddenAmbientImport,
+            tag == ELF_DT_PLTRELSZ ->
+                match value != 0u64 {
+                    true -> NativeImageError::ForbiddenAmbientImport,
+                    false -> NativeImageError::ExportNotFound
+                },
+            tag == ELF_DT_INIT -> NativeImageError::ForbiddenConstructorOrTls,
+            tag == ELF_DT_FINI -> NativeImageError::ForbiddenConstructorOrTls,
+            tag == ELF_DT_INIT_ARRAY -> NativeImageError::ForbiddenConstructorOrTls,
+            tag == ELF_DT_FINI_ARRAY -> NativeImageError::ForbiddenConstructorOrTls,
+            tag == ELF_DT_PREINIT_ARRAY -> NativeImageError::ForbiddenConstructorOrTls,
+            tag == ELF_DT_REL -> NativeImageError::ForbiddenRelocation,
+            tag == ELF_DT_RELSZ ->
+                match value != 0u64 {
+                    true -> NativeImageError::ForbiddenRelocation,
+                    false -> NativeImageError::ExportNotFound
+                },
+            tag == ELF_DT_RELASZ ->
+                match value != 0u64 {
+                    true -> NativeImageError::ForbiddenRelocation,
+                    false -> NativeImageError::ExportNotFound
+                },
+            _ -> NativeImageError::ExportNotFound
+        };
+        let should_continue: bool8 = match rejection {
+            NativeImageError::ExportNotFound -> tag != ELF_DT_NULL,
+            _ -> false
+        };
+        transition should_continue {
+            false -> rejection,
+            true -> scan_dynamic_entries(dynamic_bytes, cursor + 16u64)
+        }
+    }
+}
+
+machine finish_elf64_load(
+    image_bytes: @[u8],
+    phoff: u64,
+    phnum: u64,
+    base_vaddr: u64,
+    flat_output: @mutable [u8]
+) -> NativeImageDecodeResult
+    requires phnum <= 1024u64 && phoff <= image_bytes.length && phnum * 56u64 <= image_bytes.length - phoff
+    reaches none
+{
+    mutable layout: ElfLayoutState = ElfLayoutState {
+        ok: true,
+        error: NativeImageError::InvalidHeader,
+        flat_size: 0u64,
+        has_code: false,
+        code_start: U64_MAX,
+        code_end: 0u64
+    };
+    measure_load_segments(image_bytes, phoff, phnum, base_vaddr, 0u64, @mutable layout);
+    let outcome: NativeImageDecodeResult = match {
+        !layout.ok -> NativeImageDecodeResult::Rejected { error: layout.error },
+        !layout.has_code || layout.flat_size == 0u64 -> NativeImageDecodeResult::Rejected { error: NativeImageError::MissingCodeSegment },
+        layout.flat_size > flat_output.length -> NativeImageDecodeResult::Rejected { error: NativeImageError::OutputBufferTooSmall },
+        _ -> {
+            zero_slice(flat_output, 0u64, layout.flat_size);
+            let copied: bool8 = copy_load_segments(image_bytes, phoff, phnum, base_vaddr, layout.flat_size, 0u64, flat_output);
+            match copied {
+                false -> NativeImageDecodeResult::Rejected { error: NativeImageError::InvalidHeader },
+                true ->
+                    NativeImageDecodeResult::Ok {
+                        layout: DecodedElfLayout {
+                            base_vaddr: base_vaddr,
+                            flat_size: layout.flat_size,
+                            code_start: layout.code_start,
+                            code_end: layout.code_end
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine measure_load_segments(
+    image_bytes: @[u8],
+    phoff: u64,
+    phnum: u64,
+    base_vaddr: u64,
+    header_index: u64,
+    layout: @mutable ElfLayoutState
+)
+    requires phnum <= 1024u64 && phoff <= image_bytes.length && phnum * 56u64 <= image_bytes.length - phoff && header_index <= phnum
+    reaches none
+    terminates by phnum - header_index
+{
+    let keep_going: bool8 = header_index < phnum && layout.ok;
+    match keep_going {
+        false -> {},
+        true -> {
+            let entry_offset: u64 = phoff + header_index * 56u64;
+            match entry_offset <= image_bytes.length && 56u64 <= image_bytes.length - entry_offset {
+                false -> {
+                    layout.ok = false;
+                    layout.error = NativeImageError::InvalidHeader;
+                },
+                true -> {
+                    let program_header: @[u8] = @image_bytes[entry_offset..entry_offset + 56u64];
+                    let p_type: u32 = read_u32_le(program_header, 0u64);
+                    match p_type == ELF_PT_LOAD {
+                        false -> {},
+                        true -> {
+                            let p_flags: u32 = read_u32_le(program_header, 4u64);
+                            let p_vaddr: u64 = read_u64_le(program_header, 16u64);
+                            let p_filesz: u64 = read_u64_le(program_header, 32u64);
+                            let p_memsz: u64 = read_u64_le(program_header, 40u64);
+                            match p_vaddr < base_vaddr || p_memsz > U64_MAX - (p_vaddr - base_vaddr) {
+                                true -> {
+                                    layout.ok = false;
+                                    layout.error = NativeImageError::InvalidHeader;
+                                },
+                                false -> {
+                                    let rel_start: u64 = p_vaddr - base_vaddr;
+                                    let rel_end: u64 = rel_start + p_memsz;
+                                    match rel_end > layout.flat_size {
+                                        true -> {
+                                            layout.flat_size = rel_end;
+                                        },
+                                        false -> {}
+                                    };
+                                    match (p_flags & ELF_PF_X) != 0u32 && (p_flags & ELF_PF_R) != 0u32 && p_filesz > 0u64 && p_filesz <= p_memsz {
+                                        false -> {},
+                                        true -> {
+                                            let exec_end: u64 = rel_start + p_filesz;
+                                            match layout.has_code {
+                                                false -> {
+                                                    layout.has_code = true;
+                                                    layout.code_start = rel_start;
+                                                    layout.code_end = exec_end;
+                                                },
+                                                true -> {
+                                                    match rel_start < layout.code_start {
+                                                        true -> {
+                                                            layout.code_start = rel_start;
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                    match exec_end > layout.code_end {
+                                                        true -> {
+                                                            layout.code_end = exec_end;
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                }
+                                            };
+                                        }
+                                    };
+                                }
+                            };
+                        }
+                    };
+                }
+            };
+        }
+    };
+    transition keep_going {
+        false -> {},
+        true -> measure_load_segments(image_bytes, phoff, phnum, base_vaddr, header_index + 1u64, layout)
+    }
+}
+
+machine copy_load_segments(
+    image_bytes: @[u8],
+    phoff: u64,
+    phnum: u64,
+    base_vaddr: u64,
+    flat_size: u64,
+    header_index: u64,
+    flat_output: @mutable [u8]
+) -> bool8
+    requires phnum <= 1024u64
+        && phoff <= image_bytes.length
+        && phnum * 56u64 <= image_bytes.length - phoff
+        && flat_size <= flat_output.length
+        && header_index <= phnum
+    reaches none
+    terminates by phnum - header_index
+{
+    transition header_index == phnum {
+        true -> true,
+        false -> copy_one_segment(image_bytes, phoff, phnum, base_vaddr, flat_size, header_index, flat_output)
+    }
+
+    machine copy_one_segment(
+        image_bytes: @[u8],
+        phoff: u64,
+        phnum: u64,
+        base_vaddr: u64,
+        flat_size: u64,
+        header_index: u64,
+        flat_output: @mutable [u8]
+    ) -> bool8
+        requires phnum <= 1024u64
+            && phoff <= image_bytes.length
+            && phnum * 56u64 <= image_bytes.length - phoff
+            && flat_size <= flat_output.length
+            && header_index < phnum
+        reaches none
+        terminates by phnum - header_index
+    {
+        let entry_offset: u64 = phoff + header_index * 56u64;
+        let program_header: @[u8] = @image_bytes[entry_offset..entry_offset + 56u64];
+        let p_type: u32 = read_u32_le(program_header, 0u64);
+        let segment_ok: bool8 = match p_type == ELF_PT_LOAD {
+            false -> true,
+            true -> {
+                let p_offset: u64 = read_u64_le(program_header, 8u64);
+                let p_vaddr: u64 = read_u64_le(program_header, 16u64);
+                let p_filesz: u64 = read_u64_le(program_header, 32u64);
+                match p_vaddr >= base_vaddr && p_offset <= image_bytes.length && p_filesz <= image_bytes.length - p_offset {
+                    false -> false,
+                    true -> {
+                        let rel_start: u64 = p_vaddr - base_vaddr;
+                        match rel_start <= flat_size && p_filesz <= flat_size - rel_start {
+                            false -> false,
+                            true -> |slices|::copy_bytes_range(image_bytes, flat_output, p_offset, rel_start, p_filesz)
+                        }
+                    }
+                }
+            }
+        };
+        transition segment_ok {
+            false -> false,
+            true -> copy_load_segments(image_bytes, phoff, phnum, base_vaddr, flat_size, header_index + 1u64, flat_output)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// ELF64 `.dynsym` / `.dynstr` exported symbol lookup
+// ---------------------------------------------------------------------------
+
+// Looks up an exported function symbol by exact name inside `image_bytes`'s
+// `.dynsym` table and verifies its flat offset lies within `[code_start, code_end)`
+// and is 4-byte aligned.
+public machine find_elf64_export(
+    image_bytes: @[u8],
+    layout: DecodedElfLayout,
+    export_name: @[u8]
+) -> NativeExportLookupResult
+    reaches none
+{
+    let outcome: NativeExportLookupResult = match image_bytes.length >= 64u64 && export_name.length > 0u64 {
+        false -> NativeExportLookupResult::Rejected { error: NativeImageError::InvalidHeader },
+        true -> {
+            let shoff: u64 = read_u64_le(image_bytes, 40u64);
+            let shentsize: u64 = read_u16_le(image_bytes, 58u64) as u64;
+            let shnum: u64 = read_u16_le(image_bytes, 60u64) as u64;
+            match shentsize == 64u64 && shnum > 0u64 && shnum <= 4096u64 && shoff <= image_bytes.length && shnum * 64u64 <= image_bytes.length - shoff {
+                false -> NativeExportLookupResult::Rejected { error: NativeImageError::InvalidHeader },
+                true -> search_dynsym_sections(image_bytes, shoff, shnum, layout, export_name, 0u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine search_dynsym_sections(
+    image_bytes: @[u8],
+    shoff: u64,
+    shnum: u64,
+    layout: DecodedElfLayout,
+    export_name: @[u8],
+    section_index: u64
+) -> NativeExportLookupResult
+    requires shnum <= 4096u64 && shoff <= image_bytes.length && shnum * 64u64 <= image_bytes.length - shoff && section_index <= shnum
+    reaches none
+    terminates by shnum - section_index
+{
+    transition section_index == shnum {
+        true -> NativeExportLookupResult::Rejected { error: NativeImageError::ExportNotFound },
+        false -> inspect_section(image_bytes, shoff, shnum, layout, export_name, section_index)
+    }
+
+    machine inspect_section(
+        image_bytes: @[u8],
+        shoff: u64,
+        shnum: u64,
+        layout: DecodedElfLayout,
+        export_name: @[u8],
+        section_index: u64
+    ) -> NativeExportLookupResult
+        requires shnum <= 4096u64 && shoff <= image_bytes.length && shnum * 64u64 <= image_bytes.length - shoff && section_index < shnum
+        reaches none
+        terminates by shnum - section_index
+    {
+        let section_offset: u64 = shoff + section_index * 64u64;
+        let is_dynsym: bool8 = read_u32_le(@image_bytes[section_offset..section_offset + 64u64], 4u64) == ELF_SHT_DYNSYM;
+        transition is_dynsym {
+            false -> search_dynsym_sections(image_bytes, shoff, shnum, layout, export_name, section_index + 1u64),
+            true -> scan_dynsym_table(image_bytes, shoff, shnum, section_offset, layout, export_name)
+        }
+    }
+}
+
+machine scan_dynsym_table(
+    image_bytes: @[u8],
+    shoff: u64,
+    shnum: u64,
+    section_offset: u64,
+    layout: DecodedElfLayout,
+    export_name: @[u8]
+) -> NativeExportLookupResult
+    requires shnum <= 4096u64 && shoff <= image_bytes.length && shnum * 64u64 <= image_bytes.length - shoff
+    reaches none
+{
+    let outcome: NativeExportLookupResult = match section_offset <= image_bytes.length && 64u64 <= image_bytes.length - section_offset {
+        false -> NativeExportLookupResult::Rejected { error: NativeImageError::InvalidHeader },
+        true -> {
+            let section_header: @[u8] = @image_bytes[section_offset..section_offset + 64u64];
+            let dynsym_off: u64 = read_u64_le(section_header, 24u64);
+            let dynsym_size: u64 = read_u64_le(section_header, 32u64);
+            let dynsym_link: u64 = read_u32_le(section_header, 40u64) as u64;
+            let dynsym_entsize: u64 = read_u64_le(section_header, 56u64);
+            match dynsym_entsize == 24u64 && dynsym_size % 24u64 == 0u64 && dynsym_link < shnum && dynsym_off <= image_bytes.length && dynsym_size <= image_bytes.length - dynsym_off {
+                false -> NativeExportLookupResult::Rejected { error: NativeImageError::InvalidHeader },
+                true -> {
+                    let str_sec_offset: u64 = shoff + dynsym_link * 64u64;
+                    let str_header: @[u8] = @image_bytes[str_sec_offset..str_sec_offset + 64u64];
+                    let str_type: u32 = read_u32_le(str_header, 4u64);
+                    let dynstr_off: u64 = read_u64_le(str_header, 24u64);
+                    let dynstr_size: u64 = read_u64_le(str_header, 32u64);
+                    match str_type == ELF_SHT_STRTAB && dynstr_off <= image_bytes.length && dynstr_size <= image_bytes.length - dynstr_off {
+                        false -> NativeExportLookupResult::Rejected { error: NativeImageError::InvalidHeader },
+                        true ->
+                            find_symbol_in_dynsym(
+                                @image_bytes[dynsym_off..dynsym_off + dynsym_size],
+                                @image_bytes[dynstr_off..dynstr_off + dynstr_size],
+                                layout,
+                                export_name,
+                                0u64
+                            )
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine find_symbol_in_dynsym(
+    dynsym_bytes: @[u8],
+    dynstr_bytes: @[u8],
+    layout: DecodedElfLayout,
+    export_name: @[u8],
+    cursor: u64
+) -> NativeExportLookupResult
+    requires cursor <= dynsym_bytes.length
+    reaches none
+    terminates by dynsym_bytes.length - cursor
+{
+    let has_symbol: bool8 = 24u64 <= dynsym_bytes.length - cursor;
+    transition has_symbol {
+        false -> NativeExportLookupResult::Rejected { error: NativeImageError::ExportNotFound },
+        true -> check_symbol(dynsym_bytes, dynstr_bytes, layout, export_name, cursor)
+    }
+
+    machine check_symbol(
+        dynsym_bytes: @[u8],
+        dynstr_bytes: @[u8],
+        layout: DecodedElfLayout,
+        export_name: @[u8],
+        cursor: u64
+    ) -> NativeExportLookupResult
+        requires cursor <= dynsym_bytes.length && 24u64 <= dynsym_bytes.length - cursor
+        reaches none
+        terminates by dynsym_bytes.length - cursor
+    {
+        let sym_entry: @[u8] = @dynsym_bytes[cursor..cursor + 24u64];
+        let st_name: u64 = read_u32_le(sym_entry, 0u64) as u64;
+        let st_info: u8 = sym_entry[4u64];
+        let st_shndx: u16 = read_u16_le(sym_entry, 6u64);
+        let st_value: u64 = read_u64_le(sym_entry, 8u64);
+        let binding: u8 = st_info >> 4u8;
+        let is_exported: bool8 = st_shndx != 0u16 && (binding == 1u8 || binding == 2u8) && st_name < dynstr_bytes.length;
+        let name_matches: bool8 = match is_exported {
+            false -> false,
+            true -> cstring_equals(dynstr_bytes, st_name, dynstr_bytes.length, export_name, 0u64)
+        };
+        transition name_matches {
+            false -> find_symbol_in_dynsym(dynsym_bytes, dynstr_bytes, layout, export_name, cursor + 24u64),
+            true -> validate_symbol_offset(st_value, layout)
+        }
+    }
+}
+
+machine validate_symbol_offset(
+    st_value: u64,
+    layout: DecodedElfLayout
+) -> NativeExportLookupResult
+    reaches none
+{
+    let outcome: NativeExportLookupResult = match st_value >= layout.base_vaddr {
+        false -> NativeExportLookupResult::Rejected { error: NativeImageError::ExportOutOfCodeRange },
+        true -> {
+            let rel_offset: u64 = st_value - layout.base_vaddr;
+            match rel_offset >= layout.code_start && rel_offset < layout.code_end && (rel_offset & 3u64) == 0u64 {
+                false -> NativeExportLookupResult::Rejected { error: NativeImageError::ExportOutOfCodeRange },
+                true -> NativeExportLookupResult::Ok { offset: rel_offset }
+            }
+        }
+    };
+    outcome
+}
+
+machine cstring_equals(
+    buffer: @[u8],
+    start: u64,
+    limit: u64,
+    target: @[u8],
+    byte_index: u64
+) -> bool8
+    requires start <= limit && limit <= buffer.length && byte_index <= target.length
+    reaches none
+    terminates by target.length - byte_index
+{
+    let available: u64 = limit - start;
+    transition byte_index == target.length {
+        true -> byte_index < available && buffer[start + byte_index] == 0u8,
+        false -> compare_next_char(buffer, start, limit, target, byte_index)
+    }
+
+    machine compare_next_char(
+        buffer: @[u8],
+        start: u64,
+        limit: u64,
+        target: @[u8],
+        byte_index: u64
+    ) -> bool8
+        requires start <= limit && limit <= buffer.length && byte_index < target.length
+        reaches none
+        terminates by target.length - byte_index
+    {
+        let available: u64 = limit - start;
+        transition byte_index < available && buffer[start + byte_index] == target [byte_index] {
+            false -> false,
+            true -> cstring_equals(buffer, start, limit, target, byte_index + 1u64)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// One-shot verified W^X installation over `OMGCMPD\0` + ELF64
+// ---------------------------------------------------------------------------
+
+// Verifies `description_bytes` against `(target_name, image_bytes)`, decodes
+// the self-contained ELF64 container into `flat_scratch`, and runs the full
+// linear W^X `CodePlacement` lifecycle (`admit -> new_writable -> materialize
+// -> freeze -> validate -> install`). Releases all OS pages on any error.
+public machine install_verified_elf64_provider(
+    placement_id: u64,
+    target_name: @[u8],
+    expected_machine: u16,
+    image_bytes: @[u8],
+    description_bytes: @[u8],
+    flat_scratch: @mutable [u8]
+) -> VerifiedNativeInstallResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let digest_ok: bool8 = verify_description_realization(description_bytes, target_name, image_bytes);
+    let outcome: VerifiedNativeInstallResult = match digest_ok {
+        false -> VerifiedNativeInstallResult::Rejected { error: NativeImageError::DescriptionDigestMismatch },
+        true ->
+            match decode_self_contained_elf64(image_bytes, expected_machine, flat_scratch) {
+                NativeImageDecodeResult::Rejected { error } -> VerifiedNativeInstallResult::Rejected { error: error },
+                NativeImageDecodeResult::Ok { layout } ->
+                    match layout.flat_size > 0u64 && layout.flat_size <= flat_scratch.length {
+                        false -> VerifiedNativeInstallResult::Rejected { error: NativeImageError::InvalidHeader },
+                        true -> {
+                            let flat_bytes: @[u8] = @flat_scratch[0u64..layout.flat_size];
+                            let final_digest: [u8; 32] = |install|::compute_digest(flat_bytes);
+                            let evidence_digest: [u8; 32] = compute_realization_identity(target_name, image_bytes);
+                            match |install|::admit_executable_artifact(placement_id, flat_bytes, evidence_digest, 0u32) {
+                                |install|::AdmittedExecutableResult::Rejected { error } ->
+                                    VerifiedNativeInstallResult::Rejected { error: NativeImageError::PlacementFailed { error: error } },
+                                |install|::AdmittedExecutableResult::Ok { artifact } ->
+                                    match |install|::new_writable(placement_id, layout.flat_size) {
+                                        |install|::PlacementAllocationResult::Failed { error } ->
+                                            VerifiedNativeInstallResult::Rejected { error: NativeImageError::PlacementFailed { error: error } },
+                                        |install|::PlacementAllocationResult::Ok { placement as writable } ->
+                                            run_wx_install(move writable, @artifact, flat_bytes, final_digest, layout)
+                                    }
+                            }
+                        }
+                    }
+            }
+    };
+    move outcome
+}
+
+machine run_wx_install(
+    writable: |install|::CodePlacement,
+    artifact: @|install|::AdmittedExecutable,
+    flat_bytes: @[u8],
+    final_digest: [u8; 32],
+    layout: DecodedElfLayout
+) -> VerifiedNativeInstallResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let report: |install|::InstallationReport = |install|::InstallationReport {
+        wx_mode: |install|::WriteXorExecuteMode::HardwareEnforced,
+        audience: |install|::InstallationAudience::DormantOrLocal,
+        local_installation_complete: true,
+        visibility_complete: true,
+        replacement_quiescence_proved: false
+    };
+    let outcome: VerifiedNativeInstallResult = match |install|::materialize(move writable, artifact, flat_bytes) {
+        |install|::PlacementTransitionResult::Rejected { placement as returned, error } -> {
+            let _released: bool8 = |install|::release(move returned);
+            VerifiedNativeInstallResult::Rejected { error: NativeImageError::PlacementFailed { error: error } }
+        },
+        |install|::PlacementTransitionResult::Ok { placement as materialized } ->
+            match |install|::freeze(move materialized) {
+                |install|::PlacementTransitionResult::Rejected { placement as returned, error } -> {
+                    let _released: bool8 = |install|::release(move returned);
+                    VerifiedNativeInstallResult::Rejected { error: NativeImageError::PlacementFailed { error: error } }
+                },
+                |install|::PlacementTransitionResult::Ok { placement as frozen } ->
+                    match |install|::validate(move frozen, final_digest) {
+                        |install|::PlacementTransitionResult::Rejected { placement as returned, error } -> {
+                            let _released: bool8 = |install|::release(move returned);
+                            VerifiedNativeInstallResult::Rejected { error: NativeImageError::PlacementFailed { error: error } }
+                        },
+                        |install|::PlacementTransitionResult::Ok { placement as validated } ->
+                            match |install|::install(move validated, report) {
+                                |install|::PlacementTransitionResult::Rejected { placement as returned, error } -> {
+                                    let _released: bool8 = |install|::release(move returned);
+                                    VerifiedNativeInstallResult::Rejected { error: NativeImageError::PlacementFailed { error: error } }
+                                },
+                                |install|::PlacementTransitionResult::Ok { placement as installed } ->
+                                    VerifiedNativeInstallResult::Ok { placement: move installed, layout: layout }
+                            }
+                    }
+            }
+    };
+    move outcome
+}
