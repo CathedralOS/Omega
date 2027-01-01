@@ -88,6 +88,9 @@ public data Judgment [copy] {
 }
 
 public machine check(
+    required_inputs: @[|symbols|::ParameterOccurrence],
+    members: @[|symbols|::SymbolHandle],
+    premises: @[NominalPremise],
     machine_id: u64,
     requirements: @[u64],
     rows: @[|obligations|::ObligationRow],
@@ -98,7 +101,7 @@ public machine check(
     failures: @mutable [|verdict|::UnprovedObligation]
 ) -> ArrivalResult {
     let outcome: ArrivalResult = match {
-        machine_id == 0 -> unavailable(1, |verdict|::REASON_FOREIGN_IDENTITY),
+        machine_id == 0 || !check_premises(required_inputs, members, premises) -> unavailable(1, |verdict|::REASON_FOREIGN_IDENTITY),
         abstract_requirement(requirements, machine_id, requirements.length) -> ArrivalResult::Checked { unproved_count: 0 },
         rows.length != judgments.length -> unavailable(machine_id, |verdict|::REASON_FOREIGN_IDENTITY),
         _ -> {

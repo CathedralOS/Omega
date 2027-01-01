@@ -205,9 +205,12 @@ machine order(
         true -> {},
         false -> {
             insert(published, rows[cursor], cursor);
-            order(rows, published, cursor + 1);
         }
     };
+    transition cursor == rows.length {
+        true -> {},
+        false -> order(rows, published, cursor + 1)
+    }
 
     machine insert(
         published: @mutable [Candidate],
@@ -217,15 +220,19 @@ machine order(
         requires slot < published.length
         terminates by slot
     {
-        match slot > 0 && before(candidate, published[slot - 1]) {
+        let shift: bool8 = slot > 0 && before(candidate, published[slot - 1]);
+        match shift && slot > 0 {
             true -> {
                 published[slot] = published[slot - 1];
-                insert(published, candidate, slot - 1);
             },
             false -> {
                 published[slot] = candidate;
             }
         };
+        transition shift && slot > 0 {
+            true -> insert(published, candidate, slot - 1),
+            false -> {}
+        }
     }
 }
 
