@@ -1,3 +1,7 @@
+use host/dependencies/request_text.omg;
+use {wire}/codec_bytes.omg as wire;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {system}/virtual_memory/dynamic_buffer.omg as pool;
 use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
 // A checked Build has one interpreter cursor. Only the source companion
 // distinguishes a dependency receipt from a service reference or reach set.
@@ -789,6 +793,30 @@ machine commit(
     outcome
 }
 
+// Authenticate the suspended site before the host observes its arguments.
+machine launch_site(
+    companion: @|source|::Companions,
+    host: @|dependencies|::Host,
+    waiting: @|requests|::Waiting
+) -> bool8 {
+    let call: |requests|::Pending = waiting.call;
+    let valid: bool8 = match {
+        !host.allow_program_launch || !call.available || !call.aggregate || call.scoped_reference || call.structural_count != 2 || call.scalar_count != 0 ->
+            false,
+        call.serial != waiting.serial || call.serial <= host.last_serial || call.result_place == 0 || call.result_type == 0 || call.result_tag != |tags|::CALL_RESULT_STRUCTURAL ->
+            false,
+        !host.roots.active || host.roots.owner.invocation != host.registrations.owner.activation_id || call.receiver_root != host.roots.original.root || host.receiver_type != host.roots.original.record_type ->
+            false,
+        companion.refused || companion.count > companion.calls.length || !|closed|::digest32_eq(@companion.fingerprint, @waiting.summary.identity.program_fingerprint) ->
+            false,
+        _ -> {
+            let index: u64 = find_companion_call(@companion.calls[..companion.count], call.site, 0, companion.count);
+            index < companion.count && companion.calls[index].boundary_id == call.site.boundary_id && companion.calls[index].request in |source|::Request::LaunchProgram
+        }
+    };
+    valid
+}
+
 // A query has no registration slot. Its author and the result layout are
 // checked against the actual waiting call before yielding to the planner.
 machine can_pause(
@@ -805,6 +833,7 @@ machine can_pause(
         !call.aggregate || call.serial <= host.last_serial || !host.roots.active -> false,
         host.roots.owner.invocation != host.registrations.owner.activation_id || host.receiver_type != host.roots.original.record_type -> false,
         call.receiver_root != host.roots.original.root -> false,
+        call.structural_count != 0 -> launch_site(companion, host, waiting),
         _ -> |queries|::select(companion, service_names, companion.entry_id, calls, waiting) in |queries|::Selection::Selected
     };
     outcome
@@ -1122,4 +1151,77 @@ public machine drive(
         catalog_bufs,
         vm
     )
+}
+
+// Retain a path followed by counted arguments while the receiver is suspended.
+// The supervisor codec owns the envelope and the empty CLI file lists.
+public machine capture_launch(
+    semantic: @[u8],
+    vm: @|storage|::InterpreterState,
+    buffer: @mutable |pool|::DynamicBuffer<u8>
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+    terminates?
+{
+    let path: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 0).binding;
+    let list: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 1).binding;
+    let start: u64 = path.len +| 16;
+    let end: u64 = match {
+        path.len == 0 || path.len > 4096 || list.len > 4294967295 || list.kind != |storage|::PLACE_ELEM_VIEW || list.access != |tags|::ACCESS_SHARED_BORROW || list.layout.writable ->
+            0,
+        list.offset > 18446744073709551615 - list.len || (list.path.len as u64) >= |storage|::CANONICAL_PATH_SEGMENTS -> 0,
+        !|pool|::ensure_len_zeroed_in_place::<u8>(buffer, start) -> 0,
+        _ -> {
+            let output: @mutable [u8] = |pool|::as_mut_slice::<u8>(buffer);
+            match {
+                path.len > output.length || !|request_text|::retain(semantic, vm, path, output, 0) || !|bytes|::no_nul(@output[..path.len]) -> 0,
+                !|wire|::write_u32(output, path.len + 12, list.len as u32).ok -> 0,
+                _ -> append_arguments(semantic, vm, list, buffer, 0, start)
+            }
+        }
+    };
+    end
+}
+
+machine append_arguments(
+    semantic: @[u8],
+    vm: @|storage|::InterpreterState,
+    list: |storage|::PlaceBinding,
+    buffer: @mutable |pool|::DynamicBuffer<u8>,
+    index: u64,
+    start: u64
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+    terminates?
+{
+    let end: u64 = match {
+        index == list.len ->
+            match |pool|::ensure_len_zeroed_in_place::<u8>(buffer, start +| 13) && start <= 18446744073709551602 {
+                true -> start + 13,
+                false -> 0
+            },
+        index > list.len || index > 18446744073709551615 - list.offset -> 0,
+        _ -> {
+            let field: |storage|::PlaceLookupResult = |storage|::byte_field_get(
+                vm,
+                list.root_id,
+                |storage|::path_append(list.path, |storage|::SEG_KIND_INDEX, list.offset + index)
+            );
+            let view: |storage|::PlaceBinding = field.binding;
+            let next: u64 = start +| 4 +| view.len;
+            match {
+                !field.found || view.len > 4294967295 || start > 18446744073709551611 || next < start + 4 || next - (start + 4) != view.len -> 0,
+                !|pool|::ensure_len_zeroed_in_place::<u8>(buffer, next) -> 0,
+                _ -> {
+                    let output: @mutable [u8] = |pool|::as_mut_slice::<u8>(buffer);
+                    match {
+                        next > output.length || !|wire|::write_u32(output, start, view.len as u32).ok || !|request_text|::retain(semantic, vm, view, output, start + 4) || !|bytes|::no_nul(@output[start + 4..next]) ->
+                            0,
+                        _ -> append_arguments(semantic, vm, list, buffer, index + 1, next)
+                    }
+                }
+            }
+        }
+    };
+    end
 }

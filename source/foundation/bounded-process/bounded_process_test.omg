@@ -5,6 +5,7 @@ use bounded_process.omg as bpep;
 use host/container_and_windows_job.omg;
 use linux/spawn_wire.omg;
 use linux/trampoline.omg;
+use linux/private_files.omg as files;
 use host/spawn.omg as hspawn;
 use {bounded_process_capture_and_syscalls}/capture_and_syscalls.omg;
 use {omega}/language/core/process/program_launch.omg as launch_authority;
@@ -1260,4 +1261,22 @@ public machine test_bounded_process_hardening_atomicity_and_precision()
     mutable active_proc_overflow: |policy|::BoundedProcessLimits = valid_limits;
     active_proc_overflow.active_processes = |container_and_windows_job|::U32_MAX_AS_U64 + 1u64;
     require_true(|bpep|::build_windows_job_limits(active_proc_overflow).status == |container_and_windows_job|::JOB_LIMIT_ERR_ACTIVE_PROCESS_OVERFLOW);
+}
+
+public machine test_private_file_order_and_refusal()
+    satisfies BoundedProcessTests::run
+    crashes? Trap
+{
+    let pool: @[u8] = "zetaalpha../escape";
+    mutable rows: [|files|::Path; 3];
+    rows[0] = |files|::Path { start: 0, end: 4, input: false, index: 0 };
+    rows[1] = |files|::Path { start: 4, end: 9, input: true, index: 1 };
+    rows[2] = |files|::Path { start: 0, end: 4, input: true, index: 0 };
+    require_true(|files|::prepare(pool, @mutable rows[..]));
+    require_true(rows[0].index == 1 && rows[0].input && rows[1].index == 0 && rows[1].input && !rows[2].input);
+    rows[0].start = 9;
+    rows[0].end = pool.length;
+    require_true(!|files|::prepare(pool, @mutable rows[..]));
+    rows[0].end = pool.length + 1;
+    require_true(!|files|::prepare(pool, @mutable rows[..]));
 }

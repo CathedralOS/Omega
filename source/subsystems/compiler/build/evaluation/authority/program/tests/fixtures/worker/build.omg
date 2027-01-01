@@ -1,0 +1,42 @@
+use {omega}/build/dependency.omg;
+use main.omg as fixture;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/authority/filesystem_authority.omg as fs;
+use {omega}/language/core/process/program_launch.omg as authority;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "worker" };
+    Build::bind(builder, linux_x86_64::ProgramEntry, |fixture|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |fixture|::main);
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../../../foundation/wire" }));
+    let reach: [BoundaryServiceReference; 9] = [
+        Build::service::<|authority|::ProgramLaunch>(builder),
+        Build::service::<|process|::ProcessArguments>(builder),
+        Build::service::<|vm|::OsPageMemory>(builder),
+        Build::service::<|fs|::FilesystemContentRead>(builder),
+        Build::service::<|fs|::DirectoryEnumeration>(builder),
+        Build::service::<|fs|::FilesystemContentWrite>(builder),
+        Build::service::<|fs|::FilesystemMetadataMutation>(builder),
+        Build::service::<|fs|::FilesystemNamespaceMutation>(builder),
+        Build::service::<|fs|::FilesystemMetadataQuery>(builder)
+    ];
+
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../.." }), @reach[..]);
+    let system_reach: [BoundaryServiceReference; 10] = [
+        Build::service::<|process_exit|::ProcessExit>(builder),
+        Build::service::<|authority|::ProgramLaunch>(builder),
+        Build::service::<|process|::ProcessArguments>(builder),
+        Build::service::<|vm|::OsPageMemory>(builder),
+        Build::service::<|fs|::FilesystemContentRead>(builder),
+        Build::service::<|fs|::DirectoryEnumeration>(builder),
+        Build::service::<|fs|::FilesystemContentWrite>(builder),
+        Build::service::<|fs|::FilesystemMetadataMutation>(builder),
+        Build::service::<|fs|::FilesystemNamespaceMutation>(builder),
+        Build::service::<|fs|::FilesystemMetadataQuery>(builder)
+    ];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @system_reach[..]);
+}

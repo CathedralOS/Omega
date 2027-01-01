@@ -44,6 +44,7 @@ public data Invocation [copy] {
     case Capacity;
     case Stopped(event: |engine|::RunEvent);
     case Filesystem;
+    case Launch(activation: u64, serial: u64);
     case ZeroProofLimit;
     case MissingQueryProduct;
     case PackageRoot;
@@ -553,28 +554,38 @@ machine advance(
                     }
                 },
                 |engine|::RecordStart::Requested { call } -> {
-                    let selected: |product|::Destination = |product|::read(
-                        semantic,
-                        @identities[..names],
-                        @st_rows[..types],
-                        interpreter,
-                        receiver,
-                        call.receiver_root,
-                        product_text
-                    );
-                    match selected {
-                        |product|::Destination::Named { variant, length as used } -> {
-                            session.query_serial = call.serial;
-                            Invocation::Query {
-                                activation: session.last_activation,
-                                serial: call.serial,
-                                variant: variant,
-                                length: used
+                    match call.structural_count != 0 {
+                        true ->
+                            match session.request_binding_ready && |closed|::digest32_eq(@session.request_binding, @interpreter.waiting.binding)
+                                    && |selections|::launch_site(companion, @session.host, @interpreter.waiting) {
+                                true -> Invocation::Launch { activation: session.last_activation, serial: call.serial },
+                                false -> Invocation::InvalidReceiver
+                            },
+                        false -> {
+                            let selected: |product|::Destination = |product|::read(
+                                semantic,
+                                @identities[..names],
+                                @st_rows[..types],
+                                interpreter,
+                                receiver,
+                                call.receiver_root,
+                                product_text
+                            );
+                            match selected {
+                                |product|::Destination::Named { variant, length as used } -> {
+                                    session.query_serial = call.serial;
+                                    Invocation::Query {
+                                        activation: session.last_activation,
+                                        serial: call.serial,
+                                        variant: variant,
+                                        length: used
+                                    }
+                                },
+                                _ -> {
+                                    interpreter.waiting.call.available = false;
+                                    Invocation::MissingQueryProduct
+                                }
                             }
-                        },
-                        _ -> {
-                            interpreter.waiting.call.available = false;
-                            Invocation::MissingQueryProduct
                         }
                     }
                 }
@@ -643,6 +654,7 @@ machine retain(
         Invocation::Completed { .. } -> {},
         Invocation::Query { .. } -> {},
         Invocation::Filesystem -> {},
+        Invocation::Launch { .. } -> {},
         _ -> {
             interpreter.waiting.call.available = false;
             interpreter.prepared_record.machine_id = 0u64;
@@ -717,6 +729,67 @@ public machine after_file(
                 artifact,
                 @calls[..count],
                 @session.request_binding,
+                tables,
+                @buffers.catalog_bufs,
+                vm
+            );
+            advance(artifact, companion, session, buffers, next, summary, identities, tables, vm, product_text)
+        }
+    };
+    retain(session, buffers, outcome, @product_text[..], vm)
+}
+
+public machine launch_ready(
+    result: Invocation,
+    companion: @|source|::Companions,
+    session: @|installed|::Session,
+    vm: @|storage|::InterpreterState
+) -> bool8 {
+    let ready: bool8 = match result {
+        Invocation::Launch { activation, serial } ->
+            activation != 0 && activation == session.last_activation && activation == session.host.registrations.owner.activation_id && serial == vm.waiting.serial
+                && session.query_serial == 0 && session.request_binding_ready && |closed|::digest32_eq(@session.request_binding, @vm.waiting.binding)
+                && |selections|::launch_site(companion, @session.host, @vm.waiting),
+        _ -> false
+    };
+    ready
+}
+
+public machine after_launch(
+    result: Invocation,
+    ordinal: u8,
+    status: u32,
+    artifact: @[u8],
+    companion: @|source|::Companions,
+    session: @mutable |installed|::Session,
+    buffers: @mutable |installed|::SessionBuffers,
+    identities: @[|prefix|::IdentitySlot],
+    tables: @|catalog|::ModuleCatalogTables,
+    vm: @mutable |storage|::InterpreterState,
+    product_text: @mutable [u8]
+) -> Invocation
+    reaches |virtual_memory|::OsPageMemory
+    terminates?
+{
+    let summary: |inspection|::ModuleSummary = vm.waiting.summary;
+    let calls: @[|requests|::Site] = |installed|::calls_slice(buffers);
+    let count: u64 = session.call_count;
+    let outcome: Invocation = match {
+        count > calls.length || !launch_ready(result, companion, session, vm) -> Invocation::InvalidReceiver,
+        _ -> {
+            let serial: u64 = vm.waiting.serial;
+            session.host.last_serial = serial;
+            let response: |requests|::Response = |requests|::Response::Variant {
+                serial: serial,
+                result_type: vm.waiting.call.result_type,
+                ordinal: ordinal,
+                status: status
+            };
+            let next: |engine|::RecordStart = |engine|::resume_verified_response(
+                artifact,
+                @calls[..count],
+                @session.request_binding,
+                response,
                 tables,
                 @buffers.catalog_bufs,
                 vm

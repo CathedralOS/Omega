@@ -1,0 +1,429 @@
+// Each little-endian sock_filter packs code, jt, jf and the 32-bit operand.
+// Check seccomp_data.arch before reading nr. Unlisted calls return ENOSYS.
+use linux/kernel.omg;
+use {omega}/language/core/process/program_launch.omg as authority;
+use {bounded_process_capture_and_syscalls}/capture_and_syscalls.omg as policy;
+
+machine install<const Io: |kernel|::Kernel>(
+    arm: bool8
+) -> bool8
+    reaches |authority|::ProgramLaunch
+{
+    let installed: bool8 = match arm {
+        true -> {
+            let filter: [u64; 173] = [
+                instruction(32, 4u32),
+                instruction(0x10015, |policy|::AUDIT_ARCH_AARCH64),
+                instruction(6, |policy|::SECCOMP_KILL_PROCESS),
+                instruction(32, 0u32),
+                equal(63u32),
+                allow(), // read
+                equal(64u32),
+                allow(), // write
+                equal(65u32),
+                allow(), // readv
+                equal(66u32),
+                allow(), // writev
+                equal(67u32),
+                allow(), // pread64
+                equal(68u32),
+                allow(), // pwrite64
+                equal(56u32),
+                allow(), // openat
+                equal(57u32),
+                allow(), // close
+                equal(79u32),
+                allow(), // newfstatat
+                equal(80u32),
+                allow(), // fstat
+                equal(291u32),
+                allow(), // statx
+                equal(62u32),
+                allow(), // lseek
+                equal(46u32),
+                allow(), // ftruncate
+                equal(82u32),
+                allow(), // fsync
+                equal(83u32),
+                allow(), // fdatasync
+                equal(52u32),
+                allow(), // fchmod
+                equal(53u32),
+                allow(), // fchmodat
+                equal(61u32),
+                allow(), // getdents64
+                equal(35u32),
+                allow(), // unlinkat
+                equal(38u32),
+                allow(), // renameat
+                equal(276u32),
+                allow(), // renameat2
+                equal(34u32),
+                allow(), // mkdirat
+                equal(78u32),
+                allow(), // readlinkat
+                equal(37u32),
+                allow(), // linkat
+                equal(36u32),
+                allow(), // symlinkat
+                equal(48u32),
+                allow(), // faccessat
+                equal(88u32),
+                allow(), // utimensat
+                equal(17u32),
+                allow(), // getcwd
+                equal(49u32),
+                allow(), // chdir
+                equal(50u32),
+                allow(), // fchdir
+                equal(166u32),
+                allow(), // umask
+                equal(25u32),
+                allow(), // fcntl
+                equal(23u32),
+                allow(), // dup
+                equal(24u32),
+                allow(), // dup3
+                equal(59u32),
+                allow(), // pipe2
+                equal(73u32),
+                allow(), // ppoll
+                equal(72u32),
+                allow(), // pselect6
+                equal(71u32),
+                allow(), // sendfile
+                equal(214u32),
+                allow(), // brk
+                equal(222u32),
+                allow(), // mmap
+                equal(215u32),
+                allow(), // munmap
+                equal(216u32),
+                allow(), // mremap
+                equal(226u32),
+                allow(), // mprotect
+                equal(233u32),
+                allow(), // madvise
+                equal(113u32),
+                allow(), // clock_gettime
+                equal(114u32),
+                allow(), // clock_getres
+                equal(115u32),
+                allow(), // clock_nanosleep
+                equal(101u32),
+                allow(), // nanosleep
+                equal(169u32),
+                allow(), // gettimeofday
+                equal(278u32),
+                allow(), // getrandom
+                equal(124u32),
+                allow(), // sched_yield
+                equal(123u32),
+                allow(), // sched_getaffinity
+                equal(98u32),
+                allow(), // futex
+                equal(99u32),
+                allow(), // set_robust_list
+                equal(293u32),
+                allow(), // rseq
+                equal(96u32),
+                allow(), // set_tid_address
+                equal(172u32),
+                allow(), // getpid
+                equal(173u32),
+                allow(), // getppid
+                equal(178u32),
+                allow(), // gettid
+                equal(174u32),
+                allow(), // getuid
+                equal(175u32),
+                allow(), // geteuid
+                equal(176u32),
+                allow(), // getgid
+                equal(177u32),
+                allow(), // getegid
+                equal(158u32),
+                allow(), // getgroups
+                equal(160u32),
+                allow(), // uname
+                equal(261u32),
+                allow(), // prlimit64
+                equal(165u32),
+                allow(), // getrusage
+                equal(135u32),
+                allow(), // rt_sigprocmask
+                equal(134u32),
+                allow(), // rt_sigaction
+                equal(139u32),
+                allow(), // rt_sigreturn
+                equal(132u32),
+                allow(), // sigaltstack
+                equal(131u32),
+                allow(), // tgkill
+                equal(129u32),
+                allow(), // kill
+                equal(220u32),
+                allow(), // clone
+                equal(260u32),
+                allow(), // wait4
+                equal(95u32),
+                allow(), // waitid
+                equal(154u32),
+                allow(), // setpgid
+                equal(155u32),
+                allow(), // getpgid
+                equal(157u32),
+                allow(), // setsid
+                equal(156u32),
+                allow(), // getsid
+                equal(281u32),
+                allow(), // execveat
+                equal(221u32),
+                allow(), // execve
+                equal(93u32),
+                allow(), // exit
+                equal(94u32),
+                allow(), // exit_group
+
+                instruction(6, |policy|::SECCOMP_ERRNO_ENOSYS)
+            ];
+            let program: [u64; 2] = [filter.length, address_of(@filter[0]) as u64];
+            Io::prctl(22, 2, address_of(@program[0]) as u64, 0, 0) == 0
+        },
+        false -> {
+            let filter: [u64; 209] = [
+                instruction(32, 4u32),
+                instruction(0x10015, |policy|::AUDIT_ARCH_X86_64),
+                instruction(6, |policy|::SECCOMP_KILL_PROCESS),
+                instruction(32, 0u32),
+                equal(0u32),
+                allow(), // read
+                equal(1u32),
+                allow(), // write
+                equal(19u32),
+                allow(), // readv
+                equal(20u32),
+                allow(), // writev
+                equal(17u32),
+                allow(), // pread64
+                equal(18u32),
+                allow(), // pwrite64
+                equal(257u32),
+                allow(), // openat
+                equal(3u32),
+                allow(), // close
+                equal(262u32),
+                allow(), // newfstatat
+                equal(5u32),
+                allow(), // fstat
+                equal(332u32),
+                allow(), // statx
+                equal(8u32),
+                allow(), // lseek
+                equal(77u32),
+                allow(), // ftruncate
+                equal(74u32),
+                allow(), // fsync
+                equal(75u32),
+                allow(), // fdatasync
+                equal(91u32),
+                allow(), // fchmod
+                equal(268u32),
+                allow(), // fchmodat
+                equal(217u32),
+                allow(), // getdents64
+                equal(263u32),
+                allow(), // unlinkat
+                equal(264u32),
+                allow(), // renameat
+                equal(316u32),
+                allow(), // renameat2
+                equal(258u32),
+                allow(), // mkdirat
+                equal(267u32),
+                allow(), // readlinkat
+                equal(265u32),
+                allow(), // linkat
+                equal(266u32),
+                allow(), // symlinkat
+                equal(269u32),
+                allow(), // faccessat
+                equal(280u32),
+                allow(), // utimensat
+                equal(79u32),
+                allow(), // getcwd
+                equal(80u32),
+                allow(), // chdir
+                equal(81u32),
+                allow(), // fchdir
+                equal(95u32),
+                allow(), // umask
+                equal(72u32),
+                allow(), // fcntl
+                equal(32u32),
+                allow(), // dup
+                equal(292u32),
+                allow(), // dup3
+                equal(293u32),
+                allow(), // pipe2
+                equal(271u32),
+                allow(), // ppoll
+                equal(270u32),
+                allow(), // pselect6
+                equal(40u32),
+                allow(), // sendfile
+                equal(12u32),
+                allow(), // brk
+                equal(9u32),
+                allow(), // mmap
+                equal(11u32),
+                allow(), // munmap
+                equal(25u32),
+                allow(), // mremap
+                equal(10u32),
+                allow(), // mprotect
+                equal(28u32),
+                allow(), // madvise
+                equal(228u32),
+                allow(), // clock_gettime
+                equal(229u32),
+                allow(), // clock_getres
+                equal(230u32),
+                allow(), // clock_nanosleep
+                equal(35u32),
+                allow(), // nanosleep
+                equal(96u32),
+                allow(), // gettimeofday
+                equal(318u32),
+                allow(), // getrandom
+                equal(24u32),
+                allow(), // sched_yield
+                equal(204u32),
+                allow(), // sched_getaffinity
+                equal(202u32),
+                allow(), // futex
+                equal(273u32),
+                allow(), // set_robust_list
+                equal(334u32),
+                allow(), // rseq
+                equal(218u32),
+                allow(), // set_tid_address
+                equal(39u32),
+                allow(), // getpid
+                equal(110u32),
+                allow(), // getppid
+                equal(186u32),
+                allow(), // gettid
+                equal(102u32),
+                allow(), // getuid
+                equal(107u32),
+                allow(), // geteuid
+                equal(104u32),
+                allow(), // getgid
+                equal(108u32),
+                allow(), // getegid
+                equal(115u32),
+                allow(), // getgroups
+                equal(63u32),
+                allow(), // uname
+                equal(302u32),
+                allow(), // prlimit64
+                equal(98u32),
+                allow(), // getrusage
+                equal(14u32),
+                allow(), // rt_sigprocmask
+                equal(13u32),
+                allow(), // rt_sigaction
+                equal(15u32),
+                allow(), // rt_sigreturn
+                equal(131u32),
+                allow(), // sigaltstack
+                equal(234u32),
+                allow(), // tgkill
+                equal(62u32),
+                allow(), // kill
+                equal(56u32),
+                allow(), // clone
+                equal(61u32),
+                allow(), // wait4
+                equal(247u32),
+                allow(), // waitid
+                equal(109u32),
+                allow(), // setpgid
+                equal(121u32),
+                allow(), // getpgid
+                equal(112u32),
+                allow(), // setsid
+                equal(124u32),
+                allow(), // getsid
+                equal(322u32),
+                allow(), // execveat
+                equal(59u32),
+                allow(), // execve
+                equal(60u32),
+                allow(), // exit
+                equal(231u32),
+                allow(), // exit_group
+                equal(158u32),
+                allow(), // arch_prctl
+                equal(21u32),
+                allow(), // access
+                equal(2u32),
+                allow(), // open
+                equal(4u32),
+                allow(), // stat
+                equal(6u32),
+                allow(), // lstat
+                equal(90u32),
+                allow(), // chmod
+                equal(87u32),
+                allow(), // unlink
+                equal(82u32),
+                allow(), // rename
+                equal(83u32),
+                allow(), // mkdir
+                equal(89u32),
+                allow(), // readlink
+                equal(84u32),
+                allow(), // rmdir
+                equal(22u32),
+                allow(), // pipe
+                equal(33u32),
+                allow(), // dup2
+                equal(7u32),
+                allow(), // poll
+                equal(57u32),
+                allow(), // fork
+                equal(58u32),
+                allow(), // vfork
+                equal(201u32),
+                allow(), // time
+                equal(97u32),
+                allow(), // getrlimit
+
+                instruction(6, |policy|::SECCOMP_ERRNO_ENOSYS)
+            ];
+            let program: [u64; 2] = [filter.length, address_of(@filter[0]) as u64];
+            Io::prctl(22, 2, address_of(@program[0]) as u64, 0, 0) == 0
+        }
+    };
+    installed
+}
+
+machine instruction(
+    code: u64,
+    value: u32
+) -> u64 {
+    code | ((value as u64) << 32)
+}
+
+machine equal(
+    number: u32
+) -> u64 {
+    instruction(0x1000015, number)
+}
+
+machine allow(
+) -> u64 {
+    instruction(6, |policy|::SECCOMP_ALLOW)
+}

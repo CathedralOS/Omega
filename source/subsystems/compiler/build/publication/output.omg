@@ -494,11 +494,19 @@ public machine validate_component_process_inputs(
 
 // Mirrors `publication.rs::publish_executable` Apple `.app` packaging gate.
 // Every iOS application (Console or GUI) and every macOS GUI application packages as `.app`.
+public machine apple_application(
+    intent: u8,
+    is_ios: bool8,
+    shared_library: bool8
+) -> bool8 {
+    !shared_library && (intent == INTENT_GUI || (is_ios && intent == INTENT_CLI))
+}
+
 public machine plan_apple_app_packaging(
     position: CompletedProductState,
     is_ios: bool8
 ) -> MacosPackagePlan {
-    let want_package: bool8 = position.target_object_format == OBJ_FMT_MACHO && (is_ios || position.application.intent == INTENT_GUI);
+    let want_package: bool8 = position.target_object_format == OBJ_FMT_MACHO && apple_application(position.application.intent, is_ios, false);
     let outcome: MacosPackagePlan = match want_package {
         false -> MacosPackagePlan { status: OUT_OK, package_as_app: false },
         true ->

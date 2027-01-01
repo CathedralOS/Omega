@@ -1018,6 +1018,29 @@ public machine test_aud5_build_request_and_filesystem_classifications()
     s07_set_pool_kind(@mutable types.pool, 31, |facts|::TY_KIND_SLICE);
     s07_set_pool_a(@mutable types.pool, 31, |facts|::TYPE_U8);
 
+    // Launcher requires the installed trait, its exact result and a nested byte list.
+    s07_set_pool_kind(@mutable types.pool, 35, |facts|::TY_KIND_SLICE);
+    s07_set_pool_a(@mutable types.pool, 35, 31);
+    s07_set_pool_kind(@mutable types.pool, 36, |facts|::TY_KIND_REFERENCE);
+    s07_set_pool_a(@mutable types.pool, 36, 36);
+    s07_set_pool_b(@mutable types.pool, 36, |facts|::REF_ACCESS_SHARED);
+    s07_set_pool_kind(@mutable types.pool, 37, |facts|::TY_KIND_MACHINE);
+    s07_set_pool_b(@mutable types.pool, 37, 2);
+    s07_set_pool_c(@mutable types.pool, 37, 19);
+    s07_set_pool_arg(@mutable types.pool, 0, 31);
+    s07_set_pool_arg(@mutable types.pool, 1, 37);
+    types.pool.args_count = 2;
+    types.pool.count = 38;
+    types.publication.program_result = 2;
+    require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::LaunchProgram, 10, 38) in |requests|::Request::Unsupported);
+    types.publication.program_protocol = 5;
+    require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::LaunchProgram, 10, 38) in |requests|::Request::LaunchProgram);
+    require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::LaunchProgram, 11, 38) in |requests|::Request::Unsupported);
+    s07_set_pool_arg(@mutable types.pool, 1, 31);
+    require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::LaunchProgram, 10, 38) in |requests|::Request::Unsupported);
+    types.publication.program_protocol = 0;
+    types.publication.program_result = 0;
+
     // 1. ArtifactOnly(builder: @BuildPlan) -> unit
     s07_set_pool_arg(@mutable types.pool, 0, 30);
     s07_set_pool_kind(@mutable types.pool, 39, |facts|::TY_KIND_MACHINE);

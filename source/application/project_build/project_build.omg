@@ -1,3 +1,4 @@
+use {build_authority_program}/grants.omg as launch_grants;
 use {build_evaluation_host_results}/wire_product.omg;
 use project_build/queries/wire_demands.omg;
 use commands/run/directories.omg as mapped;
@@ -2867,8 +2868,7 @@ public machine evaluate_build_with_grants(
     // A previous command can stop after its query, before the final
     // planner consumes the children. Never reissue their activation IDs.
     advance_activation(@mutable runtime.dependencies, child.execution.dependencies.last_activation);
-    runtime.dependencies.host.allow_network = allow_network;
-    runtime.dependencies.host.allow_program_launch = allow_program_launch;
+    |installed|::configure_build_grants(@mutable runtime.dependencies, allow_network, allow_program_launch);
     child.library_count = 0;
     child.issuer = 0;
     |children|::reset(@mutable buffers.child_candidates);
@@ -9303,7 +9303,7 @@ machine run_build_root_stage(
     request: |compile|::ProjectBuildRequest,
     buffers: @mutable BuildBuffers
 ) -> |plan_core|::BuildInputResult
-    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
+    reaches |program_launch|::ProgramLaunch + |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -9314,48 +9314,70 @@ machine run_build_root_stage(
         |storage|::CreateStateOutcome::Ok { vm as live_vm } -> {
             mutable root_vm: |storage|::InterpreterState = move live_vm;
             mutable descriptors: |handles|::Table = |handles|::empty();
-            let started: |plan_core|::BuildInputResult = blocks? evaluate_build_with_grants(
-                plan,
-                logical_path,
-                inventory,
-                @mutable project.build_inputs,
-                @mutable slabs.root,
-                workspace,
-                build_publication,
-                artifact_buffer,
-                @mutable project.execution,
-                @mutable descriptors,
-                @mutable root_vm,
-                SourceCommand::Build { verbose: request.verbose },
-                display_path,
-                root,
-                @mutable project.children,
-                library_bytes,
-                @mutable project.child,
-                @mutable slabs.child,
-                @mutable slabs.query,
-                buffers,
-                request.grants.allow_network,
-                request.grants.allow_program_launch
-            );
-            let outcome: |plan_core|::BuildInputResult = blocks? drive_root_build_query(
-                started,
-                plan.selected_target_profile,
-                library_bytes,
-                project,
-                subject_bytes,
-                workspace,
-                build_publication,
-                artifact_buffer,
-                slabs,
-                root,
-                manifest_path,
-                logical_path,
-                inventory,
-                @mutable descriptors,
-                @mutable root_vm,
-                buffers
-            );
+            let outcome: |plan_core|::BuildInputResult = match |launch_grants|::allocate(|hosted_activation|::native_host()) {
+                |launch_grants|::Allocation::Failed -> |plan_core|::BuildInputResult::Capacity,
+                |launch_grants|::Allocation::Ready { table as allocated } -> {
+                    mutable table: |launch_grants|::Table = move allocated;
+                    let evaluated: |plan_core|::BuildInputResult = match request.grants.allow_program_launch && !blocks? |hosted_activation|::collect(
+                            @buffers.directories,
+                            @mutable table
+                        ) {
+                        true -> {
+                            _ = fail_child(SourceCommand::Build { verbose: request.verbose }, display_path, "cannot install confined Build program grants");
+                            |plan_core|::BuildInputResult::ChildFailure
+                        },
+                        false -> {
+                            let started: |plan_core|::BuildInputResult = blocks? evaluate_build_with_grants(
+                                plan,
+                                logical_path,
+                                inventory,
+                                @mutable project.build_inputs,
+                                @mutable slabs.root,
+                                workspace,
+                                build_publication,
+                                artifact_buffer,
+                                @mutable project.execution,
+                                @mutable descriptors,
+                                @mutable root_vm,
+                                SourceCommand::Build { verbose: request.verbose },
+                                display_path,
+                                root,
+                                @mutable project.children,
+                                library_bytes,
+                                @mutable project.child,
+                                @mutable slabs.child,
+                                @mutable slabs.query,
+                                buffers,
+                                request.grants.allow_network,
+                                request.grants.allow_program_launch
+                            );
+                            let outcome: |plan_core|::BuildInputResult = blocks? drive_root_build_query(
+                                @table,
+                                started,
+                                plan.selected_target_profile,
+                                library_bytes,
+                                project,
+                                subject_bytes,
+                                workspace,
+                                build_publication,
+                                artifact_buffer,
+                                slabs,
+                                root,
+                                manifest_path,
+                                logical_path,
+                                inventory,
+                                @mutable descriptors,
+                                @mutable root_vm,
+                                buffers
+                            );
+
+                            outcome
+                        }
+                    };
+                    |launch_grants|::release(move table);
+                    evaluated
+                }
+            };
             |handles|::release(move descriptors);
             |storage|::release_interpreter_state(move root_vm);
             outcome
@@ -9480,7 +9502,10 @@ machine invoke_root_build_query(
     )
 }
 
+// Program calls and declaration queries can alternate on the same receiver.
+// Keep the initially captured image table alive through every suspension.
 machine drive_root_build_query(
+    table: @|launch_grants|::Table,
     started: |plan_core|::BuildInputResult,
     target: u8,
     library_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
@@ -9498,7 +9523,7 @@ machine drive_root_build_query(
     root_vm: @mutable |storage|::InterpreterState,
     buffers: @mutable BuildBuffers
 ) -> |plan_core|::BuildInputResult
-    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
+    reaches |program_launch|::ProgramLaunch + |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -9506,30 +9531,48 @@ machine drive_root_build_query(
 {
     let outcome: |plan_core|::BuildInputResult = match started {
         |plan_core|::BuildInputResult::Activation { result, machine_id, written } -> {
+            let launch: bool8 = result in |initial|::Invocation::Launch;
             match {
-                !(result in |initial|::Invocation::Query) || project.build_inputs.successor_name.len != 0 -> started,
-                logical_path.length >= manifest_path.length || |tokens|::bytes_equal(logical_path, "main.omg") -> started,
-                |installed|::pending(@project.execution.dependencies) != 0 && !blocks? prepare_query_dependencies(started, target, project, library_bytes, build_publication, @workspace.parsed.roots, root_vm, slabs, root, manifest_path, buffers) -> {
+                !launch && (!(result in |initial|::Invocation::Query) || project.build_inputs.successor_name.len != 0) -> started,
+                !launch && (logical_path.length >= manifest_path.length || |tokens|::bytes_equal(logical_path, "main.omg")) -> started,
+                !launch && |installed|::pending(@project.execution.dependencies) != 0 && !blocks? prepare_query_dependencies(started, target, project, library_bytes, build_publication, @workspace.parsed.roots, root_vm, slabs, root, manifest_path, buffers) -> {
                     discard_failed_query(project, root_vm, buffers);
                     |plan_core|::BuildInputResult::ChildFailure
                 },
                 _ -> {
-                    project.query.source.activation = 0;
-                    let reply: |initial|::Invocation = blocks? invoke_root_build_query(
-                        result,
-                        library_bytes,
-                        project,
-                        subject_bytes,
-                        workspace,
-                        build_publication,
-                        artifact_buffer,
-                        slabs,
-                        root,
-                        @manifest_path[..manifest_path.length - logical_path.length],
-                        inventory,
-                        root_vm,
-                        buffers
-                    );
+                    let reply: |initial|::Invocation = match {
+                        launch ->
+                            blocks? |hosted_activation|::answer_launch(
+                                result,
+                                @buffers.directories,
+                                table,
+                                artifact_buffer,
+                                build_publication,
+                                @mutable project.execution,
+                                @slabs.root.dec_scratch,
+                                @mutable buffers.root_session,
+                                root_vm
+                            ),
+                        logical_path.length >= manifest_path.length -> |initial|::Invocation::InvalidReceiver,
+                        _ -> {
+                            project.query.source.activation = 0;
+                            blocks? invoke_root_build_query(
+                                result,
+                                library_bytes,
+                                project,
+                                subject_bytes,
+                                workspace,
+                                build_publication,
+                                artifact_buffer,
+                                slabs,
+                                root,
+                                @manifest_path[..manifest_path.length - logical_path.length],
+                                inventory,
+                                root_vm,
+                                buffers
+                            )
+                        }
+                    };
                     let resumed: |initial|::Invocation = blocks? |hosted_activation|::answer_files(
                         reply,
                         @buffers.directories,
@@ -9546,10 +9589,11 @@ machine drive_root_build_query(
                         machine_id: machine_id,
                         written: written
                     };
-                    match resumed {
-                        |initial|::Invocation::Completed { .. } -> answered,
-                        |initial|::Invocation::Query { .. } ->
+                    match {
+                        resumed in |initial|::Invocation::Completed -> answered,
+                        resumed in |initial|::Invocation::Query || resumed in |initial|::Invocation::Launch ->
                             blocks? drive_root_build_query(
+                                table,
                                 answered,
                                 target,
                                 library_bytes,
@@ -9693,7 +9737,7 @@ machine run_build_root_with_artifact(
     request: |compile|::ProjectBuildRequest,
     buffers: @mutable BuildBuffers
 ) -> BuildRootOutcome
-    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
+    reaches |program_launch|::ProgramLaunch + |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -9780,7 +9824,7 @@ machine run_build_root_and_admit(
     request: |compile|::ProjectBuildRequest,
     buffers: @mutable BuildBuffers
 ) -> BuildRootOutcome
-    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
+    reaches |program_launch|::ProgramLaunch + |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -9848,7 +9892,7 @@ machine run_build_root_and_admit_in_slice(
     request: |compile|::ProjectBuildRequest,
     buffers: @mutable BuildBuffers
 ) -> BuildRootOutcome
-    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
+    reaches |program_launch|::ProgramLaunch + |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -10228,6 +10272,7 @@ public machine plan_target(
                 true -> report_standalone_failure(project, @slabs.pages.root, workspace, manifest_path, prefix, request.verbose, check_error),
                 false -> {
                     let published: bool8 = blocks? emit_source(
+                        "",
                         |settings_norm|::evaluated_build_settings_default(),
                         |optimization_requests|::OPT_REPORT_SUPPRESSED,
                         project,
@@ -10517,7 +10562,7 @@ machine build_returned_product(
                                 false -> true
                             }
                         },
-                        !(request.mode in |compile|::ProjectBuildModeKind::EmitPsi) && !select_application_name(directory, @project.bound.planning.validated, @buffers.product_plan) ->
+                        !(request.mode in |compile|::ProjectBuildModeKind::EmitPsi) && !select_product_name(directory, @project.bound.planning.validated, @buffers.product_plan) ->
                             failure("omega: invalid application output name"),
                         _ -> {
                             project.last_target_validator.is_package_product = project.last_target_validator.is_package_product || project.bound.planning.validated.product_kind == |planner|::PRODUCT_KIND_PACKAGE;
@@ -10527,6 +10572,11 @@ machine build_returned_product(
                                 false -> 0u64
                             };
                             let published: bool8 = blocks? emit_source(
+                                authored_identifier(
+                                    project.bound.planning.manifest.identifier,
+                                    project.bound.planning.manifest.text_len,
+                                    |planner|::manifest_text_slice(@buffers.product_manifest)
+                                ),
                                 project.bound.planning.validated.evaluated_settings,
                                 project.bound.planning.validated.optimization_report_request,
                                 project,
@@ -10590,7 +10640,19 @@ machine release_package_build_slabs(
     |page_slabs|::release_frontend_slabs_if(!batch, @mutable slabs.root);
 }
 
-machine select_application_name(
+machine authored_identifier(
+    span: |planner|::ManifestTextSpan,
+    used: u64,
+    text: @[u8]
+) -> @[u8] {
+    let result: @[u8] = match used <= text.length && span.offset <= used && span.length <= used - span.offset {
+        true -> @text[span.offset..span.offset + span.length],
+        false -> ""
+    };
+    result
+}
+
+machine select_product_name(
     directory: @mutable |output|::Directory,
     plan: @|planner|::ValidatedBuildPlan,
     buffers: @|planner|::DynamicPlanBuffers
@@ -10598,9 +10660,16 @@ machine select_application_name(
     let name: |planner|::ManifestTextSpan = plan.product_name;
     let text: @[u8] = |planner|::plan_text_slice(buffers);
     let selected: bool8 = match {
-        plan.product_kind != |planner|::PRODUCT_KIND_APPLICATION || directory.target == |targets|::PROFILE_ALPHA_BOOTSTRAP -> true,
+        plan.product_kind != |planner|::PRODUCT_KIND_APPLICATION && plan.product_kind != |planner|::PRODUCT_KIND_SHARED_LIBRARY -> true,
+        directory.target == |targets|::PROFILE_ALPHA_BOOTSTRAP -> plan.product_kind == |planner|::PRODUCT_KIND_APPLICATION,
         plan.normalized_pool_len > text.length || name.offset > plan.normalized_pool_len || name.length > plan.normalized_pool_len - name.offset -> false,
-        _ -> |output|::name_application(directory, @text[name.offset..name.offset + name.length])
+        _ ->
+            |output|::name_product(
+                directory,
+                @text[name.offset..name.offset + name.length],
+                plan.evaluated_settings.application_intent,
+                plan.product_kind == |planner|::PRODUCT_KIND_SHARED_LIBRARY
+            )
     };
     selected
 }
@@ -10863,6 +10932,7 @@ machine check_package_with_dependencies(
 }
 
 machine emit_source(
+    identifier: @[u8],
     evaluated_settings: |settings_norm|::EvaluatedBuildSettings,
     report_request: u8,
     project: @mutable Project,
@@ -10877,7 +10947,7 @@ machine emit_source(
     omit_proof_certificates: bool8,
     bound_pool: @[u8]
 ) -> bool8
-    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory
+    reaches |filesystem_authority|::DirectoryEnumeration + |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -10888,6 +10958,7 @@ machine emit_source(
         |page_slabs|::EmissionAllocation::Ready { storage as owned_emission } -> {
             mutable emission_buf: |executable|::Workspace = move owned_emission;
             let emitted: bool8 = blocks? emit_source_with_emission(
+                identifier,
                 evaluated_settings,
                 project,
                 workspace,
@@ -10922,6 +10993,7 @@ machine emit_source(
 }
 
 machine emit_source_with_emission(
+    identifier: @[u8],
     evaluated_settings: |settings_norm|::EvaluatedBuildSettings,
     project: @mutable Project,
     workspace: @|frontend|::Stage06Workspace,
@@ -10936,15 +11008,17 @@ machine emit_source_with_emission(
     omit_proof_certificates: bool8,
     bound_pool: @[u8]
 ) -> bool8
-    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory
+    reaches |filesystem_authority|::DirectoryEnumeration + |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
 {
-    let metadata_ok: bool8 = match portable {
-        true -> true,
-        false -> {
+    let metadata_ok: bool8 = match {
+        portable -> true,
+        evaluated_settings.has_application_identifier != (identifier.length > 0) || evaluated_settings.application_identifier_len != identifier.length ->
+            failure("omega: retained application identifier is missing or inconsistent"),
+        _ -> {
             let settled: |image_request|::ImageMetadataSettlement = |image_request|::settle_application_metadata_for_profile(
                 directory.target,
                 |image_request|::IMAGE_REQ_DIRECT,
@@ -10954,7 +11028,7 @@ machine emit_source_with_emission(
                 evaluated_settings.application_intent,
                 evaluated_settings.subsystem,
                 evaluated_settings.has_application_identifier,
-                ""
+                identifier
             );
             match settled.error {
                 |image_request|::IMAGE_META_OK -> true,
@@ -11010,6 +11084,7 @@ machine emit_source_with_emission(
                                 },
                                 false ->
                                     blocks? emit_native_source(
+                                        identifier,
                                         staged,
                                         project,
                                         workspace,
@@ -11143,6 +11218,7 @@ machine next_image_size(
 }
 
 machine emit_native_source(
+    identifier: @[u8],
     staged: |frontend|::ApplicationPublication,
     project: @mutable Project,
     workspace: @|frontend|::Stage06Workspace,
@@ -11157,7 +11233,7 @@ machine emit_native_source(
     bound_pool: @[u8],
     size: u64
 ) -> bool8
-    reaches |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory
+    reaches |filesystem_authority|::DirectoryEnumeration + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -11190,6 +11266,7 @@ machine emit_native_source(
                     blocks? |output|::discard_mapped_executable(directory, move mapped_output);
                     let retry: |frontend|::ApplicationPublication = stage_application(project, workspace, bound_checked, emission, slot, bound_pool);
                     blocks? emit_native_source(
+                        identifier,
                         retry,
                         project,
                         workspace,
@@ -11219,7 +11296,11 @@ machine emit_native_source(
                                             blocks? |output|::discard_mapped_executable(directory, move mapped_output);
                                             false
                                         },
-                                        false -> blocks? |output|::install_mapped_executable(directory, move mapped_output, length, wit_length, false)
+                                        false ->
+                                            match |output|::is_bundle(directory) {
+                                                true -> blocks? |output|::install_bundle(directory, identifier, move mapped_output, length, wit_length),
+                                                false -> blocks? |output|::install_mapped_executable(directory, move mapped_output, length, wit_length, false)
+                                            }
                                     }
                                 },
                                 false -> {

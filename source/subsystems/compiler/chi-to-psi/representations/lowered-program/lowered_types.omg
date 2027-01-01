@@ -556,6 +556,7 @@ public data RequestMember [copy] {
     case FilesystemCanComplete;
     case FilesystemForwardDirectory;
     case WriteLog;
+    case LaunchProgram;
 }
 
 // A named entry must be a root machine. Unbound inspection has a separate

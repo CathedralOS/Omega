@@ -1,0 +1,1196 @@
+use {system}/calling/calling.omg as abi;
+use {system}/calling/platforms/posix/byte_view_calling.omg as views;
+use {omega}/language/core/process/program_launch.omg as authority;
+
+trait Kernel {
+    machine getpid(
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine prctl(
+        option: i32,
+        value: u64,
+        third: u64,
+        fourth: u64,
+        fifth: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine chdir(
+        path: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine mount(
+        source: u64,
+        destination: u64,
+        filesystem: u64,
+        flags: u64,
+        options: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine chroot(
+        path: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine mkdirat(
+        directory: i32,
+        path: u64,
+        mode: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine openat(
+        directory: i32,
+        path: u64,
+        flags: i32,
+        mode: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine close(
+        descriptor: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine close_range(
+        first: u32,
+        last: u32,
+        flags: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine dup3(
+        source: i32,
+        destination: i32,
+        flags: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine clone_fork(
+        flags: u64,
+        stack: u64,
+        parent_tid: u64,
+        child_tid: u64,
+        tls: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine wait4(
+        pid: i32,
+        status: @mutable [i32; 1],
+        options: i32,
+        usage: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine exit_group(
+        status: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine umask(
+        mask: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine capset(
+        header: @[u32; 2],
+        capabilities: @[u32; 6]
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine prlimit64(
+        pid: i32,
+        resource: i32,
+        limits: u64,
+        previous: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine execveat(
+        descriptor: i32,
+        path: u64,
+        argv: u64,
+        envp: u64,
+        flags: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine sendmsg(
+        socket: i32,
+        message: @[u64; 7],
+        flags: i32
+    ) -> i64
+        reaches |authority|::ProgramLaunch;
+
+    machine pipe2(
+        descriptors: @mutable [i32; 2],
+        flags: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine write(
+        descriptor: i32,
+        bytes: @[u8]
+    ) -> i64
+        reaches |authority|::ProgramLaunch;
+
+    machine read(
+        descriptor: i32,
+        bytes: @mutable [u8]
+    ) -> i64
+        reaches |authority|::ProgramLaunch;
+
+    machine fcntl(
+        descriptor: i32,
+        operation: i32,
+        argument: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine socketpair(
+        domain: i32,
+        kind: i32,
+        protocol: i32,
+        pair: @mutable [i32; 2]
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine fchmod(
+        descriptor: i32,
+        mode: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine unlinkat(
+        directory: i32,
+        path: u64,
+        flags: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine getrandom(
+        data: @mutable [u8; 16],
+        size: u64,
+        flags: u32
+    ) -> i64
+        reaches |authority|::ProgramLaunch;
+
+    machine getppid(
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine kill(
+        pid: i32,
+        signal: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine pidfd_open(
+        pid: i32,
+        flags: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine ppoll(
+        events: @mutable [i32; 2],
+        count: u64,
+        timeout: @mutable [u64; 2],
+        mask: u64,
+        size: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+}
+
+boundary trait LinuxX86: |abi|::Calling<|views|::LinuxX86ByteViewCalling> {
+    machine getpid(
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine prctl(
+        option: i32,
+        value: u64,
+        third: u64,
+        fourth: u64,
+        fifth: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine chdir(
+        path: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine mount(
+        source: u64,
+        destination: u64,
+        filesystem: u64,
+        flags: u64,
+        options: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine chroot(
+        path: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine mkdirat(
+        directory: i32,
+        path: u64,
+        mode: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine openat(
+        directory: i32,
+        path: u64,
+        flags: i32,
+        mode: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine close(
+        descriptor: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine close_range(
+        first: u32,
+        last: u32,
+        flags: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine dup3(
+        source: i32,
+        destination: i32,
+        flags: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine clone_fork(
+        flags: u64,
+        stack: u64,
+        parent_tid: u64,
+        child_tid: u64,
+        tls: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine wait4(
+        pid: i32,
+        status: @mutable [i32; 1],
+        options: i32,
+        usage: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine exit_group(
+        status: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine umask(
+        mask: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine capset(
+        header: @[u32; 2],
+        capabilities: @[u32; 6]
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine prlimit64(
+        pid: i32,
+        resource: i32,
+        limits: u64,
+        previous: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine execveat(
+        descriptor: i32,
+        path: u64,
+        argv: u64,
+        envp: u64,
+        flags: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine sendmsg(
+        socket: i32,
+        message: @[u64; 7],
+        flags: i32
+    ) -> i64
+        reaches |authority|::ProgramLaunch;
+
+    machine pipe2(
+        descriptors: @mutable [i32; 2],
+        flags: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine write(
+        descriptor: i32,
+        bytes: @[u8]
+    ) -> i64
+        reaches |authority|::ProgramLaunch;
+
+    machine read(
+        descriptor: i32,
+        bytes: @mutable [u8]
+    ) -> i64
+        reaches |authority|::ProgramLaunch;
+
+    machine fcntl(
+        descriptor: i32,
+        operation: i32,
+        argument: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine socketpair(
+        domain: i32,
+        kind: i32,
+        protocol: i32,
+        pair: @mutable [i32; 2]
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine fchmod(
+        descriptor: i32,
+        mode: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine unlinkat(
+        directory: i32,
+        path: u64,
+        flags: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine getrandom(
+        data: @mutable [u8; 16],
+        size: u64,
+        flags: u32
+    ) -> i64
+        reaches |authority|::ProgramLaunch;
+
+    machine getppid(
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine kill(
+        pid: i32,
+        signal: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine pidfd_open(
+        pid: i32,
+        flags: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine ppoll(
+        events: @mutable [i32; 2],
+        count: u64,
+        timeout: @mutable [u64; 2],
+        mask: u64,
+        size: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+}
+X86Kernel satisfies Kernel {
+    machine getpid(
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxX86::getpid()
+    }
+
+    machine prctl(
+        option: i32,
+        value: u64,
+        third: u64,
+        fourth: u64,
+        fifth: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxX86::prctl(option, value, third, fourth, fifth)
+    }
+
+    machine chdir(
+        path: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxX86::chdir(path)
+    }
+
+    machine mount(
+        source: u64,
+        destination: u64,
+        filesystem: u64,
+        flags: u64,
+        options: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxX86::mount(source, destination, filesystem, flags, options)
+    }
+
+    machine chroot(
+        path: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxX86::chroot(path)
+    }
+
+    machine mkdirat(
+        directory: i32,
+        path: u64,
+        mode: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxX86::mkdirat(directory, path, mode)
+    }
+
+    machine openat(
+        directory: i32,
+        path: u64,
+        flags: i32,
+        mode: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxX86::openat(directory, path, flags, mode)
+    }
+
+    machine close(
+        descriptor: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxX86::close(descriptor)
+    }
+
+    machine close_range(
+        first: u32,
+        last: u32,
+        flags: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxX86::close_range(first, last, flags)
+    }
+
+    machine dup3(
+        source: i32,
+        destination: i32,
+        flags: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxX86::dup3(source, destination, flags)
+    }
+
+    machine clone_fork(
+        flags: u64,
+        stack: u64,
+        parent_tid: u64,
+        child_tid: u64,
+        tls: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxX86::clone_fork(flags, stack, parent_tid, child_tid, tls)
+    }
+
+    machine wait4(
+        pid: i32,
+        status: @mutable [i32; 1],
+        options: i32,
+        usage: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxX86::wait4(pid, status, options, usage)
+    }
+
+    machine exit_group(
+        status: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxX86::exit_group(status)
+    }
+
+    machine umask(
+        mask: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxX86::umask(mask)
+    }
+
+    machine capset(
+        header: @[u32; 2],
+        capabilities: @[u32; 6]
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxX86::capset(header, capabilities)
+    }
+
+    machine prlimit64(
+        pid: i32,
+        resource: i32,
+        limits: u64,
+        previous: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxX86::prlimit64(pid, resource, limits, previous)
+    }
+
+    machine execveat(
+        descriptor: i32,
+        path: u64,
+        argv: u64,
+        envp: u64,
+        flags: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxX86::execveat(descriptor, path, argv, envp, flags)
+    }
+
+    machine sendmsg(
+        socket: i32,
+        message: @[u64; 7],
+        flags: i32
+    ) -> i64
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxX86::sendmsg(socket, message, flags)
+    }
+
+    machine pipe2(
+        descriptors: @mutable [i32; 2],
+        flags: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxX86::pipe2(descriptors, flags)
+    }
+
+    machine write(
+        descriptor: i32,
+        bytes: @[u8]
+    ) -> i64
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxX86::write(descriptor, bytes)
+    }
+
+    machine read(
+        descriptor: i32,
+        bytes: @mutable [u8]
+    ) -> i64
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxX86::read(descriptor, bytes)
+    }
+
+    machine fcntl(
+        descriptor: i32,
+        operation: i32,
+        argument: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxX86::fcntl(descriptor, operation, argument)
+    }
+
+    machine socketpair(
+        domain: i32,
+        kind: i32,
+        protocol: i32,
+        pair: @mutable [i32; 2]
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxX86::socketpair(domain, kind, protocol, pair)
+    }
+
+    machine fchmod(
+        descriptor: i32,
+        mode: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxX86::fchmod(descriptor, mode)
+    }
+
+    machine unlinkat(
+        directory: i32,
+        path: u64,
+        flags: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxX86::unlinkat(directory, path, flags)
+    }
+
+    machine getrandom(
+        data: @mutable [u8; 16],
+        size: u64,
+        flags: u32
+    ) -> i64
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxX86::getrandom(data, size, flags)
+    }
+
+    machine getppid(
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxX86::getppid()
+    }
+
+    machine kill(
+        pid: i32,
+        signal: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxX86::kill(pid, signal)
+    }
+
+    machine pidfd_open(
+        pid: i32,
+        flags: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxX86::pidfd_open(pid, flags)
+    }
+
+    machine ppoll(
+        events: @mutable [i32; 2],
+        count: u64,
+        timeout: @mutable [u64; 2],
+        mask: u64,
+        size: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxX86::ppoll(events, count, timeout, mask, size)
+    }
+}
+
+boundary trait LinuxArm64: |abi|::Calling<|views|::LinuxArm64ByteViewCalling> {
+    machine getpid(
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine prctl(
+        option: i32,
+        value: u64,
+        third: u64,
+        fourth: u64,
+        fifth: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine chdir(
+        path: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine mount(
+        source: u64,
+        destination: u64,
+        filesystem: u64,
+        flags: u64,
+        options: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine chroot(
+        path: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine mkdirat(
+        directory: i32,
+        path: u64,
+        mode: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine openat(
+        directory: i32,
+        path: u64,
+        flags: i32,
+        mode: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine close(
+        descriptor: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine close_range(
+        first: u32,
+        last: u32,
+        flags: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine dup3(
+        source: i32,
+        destination: i32,
+        flags: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine clone_fork(
+        flags: u64,
+        stack: u64,
+        parent_tid: u64,
+        child_tid: u64,
+        tls: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine wait4(
+        pid: i32,
+        status: @mutable [i32; 1],
+        options: i32,
+        usage: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine exit_group(
+        status: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine umask(
+        mask: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine capset(
+        header: @[u32; 2],
+        capabilities: @[u32; 6]
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine prlimit64(
+        pid: i32,
+        resource: i32,
+        limits: u64,
+        previous: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine execveat(
+        descriptor: i32,
+        path: u64,
+        argv: u64,
+        envp: u64,
+        flags: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine sendmsg(
+        socket: i32,
+        message: @[u64; 7],
+        flags: i32
+    ) -> i64
+        reaches |authority|::ProgramLaunch;
+
+    machine pipe2(
+        descriptors: @mutable [i32; 2],
+        flags: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine write(
+        descriptor: i32,
+        bytes: @[u8]
+    ) -> i64
+        reaches |authority|::ProgramLaunch;
+
+    machine read(
+        descriptor: i32,
+        bytes: @mutable [u8]
+    ) -> i64
+        reaches |authority|::ProgramLaunch;
+
+    machine fcntl(
+        descriptor: i32,
+        operation: i32,
+        argument: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine socketpair(
+        domain: i32,
+        kind: i32,
+        protocol: i32,
+        pair: @mutable [i32; 2]
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine fchmod(
+        descriptor: i32,
+        mode: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine unlinkat(
+        directory: i32,
+        path: u64,
+        flags: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine getrandom(
+        data: @mutable [u8; 16],
+        size: u64,
+        flags: u32
+    ) -> i64
+        reaches |authority|::ProgramLaunch;
+
+    machine getppid(
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine kill(
+        pid: i32,
+        signal: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine pidfd_open(
+        pid: i32,
+        flags: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine ppoll(
+        events: @mutable [i32; 2],
+        count: u64,
+        timeout: @mutable [u64; 2],
+        mask: u64,
+        size: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+}
+Arm64Kernel satisfies Kernel {
+    machine getpid(
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxArm64::getpid()
+    }
+
+    machine prctl(
+        option: i32,
+        value: u64,
+        third: u64,
+        fourth: u64,
+        fifth: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxArm64::prctl(option, value, third, fourth, fifth)
+    }
+
+    machine chdir(
+        path: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxArm64::chdir(path)
+    }
+
+    machine mount(
+        source: u64,
+        destination: u64,
+        filesystem: u64,
+        flags: u64,
+        options: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxArm64::mount(source, destination, filesystem, flags, options)
+    }
+
+    machine chroot(
+        path: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxArm64::chroot(path)
+    }
+
+    machine mkdirat(
+        directory: i32,
+        path: u64,
+        mode: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxArm64::mkdirat(directory, path, mode)
+    }
+
+    machine openat(
+        directory: i32,
+        path: u64,
+        flags: i32,
+        mode: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxArm64::openat(directory, path, flags, mode)
+    }
+
+    machine close(
+        descriptor: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxArm64::close(descriptor)
+    }
+
+    machine close_range(
+        first: u32,
+        last: u32,
+        flags: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxArm64::close_range(first, last, flags)
+    }
+
+    machine dup3(
+        source: i32,
+        destination: i32,
+        flags: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxArm64::dup3(source, destination, flags)
+    }
+
+    machine clone_fork(
+        flags: u64,
+        stack: u64,
+        parent_tid: u64,
+        child_tid: u64,
+        tls: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxArm64::clone_fork(flags, stack, parent_tid, child_tid, tls)
+    }
+
+    machine wait4(
+        pid: i32,
+        status: @mutable [i32; 1],
+        options: i32,
+        usage: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxArm64::wait4(pid, status, options, usage)
+    }
+
+    machine exit_group(
+        status: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxArm64::exit_group(status)
+    }
+
+    machine umask(
+        mask: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxArm64::umask(mask)
+    }
+
+    machine capset(
+        header: @[u32; 2],
+        capabilities: @[u32; 6]
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxArm64::capset(header, capabilities)
+    }
+
+    machine prlimit64(
+        pid: i32,
+        resource: i32,
+        limits: u64,
+        previous: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxArm64::prlimit64(pid, resource, limits, previous)
+    }
+
+    machine execveat(
+        descriptor: i32,
+        path: u64,
+        argv: u64,
+        envp: u64,
+        flags: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxArm64::execveat(descriptor, path, argv, envp, flags)
+    }
+
+    machine sendmsg(
+        socket: i32,
+        message: @[u64; 7],
+        flags: i32
+    ) -> i64
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxArm64::sendmsg(socket, message, flags)
+    }
+
+    machine pipe2(
+        descriptors: @mutable [i32; 2],
+        flags: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxArm64::pipe2(descriptors, flags)
+    }
+
+    machine write(
+        descriptor: i32,
+        bytes: @[u8]
+    ) -> i64
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxArm64::write(descriptor, bytes)
+    }
+
+    machine read(
+        descriptor: i32,
+        bytes: @mutable [u8]
+    ) -> i64
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxArm64::read(descriptor, bytes)
+    }
+
+    machine fcntl(
+        descriptor: i32,
+        operation: i32,
+        argument: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxArm64::fcntl(descriptor, operation, argument)
+    }
+
+    machine socketpair(
+        domain: i32,
+        kind: i32,
+        protocol: i32,
+        pair: @mutable [i32; 2]
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxArm64::socketpair(domain, kind, protocol, pair)
+    }
+
+    machine fchmod(
+        descriptor: i32,
+        mode: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxArm64::fchmod(descriptor, mode)
+    }
+
+    machine unlinkat(
+        directory: i32,
+        path: u64,
+        flags: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxArm64::unlinkat(directory, path, flags)
+    }
+
+    machine getrandom(
+        data: @mutable [u8; 16],
+        size: u64,
+        flags: u32
+    ) -> i64
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxArm64::getrandom(data, size, flags)
+    }
+
+    machine getppid(
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxArm64::getppid()
+    }
+
+    machine kill(
+        pid: i32,
+        signal: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxArm64::kill(pid, signal)
+    }
+
+    machine pidfd_open(
+        pid: i32,
+        flags: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxArm64::pidfd_open(pid, flags)
+    }
+
+    machine ppoll(
+        events: @mutable [i32; 2],
+        count: u64,
+        timeout: @mutable [u64; 2],
+        mask: u64,
+        size: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxArm64::ppoll(events, count, timeout, mask, size)
+    }
+}

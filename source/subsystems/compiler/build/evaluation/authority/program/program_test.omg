@@ -1,6 +1,9 @@
+use {wire}/codec_bytes.omg as wire;
 // Positive and fail-closed negative twins for `build_authority_program` (Matrix T.5).
 
+use {wire}/hashes/blake3.omg;
 use program.omg as prog;
+use worker.omg;
 use ipc_codec.omg as ipc;
 
 public trait BuildAuthorityProgramTests {
@@ -26,53 +29,60 @@ public machine test_static_elf_pe_program_admission_twins()
     satisfies BuildAuthorityProgramTests::run
     crashes? Trap
 {
-    let elf_hdr: [u8; 20] = [
-        0x7fu8, 0x45u8, 0x4cu8, 0x46u8, 2u8, 1u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 2u8, 0u8, 0x3eu8, 0u8
-    ];
-    let ok_elf: |prog|::ProgramAdmissionOutcome = |prog|::admit_static_program_image(
-        |prog|::ReviewedProgramHeader {
-            image_format: |prog|::IMAGE_ELF64_STATIC,
-            byte_length: 4096u64,
-            sha256_lo: 11u64,
-            sha256_hi: 22u64,
-            has_dynamic_interp: false,
-            has_import_directory: false
-        },
-        @elf_hdr[..],
-        65536u64
-    );
-    require_ok(ok_elf.admitted && ok_elf.status == |prog|::PROG_ADMIT_OK);
-
-    // Negative twin 1: dynamic ELF interpreter fails closed.
-    let dyn_elf: |prog|::ProgramAdmissionOutcome = |prog|::admit_static_program_image(
-        |prog|::ReviewedProgramHeader {
-            image_format: |prog|::IMAGE_ELF64_STATIC,
-            byte_length: 4096u64,
-            sha256_lo: 11u64,
-            sha256_hi: 22u64,
-            has_dynamic_interp: true,
-            has_import_directory: false
-        },
-        @elf_hdr[..],
-        65536u64
-    );
-    require_ok(!dyn_elf.admitted && dyn_elf.status == |prog|::PROG_ERR_DYNAMIC_FORBIDDEN);
-
-    // Negative twin 2: corrupted magic fails closed.
-    let bad_hdr: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
-    let bad_pe: |prog|::ProgramAdmissionOutcome = |prog|::admit_static_program_image(
-        |prog|::ReviewedProgramHeader {
-            image_format: |prog|::IMAGE_PE64_STATIC,
-            byte_length: 4096u64,
-            sha256_lo: 11u64,
-            sha256_hi: 22u64,
-            has_dynamic_interp: false,
-            has_import_directory: false
-        },
-        @bad_hdr[..],
-        65536u64
-    );
-    require_ok(!bad_pe.admitted && bad_pe.status == |prog|::PROG_ERR_INVALID_MAGIC);
+    mutable image: [u8; 176];
+    image[0] = 127u8;
+    image[1] = 69u8;
+    image[2] = 76u8;
+    image[3] = 70u8;
+    image[4] = 2u8;
+    image[5] = 1u8;
+    image[6] = 1u8;
+    image[16] = 2u8;
+    image[18] = 62u8;
+    image[32] = 64u8;
+    image[54] = 56u8;
+    image[56] = 2u8;
+    image[64] = 1u8;
+    image[68] = 1u8;
+    mutable header: |prog|::ReviewedProgramHeader = |prog|::ReviewedProgramHeader {
+        image_format: |prog|::IMAGE_ELF64_STATIC,
+        byte_length: 176,
+        digest: |blake3|::hash(@image[..]),
+        has_dynamic_interp: false,
+        has_import_directory: false
+    };
+    require_ok(|prog|::admit_static_program_image(header, @image[..], |prog|::HOST_X64, 176).admitted);
+    require_ok(!|prog|::admit_static_program_image(header, @image[..], |prog|::HOST_ARM64, 176).admitted);
+    image[16] = 3u8;
+    require_ok(|prog|::admit_static_program_image(header, @image[..], |prog|::HOST_X64, 176).status == |prog|::PROG_ERR_DIGEST_MISMATCH);
+    header.digest = |blake3|::hash(@image[..]);
+    require_ok(|prog|::admit_static_program_image(header, @image[..], |prog|::HOST_X64, 176).admitted);
+    image[120] = 3u8;
+    require_ok(|prog|::admit_static_program_image(header, @image[..], |prog|::HOST_X64, 176).status == |prog|::PROG_ERR_DYNAMIC_FORBIDDEN);
+    image[120] = 0u8;
+    image[68] = 0u8;
+    header.digest = |blake3|::hash(@image[..]);
+    require_ok(!|prog|::admit_static_program_image(header, @image[..], |prog|::HOST_X64, 176).admitted);
+    image[68] = 1u8;
+    image[56] = 3u8;
+    header.digest = |blake3|::hash(@image[..]);
+    require_ok(!|prog|::admit_static_program_image(header, @image[..], |prog|::HOST_X64, 176).admitted);
+    header.image_format = |prog|::IMAGE_PE64_STATIC;
+    require_ok(!|prog|::admit_static_program_image(header, @image[..], |prog|::HOST_X64, 176).admitted);
+    mutable windows: [u8; 176];
+    windows[0] = 77u8;
+    windows[1] = 90u8;
+    windows[60] = 64u8;
+    windows[64] = 80u8;
+    windows[65] = 69u8;
+    windows[68] = 100u8;
+    windows[69] = 134u8;
+    windows[86] = 2u8;
+    header.digest = |blake3|::hash(@windows[..]);
+    require_ok(|prog|::admit_static_program_image(header, @windows[..], |prog|::HOST_X64, 176).admitted);
+    windows[87] = 32u8;
+    header.digest = |blake3|::hash(@windows[..]);
+    require_ok(!|prog|::admit_static_program_image(header, @windows[..], |prog|::HOST_X64, 176).admitted);
 
     // Program installation delegation twins.
     let ok_pol: |prog|::ProgramInstallationPolicy = |prog|::ProgramInstallationPolicy {
@@ -97,25 +107,62 @@ public machine test_static_elf_pe_program_admission_twins()
     require_ok(|prog|::admit_program_installation(ungranted, 0u64) == |prog|::PROG_ERR_UNGRANTED_LAUNCH);
 }
 
-public machine test_ipc_frame_header_roundtrip_and_refusal_twins()
+public machine test_supervisor_wire()
     satisfies BuildAuthorityProgramTests::run
     crashes? Trap
 {
-    mutable buf: [u8; 16];
-    let enc_status: u8 = |ipc|::encode_ipc_frame_header(
-        |ipc|::IpcFrameHeader {
-            kind: |ipc|::IPC_KIND_LAUNCH,
-            payload_length: 256u32,
-            request_id: 9u32
-        },
-        @mutable buf[..]
-    );
-    require_ok(enc_status == |ipc|::IPC_OK);
-    let decoded: |ipc|::IpcHeaderDecodeOutcome = |ipc|::decode_ipc_frame_header(@buf[..]);
-    require_ok(decoded.ok && decoded.header.kind == |ipc|::IPC_KIND_LAUNCH && decoded.header.payload_length == 256u32 && decoded.header.request_id == 9u32);
+    mutable request: [u8; 35];
+    let arguments: [@[u8]; 1] = ["ok"];
+    let paths: [@[u8]; 0] = [];
+    let encoded: |wire|::WriteResult = |ipc|::encode_request(@arguments[..], @paths[..], @paths[..], 5i32, true, @mutable request[..]);
+    require_ok(encoded.ok && encoded.next_pos == 35);
+    require_ok(request[0] == 79u8 && request[6] == 81u8 && request[7] == 0u8 && request[8] == 1u8 && request[12] == 1u8 && request[16] == 2u8
+        && request[20] == 111u8 && request[21] == 107u8 && request[30] == 5u8 && request[34] == 1u8);
+    require_ok(!|ipc|::encode_request(@arguments[..], @paths[..], @paths[..], 5i32, true, @mutable request[..34]).ok);
+    let decoded: |ipc|::Request = |ipc|::decode_request(@request[..]);
+    require_ok(decoded.valid && decoded.probe && decoded.socket == 5i32 && decoded.arguments.count == 1 && decoded.inputs.count == 0 && decoded.outputs.count == 0);
+    require_ok(!|ipc|::decode_request(@request[..34]).valid);
+    request[34] = 2u8;
+    require_ok(!|ipc|::decode_request(@request[..]).valid);
+    request[34] = 0u8;
+    request[20] = 255u8;
+    require_ok(!|ipc|::decode_request(@request[..]).valid);
+    mutable reply: [u8; 17];
+    require_ok(|ipc|::encode_status(|ipc|::SupervisorStatus::AbnormalExit, @mutable reply[..]) == 13);
+    require_ok(|ipc|::decode_status(@reply[..13]) in |ipc|::SupervisorStatus::AbnormalExit);
+    require_ok(|ipc|::encode_status(|ipc|::SupervisorStatus::Exited { code: 42u32 }, @mutable reply[..]) == 17);
+    require_ok(reply[13] == 42u8);
+    mutable status: [u8; 17] = [
+        79u8, 77u8, 71u8, 66u8, 83u8, 84u8, 83u8, 0u8, 1u8, 0u8, 0u8, 0u8, 0u8, 42u8, 0u8, 0u8, 0u8
+    ];
+    let exited: bool8 = match |ipc|::decode_status(@status[..]) {
+        |ipc|::SupervisorStatus::Exited { code } -> code == 42u32,
+        _ -> false
+    };
+    require_ok(exited);
+    require_ok(|ipc|::decode_status(@status[..16]) in |ipc|::SupervisorStatus::Invalid);
+    status[12] = 3u8;
+    require_ok(|ipc|::decode_status(@status[..13]) in |ipc|::SupervisorStatus::TimedOut);
+    require_ok(|ipc|::decode_status(@status[..]) in |ipc|::SupervisorStatus::Invalid);
+    status[0] = 0u8;
+    require_ok(|ipc|::decode_status(@status[..13]) in |ipc|::SupervisorStatus::Invalid);
+}
 
-    // Negative twin: corrupt magic fails closed.
-    buf[0] = 0u8;
-    let bad: |ipc|::IpcHeaderDecodeOutcome = |ipc|::decode_ipc_frame_header(@buf[..]);
-    require_ok(!bad.ok && bad.status == |ipc|::IPC_ERR_BAD_MAGIC);
+public machine test_worker_argument_boundaries()
+    satisfies BuildAuthorityProgramTests::run
+    crashes? Trap
+{
+    let arguments: [@[u8]; 3] = ["probe", "", "two words"];
+    let inputs: [@[u8]; 1] = ["in"];
+    let outputs: [@[u8]; 2] = ["nested/out", "absent"];
+    mutable message: [u8; 128];
+    let encoded: |wire|::WriteResult = |ipc|::encode_request(@arguments[..], @inputs[..], @outputs[..], 5i32, false, @mutable message[..]);
+    require_ok(encoded.ok && encoded.next_pos < 128);
+    let request: |ipc|::Request = |ipc|::decode_request(@message[..encoded.next_pos]);
+    require_ok(request.valid && request.arguments.count == 3 && request.inputs.count == 1 && request.outputs.count == 2);
+    require_ok(!|ipc|::decode_request(@message[..encoded.next_pos + 1]).valid);
+    mutable offsets: [u64; 4];
+    require_ok(|worker|::pack(@mutable message[..encoded.next_pos], request.arguments, @mutable offsets[..]));
+    require_ok(offsets[0] == 0 && offsets[1] == 20 && offsets[2] == 29 && offsets[3] == 33);
+    require_ok(message[7] == 0u8 && message[25] == 0u8 && message[29] == 0u8 && message[42] == 0u8);
 }

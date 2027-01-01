@@ -3,6 +3,7 @@
 
 use {omega}/language/core/collections/slice.omg;
 use components_wasm.omg;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
 
 // Owner check outcomes.
 public const OWNER_OK: u8 = 0u8;
@@ -464,4 +465,96 @@ public machine format_conflict(
             false -> 0u64
         }
     }
+}
+
+// The caller supplies a checked product name. Retain the full relative path
+// so the compile report and the installer refer to the same image.
+public data NativeLayout [copy] {
+    case MacApplication;
+    case IosApplication;
+    case SharedElf;
+    case SharedMachO;
+    case SharedPe;
+    case Wasm;
+    case WindowsExecutable;
+    case Executable;
+}
+
+public machine product_leaf(
+    layout: NativeLayout,
+    name: @[u8],
+    windows_host: bool8,
+    destination: @mutable [u8]
+) -> |components_wasm|::WriteNameResult {
+    let prefix: @[u8] = match layout {
+        NativeLayout::SharedElf -> "lib",
+        NativeLayout::SharedMachO -> "lib",
+        NativeLayout::SharedPe -> "",
+        NativeLayout::MacApplication -> "",
+        NativeLayout::IosApplication -> "",
+        NativeLayout::WindowsExecutable -> "",
+        NativeLayout::Wasm -> "",
+        NativeLayout::Executable -> ""
+    };
+    let suffix: @[u8] = match layout {
+        NativeLayout::SharedElf -> ".so",
+        NativeLayout::SharedMachO -> ".dylib",
+        NativeLayout::SharedPe -> ".dll",
+        NativeLayout::MacApplication -> ".app",
+        NativeLayout::IosApplication -> ".app",
+        NativeLayout::WindowsExecutable -> ".exe",
+        NativeLayout::Wasm -> ".wasm",
+        NativeLayout::Executable -> ""
+    };
+    let start: |components_wasm|::WriteNameResult = append_literal(destination, 0, prefix);
+    let result: |components_wasm|::WriteNameResult = match start.ok && name.length > 0 {
+        false -> |components_wasm|::WriteNameResult { .. },
+        true -> {
+            let stem: |components_wasm|::WriteNameResult = append_literal(destination, start.len, name);
+            match stem.ok {
+                false -> stem,
+                true -> {
+                    let root: |components_wasm|::WriteNameResult = append_literal(destination, stem.len, suffix);
+                    match {
+                        layout in NativeLayout::MacApplication -> {
+                            let contents: |components_wasm|::WriteNameResult = append_component(destination, root, "Contents", windows_host);
+                            let folder: |components_wasm|::WriteNameResult = append_component(destination, contents, "MacOS", windows_host);
+                            append_component(destination, folder, name, windows_host)
+                        },
+                        layout in NativeLayout::IosApplication -> append_component(destination, root, name, windows_host),
+                        _ -> root
+                    }
+                }
+            }
+        }
+    };
+    result
+}
+
+// Check the container discriminator before installing under a library
+// name. In particular an ELF PIE also has ET_DYN but has an entry point.
+public machine flat_image_matches(
+    layout: NativeLayout,
+    image: @[u8]
+) -> bool8 {
+    let outcome: bool8 = match layout {
+        NativeLayout::MacApplication -> false,
+        NativeLayout::IosApplication -> false,
+        NativeLayout::Executable -> true,
+        NativeLayout::WindowsExecutable -> true,
+        NativeLayout::Wasm -> true,
+        NativeLayout::SharedElf ->
+            image.length >= 64 && |bytes|::load_u32_le(image, 0) == 0x464c457fu32 && image[4] == 2u8 && image[5] == 1u8 && image[16] == 3u8 && image[17] == 0u8
+                && |bytes|::load_u64_le(image, 24) == 0u64,
+        NativeLayout::SharedMachO -> image.length >= 32 && |bytes|::load_u32_le(image, 0) == 0xfeedfacfu32 && |bytes|::load_u32_le(image, 12) == 6u32,
+        NativeLayout::SharedPe ->
+            match image.length >= 64 && image[0] == 77u8 && image[1] == 90u8 {
+                false -> false,
+                true -> {
+                    let offset: u64 = |bytes|::load_u32_le(image, 60) as u64;
+                    offset <= image.length - 24 && |bytes|::load_u32_le(image, offset) == 0x4550u32 && (image[offset + 23] & 32u8) != 0u8
+                }
+            }
+    };
+    outcome
 }

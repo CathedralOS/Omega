@@ -1,0 +1,396 @@
+use linux/kernel.omg;
+use linux/sponsor.omg;
+use linux/private_files.omg as files;
+use linux/seccomp.omg;
+use linux/trampoline.omg;
+use {omega}/language/core/process/program_launch.omg as authority;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+
+public data Completion [copy] {
+    case Refused;
+    case Started(status: u32);
+    case StartFailed;
+    case AbnormalExit;
+}
+
+public boundary trait Supervisor {
+    machine launch(
+        image: @[u8],
+        request: @[u8],
+        status: @mutable [u8; 18],
+        timeout_ms: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+        blocks?
+        terminates?;
+
+    machine enter(
+        directory: @[u8]
+    ) -> bool8
+        reaches |authority|::ProgramLaunch;
+
+    machine run(
+        arguments: @[u8],
+        offsets: @[u64],
+        pointers: @mutable [u64],
+        paths: @mutable [|files|::Path],
+        socket: i32,
+        probe: bool8
+    ) -> Completion
+        reaches |authority|::ProgramLaunch
+        blocks?
+        terminates?;
+}
+
+machine enter_namespace<const Io: |kernel|::Kernel>(
+    directory: @[u8]
+) -> bool8
+    reaches |authority|::ProgramLaunch
+{
+    let ok: bool8 = match {
+        directory.length < 2 || directory[directory.length - 1] != 0u8 -> false,
+        !|bytes|::no_nul(@directory[..directory.length - 1]) -> false,
+        Io::getpid() != 1 || Io::prctl(4, 0, 0, 0, 0) != 0 -> false,
+        _ -> Io::chdir(address_of(@directory[0]) as u64) == 0
+    };
+    ok
+}
+
+// Intersect both soft and hard ceilings. A stricter inherited limit stays in force.
+machine limit<const Io: |kernel|::Kernel>(
+    resource: i32,
+    ceiling: u64
+) -> bool8
+    reaches |authority|::ProgramLaunch
+{
+    mutable inherited: [u64; 2];
+    let result_code: i32 = Io::prlimit64(0, resource, 0, address_of(@mutable inherited[0]) as u64);
+    let soft: u64 = match inherited[0] < ceiling {
+        true -> inherited[0],
+        false -> ceiling
+    };
+    let hard: u64 = match inherited[1] < ceiling {
+        true -> inherited[1],
+        false -> ceiling
+    };
+    let limits: [u64; 2] = [soft, hard];
+    result_code == 0 && Io::prlimit64(0, resource, address_of(@limits[0]) as u64, 0) == 0
+}
+
+machine restrict_child<const Io: |kernel|::Kernel>(
+) -> bool8
+    reaches |authority|::ProgramLaunch
+{
+    limit::<Io>(4, 0) && limit::<Io>(0, 300) && limit::<Io>(9, 1073741824) && limit::<Io>(1, 67108864) && limit::<Io>(7, 64)
+}
+
+machine drop_capabilities<const Io: |kernel|::Kernel>(
+    index: u64
+) -> bool8
+    requires index <= 64
+    reaches |authority|::ProgramLaunch
+    terminates by 64 - index
+{
+    let outcome: bool8 = match index == 64 {
+        true -> {
+            let header: [u32; 2] = [0x20080522u32, 0u32];
+            mutable empty: [u32; 6];
+            Io::capset(@header, @empty) == 0
+        },
+        false -> {
+            let dropped: i32 = Io::prctl(24, index, 0, 0, 0);
+            match dropped == 0 || dropped == -22 {
+                true -> drop_capabilities::<Io>(index + 1),
+                false -> false
+            }
+        }
+    };
+    outcome
+}
+
+// The sponsor receives only the O_PATH root descriptor via SCM_RIGHTS.
+// The sender and every inherited descriptor are closed at exec.
+machine forward_root<const Io: |kernel|::Kernel>(
+    socket: i32,
+    root: i32
+) -> bool8
+    requires root >= 3
+    reaches |authority|::ProgramLaunch
+{
+    let marker: [u8; 1] = [82u8];
+    let vector: [u64; 2] = [address_of(@marker[0]) as u64, 1u64];
+    let control: [u64; 3] = [20u64, 4294967297u64, root as u64];
+    let message: [u64; 7] = [
+        0u64,
+        0u64,
+        address_of(@vector[0]) as u64,
+        1u64,
+        address_of(@control[0]) as u64,
+        24u64,
+        0u64
+    ];
+    Io::sendmsg(socket, @message, 16384) == 1
+}
+
+machine private_root<const Io: |kernel|::Kernel>(
+    socket: i32,
+    pool: @[u8],
+    paths: @[|files|::Path]
+) -> bool8
+    reaches |authority|::ProgramLaunch
+{
+    let root: [u8; 2] = "/\0";
+    let dot: [u8; 2] = ".\0";
+    let folder: [u8; 13] = "private-root\0";
+    let filesystem: [u8; 6] = "tmpfs\0";
+    let options: [u8; 19] = "size=64m,mode=0755\0";
+    let staging: i32 = Io::openat(-100, address_of(@dot[0]) as u64, 2686976, 0u32);
+    let slash: u64 = address_of(@root[0]) as u64;
+    let destination: u64 = address_of(@folder[0]) as u64;
+    let tmpfs: u64 = address_of(@filesystem[0]) as u64;
+    let ok: bool8 = match {
+        staging < 3 || Io::mount(0, slash, 0, 278528, 0) != 0 -> false,
+        Io::mkdirat(-100, destination, 493u32) != 0 -> false,
+        Io::mount(tmpfs, destination, tmpfs, 6, address_of(@options[0]) as u64) != 0 -> false,
+        Io::chdir(destination) != 0 || Io::chroot(address_of(@dot[0]) as u64) != 0 || Io::chdir(slash) != 0 -> false,
+        _ -> {
+            _ = Io::umask(18u32);
+            let descriptor: i32 = Io::openat(-100, slash, 2686976, 0u32);
+            let input: i32 = Io::openat(-100, slash, 4784130, 384u32);
+            let output: i32 = Io::openat(-100, slash, 4784130, 384u32);
+            descriptor >= 3 && input >= 3 && output >= 3 && |files|::install::<Io>(staging, pool, paths, 0, 67108864) && Io::close(staging) == 0
+                && forward_root::<Io>(socket, descriptor) && Io::dup3(input, 0, 0) == 0 && Io::dup3(output, 1, 0) == 1 && Io::dup3(output, 2, 0) == 2
+                && Io::close_range(3u32, 4294967295u32, 4u32) == 0
+        }
+    };
+    ok
+}
+
+machine child<const Io: |kernel|::Kernel>(
+    arm: bool8,
+    socket: i32,
+    image: i32,
+    probe: bool8,
+    pool: @[u8],
+    paths: @[|files|::Path],
+    argv: u64
+) -> i32
+    reaches |authority|::ProgramLaunch
+{
+    let empty: [u8; 1] = [0u8];
+    let environment: [u64; 1] = [0u64];
+    let result_code: i32 = match {
+        !restrict_child::<Io>() || !private_root::<Io>(socket, pool, paths) -> -1,
+        Io::prctl(28, |trampoline|::PRIVATE_ROOT_SECUREBITS, 0, 0, 0) != 0 || Io::prctl(38, 1, 0, 0, 0) != 0 -> -1,
+        !drop_capabilities::<Io>(0) || !|seccomp|::install::<Io>(arm) -> -1,
+        probe -> 0,
+        _ -> Io::execveat(image, address_of(@empty[0]) as u64, argv, address_of(@environment[0]) as u64, 4096)
+    };
+    result_code
+}
+
+machine index_arguments(
+    arguments: @[u8],
+    offsets: @[u64],
+    pointers: @mutable [u64],
+    index: u64
+) -> bool8
+    requires index <= offsets.length
+    terminates by offsets.length - index
+{
+    let valid: bool8 = match {
+        index == offsets.length -> true,
+        index >= pointers.length || offsets[index] >= arguments.length -> false,
+        _ -> {
+            pointers[index] = address_of(@arguments[offsets[index]]) as u64;
+            index_arguments(arguments, offsets, pointers, index + 1)
+        }
+    };
+    valid
+}
+
+machine supervise<const Io: |kernel|::Kernel>(
+    arm: bool8,
+    arguments: @[u8],
+    offsets: @[u64],
+    pointers: @mutable [u64],
+    paths: @mutable [|files|::Path],
+    socket: i32,
+    probe: bool8
+) -> Completion
+    reaches |authority|::ProgramLaunch
+    blocks?
+    terminates?
+{
+    let name: [u8; 6] = "image\0";
+    let result_status: Completion = match {
+        Io::getpid() != 1 || Io::prctl(3, 0, 0, 0, 0) != 0 || socket < 3 || Io::fcntl(socket, 1, 0) < 0 -> Completion::Refused,
+        arguments.length == 0 || arguments[arguments.length - 1] != 0u8 || offsets.length == 0 || pointers.length <= offsets.length -> Completion::Refused,
+        !|files|::prepare(arguments, paths) || !index_arguments(arguments, offsets, pointers, 0) -> Completion::Refused,
+        _ -> {
+            pointers[offsets.length] = 0;
+            let image: i32 = Io::openat(-100, address_of(@name[0]) as u64, 655360, 0u32);
+            mutable channel: [i32; 2];
+            match {
+                image < 3 || Io::pipe2(@mutable channel, 524288) != 0 -> Completion::Refused,
+                channel[0] < 3 || channel[1] < 3 -> Completion::Refused,
+                _ -> {
+                    // The namespace init retains its own filesystem. Only the child mounts
+                    // and changes root. The close-on-exec pipe distinguishes exec from exit.
+                    let pid: i32 = Io::clone_fork(131089, 0, 0, 0, 0);
+                    match {
+                        pid < 0 -> Completion::Refused,
+                        pid == 0 -> {
+                            _ = Io::close(channel[0]);
+                            let launch: i32 = child::<Io>(arm, socket, image, probe, arguments, paths, address_of(@pointers[0]) as u64);
+                            let report: u8 = match {
+                                probe && launch == 0 -> 0u8,
+                                launch == -8 || launch == -2 -> 1u8,
+                                _ -> 2u8
+                            };
+                            let payload: [u8; 1] = [report];
+                            let sent: i64 = Io::write(channel[1], @payload[..]);
+                            let exit_code: i32 = match sent == 1 && report == 0u8 {
+                                true -> 0,
+                                false -> 127
+                            };
+                            _ = Io::exit_group(exit_code);
+                            Completion::Refused
+                        },
+                        _ -> {
+                            _ = Io::close(image);
+                            _ = Io::close(channel[1]);
+                            mutable status: [i32; 1];
+                            mutable message: [u8; 1];
+                            let waited: i32 = Io::wait4(pid, @mutable status, 0, 0);
+                            let count: i64 = Io::read(channel[0], @mutable message[..]);
+                            _ = Io::close(channel[0]);
+                            match {
+                                waited != pid || count < 0 || status[0] < 0 -> Completion::Refused,
+                                probe && count == 1 && message[0] == 0u8 && status[0] == 0 -> Completion::Started { status: 0u32 },
+                                probe -> Completion::Refused,
+                                count == 1 && message[0] == 1u8 -> Completion::StartFailed,
+                                count != 0 -> Completion::Refused,
+                                (status[0] & 127i32) != 0 -> Completion::AbnormalExit,
+                                _ -> Completion::Started { status: ((status[0] as u32) >> 8u32) & 255u32 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    result_status
+}
+
+public LinuxX86 satisfies Supervisor {
+    machine launch(
+        image: @[u8],
+        request: @[u8],
+        status: @mutable [u8; 18],
+        timeout_ms: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+        blocks?
+        terminates?
+    {
+        blocks? |sponsor|::launch::<|kernel|::X86Kernel>(image, request, status, timeout_ms)
+    }
+
+    machine enter(
+        directory: @[u8]
+    ) -> bool8
+        reaches |authority|::ProgramLaunch
+    {
+        enter_namespace::<|kernel|::X86Kernel>(directory)
+    }
+
+    machine run(
+        arguments: @[u8],
+        offsets: @[u64],
+        pointers: @mutable [u64],
+        paths: @mutable [|files|::Path],
+        socket: i32,
+        probe: bool8
+    ) -> Completion
+        reaches |authority|::ProgramLaunch
+        blocks?
+        terminates?
+    {
+        blocks? supervise::<|kernel|::X86Kernel>(false, arguments, offsets, pointers, paths, socket, probe)
+    }
+}
+public LinuxArm64 satisfies Supervisor {
+    machine launch(
+        image: @[u8],
+        request: @[u8],
+        status: @mutable [u8; 18],
+        timeout_ms: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+        blocks?
+        terminates?
+    {
+        blocks? |sponsor|::launch::<|kernel|::Arm64Kernel>(image, request, status, timeout_ms)
+    }
+
+    machine enter(
+        directory: @[u8]
+    ) -> bool8
+        reaches |authority|::ProgramLaunch
+    {
+        enter_namespace::<|kernel|::Arm64Kernel>(directory)
+    }
+
+    machine run(
+        arguments: @[u8],
+        offsets: @[u64],
+        pointers: @mutable [u64],
+        paths: @mutable [|files|::Path],
+        socket: i32,
+        probe: bool8
+    ) -> Completion
+        reaches |authority|::ProgramLaunch
+        blocks?
+        terminates?
+    {
+        blocks? supervise::<|kernel|::Arm64Kernel>(true, arguments, offsets, pointers, paths, socket, probe)
+    }
+}
+public Unsupported satisfies Supervisor {
+    machine launch(
+        image: @[u8],
+        request: @[u8],
+        status: @mutable [u8; 18],
+        timeout_ms: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+        blocks?
+        terminates?
+    {
+        -1
+    }
+
+    machine enter(
+        directory: @[u8]
+    ) -> bool8
+        reaches |authority|::ProgramLaunch
+    {
+        false
+    }
+
+    machine run(
+        arguments: @[u8],
+        offsets: @[u64],
+        pointers: @mutable [u64],
+        paths: @mutable [|files|::Path],
+        socket: i32,
+        probe: bool8
+    ) -> Completion
+        reaches |authority|::ProgramLaunch
+        blocks?
+        terminates?
+    {
+        Completion::Refused
+    }
+}

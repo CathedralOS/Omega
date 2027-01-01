@@ -42,6 +42,7 @@ public data Request [copy] {
     case FilesystemCanComplete;
     case FilesystemForwardDirectory;
     case WriteLog;
+    case LaunchProgram;
     // The occurrence pairs the activation with its commit. Service is
     // an artifact catalog id, never a typed symbol or a syntax handle.
     case PrepareService(occurrence: u32, service: u64);
@@ -755,6 +756,20 @@ public machine classify(
         member == 0 || member > resolved.symbol_count || slot >= resolved.symbol_kind.length -> Request::Unsupported,
         |symbols|::symbol_kind_at(resolved, slot) != |symbols|::KIND_STATE -> Request::Unsupported,
         |types|::type_kind(@typed.pool, signature) != |types|::TY_KIND_MACHINE -> Request::Unsupported,
+        role in |lowered|::RequestMember::LaunchProgram -> {
+            let arguments: @[u32] = |lowered|::pool_args_slice(@typed.pool);
+            match {
+                resolved.program_protocol == 0 || resolved.program_result == 0 || resolved.program_protocol > resolved.symbol_count || resolved.program_result > resolved.symbol_count ->
+                    Request::Unsupported,
+                |symbols|::symbol_parent_at(resolved, slot) != resolved.program_protocol || |lowered|::boundary_owner_at(typed, slot) != resolved.program_protocol ->
+                    Request::Unsupported,
+                count != 2 || limit > arguments.length || first > limit || count > limit - first -> Request::Unsupported,
+                |types|::type_kind(@typed.pool, result) != |types|::TY_KIND_DATA || |types|::type_data_a(@typed.pool, result) != resolved.program_result ->
+                    Request::Unsupported,
+                !|views|::shared_bytes(@typed.pool, arguments[first]) || !|views|::shared_byte_list(@typed.pool, arguments[first + 1]) -> Request::Unsupported,
+                _ -> Request::LaunchProgram
+            }
+        },
         filesystem_owner != 0 && |symbols|::symbol_parent_at(resolved, slot) == filesystem_owner && |lowered|::boundary_owner_at(typed, slot) == filesystem_owner -> {
             match {
                 count == 0 || first > limit || count > limit - first || first > typed.pool.args.length || count > typed.pool.args.length - first ->
@@ -1160,6 +1175,7 @@ public machine admit_build_unsafe_execution(
                     Request::FilesystemCanComplete -> true,
                     Request::FilesystemForwardDirectory -> true,
                     Request::WriteLog -> true,
+                    Request::LaunchProgram -> true,
                     Request::PrepareService { .. } -> true,
                     Request::DescribeService { .. } -> true,
                     Request::PrepareProductService { .. } -> true,

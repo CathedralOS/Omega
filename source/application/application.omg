@@ -1,4 +1,5 @@
 use arguments/cursor.omg;
+use {build_authority_program}/worker.omg as private_worker;
 use {backend_target}/target_profile.omg as host_profiles;
 use {cli_command_policies}/policy.omg as command_policies;
 use {cli_options}/compile.omg;
@@ -129,6 +130,23 @@ data CommandWorkspace {
 }
 
 public machine run()
+    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |program_launch|::ProgramLaunch + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    blocks?
+    crashes? Trap
+    crashes? Abort
+    terminates?
+{
+    match blocks? |private_worker|::dispatch() {
+        |private_worker|::Dispatch::Ordinary -> blocks? run_command(),
+        |private_worker|::Dispatch::Completed -> |process_exit|::ProcessExit::exit_process(0),
+        |private_worker|::Dispatch::Failed -> {
+            |stderr|::ErrorConsole::write_line("Build program confinement failed");
+            |process_exit|::ProcessExit::exit_process(1);
+        }
+    };
+}
+
+machine run_command()
     reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |program_launch|::ProgramLaunch + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
     blocks?
     crashes? Trap

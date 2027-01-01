@@ -1,0 +1,73 @@
+use {build_authority_program}/grants.omg;
+use {build_authority_program}/program.omg as images;
+use {build_authority_program}/ipc_codec.omg as ipc;
+use {system}/filesystem/live_directory.omg as live;
+use {build_authority_program}/worker.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/authority/filesystem_authority.omg as fs;
+use {omega}/language/core/process/program_launch.omg as authority;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+machine main()
+    reaches |fs|::DirectoryEnumeration + |process_exit|::ProcessExit + |process|::ProcessArguments + |authority|::ProgramLaunch + |vm|::OsPageMemory + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::FilesystemMetadataQuery
+    blocks?
+    terminates?
+{
+    match blocks? |worker|::dispatch() {
+        |worker|::Dispatch::Completed -> |process_exit|::ProcessExit::exit_process(0),
+        |worker|::Dispatch::Ordinary ->
+            match blocks? |worker|::require_host() {
+                true -> |process_exit|::ProcessExit::exit_process(blocks? exercise()),
+                false -> |process_exit|::ProcessExit::exit_process(3)
+            },
+        |worker|::Dispatch::Failed -> |process_exit|::ProcessExit::exit_process(1)
+    };
+}
+
+// Run against a disposable copy of the Rust static guest.
+machine exercise(
+) -> i32
+    reaches |fs|::DirectoryEnumeration + |process_exit|::ProcessExit + |process|::ProcessArguments + |authority|::ProgramLaunch + |vm|::OsPageMemory + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::FilesystemMetadataQuery
+    blocks?
+    terminates?
+{
+    let result: i32 = match |grants|::allocate(|images|::HOST_X64) {
+        |grants|::Allocation::Failed -> 4,
+        |grants|::Allocation::Ready { table as allocated } -> {
+            mutable table: |grants|::Table = move allocated;
+            let root: i32 = blocks? |live|::DirectoryHost::anchor("target/grant-fixture");
+            let args: [@[u8]; 1] = ["143"];
+            let empty: [@[u8]; 0] = [];
+            mutable message: [u8; 36];
+            let encoded: bool8 = |ipc|::encode_request(@args[..], @empty[..], @empty[..], 3i32, false, @mutable message[..]).ok;
+            let status: i32 = match {
+                root < 0 || !encoded -> 5,
+                !blocks? |grants|::collect(@mutable table, root, "/tools") -> 6,
+                table.programs != 1 -> 7,
+                _ -> {
+                    let never: [@[u8]; 1] = ["never"];
+                    mutable waiting: [u8; 38];
+                    let ready: bool8 = |ipc|::encode_request(@never[..], @empty[..], @empty[..], 3i32, false, @mutable waiting[..]).ok;
+                    match {
+                        !ready || !(blocks? |grants|::launch(@table, root, "/tools/guest", @waiting[..], 250) in |ipc|::SupervisorStatus::TimedOut) -> 8,
+                        !(blocks? |grants|::launch(@table, root, "/other/guest", @message[..], 3000) in |ipc|::SupervisorStatus::Invalid) -> 9,
+                        _ ->
+                            match blocks? |grants|::launch(@table, root, "/tools/guest", @message[..], 3000) {
+                                |ipc|::SupervisorStatus::Exited { code } ->
+                                    match code == 143u32 {
+                                        true -> 143,
+                                        false -> 11
+                                    },
+                                _ -> 10
+                            }
+                    }
+                }
+            };
+            _ = |live|::DirectoryHost::close(root);
+            |grants|::release(move table);
+            status
+        }
+    };
+    result
+}

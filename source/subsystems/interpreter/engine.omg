@@ -4474,6 +4474,16 @@ machine supply_result(
     let outcome: OpOutcome = match response {
         |requests|::Response::ScopedReference { serial, result_type } ->
             |resident|::supply(semantic, summary, tables, catalog_buffers, interpreter, serial, result_type),
+        |requests|::Response::Variant { serial as _, result_type, ordinal, status } ->
+            supplied(count <= |storage|::catalog_structural_types(catalog_buffers).length && |scalar_and_atomic_operations|::supply_status(
+                semantic,
+                |storage|::catalog_structural_types_prefix(catalog_buffers, count),
+                result_type,
+                call.result_place,
+                ordinal,
+                status,
+                interpreter
+            )),
         |requests|::Response::Fields { serial as _, result_type as _ } ->
             supplied(count <= |storage|::catalog_structural_types(catalog_buffers).length && |aggregates|::bind(
                 semantic,
@@ -4576,7 +4586,8 @@ machine resume_reply_with_binding(
     let summary: |module_inspection|::ModuleSummary = interpreter.waiting.summary;
     let refused: RecordStart = finished(RunEvent::SynchronizationRefused, 0);
     let selected_outcome: RecordStart = match {
-        !call.available || call.serial == 0 || !|requests|::answers(call, response) || call.aggregate != (fields.length != 0) -> refused,
+        !call.available || call.serial == 0 || !|requests|::answers(call, response) || call.aggregate != (fields.length != 0 || response in |requests|::Response::Variant) ->
+            refused,
         interpreter.waiting.file_receiver != 0 || !valid_record_pause(artifact, @binding, interpreter) -> refused,
         _ -> {
             let outcome: OpOutcome = supply_result(|catalog|::semantic(tables), fields, bytes, @summary, tables, catalog_buffers, interpreter, call, response);

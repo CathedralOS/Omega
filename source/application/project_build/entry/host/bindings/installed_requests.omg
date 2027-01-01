@@ -26,6 +26,8 @@ use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {build_evaluation_host_results}/dependency_buffers.omg;
 
 public data Session {
+    pending_network: bool8;
+    pending_program_launch: bool8;
     last_activation: u64;
     program: |loading|::TerminalPsiIdentity;
     work_budget: u64;
@@ -713,6 +715,8 @@ public machine clear(
     session.host.sites_sorted = false;
     session.host.site_count = 0;
     session.host.allow_network = false;
+    session.pending_network = false;
+    session.pending_program_launch = false;
     session.host.allow_program_launch = false;
     session.host.parent_grant_count = 0;
     session.host.remapped_count = 0;
@@ -735,7 +739,8 @@ public machine configure_build_grants(
 )
     reaches none
 {
-    |dependencies|::set_build_grants(@mutable session.host, allow_network, allow_program_launch);
+    session.pending_network = allow_network;
+    session.pending_program_launch = allow_program_launch;
 }
 
 machine same_fingerprint(
@@ -810,6 +815,9 @@ public machine install_reason(
 ) -> u8
     reaches |virtual_memory|::OsPageMemory
 {
+    // Consume the invoker's ceiling once, even if installation fails.
+    let network: bool8 = session.pending_network;
+    let launch: bool8 = session.pending_program_launch;
     clear(session, buffers);
     let count: u64 = companion.count;
     let roots: u64 = companion.roots.count;
@@ -831,9 +839,15 @@ public machine install_reason(
             match {
                 count > 18446744073709551615u64 - extra_calls -> 8u8,
                 !|dynamic_buffer|::ensure_len_zeroed_in_place::<|requests|::Site>(@mutable buffers.calls, count + extra_calls) -> 8u8,
-                _ -> install_with_calls(companion, session, buffers, count, roots, providers, group_count, last, count + extra_calls)
+                _ -> install_with_calls(companion, session, buffers, count, roots, providers, group_count, last, count + extra_calls, launch)
             }
         }
+    };
+    match outcome == 0u8 {
+        true -> {
+            |dependencies|::set_build_grants(@mutable session.host, network, launch);
+        },
+        false -> {}
     };
     outcome
 }
@@ -847,7 +861,8 @@ machine install_with_calls(
     providers: u64,
     group_count: u64,
     last: u64,
-    total_calls: u64
+    total_calls: u64,
+    launch: bool8
 ) -> u8
     requires count <= companion.calls.length && total_calls == count + (roots + providers + group_count) * 2
     requires roots <= 65534u64 && providers <= 65534u64 - roots && group_count <= 65534u64 - roots - providers
@@ -861,6 +876,7 @@ machine install_with_calls(
     let outcome: u8 = match {
         total_calls > mutable_calls.length -> 8u8,
         !collect(@companion.calls[..count], @mutable mutable_calls[..count], @mutable buffers.host_bufs, @mutable rows, 0) -> 10u8,
+        rows.launches_program && !launch -> 18u8,
         rows.services != rows.descriptions || rows.product_services != rows.product_descriptions -> 11u8,
         rows.native_preparations != rows.native_commits || rows.native_commits > |tickets|::SITE_PAIR_INDEX_BOUND -> 12u8,
         rows.unsafe_preparations != rows.unsafe_selections -> 13u8,
@@ -936,6 +952,7 @@ machine providers_select_sorted(
 // Reject incomplete companions before publishing any call. The exact
 // occurrences are paired against the inspected module at the first pause.
 data RowCounts {
+    launches_program: bool8;
     registrations: u64;
     services: u64;
     descriptions: u64;
@@ -1077,6 +1094,10 @@ machine collect(
                         |source|::Request::FilesystemResolveOutput -> true,
                         |source|::Request::FilesystemCanComplete -> true,
                         |source|::Request::FilesystemForwardDirectory -> true,
+                        |source|::Request::LaunchProgram -> {
+                            rows.launches_program = true;
+                            true
+                        },
                         |source|::Request::WriteLog -> true,
                         |source|::Request::ProductQuery { .. } -> true,
                         // A Build importing `{omega}/build/dependency.omg` contains an

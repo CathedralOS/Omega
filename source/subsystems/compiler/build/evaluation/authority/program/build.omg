@@ -1,8 +1,28 @@
+use {omega}/build/dependency.omg;
 use program_test.omg as test;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/authority/filesystem_authority.omg as fs;
+use {omega}/language/core/process/program_launch.omg as authority;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "build_authority_program" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/wire" }));
+    let reach: [BoundaryServiceReference; 9] = [
+        Build::service::<|authority|::ProgramLaunch>(builder),
+        Build::service::<|process|::ProcessArguments>(builder),
+        Build::service::<|vm|::OsPageMemory>(builder),
+        Build::service::<|fs|::FilesystemContentRead>(builder),
+        Build::service::<|fs|::DirectoryEnumeration>(builder),
+        Build::service::<|fs|::FilesystemContentWrite>(builder),
+        Build::service::<|fs|::FilesystemMetadataMutation>(builder),
+        Build::service::<|fs|::FilesystemNamespaceMutation>(builder),
+        Build::service::<|fs|::FilesystemMetadataQuery>(builder)
+    ];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @reach[..]);
+    let supervisor: [BoundaryServiceReference; 1] = [Build::service::<|authority|::ProgramLaunch>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/bounded-process" }), @supervisor[..]);
     _ = builder.tests.group::<|test|::BuildAuthorityProgramTests::run>();
 }
