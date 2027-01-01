@@ -201,7 +201,10 @@ pub(in crate::side_table_lowering) fn append(
         }
         return Ok(());
     }
-    if !collect_mathematics {
+    let has_kernel_definitions = ordered_groups
+        .iter()
+        .any(|group| group.iter().any(|&(_, _, contract)| contract.is_none()));
+    if has_kernel_definitions && !collect_mathematics {
         return Err(
             Unserved::Type("a named implication requires the mathematical signature")
                 .at_machine(entry),
@@ -212,7 +215,12 @@ pub(in crate::side_table_lowering) fn append(
     // Keep dependency-sorted SCC order for emission and a sorted index for symbol lookups.
     let mut definitions: Vec<_> = ordered_groups
         .iter()
-        .flat_map(|group| group.iter().map(|&(symbol, _)| (symbol, None)))
+        .flat_map(|group| {
+            group
+                .iter()
+                .filter(|&&(_, _, contract)| contract.is_none())
+                .map(|&(symbol, _, _)| (symbol, None))
+        })
         .collect();
     definitions.sort_unstable_by_key(|row| row.0.raw());
     let mut assumption_identities: Vec<(u32, AssumptionIdentity)> =
@@ -226,9 +234,25 @@ pub(in crate::side_table_lowering) fn append(
 
     for group in ordered_groups {
         if group.len() > 1 {
+            if group.iter().any(|&(_, _, contract)| contract.is_some()) {
+                let (_, handle, _) = group[0];
+                let definition = syntax.root_mathematical_definition(handle);
+                return Err(crate::reject(
+                    entry,
+                    crate::SourceOrigin::of(definition.name.source_span()),
+                    format!(
+                        "mutually recursive contract mathematical definition `{}` is not supported",
+                        definition.name.as_str(syntax)
+                    ),
+                ));
+            }
+            let kernel_group: Vec<_> = group
+                .iter()
+                .map(|&(symbol, handle, _)| (symbol, handle))
+                .collect();
             let mut reader = Reader {
                 entry,
-                current_definition: group[0].0,
+                current_definition: kernel_group[0].0,
                 current_layout: 0..0,
                 context,
                 definitions: &mut definitions,
@@ -243,10 +267,10 @@ pub(in crate::side_table_lowering) fn append(
                 active_mutual: Vec::new(),
                 allow_self_field_lookup: false,
             };
-            reader.elaborate_mutual_group(&group)?;
+            reader.elaborate_mutual_group(&kernel_group)?;
             continue;
         }
-        let (symbol, handle) = group[0];
+        let (symbol, handle, contract_kind) = group[0];
         let definition = syntax.root_mathematical_definition(handle);
         let parameters = syntax.items.mathematical_parameters(definition.parameters);
         let generics_params = syntax.items.type_parameters(definition.type_parameters);
@@ -280,19 +304,41 @@ pub(in crate::side_table_lowering) fn append(
                 active_mutual: Vec::new(),
                 allow_self_field_lookup: false,
             };
-            if let Some((body, result)) = eligibility::integer_predicate(context, definition) {
-                if reader.sort(result, IntrinsicDeclaration::Strict)
-                    != Some(Sort::Strict(Level::Constant(0)))
-                    || selected_exports
-                        .iter()
-                        .any(|selection| selection.symbol.arena_index() == symbol.raw())
+            if let Some((body, kind)) = contract_kind {
+                if selected_exports
+                    .iter()
+                    .any(|selection| selection.symbol.arena_index() == symbol.raw())
                 {
-                    return Err(crate::reject(entry, crate::SourceOrigin::of(definition.name.source_span()),
-                        "integer predicate requires Strict<0> and cannot be exported as a kernel term".to_owned()));
+                    return Err(crate::reject(
+                        entry,
+                        crate::SourceOrigin::of(definition.name.source_span()),
+                        format!(
+                            "mathematical definition `{}` is not representable in the mathematical kernel and cannot be exported as a kernel term",
+                            definition.name.as_str(syntax)
+                        ),
+                    ));
                 }
-                crate::side_table_lowering::contracts::check_integer_predicate(
-                    context, entry, definition, body,
-                )?;
+                match kind {
+                    eligibility::ContractDefinitionKind::Predicate(result) => {
+                        if let Some(result) = result
+                            && reader.sort(result, IntrinsicDeclaration::Strict)
+                                != Some(Sort::Strict(Level::Constant(0)))
+                        {
+                            return Err(crate::reject(
+                                entry,
+                                crate::SourceOrigin::of(definition.name.source_span()),
+                                "integer predicate requires Strict<0> and cannot be exported as a kernel term"
+                                    .to_owned(),
+                            ));
+                        }
+                        if eligibility::is_scalar_integer_predicate(context, definition) {
+                            crate::side_table_lowering::contracts::check_integer_predicate(
+                                context, entry, definition, body,
+                            )?;
+                        }
+                    }
+                    eligibility::ContractDefinitionKind::ScalarValue => {}
+                }
                 continue;
             }
             let mut domains = Vec::new();
