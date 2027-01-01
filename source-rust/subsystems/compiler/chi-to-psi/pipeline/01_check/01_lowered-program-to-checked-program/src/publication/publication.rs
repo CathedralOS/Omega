@@ -158,6 +158,7 @@ pub fn judge_publication_with_analyses<Input: CompilationForPublication>(
     let AcceptedCompilation {
         mut closure,
         mut additional,
+        named_mathematical_exports,
     } = accept_compilation_judgment(outcome.judgment)?;
     let mut original_advisories = None;
     if optimize {
@@ -271,6 +272,7 @@ pub fn judge_publication_with_analyses<Input: CompilationForPublication>(
                 seals: terminal_codec::EvidenceSealList::new(seals),
                 optimization: executed,
                 semantic_facts: semantic_facts.map(Arc::new),
+                named_mathematical_exports,
             },
         )
     };
@@ -317,6 +319,8 @@ pub fn judge_publication_with_analyses<Input: CompilationForPublication>(
 struct AcceptedCompilation {
     closure: AcceptedClosure, // Root executable closure (verdict position 0).
     additional: Vec<AcceptedClosure>, // Accepted generic forms and conformance witnesses in judgment order.
+    named_mathematical_exports:
+        Option<Arc<terminal_check_tables::mathematics::CheckedNamedMathematicalExports>>, // `None` unless the Build selected named mathematical exports.
 }
 
 #[cfg(test)]
@@ -485,15 +489,20 @@ fn accept_compilation_judgment(
     let mut closure = first.ok_or_else(|| {
         PublicationRejection::non_witness(vec![route_defect("no accepted compilation root")])
     })?;
-    if let Some(signature) = &signature {
-        mathematics::publish(&mut closure.elaboration.module, signature)
+    let named_mathematical_exports = if let Some(mut signature) = signature {
+        mathematics::publish(&mut closure.elaboration.module, &signature)
             .map_err(|detail| PublicationRejection::non_witness(vec![route_defect(detail)]))?;
-    }
+        mathematics::publish_named_exports(&mut signature)
+            .map_err(|detail| PublicationRejection::non_witness(vec![route_defect(detail)]))?
+    } else {
+        None
+    };
     // Classification requests no warnings. The source owner finishes its
     // correspondence checks before consuming these transient parts.
     Ok(AcceptedCompilation {
         closure,
         additional,
+        named_mathematical_exports,
     })
 }
 

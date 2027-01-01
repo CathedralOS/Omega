@@ -268,6 +268,11 @@ pub struct SideTableCompiledProduct {
     pub unsafe_services: semantic_vocabulary::dependency_reach::UnsafeServices,
     pub summary: crate::publication::AcceptedTerminalSummary,
     pub psi: crate::PublishedPsi,
+    /// Compacted shared signature and per-root assumption closures for
+    /// Build-selected named mathematical exports, or `None` when none were
+    /// selected.
+    pub named_mathematical_exports:
+        Option<Arc<terminal_check_tables::mathematics::CheckedNamedMathematicalExports>>,
     pub advisories: Vec<Diagnostic>,
     pub stats: crate::driver::frontend_stats::FrontendStageStats,
     // Verdicts already reached beside publication, one per calling target.

@@ -1354,6 +1354,108 @@ public machine test_mathematical_definition_eligibility_and_dependency_order()
     assert_true(cyclic_outcome.status == |mathematical_definitions|::PLAN_OK);
     assert_true(cyclic_outcome.emitted_count == 2u64 && cyclic_outcome.cyclic_count == 2u64);
     assert_true(ordered[0u64] == 0u32 && ordered[1u64] == 1u32);
+
+    // Selected export roots: root 0 depends on private helper 1 (imported file_rank 0);
+    // unrelated eligible definition 4 must stay out of the export dependency closure.
+    let export_defs: [|mathematical_definitions|::MathDefinitionInfo; 5] = [
+        |mathematical_definitions|::MathDefinitionInfo {
+            symbol: 100u32,
+            file_rank: 1u32,
+            decl_ordinal: 0u32,
+            directly_eligible: true
+        },
+        |mathematical_definitions|::MathDefinitionInfo {
+            symbol: 101u32,
+            file_rank: 0u32,
+            decl_ordinal: 0u32,
+            directly_eligible: true
+        },
+        |mathematical_definitions|::MathDefinitionInfo {
+            symbol: 102u32,
+            file_rank: 1u32,
+            decl_ordinal: 1u32,
+            directly_eligible: false
+        },
+        |mathematical_definitions|::MathDefinitionInfo {
+            symbol: 103u32,
+            file_rank: 1u32,
+            decl_ordinal: 2u32,
+            directly_eligible: true
+        },
+        |mathematical_definitions|::MathDefinitionInfo {
+            symbol: 104u32,
+            file_rank: 1u32,
+            decl_ordinal: 3u32,
+            directly_eligible: true
+        }
+    ];
+    let export_deps: [|mathematical_definitions|::MathDependencyEdge; 2] = [
+        |mathematical_definitions|::MathDependencyEdge { owner_index: 0u32, dependency_index: 1u32 },
+        |mathematical_definitions|::MathDependencyEdge { owner_index: 3u32, dependency_index: 2u32 }
+    ];
+    let valid_exports: [u32; 1] = [100u32];
+    let valid_export_outcome: |mathematical_definitions|::MathDefinitionPlanOutcome = |mathematical_definitions|::plan_eligible_mathematical_definitions_with_exports(
+        @export_defs[..],
+        @export_deps[..],
+        @valid_exports[..],
+        @mutable eligible[..],
+        @mutable in_degree[..],
+        @mutable emitted[..],
+        @mutable ordered[..]
+    );
+    assert_true(valid_export_outcome.status == |mathematical_definitions|::PLAN_OK);
+    assert_true(valid_export_outcome.emitted_count == 3u64 && valid_export_outcome.cyclic_count == 0u64);
+    assert_true(ordered[0u64] == 1u32 && ordered[1u64] == 0u32 && ordered[2u64] == 4u32);
+
+    mutable in_closure: [bool8; 5] = [false, false, false, false, false];
+    let closure_outcome: |mathematical_definitions|::MathExportClosureOutcome = |mathematical_definitions|::plan_export_dependency_closure(
+        @export_defs[..],
+        @export_deps[..],
+        @valid_exports[..],
+        @mutable in_closure[..]
+    );
+    assert_true(closure_outcome.status == |mathematical_definitions|::PLAN_OK);
+    assert_true(closure_outcome.included_count == 2u64);
+    assert_true(in_closure[0u64] && in_closure[1u64] && !in_closure[2u64] && !in_closure[3u64] && !in_closure[4u64]);
+
+    // Negative twin 1: directly ineligible selected export root fails closed.
+    let direct_bad_exports: [u32; 1] = [102u32];
+    let direct_bad_outcome: |mathematical_definitions|::MathDefinitionPlanOutcome = |mathematical_definitions|::plan_eligible_mathematical_definitions_with_exports(
+        @export_defs[..],
+        @export_deps[..],
+        @direct_bad_exports[..],
+        @mutable eligible[..],
+        @mutable in_degree[..],
+        @mutable emitted[..],
+        @mutable ordered[..]
+    );
+    assert_true(direct_bad_outcome.status == |mathematical_definitions|::PLAN_SELECTED_INELIGIBLE);
+
+    // Negative twin 2: transitively ineligible selected export root fails closed.
+    let transitive_bad_exports: [u32; 1] = [103u32];
+    let transitive_bad_outcome: |mathematical_definitions|::MathDefinitionPlanOutcome = |mathematical_definitions|::plan_eligible_mathematical_definitions_with_exports(
+        @export_defs[..],
+        @export_deps[..],
+        @transitive_bad_exports[..],
+        @mutable eligible[..],
+        @mutable in_degree[..],
+        @mutable emitted[..],
+        @mutable ordered[..]
+    );
+    assert_true(transitive_bad_outcome.status == |mathematical_definitions|::PLAN_SELECTED_INELIGIBLE);
+
+    // Negative twin 3: unmapped selected export symbol fails closed.
+    let missing_exports: [u32; 1] = [999u32];
+    let missing_outcome: |mathematical_definitions|::MathDefinitionPlanOutcome = |mathematical_definitions|::plan_eligible_mathematical_definitions_with_exports(
+        @export_defs[..],
+        @export_deps[..],
+        @missing_exports[..],
+        @mutable eligible[..],
+        @mutable in_degree[..],
+        @mutable emitted[..],
+        @mutable ordered[..]
+    );
+    assert_true(missing_outcome.status == |mathematical_definitions|::PLAN_SELECTED_MISSING);
 }
 
 public machine test_quotient_relation_preservation_and_lift_correspondence()

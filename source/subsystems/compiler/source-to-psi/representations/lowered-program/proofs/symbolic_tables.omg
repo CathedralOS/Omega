@@ -211,6 +211,31 @@ public data MathQuotientSchemeRow [copy] {
     lift_beta: u32;
 }
 
+public data MathSelectedExportRow [copy] {
+    symbol: u32;
+    declaration_index: u32;
+    has_package: bool8;
+    package_digest: [u8; 32];
+    module_path_start: u32;
+    module_path_len: u32;
+    canonical_name_start: u32;
+    canonical_name_len: u32;
+    source_content_digest: [u8; 32];
+}
+
+public data MathAssumptionIdentityRow [copy] {
+    kind: u8;
+    scheme_member: u8;
+    has_package: bool8;
+    declaration_index: u32;
+    package_digest: [u8; 32];
+    module_path_start: u32;
+    module_path_len: u32;
+    canonical_name_start: u32;
+    canonical_name_len: u32;
+    source_content_digest: [u8; 32];
+}
+
 public data MathematicalSignatureArena [linear] {
     declarations: |dynamic_buffer|::DynamicBuffer<MathDeclarationRow>;
     entries: |dynamic_buffer|::DynamicBuffer<MathSignatureEntryRow>;
@@ -220,6 +245,9 @@ public data MathematicalSignatureArena [linear] {
     identities: |dynamic_buffer|::DynamicBuffer<MathIdentityTableRow>;
     term_nodes: |dynamic_buffer|::DynamicBuffer<MathSigTermRow>;
     handle_pool: |dynamic_buffer|::DynamicBuffer<u32>;
+    selected_exports: |dynamic_buffer|::DynamicBuffer<MathSelectedExportRow>;
+    assumption_identities: |dynamic_buffer|::DynamicBuffer<MathAssumptionIdentityRow>;
+    export_text_pool: |dynamic_buffer|::DynamicBuffer<u8>;
     has_integers: bool8;
     integers: MathIntegerPositionsRow;
     has_quotients: bool8;
@@ -562,35 +590,64 @@ public machine math_signature_create(
                 release_lazy_quad::<MathDeclarationRow, MathSignatureEntryRow, MathLawRow, MathLicenseRow>(move first_quad);
                 MathematicalSignatureCreateOutcome::Failed
             },
-            LazyQuadOutcome::Ok { quad as second_quad } -> {
-                let {
-                    first as declarations,
-                    second as entries,
-                    third as laws,
-                    fourth as licenses
-                } = move first_quad;
-                let {
-                    first as families,
-                    second as identities,
-                    third as term_nodes,
-                    fourth as handle_pool
-                } = move second_quad;
-                MathematicalSignatureCreateOutcome::Ok {
-                    signature: MathematicalSignatureArena {
-                        declarations: move declarations,
-                        entries: move entries,
-                        laws: move laws,
-                        licenses: move licenses,
-                        families: move families,
-                        identities: move identities,
-                        term_nodes: move term_nodes,
-                        handle_pool: move handle_pool,
-                        has_integers: false,
-                        integers: math_integer_positions_empty(),
-                        has_quotients: false,
-                        quotients: math_quotient_scheme_empty()
+            LazyQuadOutcome::Ok { quad as second_quad } -> match |dynamic_buffer|::allocate::<MathSelectedExportRow>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    release_lazy_quad::<MathIndexedFamilyRow, MathIdentityTableRow, MathSigTermRow, u32>(move second_quad);
+                    release_lazy_quad::<MathDeclarationRow, MathSignatureEntryRow, MathLawRow, MathLicenseRow>(move first_quad);
+                    MathematicalSignatureCreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as selected_exports } ->
+                    match |dynamic_buffer|::allocate::<MathAssumptionIdentityRow>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<MathSelectedExportRow>(move selected_exports);
+                            release_lazy_quad::<MathIndexedFamilyRow, MathIdentityTableRow, MathSigTermRow, u32>(move second_quad);
+                            release_lazy_quad::<MathDeclarationRow, MathSignatureEntryRow, MathLawRow, MathLicenseRow>(move first_quad);
+                            MathematicalSignatureCreateOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as assumption_identities } ->
+                            match |dynamic_buffer|::allocate::<u8>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<MathAssumptionIdentityRow>(move assumption_identities);
+                                    |dynamic_buffer|::release::<MathSelectedExportRow>(move selected_exports);
+                                    release_lazy_quad::<MathIndexedFamilyRow, MathIdentityTableRow, MathSigTermRow, u32>(move second_quad);
+                                    release_lazy_quad::<MathDeclarationRow, MathSignatureEntryRow, MathLawRow, MathLicenseRow>(move first_quad);
+                                    MathematicalSignatureCreateOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as export_text_pool } -> {
+                                    let {
+                                        first as declarations,
+                                        second as entries,
+                                        third as laws,
+                                        fourth as licenses
+                                    } = move first_quad;
+                                    let {
+                                        first as families,
+                                        second as identities,
+                                        third as term_nodes,
+                                        fourth as handle_pool
+                                    } = move second_quad;
+                                    MathematicalSignatureCreateOutcome::Ok {
+                                        signature: MathematicalSignatureArena {
+                                            declarations: move declarations,
+                                            entries: move entries,
+                                            laws: move laws,
+                                            licenses: move licenses,
+                                            families: move families,
+                                            identities: move identities,
+                                            term_nodes: move term_nodes,
+                                            handle_pool: move handle_pool,
+                                            selected_exports: move selected_exports,
+                                            assumption_identities: move assumption_identities,
+                                            export_text_pool: move export_text_pool,
+                                            has_integers: false,
+                                            integers: math_integer_positions_empty(),
+                                            has_quotients: false,
+                                            quotients: math_quotient_scheme_empty()
+                                        }
+                                    }
+                                }
+                            }
                     }
-                }
             }
         }
     };
@@ -611,11 +668,17 @@ public machine math_signature_release(
         identities,
         term_nodes,
         handle_pool,
+        selected_exports,
+        assumption_identities,
+        export_text_pool,
         has_integers as _,
         integers as _,
         has_quotients as _,
         quotients as _
     } = move signature;
+    |dynamic_buffer|::release::<u8>(move export_text_pool);
+    |dynamic_buffer|::release::<MathAssumptionIdentityRow>(move assumption_identities);
+    |dynamic_buffer|::release::<MathSelectedExportRow>(move selected_exports);
     |dynamic_buffer|::release::<u32>(move handle_pool);
     |dynamic_buffer|::release::<MathSigTermRow>(move term_nodes);
     |dynamic_buffer|::release::<MathIdentityTableRow>(move identities);
@@ -639,6 +702,9 @@ public machine math_signature_clear(
     |dynamic_buffer|::clear::<MathIdentityTableRow>(@mutable signature.identities);
     |dynamic_buffer|::clear::<MathSigTermRow>(@mutable signature.term_nodes);
     |dynamic_buffer|::clear::<u32>(@mutable signature.handle_pool);
+    |dynamic_buffer|::clear::<MathSelectedExportRow>(@mutable signature.selected_exports);
+    |dynamic_buffer|::clear::<MathAssumptionIdentityRow>(@mutable signature.assumption_identities);
+    |dynamic_buffer|::clear::<u8>(@mutable signature.export_text_pool);
     signature.has_integers = false;
     signature.integers = math_integer_positions_empty();
     signature.has_quotients = false;
@@ -1575,7 +1641,21 @@ public const MATH_ENTRY_BOOLEAN: u8 = 11u8;
 public const MATH_ENTRY_SCHEME: u8 = 12u8;
 public const MATH_ENTRY_GENERIC_DATA: u8 = 13u8;
 public const MATH_ENTRY_FUNCTION_TYPE: u8 = 14u8;
-public const MATH_ENTRY_KIND_COUNT: u8 = 15u8;
+public const MATH_ENTRY_ASSUMPTION: u8 = 15u8;
+public const MATH_ENTRY_KIND_COUNT: u8 = 16u8;
+
+public const MATH_ASSUMPTION_DECLARED: u8 = 0u8;
+public const MATH_ASSUMPTION_QUOTIENT_SCHEME: u8 = 1u8;
+public const MATH_ASSUMPTION_KIND_COUNT: u8 = 2u8;
+
+public const MATH_QUOTIENT_ASSUMPTION_QUOTIENT: u8 = 0u8;
+public const MATH_QUOTIENT_ASSUMPTION_PROJECT: u8 = 1u8;
+public const MATH_QUOTIENT_ASSUMPTION_SET: u8 = 2u8;
+public const MATH_QUOTIENT_ASSUMPTION_SOUND: u8 = 3u8;
+public const MATH_QUOTIENT_ASSUMPTION_EFFECTIVE: u8 = 4u8;
+public const MATH_QUOTIENT_ASSUMPTION_ELIM: u8 = 5u8;
+public const MATH_QUOTIENT_ASSUMPTION_BETA: u8 = 6u8;
+public const MATH_QUOTIENT_ASSUMPTION_COUNT: u8 = 7u8;
 
 public const MATH_DECL_OTHER: u8 = 0u8;
 public const MATH_DECL_INDUCTIVE: u8 = 1u8;
@@ -2043,6 +2123,226 @@ public machine math_signature_find_entry_by_symbol(
         };
         res
     }
+}
+
+machine append_export_text_span(
+    pool: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    bytes: @[u8]
+) -> MathPushOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start: u64 = pool.length;
+    let fits: bool8 = start <= TABLES_HANDLE_LIMIT && bytes.length <= TABLES_HANDLE_LIMIT - start;
+    let outcome: MathPushOutcome = match fits {
+        false -> math_push_failed(),
+        true ->
+            match bytes.length == 0u64 {
+                true -> MathPushOutcome { ok: true, index: start as u32 },
+                false ->
+                    match |dynamic_buffer|::extend_from_slice_in_place::<u8>(pool, bytes) {
+                        true -> MathPushOutcome { ok: true, index: start as u32 },
+                        false -> math_push_failed()
+                    }
+            }
+    };
+    outcome
+}
+
+public machine math_signature_has_selected_exports(
+    signature: @MathematicalSignatureArena
+) -> bool8
+    reaches none
+{
+    signature.selected_exports.length > 0u64
+}
+
+public machine math_signature_find_selected_export_by_symbol(
+    signature: @MathematicalSignatureArena,
+    symbol: u32
+) -> MathPushOutcome
+    reaches none
+{
+    let rows: @[MathSelectedExportRow] = |dynamic_buffer|::as_slice::<MathSelectedExportRow>(@signature.selected_exports);
+    let outcome: MathPushOutcome = match symbol == 0u32 {
+        true -> math_push_failed(),
+        false -> scan_exports(rows, symbol, 0u64)
+    };
+    outcome
+
+    machine scan_exports(
+        rows: @[MathSelectedExportRow],
+        target_symbol: u32,
+        cursor: u64
+    ) -> MathPushOutcome
+        requires cursor <= rows.length
+        reaches none
+        terminates by rows.length - cursor
+    {
+        let result: MathPushOutcome = match cursor < rows.length && cursor < TABLES_HANDLE_LIMIT {
+            false -> math_push_failed(),
+            true ->
+                match rows[cursor].symbol == target_symbol {
+                    true -> MathPushOutcome { ok: true, index: cursor as u32 },
+                    false -> scan_exports(rows, target_symbol, cursor + 1u64)
+                }
+        };
+        result
+    }
+}
+
+public machine math_signature_find_assumption_identity(
+    signature: @MathematicalSignatureArena,
+    declaration_index: u32
+) -> MathPushOutcome
+    reaches none
+{
+    let rows: @[MathAssumptionIdentityRow] = |dynamic_buffer|::as_slice::<MathAssumptionIdentityRow>(@signature.assumption_identities);
+    scan_assumptions(rows, declaration_index, 0u64)
+
+    machine scan_assumptions(
+        rows: @[MathAssumptionIdentityRow],
+        target_declaration: u32,
+        cursor: u64
+    ) -> MathPushOutcome
+        requires cursor <= rows.length
+        reaches none
+        terminates by rows.length - cursor
+    {
+        let result: MathPushOutcome = match cursor < rows.length && cursor < TABLES_HANDLE_LIMIT {
+            false -> math_push_failed(),
+            true ->
+                match rows[cursor].declaration_index == target_declaration {
+                    true -> MathPushOutcome { ok: true, index: cursor as u32 },
+                    false -> scan_assumptions(rows, target_declaration, cursor + 1u64)
+                }
+        };
+        result
+    }
+}
+
+public machine math_signature_push_selected_export(
+    signature: @mutable MathematicalSignatureArena,
+    symbol: u32,
+    declaration_index: u32,
+    has_package: bool8,
+    package_digest: [u8; 32],
+    module_path: @[u8],
+    canonical_name: @[u8],
+    source_content_digest: [u8; 32]
+) -> MathPushOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let export_count: u64 = signature.selected_exports.length;
+    let declaration_count: u64 = signature.declarations.length;
+    let existing: MathPushOutcome = math_signature_find_selected_export_by_symbol(signature, symbol);
+    let valid: bool8 = symbol != 0u32 && !existing.ok && export_count < TABLES_HANDLE_LIMIT && (declaration_index as u64) < declaration_count
+        && module_path.length <= TABLES_HANDLE_LIMIT && canonical_name.length > 0u64 && canonical_name.length <= TABLES_HANDLE_LIMIT;
+    let text_mark: u64 = signature.export_text_pool.length;
+    let outcome: MathPushOutcome = match valid {
+        false -> math_push_failed(),
+        true -> {
+            let module_span: MathPushOutcome = append_export_text_span(@mutable signature.export_text_pool, module_path);
+            match module_span.ok {
+                false -> math_push_failed(),
+                true -> {
+                    let name_span: MathPushOutcome = append_export_text_span(@mutable signature.export_text_pool, canonical_name);
+                    match name_span.ok {
+                        false -> {
+                            |dynamic_buffer|::truncate::<u8>(@mutable signature.export_text_pool, text_mark);
+                            math_push_failed()
+                        },
+                        true -> {
+                            let row: MathSelectedExportRow = MathSelectedExportRow {
+                                symbol: symbol,
+                                declaration_index: declaration_index,
+                                has_package: has_package,
+                                package_digest: package_digest,
+                                module_path_start: module_span.index,
+                                module_path_len: module_path.length as u32,
+                                canonical_name_start: name_span.index,
+                                canonical_name_len: canonical_name.length as u32,
+                                source_content_digest: source_content_digest
+                            };
+                            match |dynamic_buffer|::push_in_place::<MathSelectedExportRow>(@mutable signature.selected_exports, row) {
+                                true -> MathPushOutcome { ok: true, index: export_count as u32 },
+                                false -> {
+                                    |dynamic_buffer|::truncate::<u8>(@mutable signature.export_text_pool, text_mark);
+                                    math_push_failed()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine math_signature_push_assumption_identity(
+    signature: @mutable MathematicalSignatureArena,
+    kind: u8,
+    scheme_member: u8,
+    declaration_index: u32,
+    has_package: bool8,
+    package_digest: [u8; 32],
+    module_path: @[u8],
+    canonical_name: @[u8],
+    source_content_digest: [u8; 32]
+) -> MathPushOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let identity_count: u64 = signature.assumption_identities.length;
+    let declaration_count: u64 = signature.declarations.length;
+    let existing: MathPushOutcome = math_signature_find_assumption_identity(signature, declaration_index);
+    let kind_valid: bool8 = match kind {
+        0u8 -> canonical_name.length > 0u64,
+        1u8 -> scheme_member < MATH_QUOTIENT_ASSUMPTION_COUNT,
+        _ -> false
+    };
+    let valid: bool8 = !existing.ok && kind_valid && identity_count < TABLES_HANDLE_LIMIT && (declaration_index as u64) < declaration_count && module_path.length <= TABLES_HANDLE_LIMIT
+        && canonical_name.length <= TABLES_HANDLE_LIMIT;
+    let text_mark: u64 = signature.export_text_pool.length;
+    let outcome: MathPushOutcome = match valid {
+        false -> math_push_failed(),
+        true -> {
+            let module_span: MathPushOutcome = append_export_text_span(@mutable signature.export_text_pool, module_path);
+            match module_span.ok {
+                false -> math_push_failed(),
+                true -> {
+                    let name_span: MathPushOutcome = append_export_text_span(@mutable signature.export_text_pool, canonical_name);
+                    match name_span.ok {
+                        false -> {
+                            |dynamic_buffer|::truncate::<u8>(@mutable signature.export_text_pool, text_mark);
+                            math_push_failed()
+                        },
+                        true -> {
+                            let row: MathAssumptionIdentityRow = MathAssumptionIdentityRow {
+                                kind: kind,
+                                scheme_member: scheme_member,
+                                has_package: has_package,
+                                declaration_index: declaration_index,
+                                package_digest: package_digest,
+                                module_path_start: module_span.index,
+                                module_path_len: module_path.length as u32,
+                                canonical_name_start: name_span.index,
+                                canonical_name_len: canonical_name.length as u32,
+                                source_content_digest: source_content_digest
+                            };
+                            match |dynamic_buffer|::push_in_place::<MathAssumptionIdentityRow>(@mutable signature.assumption_identities, row) {
+                                true -> MathPushOutcome { ok: true, index: identity_count as u32 },
+                                false -> {
+                                    |dynamic_buffer|::truncate::<u8>(@mutable signature.export_text_pool, text_mark);
+                                    math_push_failed()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
 }
 
 data BinaryAppMatch [copy] {

@@ -13,19 +13,34 @@ use syntax_trees::expression::{
     BinaryOperator, MatchFieldAction, MatchPattern, StaticMachineArgument,
 };
 use syntax_trees::item::{DataMember, DataProperties, ProofFact, TypeParameter, TypeParameterKind};
+use terminal_check_tables::mathematics::MathematicalExportSelection;
 
 pub(super) fn ordered_eligible_definition_groups(
     context: &SideTableContext<'_>,
-) -> Vec<
-    Vec<(
-        SymbolId,
-        arena::Handle<syntax_trees::item::MathematicalDefinition>,
-    )>,
+    selected_exports: &[MathematicalExportSelection],
+    entry: MachineId,
+) -> Checked<
+    Vec<
+        Vec<(
+            SymbolId,
+            arena::Handle<syntax_trees::item::MathematicalDefinition>,
+        )>,
+    >,
 > {
     let all_defs = &context.resolved.mathematical_definitions;
     let count = all_defs.len();
     if count == 0 {
-        return Vec::new();
+        if let Some(missing) = selected_exports.first() {
+            return Err(crate::reject(
+                entry,
+                crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                format!(
+                    "selected mathematical export `{}` was not found in resolved mathematical definitions",
+                    missing.canonical_name
+                ),
+            ));
+        }
+        return Ok(Vec::new());
     }
 
     let syntax = context.syntax;
@@ -36,15 +51,35 @@ pub(super) fn ordered_eligible_definition_groups(
         .enumerate()
         .map(|(index, &(symbol, _))| (symbol, index))
         .collect();
-    symbol_to_index.sort_unstable_by_key(|&(symbol, _)| symbol);
+    symbol_to_index.sort_unstable_by_key(|&(symbol, _)| symbol.raw());
+
+    let mut is_selected_export = vec![false; count];
+    let mut selected_root_indices: Vec<(usize, &MathematicalExportSelection)> =
+        Vec::with_capacity(selected_exports.len());
+    for selection in selected_exports {
+        let Some(root_index) = lookup_math_def_handle(&symbol_to_index, selection.symbol) else {
+            return Err(crate::reject(
+                entry,
+                crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                format!(
+                    "selected mathematical export `{}` was not found in resolved mathematical definitions",
+                    selection.canonical_name
+                ),
+            ));
+        };
+        is_selected_export[root_index] = true;
+        selected_root_indices.push((root_index, selection));
+    }
 
     let mut eligible = vec![true; count];
+    let mut representable = vec![true; count];
     let mut must_elaborate = vec![false; count];
     let mut deps: Vec<Vec<usize>> = vec![Vec::new(); count];
 
     for (index, &(_symbol, handle)) in all_defs.iter().enumerate() {
         let definition = syntax.root_mathematical_definition(handle);
-        let forced = is_committed_mathematical_definition(context, definition);
+        let forced =
+            is_selected_export[index] || is_committed_mathematical_definition(context, definition);
         must_elaborate[index] = forced;
         let mut def_deps: Vec<usize> = Vec::new();
         let mut active_data: Vec<SymbolId> = Vec::new();
@@ -55,6 +90,7 @@ pub(super) fn ordered_eligible_definition_groups(
             &mut active_data,
             &mut def_deps,
         );
+        representable[index] = is_ok;
         if !is_ok && !forced {
             eligible[index] = false;
         }
@@ -79,6 +115,34 @@ pub(super) fn ordered_eligible_definition_groups(
             if eligible[dependent] && !must_elaborate[dependent] {
                 eligible[dependent] = false;
                 ineligible_queue.push(dependent);
+            }
+        }
+    }
+
+    // Fail closed if any Build-selected mathematical export root or any of its
+    // transitive dependencies is not representable in the mathematical kernel.
+    if !selected_root_indices.is_empty() {
+        let mut unrepresentable_queue: Vec<usize> =
+            (0..count).filter(|&index| !representable[index]).collect();
+        while let Some(bad) = unrepresentable_queue.pop() {
+            for &dependent in &dependents[bad] {
+                if representable[dependent] {
+                    representable[dependent] = false;
+                    unrepresentable_queue.push(dependent);
+                }
+            }
+        }
+        for &(root_index, selection) in &selected_root_indices {
+            if !representable[root_index] {
+                let definition = syntax.root_mathematical_definition(all_defs[root_index].1);
+                return Err(crate::reject(
+                    entry,
+                    crate::SourceOrigin::of(definition.name.source_span()),
+                    format!(
+                        "selected mathematical export `{}` is not representable in the mathematical kernel",
+                        selection.canonical_name
+                    ),
+                ));
             }
         }
     }
@@ -236,7 +300,7 @@ pub(super) fn ordered_eligible_definition_groups(
         }
     }
 
-    ordered
+    Ok(ordered)
 }
 
 fn compute_file_ranks(context: &SideTableContext<'_>) -> Vec<source_text::SourceId> {
@@ -288,9 +352,22 @@ fn compute_file_ranks(context: &SideTableContext<'_>) -> Vec<source_text::Source
 
 fn lookup_math_def(symbol_to_index: &[(SymbolId, usize)], symbol: SymbolId) -> Option<usize> {
     symbol_to_index
-        .binary_search_by_key(&symbol, |&(candidate, _)| candidate)
+        .binary_search_by_key(&symbol.raw(), |&(candidate, _)| candidate.raw())
         .ok()
         .map(|pos| symbol_to_index[pos].1)
+}
+
+fn lookup_math_def_handle(
+    symbol_to_index: &[(SymbolId, usize)],
+    symbol: SymbolHandle,
+) -> Option<usize> {
+    if symbol.generation() != 1 {
+        return None;
+    }
+    symbol_to_index
+        .binary_search_by_key(&symbol.arena_index(), |&(candidate, _)| candidate.raw())
+        .ok()
+        .map(|position| symbol_to_index[position].1)
 }
 
 fn is_kernel_intrinsic(intrinsic: IntrinsicDeclaration) -> bool {

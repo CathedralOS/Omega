@@ -3,8 +3,110 @@
 use mathematical_kernel::{
     Declaration, Level, PlainData, QuotientFamily, Term, TermArena, TermHandle,
 };
+use semantic_vocabulary::PackageKeyIdentity;
 use source_text::SourceSpan;
 use symbols::SymbolHandle;
+
+/// Input identity for a Build-selected named mathematical export root
+/// (`Build::export_mathematics::<definition>(builder)`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MathematicalExportSelection {
+    pub symbol: SymbolHandle,
+    pub package_identity: Option<PackageKeyIdentity>,
+    pub module_path: Box<str>,
+    pub canonical_name: Box<str>,
+    pub source_content_digest: [u8; 32],
+}
+
+/// Stage 05 lowered record binding one Build-selected named mathematical export
+/// root to its declaration slot in [`MathematicalSignature::declarations`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectedMathematicalExport {
+    pub symbol: SymbolHandle,
+    pub declaration_index: usize,
+    pub package_identity: Option<PackageKeyIdentity>,
+    pub module_path: Box<str>,
+    pub canonical_name: Box<str>,
+    pub source_content_digest: [u8; 32],
+}
+
+/// Identifies one of the 7 primitive set-quotient scheme assumptions in
+/// `mathematical_kernel::QuotientScheme`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum QuotientSchemeAssumption {
+    Quotient,
+    Project,
+    Set,
+    Sound,
+    Effective,
+    Elim,
+    Beta,
+}
+
+impl QuotientSchemeAssumption {
+    pub const fn canonical_name(self) -> &'static str {
+        match self {
+            Self::Quotient => "quotient_scheme::quotient",
+            Self::Project => "quotient_scheme::project",
+            Self::Set => "quotient_scheme::set",
+            Self::Sound => "quotient_scheme::sound",
+            Self::Effective => "quotient_scheme::effective",
+            Self::Elim => "quotient_scheme::elim",
+            Self::Beta => "quotient_scheme::beta",
+        }
+    }
+}
+
+/// Exact trust identity for an explicit mathematical assumption in a checked
+/// export's assumption closure (`wiki/spec/proofs/mathematical_bindings.md`,
+/// `wiki/spec/terminal-psi/product.md#named-mathematical-exports`).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum AssumptionIdentity {
+    /// Source `boundary let` assumption bound to its package, module,
+    /// canonical declaration name, and checked source content digest.
+    Declared {
+        package_identity: Option<PackageKeyIdentity>,
+        module_path: Box<str>,
+        canonical_name: Box<str>,
+        source_content_digest: [u8; 32],
+    },
+    /// Primitive assumption of the built-in set-quotient scheme.
+    QuotientScheme(QuotientSchemeAssumption),
+}
+
+/// One explicit kernel assumption in a compacted exported signature paired with
+/// its compacted declaration index and exact trust identity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportedAssumptionRow {
+    pub declaration_index: u32,
+    pub identity: AssumptionIdentity,
+}
+
+/// One checked, Build-selected named mathematical export root bound to its
+/// declaration slot in [`CheckedNamedMathematicalExports::declarations`] and
+/// its exact conversion-independent assumption closure.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportedMathematicalRoot {
+    pub package_identity: Option<PackageKeyIdentity>,
+    pub module_path: Box<str>,
+    pub canonical_name: Box<str>,
+    pub source_content_digest: [u8; 32],
+    pub declaration_index: u32,
+    pub assumption_closure: Box<[ExportedAssumptionRow]>,
+}
+
+/// Stage 06 checked payload for named mathematical exports, holding ONE
+/// compacted, dependency-ordered shared `PSICORE\0` signature (`arena` +
+/// `declarations`), every reachable assumption's exact trust identity, and the
+/// canonically sorted exported roots ready for Wave 19C `PSIART\0\0` wire
+/// encoding (`wiki/spec/terminal-psi/product.md#named-mathematical-exports`).
+#[derive(Debug, Clone)]
+pub struct CheckedNamedMathematicalExports {
+    pub arena: TermArena,
+    pub declarations: Box<[Declaration]>,
+    pub assumptions: Box<[ExportedAssumptionRow]>,
+    pub roots: Box<[ExportedMathematicalRoot]>,
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct MathematicalSignature {
@@ -29,6 +131,13 @@ pub struct MathematicalSignature {
     /// parameters: trait operation types, operations, and laws. Stage 06 checks
     /// each table once and starts every `Identity` proof check from it.
     pub identities: Vec<IdentityTable>,
+    /// Build-selected named mathematical export roots bound to their
+    /// declaration slots in `declarations`. Empty when the Build selected no
+    /// mathematical exports (zero-overhead fast path in Stage 06).
+    pub selected_exports: Box<[SelectedMathematicalExport]>,
+    /// Exact trust identities for `SignatureEntryKind::Assumption` declarations,
+    /// sorted by ascending declaration index in `declarations`.
+    pub assumption_identities: Box<[(u32, AssumptionIdentity)]>,
 }
 
 impl MathematicalSignature {
@@ -345,7 +454,7 @@ pub fn operand_law(arena: &TermArena, statement: TermHandle) -> Option<(u32, Ope
 
 impl MathematicalSignature {
     pub fn is_empty(&self) -> bool {
-        self.declarations.is_empty() && self.laws.is_empty()
+        self.declarations.is_empty() && self.laws.is_empty() && self.selected_exports.is_empty()
     }
 }
 

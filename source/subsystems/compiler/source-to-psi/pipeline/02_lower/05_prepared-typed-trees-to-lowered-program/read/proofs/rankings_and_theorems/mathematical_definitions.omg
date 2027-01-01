@@ -7,6 +7,8 @@
 // in exact dependency order with deterministic `(file_rank, decl_ordinal)` tie-breaking.
 public const PLAN_OK: u8 = 0u8;
 public const PLAN_CAPACITY: u8 = 1u8;
+public const PLAN_SELECTED_MISSING: u8 = 2u8;
+public const PLAN_SELECTED_INELIGIBLE: u8 = 3u8;
 
 public data MathDefinitionInfo [copy] {
     symbol: u32;
@@ -26,6 +28,11 @@ public data MathDefinitionPlanOutcome [copy] {
     cyclic_count: u64;
 }
 
+public data MathExportClosureOutcome [copy] {
+    status: u8;
+    included_count: u64;
+}
+
 public machine plan_eligible_mathematical_definitions(
     definitions: @[MathDefinitionInfo],
     dependencies: @[MathDependencyEdge],
@@ -40,16 +47,124 @@ public machine plan_eligible_mathematical_definitions(
     requires definitions.length <= emitted.length
     requires definitions.length <= ordered_indices.length
 {
+    let empty_exports: [u32; 0] = [];
+    plan_eligible_mathematical_definitions_with_exports(definitions, dependencies, @empty_exports[..], eligible, in_degree, emitted, ordered_indices)
+}
+
+public machine plan_eligible_mathematical_definitions_with_exports(
+    definitions: @[MathDefinitionInfo],
+    dependencies: @[MathDependencyEdge],
+    selected_export_symbols: @[u32],
+    eligible: @mutable [bool8],
+    in_degree: @mutable [u32],
+    emitted: @mutable [bool8],
+    ordered_indices: @mutable [u32]
+) -> MathDefinitionPlanOutcome
+    requires definitions.length <= 4294967295u64
+    requires definitions.length <= eligible.length
+    requires definitions.length <= in_degree.length
+    requires definitions.length <= emitted.length
+    requires definitions.length <= ordered_indices.length
+{
     let count: u64 = definitions.length;
-    init_arrays(definitions, eligible, in_degree, emitted, count, 0u64);
-    propagate_ineligible(dependencies, eligible, count, count);
-    compute_in_degrees(dependencies, eligible, in_degree, count, 0u64);
-    let acyclic_count: u64 = emit_ready(definitions, dependencies, eligible, in_degree, emitted, ordered_indices, count, 0u64, count);
-    let total_count: u64 = emit_remaining(definitions, eligible, emitted, ordered_indices, count, acyclic_count, count);
-    MathDefinitionPlanOutcome {
-        status: PLAN_OK,
-        emitted_count: total_count,
-        cyclic_count: total_count -| acyclic_count
+    let all_present: bool8 = selected_exports_present(definitions, selected_export_symbols, 0u64);
+    let outcome: MathDefinitionPlanOutcome = match all_present {
+        false -> MathDefinitionPlanOutcome {
+                status: PLAN_SELECTED_MISSING,
+                emitted_count: 0u64,
+                cyclic_count: 0u64
+            },
+        true -> {
+            init_arrays(definitions, eligible, in_degree, emitted, count, 0u64);
+            propagate_ineligible(dependencies, eligible, count, count);
+            let all_eligible: bool8 = selected_exports_eligible(definitions, @eligible[..], selected_export_symbols, count, 0u64);
+            match all_eligible {
+                false -> MathDefinitionPlanOutcome {
+                        status: PLAN_SELECTED_INELIGIBLE,
+                        emitted_count: 0u64,
+                        cyclic_count: 0u64
+                    },
+                true -> {
+                    compute_in_degrees(dependencies, @eligible[..], in_degree, count, 0u64);
+                    let acyclic_count: u64 = emit_ready(definitions, dependencies, @eligible[..], in_degree, emitted, ordered_indices, count, 0u64, count);
+                    let total_count: u64 = emit_remaining(definitions, @eligible[..], emitted, ordered_indices, count, acyclic_count, count);
+                    MathDefinitionPlanOutcome {
+                        status: PLAN_OK,
+                        emitted_count: total_count,
+                        cyclic_count: total_count -| acyclic_count
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine find_definition_by_symbol(
+        definitions: @[MathDefinitionInfo],
+        target_symbol: u32,
+        index: u64
+    ) -> u64
+        requires index <= definitions.length
+        ensures result <= definitions.length
+        terminates by definitions.length - index
+    {
+        let found: u64 = match index < definitions.length {
+            false -> definitions.length,
+            true ->
+                match definitions[index].symbol == target_symbol {
+                    true -> index,
+                    false -> find_definition_by_symbol(definitions, target_symbol, index + 1u64)
+                }
+        };
+        found
+    }
+
+    machine selected_exports_present(
+        definitions: @[MathDefinitionInfo],
+        selected_export_symbols: @[u32],
+        cursor: u64
+    ) -> bool8
+        requires cursor <= selected_export_symbols.length
+        terminates by selected_export_symbols.length - cursor
+    {
+        let ok: bool8 = match cursor < selected_export_symbols.length {
+            false -> true,
+            true -> {
+                let target_symbol: u32 = selected_export_symbols[cursor];
+                let slot: u64 = find_definition_by_symbol(definitions, target_symbol, 0u64);
+                match slot < definitions.length {
+                    false -> false,
+                    true -> selected_exports_present(definitions, selected_export_symbols, cursor + 1u64)
+                }
+            }
+        };
+        ok
+    }
+
+    machine selected_exports_eligible(
+        definitions: @[MathDefinitionInfo],
+        eligible: @[bool8],
+        selected_export_symbols: @[u32],
+        count: u64,
+        cursor: u64
+    ) -> bool8
+        requires count == definitions.length
+        requires count <= eligible.length
+        requires cursor <= selected_export_symbols.length
+        terminates by selected_export_symbols.length - cursor
+    {
+        let ok: bool8 = match cursor < selected_export_symbols.length {
+            false -> true,
+            true -> {
+                let target_symbol: u32 = selected_export_symbols[cursor];
+                let slot: u64 = find_definition_by_symbol(definitions, target_symbol, 0u64);
+                match slot < count && eligible[slot] {
+                    false -> false,
+                    true -> selected_exports_eligible(definitions, eligible, selected_export_symbols, count, cursor + 1u64)
+                }
+            }
+        };
+        ok
     }
 
     machine init_arrays(
@@ -1305,5 +1420,169 @@ public machine admit_generalized_inductive_match(
             }
         };
         outcome
+    }
+}
+
+public machine plan_export_dependency_closure(
+    definitions: @[MathDefinitionInfo],
+    dependencies: @[MathDependencyEdge],
+    selected_export_symbols: @[u32],
+    in_closure: @mutable [bool8]
+) -> MathExportClosureOutcome
+    requires definitions.length <= 4294967295u64
+    requires definitions.length <= in_closure.length
+{
+    let count: u64 = definitions.length;
+    clear_closure(in_closure, count, 0u64);
+    let seeded: bool8 = seed_roots(definitions, selected_export_symbols, in_closure, count, 0u64);
+    let outcome: MathExportClosureOutcome = match seeded {
+        false -> MathExportClosureOutcome { status: PLAN_SELECTED_MISSING, included_count: 0u64 },
+        true -> {
+            expand_closure(dependencies, in_closure, count, count);
+            let total: u64 = count_included(@in_closure[..], count, 0u64, 0u64);
+            MathExportClosureOutcome { status: PLAN_OK, included_count: total }
+        }
+    };
+    outcome
+
+    machine clear_closure(
+        in_closure: @mutable [bool8],
+        count: u64,
+        index: u64
+    )
+        requires count <= in_closure.length
+        requires index <= count
+        terminates by count - index
+    {
+        match index < count {
+            false -> {},
+            true -> {
+                in_closure[index] = false;
+            }
+        };
+        transition index < count {
+            false -> {},
+            true -> clear_closure(in_closure, count, index + 1u64)
+        }
+    }
+
+    machine find_symbol_index(
+        definitions: @[MathDefinitionInfo],
+        target_symbol: u32,
+        index: u64
+    ) -> u64
+        requires index <= definitions.length
+        ensures result <= definitions.length
+        terminates by definitions.length - index
+    {
+        let found: u64 = match index < definitions.length {
+            false -> definitions.length,
+            true ->
+                match definitions[index].symbol == target_symbol {
+                    true -> index,
+                    false -> find_symbol_index(definitions, target_symbol, index + 1u64)
+                }
+        };
+        found
+    }
+
+    machine seed_roots(
+        definitions: @[MathDefinitionInfo],
+        selected_export_symbols: @[u32],
+        in_closure: @mutable [bool8],
+        count: u64,
+        cursor: u64
+    ) -> bool8
+        requires count == definitions.length
+        requires count <= in_closure.length
+        requires cursor <= selected_export_symbols.length
+        terminates by selected_export_symbols.length - cursor
+    {
+        let ok: bool8 = match cursor < selected_export_symbols.length {
+            false -> true,
+            true -> {
+                let slot: u64 = find_symbol_index(definitions, selected_export_symbols[cursor], 0u64);
+                match slot < count {
+                    false -> false,
+                    true -> {
+                        in_closure[slot] = true;
+                        seed_roots(definitions, selected_export_symbols, in_closure, count, cursor + 1u64)
+                    }
+                }
+            }
+        };
+        ok
+    }
+
+    machine expand_closure(
+        dependencies: @[MathDependencyEdge],
+        in_closure: @mutable [bool8],
+        count: u64,
+        rounds_remaining: u64
+    )
+        requires count <= in_closure.length
+        terminates by rounds_remaining
+    {
+        let changed: bool8 = match rounds_remaining > 0u64 {
+            false -> false,
+            true -> expand_pass(dependencies, in_closure, count, 0u64, false)
+        };
+        transition rounds_remaining > 0u64 && changed {
+            false -> {},
+            true -> expand_closure(dependencies, in_closure, count, rounds_remaining - 1u64)
+        }
+    }
+
+    machine expand_pass(
+        dependencies: @[MathDependencyEdge],
+        in_closure: @mutable [bool8],
+        count: u64,
+        edge_index: u64,
+        changed: bool8
+    ) -> bool8
+        requires count <= in_closure.length
+        requires edge_index <= dependencies.length
+        terminates by dependencies.length - edge_index
+    {
+        let result: bool8 = match edge_index < dependencies.length {
+            false -> changed,
+            true -> {
+                let edge: MathDependencyEdge = dependencies[edge_index];
+                let owner: u64 = edge.owner_index as u64;
+                let dependency: u64 = edge.dependency_index as u64;
+                let updated: bool8 = match owner < count && dependency < count && in_closure[owner] && !in_closure[dependency] {
+                    true -> {
+                        in_closure[dependency] = true;
+                        true
+                    },
+                    false -> changed
+                };
+                expand_pass(dependencies, in_closure, count, edge_index + 1u64, updated)
+            }
+        };
+        result
+    }
+
+    machine count_included(
+        in_closure: @[bool8],
+        count: u64,
+        index: u64,
+        total: u64
+    ) -> u64
+        requires count <= in_closure.length
+        requires index <= count
+        terminates by count - index
+    {
+        let result: u64 = match index < count {
+            false -> total,
+            true -> {
+                let next_total: u64 = match in_closure[index] {
+                    true -> total +| 1u64,
+                    false -> total
+                };
+                count_included(in_closure, count, index + 1u64, next_total)
+            }
+        };
+        result
     }
 }
