@@ -7,6 +7,12 @@
 //   5. `ensure_slot`: post-mutation rollback (`buffer.length > previous -> buffer.length = previous`)
 //   6. `*_page_create`: variant-guarded equality `EnsuresFieldBound` establishing nested `FieldBound`
 use fixture_types.omg;
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {compiler_foundation}/semantic-records/scalars/scalars.omg;
+use {lowered_program_names}/proofs/symbolic_arena.omg as arena;
+use {lowered_program_names}/proofs/obligations.omg;
+use {lowered_program_names}/control_flow/edges.omg;
+use {stage06_discharge_knowledge_index}/symbolic_arena_work.omg as arena_work;
 use machine_fixture.omg as fixture;
 use check_lowered.omg as checker;
 use {lowered_program_names}/lowered_types.omg as types;
@@ -1134,7 +1140,12 @@ machine run_loan_phase_expect(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    let span: |sym_tables|::MachineWaveSpan = |sym_tables|::MachineWaveSpan { .. };
+    let span: |sym_tables|::MachineWaveSpan = |sym_tables|::MachineWaveSpan {
+        machine_id: 1u32,
+        obligation_len: (program.wave_tables.obligations.rows.length & 4294967295u64) as u32,
+        edge_len: (program.wave_tables.edges.edges.length & 4294967295u64) as u32,
+        ..
+    };
     mutable graph: |kis|::SymbolicGraphDom = match |kis|::symbolic_graph_dom_create() {
         |kis|::SymbolicGraphDomCreateOutcome::Failed -> {
             crash Trap;
@@ -1536,4 +1547,273 @@ public machine test_w1w2_storage_address_and_borrow_at_twins()
     run_loan_phase_expect(@program, false, |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
 
     |lpir|::lowered_program_release(move program);
+}
+
+machine check_borrowed_call_window(
+    stack_backed: bool8
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lpir|::LoweredProgram = make_program();
+    |lpir|::init_lowered_program(@mutable program);
+    |fixture_types|::seed(@mutable program.types);
+    let slice: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
+    let view: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice);
+    let array_type: u32 = |fixture_types|::intern_array(@mutable program.types.pool, |types|::TYPE_U8, |types|::FixedArrayLength::Literal { value: 4u64 });
+    let raw_line: u32 = |lpir|::append_local(@mutable program, 10u32, view, true, false);
+    let array: u32 = |lpir|::append_local(@mutable program, 11u32, array_type, false, false);
+    let line: u32 = |lpir|::append_local(@mutable program, 12u32, view, false, false);
+    let block: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, block);
+    let zero: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    let argument: u32 = match stack_backed {
+        false -> |lpir|::append_inst(@mutable program, block, |lpir|::OP_LOAD_LOCAL, view, raw_line, 0u32, 0u64),
+        true -> {
+            let bytes: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL, array_type, 0u32, 0u32, 0u64);
+            _ = |lpir|::append_inst(@mutable program, block, |lpir|::OP_STORE_LOCAL, array_type, array, bytes, 0u64);
+            let loaded: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_LOAD_LOCAL, array_type, array, 0u32, 0u64);
+            |lpir|::append_inst(@mutable program, block, |lpir|::OP_COLLECTION_WINDOW, view, loaded, zero, 0u64)
+        }
+    };
+    require_ok(|lpir|::append_arg(@mutable program, argument));
+    let trimmed: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_CALL, view, 2u32, 0u32, 1u64);
+    _ = |lpir|::append_inst(@mutable program, block, |lpir|::OP_STORE_LOCAL, view, line, trimmed, 0u64);
+    let stored: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_LOAD_LOCAL, view, line, 0u32, 0u64);
+    let window: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_COLLECTION_WINDOW, view, stored, zero, zero as u64);
+    |lpir|::set_block_terminator(@mutable program, block, |lpir|::TERM_RETURN, window, 0u32, 0u32, 0u32);
+    require_ok(|lpir|::append_machine(
+        @mutable program,
+        |fixture|::row(1u32, view, |fixture|::frame(0u32, 1u32, 3u32), |fixture|::block_range(0u32, block, 1u32))
+    ) != 0u32);
+    let input: u32 = |lpir|::append_local(@mutable program, 13u32, view, true, false);
+    let callee: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, callee);
+    let result: u32 = |lpir|::append_inst(@mutable program, callee, |lpir|::OP_LOAD_LOCAL, view, input, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, callee, |lpir|::TERM_RETURN, result, 0u32, 0u32, 0u32);
+    require_ok(|lpir|::append_machine(
+        @mutable program,
+        |fixture|::row(2u32, view, |fixture|::parameters(3u32, 1u32), |fixture|::block_range(1u32, callee, 1u32))
+    ) != 0u32);
+    require_ok(|lpir|::set_machine_result_lifetime(@mutable program, 1u64, true, 1u64));
+    require_ok(|lpir|::set_machine_result_lifetime(@mutable program, 0u64, true, 1u64));
+    run_loan_phase_expect(@program, !stack_backed, |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
+    |lpir|::lowered_program_release(move program);
+}
+
+public machine test_borrowed_call_window_twins()
+    satisfies PostcondAndRestorationTwinsTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    check_borrowed_call_window(false);
+    check_borrowed_call_window(true);
+}
+
+machine integer_field(
+    terms: @mutable |arena|::SymbolicPropArena,
+    integer_type: u32,
+    root: u32,
+    symbol: u64
+) -> u32
+    reaches |vm|::OsPageMemory
+{
+    let path: [|arena|::PathSegmentRow; 1] = [|arena|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: symbol }];
+    |arena|::symbolic_arena_intern_scalar_field_or_extent(
+        terms,
+        |st|::SCALAR_KIND_INTEGER_FIELD,
+        |st|::PLACE_VERSION_CURRENT,
+        0u8,
+        root as u64,
+        integer_type,
+        @path[..]
+    )
+}
+
+data Observation [copy] {
+    case SharedBorrow;
+    case Return;
+    case Payload;
+}
+
+machine observation_goal(
+    terms: @mutable |arena|::SymbolicPropArena,
+    place: u32
+) -> u32
+    reaches |vm|::OsPageMemory
+{
+    let integer_type: u32 = |arena|::symbolic_arena_intern_int_type(
+        terms,
+        |arena|::IntTypeRow {
+            carrier: |scalars|::INT_CARRIER_FIXED,
+            sign: 0u8,
+            bits: 64u16
+        }
+    );
+    let length: u32 = integer_field(terms, integer_type, place, 12u64);
+    let capacity: u32 = integer_field(terms, integer_type, place, 13u64);
+    |arena|::symbolic_arena_intern_scalar_relation(terms, |arena|::PROP_NODE_LESS_OR_EQUAL, length, capacity)
+}
+
+machine check_dirty_observation(
+    observation: Observation,
+    covered: bool8
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lpir|::LoweredProgram = make_program();
+    build_dirty_observation(@mutable program, observation, covered);
+    run_loan_phase_expect(@program, covered, |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+    |lpir|::lowered_program_release(move program);
+}
+
+machine build_dirty_observation(
+    program: @mutable |lpir|::LoweredProgram,
+    observation: Observation,
+    covered: bool8
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    |lpir|::init_lowered_program(program);
+    |fixture_types|::seed(@mutable program.types);
+    let record: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 10u32, 0u32, 0u32);
+    let outcome: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 11u32, 0u32, 0u32);
+    let reference: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, record);
+    |lpir|::set_record_at(program, 9u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 2u32 });
+    _ = |lpir|::set_fields_at(program, 0u64, |lpir|::SourceField { symbol: 12u32, type_id: |types|::TYPE_U64,.. });
+    _ = |lpir|::set_fields_at(program, 1u64, |lpir|::SourceField { symbol: 13u32, type_id: |types|::TYPE_U64,.. });
+    |lpir|::set_record_at(program, 10u64, |lpir|::SourceRecord::Cases { first: 0u32, count: 1u32 });
+    _ = |lpir|::set_cases_at(program, 0u64, |lpir|::SourceCase { symbol: 14u32, first: 2u32, count: 1u32,.. });
+    _ = |lpir|::set_fields_at(program, 2u64, |lpir|::SourceField { symbol: 15u32, type_id: record,.. });
+    program.case_count = 1u64;
+    program.field_count = 3u64;
+    let invariant: u32 = observation_goal(@mutable program.symbolic_catalog.contract_props, |arena_work|::CATALOG_PLACE_ID_SELF_BASE);
+    require_ok(invariant != 0u32);
+    require_ok(|dynamic_buffer|::push_in_place::<|sym_tables|::DataInvariantRow>(
+        @mutable program.symbolic_catalog.data_invariants,
+        |sym_tables|::DataInvariantRow { type_id: 10u32, prop_id: invariant, .. }
+    ));
+    let buffer: u32 = |lpir|::append_local(program, 20u32, record, true, false);
+    let requested: u32 = |lpir|::append_local(program, 21u32, |types|::TYPE_U64, true, false);
+    let working: u32 = |lpir|::append_local(program, 22u32, record, false, true);
+    let block: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, block);
+    let original: u32 = |lpir|::append_inst(program, block, |lpir|::OP_LOAD_LOCAL, record, buffer, 0u32, 0u64);
+    _ = |lpir|::append_inst(program, block, |lpir|::OP_STORE_LOCAL, record, working, original, 0u64);
+    let receiver: u32 = |lpir|::append_inst(program, block, |lpir|::OP_LOAD_LOCAL, record, working, 0u32, 0u64);
+    let replacement: u32 = |lpir|::append_inst(program, block, |lpir|::OP_LOAD_LOCAL, |types|::TYPE_U64, requested, 0u32, 0u64);
+    _ = |lpir|::append_inst(program, block, |lpir|::OP_FIELD_WRITE, |types|::TYPE_U64, receiver, replacement, 0u64);
+    let load: u32 = |lpir|::append_inst(program, block, |lpir|::OP_LOAD_LOCAL, record, working, 0u32, 0u64);
+    let return_type: u32 = match observation {
+        Observation::SharedBorrow -> {
+            let borrow: u32 = |lpir|::append_inst(program, block, |lpir|::OP_BORROW, reference, load, |types|::REF_ACCESS_SHARED, 0u64);
+            let consumer: u32 = match covered {
+                true -> borrow,
+                false -> receiver
+            };
+            let goal: u32 = observation_goal(@mutable program.wave_tables.body_props, working);
+            require_ok(|obligations|::obligation_table_push(
+                @mutable program.wave_tables.obligations,
+                |obligations|::ObligationRow {
+                    kind: |obligations|::OBL_DATA_DOMAIN,
+                    primary_id: consumer as u64,
+                    secondary_id: record as u64,
+                    aux_tag: |lpir|::OP_BORROW,
+                    aux_id: goal as u64,
+                    created_at: |obligations|::ProgramPoint {
+                        kind: |obligations|::PT_AFTER_OPERATION,
+                        primary_id: load as u64,
+                        ..
+                    }
+                }
+            ) != 0u32);
+            |lpir|::set_block_terminator(program, block, |lpir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+            |types|::TYPE_UNIT
+        },
+        Observation::Return -> {
+            let empty: [|edges|::Disposition; 0] = [];
+            let edge: u32 = |edges|::edge_table_push(
+                @mutable program.wave_tables.edges,
+                block,
+                |edges|::Destination { kind: |edges|::DEST_RETURN, .. },
+                @empty[..],
+                load
+            );
+            let tag: u8 = match covered {
+                true -> |lpir|::OP_LOAD_LOCAL,
+                false -> |lpir|::OP_PARAM
+            };
+            let goal: u32 = observation_goal(@mutable program.wave_tables.body_props, working);
+            require_ok(|obligations|::obligation_table_push(
+                @mutable program.wave_tables.obligations,
+                |obligations|::ObligationRow {
+                    kind: |obligations|::OBL_EXECUTABLE_MEMBERSHIP,
+                    primary_id: edge as u64,
+                    secondary_id: 10u64,
+                    aux_tag: tag,
+                    aux_id: goal as u64,
+                    created_at: |obligations|::ProgramPoint { kind: |obligations|::PT_EDGE, primary_id: edge as u64, .. }
+                }
+            ) != 0u32);
+            |lpir|::set_block_terminator(program, block, |lpir|::TERM_RETURN, load, 0u32, 0u32, 0u32);
+            record
+        },
+        Observation::Payload -> {
+            require_ok(|lpir|::append_arg(program, load));
+            let wrapped: u32 = |lpir|::append_inst(program, block, |lpir|::OP_CASE_INIT, outcome, 0u32, 1u32, 14u64);
+            // An obligation for the enclosing variant cannot cover its dirty payload.
+            let subject: u32 = match covered {
+                true -> record,
+                false -> outcome
+            };
+            let goal: u32 = observation_goal(@mutable program.wave_tables.body_props, working);
+            require_ok(|obligations|::obligation_table_push(
+                @mutable program.wave_tables.obligations,
+                |obligations|::ObligationRow {
+                    kind: |obligations|::OBL_DATA_DOMAIN,
+                    primary_id: wrapped as u64,
+                    secondary_id: subject as u64,
+                    aux_tag: |lpir|::OP_CASE_INIT,
+                    aux_id: goal as u64,
+                    created_at: |obligations|::ProgramPoint {
+                        kind: |obligations|::PT_AFTER_OPERATION,
+                        primary_id: load as u64,
+                        ..
+                    }
+                }
+            ) != 0u32);
+            |lpir|::set_block_terminator(program, block, |lpir|::TERM_RETURN, wrapped, 0u32, 0u32, 0u32);
+            outcome
+        }
+    };
+    require_ok(|lpir|::append_machine(program, |fixture|::row(1u32, return_type, |fixture|::frame(0u32, 2u32, 3u32), |fixture|::block_range(0u32, block, 1u32))) != 0u32);
+}
+
+public machine test_dirty_shared_borrow_twins()
+    satisfies PostcondAndRestorationTwinsTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    check_dirty_observation(Observation::SharedBorrow, true);
+    check_dirty_observation(Observation::SharedBorrow, false);
+}
+
+public machine test_dirty_return_twins()
+    satisfies PostcondAndRestorationTwinsTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    check_dirty_observation(Observation::Return, true);
+    check_dirty_observation(Observation::Return, false);
+}
+
+public machine test_dirty_payload_twins()
+    satisfies PostcondAndRestorationTwinsTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    check_dirty_observation(Observation::Payload, true);
+    check_dirty_observation(Observation::Payload, false);
 }
