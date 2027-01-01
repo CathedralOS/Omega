@@ -201,6 +201,7 @@ impl TerminalInstance<'_, '_> {
             handler: &mut ImportDispatch {
                 bindings: &mut self.bindings,
                 storage_resolver: self.storage_resolver.as_deref(),
+                runtime_callable_dispatcher: self.runtime_callable_dispatcher.as_deref(),
             },
             components: &mut self.components,
         }

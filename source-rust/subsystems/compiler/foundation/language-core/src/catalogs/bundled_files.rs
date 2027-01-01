@@ -172,6 +172,7 @@ macro_rules! define_files {
                     Self::CoreProcessExitNative => Some(&core_revision::PROCESS_EXIT_NATIVE),
                     Self::CoreProgramImage => Some(&core_revision::PROGRAM_IMAGE),
                     Self::CoreProgramLaunch => Some(&core_revision::PROGRAM_LAUNCH),
+                    Self::CoreProvider => Some(&core_revision::PROVIDER),
                     Self::CoreRegion => Some(&core_revision::REGION),
                     Self::CoreReply => Some(&core_revision::REPLY),
                     Self::CoreResident => Some(&core_revision::RESIDENT),

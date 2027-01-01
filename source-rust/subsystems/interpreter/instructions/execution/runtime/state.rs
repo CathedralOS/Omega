@@ -164,6 +164,10 @@ pub struct TerminalExecution<'artifact> {
     pub(crate) external_demands: Vec<crate::engine::capabilities::TerminalExternalCompletionDemand>,
     pub(crate) external_bindings:
         crate::SortedIdMap<BoundaryMachineId, TerminalProcessExitAdmission>,
+    pub(crate) runtime_provider_callables: crate::SortedIdMap<
+        semantic_vocabulary::MachineDescriptorId,
+        semantic_vocabulary::CallableContractId,
+    >,
     pub(crate) process_domain:
         Option<std::sync::Arc<crate::embedding::instance::SimulatedProcessDomain>>,
     pub(crate) established_erased_fields: Vec<TerminalEstablishedErasedField>,

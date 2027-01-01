@@ -411,6 +411,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 error.source_span = source.span();
                 return Err(error);
             };
+            let (base_recv, recv_rec_id) = self.project_record(base_recv, recv_rec_id);
             let Some(field_index) =
                 self.context
                     .record_metadata_for(recv_rec_id)

@@ -387,6 +387,11 @@ impl<'a> Reviewer<'a> {
                     self.context.input.module(),
                     declaration,
                 )
+                .is_some()
+                || terminal_semantics::hosted_provider_loader(
+                    self.context.input.module(),
+                    declaration,
+                )
                 .is_some())
         {
             return Ok(());

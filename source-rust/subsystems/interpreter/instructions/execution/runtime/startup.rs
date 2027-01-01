@@ -316,6 +316,7 @@ impl<'artifact> TerminalExecution<'artifact> {
             external_completion: None,
             external_demands: Vec::new(),
             external_bindings: crate::SortedIdMap::new(),
+            runtime_provider_callables: crate::SortedIdMap::new(),
             process_domain: None,
             established_erased_fields: inputs.established_erased_fields.to_vec(),
             effects: Default::default(),
@@ -524,6 +525,41 @@ impl<'artifact> TerminalExecution<'artifact> {
         self.scalar_value_ref(value).cloned()
     }
 
+    pub(crate) fn register_runtime_provider_callable(
+        &mut self,
+        descriptor: semantic_vocabulary::MachineDescriptorId,
+        contract: semantic_vocabulary::CallableContractId,
+    ) -> Result<(), TerminalInterpretError> {
+        if !crate::is_runtime_provider_descriptor(descriptor)
+            || self
+                .program
+                .catalogs
+                .execution
+                .callables
+                .contract(contract)
+                .is_none()
+        {
+            return Err(malformed());
+        }
+        if let Some(&existing) = self.runtime_provider_callables.get(&descriptor) {
+            if existing != contract {
+                return Err(malformed());
+            }
+            return Ok(());
+        }
+        self.runtime_provider_callables.insert(descriptor, contract);
+        Ok(())
+    }
+
+    pub(crate) fn is_registered_runtime_callable(
+        &self,
+        contract: semantic_vocabulary::CallableContractId,
+        descriptor: semantic_vocabulary::MachineDescriptorId,
+    ) -> bool {
+        crate::is_runtime_provider_descriptor(descriptor)
+            && self.runtime_provider_callables.get(&descriptor) == Some(&contract)
+    }
+
     pub(crate) fn scalar_value_ref(
         &self,
         value: ValueId,
@@ -536,22 +572,15 @@ impl<'artifact> TerminalExecution<'artifact> {
             contract,
             descriptor,
         } = *scalar
-            && (self
-                .program
-                .catalogs
-                .execution
-                .callables
-                .contract(contract)
-                .is_none()
-                || !self
-                    .program
-                    .catalogs
-                    .execution
-                    .callables
-                    .descriptor(descriptor)
-                    .is_some_and(|selected| selected.contract == contract))
         {
-            return Err(malformed());
+            let callables = &self.program.catalogs.execution.callables;
+            let static_valid = callables
+                .descriptor(descriptor)
+                .is_some_and(|selected| selected.contract == contract);
+            let runtime_valid = self.is_registered_runtime_callable(contract, descriptor);
+            if callables.contract(contract).is_none() || (!static_valid && !runtime_valid) {
+                return Err(malformed());
+            }
         }
         Ok(scalar)
     }

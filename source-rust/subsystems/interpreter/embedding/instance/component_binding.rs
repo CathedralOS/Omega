@@ -26,6 +26,8 @@ pub struct TerminalComponentBinding<'host, 'artifact> {
     required_imports: Vec<BoundaryMachineId>, // Sorted import closure demanded by `selected.candidate()`.
     bindings: BoundarySlots<TerminalImportBinding<'host>>, // Moved into the child instance while `pending` is active.
     storage_resolver: Option<std::rc::Rc<dyn crate::TerminalProviderStorageResolver + 'host>>,
+    runtime_callable_dispatcher:
+        Option<std::rc::Rc<dyn crate::TerminalRuntimeCallableDispatcher + 'host>>,
     components: ComponentBindings<'host, 'artifact>, // Nested component bindings; moved with `bindings` during a call.
     pending: Option<PendingComponent<'host, 'artifact>>, // At most one active invocation per component binding.
     synchronization_verified: bool, // Cleared whenever bindings or nested components change.
@@ -94,6 +96,7 @@ impl<'host, 'artifact> TerminalComponentBinding<'host, 'artifact> {
             required_imports: requirements.imports,
             bindings: BoundarySlots::new(),
             storage_resolver: None,
+            runtime_callable_dispatcher: None,
             components: BoundarySlots::new(),
             pending: None,
             synchronization_verified: false,
@@ -210,6 +213,18 @@ impl<'host, 'artifact> TerminalComponentBinding<'host, 'artifact> {
             return Err("component provider storage resolver is active or already bound".into());
         }
         self.storage_resolver = Some(resolver);
+        self.synchronization_verified = false;
+        Ok(())
+    }
+
+    pub fn bind_runtime_callable_dispatcher(
+        &mut self,
+        dispatcher: std::rc::Rc<impl crate::TerminalRuntimeCallableDispatcher + 'host>,
+    ) -> Result<(), String> {
+        if self.pending.is_some() || self.runtime_callable_dispatcher.is_some() {
+            return Err("component runtime callable dispatcher is active or already bound".into());
+        }
+        self.runtime_callable_dispatcher = Some(dispatcher);
         self.synchronization_verified = false;
         Ok(())
     }
@@ -372,6 +387,7 @@ impl<'host, 'artifact> TerminalComponentBinding<'host, 'artifact> {
         // duration of this call; `acknowledge` moves them back when it finishes.
         instance.bindings = std::mem::take(&mut self.bindings);
         instance.storage_resolver = self.storage_resolver.clone();
+        instance.runtime_callable_dispatcher = self.runtime_callable_dispatcher.clone();
         instance.components = std::mem::take(&mut self.components);
         self.pending = Some(PendingComponent {
             caller,

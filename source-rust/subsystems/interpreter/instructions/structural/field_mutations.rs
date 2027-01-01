@@ -209,8 +209,9 @@ impl TerminalExecution<'_> {
             .is_some()
         {
             matches!((member.field_type.scalar_type(), &source),
-                (Some(ScalarType::Callable(_)), TerminalScalarValue::Callable { contract, .. })
-                    if source.selected_machine(&module.execution.callables, *contract).is_some()
+                (Some(ScalarType::Callable(_)), TerminalScalarValue::Callable { contract, descriptor })
+                    if (source.selected_machine(&module.execution.callables, *contract).is_some()
+                        || self.is_registered_runtime_callable(*contract, *descriptor))
                         && sites.admits_descriptor(module, self.current_machine, operation.id, *contract))
         } else {
             member.field_type.scalar_type() == Some(source.scalar_type())

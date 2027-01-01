@@ -82,6 +82,62 @@ pub fn wasm_provider_export_name(
     }
 }
 
+/// Derives the deterministic native Mach-O, ELF, or PE export symbol name for
+/// a `Build::export_provider` operation from its closed `TerminalModule`
+/// schema declaration, schema application, and member name.
+///
+/// The 16-hex-char BLAKE3 suffix binds the exact `(schema_declaration,
+/// schema_application, member_name)` tuple so distinct traits or packages with
+/// matching member spellings never collide, and both emission and runtime
+/// verification compute the exact symbol name from the verified `TerminalModule`
+/// alone.
+pub fn native_provider_export_symbol(
+    profile: TargetProfile,
+    schema_declaration: &str,
+    schema_application: &str,
+    member_name: &str,
+) -> Result<Vec<u8>, &'static str> {
+    if schema_declaration.is_empty() || schema_declaration.contains('\0') {
+        return Err("native provider export schema declaration must be nonempty and NUL-free");
+    }
+    if schema_application.is_empty() || schema_application.contains('\0') {
+        return Err("native provider export requirement application must be nonempty and NUL-free");
+    }
+    if member_name.is_empty() || member_name.contains('\0') {
+        return Err("native provider export member name must be nonempty and NUL-free");
+    }
+    let prefix = match profile.native_target().object_format {
+        ObjectFormat::MachO => "___omega_provider_",
+        ObjectFormat::Elf | ObjectFormat::Coff => "__omega_provider_",
+        ObjectFormat::WasmModule | ObjectFormat::WasmComponent | ObjectFormat::AlphaTape => {
+            return Err("native provider export symbol requires an ELF, Mach-O, or PE target");
+        }
+    };
+    let mut encoder =
+        crate::digest_encoder::DomainDigestEncoder::new(b"omega.native-provider-export.v1");
+    encoder.bytes(schema_declaration.as_bytes());
+    encoder.bytes(schema_application.as_bytes());
+    encoder.bytes(member_name.as_bytes());
+    let digest = encoder.finish();
+
+    let mut symbol = String::with_capacity(prefix.len() + member_name.len() + 1 + 16);
+    symbol.push_str(prefix);
+    for byte in member_name.bytes() {
+        if byte.is_ascii_alphanumeric() || byte == b'_' {
+            symbol.push(byte as char);
+        } else {
+            symbol.push('_');
+        }
+    }
+    symbol.push('_');
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    for byte in &digest[..8] {
+        symbol.push(HEX[(byte >> 4) as usize] as char);
+        symbol.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    Ok(symbol.into_bytes())
+}
+
 #[derive(Debug, Clone)]
 pub enum ExecutableImageEmissionRequest {
     Direct {

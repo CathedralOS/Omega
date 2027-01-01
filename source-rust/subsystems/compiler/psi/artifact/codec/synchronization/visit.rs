@@ -125,6 +125,57 @@ pub fn visit_at(
     visit_inventory(module, entry, true, record);
 }
 
+pub(super) struct CatalogLocalAdmission {
+    static_descriptors_local: bool,
+    has_static_descriptors: bool,
+    provider_loader_contracts: Box<[semantic_vocabulary::CallableContractId]>,
+}
+
+impl CatalogLocalAdmission {
+    pub(super) fn inspect(module: &TerminalModule) -> Self {
+        let descriptors = &module.execution.callables.descriptors;
+        let has_static_descriptors = !descriptors.is_empty();
+        let static_descriptors_local = if !has_static_descriptors {
+            true
+        } else {
+            let mut ids: Vec<_> = module.machines.iter().map(|machine| machine.id).collect();
+            if !ids.is_sorted() {
+                ids.sort_unstable();
+            }
+            descriptors
+                .iter()
+                .all(|descriptor| ids.binary_search(&descriptor.machine).is_ok())
+        };
+        let mut contracts = Vec::new();
+        for boundary in &module.interfaces.boundary_machines {
+            if let Some(terminal_semantics::HostedProviderLoaderShape {
+                operations:
+                    terminal_semantics::ProviderOperationsShape::CallableRecord { operations, .. },
+                ..
+            }) = terminal_semantics::hosted_provider_loader(module, boundary)
+            {
+                for operation in operations.iter() {
+                    contracts.push(operation.contract_id);
+                }
+            }
+        }
+        contracts.sort_unstable();
+        contracts.dedup();
+        Self {
+            static_descriptors_local,
+            has_static_descriptors,
+            provider_loader_contracts: contracts.into_boxed_slice(),
+        }
+    }
+
+    pub(super) fn admits(&self, contract: Option<semantic_vocabulary::CallableContractId>) -> bool {
+        self.static_descriptors_local
+            && (self.has_static_descriptors
+                || contract
+                    .is_some_and(|id| self.provider_loader_contracts.binary_search(&id).is_ok()))
+    }
+}
+
 pub(super) fn visit_inventory(
     module: &TerminalModule,
     entry: Option<TargetMachineCallable>,
@@ -144,16 +195,11 @@ pub(super) fn visit_inventory(
         &mut |row| record(None, row),
     );
     // Compute the catalog obligation once, and only for modules with
-    // indirect calls. Every possible descriptor must select a local body.
-    let local = std::cell::LazyCell::new(|| {
-        let mut ids: Vec<_> = module.machines.iter().map(|machine| machine.id).collect();
-        ids.sort_unstable();
-        let descriptors = &module.execution.callables.descriptors;
-        !descriptors.is_empty()
-            && descriptors
-                .iter()
-                .all(|descriptor| ids.binary_search(&descriptor.machine).is_ok())
-    });
+    // indirect calls. Every static descriptor must select a local body, and
+    // an empty static catalog is only admitted for contracts produced by an
+    // authenticated `{omega}/language/core/types/provider.omg`
+    // `ProviderLoader::load_provider` boundary.
+    let catalog_admission = std::cell::LazyCell::new(|| CatalogLocalAdmission::inspect(module));
     for (index, machine) in module.machines.iter().enumerate() {
         let dormant = serial && closure.as_ref().is_some_and(|seen| !seen[index]);
         emit_machine_rows(
@@ -161,7 +207,7 @@ pub(super) fn visit_inventory(
             machine,
             serial,
             dormant,
-            || *local,
+            |contract| catalog_admission.admits(contract),
             || *transfer,
             &mut |owner, row| record(Some(owner), row),
         );
@@ -210,7 +256,7 @@ pub(super) fn emit_machine_rows<'a>(
     machine: &'a terminal_psi::TerminalMachine,
     serial: bool,
     dormant: bool,
-    local: impl Fn() -> bool,
+    local: impl Fn(Option<semantic_vocabulary::CallableContractId>) -> bool,
     transfer: impl Fn() -> bool,
     record: &mut impl FnMut(&'a terminal_psi::TerminalMachine, SynchronizationRow),
 ) {
@@ -244,11 +290,17 @@ pub(super) fn emit_machine_rows<'a>(
                 row @ (Other(_) | AddressBorrow | MutabilityUpgrade | MayBlock | CallerTransfer
                 | Atomic(_) | Fence(_) | CatalogCall | BoundaryCall(_) | ProcessExit(_)) => row,
             };
+            let call_contract =
+                if let OperationKind::CallMachine { contract, .. } = instruction.kind {
+                    Some(contract)
+                } else {
+                    None
+                };
             record(
                 machine,
                 if matches!(row, Other(125 | 126)) && transfer() {
                     CallerTransfer
-                } else if row == CatalogCall && !local() {
+                } else if row == CatalogCall && !local(call_contract) {
                     Other(111)
                 } else {
                     row

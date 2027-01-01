@@ -155,7 +155,15 @@ impl TerminalExecution<'_> {
             });
         }
         if let Some(result) = result.as_structural() {
-            if !result.projected_qualifications.is_empty()
+            let allows_projected_aggregate = match &boundary.result {
+                BoundaryMachineResult::Structural(expected) => {
+                    result.projected_qualifications.as_slice()
+                        == expected.projected_qualifications.as_slice()
+                        && self.supports_boundary_aggregate_result(boundary, result)
+                }
+                BoundaryMachineResult::Unit | BoundaryMachineResult::Scalar(_) => false,
+            };
+            if (!result.projected_qualifications.is_empty() && !allows_projected_aggregate)
                 || (!result.claims.is_empty()
                     && result.multiplicity != StructuralMultiplicity::Linear)
                 || self.structural_values.contains_key(&result.place)
@@ -324,8 +332,12 @@ impl TerminalExecution<'_> {
             })
     }
 
-    fn supports_aggregate_result(&self, result: &terminal_psi::StructuralOperationResult) -> bool {
-        if !result.projected_qualifications.is_empty()
+    fn supports_aggregate_result_shape(
+        &self,
+        result: &terminal_psi::StructuralOperationResult,
+        allow_projected_qualifications: bool,
+    ) -> bool {
+        if (!allow_projected_qualifications && !result.projected_qualifications.is_empty())
             || (!result.claims.is_empty() && result.multiplicity != StructuralMultiplicity::Linear)
         {
             return false;
@@ -351,7 +363,7 @@ impl TerminalExecution<'_> {
         // nor locate a returned reference in an input. Keep the published
         // lifetime debts; spatial reference returns use their existing
         // captured/reference completion instead of fresh byte contents.
-        self.supports_aggregate_result(result)
+        self.supports_aggregate_result_shape(result, true)
             && terminal_semantics::boundary_result_lifetimes(
                 &self.program.catalogs.types.structural_types,
                 boundary,
@@ -511,11 +523,11 @@ impl TerminalExecution<'_> {
             ) if declaration.structural_type == expected.structural_type
                 && declaration.multiplicity == expected.multiplicity
                 && declaration.qualifications == expected.qualifications
-                && declaration.projected_qualifications.is_empty()
-                && expected.projected_qualifications.is_empty()
-                && self.supports_aggregate_result(declaration) =>
+                && declaration.projected_qualifications.as_slice()
+                    == expected.projected_qualifications.as_slice()
+                && self.supports_aggregate_result_shape(declaration, true) =>
             {
-                self.publish_aggregate(declaration, value)?;
+                self.publish_boundary_aggregate(declaration, value)?;
             }
             (
                 OperationResult::Structural(declaration),

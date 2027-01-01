@@ -36,9 +36,10 @@ struct Projection {
     bindings: Bindings,
     // Per occurrence, in traversal order, including dormant and repeated exits.
     exits: Vec<(u64, u64)>,
-    entry: u64,        // Installed entry machine ID; must appear in `bodies`.
-    catalog: Vec<u64>, // Populated iff any body contains a `(111, 10)` catalog call.
-    bodies: Vec<Body>, // One entry per module machine, in exact module roster order.
+    entry: u64,                     // Installed entry machine ID; must appear in `bodies`.
+    catalog: Vec<u64>,              // Populated iff any body contains a `(111, 10)` catalog call.
+    runtime_provider_catalog: bool, // True iff module declares an authenticated `ProviderLoader` boundary.
+    bodies: Vec<Body>,              // One entry per module machine, in exact module roster order.
     dormant_portable_crossings: bool, // Strictly verified by `dormant_portable_provider_calls`.
 }
 
@@ -283,9 +284,14 @@ impl Projection {
         } else {
             self.catalog.is_empty()
         };
+        let expected_runtime_provider_catalog =
+            module.interfaces.boundary_machines.iter().any(|boundary| {
+                terminal_semantics::hosted_provider_loader(module, boundary).is_some()
+            });
         complete
             && exits.next().is_none()
             && same_catalog
+            && self.runtime_provider_catalog == expected_runtime_provider_catalog
             && used_count == self.bindings.len()
             && self.bodies == expected
     }
@@ -386,7 +392,8 @@ impl Projection {
                 return Err(invalid);
             }
         }
-        if present == self.catalog.is_empty()
+        if (present && self.catalog.is_empty() && !self.runtime_provider_catalog)
+            || (!present && !self.catalog.is_empty())
             || !self
                 .catalog
                 .iter()
@@ -617,10 +624,16 @@ fn finish_capture(
     } else {
         Vec::new()
     };
+    let runtime_provider_catalog = module
+        .interfaces
+        .boundary_machines
+        .iter()
+        .any(|boundary| terminal_semantics::hosted_provider_loader(module, boundary).is_some());
     complete.then_some(Projection {
         bindings,
         exits,
         catalog,
+        runtime_provider_catalog,
         entry: entry.get(),
         bodies,
         dormant_portable_crossings,
@@ -744,6 +757,7 @@ mod tests {
             exits: vec![],
             entry: 42,
             catalog: vec![],
+            runtime_provider_catalog: false,
             dormant_portable_crossings: false,
             bodies: vec![
                 Body {

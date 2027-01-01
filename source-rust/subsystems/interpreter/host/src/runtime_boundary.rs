@@ -30,6 +30,7 @@ fn bare_request(
         clock: None,
         program_launch: TerminalProgramLaunchDelegation::Unprovided,
         compiler_invocation: TerminalCompilerInvocationDelegation::Unprovided,
+        provider_loader: Default::default(),
         guest_arguments: Vec::new(),
         containment: None,
     }

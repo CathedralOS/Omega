@@ -43,6 +43,7 @@ pub mod operational_dependencies;
 #[path = "calls/owned_activation/owned_activation.rs"]
 pub mod owned_activation;
 pub mod program_launcher;
+pub mod provider_loader;
 
 /// Whether one call's scalar actuals establish the exact extent indices of
 /// its structural actual. Parameter identities stay local to each machine;

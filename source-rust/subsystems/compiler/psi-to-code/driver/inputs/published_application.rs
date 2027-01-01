@@ -625,16 +625,14 @@ fn resolve_saved_shared_library_roots(
             }
         }
     }
-    if profile.is_wasm() {
-        for export in &module.interfaces.provider_exports {
-            export.check_members(module).map_err(|reason| {
-                refuse(format!(
-                    "shared library provider export is invalid for target `{target_name}`: {reason}"
-                ))
-            })?;
-            for member in &export.members {
-                roots.insert(member.machine);
-            }
+    for export in &module.interfaces.provider_exports {
+        export.check_members(module).map_err(|reason| {
+            refuse(format!(
+                "shared library provider export is invalid for target `{target_name}`: {reason}"
+            ))
+        })?;
+        for member in &export.members {
+            roots.insert(member.machine);
         }
     }
     let mut roots = roots.into_vec();

@@ -40,6 +40,12 @@ pub use host_imports::program_launch::{
     DEFAULT_RUNTIME_PROGRAM_TIMEOUT_MS, MAX_RUNTIME_PROGRAM_TIMEOUT_MS, RuntimeProgramGrant,
     RuntimeProgramLaunchTable, TerminalProgramLaunchDelegation,
 };
+pub use host_imports::provider_loader::{
+    LoadedHostProvider, ProviderInvokeError, ProviderLoadHostError, ProviderLoadHostRequest,
+    ProviderLoaderHost, ProviderOperationContract, ProviderRetirementReport,
+    TerminalProviderLoaderDelegation, invoke_verified_psi_scalar_export,
+    native_provider_realization_identity,
+};
 
 #[derive(Clone, Copy, Default)]
 pub enum TerminalDomainExitDelegation {
@@ -136,6 +142,7 @@ pub struct TerminalRuntimeRequest<'program> {
     pub clock: Option<TerminalClockEnvironment>,
     pub program_launch: TerminalProgramLaunchDelegation,
     pub compiler_invocation: TerminalCompilerInvocationDelegation<'program>,
+    pub provider_loader: TerminalProviderLoaderDelegation,
     pub guest_arguments: Vec<std::sync::Arc<str>>,
     /// `None` runs an artifact this host trusts; see [`TerminalRuntimeContainment`].
     pub containment: Option<TerminalRuntimeContainment<'program>>,
@@ -462,6 +469,9 @@ pub(crate) fn execute_installed_with_analysis<'program>(
     if matches!(mode, ObservationMode::Stream | ObservationMode::Outputs) {
         instance.stop_recording_effects();
     }
+    let target_profile = request
+        .target
+        .and_then(|name| target::TargetProfile::from_canonical_target_name(name).ok());
     let host = HostContext::new(
         request.standard_input,
         request.clock,
@@ -472,6 +482,8 @@ pub(crate) fn execute_installed_with_analysis<'program>(
     .with_output_limits(request.output_limits)
     .with_program_launch(request.program_launch)
     .with_compiler_invocation(request.compiler_invocation)
+    .with_provider_loader(request.provider_loader)
+    .with_target_profile(target_profile)
     .with_guest_arguments(request.guest_arguments)
     .with_stream_to_host_stdio(stream_to_host_stdio)
     .with_allocation_account(request.containment.map(|containment| containment.account));
@@ -637,6 +649,11 @@ fn require_containable(
     if request.compiler_invocation.is_granted() {
         return Err(refuse(
             "an untrusted guest cannot access host CompilerInvocation",
+        ));
+    }
+    if request.provider_loader.is_granted() {
+        return Err(refuse(
+            "an untrusted guest cannot access host ProviderLoader",
         ));
     }
     if !matches!(
@@ -1018,6 +1035,7 @@ mod containment_tests {
             clock: None,
             program_launch: TerminalProgramLaunchDelegation::Unprovided,
             compiler_invocation: TerminalCompilerInvocationDelegation::Unprovided,
+            provider_loader: TerminalProviderLoaderDelegation::Unprovided,
             guest_arguments: Vec::new(),
             containment: Some(containment),
         }

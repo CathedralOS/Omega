@@ -57,10 +57,20 @@ impl TerminalExecution<'_> {
         result: &terminal_psi::StructuralOperationResult,
         aggregate: TerminalAggregateValue,
     ) -> Result<(), TerminalInterpretError> {
+        if !result.projected_qualifications.is_empty() {
+            return Err(malformed());
+        }
+        self.publish_boundary_aggregate(result, aggregate)
+    }
+
+    pub(crate) fn publish_boundary_aggregate(
+        &mut self,
+        result: &terminal_psi::StructuralOperationResult,
+        aggregate: TerminalAggregateValue,
+    ) -> Result<(), TerminalInterpretError> {
         if aggregate.structural_type != result.structural_type
             || self.structural_values.contains_key(&result.place)
             || self.scalar_array_values.contains_key(&result.place)
-            || !result.projected_qualifications.is_empty()
             || (!result.claims.is_empty() && result.multiplicity != StructuralMultiplicity::Linear)
             || self
                 .structural_declaration(result.structural_type)?
@@ -70,12 +80,13 @@ impl TerminalExecution<'_> {
             return Err(malformed());
         }
         let mut cursor = self.local_structural_identities.cursor();
-        let value = TerminalStructuralValue::minted(
+        let mut value = TerminalStructuralValue::minted(
             self.local_structural_identities
                 .allocate_staged(&mut cursor)?,
             result.structural_type,
             result.qualifications.to_vec(),
         );
+        value.projected_qualifications = result.projected_qualifications.to_vec();
         let mut storage = ConstructorStorage::new(self.account.as_ref());
         self.stage_structural_result_contents(
             result.place,

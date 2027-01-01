@@ -1539,7 +1539,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                                 self.store_scalar(operation, TerminalScalarValue::Callable { contract: selected.contract, descriptor })?
                             }
                             OperationKind::CallMachine { .. } => {
-                                self.execute_call_machine(operation, program)?
+                                self.execute_call_machine(operation, program, handler)?
                             }
                             OperationKind::WriteOnlyPrimitiveStore {
                                 destination,
