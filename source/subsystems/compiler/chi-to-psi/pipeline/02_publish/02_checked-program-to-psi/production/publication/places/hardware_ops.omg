@@ -65,7 +65,7 @@ machine expected_register_arg_type(
         arg_ordinal == 0u8 && (catalog_tag == |call_ops|::TAG_MSR_READ || catalog_tag == |call_ops|::TAG_MSR_WRITE || catalog_tag == |call_ops|::TAG_MSR_ENTRY_WRITE) ->
             |typed_table|::TYPE_U32,
         arg_ordinal == 1u8 && catalog_tag == |call_ops|::TAG_MSR_WRITE -> |typed_table|::TYPE_U64,
-        arg_ordinal == 0u8 && high_byte == 1u16 -> |typed_table|::TYPE_U64,
+        arg_ordinal == 0u8 && high_byte == 1u16 && |call_ops|::sysreg_is_writable((catalog_tag & 0x00ffu16) as u8) -> |typed_table|::TYPE_U64,
         _ -> 0u32
     };
     outcome
@@ -86,6 +86,27 @@ machine read_arg_ssa_id(
                 true -> 0u32,
                 false -> value_id
             }
+        }
+    };
+    outcome
+}
+
+// Matches an expected lowered result `type_id` by unit identity or canonical
+// underlying `ScalarType` so domain-qualified scalar results publish cleanly
+// while mismatched widths, signs, or non-scalar carriers fail closed.
+machine result_type_matches_expected(
+    typed: @|typed_table|::LoweredTypes,
+    actual_type_id: u32,
+    expected_type_id: u32
+) -> bool8 {
+    let outcome: bool8 = match {
+        expected_type_id == 0u32 -> false,
+        expected_type_id == |typed_table|::TYPE_UNIT -> actual_type_id == |typed_table|::TYPE_UNIT,
+        actual_type_id == expected_type_id -> true,
+        _ -> {
+            let actual_scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, actual_type_id);
+            let expected_scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, expected_type_id);
+            |storage|::value_scalar(actual_scalar) && |storage|::value_scalar(expected_scalar) && |scalar_body|::same_type(actual_scalar, expected_scalar)
         }
     };
     outcome
@@ -218,7 +239,7 @@ public machine emit_register_access_op(
                 info.operand_shape == |call_ops|::SHAPE_TWO_VALUES || info.operand_shape == |call_ops|::SHAPE_MSR_ENTRY_TARGET -> 2u64,
                 _ -> 255u64
             };
-            match !info.known || info.descriptor_table || expected_result_type == 0u32 || (instruction.type_id as u32) != expected_result_type
+            match !info.known || info.descriptor_table || !result_type_matches_expected(typed, instruction.type_id as u32, expected_result_type)
                     || (instruction.selection != 0u32) != info.requires_service || instruction.imm_u64 != expected_arg_count {
                 true -> invalid,
                 false -> {
@@ -464,8 +485,8 @@ public machine emit_descriptor_op(
             }
         },
         wire_tag == |packed_desc|::OP_READ_TASK_REGISTER -> {
-            let service_id: u64 = match sub_tag == 0u8 && entries == 0u16 && result_type_id == |typed_table|::TYPE_U16 && instruction.imm_u64 == 0u64
-                    && instruction.selection != 0u32 {
+            let service_id: u64 = match sub_tag == 0u8 && entries == 0u16 && result_type_matches_expected(typed, result_type_id, |typed_table|::TYPE_U16)
+                    && instruction.imm_u64 == 0u64 && instruction.selection != 0u32 {
                 true -> |boundary_calls|::register_service(resolved, instruction.selection, @mutable workspace.boundaries, @mutable workspace.input),
                 false -> 0u64
             };
@@ -489,8 +510,11 @@ public machine emit_descriptor_op(
             }
         },
         wire_tag == |packed_desc|::OP_READ_SEGMENT_SELECTOR -> {
-            let service_id: u64 = match sub_tag <= |packed_desc|::SEGMENT_REG_GS && entries == 0u16 && result_type_id == |typed_table|::TYPE_U16
-                    && instruction.imm_u64 == 0u64 && instruction.selection != 0u32 {
+            let service_id: u64 = match sub_tag <= |packed_desc|::SEGMENT_REG_GS && entries == 0u16 && result_type_matches_expected(
+                    typed,
+                    result_type_id,
+                    |typed_table|::TYPE_U16
+                ) && instruction.imm_u64 == 0u64 && instruction.selection != 0u32 {
                 true -> |boundary_calls|::register_service(resolved, instruction.selection, @mutable workspace.boundaries, @mutable workspace.input),
                 false -> 0u64
             };
@@ -522,8 +546,8 @@ public machine emit_descriptor_op(
             let selector_id: u64 = lookup_typed_scalar_arg(typed, arenas, selector_ssa, |typed_table|::TYPE_U16);
             let entries_u64: u64 = entries as u64;
             let header_ok: bool8 = sub_tag == 0u8 && entries_u64 >= |packed_desc|::MIN_TASK_GDT_ENTRIES && entries_u64 <= |packed_desc|::X86_GDT_DESCRIPTOR_LIMIT
-                && result_type_id == |typed_table|::TYPE_U8 && instruction.imm_u64 == 4u64 && instruction.selection != 0u32 && gdt_ssa != 0u32
-                && ts_ssa != 0u32 && selector_id != 0u64 && scratch_ssa != 0u32;
+                && result_type_matches_expected(typed, result_type_id, |typed_table|::TYPE_U8) && instruction.imm_u64 == 4u64 && instruction.selection != 0u32
+                && gdt_ssa != 0u32 && ts_ssa != 0u32 && selector_id != 0u64 && scratch_ssa != 0u32;
             let service_id: u64 = match header_ok {
                 true -> |boundary_calls|::register_service(resolved, instruction.selection, @mutable workspace.boundaries, @mutable workspace.input),
                 false -> 0u64
