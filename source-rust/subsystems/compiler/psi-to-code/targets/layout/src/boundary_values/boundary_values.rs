@@ -28,11 +28,11 @@ use semantic_vocabulary::{
 };
 use target::NativeTarget;
 use terminal_psi::layouts::record_storage::{
-    StorageGeometryError, foreign_opaque_carrier, foreign_record_storage,
+    StorageGeometryError, foreign_opaque_carrier, foreign_record_storage, foreign_sum_storage,
 };
 use terminal_psi::{
-    StructuralFieldDeclaration, StructuralFieldType, StructuralRecordStorage, StructuralTypeShape,
-    TerminalModule,
+    StructuralCaseDeclaration, StructuralFieldDeclaration, StructuralFieldType,
+    StructuralRecordStorage, StructuralSumStorage, StructuralTypeShape, TerminalModule,
 };
 
 pub const BOUNDARY_VALUE_SHAPE_CAPACITY: usize = 256;
@@ -293,6 +293,23 @@ impl BoundaryValueLayout {
                 let fields = recipes.fields.span_or_empty(*fields);
                 self.record(recipes, name, fields, storage.as_ref())
             }
+            BoundaryValueRecipe::TargetSum {
+                name,
+                tag_byte_offset,
+                tag_byte_size,
+                fields,
+                storage,
+            } => {
+                let fields = recipes.fields.span_or_empty(*fields);
+                self.target_sum(
+                    recipes,
+                    name,
+                    *tag_byte_offset,
+                    *tag_byte_size,
+                    fields,
+                    storage,
+                )
+            }
             BoundaryValueRecipe::Opaque {
                 name,
                 carrier_name,
@@ -407,6 +424,98 @@ impl BoundaryValueLayout {
         } else {
             ValueShape::integer(u32::from(size), alignment)
         };
+        if self.fields.len().saturating_add(record_fields.len()) > BOUNDARY_VALUE_FIELD_CAPACITY {
+            return Err(format!(
+                "boundary signature exceeds the normalized field capacity of {BOUNDARY_VALUE_FIELD_CAPACITY}"
+            ));
+        }
+        let first_field =
+            u16::try_from(self.fields.len()).expect("boundary field capacity fits u16");
+        let field_count = u16::try_from(record_fields.len())
+            .map_err(|_| format!("data `{name}` has more than 65535 boundary fields"))?;
+        self.fields.extend(record_fields);
+        let root = abi_boundary_shape(
+            &mut self.shapes,
+            BoundaryValueClass::Record {
+                first_field,
+                field_count,
+            },
+            &abi,
+        )?;
+        Ok((abi, root))
+    }
+
+    fn target_sum(
+        &mut self,
+        recipes: &BoundaryValueRecipes,
+        name: &str,
+        tag_byte_offset: u64,
+        tag_byte_size: u64,
+        fields: &[BoundaryFieldRecipe],
+        storage: &BoundaryRecordStorage,
+    ) -> Result<(ValueShape, u16), String> {
+        if storage.byte_size == 0 {
+            return Err(format!(
+                "zero-sized data `{name}` cannot cross a boundary by value"
+            ));
+        }
+        if storage.byte_alignment == 0 || !storage.byte_alignment.is_power_of_two() {
+            return Err(format!(
+                "data `{name}` boundary alignment ({}) is not a nonzero power of two",
+                storage.byte_alignment
+            ));
+        }
+        if !(1..=8).contains(&tag_byte_size)
+            || tag_byte_offset
+                .checked_add(tag_byte_size)
+                .is_none_or(|end| end > storage.byte_size)
+        {
+            return Err(format!(
+                "data `{name}` tag placement exceeds its boundary storage"
+            ));
+        }
+        let size = u16::try_from(storage.byte_size)
+            .map_err(|_| format!("data `{name}` boundary shape exceeds 65535 bytes"))?;
+        let alignment = u16::try_from(storage.byte_alignment)
+            .map_err(|_| format!("data `{name}` boundary alignment exceeds 65535 bytes"))?;
+        let tag_offset = u16::try_from(tag_byte_offset)
+            .map_err(|_| format!("data `{name}` tag offset exceeds 65535 bytes"))?;
+        let tag_size_u16 = u16::try_from(tag_byte_size)
+            .map_err(|_| format!("data `{name}` tag size exceeds 65535 bytes"))?;
+        let (_, tag_root) = self.append_abi(
+            BoundaryValueClass::Integer,
+            ValueShape::integer(u32::from(tag_size_u16), tag_size_u16.clamp(1, 8)),
+        )?;
+        let mut record_fields = Vec::with_capacity(fields.len() + 1);
+        // Emit the integer tag first so HFA candidacy is unconditionally poisoned
+        // and overlapping case fields merge per target psABI eightbyte rules.
+        record_fields.push(BoundaryValueField {
+            shape: tag_root,
+            byte_offset: tag_offset,
+        });
+        for field in fields {
+            let field_offset = field.byte_offset.ok_or_else(|| {
+                format!("data `{name}` target sum field requires an explicit byte offset")
+            })?;
+            let (shape, field_root) = self.value_type(recipes, field.value)?;
+            let field_end = field_offset
+                .checked_add(u64::from(shape.byte_size))
+                .ok_or_else(|| format!("data `{name}` boundary layout overflows"))?;
+            if field_end > storage.byte_size {
+                return Err(format!(
+                    "data `{name}` field extent ({field_end} bytes) exceeds authored sum storage size ({} bytes)",
+                    storage.byte_size
+                ));
+            }
+            record_fields.push(BoundaryValueField {
+                shape: field_root,
+                byte_offset: u16::try_from(field_offset)
+                    .map_err(|_| format!("data `{name}` field offset exceeds 65535 bytes"))?,
+            });
+        }
+        // Tagged sums carry an integer tag and overlaid case payloads, so they
+        // never classify as a homogeneous float aggregate.
+        let abi = ValueShape::integer(u32::from(size), alignment);
         if self.fields.len().saturating_add(record_fields.len()) > BOUNDARY_VALUE_FIELD_CAPACITY {
             return Err(format!(
                 "boundary signature exceeds the normalized field capacity of {BOUNDARY_VALUE_FIELD_CAPACITY}"
@@ -682,9 +791,18 @@ where
             StructuralTypeShape::Record { fields, storage } => {
                 self.record(structural_type, declaration.identity, fields, *storage)?
             }
-            StructuralTypeShape::Sum { .. }
-            | StructuralTypeShape::Mixed { .. }
-            | StructuralTypeShape::TargetSum { .. } => {
+            StructuralTypeShape::TargetSum {
+                fields,
+                cases,
+                storage,
+            } => self.target_sum(
+                structural_type,
+                declaration.identity,
+                fields,
+                cases,
+                storage,
+            )?,
+            StructuralTypeShape::Sum { .. } | StructuralTypeShape::Mixed { .. } => {
                 // The tag is storage supplied by the sum representation.
                 // It need not occur as a declared scalar in this program.
                 let Some(ScalarType::Integer(tag)) = declaration
@@ -713,12 +831,86 @@ where
             } => fields.is_empty(),
             BoundaryValueRecipe::Absent
             | BoundaryValueRecipe::Record { .. }
+            | BoundaryValueRecipe::TargetSum { .. }
             | BoundaryValueRecipe::Integer { .. }
             | BoundaryValueRecipe::Float { .. }
             | BoundaryValueRecipe::Reference { .. }
             | BoundaryValueRecipe::FixedArray { .. }
             | BoundaryValueRecipe::Opaque { .. } => false,
         }
+    }
+
+    fn field_value_recipe(
+        &mut self,
+        field: &StructuralFieldDeclaration,
+        storage: Option<&semantic_vocabulary::AuthoredFieldStorage>,
+        skip_unstored_zero_sized: bool,
+    ) -> Result<Option<Handle<BoundaryValueRecipe>>, String> {
+        let value = match storage.and_then(|storage| storage.stored_scalar()) {
+            Some(scalar) => self.scalar(scalar)?,
+            None => match &field.field_type {
+                StructuralFieldType::Structural(child) => {
+                    let child_recipe = self.value(*child)?;
+                    if skip_unstored_zero_sized
+                        && storage.is_none()
+                        && self.is_zero_sized_record(child_recipe)
+                    {
+                        return Ok(None);
+                    }
+                    child_recipe
+                }
+                StructuralFieldType::Scalar(_)
+                | StructuralFieldType::Atomic(_)
+                | StructuralFieldType::AtomicBoundedInteger(_)
+                | StructuralFieldType::BoundedInteger(_)
+                | StructuralFieldType::RefinedScalar(_)
+                | StructuralFieldType::IeeeFloat(_) => self.scalar(
+                    field
+                        .field_type
+                        .scalar_type()
+                        .ok_or("boundary scalar field lost its carrier")?,
+                )?,
+                StructuralFieldType::ByteSequence(_)
+                | StructuralFieldType::PredicateByteSequence { .. } => self
+                    .recipes
+                    .values
+                    .insert(BoundaryValueRecipe::Reference { descriptor: true }),
+                StructuralFieldType::Erased { .. } => {
+                    return Err("boundary field has no executable storage recipe".into());
+                }
+            },
+        };
+        let value = if let Some(element_stride) =
+            storage.and_then(|storage| storage.element_stride())
+        {
+            match self.recipes.values.get(value) {
+                BoundaryValueRecipe::FixedArray {
+                    element, length, ..
+                } => {
+                    let element = *element;
+                    let length = *length;
+                    self.recipes.values.insert(BoundaryValueRecipe::FixedArray {
+                        element,
+                        length,
+                        element_stride: Some(element_stride),
+                    })
+                }
+                BoundaryValueRecipe::Absent
+                | BoundaryValueRecipe::Integer { .. }
+                | BoundaryValueRecipe::Float { .. }
+                | BoundaryValueRecipe::Reference { .. }
+                | BoundaryValueRecipe::Record { .. }
+                | BoundaryValueRecipe::TargetSum { .. }
+                | BoundaryValueRecipe::Opaque { .. } => {
+                    return Err(
+                        "authored repeated-field stride applies only to fixed-array fields".into(),
+                    );
+                }
+            }
+        } else {
+            value
+        };
+        Ok(Some(value))
     }
 
     fn record(
@@ -732,66 +924,8 @@ where
         let mut recipes = Vec::with_capacity(fields.len());
         for field in fields.iter().filter(|field| !field.relevance.is_erased()) {
             let storage = selected.field_ref(field)?;
-            let value = match storage.and_then(|storage| storage.stored_scalar()) {
-                Some(scalar) => self.scalar(scalar)?,
-                None => match &field.field_type {
-                    StructuralFieldType::Structural(child) => {
-                        let child_recipe = self.value(*child)?;
-                        if storage.is_none() && self.is_zero_sized_record(child_recipe) {
-                            continue;
-                        }
-                        child_recipe
-                    }
-                    StructuralFieldType::Scalar(_)
-                    | StructuralFieldType::Atomic(_)
-                    | StructuralFieldType::AtomicBoundedInteger(_)
-                    | StructuralFieldType::BoundedInteger(_)
-                    | StructuralFieldType::RefinedScalar(_)
-                    | StructuralFieldType::IeeeFloat(_) => self.scalar(
-                        field
-                            .field_type
-                            .scalar_type()
-                            .ok_or("boundary scalar field lost its carrier")?,
-                    )?,
-                    StructuralFieldType::ByteSequence(_)
-                    | StructuralFieldType::PredicateByteSequence { .. } => self
-                        .recipes
-                        .values
-                        .insert(BoundaryValueRecipe::Reference { descriptor: true }),
-                    StructuralFieldType::Erased { .. } => {
-                        return Err("boundary field has no executable storage recipe".into());
-                    }
-                },
-            };
-            let value = if let Some(element_stride) =
-                storage.and_then(|storage| storage.element_stride())
-            {
-                match self.recipes.values.get(value) {
-                    BoundaryValueRecipe::FixedArray {
-                        element, length, ..
-                    } => {
-                        let element = *element;
-                        let length = *length;
-                        self.recipes.values.insert(BoundaryValueRecipe::FixedArray {
-                            element,
-                            length,
-                            element_stride: Some(element_stride),
-                        })
-                    }
-                    BoundaryValueRecipe::Absent
-                    | BoundaryValueRecipe::Integer { .. }
-                    | BoundaryValueRecipe::Float { .. }
-                    | BoundaryValueRecipe::Reference { .. }
-                    | BoundaryValueRecipe::Record { .. }
-                    | BoundaryValueRecipe::Opaque { .. } => {
-                        return Err(
-                            "authored repeated-field stride applies only to fixed-array fields"
-                                .into(),
-                        );
-                    }
-                }
-            } else {
-                value
+            let Some(value) = self.field_value_recipe(field, storage, true)? else {
+                continue;
             };
             let byte_offset = storage
                 .map(|storage| {
@@ -815,6 +949,67 @@ where
                 byte_size: storage.byte_size,
                 byte_alignment: storage.byte_alignment,
             }),
+        })
+    }
+
+    fn target_sum(
+        &mut self,
+        sum: StructuralTypeId,
+        identity: terminal_psi::TerminalIdentityIndex,
+        fields: &[StructuralFieldDeclaration],
+        cases: &[StructuralCaseDeclaration],
+        storage: &StructuralSumStorage,
+    ) -> Result<BoundaryValueRecipe, String> {
+        let selected = foreign_sum_storage(self.module, sum, storage, self.target)?;
+        let total_fields = fields.len() + cases.iter().map(|case| case.fields.len()).sum::<usize>();
+        let mut recipes = Vec::with_capacity(total_fields);
+        for (ordinal, field) in fields
+            .iter()
+            .filter(|field| !field.relevance.is_erased())
+            .enumerate()
+        {
+            let (byte_offset, field_storage) =
+                selected.common_field_offset_and_storage(ordinal, field)?;
+            let value = self
+                .field_value_recipe(field, field_storage, false)?
+                .ok_or("target sum common field has no boundary recipe")?;
+            recipes.push(BoundaryFieldRecipe {
+                value,
+                byte_offset: Some(byte_offset),
+            });
+        }
+        for (case_ordinal, case) in cases.iter().enumerate() {
+            for (field_ordinal, field) in case
+                .fields
+                .iter()
+                .filter(|field| !field.relevance.is_erased())
+                .enumerate()
+            {
+                let (byte_offset, field_storage) =
+                    selected.case_field_offset_and_storage(case_ordinal, field_ordinal, field)?;
+                let value = self
+                    .field_value_recipe(field, field_storage, false)?
+                    .ok_or("target sum case field has no boundary recipe")?;
+                recipes.push(BoundaryFieldRecipe {
+                    value,
+                    byte_offset: Some(byte_offset),
+                });
+            }
+        }
+        Ok(BoundaryValueRecipe::TargetSum {
+            name: self
+                .module
+                .identities
+                .text(identity)
+                .ok_or("boundary sum lost its declaration identity")?
+                .into(),
+            tag_byte_offset: selected.tag_byte_offset,
+            tag_byte_size: selected.tag_byte_size,
+            fields: self.recipes.fields.insert_many(recipes),
+            storage: BoundaryRecordStorage {
+                byte_size: selected.storage.byte_size,
+                byte_alignment: selected.storage.byte_alignment,
+            },
         })
     }
 }
@@ -1673,6 +1868,377 @@ mod tests {
                     BoundaryValueLayout::new(target).value_type(local_recipes.recipes(), root)
                 })
                 .expect_err("invalid strided repeated field must fail closed");
+            assert!(
+                error.contains(expected_fragment),
+                "expected `{expected_fragment}` in `{error}`"
+            );
+        }
+    }
+
+    #[test]
+    fn laid_out_target_sum_recipes_classify_across_abis_and_reject_invalid_forms() {
+        use calling_conventions::{CallingPolicy, SystemVEightbyteClass, ValueClass};
+        use semantic_vocabulary::{
+            AuthoredBitFragment, AuthoredBitFragments, AuthoredFieldStorage, AuthoredRecordStorage,
+            StructuralCaseId,
+        };
+        use terminal_psi::{
+            LayoutApplicationId, StructuralCaseDeclaration, StructuralSumStorage,
+            TargetLayoutApplication, TargetLayoutFieldStorage, TargetLayoutRealization,
+            TargetLayoutSchemaArgument, TargetTaggedLayout,
+        };
+
+        let mut types = StorageTypes::new();
+        let make_field = |types: &mut StorageTypes,
+                          name: &str,
+                          field_type: StructuralFieldType,
+                          storage: Option<AuthoredFieldStorage>| {
+            types.field_count += 1;
+            StructuralFieldDeclaration {
+                declaration_identity: Default::default(),
+                inline_carrier: None,
+                id: StructuralFieldId::new(types.field_count).expect("field id"),
+                identity: types.identities.intern(name),
+                relevance: BindingRelevance::Relevant,
+                field_type,
+                storage,
+            }
+        };
+
+        let make_case = |types: &mut StorageTypes,
+                         id: u64,
+                         name: &str,
+                         fields: Vec<StructuralFieldDeclaration>| {
+            StructuralCaseDeclaration {
+                declaration_identity: Default::default(),
+                id: StructuralCaseId::new(id).unwrap(),
+                identity: types.identities.intern(name),
+                fields,
+            }
+        };
+
+        // 1. 8B TargetSum: u8 tag at 0, f32 payload at 4 (eightbyte 0 -> INTEGER on SysV, never HFA).
+        let f32_field = make_field(
+            &mut types,
+            "Sum8::val",
+            StructuralFieldType::IeeeFloat(IeeeFloatFormat::Binary32),
+            Some(AuthoredFieldStorage::Direct { byte_offset: 4 }),
+        );
+        let sum8_geom = layout_plans::ConventionalSumGeometry {
+            tag_byte_offset: 0,
+            tag: layout_plans::StorageGeometry {
+                byte_size: 1,
+                byte_alignment: 1,
+            },
+            storage: layout_plans::StorageGeometry {
+                byte_size: 8,
+                byte_alignment: 4,
+            },
+            common_field_offsets: Vec::new(),
+            payload_byte_offset: 4,
+            case_field_offsets: vec![Vec::new(), vec![4]],
+            discriminant: layout_plans::SumDiscriminantEncoding::Tagged,
+            case_tag_values: Some(vec![0, 1]),
+        };
+        let sum8_cases = vec![
+            make_case(&mut types, 1, "Sum8::Empty", Vec::new()),
+            make_case(&mut types, 2, "Sum8::Float", vec![f32_field]),
+        ];
+        let sum8 = types.insert(
+            "Sum8",
+            StructuralTypeShape::TargetSum {
+                fields: Vec::new(),
+                cases: sum8_cases,
+                storage: StructuralSumStorage::Resolved(std::sync::Arc::new(sum8_geom)),
+            },
+        );
+
+        // 2. 16B TargetSum (Target realization): u8 tag at 0, f64 payload at 8 -> [INTEGER, SSE] on SysV!
+        let f64_field = make_field(
+            &mut types,
+            "Sum16Float::val",
+            StructuralFieldType::IeeeFloat(IeeeFloatFormat::Binary64),
+            None,
+        );
+        let f64_field_id = f64_field.id;
+        let sum16_float_cases = vec![
+            make_case(&mut types, 1, "Sum16Float::None", Vec::new()),
+            make_case(&mut types, 2, "Sum16Float::Some", vec![f64_field]),
+        ];
+        let sum16_float = types.insert(
+            "Sum16Float",
+            StructuralTypeShape::TargetSum {
+                fields: Vec::new(),
+                cases: sum16_float_cases,
+                storage: StructuralSumStorage::Target(LayoutApplicationId(1)),
+            },
+        );
+
+        // 3. 16B TargetSum with overlaid f64 and u64 at offset 8 -> INTEGER dominates SSE on SysV.
+        let mixed_f64 = make_field(
+            &mut types,
+            "Sum16Mixed::f",
+            StructuralFieldType::IeeeFloat(IeeeFloatFormat::Binary64),
+            Some(AuthoredFieldStorage::Direct { byte_offset: 8 }),
+        );
+        let mixed_u64 = make_field(
+            &mut types,
+            "Sum16Mixed::u",
+            StructuralFieldType::Scalar(unsigned(64)),
+            Some(AuthoredFieldStorage::Direct { byte_offset: 8 }),
+        );
+        let sum16_mixed_geom = layout_plans::ConventionalSumGeometry {
+            tag_byte_offset: 0,
+            tag: layout_plans::StorageGeometry {
+                byte_size: 1,
+                byte_alignment: 1,
+            },
+            storage: layout_plans::StorageGeometry {
+                byte_size: 16,
+                byte_alignment: 8,
+            },
+            common_field_offsets: Vec::new(),
+            payload_byte_offset: 8,
+            case_field_offsets: vec![vec![8], vec![8]],
+            discriminant: layout_plans::SumDiscriminantEncoding::Tagged,
+            case_tag_values: Some(vec![0, 1]),
+        };
+        let sum16_mixed_cases = vec![
+            make_case(&mut types, 1, "Sum16Mixed::F", vec![mixed_f64]),
+            make_case(&mut types, 2, "Sum16Mixed::U", vec![mixed_u64]),
+        ];
+        let sum16_mixed = types.insert(
+            "Sum16Mixed",
+            StructuralTypeShape::TargetSum {
+                fields: Vec::new(),
+                cases: sum16_mixed_cases,
+                storage: StructuralSumStorage::Resolved(std::sync::Arc::new(sum16_mixed_geom)),
+            },
+        );
+
+        // Negative 1: bare Sum with payload still rejects.
+        let bare_payload = make_field(
+            &mut types,
+            "BareSum::x",
+            StructuralFieldType::Scalar(unsigned(32)),
+            None,
+        );
+        let bare_sum_cases = vec![
+            make_case(&mut types, 1, "BareSum::A", Vec::new()),
+            make_case(&mut types, 2, "BareSum::B", vec![bare_payload]),
+        ];
+        let bare_sum = types.insert(
+            "BareSum",
+            StructuralTypeShape::Sum {
+                cases: bare_sum_cases,
+            },
+        );
+
+        // Negative 2: TargetSum missing target realization rejects.
+        let missing_sum = types.insert(
+            "MissingSum",
+            StructuralTypeShape::TargetSum {
+                fields: Vec::new(),
+                cases: Vec::new(),
+                storage: StructuralSumStorage::Target(LayoutApplicationId(99)),
+            },
+        );
+
+        // Negative 3: TargetSum with Fragmented payload field rejects.
+        let frag_field = make_field(
+            &mut types,
+            "FragSum::x",
+            StructuralFieldType::Scalar(unsigned(16)),
+            Some(AuthoredFieldStorage::Fragmented(AuthoredBitFragments::new(
+                [AuthoredBitFragment {
+                    container_byte_offset: 2,
+                    container_width_bits: 8,
+                    destination_lsb: 0,
+                    source_lsb: 0,
+                    width: 8,
+                }],
+            ))),
+        );
+        let frag_geom = layout_plans::ConventionalSumGeometry {
+            tag_byte_offset: 0,
+            tag: layout_plans::StorageGeometry {
+                byte_size: 1,
+                byte_alignment: 1,
+            },
+            storage: layout_plans::StorageGeometry {
+                byte_size: 8,
+                byte_alignment: 4,
+            },
+            common_field_offsets: Vec::new(),
+            payload_byte_offset: 2,
+            case_field_offsets: vec![vec![2]],
+            discriminant: layout_plans::SumDiscriminantEncoding::Tagged,
+            case_tag_values: Some(vec![0]),
+        };
+        let frag_cases = vec![make_case(&mut types, 1, "FragSum::A", vec![frag_field])];
+        let frag_sum = types.insert(
+            "FragSum",
+            StructuralTypeShape::TargetSum {
+                fields: Vec::new(),
+                cases: frag_cases,
+                storage: StructuralSumStorage::Resolved(std::sync::Arc::new(frag_geom)),
+            },
+        );
+
+        // Negative 4: recursive by-value TargetSum rejects.
+        let recursive_id =
+            StructuralTypeId::new(types.module.types.structural_types.len() as u64 + 1).unwrap();
+        let rec_field = make_field(
+            &mut types,
+            "RecSum::self_ref",
+            StructuralFieldType::Structural(recursive_id),
+            Some(AuthoredFieldStorage::Direct { byte_offset: 8 }),
+        );
+        let rec_geom = layout_plans::ConventionalSumGeometry {
+            tag_byte_offset: 0,
+            tag: layout_plans::StorageGeometry {
+                byte_size: 1,
+                byte_alignment: 1,
+            },
+            storage: layout_plans::StorageGeometry {
+                byte_size: 16,
+                byte_alignment: 8,
+            },
+            common_field_offsets: Vec::new(),
+            payload_byte_offset: 8,
+            case_field_offsets: vec![vec![8]],
+            discriminant: layout_plans::SumDiscriminantEncoding::Tagged,
+            case_tag_values: Some(vec![0]),
+        };
+        let rec_cases = vec![make_case(&mut types, 1, "RecSum::A", vec![rec_field])];
+        let rec_sum = types.insert(
+            "RecSum",
+            StructuralTypeShape::TargetSum {
+                fields: Vec::new(),
+                cases: rec_cases,
+                storage: StructuralSumStorage::Resolved(std::sync::Arc::new(rec_geom)),
+            },
+        );
+
+        let mut module = types.finish();
+        module
+            .layouts
+            .target_layout_applications
+            .push(TargetLayoutApplication {
+                id: LayoutApplicationId(1),
+                record: sum16_float,
+                schema: sum16_float,
+                policy_identity: Default::default(),
+                plan_identity: Default::default(),
+                target_inputs: Vec::new(),
+                realizations: vec![TargetLayoutRealization {
+                    schema_argument: TargetLayoutSchemaArgument {
+                        abi_version: 1,
+                        fields: Vec::new(),
+                        retired_field_identities: Vec::new(),
+                    },
+                    target: "linux_x86_64".into(),
+                    pointer_size: 8,
+                    pointer_alignment: 8,
+                    case_tag_size: 1,
+                    case_tag_alignment: 1,
+                    little_endian: true,
+                    storage: AuthoredRecordStorage {
+                        byte_size: 16,
+                        byte_alignment: 8,
+                    },
+                    fields: vec![TargetLayoutFieldStorage {
+                        field: f64_field_id,
+                        storage: AuthoredFieldStorage::Direct { byte_offset: 8 },
+                    }],
+                    tagged: Some(TargetTaggedLayout {
+                        tag_byte_offset: 0,
+                        tag_byte_size: 1,
+                        cases: Vec::new(),
+                    }),
+                    overlay_members: Vec::new(),
+                }],
+            });
+
+        let mut recipes = TerminalBoundaryRecipes::new(&module, "linux_x86_64", &no_extent);
+        let r_sum8 = recipes.value(sum8).unwrap();
+        let r_sum16_float = recipes.value(sum16_float).unwrap();
+        let r_sum16_mixed = recipes.value(sum16_mixed).unwrap();
+
+        let mut layout = BoundaryValueLayout::new(target::TargetProfile::LinuxX64.native_target());
+        let (_, root_sum8) = layout.value_type(recipes.recipes(), r_sum8).unwrap();
+        let (_, root_sum16_float) = layout.value_type(recipes.recipes(), r_sum16_float).unwrap();
+        let (_, root_sum16_mixed) = layout.value_type(recipes.recipes(), r_sum16_mixed).unwrap();
+        let graph = layout.graph();
+
+        // Sum8: tag(0,1) + f32(4,4) -> INTEGER on SysV/Win64/AAPCS64, IntegerAggregate on DarwinAapcs64.
+        assert_eq!(
+            graph
+                .classify(root_sum8, CallingPolicy::SystemVAMD64)
+                .unwrap(),
+            ValueShape::integer(8, 4)
+        );
+        assert_eq!(
+            graph.classify(root_sum8, CallingPolicy::Aapcs64).unwrap(),
+            ValueShape::integer(8, 4)
+        );
+        assert_eq!(
+            graph
+                .classify(root_sum8, CallingPolicy::DarwinAapcs64)
+                .unwrap(),
+            ValueShape::integer_aggregate(8, 4)
+        );
+        assert_eq!(
+            graph
+                .classify(root_sum8, CallingPolicy::MicrosoftX64)
+                .unwrap(),
+            ValueShape::integer(8, 4)
+        );
+
+        // Sum16Float: tag(0,1) + f64(8,8) -> [INTEGER, SSE] on SysV, never HFA on AAPCS64!
+        assert_eq!(
+            graph
+                .classify(root_sum16_float, CallingPolicy::SystemVAMD64)
+                .unwrap(),
+            ValueShape {
+                class: ValueClass::SystemVAggregate {
+                    first: SystemVEightbyteClass::Integer,
+                    second: SystemVEightbyteClass::Sse,
+                },
+                byte_size: 16,
+                alignment: 8,
+            }
+        );
+        assert_eq!(
+            graph
+                .classify(root_sum16_float, CallingPolicy::Aapcs64)
+                .unwrap(),
+            ValueShape::integer(16, 8)
+        );
+        assert_eq!(
+            graph
+                .classify(root_sum16_float, CallingPolicy::MicrosoftX64)
+                .unwrap(),
+            ValueShape::integer(16, 8)
+        );
+
+        // Sum16Mixed: tag(0,1) + f64(8,8) + u64(8,8) -> INTEGER on SysV.
+        assert_eq!(
+            graph
+                .classify(root_sum16_mixed, CallingPolicy::SystemVAMD64)
+                .unwrap(),
+            ValueShape::integer(16, 8)
+        );
+
+        // Negative twins fail closed.
+        for (subject, expected_fragment) in [
+            (bare_sum, "case data is not yet classifiable"),
+            (missing_sum, "no exact target layout application"),
+            (frag_sum, "fragmented"),
+            (rec_sum, "recursive by-value"),
+        ] {
+            let mut local = TerminalBoundaryRecipes::new(&module, "linux_x86_64", &no_extent);
+            let error = local.value(subject).unwrap_err();
             assert!(
                 error.contains(expected_fragment),
                 "expected `{expected_fragment}` in `{error}`"

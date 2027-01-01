@@ -1840,3 +1840,135 @@ fn strided_fixed_arrays_classify_and_plan_across_host_calling_policies() {
             .is_err()
     );
 }
+
+#[test]
+fn laid_out_target_sums_classify_and_plan_across_host_calling_policies() {
+    use calling_conventions::{
+        BoundaryValueClass, BoundaryValueField, BoundaryValueGraph, BoundaryValueShape,
+        CallSignature, CallingPolicy, SystemVEightbyteClass, ValueClass, ValueShape,
+        evaluate_ordinary_boundary_entry_plan,
+    };
+
+    // Positive 1: 16B TargetSum with u8 tag at 0 and f64 payload at 8 ->
+    // SysV [INTEGER, SSE], AAPCS64 Integer (never HFA), DarwinAapcs64 IntegerAggregate, Win64 Integer.
+    let sum16_float_shapes = [
+        BoundaryValueShape {
+            class: BoundaryValueClass::Integer,
+            byte_size: 1,
+            alignment: 1,
+        },
+        BoundaryValueShape {
+            class: BoundaryValueClass::Float,
+            byte_size: 8,
+            alignment: 8,
+        },
+        BoundaryValueShape {
+            class: BoundaryValueClass::Record {
+                first_field: 0,
+                field_count: 2,
+            },
+            byte_size: 16,
+            alignment: 8,
+        },
+    ];
+    let sum16_float_fields = [
+        BoundaryValueField {
+            shape: 0,
+            byte_offset: 0,
+        },
+        BoundaryValueField {
+            shape: 1,
+            byte_offset: 8,
+        },
+    ];
+    let sum16_float_graph = BoundaryValueGraph {
+        shapes: &sum16_float_shapes,
+        fields: &sum16_float_fields,
+    };
+    for (policy, expected) in [
+        (CallingPolicy::MicrosoftX64, ValueShape::integer(16, 8)),
+        (CallingPolicy::Aapcs64, ValueShape::integer(16, 8)),
+        (
+            CallingPolicy::DarwinAapcs64,
+            ValueShape::integer_aggregate(16, 8),
+        ),
+        (
+            CallingPolicy::SystemVAMD64,
+            ValueShape {
+                class: ValueClass::SystemVAggregate {
+                    first: SystemVEightbyteClass::Integer,
+                    second: SystemVEightbyteClass::Sse,
+                },
+                byte_size: 16,
+                alignment: 8,
+            },
+        ),
+    ] {
+        let classified = sum16_float_graph.classify(2, policy).unwrap();
+        assert_eq!(classified, expected, "{policy:?}");
+        sum16_float_graph
+            .validate_abi_shape(2, classified, policy)
+            .unwrap();
+        evaluate_ordinary_boundary_entry_plan(
+            policy,
+            &CallSignature {
+                parameters: vec![classified],
+                result: Some(classified),
+            },
+        )
+        .unwrap();
+    }
+
+    // Negative twin: 8B TargetSum with u8 tag at 0 + f32 at 4 must NEVER classify as SSE or HFA.
+    let sum8_shapes = [
+        BoundaryValueShape {
+            class: BoundaryValueClass::Integer,
+            byte_size: 1,
+            alignment: 1,
+        },
+        BoundaryValueShape {
+            class: BoundaryValueClass::Float,
+            byte_size: 4,
+            alignment: 4,
+        },
+        BoundaryValueShape {
+            class: BoundaryValueClass::Record {
+                first_field: 0,
+                field_count: 2,
+            },
+            byte_size: 8,
+            alignment: 4,
+        },
+    ];
+    let sum8_fields = [
+        BoundaryValueField {
+            shape: 0,
+            byte_offset: 0,
+        },
+        BoundaryValueField {
+            shape: 1,
+            byte_offset: 4,
+        },
+    ];
+    let sum8_graph = BoundaryValueGraph {
+        shapes: &sum8_shapes,
+        fields: &sum8_fields,
+    };
+    assert_eq!(
+        sum8_graph.classify(2, CallingPolicy::SystemVAMD64).unwrap(),
+        ValueShape::integer(8, 4)
+    );
+    assert_eq!(
+        sum8_graph.classify(2, CallingPolicy::Aapcs64).unwrap(),
+        ValueShape::integer(8, 4)
+    );
+    assert!(
+        sum8_graph
+            .validate_abi_shape(
+                2,
+                ValueShape::homogeneous_float_aggregate(4, 2),
+                CallingPolicy::Aapcs64,
+            )
+            .is_err()
+    );
+}

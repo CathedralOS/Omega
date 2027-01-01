@@ -622,6 +622,123 @@ public machine test_records_hfa_arrays_and_opaque_remapping(
                         0u8
                     );
                     assert_true(err_owner.error == |boundary_values|::BV_ERR_OVERFLOW);
+
+                    // Laid-out TargetSum: positive and negative twins.
+                    // 0: f32, 1: f64, 2: u64,
+                    // 3: 8B TargetSum (u8 tag@0, f32@4) -> INTEGER, 2 emitted fields, never HFA
+                    // 4: 16B TargetSum (u8 tag@0, f64@8) -> INTEGER, 2 emitted fields
+                    // 5: 16B TargetSum (u8 tag@0, f64@8, u64@8 overlaid) -> INTEGER, 3 emitted fields
+                    // 6: Negative: invalid tag width 0 -> BV_ERR_INVALID_TAG
+                    // 7: Negative: tag exceeds storage -> BV_ERR_INVALID_TAG
+                    // 8: Negative: payload field exceeds storage -> BV_ERR_OVERFLOW
+                    // 9: Negative: payload field missing explicit offset -> BV_ERR_INVALID_TAG
+                    let sum_recipes: [|boundary_values|::BoundaryValueRecipe; 10] = [
+                        |boundary_values|::recipe_float(4u16),
+                        |boundary_values|::recipe_float(8u16),
+                        |boundary_values|::recipe_integer(8u16),
+                        |boundary_values|::recipe_target_sum(0u64, 1u64, 0u16, 1u16, 8u64, 4u64),
+                        |boundary_values|::recipe_target_sum(0u64, 1u64, 1u16, 1u16, 16u64, 8u64),
+                        |boundary_values|::recipe_target_sum(0u64, 1u64, 1u16, 2u16, 16u64, 8u64),
+                        |boundary_values|::recipe_target_sum(0u64, 0u64, 0u16, 0u16, 8u64, 4u64),
+                        |boundary_values|::recipe_target_sum(8u64, 1u64, 0u16, 0u16, 8u64, 4u64),
+                        |boundary_values|::recipe_target_sum(0u64, 1u64, 3u16, 1u16, 8u64, 4u64),
+                        |boundary_values|::recipe_target_sum(0u64, 1u64, 4u16, 1u16, 8u64, 4u64)
+                    ];
+                    let sum_fields: [|boundary_values|::BoundaryFieldRecipe; 5] = [
+                        |boundary_values|::BoundaryFieldRecipe { value: 0u16, has_byte_offset: true, byte_offset: 4u64 },
+                        |boundary_values|::BoundaryFieldRecipe { value: 1u16, has_byte_offset: true, byte_offset: 8u64 },
+                        |boundary_values|::BoundaryFieldRecipe { value: 2u16, has_byte_offset: true, byte_offset: 8u64 },
+                        |boundary_values|::BoundaryFieldRecipe { value: 1u16, has_byte_offset: true, byte_offset: 4u64 },
+                        |boundary_values|::BoundaryFieldRecipe { value: 0u16, has_byte_offset: false, byte_offset: 0u64 }
+                    ];
+                    header_a = |boundary_values|::init_boundary_layout_header(|target_profile|::target_linux_x64());
+                    let sum8_ok: |boundary_values|::ValueTypeResult = |boundary_values|::layout_value_type_slice(
+                        @mutable header_a,
+                        @mutable bufs.shapes_a[..],
+                        @mutable bufs.fields_a[..],
+                        @mutable bufs.opaques_a[..],
+                        @mutable bufs.field_scratch[..],
+                        @sum_recipes[..],
+                        @sum_fields[..],
+                        3u16,
+                        0u8
+                    );
+                    assert_true(sum8_ok.error == |boundary_values|::BV_OK && sum8_ok.shape.class_kind == |vocabulary|::VAL_CLASS_INTEGER && sum8_ok.shape.byte_size == 8u32
+                        && sum8_ok.shape.alignment == 4u16 && header_a.field_len == 2u64);
+                    let sum16_ok: |boundary_values|::ValueTypeResult = |boundary_values|::layout_value_type_slice(
+                        @mutable header_a,
+                        @mutable bufs.shapes_a[..],
+                        @mutable bufs.fields_a[..],
+                        @mutable bufs.opaques_a[..],
+                        @mutable bufs.field_scratch[..],
+                        @sum_recipes[..],
+                        @sum_fields[..],
+                        4u16,
+                        0u8
+                    );
+                    assert_true(sum16_ok.error == |boundary_values|::BV_OK && sum16_ok.shape.class_kind == |vocabulary|::VAL_CLASS_INTEGER && sum16_ok.shape.byte_size == 16u32
+                        && sum16_ok.shape.alignment == 8u16);
+                    let sum16_overlaid_ok: |boundary_values|::ValueTypeResult = |boundary_values|::layout_value_type_slice(
+                        @mutable header_a,
+                        @mutable bufs.shapes_a[..],
+                        @mutable bufs.fields_a[..],
+                        @mutable bufs.opaques_a[..],
+                        @mutable bufs.field_scratch[..],
+                        @sum_recipes[..],
+                        @sum_fields[..],
+                        5u16,
+                        0u8
+                    );
+                    assert_true(sum16_overlaid_ok.error == |boundary_values|::BV_OK && sum16_overlaid_ok.shape.class_kind == |vocabulary|::VAL_CLASS_INTEGER
+                        && sum16_overlaid_ok.shape.byte_size == 16u32 && sum16_overlaid_ok.shape.alignment == 8u16);
+                    let sum_bad_tag_zero: |boundary_values|::ValueTypeResult = |boundary_values|::layout_value_type_slice(
+                        @mutable header_a,
+                        @mutable bufs.shapes_a[..],
+                        @mutable bufs.fields_a[..],
+                        @mutable bufs.opaques_a[..],
+                        @mutable bufs.field_scratch[..],
+                        @sum_recipes[..],
+                        @sum_fields[..],
+                        6u16,
+                        0u8
+                    );
+                    assert_true(sum_bad_tag_zero.error == |boundary_values|::BV_ERR_INVALID_TAG);
+                    let sum_bad_tag_oob: |boundary_values|::ValueTypeResult = |boundary_values|::layout_value_type_slice(
+                        @mutable header_a,
+                        @mutable bufs.shapes_a[..],
+                        @mutable bufs.fields_a[..],
+                        @mutable bufs.opaques_a[..],
+                        @mutable bufs.field_scratch[..],
+                        @sum_recipes[..],
+                        @sum_fields[..],
+                        7u16,
+                        0u8
+                    );
+                    assert_true(sum_bad_tag_oob.error == |boundary_values|::BV_ERR_INVALID_TAG);
+                    let sum_bad_field_oob: |boundary_values|::ValueTypeResult = |boundary_values|::layout_value_type_slice(
+                        @mutable header_a,
+                        @mutable bufs.shapes_a[..],
+                        @mutable bufs.fields_a[..],
+                        @mutable bufs.opaques_a[..],
+                        @mutable bufs.field_scratch[..],
+                        @sum_recipes[..],
+                        @sum_fields[..],
+                        8u16,
+                        0u8
+                    );
+                    assert_true(sum_bad_field_oob.error == |boundary_values|::BV_ERR_OVERFLOW);
+                    let sum_bad_field_unplaced: |boundary_values|::ValueTypeResult = |boundary_values|::layout_value_type_slice(
+                        @mutable header_a,
+                        @mutable bufs.shapes_a[..],
+                        @mutable bufs.fields_a[..],
+                        @mutable bufs.opaques_a[..],
+                        @mutable bufs.field_scratch[..],
+                        @sum_recipes[..],
+                        @sum_fields[..],
+                        9u16,
+                        0u8
+                    );
+                    assert_true(sum_bad_field_unplaced.error == |boundary_values|::BV_ERR_INVALID_TAG);
                 },
                 _ -> {
                     crash Trap;

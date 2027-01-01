@@ -669,3 +669,182 @@ fn wide_boundary_records_visit_every_child_in_field_order() {
         }
     }
 }
+
+#[test]
+fn target_sum_extent_dependencies_walk_common_and_case_fields_and_fail_closed() {
+    use semantic_vocabulary::{
+        AuthoredBitFragment, AuthoredBitFragments, IntegerSign, IntegerType, StructuralCaseId,
+    };
+    use terminal_psi::{StructuralCaseDeclaration, StructuralSumStorage, TargetTaggedLayout};
+
+    let mut module = array_module();
+    let second_extent = ScalarApplicationId::new(2).unwrap();
+    module.types.structural_types.push(declaration(
+        3,
+        StructuralTypeShape::FixedArray {
+            element: identity(1),
+            length: ArrayExtent::Application(second_extent),
+        },
+    ));
+    let common_field = StructuralFieldId::new(10).unwrap();
+    let case_field = StructuralFieldId::new(11).unwrap();
+    let sum_id = identity(4);
+    let application = terminal_psi::LayoutApplicationId(9);
+    let make_field = |id, child| StructuralFieldDeclaration {
+        declaration_identity: Default::default(),
+        id,
+        identity: TerminalIdentityIndex::ABSENT,
+        inline_carrier: None,
+        relevance: terminal_psi::BindingRelevance::Relevant,
+        field_type: StructuralFieldType::Structural(child),
+        storage: None,
+    };
+    let common = vec![make_field(common_field, identity(2))];
+    let cases = vec![
+        StructuralCaseDeclaration {
+            declaration_identity: Default::default(),
+            id: StructuralCaseId::new(1).unwrap(),
+            identity: TerminalIdentityIndex::ABSENT,
+            fields: Vec::new(),
+        },
+        StructuralCaseDeclaration {
+            declaration_identity: Default::default(),
+            id: StructuralCaseId::new(2).unwrap(),
+            identity: TerminalIdentityIndex::ABSENT,
+            fields: vec![make_field(case_field, identity(3))],
+        },
+    ];
+    module.types.structural_types.push(declaration(
+        4,
+        StructuralTypeShape::TargetSum {
+            fields: common.clone(),
+            cases: cases.clone(),
+            storage: StructuralSumStorage::Target(application),
+        },
+    ));
+    module
+        .layouts
+        .target_layout_applications
+        .push(TargetLayoutApplication {
+            id: application,
+            record: sum_id,
+            schema: sum_id,
+            policy_identity: TerminalIdentityIndex::ABSENT,
+            plan_identity: TerminalIdentityIndex::ABSENT,
+            target_inputs: Vec::new(),
+            realizations: vec![TargetLayoutRealization {
+                schema_argument: TargetLayoutSchemaArgument {
+                    abi_version: 1,
+                    fields: Vec::new(),
+                    retired_field_identities: Vec::new(),
+                },
+                target: "linux_x86_64".into(),
+                pointer_size: 8,
+                pointer_alignment: 8,
+                case_tag_size: 1,
+                case_tag_alignment: 1,
+                little_endian: true,
+                storage: AuthoredRecordStorage {
+                    byte_size: 16,
+                    byte_alignment: 8,
+                },
+                fields: vec![
+                    TargetLayoutFieldStorage {
+                        field: common_field,
+                        storage: AuthoredFieldStorage::Direct { byte_offset: 1 },
+                    },
+                    TargetLayoutFieldStorage {
+                        field: case_field,
+                        storage: AuthoredFieldStorage::Direct { byte_offset: 8 },
+                    },
+                ],
+                tagged: Some(TargetTaggedLayout {
+                    tag_byte_offset: 0,
+                    tag_byte_size: 1,
+                    cases: Vec::new(),
+                }),
+                overlay_members: Vec::new(),
+            }],
+        });
+
+    // Positive: collects extents from both common fields and case payloads.
+    assert_eq!(
+        foreign_storage_extent_dependencies(&module, [sum_id], "linux_x86_64").unwrap(),
+        [ScalarApplicationId::new(1).unwrap(), second_extent]
+    );
+
+    // Positive: target stored-scalar override skips following that child's extent.
+    module.layouts.target_layout_applications[0].realizations[0].fields[1].storage =
+        AuthoredFieldStorage::Scalar {
+            byte_offset: 8,
+            stored_scalar: Some(ScalarType::Integer(
+                IntegerType::new(IntegerSign::Unsigned, 32).unwrap(),
+            )),
+        };
+    assert_eq!(
+        foreign_storage_extent_dependencies(&module, [sum_id], "linux_x86_64").unwrap(),
+        [ScalarApplicationId::new(1).unwrap()]
+    );
+    module.layouts.target_layout_applications[0].realizations[0].fields[1].storage =
+        AuthoredFieldStorage::Direct { byte_offset: 8 };
+
+    // Negative: missing target realization rejects.
+    assert!(
+        foreign_storage_extent_dependencies(&module, [sum_id], "windows_x86_64")
+            .unwrap_err()
+            .contains("no layout for its selected target")
+    );
+
+    // Negative: Fragmented payload field rejects.
+    module.layouts.target_layout_applications[0].realizations[0].fields[1].storage =
+        AuthoredFieldStorage::Fragmented(AuthoredBitFragments::new([AuthoredBitFragment {
+            container_byte_offset: 8,
+            container_width_bits: 8,
+            destination_lsb: 0,
+            source_lsb: 0,
+            width: 8,
+        }]));
+    assert!(
+        foreign_storage_extent_dependencies(&module, [sum_id], "linux_x86_64")
+            .unwrap_err()
+            .contains("fragmented")
+    );
+    module.layouts.target_layout_applications[0].realizations[0].fields[1].storage =
+        AuthoredFieldStorage::Direct { byte_offset: 8 };
+
+    // Negative: recursive by-value TargetSum payload rejects.
+    let StructuralTypeShape::TargetSum {
+        cases: sum_cases, ..
+    } = &mut module.types.structural_types[3].shape
+    else {
+        unreachable!()
+    };
+    sum_cases[1].fields[0].field_type = StructuralFieldType::Structural(sum_id);
+    assert!(
+        foreign_storage_extent_dependencies(&module, [sum_id], "linux_x86_64")
+            .unwrap_err()
+            .contains("recursive by-value")
+    );
+
+    // Negative: bare unlaid-out Sum and Mixed with payloads still reject.
+    module.types.structural_types.push(declaration(
+        5,
+        StructuralTypeShape::Sum {
+            cases: cases.clone(),
+        },
+    ));
+    module.types.structural_types.push(declaration(
+        6,
+        StructuralTypeShape::Mixed {
+            fields: common,
+            cases,
+        },
+    ));
+    for bare in [identity(5), identity(6)] {
+        assert!(
+            foreign_storage_extent_dependencies(&module, [bare], "linux_x86_64")
+                .unwrap_err()
+                .contains("case data is not yet classifiable")
+        );
+    }
+}
