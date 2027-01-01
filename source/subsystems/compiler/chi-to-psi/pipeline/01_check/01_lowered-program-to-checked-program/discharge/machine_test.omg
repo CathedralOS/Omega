@@ -9350,3 +9350,251 @@ machine test_cross_wave_callee_effect_cache_handoff_twins()
         };
     }
 }
+
+public trait SnapshotReturnTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine snapshot_field(
+    field: u64,
+    arena: @mutable |sa|::SymbolicPropArena,
+    place: u64,
+    integer: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let path: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: field }];
+    |sa|::symbolic_arena_intern_scalar_field_or_extent(arena, |st|::SCALAR_KIND_INTEGER_FIELD, |st|::PLACE_VERSION_CURRENT, 0u8, place, integer, @path[..])
+}
+
+// The outer match returns the original record on failure. The inner match
+// either keeps the count or advances it after testing the remaining space.
+machine snapshot_extent(
+    arena: @mutable |sa|::SymbolicPropArena,
+    place: u64,
+    integer: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let empty: [|sa|::PathSegmentRow; 0] = [];
+    |sa|::symbolic_arena_intern_scalar_field_or_extent(arena, |st|::SCALAR_KIND_VIEW_EXTENT, |st|::PLACE_VERSION_CURRENT, 0u8, place, integer, @empty[..])
+}
+
+// A failure returns the input counts. On success each count can stay put or
+// advance independently. Only the member guard differs between the twins.
+machine snapshot_count_paths(
+    arena: @mutable |sa|::SymbolicPropArena,
+    field: u64,
+    extent: u32,
+    strict: bool8
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let integer: u32 = intern_u64_ity(arena);
+    let returned: u32 = snapshot_field(field, arena, 1u64, integer);
+    let current: u32 = snapshot_field(field, arena, 2u64, integer);
+    let advanced: u32 = snapshot_field(field, arena, 3u64, integer);
+    let bound: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, current, extent);
+    let guard: u32 = match strict {
+        true -> |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_THAN, current, extent),
+        false -> bound
+    };
+    let one: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, integer, 1u64, false);
+    let next: u32 = |sa|::symbolic_arena_intern_scalar_binary(arena, |st|::SCALAR_KIND_EXACT_ADD, current, one, integer);
+    let increment: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, advanced, next);
+    let update: [u32; 2] = [guard, increment];
+    let unchanged: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, advanced, current);
+    let counts: [u32; 2] = [
+        unchanged,
+        |sa|::symbolic_arena_intern_conjunction(arena, @update[..])
+    ];
+    let success: [u32; 2] = [
+        |sa|::symbolic_arena_intern_disjunction(arena, @counts[..]),
+        |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, returned, advanced)
+    ];
+    let outcomes: [u32; 2] = [
+        |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, returned, current),
+        |sa|::symbolic_arena_intern_conjunction(arena, @success[..])
+    ];
+    let facts: [u32; 2] = [
+        bound,
+        |sa|::symbolic_arena_intern_disjunction(arena, @outcomes[..])
+    ];
+    |sa|::symbolic_arena_intern_conjunction(arena, @facts[..])
+}
+
+machine snapshot_return_facts(
+    arena: @mutable |sa|::SymbolicPropArena,
+    strict: bool8
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let integer: u32 = intern_u64_ity(arena);
+    let limit: u32 = snapshot_field(1u64, arena, 6u64, integer);
+    let cursor: u32 = snapshot_field(1u64, arena, 1u64, integer);
+    let current: u32 = snapshot_field(1u64, arena, 2u64, integer);
+    let next: u32 = snapshot_field(1u64, arena, 3u64, integer);
+    let choices: [u32; 2] = [
+        |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, cursor, current),
+        |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, cursor, next)
+    ];
+    let files: u32 = snapshot_extent(arena, 4u64, integer);
+    let members: u32 = snapshot_extent(arena, 5u64, integer);
+    let facts: [u32; 5] = [
+        |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, current, limit),
+        |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, next, limit),
+        |sa|::symbolic_arena_intern_disjunction(arena, @choices[..]),
+        snapshot_count_paths(arena, 2u64, files, true),
+        snapshot_count_paths(arena, 3u64, members, strict)
+    ];
+    |sa|::symbolic_arena_intern_conjunction(arena, @facts[..])
+}
+
+machine snapshot_goal(
+    arena: @mutable |sa|::SymbolicPropArena
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let integer: u32 = intern_u64_ity(arena);
+    let limit: u32 = snapshot_field(1u64, arena, 6u64, integer);
+    let files: u32 = snapshot_extent(arena, 4u64, integer);
+    let members: u32 = snapshot_extent(arena, 5u64, integer);
+    let cursor: u32 = snapshot_field(1u64, arena, 2147483640u64, integer);
+    let file_count: u32 = snapshot_field(2u64, arena, 2147483640u64, integer);
+    let member_count: u32 = snapshot_field(3u64, arena, 2147483640u64, integer);
+    let bounds: [u32; 3] = [
+        |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, cursor, limit),
+        |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, file_count, files),
+        |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, member_count, members)
+    ];
+    |sa|::symbolic_arena_intern_conjunction(arena, @bounds[..])
+}
+
+machine check_snapshot_return(
+    strict: bool8
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lp_ir|::lowered_program_create() {
+        |lp_ir|::LoweredProgramCreateOutcome::Failed -> assert_coord(false),
+        |lp_ir|::LoweredProgramCreateOutcome::Ok { program as created } -> {
+            mutable program: |lp_ir|::LoweredProgram = move created;
+            |lp_ir|::init_lowered_program(@mutable program);
+            let block: u32 = |lp_ir|::append_block(@mutable program);
+            |lp_ir|::begin_block_insts(@mutable program, block);
+            let result_op: u32 = |lp_ir|::append_inst(@mutable program, block, |lp_ir|::OP_BLOCK_PARAM, 0u32, 0u32, 0u32, 0u64);
+            |lp_ir|::set_block_terminator(@mutable program, block, |lp_ir|::TERM_RETURN, result_op, 0u32, 0u32, 0u32);
+            _ = |lp_ir|::append_machine(@mutable program, test_machine_decl(1u32, 0u32, 0u32, 1u32));
+            assert_coord(|lp_bind|::place_table_intern_root(@mutable program.wave_tables.places, result_op) == 1u32);
+            assert_coord(|lp_bind|::place_table_intern_root(@mutable program.wave_tables.places, 2u32) == 2u32);
+            assert_coord(|lp_bind|::place_table_intern_root(@mutable program.wave_tables.places, 3u32) == 3u32);
+            assert_coord(|lp_bind|::place_table_intern_root(@mutable program.wave_tables.places, 4u32) == 4u32);
+            assert_coord(|lp_bind|::place_table_intern_root(@mutable program.wave_tables.places, 5u32) == 5u32);
+            assert_coord(|lp_bind|::place_table_intern_root(@mutable program.wave_tables.places, 6u32) == 6u32);
+            assert_coord(|sym_tables|::wave_tables_push_value(
+                @mutable program.wave_tables,
+                |lp_val|::ValueRow {
+                    scalar_type: |lp_val|::SCALAR_TYPE_NONE,
+                    origin: |lp_val|::ValueOrigin {
+                        kind: |lp_val|::ORIGIN_BLOCK_PARAMETER,
+                        primary_id: 1u64,
+                        secondary_id: 0u64,
+                        after_op: 0u64
+                    },
+                    is_rigid: false,
+                    rigid_param: 0u32
+                }
+            ) == 1u32);
+            let facts: u32 = snapshot_return_facts(@mutable program.wave_tables.body_props, strict);
+            let premises: [u32; 0] = [];
+            assert_coord(|lp_know|::knowledge_table_push(
+                @mutable program.wave_tables.knowledge,
+                facts,
+                |lp_obl|::ProgramPoint { kind: |lp_obl|::PT_BLOCK_ENTRY, primary_id: 1u64, .. },
+                |lp_val|::Justification {
+                    kind: |lp_val|::JUST_BLOCK_INVARIANT,
+                    primary_id: 1u64,
+                    holds: true,
+                    ..
+                },
+                @premises[..]
+            ) == 1u32);
+            assert_coord(push_return_edge(@mutable program.wave_tables, block) == 1u32);
+            let goal: u32 = snapshot_goal(@mutable program.wave_tables.body_props);
+            let contract: u32 = snapshot_goal(@mutable program.symbolic_catalog.contract_props);
+            assert_coord(|sym_tables|::symbolic_catalog_push_machine_ensures(
+                @mutable program.symbolic_catalog,
+                |sym_tables|::ContractClauseRow { machine_id: 1u32, prop_id: contract, .. }
+            ) == 1u32);
+            let published: u32 = |lp_obl|::obligation_table_push(
+                @mutable program.wave_tables.obligations,
+                |lp_obl|::ObligationRow {
+                    kind: |lp_obl|::OBL_PUBLISHED_GUARANTEE,
+                    primary_id: 0u64,
+                    secondary_id: 0u64,
+                    aux_tag: 0u8,
+                    aux_id: goal as u64,
+                    created_at: |lp_obl|::ProgramPoint {
+                        kind: |lp_obl|::PT_BLOCK_ENTRY,
+                        primary_id: 1u64,
+                        action_ordinal: 0u32
+                    }
+                }
+            );
+            assert_coord(|lp_obl|::obligation_table_push(
+                @mutable program.wave_tables.obligations,
+                |lp_obl|::ObligationRow {
+                    kind: |lp_obl|::OBL_NORMAL_GUARANTEE,
+                    primary_id: 1u64,
+                    secondary_id: 0u64,
+                    aux_tag: 0u8,
+                    aux_id: published as u64,
+                    created_at: |lp_obl|::ProgramPoint {
+                        kind: |lp_obl|::PT_EDGE,
+                        primary_id: 1u64,
+                        action_ordinal: 0u32
+                    }
+                }
+            ) == 2u32);
+            assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+                @mutable program.symbolic_catalog.machine_spans,
+                |sym_tables|::MachineContractSpan { machine_id: 1u32, ensures_len: 1u32, .. }
+            ));
+            assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
+                @mutable program.wave_tables.machine_spans,
+                |sym_tables|::MachineWaveSpan {
+                    machine_id: 1u32,
+                    value_len: 1u32,
+                    knowledge_len: 1u32,
+                    place_len: 6u32,
+                    edge_len: 1u32,
+                    obligation_len: 2u32,
+                    ..
+                }
+            ));
+            program.wave_start = 0u32;
+            program.wave_end = 1u32;
+            run_single_wave_expect(@program, strict, |cverdict|::CHECK_REFUSAL_POSTCONDITION);
+            |lp_ir|::lowered_program_release(move program);
+        }
+    };
+}
+
+public machine test_snapshot_return_advance()
+    satisfies SnapshotReturnTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    check_snapshot_return(true);
+}
+
+public machine test_snapshot_return_without_headroom()
+    satisfies SnapshotReturnTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    check_snapshot_return(false);
+}
