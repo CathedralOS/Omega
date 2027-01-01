@@ -1,0 +1,293 @@
+// The root is node zero. Each non-root node also stores its incoming edge.
+// Allocation follows roster order. Sibling links maintain unsigned byte order.
+use {backend_target}/image/shared_library.omg as shared;
+use {wire}/codec_bytes.omg as wire;
+use dyld_linking/rebases.omg;
+
+public data Node [copy] {
+    child: u64;
+    sibling: u64;
+    address: u64;
+    offset: u64;
+    label: u8;
+    count: u8;
+}
+
+machine width(
+    value: u64
+) -> u64 {
+    transition {
+        value < 128u64 -> 1u64,
+        value < 16384u64 -> 2u64,
+        value < 2097152u64 -> 3u64,
+        value < 268435456u64 -> 4u64,
+        value <= 4294967295u64 -> 5u64,
+        _ -> 0u64
+    }
+}
+
+machine child_for(
+    nodes: @mutable [Node],
+    parent: u64,
+    previous: u64,
+    current: u64,
+    label: u8,
+    used: u64,
+    fuel: u64
+) -> u64
+    terminates by fuel
+{
+    let child: u64 = match {
+        parent >= nodes.length || previous >= nodes.length || current >= nodes.length || fuel == 0u64 -> 0u64,
+        current != 0u64 && nodes[current].label == label -> current,
+        current != 0u64 && nodes[current].label < label -> child_for(nodes, parent, current, nodes[current].sibling, label, used, fuel - 1u64),
+        used >= nodes.length -> 0u64,
+        _ -> {
+            let count: u8 = nodes[parent].count;
+            match count < 255u8 {
+                false -> 0u64,
+                true -> {
+                    let next_count: u8 = count + 1u8;
+                    nodes[used] = Node { label: label, sibling: current, .. };
+                    nodes[parent].count = next_count;
+                    match previous == 0u64 {
+                        true -> {
+                            nodes[parent].child = used;
+                        },
+                        false -> {
+                            nodes[previous].sibling = used;
+                        }
+                    };
+                    used
+                }
+            }
+        }
+    };
+    child
+}
+
+machine insert(
+    nodes: @mutable [Node],
+    name: @[u8],
+    address: u64,
+    index: u64,
+    parent: u64,
+    used: u64
+) -> u64
+    requires index <= name.length
+    terminates by name.length - index
+{
+    let count: u64 = match {
+        parent >= nodes.length -> 0u64,
+        index == name.length ->
+            match nodes[parent].address == 0u64 {
+                false -> 0u64,
+                true -> {
+                    nodes[parent].address = address;
+                    used
+                }
+            },
+        _ -> {
+            let first: u64 = nodes[parent].child;
+            let child: u64 = child_for(nodes, parent, 0u64, first, name[index], used, 256u64);
+            let next: u64 = match child == used {
+                true -> used +| 1u64,
+                false -> used
+            };
+            match child == 0u64 {
+                true -> 0u64,
+                false -> insert(nodes, name, address, index + 1u64, child, next)
+            }
+        }
+    };
+    count
+}
+
+machine build(
+    nodes: @mutable [Node],
+    names: @[u8],
+    exports: @[|shared|::Export],
+    symbols: @[|shared|::Symbol],
+    code: u64,
+    payload: u64,
+    index: u64,
+    used: u64
+) -> u64
+    requires index <= exports.length
+    terminates by exports.length - index
+{
+    let count: u64 = match index == exports.length {
+        true -> used,
+        false -> {
+            let row: |shared|::Export = exports[index];
+            match row.start > names.length || row.length > names.length - row.start || row.symbol >= symbols.length {
+                true -> 0u64,
+                false -> {
+                    let symbol: |shared|::Symbol = symbols[row.symbol];
+                    let base: u64 = match symbol.section == |shared|::TEXT {
+                        true -> code,
+                        false -> payload
+                    };
+                    let address: u64 = base +| symbol.offset;
+                    let next: u64 = insert(nodes, @names[row.start..row.start + row.length], address, 0u64, 0u64, used);
+                    match next == 0u64 || address == 0u64 || address > 4294967295u64 {
+                        true -> 0u64,
+                        false -> build(nodes, names, exports, symbols, code, payload, index + 1u64, next)
+                    }
+                }
+            }
+        }
+    };
+    count
+}
+
+// Measure and serialize with the same traversal. Children always follow parents,
+// so a pass reads the previous offsets before replacing them.
+machine edges(
+    nodes: @[Node],
+    out: @mutable [u8],
+    write: bool8,
+    child: u64,
+    position: u64,
+    fuel: u64
+) -> u64
+    terminates by fuel
+{
+    let end: u64 = match {
+        child == 0u64 -> position,
+        child >= nodes.length || fuel == 0u64 -> 0u64,
+        _ -> {
+            let node: Node = nodes[child];
+            let next: u64 = position +| 2u64 +| width(node.offset);
+            match {
+                !write -> edges(nodes, out, write, node.sibling, next, fuel - 1u64),
+                out.length < 2u64 || position > out.length - 2u64 || next > out.length -> 0u64,
+                _ -> {
+                    out[position] = node.label;
+                    out[position + 1u64] = 0u8;
+                    let written: u64 = |rebases|::write_uleb128(out, position + 2u64, node.offset);
+                    match written == next {
+                        true -> edges(nodes, out, write, node.sibling, next, fuel - 1u64),
+                        false -> 0u64
+                    }
+                }
+            }
+        }
+    };
+    end
+}
+
+machine terminal(
+    out: @mutable [u8],
+    node: Node,
+    position: u64,
+    bytes: u64
+) -> bool8 {
+    let ok: bool8 = match position >= out.length || bytes > out.length - position {
+        true -> false,
+        false -> {
+            let length: u64 = bytes -% 2u64;
+            let fits: bool8 = match {
+                length == 0u64 -> |wire|::write_byte(out, position, 0u8).ok,
+                length > 6u64 || out.length < 3u64 || position > out.length - 3u64 -> false,
+                _ -> {
+                    out[position] = length as u8;
+                    out[position + 1u64] = 0u8;
+                    |rebases|::write_uleb128(out, position + 2u64, node.address) == position +| bytes -% 1u64
+                }
+            };
+            fits && |wire|::write_byte(out, position +| bytes -% 1u64, node.count).ok
+        }
+    };
+    ok
+}
+
+data Pass [copy] {
+    end: u64;
+    changed: bool8;
+}
+
+machine visit(
+    nodes: @mutable [Node],
+    out: @mutable [u8],
+    write: bool8,
+    index: u64,
+    position: u64,
+    changed: bool8
+) -> Pass
+    requires index <= nodes.length
+    terminates by nodes.length - index
+{
+    let state: Pass = match index < nodes.length {
+        false -> Pass { end: position, changed: changed },
+        true -> {
+            let node: Node = nodes[index];
+            let bytes: u64 = match node.address == 0u64 {
+                true -> 2u64,
+                false -> 3u64 +| width(node.address)
+            };
+            nodes[index].offset = position;
+            let next: u64 = edges(@nodes[..], out, write, node.child, position +| bytes, 256u64);
+            match next == 0u64 || next > 4294967295u64 || (write && !terminal(out, node, position, bytes)) {
+                true -> Pass { .. },
+                false -> visit(nodes, out, write, index + 1u64, next, changed || position != node.offset)
+            }
+        }
+    };
+    state
+}
+
+machine settle(
+    nodes: @mutable [Node],
+    out: @mutable [u8],
+    fuel: u64
+) -> u64
+    terminates by fuel
+{
+    let pass: Pass = visit(nodes, out, false, 0u64, 0u64, false);
+    let size: u64 = match {
+        pass.end == 0u64 || fuel == 0u64 -> 0u64,
+        pass.changed -> settle(nodes, out, fuel - 1u64),
+        _ -> pass.end
+    };
+    size
+}
+
+public data Trie [copy] {
+    used: u64;
+    size: u64;
+}
+
+public machine plan_exports(
+    nodes: @mutable [Node],
+    names: @[u8],
+    exports: @[|shared|::Export],
+    symbols: @[|shared|::Symbol],
+    code: u64,
+    payload: u64
+) -> Trie {
+    let trie: Trie = match nodes.length == 0u64 {
+        true -> Trie { .. },
+        false -> {
+            nodes[0] = Node { .. };
+            let used: u64 = build(nodes, names, exports, symbols, code, payload, 0u64, 1u64);
+            mutable empty: [u8; 1] = [0u8];
+            match used == 0u64 || used > nodes.length {
+                true -> Trie { .. },
+                false -> Trie {
+                        used: used,
+                        size: settle(@mutable nodes[0..used], @mutable empty[..], used *| 5u64 +| 1u64)
+                    }
+            }
+        }
+    };
+    trie
+}
+
+public machine write_exports(
+    nodes: @mutable [Node],
+    out: @mutable [u8]
+) -> bool8 {
+    let pass: Pass = visit(nodes, out, true, 0u64, 0u64, false);
+    !pass.changed && pass.end == out.length && pass.end > 0u64
+}

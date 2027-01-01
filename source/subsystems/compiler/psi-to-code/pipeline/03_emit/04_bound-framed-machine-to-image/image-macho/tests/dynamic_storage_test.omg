@@ -46,3 +46,22 @@ public machine test_large_text_and_signature_geometry()
     input.text_len = 4294967295u64;
     check(!|plan|::plan_macho_container(input).ok);
 }
+
+public machine test_dylib_bss_alignment_larger_than_page()
+    satisfies MachOStorageTests::run
+    crashes? Trap
+{
+    let input: |plan|::MachOPlanInputs = |plan|::MachOPlanInputs {
+        text_len: 6u64,
+        data_len: 8u64,
+        bss_size: 8u64,
+        bss_alignment: 65536u64,
+        is_dylib: true,
+        identity_command_size: 48u64,
+        isa: |isa|::MACHO_ISA_X86_64,
+        code_signature_identifier_len: 20u64,
+        ..
+    };
+    let layout: |plan|::MachOImagePlan = |plan|::plan_macho_container(input);
+    check(layout.ok && layout.bss_address == 0x100010000u64 && layout.linkedit_vmaddr > layout.bss_address);
+}

@@ -1,0 +1,211 @@
+use code_signature.omg as signature;
+use shared_library.omg as emit;
+use {native_image}/shared_library_fixture_test.omg as fixture;
+use {published_object_verification}/containers/obj_verify.omg as verify;
+use export_trie.omg as trie;
+use dyld_linking/rebases.omg;
+use {omega}/language/core/cryptography/sha256.omg;
+use isa.omg;
+use {backend_target}/target_profile.omg as profile;
+
+public data Buffers {
+    file: [u8; 36864];
+    nodes: [|trie|::Node; 27];
+    inputs: [|rebases|::RelocationInput; 3];
+    sites: [|rebases|::MachoRebaseSite; 3];
+    stream: [u8; 32];
+    signature: [u8; 1024];
+    state: |sha256|::Sha256;
+}
+
+public trait LibraryTests {
+    machine run(
+        buffers: @mutable Buffers
+    )
+        crashes? Trap;
+}
+
+public data LibraryTest = machine(buffers: @mutable Buffers) crashes? Trap;
+
+public machine run_test<const Test: LibraryTest>()
+    crashes? Trap
+{
+    mutable buffers: Buffers;
+    Test(@mutable buffers);
+}
+
+machine emit_plugin(
+    buffers: @mutable Buffers,
+    plugin: @|fixture|::Plugin,
+    arm: bool8
+) -> u64 {
+    let arch: u8 = match arm {
+        true -> |isa|::MACHO_ISA_AARCH64,
+        false -> |isa|::MACHO_ISA_X86_64
+    };
+    transition plugin.text_size <= plugin.text.length && plugin.reference_count <= plugin.references.length {
+        false -> 0u64,
+        true ->
+            |emit|::emit_macho_foreign_shared_library(
+                @mutable buffers.file[..],
+                arch,
+                |profile|::MACHO_PLATFORM_MACOS,
+                "@rpath/libplugin.dylib",
+                @plugin.text[0..plugin.text_size],
+                @plugin.initialized[..],
+                0u64,
+                1u64,
+                "_get_factory_factory_table",
+                @plugin.exports[..],
+                @plugin.symbols[..],
+                @plugin.pointers[..],
+                @plugin.references[0..plugin.reference_count],
+                @mutable buffers.nodes[..],
+                @mutable buffers.inputs[..],
+                @mutable buffers.sites[..],
+                @mutable buffers.stream[..],
+                @mutable buffers.signature[..],
+                @mutable buffers.state
+            )
+    }
+}
+
+public machine test_reject_invalid_exports_and_relocations(
+    buffers: @mutable Buffers
+)
+    satisfies LibraryTests::run
+    crashes? Trap
+{
+    mutable plugin: |fixture|::Plugin;
+    |fixture|::setup(@mutable plugin, false, true);
+    plugin.exports[1].has_ordinal = true;
+    |fixture|::check(emit_plugin(buffers, @plugin, false) == 0u64);
+    plugin.exports[1].has_ordinal = false;
+    plugin.symbols[3].section = 3u8;
+    |fixture|::check(emit_plugin(buffers, @plugin, false) == 0u64);
+    plugin.symbols[3].section = 2u8;
+    plugin.symbols[3].kind = 1u8;
+    |fixture|::check(emit_plugin(buffers, @plugin, false) == 0u64);
+    plugin.symbols[3].kind = 2u8;
+    plugin.symbols[3].size = 17u64;
+    |fixture|::check(emit_plugin(buffers, @plugin, false) == 0u64);
+    plugin.symbols[3].size = 16u64;
+    plugin.pointers[0].offset = 1u64;
+    |fixture|::check(emit_plugin(buffers, @plugin, false) == 0u64);
+    plugin.pointers[0].offset = 16u64;
+    |fixture|::check(emit_plugin(buffers, @plugin, false) == 0u64);
+    plugin.pointers[0].offset = 24u64;
+    plugin.pointers[0].symbol = 4u64;
+    |fixture|::check(emit_plugin(buffers, @plugin, false) == 0u64);
+    plugin.pointers[0].symbol = 0u64;
+    plugin.pointers[0].addend = -9000000000i64;
+    |fixture|::check(emit_plugin(buffers, @plugin, false) == 0u64);
+    plugin.pointers[0].addend = 0i64;
+    plugin.references[0].kind = 0u8;
+    |fixture|::check(emit_plugin(buffers, @plugin, false) == 0u64);
+    plugin.references[0].kind = 1u8;
+    plugin.exports[1] = plugin.exports[0];
+    |fixture|::check(emit_plugin(buffers, @plugin, false) == 0u64);
+}
+
+public machine test_plugin_tables(
+    buffers: @mutable Buffers
+)
+    satisfies LibraryTests::run
+    crashes? Trap
+{
+    run_plugin(buffers, false);
+    run_plugin(buffers, true);
+}
+
+machine run_plugin(
+    buffers: @mutable Buffers,
+    arm: bool8
+)
+    crashes? Trap
+{
+    mutable plugin: |fixture|::Plugin;
+    |fixture|::setup(@mutable plugin, arm, true);
+    let size: u64 = emit_plugin(buffers, @plugin, arm);
+    |fixture|::check(size > 0u64 && size <= buffers.file.length);
+    let bytes: @[u8] = @buffers.file[0..size];
+    |fixture|::check(|verify|::verify_macho64_image(bytes, size).ok);
+    let identifier: |signature|::IdentifierSpanResult = |signature|::parse_code_signature_identifier(bytes);
+    |fixture|::check(identifier.found && identifier.len == 22u64);
+    |fixture|::check(|fixture|::wide(bytes, identifier.start) == 0x6c2f687461707240u64);
+    let payload: u64 = match arm {
+        true -> 16384u64,
+        false -> 4096u64
+    };
+    |fixture|::verify(bytes, 704u64, payload, 4294967296u64, arm);
+    |fixture|::check(|fixture|::word(bytes, 12u64) == 6u64);
+    |fixture|::check(|fixture|::word(bytes, 440u64) == 0x80000022u64);
+    let rebase: u64 = |fixture|::word(bytes, 448u64);
+    |fixture|::check(|fixture|::word(bytes, 452u64) == 16u64);
+    |fixture|::check(|fixture|::wide(bytes, rebase) == 0x2151102151002111u64);
+    |fixture|::check(|fixture|::wide(bytes, rebase +| 8u64) == 0x5118u64);
+    |fixture|::check(|fixture|::word(bytes, 488u64) == 0x80000033u64);
+    let trie_start: u64 = |fixture|::word(bytes, 496u64);
+    let trie_size: u64 = |fixture|::word(bytes, 500u64);
+    let expected_size: u64 = match arm {
+        true -> 135u64,
+        false -> 134u64
+    };
+    |fixture|::check(trie_start == rebase +| 16u64 && trie_size == expected_size);
+    |fixture|::check(|fixture|::word(bytes, trie_start) == 0x005f0100u64);
+    // Root '_' has two byte-sorted successors 'f' and 'g'.
+    |fixture|::check(trie_start +| trie_size <= bytes.length && bytes.length >= 11u64 && trie_start <= bytes.length - 11u64);
+    |fixture|::check(bytes[trie_start + 7u64] == 102u8 && bytes[trie_start + 10u64] == 103u8);
+    let terminal: u64 = trie_start +| trie_size -| 6u64;
+    match arm {
+        true -> |fixture|::check(|fixture|::word(bytes, terminal) == 0x80900004u64),
+        false -> |fixture|::check(|fixture|::word(bytes, terminal +| 1u64) == 0x20900003u64)
+    };
+}
+
+// Two names can alias one scalar. One is a prefix of the other.
+public machine test_bits_without_relocations(
+    buffers: @mutable Buffers
+)
+    satisfies LibraryTests::run
+    crashes? Trap
+{
+    mutable plugin: |fixture|::Plugin;
+    |fixture|::setup(@mutable plugin, false, true);
+    plugin.symbols[3].offset = 8u64;
+    plugin.symbols[3].size = 8u64;
+    plugin.exports[0].symbol = 3u64;
+    plugin.exports[0].length = 4u64;
+    plugin.exports[1].start = 0u64;
+    plugin.exports[1].length = 5u64;
+    let size: u64 = |emit|::emit_macho_foreign_shared_library(
+        @mutable buffers.file[..],
+        |isa|::MACHO_ISA_X86_64,
+        |profile|::MACHO_PLATFORM_MACOS,
+        "@rpath/libbits.dylib",
+        @plugin.text[0..6],
+        @plugin.initialized[0..16],
+        0u64,
+        1u64,
+        "_bits",
+        @plugin.exports[..],
+        @plugin.symbols[0..4],
+        @plugin.pointers[0..0],
+        @plugin.references[0..0],
+        @mutable buffers.nodes[..],
+        @mutable buffers.inputs[0..0],
+        @mutable buffers.sites[0..0],
+        @mutable buffers.stream[0..0],
+        @mutable buffers.signature[..],
+        @mutable buffers.state
+    );
+    |fixture|::check(size > 0u64 && size <= buffers.file.length);
+    let bytes: @[u8] = @buffers.file[0..size];
+    |fixture|::check(|verify|::verify_macho64_image(bytes, size).ok);
+    |fixture|::check(|fixture|::wide(bytes, 4104u64) == 0x1122334455667788u64);
+    |fixture|::check(|fixture|::word(bytes, 16u64) == 10u64);
+    |fixture|::check(|fixture|::word(bytes, 440u64) == 0x80000033u64);
+    let start: u64 = |fixture|::word(bytes, 448u64);
+    |fixture|::check(|fixture|::word(bytes, start +| 20u64) == 0x20880003u64);
+    |fixture|::check(|fixture|::word(bytes, start +| 28u64) == 0x20880003u64);
+}

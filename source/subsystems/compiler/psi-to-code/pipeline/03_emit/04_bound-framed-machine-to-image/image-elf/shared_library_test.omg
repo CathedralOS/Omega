@@ -1,0 +1,185 @@
+use {native_image}/relocations.omg as reloc;
+use shared_library.omg as emit;
+use {native_image}/shared_library_fixture_test.omg as fixture;
+use {published_object_verification}/containers/obj_verify.omg as verify;
+use static_executable.omg as elf;
+
+public data Buffers {
+    file: [u8; 133120];
+    slots: [|reloc|::SpanEntry; 3];
+}
+
+public trait LibraryTests {
+    machine run(
+        buffers: @mutable Buffers
+    )
+        crashes? Trap;
+}
+
+public data LibraryTest = machine(buffers: @mutable Buffers) crashes? Trap;
+
+public machine run_test<const Test: LibraryTest>()
+    crashes? Trap
+{
+    mutable buffers: Buffers;
+    Test(@mutable buffers);
+}
+
+machine emit_plugin(
+    buffers: @mutable Buffers,
+    plugin: @|fixture|::Plugin,
+    arm: bool8
+) -> u64 {
+    let arch: u16 = match arm {
+        true -> |elf|::EM_AARCH64,
+        false -> |elf|::EM_X86_64
+    };
+    transition plugin.text_size <= plugin.text.length && plugin.reference_count <= plugin.references.length {
+        false -> 0u64,
+        true ->
+            |emit|::emit_elf_foreign_shared_library(
+                @mutable buffers.file[..],
+                arch,
+                "libplugin.so",
+                @plugin.text[0..plugin.text_size],
+                @plugin.initialized[..],
+                0u64,
+                1u64,
+                "get_factoryfactory_table",
+                @plugin.exports[..],
+                @plugin.symbols[..],
+                @plugin.pointers[..],
+                @plugin.references[0..plugin.reference_count],
+                @mutable buffers.slots[..]
+            )
+    }
+}
+
+public machine test_reject_invalid_exports_and_relocations(
+    buffers: @mutable Buffers
+)
+    satisfies LibraryTests::run
+    crashes? Trap
+{
+    mutable plugin: |fixture|::Plugin;
+    |fixture|::setup(@mutable plugin, false, false);
+    plugin.exports[1].has_ordinal = true;
+    |fixture|::check(emit_plugin(buffers, @plugin, false) == 0u64);
+    plugin.exports[1].has_ordinal = false;
+    plugin.symbols[3].section = 3u8;
+    |fixture|::check(emit_plugin(buffers, @plugin, false) == 0u64);
+    plugin.symbols[3].section = 2u8;
+    plugin.symbols[3].kind = 1u8;
+    |fixture|::check(emit_plugin(buffers, @plugin, false) == 0u64);
+    plugin.symbols[3].kind = 2u8;
+    plugin.symbols[3].size = 17u64;
+    |fixture|::check(emit_plugin(buffers, @plugin, false) == 0u64);
+    plugin.symbols[3].size = 16u64;
+    plugin.pointers[0].offset = 1u64;
+    |fixture|::check(emit_plugin(buffers, @plugin, false) == 0u64);
+    plugin.pointers[0].offset = 16u64;
+    |fixture|::check(emit_plugin(buffers, @plugin, false) == 0u64);
+    plugin.pointers[0].offset = 24u64;
+    plugin.pointers[0].symbol = 4u64;
+    |fixture|::check(emit_plugin(buffers, @plugin, false) == 0u64);
+    plugin.pointers[0].symbol = 0u64;
+    plugin.pointers[0].addend = -9000000000i64;
+    |fixture|::check(emit_plugin(buffers, @plugin, false) == 0u64);
+    plugin.pointers[0].addend = 0i64;
+    plugin.references[0].kind = 0u8;
+    |fixture|::check(emit_plugin(buffers, @plugin, false) == 0u64);
+    plugin.references[0].kind = 1u8;
+    plugin.exports[1] = plugin.exports[0];
+    |fixture|::check(emit_plugin(buffers, @plugin, false) == 0u64);
+}
+
+public machine test_plugin_tables(
+    buffers: @mutable Buffers
+)
+    satisfies LibraryTests::run
+    crashes? Trap
+{
+    run_plugin(buffers, false);
+    run_plugin(buffers, true);
+}
+
+machine run_plugin(
+    buffers: @mutable Buffers,
+    arm: bool8
+)
+    crashes? Trap
+{
+    mutable plugin: |fixture|::Plugin;
+    |fixture|::setup(@mutable plugin, arm, false);
+    let size: u64 = emit_plugin(buffers, @plugin, arm);
+    |fixture|::check(size > 0u64 && size <= buffers.file.length);
+    let bytes: @[u8] = @buffers.file[0..size];
+    |fixture|::check(|verify|::verify_elf64_image(bytes, size).ok);
+    |fixture|::verify(bytes, 65536u64, 131072u64, 0u64, arm);
+    let headers: u64 = |fixture|::wide(bytes, 40u64);
+    let symbols: u64 = |fixture|::wide(bytes, headers +| 344u64);
+    let hash: u64 = |fixture|::wide(bytes, headers +| 408u64);
+    |fixture|::check(|fixture|::word(bytes, hash) == 2u64 && |fixture|::word(bytes, hash +| 4u64) == 3u64);
+    // Both names end in an odd byte. The second lookup follows chain[1].
+    |fixture|::check(|fixture|::word(bytes, hash +| 12u64) == 1u64 && |fixture|::word(bytes, hash +| 20u64) == 2u64);
+    |fixture|::check(|fixture|::word(bytes, symbols +| 24u64) == 14u64 && |fixture|::word(bytes, symbols +| 48u64) == 26u64);
+    let rela: u64 = |fixture|::wide(bytes, headers +| 792u64);
+    let kind: u64 = match arm {
+        true -> 1027u64,
+        false -> 8u64
+    };
+    |fixture|::check(|fixture|::wide(bytes, headers +| 800u64) == 72u64);
+    |fixture|::check(|fixture|::word(bytes, symbols +| 28u64) == 0x10312u64);
+    |fixture|::check(|fixture|::word(bytes, symbols +| 52u64) == 0x20311u64);
+    |fixture|::check(|fixture|::wide(bytes, symbols +| 56u64) == 131088u64);
+    |fixture|::check(|fixture|::wide(bytes, symbols +| 64u64) == 16u64);
+    |fixture|::check(|fixture|::wide(bytes, rela) == 131072u64 && |fixture|::wide(bytes, rela +| 8u64) == kind);
+    |fixture|::check(|fixture|::wide(bytes, rela +| 16u64) == 65536u64);
+    |fixture|::check(|fixture|::wide(bytes, rela +| 24u64) == 131088u64 && |fixture|::wide(bytes, rela +| 32u64) == kind);
+    |fixture|::check(|fixture|::wide(bytes, rela +| 40u64) == 131072u64);
+    |fixture|::check(|fixture|::wide(bytes, rela +| 48u64) == 131096u64 && |fixture|::wide(bytes, rela +| 56u64) == kind);
+    |fixture|::check(|fixture|::wide(bytes, rela +| 64u64) == 65536u64);
+    let dynamic: u64 = |fixture|::wide(bytes, 240u64);
+    |fixture|::check(|fixture|::wide(bytes, dynamic) == 14u64 && |fixture|::wide(bytes, dynamic +| 8u64) == 1u64);
+    |fixture|::check(|fixture|::wide(bytes, dynamic +| 144u64) == 7u64 && |fixture|::wide(bytes, dynamic +| 152u64) == rela);
+}
+
+// Two names can alias one scalar. One is a prefix of the other.
+public machine test_bits_without_relocations(
+    buffers: @mutable Buffers
+)
+    satisfies LibraryTests::run
+    crashes? Trap
+{
+    mutable plugin: |fixture|::Plugin;
+    |fixture|::setup(@mutable plugin, false, false);
+    plugin.symbols[3].offset = 8u64;
+    plugin.symbols[3].size = 8u64;
+    plugin.exports[0].symbol = 3u64;
+    plugin.exports[0].length = 4u64;
+    plugin.exports[1].start = 0u64;
+    plugin.exports[1].length = 5u64;
+    let size: u64 = |emit|::emit_elf_foreign_shared_library(
+        @mutable buffers.file[..],
+        |elf|::EM_X86_64,
+        "libbits.so",
+        @plugin.text[0..6],
+        @plugin.initialized[0..16],
+        0u64,
+        1u64,
+        "_bits",
+        @plugin.exports[..],
+        @plugin.symbols[0..4],
+        @plugin.pointers[0..0],
+        @plugin.references[0..0],
+        @mutable buffers.slots[0..0]
+    );
+    |fixture|::check(size > 0u64 && size <= buffers.file.length);
+    let bytes: @[u8] = @buffers.file[0..size];
+    |fixture|::check(|verify|::verify_elf64_image(bytes, size).ok);
+    |fixture|::check(|fixture|::wide(bytes, 131080u64) == 0x1122334455667788u64);
+    let headers: u64 = |fixture|::wide(bytes, 40u64);
+    |fixture|::check(|fixture|::wide(bytes, headers +| 800u64) == 0u64);
+    let symbols: u64 = |fixture|::wide(bytes, headers +| 344u64);
+    |fixture|::check(|fixture|::wide(bytes, symbols +| 32u64) == 131080u64 && |fixture|::wide(bytes, symbols +| 56u64) == 131080u64);
+}

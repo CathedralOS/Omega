@@ -154,8 +154,9 @@ public machine plan_macho_container(
     let data_offset: u64 = |code_signature|::align_up(text_offset + inp.text_len, page_size);
     let text_address: u64 = MACHO_EXECUTABLE_BASE + text_offset;
     let data_address: u64 = MACHO_EXECUTABLE_BASE + data_offset;
-    let bss_rel: u64 = |code_signature|::align_up(inp.data_len, inp.bss_alignment);
-    let bss_address: u64 = data_address + bss_rel;
+    // BSS alignment applies to the preferred address, even above the segment page size.
+    let bss_address: u64 = |code_signature|::align_up(data_address + inp.data_len, inp.bss_alignment);
+    let bss_rel: u64 = bss_address - data_address;
     let text_file_size: u64 = data_offset;
     let data_memory_size: u64 = match has_data_segment {
         true -> bss_rel + inp.bss_size,

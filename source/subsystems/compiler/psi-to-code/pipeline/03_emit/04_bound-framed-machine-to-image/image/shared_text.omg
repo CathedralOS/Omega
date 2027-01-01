@@ -1,0 +1,55 @@
+use {backend_target}/image/shared_library.omg as shared;
+use relocations.omg as reloc;
+
+// Instruction fields arrive in ascending offset order from text layout.
+public data Fixup [copy] {
+    kind: u8;
+    offset: u64;
+    symbol: u64;
+    addend: i64;
+}
+
+public machine patch(
+    out: @mutable [u8],
+    start: u64,
+    text_size: u64,
+    data_size: u64,
+    layout: |shared|::Layout,
+    arch: u8,
+    symbols: @[|shared|::Symbol],
+    rows: @[Fixup],
+    index: u64
+) -> bool8
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    let ok: bool8 = match index == rows.length {
+        true -> true,
+        false -> {
+            let row: Fixup = rows[index];
+            let site: u64 = start +| row.offset;
+            let instruction: u64 = layout.text_address +| row.offset;
+            match row.symbol >= symbols.length || row.offset > text_size || text_size - row.offset < 4u64 || (index > 0u64 && rows[index - 1u64].offset +| 4u64 > row.offset)
+                    || !|reloc|::relocation_kind_arch_ok(row.kind, arch) {
+                true -> false,
+                false -> {
+                    let target: |shared|::Address = |shared|::resolve(layout, text_size, data_size, symbols[row.symbol], row.addend);
+                    let status: u8 = match {
+                        !target.ok -> |reloc|::REL_ERR_RANGE,
+                        row.kind == |reloc|::REL_KIND_X86_64_RELATIVE32 ->
+                            |reloc|::patch_x86_64_relative32(out, site, layout.text_address -% start, target.value),
+                        row.kind == |reloc|::REL_KIND_AARCH64_PAGE21 -> |reloc|::patch_aarch64_adrp_at(out, site, row.offset, instruction, target.value),
+                        row.kind == |reloc|::REL_KIND_AARCH64_PAGE_OFFSET12 -> |reloc|::patch_aarch64_add_page_offset_at(out, site, row.offset, target.value),
+                        row.kind == |reloc|::REL_KIND_AARCH64_BRANCH26 -> |reloc|::patch_aarch64_branch26_at(out, site, row.offset, instruction, target.value),
+                        _ -> |reloc|::REL_ERR_SECTION_MISMATCH
+                    };
+                    match status == |reloc|::REL_OK {
+                        false -> false,
+                        true -> patch(out, start, text_size, data_size, layout, arch, symbols, rows, index + 1u64)
+                    }
+                }
+            }
+        }
+    };
+    ok
+}
