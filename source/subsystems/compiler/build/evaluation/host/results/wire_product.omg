@@ -668,3 +668,33 @@ machine checked_edges(
         _ -> checked_edges(edges, lineage, index + 1, count)
     }
 }
+
+public machine record_checked_encode(
+    row: @mutable Operand,
+    proof: u8,
+    canonical: bool8
+) {
+    match !row.codec.has_checked_encode || canonical {
+        true -> {
+            row.codec.has_checked_encode = true;
+            row.codec.encode_provenance = proof;
+            row.codec.canonical_proved = canonical;
+        },
+        false -> {}
+    };
+}
+
+public machine record_checked_decode(
+    row: @mutable Operand,
+    kind: u8,
+    proof: u8
+) {
+    match kind > row.codec.decoder_kind {
+        true -> {
+            row.codec.decoder_checked = true;
+            row.codec.decoder_kind = kind;
+            row.codec.decoder_provenance = proof;
+        },
+        false -> {}
+    };
+}

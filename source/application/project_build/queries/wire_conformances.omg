@@ -107,7 +107,7 @@ machine record(
     let codec: bool8 = installed(table, subject, "wire/wire.omg");
     let ok: bool8 = match {
         !migration && !codec -> true,
-        handle == 0 || handle > product.parsed.roots.tables.type_references.nodes.length || |symbols|::symbol_kind_get(table, slot) != |symbols|::KIND_TRAIT ->
+        index > 4294967295u64 || handle == 0 || handle > product.parsed.roots.tables.type_references.nodes.length || |symbols|::symbol_kind_get(table, slot) != |symbols|::KIND_TRAIT ->
             false,
         _ ->
             match |refs|::tref_nodes_get(@product.parsed.roots.tables.type_references, handle - 1) {
@@ -124,6 +124,7 @@ machine record(
                     };
                     match {
                         proof == 0 -> true,
+                        migration && arguments.count == 3 && domain > 4294967295u64 -> false,
                         migration && arguments.count == 3 -> {
                             let third: u32 = argument(product, start +| 2);
                             let base: u64 = domain << 32u64;
@@ -140,14 +141,7 @@ machine record(
                         !codec || arguments.count != 2 || second != row.symbol -> true,
                         |symbols|::name_equals(@table.names, name, "Encode") -> {
                             let canonical: bool8 = proof == |wire|::DERIVED && installed(table, first, "wire/compact_binary.omg");
-                            match !row.codec.has_checked_encode || canonical {
-                                true -> {
-                                    row.codec.has_checked_encode = true;
-                                    row.codec.encode_provenance = proof;
-                                    row.codec.canonical_proved = canonical;
-                                },
-                                false -> {}
-                            };
+                            |wire|::record_checked_encode(row, proof, canonical);
                             true
                         },
                         _ -> {
@@ -157,14 +151,7 @@ machine record(
                                 |symbols|::name_equals(@table.names, name, "StrictDecode") -> |wire|::STRICT,
                                 _ -> 0
                             };
-                            match kind > row.codec.decoder_kind {
-                                true -> {
-                                    row.codec.decoder_checked = true;
-                                    row.codec.decoder_kind = kind;
-                                    row.codec.decoder_provenance = proof;
-                                },
-                                false -> {}
-                            };
+                            |wire|::record_checked_decode(row, kind, proof);
                             true
                         }
                     }
