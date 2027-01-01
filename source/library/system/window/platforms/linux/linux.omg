@@ -739,6 +739,39 @@ machine x_close(
     };
 }
 
+// XPeekEvent waits indefinitely. Flush and check the local queue before
+// polling the connection so already buffered input never waits for a timer.
+public machine x11_wait_for(
+    window: @|api|::Window,
+    milliseconds: i32
+) -> bool8
+    blocks?
+{
+    let ready: bool8 = match window.cache {
+        |imports|::Cache::Ready { symbols } -> {
+            match {
+                window.backend != 2 || window.display == 0 || milliseconds < 0 -> false,
+                window.input.pending != 0 || |imports|::Calls::pending(window.display, @symbols) > 0 -> true,
+                symbols.connection_number.target == (0 as address) -> false,
+                _ -> {
+                    let connection: i32 = |imports|::Calls::connection_number(window.display, @symbols);
+                    match connection >= 0 {
+                        true -> {
+                            // Request POLLIN. Reject POLLERR, POLLHUP and POLLNVAL.
+                            mutable descriptor: |imports|::PollDescriptor = |imports|::PollDescriptor { descriptor: connection, events: 1, .. };
+                            let count: i32 = blocks? |imports|::DisplayWait::poll(@mutable descriptor, 1, milliseconds);
+                            count >= 0 && (descriptor.returned & (8 | 16 | 32)) == 0
+                        },
+                        false -> false
+                    }
+                }
+            }
+        },
+        _ -> false
+    };
+    ready
+}
+
 machine x_wait(
     window: @|api|::Window
 ) -> bool8

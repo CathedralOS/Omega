@@ -123,6 +123,12 @@ minimum size hints and asks the window manager for a new client size.
 A successful request leaves the reported client size intact until
 `ConfigureNotify` arrives. Both operations leave the drawing buffer unchanged.
 
+For an event loop with a deadline, `linux::x11_wait_for` takes a
+nonnegative timeout in milliseconds. It returns true for queued input,
+connection activity or timeout, without consuming an event. Poll the
+window to distinguish events from a timeout. A failed wait or a non-X11
+window returns false.
+
 Call `WindowHost::show(@mutable window)` once the initial layout is ready.
 It is safe to call again. Submit the first frame after showing the window.
 On Wayland the first buffer maps the surface. A premature submission

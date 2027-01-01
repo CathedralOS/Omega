@@ -74,7 +74,7 @@ public machine linux_main()
         96,
         80,
         60
-    ) && adjust_mapped(@mutable window) && |api|::WindowHost::present(@mutable window, @pixels[..]);
+    ) && blocks? check_wait(@window) && adjust_mapped(@mutable window) && |api|::WindowHost::present(@mutable window, @pixels[..]);
     |api|::WindowHost::close(@mutable window);
     transition adjusted && window.backend == 0 && window.x11_bridge == 0 && window.x11_randr == 0 && window.x11_screen == 0 {
         true -> {},
@@ -376,6 +376,16 @@ machine check_monitor(
         _ -> false
     };
     result
+}
+
+machine check_wait(
+    window: @|api|::Window
+) -> bool8
+    blocks?
+{
+    let rejected: bool8 = !(blocks? |linux|::x11_wait_for(window, -1));
+    let waited: bool8 = blocks? |linux|::x11_wait_for(window, 5);
+    rejected && waited == (window.backend == 2)
 }
 
 machine check_overlap()
