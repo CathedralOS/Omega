@@ -3,8 +3,9 @@
 
 use language-core/bundled_files.omg;
 use language-core/intrinsics/sealed_intrinsics.omg;
+use language-core/machine/scratch_registers.omg;
 
-public const PACKED_INTEGER_PRIMITIVE_COUNT: u64 = 380u64;
+public const PACKED_INTEGER_PRIMITIVE_COUNT: u64 = 398u64;
 
 public const PACKED_WRAPPING_ADD_I16X8: u16 = 0u16;
 public const PACKED_WRAPPING_SUB_I16X8: u16 = 1u16;
@@ -386,11 +387,136 @@ public const PACKED_BIT_XOR_I8X64: u16 = 376u16;
 public const PACKED_PCLMULQDQ: u16 = 377u16;
 public const PACKED_PMULL: u16 = 378u16;
 public const PACKED_PMULL2: u16 = 379u16;
+public const PACKED_AES_ENCRYPT_ROUND: u16 = 380u16;
+public const PACKED_AES_ENCRYPT_LAST_ROUND: u16 = 381u16;
+public const PACKED_AES_DECRYPT_ROUND: u16 = 382u16;
+public const PACKED_AES_DECRYPT_LAST_ROUND: u16 = 383u16;
+public const PACKED_AES_ENCRYPT_AFTER_KEY: u16 = 384u16;
+public const PACKED_AES_DECRYPT_AFTER_KEY: u16 = 385u16;
+public const PACKED_AES_MIX_COLUMNS: u16 = 386u16;
+public const PACKED_AES_INVERSE_MIX_COLUMNS: u16 = 387u16;
+public const PACKED_SHA256_MESSAGE1: u16 = 388u16;
+public const PACKED_SHA256_SCHEDULE0: u16 = 389u16;
+public const PACKED_SHA256_MESSAGE2: u16 = 390u16;
+public const PACKED_SHA256_ROUNDS2: u16 = 391u16;
+public const PACKED_SHA256_HASH_UPPER: u16 = 392u16;
+public const PACKED_SHA256_HASH_LOWER: u16 = 393u16;
+public const PACKED_SHA256_SCHEDULE1: u16 = 394u16;
+public const PACKED_EXCLUSIVE_OR3: u16 = 395u16;
+public const PACKED_BIT_CLEAR_EXCLUSIVE_OR: u16 = 396u16;
+public const PACKED_ROTATE_AND_EXCLUSIVE_OR1: u16 = 397u16;
+
+public data PackedAssemblyForm [copy] {
+    target: u8;
+    reads_destination: bool8;
+}
+
+// The original portable block ends before the architecture-specific rows.
+public machine assembly_form(
+    primitive: u16
+) -> PackedAssemblyForm {
+    let result_form: PackedAssemblyForm = match primitive <= PACKED_BIT_XOR_I8X64 {
+        true -> PackedAssemblyForm {
+                target: |scratch_registers|::ASM_TARGET_ANY,
+                reads_destination: false
+            },
+        false ->
+            match primitive {
+                PACKED_PCLMULQDQ -> PackedAssemblyForm {
+                        target: |scratch_registers|::ASM_TARGET_X86_64,
+                        reads_destination: true
+                    },
+                PACKED_PMULL -> PackedAssemblyForm {
+                        target: |scratch_registers|::ASM_TARGET_AARCH64,
+                        reads_destination: false
+                    },
+                PACKED_PMULL2 -> PackedAssemblyForm {
+                        target: |scratch_registers|::ASM_TARGET_AARCH64,
+                        reads_destination: false
+                    },
+                PACKED_AES_ENCRYPT_ROUND -> PackedAssemblyForm {
+                        target: |scratch_registers|::ASM_TARGET_X86_64,
+                        reads_destination: true
+                    },
+                PACKED_AES_ENCRYPT_LAST_ROUND -> PackedAssemblyForm {
+                        target: |scratch_registers|::ASM_TARGET_X86_64,
+                        reads_destination: true
+                    },
+                PACKED_AES_DECRYPT_ROUND -> PackedAssemblyForm {
+                        target: |scratch_registers|::ASM_TARGET_X86_64,
+                        reads_destination: true
+                    },
+                PACKED_AES_DECRYPT_LAST_ROUND -> PackedAssemblyForm {
+                        target: |scratch_registers|::ASM_TARGET_X86_64,
+                        reads_destination: true
+                    },
+                PACKED_AES_ENCRYPT_AFTER_KEY -> PackedAssemblyForm {
+                        target: |scratch_registers|::ASM_TARGET_AARCH64,
+                        reads_destination: true
+                    },
+                PACKED_AES_DECRYPT_AFTER_KEY -> PackedAssemblyForm {
+                        target: |scratch_registers|::ASM_TARGET_AARCH64,
+                        reads_destination: true
+                    },
+                PACKED_AES_MIX_COLUMNS -> PackedAssemblyForm {
+                        target: |scratch_registers|::ASM_TARGET_AARCH64,
+                        reads_destination: false
+                    },
+                PACKED_AES_INVERSE_MIX_COLUMNS -> PackedAssemblyForm {
+                        target: |scratch_registers|::ASM_TARGET_ANY,
+                        reads_destination: false
+                    },
+                PACKED_SHA256_MESSAGE1 -> PackedAssemblyForm {
+                        target: |scratch_registers|::ASM_TARGET_X86_64,
+                        reads_destination: true
+                    },
+                PACKED_SHA256_SCHEDULE0 -> PackedAssemblyForm {
+                        target: |scratch_registers|::ASM_TARGET_AARCH64,
+                        reads_destination: true
+                    },
+                PACKED_SHA256_MESSAGE2 -> PackedAssemblyForm {
+                        target: |scratch_registers|::ASM_TARGET_X86_64,
+                        reads_destination: true
+                    },
+                PACKED_SHA256_ROUNDS2 -> PackedAssemblyForm {
+                        target: |scratch_registers|::ASM_TARGET_X86_64,
+                        reads_destination: true
+                    },
+                PACKED_SHA256_HASH_UPPER -> PackedAssemblyForm {
+                        target: |scratch_registers|::ASM_TARGET_AARCH64,
+                        reads_destination: true
+                    },
+                PACKED_SHA256_HASH_LOWER -> PackedAssemblyForm {
+                        target: |scratch_registers|::ASM_TARGET_AARCH64,
+                        reads_destination: true
+                    },
+                PACKED_SHA256_SCHEDULE1 -> PackedAssemblyForm {
+                        target: |scratch_registers|::ASM_TARGET_AARCH64,
+                        reads_destination: true
+                    },
+                PACKED_EXCLUSIVE_OR3 -> PackedAssemblyForm {
+                        target: |scratch_registers|::ASM_TARGET_AARCH64,
+                        reads_destination: false
+                    },
+                PACKED_BIT_CLEAR_EXCLUSIVE_OR -> PackedAssemblyForm {
+                        target: |scratch_registers|::ASM_TARGET_AARCH64,
+                        reads_destination: false
+                    },
+                PACKED_ROTATE_AND_EXCLUSIVE_OR1 -> PackedAssemblyForm {
+                        target: |scratch_registers|::ASM_TARGET_AARCH64,
+                        reads_destination: false
+                    },
+                _ -> PackedAssemblyForm { target: 255u8, reads_destination: false }
+            }
+    };
+    result_form
+}
 
 public machine reads_destination(
     primitive: u16
 ) -> bool8 {
-    primitive == PACKED_PCLMULQDQ
+    let form: PackedAssemblyForm = assembly_form(primitive);
+    form.reads_destination
 }
 
 public data PackedIntegerResult [copy] {
@@ -445,12 +571,21 @@ public machine packed_integer_from_ordinal(
 
 // Shorter names first, then byte order within the same length.
 const BY_MNEMONIC: [u16; PACKED_INTEGER_PRIMITIVE_COUNT] = [
+    PACKED_AES_DECRYPT_AFTER_KEY,
+    PACKED_AES_ENCRYPT_AFTER_KEY,
+    PACKED_BIT_CLEAR_EXCLUSIVE_OR,
+    PACKED_EXCLUSIVE_OR3,
+    PACKED_ROTATE_AND_EXCLUSIVE_OR1,
     PACKED_BIT_OR_U8X16,
+    PACKED_AES_MIX_COLUMNS,
     PACKED_PMULL,
     PACKED_LOAD_I16X4_ZERO_EXTEND,
     PACKED_BIT_AND_I16X8,
     PACKED_BIT_XOR_U64X2,
     PACKED_UDOT_U8X16_TO_U32X4,
+    PACKED_AES_DECRYPT_ROUND,
+    PACKED_AES_ENCRYPT_ROUND,
+    PACKED_AES_INVERSE_MIX_COLUMNS,
     PACKED_PMULL2,
     PACKED_ABS_F64X2,
     PACKED_ABS_F32X4,
@@ -493,6 +628,7 @@ const BY_MNEMONIC: [u16; PACKED_INTEGER_PRIMITIVE_COUNT] = [
     PACKED_SUB_F64X2,
     PACKED_SUB_F32X4,
     PACKED_SHIFT_LANES_U16X8,
+    PACKED_SHA256_HASH_UPPER,
     PACKED_SATURATING_ADD_I8X16,
     PACKED_SATURATING_ADD_I16X8,
     PACKED_MAX_I8X16,
@@ -520,6 +656,7 @@ const BY_MNEMONIC: [u16; PACKED_INTEGER_PRIMITIVE_COUNT] = [
     PACKED_SQRT_F32X4,
     PACKED_ROUNDING_SHIFT_RIGHT_I32X4,
     PACKED_SUB_HALVING_U16X8,
+    PACKED_SHA256_HASH_LOWER,
     PACKED_CMP_EQ_F64X2,
     PACKED_CMP_EQ_F32X4,
     PACKED_CMP_LE_F64X2,
@@ -549,6 +686,8 @@ const BY_MNEMONIC: [u16; PACKED_INTEGER_PRIMITIVE_COUNT] = [
     PACKED_MIN_F32X8,
     PACKED_MUL_F32X8,
     PACKED_PCLMULQDQ,
+    PACKED_SHA256_SCHEDULE0,
+    PACKED_SHA256_SCHEDULE1,
     PACKED_SUB_F32X8,
     PACKED_CONVERT_I32X4_TO_F32X4,
     PACKED_CONVERT_F16X4_TO_F32X4,
@@ -566,6 +705,8 @@ const BY_MNEMONIC: [u16; PACKED_INTEGER_PRIMITIVE_COUNT] = [
     PACKED_SDOT_ADD_I8X16_TO_I32X4,
     PACKED_UDOT_ADD_U8X16_TO_U32X4,
     PACKED_ADD_F32X16,
+    PACKED_AES_DECRYPT_LAST_ROUND,
+    PACKED_AES_ENCRYPT_LAST_ROUND,
     PACKED_FMA_F32X16,
     PACKED_HMAX_F32X4,
     PACKED_HMAX_F64X2,
@@ -575,6 +716,8 @@ const BY_MNEMONIC: [u16; PACKED_INTEGER_PRIMITIVE_COUNT] = [
     PACKED_HSUM_F32X8,
     PACKED_HSUM_F64X2,
     PACKED_MUL_F32X16,
+    PACKED_SHA256_MESSAGE1,
+    PACKED_SHA256_MESSAGE2,
     PACKED_BIT_SELECT_F32X8,
     PACKED_CONVERT_F32X4_TO_I32X4_SATURATING,
     PACKED_ABS_DIFF_I16X8,
@@ -596,6 +739,7 @@ const BY_MNEMONIC: [u16; PACKED_INTEGER_PRIMITIVE_COUNT] = [
     PACKED_UNPACK_LOW_DOUBLEWORDS,
     PACKED_UNPACK_LOW_WORDS,
     PACKED_USDOT_ADD_U8_I8X16_TO_I32X4,
+    PACKED_SHA256_ROUNDS2,
     PACKED_SPLAT_F32X8,
     PACKED_REDUCE_ADD_I16X8,
     PACKED_REDUCE_ADD_I32X4,
@@ -1208,7 +1352,25 @@ const OPERAND_COUNTS: [[u8; 2]; PACKED_INTEGER_PRIMITIVE_COUNT] = [
     [2u8, 0u8], // vpxor_i8x64
     [2u8, 1u8], // pclmulqdq
     [2u8, 0u8], // pmull
-    [2u8, 0u8] // pmull2
+    [2u8, 0u8], // pmull2
+    [2u8, 0u8], // aesenc
+    [2u8, 0u8], // aesenclast
+    [2u8, 0u8], // aesdec
+    [2u8, 0u8], // aesdeclast
+    [2u8, 0u8], // aese
+    [2u8, 0u8], // aesd
+    [1u8, 0u8], // aesmc
+    [1u8, 0u8], // aesimc
+    [2u8, 0u8], // sha256msg1
+    [2u8, 0u8], // sha256su0
+    [2u8, 0u8], // sha256msg2
+    [3u8, 0u8], // sha256rnds2
+    [3u8, 0u8], // sha256h
+    [3u8, 0u8], // sha256h2
+    [3u8, 0u8], // sha256su1
+    [3u8, 0u8], // eor3
+    [3u8, 0u8], // bcax
+    [2u8, 0u8] // rax1
 ];
 
 public machine packed_integer_mnemonic(
@@ -1597,6 +1759,24 @@ public machine packed_integer_mnemonic(
         377u64 -> "pclmulqdq",
         378u64 -> "pmull",
         379u64 -> "pmull2",
+        380u64 -> "aesenc",
+        381u64 -> "aesenclast",
+        382u64 -> "aesdec",
+        383u64 -> "aesdeclast",
+        384u64 -> "aese",
+        385u64 -> "aesd",
+        386u64 -> "aesmc",
+        387u64 -> "aesimc",
+        388u64 -> "sha256msg1",
+        389u64 -> "sha256su0",
+        390u64 -> "sha256msg2",
+        391u64 -> "sha256rnds2",
+        392u64 -> "sha256h",
+        393u64 -> "sha256h2",
+        394u64 -> "sha256su1",
+        395u64 -> "eor3",
+        396u64 -> "bcax",
+        397u64 -> "rax1",
         _ -> ""
     }
 }
@@ -1786,7 +1966,7 @@ public machine packed_integer_classify_bundled(
 }
 
 // Canonical Psi wire operation specification per `packed_integer_intrinsics`
-// ordinal (0..380): `[wire_op_tag, wire_selector, imm_mode, imm_max_inclusive]`.
+// ordinal (0..398): `[wire_op_tag, wire_selector, imm_mode, imm_max_inclusive]`.
 //   imm_mode 0 = no immediate
 //   imm_mode 1 = single non-negative constant immediate <= imm_max_inclusive
 //   imm_mode 2 = interleaved 8-byte lane shuffle (fixed via `packed_integer_interleaved_lanes`)
@@ -2182,7 +2362,25 @@ const WIRE_SPECS: [[u8; 4]; PACKED_INTEGER_PRIMITIVE_COUNT] = [
     [142u8, 208u8, 0u8, 0u8],
     [142u8, 209u8, 1u8, 255u8],
     [142u8, 209u8, 0u8, 0u8],
-    [142u8, 209u8, 0u8, 0u8]
+    [142u8, 209u8, 0u8, 0u8],
+    [142u8, 210u8, 0u8, 0u8],
+    [142u8, 211u8, 0u8, 0u8],
+    [142u8, 212u8, 0u8, 0u8],
+    [142u8, 213u8, 0u8, 0u8],
+    [142u8, 214u8, 0u8, 0u8],
+    [142u8, 215u8, 0u8, 0u8],
+    [143u8, 88u8, 0u8, 0u8],
+    [143u8, 89u8, 0u8, 0u8],
+    [142u8, 216u8, 0u8, 0u8],
+    [142u8, 216u8, 0u8, 0u8],
+    [142u8, 217u8, 0u8, 0u8],
+    [156u8, 10u8, 0u8, 0u8],
+    [156u8, 11u8, 0u8, 0u8],
+    [156u8, 12u8, 0u8, 0u8],
+    [156u8, 13u8, 0u8, 0u8],
+    [156u8, 14u8, 0u8, 0u8],
+    [156u8, 15u8, 0u8, 0u8],
+    [142u8, 218u8, 0u8, 0u8]
 ];
 
 public machine packed_integer_wire_spec(

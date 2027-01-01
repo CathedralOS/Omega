@@ -117,7 +117,7 @@ public machine check_packed_primitive_missing_x86(
     available: |x86_features|::X86FeatureSet
 ) -> |x86_features|::X86FeatureSet {
     let requirement: SimdTargetFeatureRequirement = packed_primitive_features(prim_index);
-    transition requirement.valid {
+    transition requirement.valid && requirement.x86_64.bits != 0u32 {
         true -> |x86_features|::x86_set_missing_for(available, requirement.x86_64),
         _ -> |x86_features|::X86FeatureSet { bits: |x86_features|::X86_SET_ALL_BITS }
     }
@@ -128,7 +128,7 @@ public machine check_packed_primitive_missing_aarch64(
     available: |aarch64_features|::Aarch64FeatureSet
 ) -> |aarch64_features|::Aarch64FeatureSet {
     let requirement: SimdTargetFeatureRequirement = packed_primitive_features(prim_index);
-    transition requirement.valid {
+    transition requirement.valid && requirement.aarch64.bits != 0u32 {
         true -> |aarch64_features|::aarch64_set_missing_for(available, requirement.aarch64),
         _ -> |aarch64_features|::Aarch64FeatureSet { bits: |catalog|::AARCH64_ALL_BITS }
     }
@@ -139,7 +139,7 @@ public machine check_packed_primitive_for_x86(
     available: |x86_features|::X86FeatureSet
 ) -> X86PackedPrimitiveCheckResult {
     let requirement: SimdTargetFeatureRequirement = packed_primitive_features(prim_index);
-    let outcome: X86PackedPrimitiveCheckResult = match requirement.valid {
+    let outcome: X86PackedPrimitiveCheckResult = match requirement.valid && requirement.x86_64.bits != 0u32 {
         true -> {
             let missing: |x86_features|::X86FeatureSet = |x86_features|::x86_set_missing_for(available, requirement.x86_64);
             X86PackedPrimitiveCheckResult {
@@ -162,7 +162,7 @@ public machine check_packed_primitive_for_aarch64(
     available: |aarch64_features|::Aarch64FeatureSet
 ) -> Aarch64PackedPrimitiveCheckResult {
     let requirement: SimdTargetFeatureRequirement = packed_primitive_features(prim_index);
-    let outcome: Aarch64PackedPrimitiveCheckResult = match requirement.valid {
+    let outcome: Aarch64PackedPrimitiveCheckResult = match requirement.valid && requirement.aarch64.bits != 0u32 {
         true -> {
             let missing: |aarch64_features|::Aarch64FeatureSet = |aarch64_features|::aarch64_set_missing_for(available, requirement.aarch64);
             Aarch64PackedPrimitiveCheckResult {

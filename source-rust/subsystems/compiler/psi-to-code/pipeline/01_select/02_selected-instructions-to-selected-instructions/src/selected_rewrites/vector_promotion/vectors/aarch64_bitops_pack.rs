@@ -421,6 +421,9 @@ pub(super) fn fold_block(
             | K::PackedUdotU8x16ToU32x4Reg
             | K::PackedClmulStepU64x2Reg
             | K::PackedClmulProductU64x2Reg { .. }
+            | K::PackedUnaryRoundReg { .. }
+            | K::PackedBinaryRoundReg { .. }
+            | K::PackedTernaryRoundReg { .. }
             | K::PackedClmulXorU64x2Reg
             | K::PackedAddF32x4Reg
             | K::PackedSubF32x4Reg

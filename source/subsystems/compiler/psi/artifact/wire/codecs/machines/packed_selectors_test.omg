@@ -83,9 +83,9 @@ public machine test_packed_integer_selectors()
     satisfies PackedSelectorTests::run
     crashes? Trap
 {
-    check_family(142, 209, 255);
-    check_family(143, 87, 255);
-    check_family(156, 9, 255);
+    check_family(142, 218, 255);
+    check_family(143, 89, 255);
+    check_family(156, 15, 255);
 
     // Selector 86 (ShiftRightLogicalI16x16) carries a count byte in 0..=15.
     mutable shift_bytes: [u8; 15];

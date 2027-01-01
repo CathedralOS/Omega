@@ -68,6 +68,14 @@ impl Selector<'_> {
         third: &StructuralArgument,
     ) -> Result<(), String> {
         match operation {
+            TernaryOp::Sha256Rounds2
+            | TernaryOp::Sha256HashUpper
+            | TernaryOp::Sha256HashLower
+            | TernaryOp::Sha256Schedule1
+            | TernaryOp::ExclusiveOr3
+            | TernaryOp::BitClearExclusiveOr => {
+                Err("this vector round requires a matching x86-64 or AArch64 target".to_owned())
+            }
             TernaryOp::TableLookup2U8x16 => {
                 // `out[i] = if idx < 16 { first[idx] } else if idx < 32 { second[idx - 16] } else { 0 }`.
                 self.resolve_packed_argument(first)?;

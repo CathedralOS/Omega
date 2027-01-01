@@ -34,6 +34,43 @@ pub const fn packed_primitive_features(
     let pmull = Aarch64FeatureSet::from_feature(Arm::Pmull);
 
     match primitive {
+        P::AesEncryptRound
+        | P::AesEncryptLastRound
+        | P::AesDecryptRound
+        | P::AesDecryptLastRound => SimdTargetFeatureRequirement {
+            x86_64: X86FeatureSet::from_feature(X86::AesNi),
+            aarch64: Aarch64FeatureSet::EMPTY,
+        },
+        P::AesEncryptAfterKey | P::AesDecryptAfterKey | P::AesMixColumns => {
+            SimdTargetFeatureRequirement {
+                x86_64: X86FeatureSet::EMPTY,
+                aarch64: Aarch64FeatureSet::from_feature(Arm::Aes),
+            }
+        }
+        P::AesInverseMixColumns => SimdTargetFeatureRequirement {
+            x86_64: X86FeatureSet::from_feature(X86::AesNi),
+            aarch64: Aarch64FeatureSet::from_feature(Arm::Aes),
+        },
+        P::Sha256Message1 | P::Sha256Schedule0 => SimdTargetFeatureRequirement {
+            x86_64: X86FeatureSet::from_feature(X86::ShaNi),
+            aarch64: Aarch64FeatureSet::from_feature(Arm::Sha2),
+        },
+        P::Sha256Message2 | P::Sha256Rounds2 => SimdTargetFeatureRequirement {
+            x86_64: X86FeatureSet::from_feature(X86::ShaNi),
+            aarch64: Aarch64FeatureSet::EMPTY,
+        },
+        P::Sha256HashUpper | P::Sha256HashLower | P::Sha256Schedule1 => {
+            SimdTargetFeatureRequirement {
+                x86_64: X86FeatureSet::EMPTY,
+                aarch64: Aarch64FeatureSet::from_feature(Arm::Sha2),
+            }
+        }
+        P::ExclusiveOr3 | P::BitClearExclusiveOr | P::RotateAndExclusiveOr1 => {
+            SimdTargetFeatureRequirement {
+                x86_64: X86FeatureSet::EMPTY,
+                aarch64: Aarch64FeatureSet::from_feature(Arm::Sha3),
+            }
+        }
         // The selected x86 form uses VEX.128 and needs AVX in addition to PCLMUL.
         P::Pclmulqdq | P::Pmull | P::Pmull2 => SimdTargetFeatureRequirement {
             x86_64: pclmul.with(X86::Avx),

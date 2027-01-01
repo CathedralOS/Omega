@@ -1684,6 +1684,17 @@ fn packed_neon_words_match_golden() {
         PackedDeinterleave3U8x16 ["x0", "x1"] => [0x4c40_4000, 0x4c00_6020];
         PackedInterleave3U8x16 ["x0", "x1"] => [0x4c40_6000, 0x4c00_4020];
         PackedDeinterleave4U8x16 ["x0", "x1"] => [0x4c40_0000, 0x4c00_2020];
+        PackedBinaryRoundReg { round: selected_instructions::PackedBinaryRound::AesEncryptAfterKey } ["q0", "q1", "q2"] => [0x4ea0_1c02, 0x4e284822];
+        PackedBinaryRoundReg { round: selected_instructions::PackedBinaryRound::AesDecryptAfterKey } ["q0", "q1", "q2"] => [0x4ea0_1c02, 0x4e285822];
+        PackedUnaryRoundReg { round: selected_instructions::PackedUnaryRound::AesMixColumns } ["q0", "q1"] => [0x4e286801];
+        PackedUnaryRoundReg { round: selected_instructions::PackedUnaryRound::AesInverseMixColumns } ["q0", "q1"] => [0x4e287801];
+        PackedBinaryRoundReg { round: selected_instructions::PackedBinaryRound::Sha256Message1 } ["q0", "q1", "q2"] => [0x4ea0_1c02, 0x5e282822];
+        PackedTernaryRoundReg { round: selected_instructions::PackedTernaryRound::Sha256HashUpper } ["q0", "q1", "q2", "q3"] => [0x4ea0_1c03, 0x5e024023];
+        PackedTernaryRoundReg { round: selected_instructions::PackedTernaryRound::Sha256HashLower } ["q0", "q1", "q2", "q3"] => [0x4ea0_1c03, 0x5e025023];
+        PackedTernaryRoundReg { round: selected_instructions::PackedTernaryRound::Sha256Schedule1 } ["q0", "q1", "q2", "q3"] => [0x4ea0_1c03, 0x5e026023];
+        PackedTernaryRoundReg { round: selected_instructions::PackedTernaryRound::ExclusiveOr3 } ["q0", "q1", "q2", "q3"] => [0xce010803];
+        PackedTernaryRoundReg { round: selected_instructions::PackedTernaryRound::BitClearExclusiveOr } ["q0", "q1", "q2", "q3"] => [0xce210803];
+        PackedBinaryRoundReg { round: selected_instructions::PackedBinaryRound::RotateAndExclusiveOr1 } ["q0", "q1", "q2"] => [0xce618c02];
         PackedClmulProductU64x2Reg { lanes: 0 } ["q0", "q1", "q2"] => [0x0ee1_e002];
         PackedClmulProductU64x2Reg { lanes: 3 } ["q0", "q1", "q2"] => [0x4ee1_e002];
         PackedInterleave4U8x16 ["x0", "x1"] => [0x4c40_2000, 0x4c00_0020];

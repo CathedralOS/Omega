@@ -564,6 +564,29 @@ machine map_float_binary_to_neon_bin(
     }
 }
 
+// The first operand is also the destructive destination. Do not overwrite
+// a later source while placing it. No register moves are needed for EOR3,
+// BCAX, RAX1 or unary column transforms.
+machine append_arm_round(
+    text_store: @mutable [u8],
+    base: u32,
+    destination: u8,
+    state: u8,
+    source: u8,
+    words: u8,
+    has_words: bool8,
+    start: u64
+) -> u64
+    requires destination < 32u8 && state < 32u8 && source < 32u8 && words < 32u8
+{
+    let copied: u64 = match {
+        destination == state -> start,
+        destination == source || (has_words && destination == words) -> |text|::INVALID_OFFSET,
+        _ -> |text|::append_u32_le_text(|neon|::word_neon_rrr(0x4ea0_1c00u32, destination, state, state), start, text_store)
+    };
+    |text|::append_u32_le_text(|neon|::word_neon_rrr(base, destination, source, words), copied, text_store)
+}
+
 machine encode_a64_packed_int_binary(
     text_store: @mutable [u8],
     selector: u8,
@@ -578,6 +601,10 @@ machine encode_a64_packed_int_binary(
     let direct_op: u8 = map_int_binary_to_neon_bin(selector);
     mutable buf: [u8; 64];
     let outcome: u64 = match {
+        selector == 214u8 -> append_arm_round(text_store, 0x4e28_4800u32, destination, left, right, 0u8, false, start),
+        selector == 215u8 -> append_arm_round(text_store, 0x4e28_5800u32, destination, left, right, 0u8, false, start),
+        selector == 216u8 -> append_arm_round(text_store, 0x5e28_2800u32, destination, left, right, 0u8, false, start),
+        selector == 218u8 -> |text|::append_u32_le_text(|neon|::word_neon_rrr(0xce60_8c00u32, destination, left, right), start, text_store),
         direct_op != NEON_BIN_INVALID -> {
             let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_packed_binary_neon_reg(direct_op, left, right, destination, @mutable buf[..]);
             append_neon_bytes(text_store, res, @buf[..], start)
@@ -692,6 +719,13 @@ machine encode_a64_packed_int_unary(
     mutable buf: [u8; 64];
     let shift8: u8 = (immediate & 255u64) as u8;
     let outcome: u64 = match {
+        selector == 88u8 || selector == 89u8 -> {
+            let base: u32 = match selector == 88u8 {
+                true -> 0x4e28_6800u32,
+                false -> 0x4e28_7800u32
+            };
+            |text|::append_u32_le_text(|neon|::word_neon_rrr(base, destination, left, 0u8), start, text_store)
+        },
         (selector == 62u8 || selector == 63u8 || selector == 64u8 || selector == 65u8 || selector == 76u8 || selector == 77u8) && immediate == 0u64 ->
             match destination == left {
                 true -> start,
@@ -1046,6 +1080,17 @@ machine encode_a64_packed_int_ternary(
 {
     mutable buf: [u8; 64];
     let outcome: u64 = match {
+        selector == 11u8 -> append_arm_round(text_store, 0x5e00_4000u32, destination, left, right, third, true, start),
+        selector == 12u8 -> append_arm_round(text_store, 0x5e00_5000u32, destination, left, right, third, true, start),
+        selector == 13u8 -> append_arm_round(text_store, 0x5e00_6000u32, destination, left, right, third, true, start),
+        selector == 14u8 || selector == 15u8 -> {
+            let base: u32 = match selector == 14u8 {
+                true -> 0xce00_0000u32,
+                false -> 0xce20_0000u32
+            };
+            let encoding: u32 = |neon|::word_neon_rrr(base, destination, left, right) | ((third as u32) << 10u32);
+            |text|::append_u32_le_text(encoding, start, text_store)
+        },
         selector == 0u8 -> {
             let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_table_lookup_2_u8x16_reg(left, right, third, destination, @mutable buf[..]);
             append_neon_bytes(text_store, res, @buf[..], start)

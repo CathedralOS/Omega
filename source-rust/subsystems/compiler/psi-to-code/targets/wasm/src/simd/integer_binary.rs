@@ -11,8 +11,19 @@ pub fn emit_packed_integer_binary(
     right_pointer: u32,
     destination_pointer: u32,
     output_instructions: &mut Vec<Instruction>,
-) {
+) -> Result<(), &'static str> {
     match operation {
+        PackedIntegerBinaryOperation::AesEncryptRound
+        | PackedIntegerBinaryOperation::AesEncryptLastRound
+        | PackedIntegerBinaryOperation::AesDecryptRound
+        | PackedIntegerBinaryOperation::AesDecryptLastRound
+        | PackedIntegerBinaryOperation::AesEncryptAfterKey
+        | PackedIntegerBinaryOperation::AesDecryptAfterKey
+        | PackedIntegerBinaryOperation::Sha256Message1
+        | PackedIntegerBinaryOperation::Sha256Message2
+        | PackedIntegerBinaryOperation::RotateAndExclusiveOr1 => {
+            return Err("this vector round requires a matching x86-64 or AArch64 target");
+        }
         PackedIntegerBinaryOperation::WrappingAddI16x8 => {
             emit_simple_binop(
                 left_pointer,
@@ -1910,6 +1921,7 @@ pub fn emit_packed_integer_binary(
             );
         }
     }
+    Ok(())
 }
 
 /// Emits Wasm `0xFD` instructions for `PackedIntegerTernaryOperation`.
@@ -1921,8 +1933,16 @@ pub fn emit_packed_integer_ternary(
     c_ptr: u32,
     destination_pointer: u32,
     output_instructions: &mut Vec<Instruction>,
-) {
+) -> Result<(), &'static str> {
     match operation {
+        PackedIntegerTernaryOperation::Sha256Rounds2
+        | PackedIntegerTernaryOperation::Sha256HashUpper
+        | PackedIntegerTernaryOperation::Sha256HashLower
+        | PackedIntegerTernaryOperation::Sha256Schedule1
+        | PackedIntegerTernaryOperation::ExclusiveOr3
+        | PackedIntegerTernaryOperation::BitClearExclusiveOr => {
+            return Err("this vector round requires a matching x86-64 or AArch64 target");
+        }
         PackedIntegerTernaryOperation::TableLookup2U8x16 => {
             let index_local = alloc.alloc_local(ValType::V128);
             output_instructions.extend([
@@ -2068,4 +2088,5 @@ pub fn emit_packed_integer_ternary(
             }
         }
     }
+    Ok(())
 }

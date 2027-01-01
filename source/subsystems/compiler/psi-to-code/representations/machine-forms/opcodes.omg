@@ -172,7 +172,7 @@ public machine valid_packed_selector(
 ) -> bool8 {
     let outcome: bool8 = match opcode == OP_PACKED_INTEGER_UNARY {
         true ->
-            selector <= 87u8 && match selector == 0u8 || selector == 23u8 || selector == 24u8 || selector == 29u8 || selector == 30u8 || selector == 37u8
+            selector <= 89u8 && match selector == 0u8 || selector == 23u8 || selector == 24u8 || selector == 29u8 || selector == 30u8 || selector == 37u8
                     || selector == 73u8 || selector == 86u8 {
                 true -> immediate <= 15u64,
                 false ->
@@ -198,7 +198,7 @@ public machine valid_packed_selector(
             match opcode == OP_PACKED_INTEGER_BINARY {
                 true ->
                     (selector == 209u8 && immediate <= 3u64) || (
-                        selector <= 208u8 && match selector == 2u8 {
+                        selector <= 218u8 && selector != 209u8 && match selector == 2u8 {
                             true -> (immediate & 0xf0f0f0f0f0f0f0f0u64) == 0u64,
                             false ->
                                 match selector == 67u8 || selector == 148u8 {
@@ -213,7 +213,7 @@ public machine valid_packed_selector(
                     ),
                 false ->
                     match opcode == OP_PACKED_INTEGER_TERNARY {
-                        true -> selector <= 9u8 && immediate == 0u64,
+                        true -> selector <= 15u8 && immediate == 0u64,
                         false ->
                             match opcode == OP_PACKED_FLOAT_UNARY {
                                 true ->

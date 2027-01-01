@@ -12,6 +12,9 @@ impl Selector<'_> {
         source: &StructuralArgument,
     ) -> Result<(), String> {
         match operation {
+            UnaryOp::AesMixColumns | UnaryOp::AesInverseMixColumns => {
+                Err("this vector round requires a matching x86-64 or AArch64 target".to_owned())
+            }
             UnaryOp::CastU16x8ToI16x8
             | UnaryOp::CastI16x8ToU16x8
             | UnaryOp::LoadLeU16x8

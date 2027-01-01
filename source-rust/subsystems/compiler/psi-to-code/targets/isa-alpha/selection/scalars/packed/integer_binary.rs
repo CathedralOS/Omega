@@ -145,6 +145,17 @@ impl Selector<'_> {
         }
 
         match operation {
+            BinaryOp::AesEncryptRound
+            | BinaryOp::AesEncryptLastRound
+            | BinaryOp::AesDecryptRound
+            | BinaryOp::AesDecryptLastRound
+            | BinaryOp::AesEncryptAfterKey
+            | BinaryOp::AesDecryptAfterKey
+            | BinaryOp::Sha256Message1
+            | BinaryOp::Sha256Message2
+            | BinaryOp::RotateAndExclusiveOr1 => {
+                Err("this vector round requires a matching x86-64 or AArch64 target".to_owned())
+            }
             BinaryOp::BitOrU8x16
             | BinaryOp::BitOrI8x16
             | BinaryOp::BitOrU16x8

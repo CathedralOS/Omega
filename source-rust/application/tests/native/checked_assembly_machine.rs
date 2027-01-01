@@ -1925,6 +1925,18 @@ machine main() crashes? Trap {
             &[("main.omg", source), ("build.omg", build)],
         )
     };
+    // An instruction feature grants no permission to release a secret.
+    // Only change the classification of the source array.
+    let secret = format!("use {{omega}}/language/core/secret.omg as secret;\n{source}")
+        .replace("right: @[u8; 16]", "right: @[|secret|::Secret<u8>; 16]")
+        .replace("multiply(@mutable state, @right);",
+                 "let classified: [|secret|::Secret<u8>; 16] = right as [|secret|::Secret<u8>; 16];\n    multiply(@mutable state, @classified);");
+    let report = project::assert_omega_refused(
+        stage(&secret, build).path(),
+        &["--check", "--target", "linux_x86_64", "build.omg"],
+        &["packed"],
+    );
+    assert!(!report.contains("internal compiler error"), "{report}");
     let fold = source
         .replace(
             "pclmulqdq $state, $right, 0;",
@@ -2025,4 +2037,239 @@ machine main() crashes? Trap {
             &["disabled CPU feature"],
         );
     }
+}
+
+// Bytes in increasing memory order. Expected values were calculated with
+// independent AES-NI and SHA-NI intrinsics, including four SHA rounds with
+// the Arm register layout. SHA256H2 starts from the lower state half.
+#[test]
+fn packed_rounds_preserve_key_order_and_implicit_inputs() {
+    for (target, feature, width, instruction, expected) in [
+        (
+            "linux_x86_64",
+            "AesNi",
+            8,
+            "aesenc $destination, $key",
+            0x6378e4daf062fd71a50f36ffdee684acu128,
+        ),
+        (
+            "linux_x86_64",
+            "AesNi",
+            8,
+            "aesenclast $destination, $key",
+            0x63fdae151feb2ec4ccc899fe478f3de5u128,
+        ),
+        (
+            "linux_x86_64",
+            "AesNi",
+            8,
+            "aesdec $destination, $key",
+            0xdde602c226743f6f00073ca86ff44fbfu128,
+        ),
+        (
+            "linux_x86_64",
+            "AesNi",
+            8,
+            "aesdeclast $destination, $key",
+            0x52c8600182e69ff99fe49e762bf4dd69u128,
+        ),
+        (
+            "linux_arm64",
+            "Aes",
+            8,
+            "aese $destination, $key",
+            0x6353e08c0960e104cd70b751bacad0e7u128,
+        ),
+        (
+            "linux_arm64",
+            "Aes",
+            8,
+            "aesd $destination, $key",
+            0x526047d0727ca0fc3a6c54171f969008u128,
+        ),
+        (
+            "linux_arm64",
+            "Aes",
+            8,
+            "aesmc $destination, $state",
+            0x2277005566334411aaff88ddeebbcc99u128,
+        ),
+        (
+            "linux_x86_64",
+            "AesNi",
+            8,
+            "aesimc $destination, $state",
+            0xaaff88ddeebbcc992277005566334411u128,
+        ),
+        (
+            "linux_arm64",
+            "Aes",
+            8,
+            "aesimc $destination, $state",
+            0xaaff88ddeebbcc992277005566334411u128,
+        ),
+        (
+            "linux_x86_64",
+            "ShaNi",
+            32,
+            "sha256msg1 $destination, $key",
+            0xdb2c75462c7ec61781d31bedae221580u128,
+        ),
+        (
+            "linux_arm64",
+            "Sha2",
+            32,
+            "sha256su0 $destination, $key",
+            0xdb2c75462c7ec61781d31bedae221580u128,
+        ),
+        (
+            "linux_x86_64",
+            "ShaNi",
+            32,
+            "sha256msg2 $destination, $key",
+            0x66d7c978299b8a3e905aec8cfef7ec1eu128,
+        ),
+        (
+            "linux_x86_64",
+            "ShaNi",
+            32,
+            "sha256rnds2 $destination, $key, $words",
+            0x2f09bdda1313fd10c247b88183587d9bu128,
+        ),
+        (
+            "linux_arm64",
+            "Sha2",
+            32,
+            "sha256h $destination, $key, $words",
+            0xbeaf5b8d2bc3e1fefd253ddc85bfc33fu128,
+        ),
+        (
+            "linux_arm64",
+            "Sha2",
+            32,
+            "sha256h2 $destination, $key, $words",
+            0xd2f0b05f0483ae8a7ea55ea3b56e0300u128,
+        ),
+        (
+            "linux_arm64",
+            "Sha2",
+            32,
+            "sha256su1 $destination, $key, $words",
+            0x4d9c1fdc9d0e0394fff850089ee8962bu128,
+        ),
+        (
+            "linux_arm64",
+            "Sha3",
+            8,
+            "eor3 $destination, $state, $key, $words",
+            0x9082cf74d7faeca2f8c694a244536271u128,
+        ),
+        (
+            "linux_arm64",
+            "Sha3",
+            8,
+            "bcax $destination, $state, $key, $words",
+            0x00102230445064728890a0b2c4d1e2f1u128,
+        ),
+        (
+            "linux_arm64",
+            "Sha3",
+            64,
+            "rax1 $destination, $state, $key",
+            0x001326354c5f6a79988bbeadd4c7f2e1u128,
+        ),
+    ] {
+        let chip = if target == "linux_x86_64" {
+            "x86_64"
+        } else {
+            "aarch64"
+        };
+        let build = format!(
+            r#"
+use main.omg as app;
+use {{omega}}/language/core/hardware/{chip}.omg as chip;
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Application {{ name: "packed_round" }};
+    builder.cpu_features.{target}[0] = CpuFeatureSetting::<|chip|::Feature>::Set {{
+        feature: |chip|::Feature::{feature}, policy: CpuFeaturePolicy::Guaranteed
+    }};
+    Build::bind(builder, {target}::ProgramEntry, |app|::main);
+}}
+"#
+        );
+        let source = round_program(width, instruction, expected);
+        let stage = |program: &str, settings: &str| {
+            project::stage(
+                "packed-round",
+                &[("main.omg", program), ("build.omg", settings)],
+            )
+        };
+        eprintln!("{target} {instruction}");
+        check_assembly_program(stage(&source, &build).path(), target, "build.omg");
+        let disabled = build.replace("Guaranteed", "Disabled");
+        project::assert_omega_refused(
+            stage(&source, &disabled).path(),
+            &["--check", "--target", target, "build.omg"],
+            &["disabled CPU feature"],
+        );
+        if instruction.starts_with("sha256rnds2 ") {
+            project::assert_omega_refused(
+                stage(&source.replace(", $words;", ";"), &build).path(),
+                &["--check", "--target", target, "build.omg"],
+                &["expects 3 operand"],
+            );
+        }
+    }
+}
+
+fn round_program(width: usize, instruction: &str, expected: u128) -> String {
+    let lanes = 128 / width;
+    let carrier = format!("[u{width}; {lanes}]");
+    let lane = |value: u128, index: usize| {
+        (value.swap_bytes() >> (width * index)) & ((1u128 << width) - 1)
+    };
+    let array = |value: u128| {
+        (0..lanes)
+            .map(|index| format!("{}u{width}", lane(value, index)))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut state = 0x00112233445566778899aabbccddeeffu128;
+    let mut key = 0x000102030405060708090a0b0c0d0e0fu128;
+    let words = 0x9092ef4497aa8cd27856341284838281u128;
+    if instruction.starts_with("sha256h2 ") {
+        std::mem::swap(&mut state, &mut key);
+    }
+    let mut parameters = format!("destination: @mutable {carrier}");
+    let mut locals = format!("mutable output: {carrier} = [{}];", array(state));
+    let mut arguments = String::from("@mutable output");
+    for (name, value) in [("state", state), ("key", key), ("words", words)] {
+        if instruction.contains(&format!("${name}")) {
+            parameters.push_str(&format!(", {name}: @{carrier}"));
+            locals.push_str(&format!(
+                "\n    let {name}: {carrier} = [{}];",
+                array(value)
+            ));
+            arguments.push_str(&format!(", @{name}"));
+        }
+    }
+    let checks = (0..lanes)
+        .map(|index| format!("output[{index}] == {}u{width}", lane(expected, index)))
+        .collect::<Vec<_>>()
+        .join(" && ");
+    format!(
+        r#"
+asm machine round_step({parameters}) {{
+    {instruction};
+    ret;
+}}
+machine main() crashes? Trap {{
+    {locals}
+    round_step({arguments});
+    transition {checks} {{ true -> ok(), false -> bad() }}
+    machine ok() {{}}
+    machine bad() crashes Trap {{ crash Trap; }}
+}}
+"#
+    )
 }

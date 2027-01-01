@@ -94,6 +94,12 @@ pub(super) fn packed_op_uses_zmm(
             | ITern::SdotAddI8x16ToI32x4
             | ITern::SdotAddI8x32ToI32x8
             | ITern::UsdotAddU8I8x16ToI32x4
+            | ITern::Sha256Rounds2
+            | ITern::Sha256HashUpper
+            | ITern::Sha256HashLower
+            | ITern::Sha256Schedule1
+            | ITern::ExclusiveOr3
+            | ITern::BitClearExclusiveOr
             | ITern::UsdotAddU8I8x32ToI32x8 => false,
         },
         LegalizedScalarInstructionKind::PackedIntegerBinary { operation, .. } => {
@@ -135,6 +141,15 @@ pub(super) fn packed_op_uses_zmm(
                 | IBin::BitXorU64x2
                 | IBin::ClmulStepU64x2
                 | IBin::ClmulProductU64x2 { .. }
+                | IBin::AesEncryptRound
+                | IBin::AesEncryptLastRound
+                | IBin::AesDecryptRound
+                | IBin::AesDecryptLastRound
+                | IBin::AesEncryptAfterKey
+                | IBin::AesDecryptAfterKey
+                | IBin::Sha256Message1
+                | IBin::Sha256Message2
+                | IBin::RotateAndExclusiveOr1
                 | IBin::AbsDiffI16x8
                 | IBin::WrappingMulI16x8
                 | IBin::ShuffleBytesU8x16

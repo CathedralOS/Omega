@@ -1409,6 +1409,91 @@ fn try_other_op_inner(
                 ];
                 finish_reg_ops(&words, operands, 2, NO_SCRATCH)
             }
+            Kind::PackedUnaryRoundReg { round } => {
+                use selected_instructions::PackedUnaryRound::*;
+                check_alt(physical, alternative, Fam::PackedUnaryRoundReg)?;
+                let [source, destination] = resolve_exact_vecs::<2>(physical, operands)?;
+                let base = match round {
+                    AesMixColumns => 0x4e28_6800,
+                    AesInverseMixColumns => 0x4e28_7800,
+                };
+                finish_reg_ops(
+                    &[neon_rr(base, destination, source)],
+                    operands,
+                    1,
+                    NO_SCRATCH,
+                )
+            }
+            Kind::PackedBinaryRoundReg { round } => {
+                use selected_instructions::PackedBinaryRound::*;
+                check_alt(physical, alternative, Fam::PackedBinaryRoundReg)?;
+                let [left, right, destination] = resolve_exact_vecs::<3>(physical, operands)?;
+                let base = match round {
+                    AesEncryptAfterKey => 0x4e28_4800,
+                    AesDecryptAfterKey => 0x4e28_5800,
+                    Sha256Message1 => 0x5e28_2800,
+                    RotateAndExclusiveOr1 => {
+                        return Ok(Some(finish_reg_ops(
+                            &[neon_rrr(0xce60_8c00, destination, left, right)],
+                            operands,
+                            2,
+                            NO_SCRATCH,
+                        )));
+                    }
+                    AesEncryptRound | AesEncryptLastRound | AesDecryptRound
+                    | AesDecryptLastRound | Sha256Message2 => {
+                        return Err(Error::EncodedFormMismatch);
+                    }
+                };
+                if destination == right && destination != left {
+                    return Err(Error::EncodedFormMismatch);
+                }
+                let sequence = [
+                    neon_rrr(0x4ea0_1c00, destination, left, left),
+                    neon_rr(base, destination, right),
+                ];
+                finish_reg_ops(
+                    &sequence[usize::from(destination == left)..],
+                    operands,
+                    2,
+                    NO_SCRATCH,
+                )
+            }
+            Kind::PackedTernaryRoundReg { round } => {
+                use selected_instructions::PackedTernaryRound::*;
+                check_alt(physical, alternative, Fam::PackedTernaryRoundReg)?;
+                let [state, other, words, destination] =
+                    resolve_exact_vecs::<4>(physical, operands)?;
+                let base = match round {
+                    Sha256HashUpper => 0x5e00_4000,
+                    Sha256HashLower => 0x5e00_5000,
+                    Sha256Schedule1 => 0x5e00_6000,
+                    ExclusiveOr3 | BitClearExclusiveOr => {
+                        let base = if round == ExclusiveOr3 {
+                            0xce00_0000
+                        } else {
+                            0xce20_0000
+                        };
+                        let word =
+                            neon_rrr(base, destination, state, other) | (u32::from(words) << 10);
+                        return Ok(Some(finish_reg_ops(&[word], operands, 3, NO_SCRATCH)));
+                    }
+                    Sha256Rounds2 => return Err(Error::EncodedFormMismatch),
+                };
+                if destination != state && (destination == other || destination == words) {
+                    return Err(Error::EncodedFormMismatch);
+                }
+                let sequence = [
+                    neon_rrr(0x4ea0_1c00, destination, state, state),
+                    neon_rrr(base, destination, other, words),
+                ];
+                finish_reg_ops(
+                    &sequence[usize::from(destination == state)..],
+                    operands,
+                    3,
+                    NO_SCRATCH,
+                )
+            }
             Kind::PackedClmulProductU64x2Reg { lanes } => {
                 check_alt(physical, alternative, Fam::PackedClmulProductU64x2Reg)?;
                 let [left, right, destination] = resolve_exact_vecs::<3>(physical, operands)?;

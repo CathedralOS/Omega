@@ -2034,7 +2034,8 @@ pub(in crate::wasm::lower) fn lower_operation(
                 source_pointer,
                 destination_pointer,
                 output_instructions,
-            );
+            )
+            .map_err(|reason| vec![Diagnostic::error(reason)])?;
         }
         AbstractOperation::PackedIntegerBinary {
             result,
@@ -2060,7 +2061,8 @@ pub(in crate::wasm::lower) fn lower_operation(
                 right_pointer,
                 destination_pointer,
                 output_instructions,
-            );
+            )
+            .map_err(|reason| vec![Diagnostic::error(reason)])?;
         }
         AbstractOperation::PackedFloatUnary {
             result,
@@ -2146,7 +2148,8 @@ pub(in crate::wasm::lower) fn lower_operation(
                 c_ptr,
                 destination_pointer,
                 output_instructions,
-            );
+            )
+            .map_err(|reason| vec![Diagnostic::error(reason)])?;
         }
         AbstractOperation::PackedFloatTernary {
             result,

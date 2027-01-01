@@ -11,8 +11,12 @@ pub fn emit_packed_integer_unary(
     source_pointer: u32,
     destination_pointer: u32,
     output_instructions: &mut Vec<Instruction>,
-) {
+) -> Result<(), &'static str> {
     match operation {
+        PackedIntegerUnaryOperation::AesMixColumns
+        | PackedIntegerUnaryOperation::AesInverseMixColumns => {
+            return Err("this vector round requires a matching x86-64 or AArch64 target");
+        }
         PackedIntegerUnaryOperation::ShiftRightArithmeticI16x8 { count } => {
             output_instructions.extend([
                 Instruction::LocalGet(destination_pointer),
@@ -655,4 +659,5 @@ pub fn emit_packed_integer_unary(
             );
         }
     }
+    Ok(())
 }

@@ -405,8 +405,12 @@ fn packed_integer_mnemonics_name_their_x86_contract_declarations() {
             AsmInstructionShape::PackedInteger(primitive)
         );
         let target = match mnemonic {
-            "pclmulqdq" => AsmTargetApplicability::X86_64,
-            "pmull" | "pmull2" => AsmTargetApplicability::Aarch64,
+            "pclmulqdq" | "aesenc" | "aesenclast" | "aesdec" | "aesdeclast" | "sha256msg1"
+            | "sha256msg2" | "sha256rnds2" => AsmTargetApplicability::X86_64,
+            "pmull" | "pmull2" | "aese" | "aesd" | "aesmc" | "sha256su0" | "sha256h"
+            | "sha256h2" | "sha256su1" | "eor3" | "bcax" | "rax1" => {
+                AsmTargetApplicability::Aarch64
+            }
             _ => AsmTargetApplicability::Any,
         };
         assert_eq!(contract.target, target);
@@ -1502,6 +1506,6 @@ fn catalog_exposure_counts_distinguish_aliases_and_refused_forms() {
     }
     assert_eq!(
         (spellings, contracts.len(), counts),
-        (466, 464, [2, 5, 21, 380, 1, 55])
+        (484, 482, [2, 5, 21, 398, 1, 55])
     );
 }

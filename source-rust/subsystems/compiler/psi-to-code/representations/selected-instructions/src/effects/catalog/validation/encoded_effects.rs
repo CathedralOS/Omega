@@ -188,6 +188,9 @@ pub(super) fn validate_encoded_effects(
                 | MachineSemanticKind::PackedBitXorU64x2Reg
                 | MachineSemanticKind::PackedClmulStepU64x2Reg
                 | MachineSemanticKind::PackedClmulProductU64x2Reg
+                | MachineSemanticKind::PackedUnaryRoundReg
+                | MachineSemanticKind::PackedBinaryRoundReg
+                | MachineSemanticKind::PackedTernaryRoundReg
                 | MachineSemanticKind::PackedClmulXorU64x2Reg
                 | MachineSemanticKind::PackedAddF32x4Reg
                 | MachineSemanticKind::ScalarFloatBinaryReg
@@ -911,6 +914,9 @@ pub(super) fn validate_encoded_effects(
         | MachineSemanticKind::PackedBitXorU64x2Reg
         | MachineSemanticKind::PackedClmulStepU64x2Reg
         | MachineSemanticKind::PackedClmulProductU64x2Reg
+        | MachineSemanticKind::PackedUnaryRoundReg
+        | MachineSemanticKind::PackedBinaryRoundReg
+        | MachineSemanticKind::PackedTernaryRoundReg
         | MachineSemanticKind::PackedClmulXorU64x2Reg
         | MachineSemanticKind::PackedAddF32x4Reg
         | MachineSemanticKind::ScalarFloatBinaryReg
@@ -1668,6 +1674,9 @@ pub(super) fn validate_encoded_effects(
         | MachineSemanticKind::PackedBitXorU64x2Reg
         | MachineSemanticKind::PackedClmulStepU64x2Reg
         | MachineSemanticKind::PackedClmulProductU64x2Reg
+        | MachineSemanticKind::PackedUnaryRoundReg
+        | MachineSemanticKind::PackedBinaryRoundReg
+        | MachineSemanticKind::PackedTernaryRoundReg
         | MachineSemanticKind::PackedClmulXorU64x2Reg
         | MachineSemanticKind::PackedAddF32x4Reg
         | MachineSemanticKind::ScalarFloatBinaryReg

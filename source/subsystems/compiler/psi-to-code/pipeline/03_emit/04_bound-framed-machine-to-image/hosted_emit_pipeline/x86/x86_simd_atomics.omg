@@ -141,12 +141,12 @@ machine append_sub_or_add_rsp_16(
     let outcome: u64 = match start > |text|::REL32_SPAN {
         true -> |text|::INVALID_OFFSET,
         false -> {
-            let modrm: u8 = match is_add {
-                true -> 0xc4u8,
-                false -> 0xecu8
+            let displacement: u8 = match is_add {
+                true -> 16u8,
+                false -> 0xf0u8
             };
-            let bytes: [u8; 4] = [0x48u8, 0x83u8, modrm, 16u8];
-            |text|::append_text_slice(@bytes[..], 4u64, start, text_store)
+            let bytes: [u8; 5] = [0x48u8, 0x8du8, 0x64u8, 0x24u8, displacement];
+            |text|::append_text_slice(@bytes[..], 5u64, start, text_store)
         }
     };
     outcome
@@ -1225,7 +1225,7 @@ machine emit_sse_binary_3op(
         spec.commutative -> append_sse_bin_step(text_store, spec, destination, left, start),
         _ -> {
             // Non-commutative with destination == right != left: preserve volatile tmp on stack ($body_sp == 0 at end).
-            let scratch: u8 = pick_volatile_xmm(destination, left, 255u8);
+            let scratch: u8 = pick_volatile_xmm(destination, left, 0u8);
             let p0: u64 = append_sub_or_add_rsp_16(text_store, false, start);
             let p1: u64 = append_movdqu_rsp0(text_store, false, scratch, p0);
             let p2: u64 = append_movdqa_reg(text_store, scratch, left, p1);
@@ -1286,6 +1286,9 @@ machine resolve_x86_packed_int_binary(
         selector == 8u8 || selector == 16u8 -> sse_bin_0f(0x66u8, 0xfeu8, true), // WrappingAdd{U32,I32}x4 (paddd)
         selector == 10u8 || selector == 27u8 || selector == 75u8 || selector == 77u8 || selector == 81u8 || selector == 85u8 -> sse_bin_0f(0x66u8, 0xefu8, true), // BitXor* (pxor)
         selector == 209u8 && immediate <= 3u64 -> product_spec(immediate),
+        selector >= 210u8 && selector <= 213u8 && immediate == 0u64 -> sse_bin_0f38(0xdcu8 + (selector - 210u8), false),
+        selector == 216u8 && immediate == 0u64 -> sha_instruction(0xccu8),
+        selector == 217u8 && immediate == 0u64 -> sha_instruction(0xcdu8),
         selector == 13u8 -> sse_bin_0f(0x66u8, 0xd5u8, true), // WrappingMulI16x8 (pmullw)
         selector == 14u8 -> sse_bin_0f38(0x00u8, false), // ShuffleBytesU8x16 (pshufb)
         selector == 15u8 || selector == 28u8 || selector == 74u8 || selector == 76u8 || selector == 80u8 || selector == 84u8 -> sse_bin_0f(0x66u8, 0xebu8, true), // BitOr* (por)
@@ -1387,6 +1390,7 @@ machine encode_x86_packed_int_unary(
 ) -> u64 {
     let imm8: u8 = (immediate & 255u64) as u8;
     let outcome: u64 = match {
+        selector == 89u8 && immediate == 0u64 -> append_sse_reg(text_store, 0x66u8, true, 0xdbu8, destination, left, false, 0u8, start),
         // Pure bitcasts between 128-bit integer views: copy register.
         (selector == 62u8 || selector == 63u8 || selector == 64u8 || selector == 65u8 || selector == 76u8 || selector == 77u8) && immediate == 0u64 ->
             append_movdqa_reg(text_store, destination, left, start),
@@ -1481,7 +1485,7 @@ machine encode_x86_packed_float_unary(
             // Neg/Abs F32x4/F64x2 via pure SSE2 bitmask in stack-preserved volatile scratch XMM.
             let is_f64: bool8 = selector == 9u8 || selector == 10u8;
             let is_abs: bool8 = selector == 8u8 || selector == 9u8;
-            let scratch: u8 = pick_volatile_xmm(destination, left, 255u8);
+            let scratch: u8 = pick_volatile_xmm(destination, left, 0u8);
             let p0: u64 = append_sub_or_add_rsp_16(text_store, false, start);
             let p1: u64 = append_movdqu_rsp0(text_store, false, scratch, p0);
             let p2: u64 = append_sse_reg(text_store, 0x66u8, false, 0x76u8, scratch, scratch, false, 0u8, p1); // pcmpeqd scratch, scratch (all 1s)
@@ -1511,6 +1515,59 @@ machine encode_x86_packed_float_unary(
     outcome
 }
 
+machine sha_instruction(
+    opcode: u8
+) -> SseBinarySpec {
+    SseBinarySpec {
+        valid: true,
+        prefix: 0u8,
+        map: 1u8,
+        opcode: opcode,
+        commutative: false,
+        has_imm8: false,
+        imm8: 0u8
+    }
+}
+
+// Substitute a saved volatile register for every explicit reference to
+// XMM0 while it holds the implicit message. This includes an output alias.
+machine append_sha256_rounds(
+    text_store: @mutable [u8],
+    destination: u8,
+    left: u8,
+    right: u8,
+    third: u8,
+    start: u64
+) -> u64 {
+    let saved: u8 = match {
+        1u8 != destination && 1u8 != left && 1u8 != right && 1u8 != third -> 1u8,
+        2u8 != destination && 2u8 != left && 2u8 != right && 2u8 != third -> 2u8,
+        3u8 != destination && 3u8 != left && 3u8 != right && 3u8 != third -> 3u8,
+        4u8 != destination && 4u8 != left && 4u8 != right && 4u8 != third -> 4u8,
+        _ -> 5u8
+    };
+    let result: u8 = match destination == 0u8 {
+        true -> saved,
+        false -> destination
+    };
+    let state: u8 = match left == 0u8 {
+        true -> saved,
+        false -> left
+    };
+    let source: u8 = match right == 0u8 {
+        true -> saved,
+        false -> right
+    };
+    let reserved: u64 = append_sub_or_add_rsp_16(text_store, false, start);
+    let spilled: u64 = append_movdqu_rsp0(text_store, false, saved, reserved);
+    let copied: u64 = append_movdqa_reg(text_store, saved, 0u8, spilled);
+    let loaded: u64 = append_movdqa_reg(text_store, 0u8, third, copied);
+    let encoded: u64 = emit_sse_binary_3op(text_store, sha_instruction(0xcbu8), result, state, source, loaded);
+    let restored: u64 = append_movdqa_reg(text_store, 0u8, saved, encoded);
+    let reloaded: u64 = append_movdqu_rsp0(text_store, true, saved, restored);
+    append_sub_or_add_rsp_16(text_store, true, reloaded)
+}
+
 machine encode_x86_packed_int_ternary(
     text_store: @mutable [u8],
     selector: u8,
@@ -1520,9 +1577,10 @@ machine encode_x86_packed_int_ternary(
     third: u8,
     start: u64
 ) -> u64 {
-    let outcome: u64 = match selector == 1u8 || selector == 2u8 {
+    let outcome: u64 = match {
+        selector == 10u8 -> append_sha256_rounds(text_store, destination, left, right, third, start),
         // MulAddI16x8 (1): third + (left * right); MulSubI16x8 (2): third - (left * right).
-        true -> {
+        selector == 1u8 || selector == 2u8 -> {
             let add_or_sub: u8 = match selector == 1u8 {
                 true -> 0xfdu8, // paddw
                 false -> 0xf9u8 // psubw
@@ -1537,7 +1595,7 @@ machine encode_x86_packed_int_ternary(
             let p6: u64 = append_movdqu_rsp0(text_store, true, scratch, p5);
             append_sub_or_add_rsp_16(text_store, true, p6)
         },
-        false -> |text|::INVALID_OFFSET
+        _ -> |text|::INVALID_OFFSET
     };
     outcome
 }

@@ -116,6 +116,9 @@ impl Program {
                             },
                         ),
                     )+)+
+                    PackedIntegerPrimitive::Sha256Schedule0 => PackedIntegerOperation::Binary(
+                        semantic_vocabulary::PackedIntegerBinaryOperation::Sha256Message1,
+                    ),
                     PackedIntegerPrimitive::Pclmulqdq
                     | PackedIntegerPrimitive::Pmull
                     | PackedIntegerPrimitive::Pmull2 => {
@@ -150,6 +153,15 @@ impl Program {
         let operation = lower_packed! {
             Binary(PackedIntegerBinaryOperation) {
                 WrappingAddI16x8,
+                AesEncryptRound,
+                AesEncryptLastRound,
+                AesDecryptRound,
+                AesDecryptLastRound,
+                AesEncryptAfterKey,
+                AesDecryptAfterKey,
+                Sha256Message1,
+                Sha256Message2,
+                RotateAndExclusiveOr1,
                 WrappingSubI16x8,
                 WrappingAddU8x16,
                 MinI16x8,
@@ -357,6 +369,8 @@ impl Program {
             }
             Unary(PackedIntegerUnaryOperation) {
                 WidenU8x8ToI16x8,
+                AesMixColumns,
+                AesInverseMixColumns,
                 NarrowI16x8ToU8x8Saturating,
                 WidenU8x4ToI16x8,
                 NarrowI16x8ToU8x4Saturating,
@@ -426,6 +440,12 @@ impl Program {
             }
             Ternary(PackedIntegerTernaryOperation) {
                 TableLookup2U8x16,
+                Sha256Rounds2,
+                Sha256HashUpper,
+                Sha256HashLower,
+                Sha256Schedule1,
+                ExclusiveOr3,
+                BitClearExclusiveOr,
                 MulAddI16x8,
                 MulSubI16x8,
                 WidenMulAddU8x8ToU16x8,

@@ -923,6 +923,15 @@ impl<'a> Storage<'a> {
             | UdotU8x16ToU32x4
             | ClmulStepU64x2
             | ClmulProductU64x2 { .. }
+            | AesEncryptRound
+            | AesEncryptLastRound
+            | AesDecryptRound
+            | AesDecryptLastRound
+            | AesEncryptAfterKey
+            | AesDecryptAfterKey
+            | Sha256Message1
+            | Sha256Message2
+            | RotateAndExclusiveOr1
             | AbsDiffI16x8
             | ShuffleBytesU8x16
             | PackI32x4PairToI16x8Saturating
@@ -1534,6 +1543,8 @@ impl<'a> Storage<'a> {
             | ShiftRightLogicalI32x8 { .. }
             | ShiftRightLogicalI16x16 { .. }
             | BitcastU8x32ToI16x16
+            | AesMixColumns
+            | AesInverseMixColumns
             | MovemaskU8x32
             | AbsI8x32
             | BitcastI8x32ToU8x32

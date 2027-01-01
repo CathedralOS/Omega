@@ -508,6 +508,58 @@ impl TerminalExecution<'_> {
             AlignRightBytesU8x16 {
                 count: 16..=u8::MAX,
             } => Err(malformed()),
+            AesEncryptRound | AesEncryptLastRound | AesDecryptRound | AesDecryptLastRound
+            | AesEncryptAfterKey | AesDecryptAfterKey => {
+                use super::rounds::{KeyOrder, aes};
+                let state = run
+                    .input_u64::<16>(left, PackedArrayRole::Input)?
+                    .map(|byte| byte as u8);
+                let key = run
+                    .input_u64::<16>(right, PackedArrayRole::RightInput)?
+                    .map(|byte| byte as u8);
+                let order = if matches!(binary_operation, AesEncryptRound | AesDecryptRound) {
+                    KeyOrder::AfterMix
+                } else if matches!(binary_operation, AesEncryptLastRound | AesDecryptLastRound) {
+                    KeyOrder::AfterSubstitution
+                } else {
+                    KeyOrder::BeforeSubstitution
+                };
+                let inverse = matches!(
+                    binary_operation,
+                    AesDecryptRound | AesDecryptLastRound | AesDecryptAfterKey
+                );
+                run.execution.publish_unsigned_lanes(
+                    result,
+                    result_int,
+                    16,
+                    aes(state, key, inverse, order).map(u64::from),
+                )
+            }
+            Sha256Message1 | Sha256Message2 => {
+                let state = run
+                    .input_u64::<4>(left, PackedArrayRole::Input)?
+                    .map(|word| word as u32);
+                let next = run
+                    .input_u64::<4>(right, PackedArrayRole::RightInput)?
+                    .map(|word| word as u32);
+                let output = if binary_operation == Sha256Message1 {
+                    super::rounds::schedule_first(state, next)
+                } else {
+                    super::rounds::schedule_last(state, next)
+                };
+                run.execution
+                    .publish_unsigned_lanes(result, result_int, 4, output.map(u64::from))
+            }
+            RotateAndExclusiveOr1 => {
+                let first = run.input_u64::<2>(left, PackedArrayRole::Input)?;
+                let second = run.input_u64::<2>(right, PackedArrayRole::RightInput)?;
+                run.execution.publish_unsigned_lanes(
+                    result,
+                    result_int,
+                    2,
+                    (0..2).map(|lane| first[lane] ^ second[lane].rotate_left(1)),
+                )
+            }
             ClmulStepU64x2 | ClmulProductU64x2 { .. } => {
                 let left_lanes: [u64; 16] = run.input_u64(left, PackedArrayRole::Input)?;
                 let right_lanes: [u64; 16] = run.input_u64(right, PackedArrayRole::Input)?;

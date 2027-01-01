@@ -850,7 +850,7 @@ public data CpuGuardVerdict [copy] {
 }
 
 // Resolves required CPU feature bitmasks for an `OP_PACKED_OPERATION` primitive
-// across all 377 checked SIMD primitives; fails closed on out-of-range IDs.
+// across the packed catalog. Out-of-range IDs and unavailable targets refuse.
 public machine packed_op_required_features(
     primitive_id: u16
 ) -> PackedFeatureRequirement
@@ -1038,6 +1038,15 @@ public machine check_packed_op_cpu_guard(
                     let available: u32 = guaranteed_closed | proven_closed;
                     let missing_bits: u32 = required_bits & (~available);
                     match {
+                        // No encoding exists on this target. A trap or a
+                        // runtime feature proof cannot supply one.
+                        required_bits == 0u32 ->
+                            CpuGuardVerdict {
+                                status: CPU_GUARD_ERR_UNKNOWN_ARCH,
+                                required_bits: 0u32,
+                                missing_bits: 0u32,
+                                disabled_bits: 0u32
+                            },
                         unguarded_disabled != 0u32 ->
                             CpuGuardVerdict {
                                 status: CPU_GUARD_ERR_DISABLED_FEATURE,
