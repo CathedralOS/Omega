@@ -1,12 +1,13 @@
 // Positive and fail-closed negative twins for Stage 03 flow-sensitive variant
 // guard narrowing (`x in Enum::Variant` in match arms, nested matches,
-// short-circuit `&&` RHS, borrowed `@Enum` receivers, and dynamic spill).
+// short-circuit `&&` and `||` RHS, borrowed `@Enum` receivers, and dynamic spill).
 
 use expressions/walk/member_resolution.omg as members;
 use expressions/walk/statement_and_expression_worklist.omg as worklist;
 use expressions/walk/work_stack.omg as work;
 use type_syntax.omg as entry;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {symbol_table}/resolved_syntax_side_table.omg;
 use {syntax_trees_text}/expressions/values.omg as exprs;
@@ -2154,4 +2155,134 @@ public machine test_subjectless_match_negated_guard_exit_leak_negative()
     crashes? Trap
 {
     run_subjectless_negated_case(3u8);
+}
+
+data OrGuardCase [copy] {
+    case Negated;
+    case Chained;
+    case Positive;
+    case After;
+}
+
+machine check_or_guard(
+    source: @mutable |spelling_pool|::StringPool,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    scenario: OrGuardCase
+)
+    crashes? Trap
+{
+    reset_test_tables(tables);
+    let fixture: RowFixture = setup_fixture(source, resolved, typed);
+    mutable builder: ExprBuilder = ExprBuilder { .. };
+    let row: |relocation|::PageHandle = add_name(tables, resolved, @mutable builder, fixture.local_row);
+    let membership: |relocation|::PageHandle = add_membership(tables, resolved, @mutable builder, row, fixture.variant_register);
+    let guard: |relocation|::PageHandle = match scenario in OrGuardCase::Positive {
+        true -> membership,
+        false -> add_not(tables, @mutable builder, membership)
+    };
+    let left: |relocation|::PageHandle = match scenario in OrGuardCase::Chained {
+        true -> {
+            let other: |relocation|::PageHandle = add_name(tables, resolved, @mutable builder, fixture.local_other_row);
+            let other_test: |relocation|::PageHandle = add_membership(tables, resolved, @mutable builder, other, fixture.variant_register);
+            let other_guard: |relocation|::PageHandle = add_not(tables, @mutable builder, other_test);
+            add_binary(tables, @mutable builder, guard, |exprs|::BinaryOperator::Or, other_guard)
+        },
+        false -> guard
+    };
+    let receiver: |relocation|::PageHandle = add_name(tables, resolved, @mutable builder, fixture.local_row);
+    let view: |relocation|::PageHandle = add_member(tables, @mutable builder, receiver, 31u32, 35u32);
+    match scenario in OrGuardCase::After {
+        true -> {
+            let right: |relocation|::PageHandle = add_bool(tables, @mutable builder, true);
+            let condition: |relocation|::PageHandle = add_binary(tables, @mutable builder, left, |exprs|::BinaryOperator::Or, right);
+            let block: |relocation|::PageHandle = add_expr_stmt_block(tables, @mutable builder, condition, view);
+            run_expr(source, tables, resolved, block, typed);
+        },
+        false -> {
+            let expected: |relocation|::PageHandle = match scenario in OrGuardCase::Chained {
+                true -> {
+                    let other_receiver: |relocation|::PageHandle = add_name(tables, resolved, @mutable builder, fixture.local_other_row);
+                    add_member(tables, @mutable builder, other_receiver, 31u32, 35u32)
+                },
+                false -> {
+                    let zero_slot: u32 = |exprs|::store_integer(
+                        @mutable tables.expressions,
+                        |numbers|::int_lit_from_value(0),
+                        |relocation|::SyntaxSpan { .. },
+                        0
+                    );
+                    push_node(tables, @mutable builder, |exprs|::ExpressionNode::Integer { slot: zero_slot })
+                }
+            };
+            let comparison: |relocation|::PageHandle = add_binary(tables, @mutable builder, view, |exprs|::BinaryOperator::Equal, expected);
+            let condition: |relocation|::PageHandle = add_binary(tables, @mutable builder, left, |exprs|::BinaryOperator::Or, comparison);
+            run_expr(source, tables, resolved, condition, typed);
+            match scenario in OrGuardCase::Chained {
+                true -> assert_ok(|typed_syntax_side_table|::member_fields_get(typed, (expected.arena_index -| 1u32) as u64) == fixture.field_reg_view),
+                false -> {}
+            };
+        }
+    };
+    match scenario in OrGuardCase::Negated || scenario in OrGuardCase::Chained {
+        true -> {
+            assert_ok(|typed_syntax_side_table|::is_ok(typed));
+            assert_ok(|typed_syntax_side_table|::member_fields_get(typed, (view.arena_index -| 1u32) as u64) == fixture.field_reg_view);
+        },
+        false -> assert_ok(!|typed_syntax_side_table|::is_ok(typed) && typed.refusal.kind == |typed_syntax_side_table|::TYPE_REFUSAL_UNKNOWN_FIELD)
+    };
+}
+
+public machine test_short_circuit_or_guard_narrowing_twins()
+    satisfies WcS03GuardNarrowTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |resolved_syntax_side_table|::resolved_syntax_side_table_create() {
+        |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = move resolved_init;
+            match |trees|::syntax_tree_tables_create() {
+                |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+                    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+                    crash Trap;
+                },
+                |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+                    mutable tables: |trees|::SyntaxTreeTables = move tables_init;
+                    match |typed_syntax_side_table|::typed_syntax_side_table_create() {
+                        |typed_syntax_side_table|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                            |trees|::syntax_tree_tables_release(move tables);
+                            |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+                            crash Trap;
+                        },
+                        |typed_syntax_side_table|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+                            mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = move typed_init;
+                            match |spelling_pool|::string_pool_create() {
+                                |spelling_pool|::StringPoolCreateOutcome::Failed -> {
+                                    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+                                    |trees|::syntax_tree_tables_release(move tables);
+                                    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+                                    crash Trap;
+                                },
+                                |spelling_pool|::StringPoolCreateOutcome::Ok { pool as source_init } -> {
+                                    mutable source: |spelling_pool|::StringPool = move source_init;
+                                    check_or_guard(@mutable source, @mutable tables, @mutable resolved, @mutable typed, OrGuardCase::Negated);
+                                    check_or_guard(@mutable source, @mutable tables, @mutable resolved, @mutable typed, OrGuardCase::Chained);
+                                    check_or_guard(@mutable source, @mutable tables, @mutable resolved, @mutable typed, OrGuardCase::Positive);
+                                    check_or_guard(@mutable source, @mutable tables, @mutable resolved, @mutable typed, OrGuardCase::After);
+                                    |spelling_pool|::string_pool_release(move source);
+                                    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+                                    |trees|::syntax_tree_tables_release(move tables);
+                                    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+                                }
+                            };
+                        }
+                    };
+                }
+            };
+        }
+    };
 }
