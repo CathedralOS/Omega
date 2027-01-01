@@ -69,9 +69,8 @@ machine removable(
     transition {
         child.claimed || child.loaned -> PINNED,
         decl.kind == BYTE_FIELD && (decl.byte_carrier == OWNED || decl.byte_carrier == SHARED_VIEW) -> OK,
-        decl.kind != OPAQUE && decl.kind != BYTE_DESCRIPTOR -> NON_REMOVABLE,
-        decl.linear || decl.owns_linear_claim || decl.cleanup || child.activation -> NON_REMOVABLE,
-        _ -> OK
+        (decl.kind == OPAQUE || decl.kind == BYTE_DESCRIPTOR) && !decl.linear && !decl.owns_linear_claim && !decl.cleanup && !child.activation -> OK,
+        _ -> NON_REMOVABLE
     }
 }
 
