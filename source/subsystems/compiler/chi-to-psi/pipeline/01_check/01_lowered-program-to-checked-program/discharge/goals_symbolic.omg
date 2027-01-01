@@ -4827,12 +4827,22 @@ public machine discharge_goal_symbolic(
                                             detail_id: 0u32
                                         },
                                     false ->
-                                        match !d_scratch.floor_only && |arith_adapt|::symbolic_prove_polynomial_equality(
+                                        match !d_scratch.floor_only && (|arith_adapt|::symbolic_prove_polynomial_equality(
                                                 @$prop_arena,
                                                 goal_target.goal_prop_id,
                                                 assumptions_slice,
                                                 axioms_slice
-                                            ) {
+                                            ) || |arith_adapt|::symbolic_prove_linear_goal(
+                                                @$prop_arena,
+                                                goal_target.goal_prop_id,
+                                                assumptions_slice,
+                                                axioms_slice
+                                            ) || |arith_adapt|::symbolic_prove_ranges_goal(
+                                                @$prop_arena,
+                                                goal_target.goal_prop_id,
+                                                assumptions_slice,
+                                                axioms_slice
+                                            )) {
                                             true -> DischargeOutcome {
                                                     status: DISCHARGE_STATUS_PROVED_ORDER_KERNEL,
                                                     proof_root_id: 0u32,
@@ -4920,6 +4930,21 @@ public machine discharge_goal_symbolic(
                                                                                 assumptions_slice,
                                                                                 axioms_slice,
                                                                                 @mutable d_scratch.ord_scratch
+                                                                            ) || |arith_adapt|::symbolic_prove_polynomial_equality(
+                                                                                @$prop_arena,
+                                                                                goal_target.goal_prop_id,
+                                                                                assumptions_slice,
+                                                                                axioms_slice
+                                                                            ) || |arith_adapt|::symbolic_prove_linear_goal(
+                                                                                @$prop_arena,
+                                                                                goal_target.goal_prop_id,
+                                                                                assumptions_slice,
+                                                                                axioms_slice
+                                                                            ) || |arith_adapt|::symbolic_prove_ranges_goal(
+                                                                                @$prop_arena,
+                                                                                goal_target.goal_prop_id,
+                                                                                assumptions_slice,
+                                                                                axioms_slice
                                                                             ) {
                                                                             true -> true,
                                                                             false ->
