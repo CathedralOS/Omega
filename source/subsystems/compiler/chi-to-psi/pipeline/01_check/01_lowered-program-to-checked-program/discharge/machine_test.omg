@@ -9598,3 +9598,210 @@ public machine test_snapshot_return_without_headroom()
 {
     check_snapshot_return(false);
 }
+
+public trait ViewCapacityTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine check_view_capacity(
+    guarded: bool8,
+    same_field: bool8
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lp_ir|::lowered_program_create() {
+        |lp_ir|::LoweredProgramCreateOutcome::Failed -> assert_coord(false),
+        |lp_ir|::LoweredProgramCreateOutcome::Ok { program as created } -> {
+            mutable program: |lp_ir|::LoweredProgram = move created;
+            |lp_ir|::init_lowered_program(@mutable program);
+            let block: u32 = |lp_ir|::append_block(@mutable program);
+            |lp_ir|::begin_block_insts(@mutable program, block);
+            _ = |lp_ir|::append_inst(@mutable program, block, |lp_ir|::OP_CALL, |lp_ty|::TYPE_UNIT, 2u32, 0u32, 0u64);
+            |lp_ir|::set_block_terminator(@mutable program, block, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+            _ = |lp_ir|::append_machine(@mutable program, test_machine_decl(1u32, 2u32, 0u32, 1u32));
+            assert_coord(|lp_bind|::place_table_intern_root(@mutable program.wave_tables.places, 1u32) == 1u32);
+            assert_coord(|lp_bind|::place_table_intern_root(@mutable program.wave_tables.places, 2u32) == 2u32);
+            assert_coord(|lp_bind|::place_table_intern_root(@mutable program.wave_tables.places, 3u32) == 3u32);
+            assert_coord(|sym_tables|::wave_tables_push_value(@mutable program.wave_tables, test_param_value_row(0u64)) == 1u32);
+            assert_coord(|sym_tables|::wave_tables_push_value(@mutable program.wave_tables, test_param_value_row(1u64)) == 2u32);
+            let arena: @mutable |sa|::SymbolicPropArena = @mutable program.wave_tables.body_props;
+            let integer: u32 = intern_u64_ity(arena);
+            let scalar: u32 = intern_u64_sty(arena);
+            let capacity: u32 = snapshot_field(11u64, arena, 1u64, integer);
+            let field: u64 = match same_field {
+                true -> 21u64,
+                false -> 22u64
+            };
+            let path: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 21u64 }];
+            let actual: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: field }];
+            let extent: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(arena, |st|::SCALAR_KIND_VIEW_EXTENT, 0u8, 0u8, 2u64, integer, @path[..]);
+
+            let projected: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                arena,
+                |st|::SCALAR_KIND_VIEW_EXTENT,
+                0u8,
+                0u8,
+                3u64,
+                integer,
+                @path[0u64..0u64]
+            );
+            let count: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 1u32, scalar);
+            let length: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 2u32, scalar);
+            // The sibling is strictly too short. Using its extent must fail even though
+            // the guard or entry contract establishes enough space in field 21.
+            let sibling_path: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 22u64 }];
+            let sibling: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                arena,
+                |st|::SCALAR_KIND_VIEW_EXTENT,
+                0u8,
+                0u8,
+                2u64,
+                integer,
+                @sibling_path[..]
+            );
+            let facts: [u32; 5] = [
+                |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_THAN, sibling, capacity),
+                |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, count, capacity),
+                |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, projected, extent),
+                |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, length, projected),
+                match guarded {
+                    true -> |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, count, length),
+                    false -> |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, capacity, extent)
+                }
+            ];
+            let premise: u32 = |sa|::symbolic_arena_intern_conjunction(arena, @facts[..]);
+            // Callee receives views first and caps second. Formal roots are argument positions.
+            let catalog: @mutable |sa|::SymbolicPropArena = @mutable program.symbolic_catalog.contract_props;
+            let carrier: u32 = intern_u64_ity(catalog);
+            let required: u32 = snapshot_field(11u64, catalog, 2u64, carrier);
+            let requested: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                catalog,
+                |st|::SCALAR_KIND_VIEW_EXTENT,
+                0u8,
+                0u8,
+                1u64,
+                carrier,
+                @actual[..]
+            );
+            let goal: u32 = |sa|::symbolic_arena_intern_scalar_relation(catalog, |sa|::PROP_NODE_LESS_OR_EQUAL, required, requested);
+            assert_coord(|sym_tables|::symbolic_catalog_push_machine_requires(
+                @mutable program.symbolic_catalog,
+                |sym_tables|::ContractClauseRow { machine_id: 2u32, prop_id: goal, .. }
+            ) == 1u32);
+            let premises: [u32; 0] = [];
+            assert_coord(|lp_know|::knowledge_table_push(
+                @mutable program.wave_tables.knowledge,
+                premise,
+                |lp_obl|::ProgramPoint { kind: |lp_obl|::PT_BLOCK_ENTRY, primary_id: 1u64, .. },
+                |lp_val|::Justification {
+                    kind: |lp_val|::JUST_BLOCK_INVARIANT,
+                    primary_id: 1u64,
+                    holds: true,
+                    ..
+                },
+                @premises[..]
+            ) == 1u32);
+            assert_coord(push_return_edge(@mutable program.wave_tables, block) == 1u32);
+            assert_coord(|lp_obl|::obligation_table_push(
+                @mutable program.wave_tables.obligations,
+                |lp_obl|::ObligationRow {
+                    kind: |lp_obl|::OBL_CALL_REQUIREMENT,
+                    primary_id: 1u64,
+                    aux_id: 0u64,
+                    created_at: |lp_obl|::ProgramPoint { kind: |lp_obl|::PT_BLOCK_ENTRY, primary_id: 1u64, .. },
+                    ..
+                }
+            ) == 1u32);
+            let actuals: [|lp_edges|::Actual; 2] = [
+                |lp_edges|::Actual { kind: |lp_edges|::ACTUAL_PLACE, id: 2u64 },
+                |lp_edges|::Actual { kind: |lp_edges|::ACTUAL_PLACE, id: 1u64 }
+            ];
+            let requirements: [u32; 1] = [1u32];
+            assert_coord(|lp_edges|::invocation_table_push(
+                @mutable program.wave_tables.invocations,
+                block,
+                1u32,
+                |lp_edges|::Callee { kind: |lp_edges|::CALLEE_DECLARED, id: 2u64 },
+                @actuals[..],
+                @requirements[..],
+                0u32,
+                0u32,
+                false,
+                false
+            ) == 1u32);
+            assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+                @mutable program.symbolic_catalog.machine_spans,
+                |prep|::empty_machine_contract_span(1u32)
+            ));
+            assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
+                @mutable program.wave_tables.machine_spans,
+                |sym_tables|::MachineWaveSpan {
+                    machine_id: 1u32,
+                    value_len: 2u32,
+                    knowledge_len: 1u32,
+                    place_len: 3u32,
+                    edge_len: 1u32,
+                    invocation_len: 1u32,
+                    obligation_len: 1u32,
+                    ..
+                }
+            ));
+            let finish: u32 = |lp_ir|::append_block(@mutable program);
+            |lp_ir|::begin_block_insts(@mutable program, finish);
+            |lp_ir|::set_block_terminator(@mutable program, finish, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+            assert_coord(|lp_ir|::append_machine(@mutable program, test_machine_decl(2u32, 2u32, 1u32, 1u32)) == 2u32);
+            assert_coord(|lp_ir|::rebuild_machine_spec_index(@mutable program));
+            assert_coord(push_return_edge(@mutable program.wave_tables, finish) == 2u32);
+            assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+                @mutable program.symbolic_catalog.machine_spans,
+                |sym_tables|::MachineContractSpan { machine_id: 2u32, requires_len: 1u32, .. }
+            ));
+            assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
+                @mutable program.wave_tables.machine_spans,
+                |sym_tables|::MachineWaveSpan {
+                    machine_id: 2u32,
+                    value_start: 2u32,
+                    knowledge_start: 1u32,
+                    place_start: 3u32,
+                    edge_start: 1u32,
+                    edge_len: 1u32,
+                    invocation_start: 1u32,
+                    obligation_start: 1u32,
+                    ..
+                }
+            ));
+            program.wave_start = 0u32;
+            program.wave_end = 2u32;
+            run_single_wave_expect(@program, same_field, |cverdict|::CHECK_REFUSAL_PRECONDITION);
+            |lp_ir|::lowered_program_release(move program);
+        }
+    };
+}
+
+public machine test_guarded_view_capacity()
+    satisfies ViewCapacityTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    check_view_capacity(true, true);
+}
+
+public machine test_forwarded_view_capacity()
+    satisfies ViewCapacityTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    check_view_capacity(false, true);
+}
+
+public machine test_unrelated_view_capacity()
+    satisfies ViewCapacityTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    check_view_capacity(true, false);
+    check_view_capacity(false, false);
+}

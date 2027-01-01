@@ -7608,7 +7608,7 @@ machine build_machine_with_scratch(
                     false -> {
                         let arg_inst_id: u32 = |lowered_program|::args_at(program, slot);
                         let mapped_val: u32 = read_u32_map(@scratch.inst_value_ids, arg_inst_id);
-                        let mapped_place: u32 = read_u32_map(@scratch.inst_place_ids, arg_inst_id);
+                        let mapped_place: u32 = eff_place_for_inst(@$scratch, arg_inst_id);
                         let actual: |lp_edges|::Actual = match mapped_val != 0u32 {
                             true -> |lp_edges|::Actual { kind: |lp_edges|::ACTUAL_VALUE, id: mapped_val as u64 },
                             false ->
@@ -7669,16 +7669,7 @@ machine build_machine_with_scratch(
                         false -> {
                             let arg_inst_id: u32 = |lowered_program|::args_at(program, aslot);
                             let arg_term: u32 = read_u32_map(@scratch.inst_scalar_terms, arg_inst_id);
-                            let raw_arg_place: u32 = read_u32_map(@scratch.inst_place_ids, arg_inst_id);
-                            let arg_local: u32 = read_u32_map(@scratch.extra.mut_state.inst_source_local, arg_inst_id);
-                            let ver_place: u32 = match arg_local != 0u32 {
-                                true -> read_u32_map(@scratch.extra.mut_state.block_local_place, arg_local),
-                                false -> 0u32
-                            };
-                            let arg_place: u32 = match ver_place != 0u32 {
-                                true -> ver_place,
-                                false -> raw_arg_place
-                            };
+                            let arg_place: u32 = eff_place_for_inst(@$scratch, arg_inst_id);
                             let pos_key: u32 = ((param_idx +| 1u64) & 4294967295u64) as u32;
                             let psyms: @[u32] = |dynamic_buffer|::as_slice::<u32>(@program.symbolic_catalog.boundary_param_syms);
                             let sym_key: u32 = match param_idx < p_len && (p_start +| param_idx) < psyms.length {
@@ -7895,16 +7886,7 @@ machine build_machine_with_scratch(
                                 false -> {
                                     let arg_inst_id: u32 = |lowered_program|::args_at(program, aslot);
                                     let arg_term: u32 = read_u32_map(@scratch.inst_scalar_terms, arg_inst_id);
-                                    let raw_arg_place: u32 = read_u32_map(@scratch.inst_place_ids, arg_inst_id);
-                                    let arg_local: u32 = read_u32_map(@scratch.extra.mut_state.inst_source_local, arg_inst_id);
-                                    let ver_place: u32 = match arg_local != 0u32 {
-                                        true -> read_u32_map(@scratch.extra.mut_state.block_local_place, arg_local),
-                                        false -> 0u32
-                                    };
-                                    let arg_place: u32 = match ver_place != 0u32 {
-                                        true -> ver_place,
-                                        false -> raw_arg_place
-                                    };
+                                    let arg_place: u32 = eff_place_for_inst(@$scratch, arg_inst_id);
                                     let pos_key: u32 = ((param_idx +| 1u64) & 4294967295u64) as u32;
                                     let skip_entry: bool8 = positional_pass && (lrow.sym_id == 0u32 || lrow.sym_id == pos_key);
                                     let from_key: u32 = match positional_pass {
