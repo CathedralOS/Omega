@@ -615,3 +615,265 @@ public machine test_unified_v2_stage_contract_twins()
         )
     }
 }
+
+// Positive and fail-closed negative twins for `PSIMEX\0\0` named mathematical
+// exports structural + receiver verification (`envelope.omg` & `verify.omg`, Matrix T.13).
+public machine test_named_mathematical_exports_verification_twins()
+    satisfies SemanticAndDebugVerifyTests::run
+    crashes? Trap
+{
+    // Minimal canonical `PSIMEX\0\0` v1 section:
+    // - magic: "PSIMEX\0\0" (8 bytes) + version: 1u16 (2 bytes)
+    // - node_count = 2:
+    //     row 0: tag 10 (Two)
+    //     row 1: tag 11 (TwoZero)
+    // - decl_count = 1:
+    //     decl 0: level_arity = 0, ty = row 0 (Two), has_body = 1, body = row 1 (TwoZero), kind = 0 (Ordinary)
+    // - assumption_count = 0
+    // - root_count = 1:
+    //     has_pkg = 0, mod = "m", name = "t", digest = [0; 32], decl_idx = 0, asmp_cnt = 0
+    let valid_psimex: [u8; 93] = [
+        // magic "PSIMEX\0\0" + version 1u16 (10)
+        80u8,
+        83u8,
+        73u8,
+        77u8,
+        69u8,
+        88u8,
+        0u8,
+        0u8,
+        1u8,
+        0u8,
+        // node_count = 2 (4) + row 0: Two (10), row 1: TwoZero (11) (2)
+        2u8,
+        0u8,
+        0u8,
+        0u8,
+        10u8,
+        11u8,
+        // decl_count = 1 (4) + level_arity = 0 (4) + ty = 0 (4) + has_body = 1 (1) + body = 1 (4) + kind = 0 (1)
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        // assumption_count = 0 (4)
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        // root_count = 1 (4)
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        // root 0: has_pkg = 0 (1) + mod "m" (5) + name "t" (5)
+        0u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        109u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        116u8,
+        // source_content_digest (32)
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        // decl_idx = 0 (4) + asmp_cnt = 0 (4)
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let expected_two_row: [u8; 1] = [10u8];
+    let expected_empty_row: [u8; 1] = [21u8];
+
+    // Positive 1: Valid `PSIMEX\0\0` section passes full parse + receiver verification.
+    let ok_res: |artifact_envelope|::MathExportVerifyResult = |artifact_envelope|::verify_named_mathematical_exports_section(
+        @valid_psimex[..],
+        "m",
+        "t",
+        0u32,
+        @expected_two_row[..],
+        false
+    );
+    require_true(ok_res.status == |artifact_envelope|::MATH_EXPORT_OK && ok_res.declaration_count == 1u32 && ok_res.root_declaration_index == 0u32);
+
+    // Positive 2: End-to-end `PSIART\0\0` v5 envelope with `PSIMEX\0\0` passes `verify_named_mathematical_exports_from_bytes`.
+    let dummy_sem: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let dummy_opt: [u8; 4] = [5u8, 6u8, 7u8, 8u8];
+    let empty_slice: [u8; 0] = [];
+    mutable art_buf: [u8; 256];
+    let enc_ok: |artifact_envelope|::EnvelopeEncodeResult = |artifact_envelope|::envelope_encode_with_math_exports(
+        @dummy_sem[..],
+        @dummy_opt[..],
+        false,
+        @empty_slice[..],
+        false,
+        @empty_slice[..],
+        true,
+        @valid_psimex[..],
+        @mutable art_buf[..]
+    );
+    require_true(enc_ok.status == |artifact_envelope|::ENV_OK && enc_ok.written <= 256u64);
+    let limits: |closed_module|::PsiLoadLimits = |closed_module|::default_load_limits();
+    let from_art: |artifact_envelope|::MathExportVerifyResult = |verify|::verify_named_mathematical_exports_from_bytes(
+        @art_buf[0u64..enc_ok.written],
+        limits,
+        "m",
+        "t",
+        0u32,
+        @expected_two_row[..],
+        false
+    );
+    require_true(from_art.status == |artifact_envelope|::MATH_EXPORT_OK && from_art.declaration_count == 1u32);
+
+    // Negative 1: Artifact without `PSIMEX\0\0` section fails closed with `MATH_EXPORT_MISSING_SECTION`.
+    mutable no_math_buf: [u8; 256];
+    let enc_no_math: |artifact_envelope|::EnvelopeEncodeResult = |artifact_envelope|::envelope_encode(
+        @dummy_sem[..],
+        @dummy_opt[..],
+        false,
+        @empty_slice[..],
+        false,
+        @empty_slice[..],
+        @mutable no_math_buf[..]
+    );
+    require_true(enc_no_math.status == |artifact_envelope|::ENV_OK && enc_no_math.written <= 256u64);
+    let missing_sec: |artifact_envelope|::MathExportVerifyResult = |verify|::verify_named_mathematical_exports_from_bytes(
+        @no_math_buf[0u64..enc_no_math.written],
+        limits,
+        "m",
+        "t",
+        0u32,
+        @expected_two_row[..],
+        false
+    );
+    require_true(missing_sec.status == |artifact_envelope|::MATH_EXPORT_MISSING_SECTION);
+
+    // Negative 2: Wrong expected statement fails closed with `MATH_EXPORT_STATEMENT_MISMATCH`.
+    let bad_stmt: |artifact_envelope|::MathExportVerifyResult = |artifact_envelope|::verify_named_mathematical_exports_section(
+        @valid_psimex[..],
+        "m",
+        "t",
+        0u32,
+        @expected_empty_row[..],
+        false
+    );
+    require_true(bad_stmt.status == |artifact_envelope|::MATH_EXPORT_STATEMENT_MISMATCH);
+
+    // Negative 3: Wrong level arity fails closed with `MATH_EXPORT_LEVEL_ARITY_MISMATCH`.
+    let bad_arity: |artifact_envelope|::MathExportVerifyResult = |artifact_envelope|::verify_named_mathematical_exports_section(
+        @valid_psimex[..],
+        "m",
+        "t",
+        1u32,
+        @expected_two_row[..],
+        false
+    );
+    require_true(bad_arity.status == |artifact_envelope|::MATH_EXPORT_LEVEL_ARITY_MISMATCH);
+
+    // Negative 4: Missing root fails closed with `MATH_EXPORT_MISSING_ROOT`.
+    let missing_root: |artifact_envelope|::MathExportVerifyResult = |artifact_envelope|::verify_named_mathematical_exports_section(
+        @valid_psimex[..],
+        "m",
+        "other",
+        0u32,
+        @expected_two_row[..],
+        false
+    );
+    require_true(missing_root.status == |artifact_envelope|::MATH_EXPORT_MISSING_ROOT);
+
+    // Negative 5: Opaque root declaration (`has_body = 0`) fails closed.
+    mutable opaque_psimex: [u8; 89];
+    copy_bytes_slice(@mutable opaque_psimex[..], @valid_psimex[0u64..28u64], 0u64, 0u64, 28u64);
+    opaque_psimex[28u64] = 0u8;
+    copy_bytes_slice(@mutable opaque_psimex[..], @valid_psimex[33u64..93u64], 29u64, 0u64, 60u64);
+    let opaque_res: |artifact_envelope|::MathExportVerifyResult = |artifact_envelope|::verify_named_mathematical_exports_section(
+        @opaque_psimex[..],
+        "m",
+        "t",
+        0u32,
+        @expected_two_row[..],
+        false
+    );
+    require_true(opaque_res.status == |artifact_envelope|::MATH_EXPORT_OPAQUE_OR_INVALID_ROOT);
+
+    machine copy_done()
+        reaches none
+    {
+    }
+
+    machine copy_bytes_slice(
+        dst: @mutable [u8],
+        src: @[u8],
+        dst_off: u64,
+        src_off: u64,
+        len: u64
+    )
+        requires dst_off <= dst.length && len <= dst.length - dst_off && src_off <= src.length && len <= src.length - src_off
+        terminates by len
+        reaches none
+    {
+        match len > 0u64 {
+            true -> {
+                dst[dst_off] = src[src_off];
+            },
+            false -> {}
+        };
+        transition len > 0u64 && dst_off < dst.length && src_off < src.length {
+            true -> copy_bytes_slice(dst, src, dst_off + 1u64, src_off + 1u64, len - 1u64),
+            false -> copy_done()
+        }
+    }
+}

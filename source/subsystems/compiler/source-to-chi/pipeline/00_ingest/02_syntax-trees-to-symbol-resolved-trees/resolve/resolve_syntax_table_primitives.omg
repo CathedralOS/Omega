@@ -6,6 +6,8 @@ use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use lookup/declaration_lookup.omg as declarations;
 use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/language-core/intrinsics/builtin_function.omg as functions;
+use {compiler_foundation}/language-core/intrinsics/sealed_intrinsics.omg;
+use {compiler_foundation}/language-core/machine/native_arch.omg;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/names/identifiers.omg;
 use {syntax_trees_text}/storage/relocation.omg;
@@ -1658,4 +1660,571 @@ public machine decode_resolve_work_kind(
         kind == WORK_DISPATCH_ARM -> ResolveWorkKind::DispatchArm,
         _ -> ResolveWorkKind::Other
     }
+}
+
+// --- Matrix F.3: SealedBoundaryIntrinsic & CryptoRound registration ---
+// 1:1 port of `sealed_boundary_intrinsic` (`declarations.rs:1209-1320`) and
+// `checked_crypto_round` (`declarations.rs:2609-2640`).
+
+public const SBI_NONE: u8 = 0u8;
+public const SBI_ALPHA_CONSOLE_READ_BYTE: u8 = 1u8;
+public const SBI_ALPHA_CONSOLE_WRITE_BYTE: u8 = 2u8;
+public const SBI_ACTIVATION_PREPARE: u8 = 3u8;
+public const SBI_ACTIVATION_STEP_FIXED: u8 = 4u8;
+public const SBI_ACTIVATION_STEP_FIXED_PROGRESS: u8 = 5u8;
+public const SBI_ACTIVATION_STEP_SPLIT: u8 = 6u8;
+public const SBI_ACTIVATION_STEP_SPLIT_PROGRESS: u8 = 7u8;
+public const SBI_ACTIVATION_PARK: u8 = 8u8;
+public const SBI_ACTIVATION_RESUME: u8 = 9u8;
+public const SBI_ACTIVATION_PARK_SHARED: u8 = 10u8;
+public const SBI_ACTIVATION_PARK_MUTABLE: u8 = 11u8;
+public const SBI_ACTIVATION_OPEN_LEASE: u8 = 12u8;
+public const SBI_ACTIVATION_LEASE_GET: u8 = 13u8;
+public const SBI_ACTIVATION_LEASE_GET_MUTABLE: u8 = 14u8;
+public const SBI_ACTIVATION_RESUME_LEASE: u8 = 15u8;
+public const SBI_CORE_RESIDENT_INITIALIZE: u8 = 16u8;
+public const SBI_CORE_RESIDENT_INITIALIZE_PINNED: u8 = 17u8;
+public const SBI_CORE_RESIDENT_MOVE_OUT: u8 = 18u8;
+public const SBI_CORE_RESIDENT_DESTROY_TAKE: u8 = 19u8;
+public const SBI_CORE_RESIDENT_BORROW_SHARED: u8 = 20u8;
+public const SBI_CORE_RESIDENT_BORROW_MUT: u8 = 21u8;
+public const SBI_CORE_RESIDENT_BORROW_PINNED_MUT: u8 = 22u8;
+public const SBI_CORE_RESIDENT_PINNED_AS_REF: u8 = 23u8;
+public const SBI_CORE_RESIDENT_STACK_BACKING_OPEN: u8 = 24u8;
+public const SBI_CORE_RESIDENT_STACK_BACKING_CLOSE: u8 = 25u8;
+public const SBI_CORE_RESIDENT_BORROW_SLICE: u8 = 26u8;
+public const SBI_CORE_RESIDENT_BORROW_SLICE_MUT: u8 = 27u8;
+public const SBI_CORE_RESIDENT_ADOPT_ZEROED: u8 = 28u8;
+public const SBI_CORE_RESIDENT_ZERO_INITIALIZE: u8 = 29u8;
+public const SBI_CORE_RESIDENT_RETIRE_PLAIN: u8 = 30u8;
+public const SBI_CORE_RESIDENT_RELOCATE: u8 = 31u8;
+public const SBI_CORE_RESIDENT_PINNED_FIELD_MUT: u8 = 32u8;
+public const SBI_CORE_EACH: u8 = 33u8;
+public const SBI_LAYOUT_TARGET_FACTS: u8 = 34u8;
+public const SBI_NUMERIC_PRIMITIVE: u8 = 35u8;
+public const SBI_STATIC_INTERRUPT_INSTALL: u8 = 36u8;
+public const SBI_STATIC_INTERRUPT_CONTEXT: u8 = 37u8;
+public const SBI_STATIC_INTERRUPT_BEGIN_COMPLETION: u8 = 38u8;
+public const SBI_STATIC_INTERRUPT_FINISH_COMPLETION: u8 = 39u8;
+public const SBI_STATIC_INTERRUPT_ARRIVAL_FRAME: u8 = 40u8;
+public const SBI_ACCESS_VIEW: u8 = 41u8;
+public const SBI_ACTIVATION_TRY_CLAIM: u8 = 42u8;
+public const SBI_ACTIVATION_CLAIM_BYTES: u8 = 43u8;
+public const SBI_ACTIVATION_CLAIM_RELEASE: u8 = 44u8;
+public const SBI_NATIVE_BORROW_SHARED_AT: u8 = 45u8;
+public const SBI_NATIVE_BORROW_MUTABLE_AT: u8 = 46u8;
+public const SBI_NATIVE_BORROW_SHARED_SLICE_AT: u8 = 47u8;
+public const SBI_NATIVE_BORROW_MUTABLE_SLICE_AT: u8 = 48u8;
+public const SBI_NATIVE_BORROW_UPGRADE: u8 = 49u8;
+
+public data SealedBoundaryIntrinsicResult [copy] {
+    found: bool8;
+    kind: u8;
+    sub: u8;
+}
+
+machine sbi_none(
+) -> SealedBoundaryIntrinsicResult
+    reaches none
+{
+    SealedBoundaryIntrinsicResult { found: false, kind: SBI_NONE, sub: 0u8 }
+}
+
+machine sbi_some(
+    kind: u8,
+    sub: u8
+) -> SealedBoundaryIntrinsicResult
+    reaches none
+{
+    SealedBoundaryIntrinsicResult { found: true, kind: kind, sub: sub }
+}
+
+// Catalog filter: non-boundary intrinsics fail closed to `found: false`.
+public machine classify_sealed_boundary_intrinsic(
+    bundled_file: u8,
+    name: @[u8]
+) -> SealedBoundaryIntrinsicResult
+    reaches none
+{
+    let classified: |sealed_intrinsics|::SealedIntrinsicResult = |sealed_intrinsics|::sealed_intrinsic_classify_bundled(bundled_file, name);
+    let outcome: SealedBoundaryIntrinsicResult = match classified.found {
+        false -> sbi_none(),
+        true -> {
+            let si: |sealed_intrinsics|::SealedIntrinsic = classified.intrinsic;
+            match {
+                si.tag == |sealed_intrinsics|::SI_ALPHA_PRIMITIVE && si.sub == |sealed_intrinsics|::ALPHA_OP_CONSOLE_READ_BYTE ->
+                    sbi_some(SBI_ALPHA_CONSOLE_READ_BYTE, 0u8),
+                si.tag == |sealed_intrinsics|::SI_ALPHA_PRIMITIVE && si.sub == |sealed_intrinsics|::ALPHA_OP_CONSOLE_WRITE_BYTE ->
+                    sbi_some(SBI_ALPHA_CONSOLE_WRITE_BYTE, 0u8),
+                si.tag == |sealed_intrinsics|::SI_OWNED_ACTIVATION ->
+                    match si.sub {
+                        |sealed_intrinsics|::ACT_PREPARE -> sbi_some(SBI_ACTIVATION_PREPARE, 0u8),
+                        |sealed_intrinsics|::ACT_STEP_FIXED -> sbi_some(SBI_ACTIVATION_STEP_FIXED, 0u8),
+                        |sealed_intrinsics|::ACT_STEP_FIXED_PROGRESS -> sbi_some(SBI_ACTIVATION_STEP_FIXED_PROGRESS, 0u8),
+                        |sealed_intrinsics|::ACT_STEP_SPLIT -> sbi_some(SBI_ACTIVATION_STEP_SPLIT, 0u8),
+                        |sealed_intrinsics|::ACT_STEP_SPLIT_PROGRESS -> sbi_some(SBI_ACTIVATION_STEP_SPLIT_PROGRESS, 0u8),
+                        |sealed_intrinsics|::ACT_PARK -> sbi_some(SBI_ACTIVATION_PARK, 0u8),
+                        |sealed_intrinsics|::ACT_RESUME -> sbi_some(SBI_ACTIVATION_RESUME, 0u8),
+                        |sealed_intrinsics|::ACT_PARK_SHARED -> sbi_some(SBI_ACTIVATION_PARK_SHARED, 0u8),
+                        |sealed_intrinsics|::ACT_PARK_MUTABLE -> sbi_some(SBI_ACTIVATION_PARK_MUTABLE, 0u8),
+                        |sealed_intrinsics|::ACT_OPEN_LEASE -> sbi_some(SBI_ACTIVATION_OPEN_LEASE, 0u8),
+                        |sealed_intrinsics|::ACT_LEASE_GET -> sbi_some(SBI_ACTIVATION_LEASE_GET, 0u8),
+                        |sealed_intrinsics|::ACT_LEASE_GET_MUTABLE -> sbi_some(SBI_ACTIVATION_LEASE_GET_MUTABLE, 0u8),
+                        |sealed_intrinsics|::ACT_RESUME_LEASE -> sbi_some(SBI_ACTIVATION_RESUME_LEASE, 0u8),
+                        _ -> sbi_none()
+                    },
+                si.tag == |sealed_intrinsics|::SI_COMPILER_PRIMITIVE && si.sub == |sealed_intrinsics|::CP_CORE_RESIDENT ->
+                    match si.aux {
+                        |sealed_intrinsics|::CORE_RESIDENT_INITIALIZE -> sbi_some(SBI_CORE_RESIDENT_INITIALIZE, 0u8),
+                        |sealed_intrinsics|::CORE_RESIDENT_INITIALIZE_PINNED -> sbi_some(SBI_CORE_RESIDENT_INITIALIZE_PINNED, 0u8),
+                        |sealed_intrinsics|::CORE_RESIDENT_MOVE_OUT -> sbi_some(SBI_CORE_RESIDENT_MOVE_OUT, 0u8),
+                        |sealed_intrinsics|::CORE_RESIDENT_DESTROY_TAKE -> sbi_some(SBI_CORE_RESIDENT_DESTROY_TAKE, 0u8),
+                        |sealed_intrinsics|::CORE_RESIDENT_BORROW_SHARED -> sbi_some(SBI_CORE_RESIDENT_BORROW_SHARED, 0u8),
+                        |sealed_intrinsics|::CORE_RESIDENT_BORROW_MUT -> sbi_some(SBI_CORE_RESIDENT_BORROW_MUT, 0u8),
+                        |sealed_intrinsics|::CORE_RESIDENT_BORROW_PINNED_MUT -> sbi_some(SBI_CORE_RESIDENT_BORROW_PINNED_MUT, 0u8),
+                        |sealed_intrinsics|::CORE_RESIDENT_PINNED_AS_REF -> sbi_some(SBI_CORE_RESIDENT_PINNED_AS_REF, 0u8),
+                        |sealed_intrinsics|::CORE_RESIDENT_STACK_BACKING_OPEN -> sbi_some(SBI_CORE_RESIDENT_STACK_BACKING_OPEN, 0u8),
+                        |sealed_intrinsics|::CORE_RESIDENT_STACK_BACKING_CLOSE -> sbi_some(SBI_CORE_RESIDENT_STACK_BACKING_CLOSE, 0u8),
+                        |sealed_intrinsics|::CORE_RESIDENT_BORROW_SLICE -> sbi_some(SBI_CORE_RESIDENT_BORROW_SLICE, 0u8),
+                        |sealed_intrinsics|::CORE_RESIDENT_BORROW_SLICE_MUT -> sbi_some(SBI_CORE_RESIDENT_BORROW_SLICE_MUT, 0u8),
+                        |sealed_intrinsics|::CORE_RESIDENT_ADOPT_ZEROED -> sbi_some(SBI_CORE_RESIDENT_ADOPT_ZEROED, 0u8),
+                        |sealed_intrinsics|::CORE_RESIDENT_ZERO_INITIALIZE -> sbi_some(SBI_CORE_RESIDENT_ZERO_INITIALIZE, 0u8),
+                        |sealed_intrinsics|::CORE_RESIDENT_RETIRE_PLAIN -> sbi_some(SBI_CORE_RESIDENT_RETIRE_PLAIN, 0u8),
+                        |sealed_intrinsics|::CORE_RESIDENT_RELOCATE -> sbi_some(SBI_CORE_RESIDENT_RELOCATE, 0u8),
+                        _ -> sbi_none()
+                    },
+                si.tag == |sealed_intrinsics|::SI_COMPILER_PRIMITIVE && si.sub == |sealed_intrinsics|::CP_CORE_RESIDENT_PINNED_FIELD_MUT ->
+                    sbi_some(SBI_CORE_RESIDENT_PINNED_FIELD_MUT, 0u8),
+                si.tag == |sealed_intrinsics|::SI_COMPILER_PRIMITIVE && si.sub == |sealed_intrinsics|::CP_CORE_EACH -> sbi_some(SBI_CORE_EACH, si.aux),
+                si.tag == |sealed_intrinsics|::SI_LAYOUT_TARGET_FACTS -> sbi_some(SBI_LAYOUT_TARGET_FACTS, 0u8),
+                si.tag == |sealed_intrinsics|::SI_FLOAT_OPERATION_REQUIREMENT -> sbi_some(SBI_NUMERIC_PRIMITIVE, 0u8),
+                si.tag == |sealed_intrinsics|::SI_STATIC_INTERRUPT ->
+                    match si.sub {
+                        |native_arch|::STATIC_INT_INSTALL -> sbi_some(SBI_STATIC_INTERRUPT_INSTALL, 0u8),
+                        |native_arch|::STATIC_INT_CONTEXT -> sbi_some(SBI_STATIC_INTERRUPT_CONTEXT, 0u8),
+                        |native_arch|::STATIC_INT_BEGIN_COMPLETION -> sbi_some(SBI_STATIC_INTERRUPT_BEGIN_COMPLETION, 0u8),
+                        |native_arch|::STATIC_INT_FINISH_COMPLETION -> sbi_some(SBI_STATIC_INTERRUPT_FINISH_COMPLETION, 0u8),
+                        |native_arch|::STATIC_INT_ARRIVAL_FRAME -> sbi_some(SBI_STATIC_INTERRUPT_ARRIVAL_FRAME, 0u8),
+                        _ -> sbi_none()
+                    },
+                si.tag == |sealed_intrinsics|::SI_PLACEMENT_LIFECYCLE && si.sub == |sealed_intrinsics|::PLACEMENT_OP_VIEW && si.aux == |sealed_intrinsics|::PLACEMENT_CONTENT_RESIDENT ->
+                    sbi_some(SBI_ACCESS_VIEW, 0u8),
+                si.tag == |sealed_intrinsics|::SI_ACTIVATION_CLAIM ->
+                    match si.sub {
+                        |sealed_intrinsics|::ACT_CLAIM_TRY_CLAIM -> sbi_some(SBI_ACTIVATION_TRY_CLAIM, 0u8),
+                        |sealed_intrinsics|::ACT_CLAIM_BYTES -> sbi_some(SBI_ACTIVATION_CLAIM_BYTES, 0u8),
+                        |sealed_intrinsics|::ACT_CLAIM_RELEASE -> sbi_some(SBI_ACTIVATION_CLAIM_RELEASE, 0u8),
+                        _ -> sbi_none()
+                    },
+                si.tag == |sealed_intrinsics|::SI_COMPILER_PRIMITIVE && si.sub == |sealed_intrinsics|::CP_NATIVE_BORROW ->
+                    match si.aux {
+                        |sealed_intrinsics|::NATIVE_BORROW_SHARED_AT -> sbi_some(SBI_NATIVE_BORROW_SHARED_AT, 0u8),
+                        |sealed_intrinsics|::NATIVE_BORROW_MUTABLE_AT -> sbi_some(SBI_NATIVE_BORROW_MUTABLE_AT, 0u8),
+                        |sealed_intrinsics|::NATIVE_BORROW_SHARED_SLICE_AT -> sbi_some(SBI_NATIVE_BORROW_SHARED_SLICE_AT, 0u8),
+                        |sealed_intrinsics|::NATIVE_BORROW_MUTABLE_SLICE_AT -> sbi_some(SBI_NATIVE_BORROW_MUTABLE_SLICE_AT, 0u8),
+                        |sealed_intrinsics|::NATIVE_BORROW_UPGRADE -> sbi_some(SBI_NATIVE_BORROW_UPGRADE, 0u8),
+                        _ -> sbi_none()
+                    },
+                _ -> sbi_none()
+            }
+        }
+    };
+    outcome
+}
+
+public const CRYPTO_ROUND_NONE: u8 = 0u8;
+public const CRYPTO_ROUND_AES_ENCRYPT: u8 = 1u8;
+public const CRYPTO_ROUND_AES_ENCRYPT_LAST: u8 = 2u8;
+public const CRYPTO_ROUND_AES_DECRYPT: u8 = 3u8;
+public const CRYPTO_ROUND_AES_DECRYPT_LAST: u8 = 4u8;
+public const CRYPTO_ROUND_SHA256_ROUNDS2: u8 = 5u8;
+public const CRYPTO_ROUND_SHA256_MSG1: u8 = 6u8;
+public const CRYPTO_ROUND_SHA256_MSG2: u8 = 7u8;
+
+public data CryptoRoundResult [copy] {
+    found: bool8;
+    round: u8;
+}
+
+const CRYPTO_AES_DIGEST: [u8; 32] = [
+    245u8, 128u8, 204u8, 107u8, 64u8, 24u8, 174u8, 245u8, 66u8, 10u8, 223u8, 191u8, 24u8, 251u8, 222u8, 174u8, 15u8, 138u8, 219u8, 169u8, 90u8, 131u8, 82u8,
+    168u8, 164u8, 241u8, 15u8, 143u8, 116u8, 31u8, 138u8, 85u8
+];
+
+const CRYPTO_SHA256_DIGEST: [u8; 32] = [
+    97u8, 208u8, 81u8, 176u8, 178u8, 78u8, 51u8, 141u8, 122u8, 45u8, 18u8, 179u8, 233u8, 29u8, 191u8, 116u8, 224u8, 87u8, 84u8, 196u8, 118u8, 239u8, 154u8,
+    42u8, 241u8, 41u8, 200u8, 86u8, 196u8, 155u8, 173u8, 96u8
+];
+
+const SHA256_K: [u32; 64] = [
+    1116352408u32, 1899447441u32, 3049323471u32, 3921009573u32, 961987163u32, 1508970993u32, 2453635748u32, 2870763221u32, 3624381080u32, 310598401u32,
+    607225278u32, 1426881987u32, 1925078388u32, 2162078206u32, 2614888103u32, 3248222580u32, 3835390401u32, 4022224774u32, 264347078u32, 604807628u32,
+    770255983u32, 1249150122u32, 1555081692u32, 1996064986u32, 2554220882u32, 2821834349u32, 2952996808u32, 3210313671u32, 3336571891u32, 3584528711u32,
+    113926993u32, 338241895u32, 666307205u32, 773529912u32, 1294757372u32, 1396182291u32, 1695183700u32, 1986661051u32, 2177026350u32, 2456956037u32,
+    2730485921u32, 2820302411u32, 3259730800u32, 3345764771u32, 3516065817u32, 3600352804u32, 4094571909u32, 275423344u32, 430227734u32, 506948616u32,
+    659060556u32, 883997877u32, 958139571u32, 1322822218u32, 1537002063u32, 1747873779u32, 1955562222u32, 2024104815u32, 2227730452u32, 2361852424u32,
+    2428436474u32, 2756734187u32, 3204031479u32, 3329325298u32
+];
+
+machine sha256_add32(
+    left: u32,
+    right: u32
+) -> u32
+    reaches none
+{
+    (((left as u64) + (right as u64)) & 4294967295u64) as u32
+}
+
+machine sha256_rotr32(
+    value: u32,
+    bits: u32
+) -> u32
+    requires bits > 0u32 && bits < 32u32
+    reaches none
+{
+    let shift_left: u64 = (32u32 - bits) as u64;
+    let hi: u32 = (((value as u64) << shift_left) & 4294967295u64) as u32;
+    (value >> bits) | hi
+}
+
+machine sha256_done()
+    reaches none
+{
+}
+
+machine sha256_compress_block(
+    state: @mutable [u32; 8],
+    block: @[u8; 64]
+)
+    reaches none
+{
+    mutable schedule: [u32; 64];
+    load_words(@mutable schedule, block, 0u64);
+    expand_words(@mutable schedule, 16u64);
+    mutable work: [u32; 8] = [
+        state[0u64],
+        state[1u64],
+        state[2u64],
+        state[3u64],
+        state[4u64],
+        state[5u64],
+        state[6u64],
+        state[7u64]
+    ];
+    run_rounds(@mutable work, @schedule, 0u64);
+    state[0u64] = sha256_add32(state[0u64], work[0u64]);
+    state[1u64] = sha256_add32(state[1u64], work[1u64]);
+    state[2u64] = sha256_add32(state[2u64], work[2u64]);
+    state[3u64] = sha256_add32(state[3u64], work[3u64]);
+    state[4u64] = sha256_add32(state[4u64], work[4u64]);
+    state[5u64] = sha256_add32(state[5u64], work[5u64]);
+    state[6u64] = sha256_add32(state[6u64], work[6u64]);
+    state[7u64] = sha256_add32(state[7u64], work[7u64]);
+
+    machine load_words(
+        schedule: @mutable [u32; 64],
+        block: @[u8; 64],
+        word_index: u64
+    )
+        requires word_index <= 16u64
+        terminates by 16u64 - word_index
+        reaches none
+    {
+        match word_index < 16u64 {
+            true -> {
+                let byte_offset: u64 = word_index * 4u64;
+                schedule[word_index] = ((block[byte_offset] as u32) << 24u32) | ((block[byte_offset + 1u64] as u32) << 16u32) | ((block[byte_offset + 2u64] as u32) << 8u32) | (block[byte_offset + 3u64] as u32);
+            },
+            false -> {}
+        };
+        transition word_index < 16u64 {
+            true -> load_words(schedule, block, word_index + 1u64),
+            false -> sha256_done()
+        }
+    }
+
+    machine expand_words(
+        schedule: @mutable [u32; 64],
+        word_index: u64
+    )
+        requires word_index >= 16u64 && word_index <= 64u64
+        terminates by 64u64 - word_index
+        reaches none
+    {
+        match word_index < 64u64 {
+            true -> {
+                let w15: u32 = schedule[word_index - 15u64];
+                let s0: u32 = sha256_rotr32(w15, 7u32) ^ sha256_rotr32(w15, 18u32) ^ (w15 >> 3u32);
+                let w2: u32 = schedule[word_index - 2u64];
+                let s1: u32 = sha256_rotr32(w2, 17u32) ^ sha256_rotr32(w2, 19u32) ^ (w2 >> 10u32);
+                schedule[word_index] = sha256_add32(sha256_add32(schedule[word_index - 16u64], s0), sha256_add32(schedule[word_index - 7u64], s1));
+            },
+            false -> {}
+        };
+        transition word_index < 64u64 {
+            true -> expand_words(schedule, word_index + 1u64),
+            false -> sha256_done()
+        }
+    }
+
+    machine run_rounds(
+        work: @mutable [u32; 8],
+        schedule: @[u32; 64],
+        round_index: u64
+    )
+        requires round_index <= 64u64
+        terminates by 64u64 - round_index
+        reaches none
+    {
+        match round_index < 64u64 {
+            true -> {
+                let e: u32 = work[4u64];
+                let s1: u32 = sha256_rotr32(e, 6u32) ^ sha256_rotr32(e, 11u32) ^ sha256_rotr32(e, 25u32);
+                let ch: u32 = (e & work[5u64]) ^ ((e ^ 4294967295u32) & work[6u64]);
+                let temp1: u32 = sha256_add32(sha256_add32(work[7u64], s1), sha256_add32(ch, sha256_add32(SHA256_K[round_index], schedule[round_index])));
+                let a: u32 = work[0u64];
+                let s0: u32 = sha256_rotr32(a, 2u32) ^ sha256_rotr32(a, 13u32) ^ sha256_rotr32(a, 22u32);
+                let maj: u32 = (a & work[1u64]) ^ (a & work[2u64]) ^ (work[1u64] & work[2u64]);
+                let temp2: u32 = sha256_add32(s0, maj);
+                work[7u64] = work[6u64];
+                work[6u64] = work[5u64];
+                work[5u64] = work[4u64];
+                work[4u64] = sha256_add32(work[3u64], temp1);
+                work[3u64] = work[2u64];
+                work[2u64] = work[1u64];
+                work[1u64] = work[0u64];
+                work[0u64] = sha256_add32(temp1, temp2);
+            },
+            false -> {}
+        };
+        transition round_index < 64u64 {
+            true -> run_rounds(work, schedule, round_index + 1u64),
+            false -> sha256_done()
+        }
+    }
+}
+
+public machine sha256_digest_bytes(
+    input: @[u8]
+) -> [u8; 32]
+    reaches none
+{
+    mutable state: [u32; 8] = [
+        1779033703u32, 3144134277u32, 1013904242u32, 2773480762u32, 1359893119u32, 2600822924u32, 528734635u32, 1541459225u32
+    ];
+    let tail_start: u64 = compress_full(@mutable state, input, 0u64);
+    let tail_len: u64 = input.length - tail_start;
+    mutable pad_block: [u8; 64];
+    copy_tail(@mutable pad_block, input, tail_start, tail_len, 0u64);
+    pad_block[tail_len] = 128u8;
+    let bit_len: u64 = match input.length <= 2305843009213693951u64 {
+        true -> input.length * 8u64,
+        false -> 0u64
+    };
+    match tail_len >= 56u64 {
+        true -> {
+            sha256_compress_block(@mutable state, @pad_block);
+            mutable last_block: [u8; 64];
+            write_be_u64(@mutable last_block, 56u64, bit_len);
+            sha256_compress_block(@mutable state, @last_block);
+        },
+        false -> {
+            write_be_u64(@mutable pad_block, 56u64, bit_len);
+            sha256_compress_block(@mutable state, @pad_block);
+        }
+    };
+    mutable out: [u8; 32];
+    emit_words(@mutable out, @state, 0u64);
+    out
+
+    machine compress_full(
+        state: @mutable [u32; 8],
+        input: @[u8],
+        pos: u64
+    ) -> u64
+        requires pos <= input.length
+        ensures result <= input.length && input.length - result < 64u64
+        terminates by input.length - pos
+        reaches none
+    {
+        let has_block: bool8 = input.length - pos >= 64u64;
+        match has_block {
+            true -> {
+                mutable blk: [u8; 64];
+                copy_block(@mutable blk, input, pos, 0u64);
+                sha256_compress_block(state, @blk);
+            },
+            false -> {}
+        };
+        transition has_block {
+            true -> compress_full(state, input, pos + 64u64),
+            false -> pos
+        }
+    }
+
+    machine copy_block(
+        dst: @mutable [u8; 64],
+        src: @[u8],
+        base: u64,
+        offset: u64
+    )
+        requires base <= src.length && src.length - base >= 64u64 && offset <= 64u64
+        terminates by 64u64 - offset
+        reaches none
+    {
+        match offset < 64u64 {
+            true -> {
+                dst[offset] = src[base + offset];
+            },
+            false -> {}
+        };
+        transition offset < 64u64 {
+            true -> copy_block(dst, src, base, offset + 1u64),
+            false -> sha256_done()
+        }
+    }
+
+    machine copy_tail(
+        dst: @mutable [u8; 64],
+        src: @[u8],
+        base: u64,
+        len: u64,
+        offset: u64
+    )
+        requires base <= src.length && len <= src.length - base && len < 64u64 && offset <= len
+        terminates by len - offset
+        reaches none
+    {
+        match offset < len {
+            true -> {
+                dst[offset] = src[base + offset];
+            },
+            false -> {}
+        };
+        transition offset < len {
+            true -> copy_tail(dst, src, base, len, offset + 1u64),
+            false -> sha256_done()
+        }
+    }
+
+    machine write_be_u64(
+        dst: @mutable [u8; 64],
+        pos: u64,
+        value: u64
+    )
+        requires pos <= 56u64
+        reaches none
+    {
+        dst[pos] = ((value >> 56u64) & 255u64) as u8;
+        dst[pos + 1u64] = ((value >> 48u64) & 255u64) as u8;
+        dst[pos + 2u64] = ((value >> 40u64) & 255u64) as u8;
+        dst[pos + 3u64] = ((value >> 32u64) & 255u64) as u8;
+        dst[pos + 4u64] = ((value >> 24u64) & 255u64) as u8;
+        dst[pos + 5u64] = ((value >> 16u64) & 255u64) as u8;
+        dst[pos + 6u64] = ((value >> 8u64) & 255u64) as u8;
+        dst[pos + 7u64] = (value & 255u64) as u8;
+    }
+
+    machine emit_words(
+        out: @mutable [u8; 32],
+        state: @[u32; 8],
+        word_index: u64
+    )
+        requires word_index <= 8u64
+        terminates by 8u64 - word_index
+        reaches none
+    {
+        match word_index < 8u64 {
+            true -> {
+                let word: u32 = state[word_index];
+                let base: u64 = word_index * 4u64;
+                out[base] = ((word >> 24u32) & 255u32) as u8;
+                out[base + 1u64] = ((word >> 16u32) & 255u32) as u8;
+                out[base + 2u64] = ((word >> 8u32) & 255u32) as u8;
+                out[base + 3u64] = (word & 255u32) as u8;
+            },
+            false -> {}
+        };
+        transition word_index < 8u64 {
+            true -> emit_words(out, state, word_index + 1u64),
+            false -> sha256_done()
+        }
+    }
+}
+
+machine crypto_bytes_eq(
+    left: @[u8],
+    right: @[u8],
+    index: u64
+) -> bool8
+    requires index <= left.length
+    terminates by left.length - index
+    reaches none
+{
+    transition {
+        left.length != right.length -> false,
+        index == left.length -> true,
+        left[index] != right[index] -> false,
+        _ -> crypto_bytes_eq(left, right, index + 1u64)
+    }
+}
+
+machine digest32_eq(
+    left: @[u8; 32],
+    right: @[u8; 32],
+    index: u64
+) -> bool8
+    requires index <= 32u64
+    terminates by 32u64 - index
+    reaches none
+{
+    transition {
+        index == 32u64 -> true,
+        left[index] != right[index] -> false,
+        _ -> digest32_eq(left, right, index + 1u64)
+    }
+}
+
+// Authenticate a portable crypto round implementation by matching both
+// `(filename, name)` and the exact SHA-256 digest of the source file.
+// A matching name alone never authorizes a hardware replacement.
+public machine checked_crypto_round_with_digest(
+    filename: @[u8],
+    name: @[u8],
+    actual_digest: @[u8; 32]
+) -> CryptoRoundResult
+    reaches none
+{
+    let candidate_round: u8 = match {
+        crypto_bytes_eq(filename, "simd/aes.omg", 0u64) && crypto_bytes_eq(name, "aes_encrypt_round", 0u64) -> CRYPTO_ROUND_AES_ENCRYPT,
+        crypto_bytes_eq(filename, "simd/aes.omg", 0u64) && crypto_bytes_eq(name, "aes_encrypt_last_round", 0u64) -> CRYPTO_ROUND_AES_ENCRYPT_LAST,
+        crypto_bytes_eq(filename, "simd/aes.omg", 0u64) && crypto_bytes_eq(name, "aes_decrypt_round", 0u64) -> CRYPTO_ROUND_AES_DECRYPT,
+        crypto_bytes_eq(filename, "simd/aes.omg", 0u64) && crypto_bytes_eq(name, "aes_decrypt_last_round", 0u64) -> CRYPTO_ROUND_AES_DECRYPT_LAST,
+        crypto_bytes_eq(filename, "simd/sha256.omg", 0u64) && crypto_bytes_eq(name, "sha256_rounds2", 0u64) -> CRYPTO_ROUND_SHA256_ROUNDS2,
+        crypto_bytes_eq(filename, "simd/sha256.omg", 0u64) && crypto_bytes_eq(name, "sha256_msg1", 0u64) -> CRYPTO_ROUND_SHA256_MSG1,
+        crypto_bytes_eq(filename, "simd/sha256.omg", 0u64) && crypto_bytes_eq(name, "sha256_msg2", 0u64) -> CRYPTO_ROUND_SHA256_MSG2,
+        _ -> CRYPTO_ROUND_NONE
+    };
+    let digest_ok: bool8 = match {
+        candidate_round == CRYPTO_ROUND_AES_ENCRYPT || candidate_round == CRYPTO_ROUND_AES_ENCRYPT_LAST || candidate_round == CRYPTO_ROUND_AES_DECRYPT || candidate_round == CRYPTO_ROUND_AES_DECRYPT_LAST ->
+            digest32_eq(actual_digest, @CRYPTO_AES_DIGEST, 0u64),
+        candidate_round == CRYPTO_ROUND_SHA256_ROUNDS2 || candidate_round == CRYPTO_ROUND_SHA256_MSG1 || candidate_round == CRYPTO_ROUND_SHA256_MSG2 ->
+            digest32_eq(actual_digest, @CRYPTO_SHA256_DIGEST, 0u64),
+        _ -> false
+    };
+    transition digest_ok {
+        true -> CryptoRoundResult { found: true, round: candidate_round },
+        false -> CryptoRoundResult { found: false, round: CRYPTO_ROUND_NONE }
+    }
+}
+
+public machine checked_crypto_round(
+    filename: @[u8],
+    name: @[u8],
+    implementation: @[u8]
+) -> CryptoRoundResult
+    reaches none
+{
+    let digest: [u8; 32] = sha256_digest_bytes(implementation);
+    checked_crypto_round_with_digest(filename, name, @digest)
 }
