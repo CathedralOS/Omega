@@ -37,6 +37,12 @@ use assembly_obligations.omg as asm_obl;
 use discharge.omg as disc;
 use goals_symbolic.omg as goals;
 use loan_phase.omg as lp;
+use {stage06_calls}/callable_arrivals.omg as call_arr;
+use {stage06_calls}/external_providers.omg as ext_prov;
+use {stage06_calls}/nominal_calls.omg as nom_calls;
+use {stage06_calls}/refinement.omg as call_ref;
+use {stage06_calls}/static_contracts.omg as static_calls;
+use {stage06_proof_prove}/prover.omg;
 use machine.omg as mach;
 use preparation.omg as prep;
 use semantic_facts.omg as sf;
@@ -8095,6 +8101,411 @@ public machine test_branch_local_mut_ref_exit_twins()
                 false -> |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT
             };
             run_single_wave_expect(@$program, expect_ok, expected_ref);
+        }
+    }
+}
+
+// ============================================================================
+// P2-WIRE-CALLS (`stage06_calls` #30944) Positive + Fail-Closed Negative Twins
+// ============================================================================
+
+public machine test_p2_calls_refinement_twins()
+    satisfies EffectsAndSyncGateTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    run_call_refinement_case(false, true);
+    run_call_refinement_case(true, false);
+
+    machine run_call_refinement_case(
+        supplied_diverges: bool8,
+        expect_ok: bool8
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        match |lp_ir|::lowered_program_create() {
+            |lp_ir|::LoweredProgramCreateOutcome::Failed -> {
+                assert_coord(false);
+            },
+            |lp_ir|::LoweredProgramCreateOutcome::Ok { program as prog_init } -> {
+                mutable program: |lp_ir|::LoweredProgram = move prog_init;
+                run_ref_inner(@mutable program, supplied_diverges, expect_ok);
+                |lp_ir|::lowered_program_release(move program);
+            }
+        };
+
+        machine run_ref_inner(
+            program: @mutable |lp_ir|::LoweredProgram,
+            sup_div: bool8,
+            exp_ok: bool8
+        )
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+        {
+            |lp_ir|::init_lowered_program(program);
+            let ty_fn: u32 = 20u32;
+            let ok_pool: bool8 = |lp_ty|::ensure_type_pool_capacity(@mutable program.types.pool, 25u64);
+            let k_s: @mutable [u8] = |lp_ty|::pool_kind_mut_slice(@mutable program.types.pool);
+            assert_coord(ok_pool && k_s.length >= 25u64);
+            k_s[19u64] = |lp_ty|::TY_KIND_MACHINE;
+            program.types.pool.count = 25u32;
+            assert_coord(|lp_ty|::set_callable_contract(
+                @mutable program.types,
+                ty_fn as u64,
+                |lp_ty|::CallableContract {
+                    may_diverge: false,
+                    signature: 801u32,
+                    service_reach_is_explicit: true,
+                    plain_closed: true,
+                    declares_no_crash_route: true
+                }
+            ));
+
+            // Machine 1 (owner under test): takes OP_MACHINE_VALUE(810) at callable contract `ty_fn`
+            let b0: u32 = |lp_ir|::append_block(program);
+            |lp_ir|::begin_block_insts(program, b0);
+            _ = |lp_ir|::append_inst(program, b0, |lp_ir|::OP_MACHINE_VALUE, ty_fn, 810u32, 0u32, 0u64);
+            |lp_ir|::set_block_terminator(program, b0, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+
+            // Machine 2 (supplied target, sym 810)
+            let b1: u32 = |lp_ir|::append_block(program);
+            |lp_ir|::begin_block_insts(program, b1);
+            |lp_ir|::set_block_terminator(program, b1, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+
+            let m1: u32 = |lp_ir|::append_machine(
+                program,
+                |lp_ir|::LoweredMachine {
+                    sym_id: 811u32,
+                    spec_id: 811u32,
+                    return_type: |lp_ty|::TYPE_UNIT,
+                    entry_block: b0,
+                    block_start: 0u32,
+                    block_count: 1u32,
+                    ..
+                }
+            );
+            let m2: u32 = |lp_ir|::append_machine(
+                program,
+                |lp_ir|::LoweredMachine {
+                    sym_id: 810u32,
+                    spec_id: 810u32,
+                    return_type: |lp_ty|::TYPE_UNIT,
+                    entry_block: b1,
+                    block_start: 1u32,
+                    block_count: 1u32,
+                    ..
+                }
+            );
+            assert_coord(m1 == 1u32 && m2 == 2u32);
+            let meta_mut: @mutable [|lp_ir|::MachineContractRow] = |dynamic_buffer|::as_mut_slice::<|lp_ir|::MachineContractRow>(@mutable program.machine_meta);
+            assert_coord(meta_mut.length >= 2u64);
+            meta_mut[1u64].progress.may_diverge = sup_div;
+
+            assert_coord(push_return_edge(@mutable program.wave_tables, b0) != 0u32);
+            assert_coord(push_return_edge(@mutable program.wave_tables, b1) != 0u32);
+            assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+                @mutable program.symbolic_catalog.machine_spans,
+                |prep|::empty_machine_contract_span(1u32)
+            ));
+            assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+                @mutable program.symbolic_catalog.machine_spans,
+                |prep|::empty_machine_contract_span(2u32)
+            ));
+            assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
+                @mutable program.wave_tables.machine_spans,
+                |sym_tables|::MachineWaveSpan { machine_id: 1u32, edge_start: 0u32, edge_len: 1u32, .. }
+            ));
+            assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
+                @mutable program.wave_tables.machine_spans,
+                |sym_tables|::MachineWaveSpan { machine_id: 2u32, edge_start: 1u32, edge_len: 1u32, .. }
+            ));
+            program.wave_start = 0u32;
+            program.wave_end = 2u32;
+            let expected_ref: u8 = match exp_ok {
+                true -> |cverdict|::CHECK_REFUSAL_NONE,
+                false -> |cverdict|::CHECK_REFUSAL_INVALID_POLICY
+            };
+            run_single_wave_expect(@$program, exp_ok, expected_ref);
+        }
+    }
+}
+
+public machine test_p2_calls_native_binding_twins()
+    satisfies EffectsAndSyncGateTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    run_native_binding_case(|lp_ir|::NATIVE_BINDING_SYSCALL, true);
+    run_native_binding_case(|lp_ir|::NATIVE_BINDING_NONE, false);
+
+    machine run_native_binding_case(
+        binding_kind: u8,
+        expect_ok: bool8
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        match |lp_ir|::lowered_program_create() {
+            |lp_ir|::LoweredProgramCreateOutcome::Failed -> {
+                assert_coord(false);
+            },
+            |lp_ir|::LoweredProgramCreateOutcome::Ok { program as prog_init } -> {
+                mutable program: |lp_ir|::LoweredProgram = move prog_init;
+                run_nat_inner(@mutable program, binding_kind, expect_ok);
+                |lp_ir|::lowered_program_release(move program);
+            }
+        };
+
+        machine run_nat_inner(
+            program: @mutable |lp_ir|::LoweredProgram,
+            b_kind: u8,
+            exp_ok: bool8
+        )
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+        {
+            |lp_ir|::init_lowered_program(program);
+            let b0: u32 = |lp_ir|::append_block(program);
+            |lp_ir|::begin_block_insts(program, b0);
+            |lp_ir|::set_block_terminator(program, b0, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+            let m1: u32 = |lp_ir|::append_machine(
+                program,
+                |lp_ir|::LoweredMachine {
+                    sym_id: 820u32,
+                    spec_id: 820u32,
+                    return_type: |lp_ty|::TYPE_UNIT,
+                    entry_block: b0,
+                    block_start: 0u32,
+                    block_count: 1u32,
+                    ..
+                }
+            );
+            assert_coord(m1 == 1u32);
+            let meta_mut: @mutable [|lp_ir|::MachineContractRow] = |dynamic_buffer|::as_mut_slice::<|lp_ir|::MachineContractRow>(@mutable program.machine_meta);
+            assert_coord(meta_mut.length >= 1u64);
+            meta_mut[0u64].machine_requirement = 42u32;
+            assert_coord(|dynamic_buffer|::push_in_place::<|lp_ir|::NativeBinding>(
+                @mutable program.native_bindings,
+                |lp_ir|::NativeBinding { requirement_member: 42u32, binding_kind: b_kind, .. }
+            ));
+            program.native_binding_count = 1u64;
+            assert_coord(push_return_edge(@mutable program.wave_tables, b0) != 0u32);
+            assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+                @mutable program.symbolic_catalog.machine_spans,
+                |prep|::empty_machine_contract_span(1u32)
+            ));
+            assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
+                @mutable program.wave_tables.machine_spans,
+                |sym_tables|::MachineWaveSpan { machine_id: 1u32, edge_start: 0u32, edge_len: 1u32, .. }
+            ));
+            program.wave_start = 0u32;
+            program.wave_end = 1u32;
+            let expected_ref: u8 = match exp_ok {
+                true -> |cverdict|::CHECK_REFUSAL_NONE,
+                false -> |cverdict|::CHECK_REFUSAL_INVALID_POLICY
+            };
+            run_single_wave_expect(@$program, exp_ok, expected_ref);
+        }
+    }
+}
+
+public machine test_p2_calls_auxiliary_gates_twins()
+    satisfies EffectsAndSyncGateTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    run_calls_auxiliary_twins();
+
+    machine run_calls_auxiliary_twins()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let empty_pos: [|nom_calls|::EmittedPosition; 0] = [];
+        let empty_rows: [|nom_calls|::Correspondence; 0] = [];
+        let empty_args: [|nom_calls|::ScalarArgument; 0] = [];
+        let empty_obls: [|lp_obl|::ObligationRow; 0] = [];
+        assert_coord(|ef_chk|::verify_nominal_call_correspondence(1u32, @empty_pos[..], @empty_rows[..], @empty_args[..], @empty_args[..], @empty_obls[..]).ok);
+        assert_coord(!|ef_chk|::verify_nominal_call_correspondence(0u32, @empty_pos[..], @empty_rows[..], @empty_args[..], @empty_args[..], @empty_obls[..]).ok);
+
+        let empty_env: |call_ref|::Envelope = |call_ref|::Envelope {
+            open_reach: true,
+            reach_start: 0u32,
+            reach_count: 0u32,
+            entries_start: 0u32,
+            entries_count: 0u32,
+            suspends: false,
+            blocks: false,
+            may_diverge: false
+        };
+        let req_h: |static_calls|::Header = |static_calls|::Header {
+            signature: 3u32,
+            result_shape: 4u32,
+            crash_routes: 0u32,
+            open_crashes: false,
+            envelope: empty_env,
+            contract: |sym_tables|::MachineContractSpan { machine_id: 1u32, requires_len: 1u32, ensures_len: 1u32, .. }
+        };
+        let sup_h: |static_calls|::Header = |static_calls|::Header {
+            signature: 3u32,
+            result_shape: 4u32,
+            crash_routes: 0u32,
+            open_crashes: false,
+            envelope: empty_env,
+            contract: |sym_tables|::MachineContractSpan {
+                machine_id: 2u32,
+                requires_start: 1u32,
+                requires_len: 1u32,
+                ensures_start: 1u32,
+                ensures_len: 1u32,
+                ..
+            }
+        };
+        let routes_covered: [|lp_ir|::LoweredCrashRoute; 2] = [
+            |lp_ir|::LoweredCrashRoute {
+                machine_id: 1u32,
+                cause: |lp_ir|::CRASH_TRAP,
+                unconditional: true,
+                ..
+            },
+            |lp_ir|::LoweredCrashRoute {
+                machine_id: 2u32,
+                cause: |lp_ir|::CRASH_TRAP,
+                unconditional: true,
+                ..
+            }
+        ];
+        let routes_uncovered: [|lp_ir|::LoweredCrashRoute; 1] = [|lp_ir|::LoweredCrashRoute { machine_id: 2u32, cause: |lp_ir|::CRASH_TRAP, unconditional: true,.. }];
+        assert_coord(|ef_chk|::verify_deferred_callback_crashes_gate(req_h, sup_h, @routes_covered[..]).ok);
+        assert_coord(!|ef_chk|::verify_deferred_callback_crashes_gate(req_h, sup_h, @routes_uncovered[..]).ok);
+
+        let empty_reqs: [u64; 0] = [];
+        let empty_judg: [|call_arr|::Judgment; 0] = [];
+        assert_coord(|ef_chk|::verify_callable_arrivals_gate(1u64, @empty_reqs[..], @empty_obls[..], @empty_judg[..], @empty_judg[..], @empty_judg[..], 0u64).ok);
+        assert_coord(!|ef_chk|::verify_callable_arrivals_gate(1u64, @empty_reqs[..], @empty_obls[..], @empty_judg[..], @empty_judg[..], @empty_judg[..], 1u64).ok);
+
+        run_external_provider_twins(req_h, sup_h);
+    }
+
+    machine run_external_provider_twins(
+        req_h: |static_calls|::Header,
+        sup_h: |static_calls|::Header
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        match |sym_tables|::symbolic_catalog_create() {
+            |sym_tables|::SymbolicCatalogCreateOutcome::Failed -> {
+                assert_coord(false);
+            },
+            |sym_tables|::SymbolicCatalogCreateOutcome::Ok { catalog as cat_init } -> {
+                mutable catalog: |sym_tables|::SymbolicCatalog = move cat_init;
+                run_ext_with_cat(@mutable catalog, req_h, sup_h);
+                |sym_tables|::symbolic_catalog_release(move catalog);
+            }
+        };
+
+        machine run_ext_with_cat(
+            catalog: @mutable |sym_tables|::SymbolicCatalog,
+            req_h: |static_calls|::Header,
+            sup_h: |static_calls|::Header
+        )
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+        {
+            let premise: u32 = |sa|::symbolic_arena_intern_atom(@mutable catalog.contract_props, 5u64);
+            let guarantee: u32 = |sa|::symbolic_arena_intern_atom(@mutable catalog.contract_props, 6u64);
+            assert_coord(premise != 0u32 && guarantee != 0u32);
+            assert_coord(|sym_tables|::symbolic_catalog_push_machine_requires(
+                catalog,
+                |sym_tables|::ContractClauseRow { machine_id: 1u32, prop_id: premise, .. }
+            ) == 1u32);
+            assert_coord(|sym_tables|::symbolic_catalog_push_machine_requires(
+                catalog,
+                |sym_tables|::ContractClauseRow { machine_id: 2u32, prop_id: premise, .. }
+            ) == 2u32);
+            assert_coord(|sym_tables|::symbolic_catalog_push_machine_ensures(
+                catalog,
+                |sym_tables|::ContractClauseRow { machine_id: 1u32, prop_id: guarantee, .. }
+            ) == 1u32);
+            assert_coord(|sym_tables|::symbolic_catalog_push_machine_ensures(
+                catalog,
+                |sym_tables|::ContractClauseRow { machine_id: 2u32, prop_id: guarantee, .. }
+            ) == 2u32);
+            assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(@mutable catalog.machine_spans, req_h.contract));
+            assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(@mutable catalog.machine_spans, sup_h.contract));
+            match |prover|::prover_pool_create() {
+                |prover|::ProverScratchPoolCreateOutcome::Failed -> {
+                    assert_coord(false);
+                },
+                |prover|::ProverScratchPoolCreateOutcome::Ok { pool as pool_init } -> {
+                    mutable pool: |prover|::ProverScratchPool = move pool_init;
+                    run_ext_with_pool(@mutable pool, @$catalog, req_h, sup_h);
+                    |prover|::prover_pool_release(move pool);
+                }
+            };
+        }
+
+        machine run_ext_with_pool(
+            pool: @mutable |prover|::ProverScratchPool,
+            catalog: @|sym_tables|::SymbolicCatalog,
+            req_h: |static_calls|::Header,
+            sup_h: |static_calls|::Header
+        )
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+        {
+            let bnds: [|ext_prov|::Boundary; 2] = [
+                |ext_prov|::Boundary {
+                    boundary_id: 1u32,
+                    source_machine: 1u32,
+                    identity: 10u32,
+                    completion: 1u32,
+                    callable: true,
+                    machine_requirement: false,
+                    header: req_h
+                },
+                |ext_prov|::Boundary {
+                    boundary_id: 2u32,
+                    source_machine: 2u32,
+                    identity: 10u32,
+                    completion: 1u32,
+                    callable: false,
+                    machine_requirement: true,
+                    header: sup_h
+                }
+            ];
+            let cands: [|ext_prov|::Candidate; 1] = [|ext_prov|::Candidate { requirement: 1u32, requirement_identity: 10u32, realization: 2u32, native_boundary: 2u32, completion: 1u32, required: req_h, supplied: sup_h }];
+            let empty_u32: [u32; 0] = [];
+            let pub_ok: |ext_prov|::Publication = |ext_prov|::Publication { accepted: true, count: 1u64 };
+            let pub_bad: |ext_prov|::Publication = |ext_prov|::Publication { accepted: false, count: 1u64 };
+            let ext_pos: |ef_chk|::EffectsGateOutcome = |ef_chk|::verify_external_provider_admission(
+                pool,
+                catalog,
+                @bnds[..],
+                @cands[..],
+                pub_ok,
+                0u64,
+                2u32,
+                req_h,
+                @empty_u32[..],
+                @empty_u32[..],
+                2u64
+            );
+            let ext_neg: |ef_chk|::EffectsGateOutcome = |ef_chk|::verify_external_provider_admission(
+                pool,
+                catalog,
+                @bnds[..],
+                @cands[..],
+                pub_bad,
+                0u64,
+                2u32,
+                req_h,
+                @empty_u32[..],
+                @empty_u32[..],
+                2u64
+            );
+            assert_coord(ext_pos.ok && !ext_neg.ok);
         }
     }
 }

@@ -98,6 +98,7 @@ public const MACHINE_CHECK_ERR_SYNC_TERMINATION: u8 = 12u8;
 public const MACHINE_CHECK_ERR_ALLOC: u8 = 13u8;
 public const MACHINE_CHECK_ERR_SECRET_FLOW: u8 = 14u8;
 public const MACHINE_CHECK_ERR_OPERATIONAL: u8 = 15u8;
+public const MACHINE_CHECK_ERR_CALL_CONTRACTS: u8 = 16u8;
 
 // Termination summary tags stored in `MachineCrossWaveSummary.termination_kind`.
 public const TERM_SUMMARY_MUST_TERMINATE: u8 = 0u8;
@@ -9957,20 +9958,41 @@ public machine check_machine_symbolic(
                                         },
                                     false -> |effects_checks|::verify_machine_operational(program, lowered_machine)
                                 };
-                                match !sync_res.ok || !fx_res.ok || !gs_res.ok || !secret_res.ok || !op_res.ok {
+                                // 5h. Real call-contracts verification (`calls/{nominal_calls, static_contracts, external_providers, refinement, callable_arrivals}.omg`).
+                                let call_res: |effects_checks|::EffectsGateOutcome = match !sync_res.ok || !fx_res.ok || !gs_res.ok || !secret_res.ok
+                                        || !op_res.ok {
+                                    true -> |effects_checks|::EffectsGateOutcome {
+                                            ok: true,
+                                            site_block: 0u32,
+                                            site_inst: 0u32,
+                                            detail_code: 0u32
+                                        },
+                                    false ->
+                                        |effects_checks|::verify_machine_call_contracts(
+                                            program,
+                                            lowered_machine,
+                                            machine_slot,
+                                            machine_id,
+                                            wave_span,
+                                            prover_pool,
+                                            @($prepared)
+                                        )
+                                };
+                                match !sync_res.ok || !fx_res.ok || !gs_res.ok || !secret_res.ok || !op_res.ok || !call_res.ok {
                                     true -> {
                                         let op_err_code: u8 = (op_res.detail_code & 255u32) as u8;
                                         let ef_status: u8 = match {
                                             !sync_res.ok -> MACHINE_CHECK_ERR_SYNC_TERMINATION,
                                             !fx_res.ok || !gs_res.ok -> MACHINE_CHECK_ERR_FX_GS,
                                             !secret_res.ok -> MACHINE_CHECK_ERR_SECRET_FLOW,
-                                            _ -> MACHINE_CHECK_ERR_OPERATIONAL
+                                            !op_res.ok -> MACHINE_CHECK_ERR_OPERATIONAL,
+                                            _ -> MACHINE_CHECK_ERR_CALL_CONTRACTS
                                         };
                                         let ef_refusal: u8 = match {
                                             !sync_res.ok -> |cverdict|::CHECK_REFUSAL_UNRANKED_CYCLE,
                                             !fx_res.ok || !gs_res.ok || !secret_res.ok -> |cverdict|::CHECK_REFUSAL_INVALID_POLICY,
-                                            op_err_code == |operational_check|::MUST_SUSPEND -> |cverdict|::CHECK_REFUSAL_MUST_SUSPEND,
-                                            op_err_code == |operational_check|::MUST_BLOCK -> |cverdict|::CHECK_REFUSAL_MUST_BLOCK,
+                                            !op_res.ok && op_err_code == |operational_check|::MUST_SUSPEND -> |cverdict|::CHECK_REFUSAL_MUST_SUSPEND,
+                                            !op_res.ok && op_err_code == |operational_check|::MUST_BLOCK -> |cverdict|::CHECK_REFUSAL_MUST_BLOCK,
                                             _ -> |cverdict|::CHECK_REFUSAL_INVALID_POLICY
                                         };
                                         let failed_gate: |effects_checks|::EffectsGateOutcome = match {
@@ -9978,7 +10000,8 @@ public machine check_machine_symbolic(
                                             !fx_res.ok -> fx_res,
                                             !gs_res.ok -> gs_res,
                                             !secret_res.ok -> secret_res,
-                                            _ -> op_res
+                                            !op_res.ok -> op_res,
+                                            _ -> call_res
                                         };
                                         |bridge|::bridge_record_symbolic_refusal(
                                             verdict,
