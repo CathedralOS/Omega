@@ -1,7 +1,7 @@
 //! Optional source-checking certificates after the canonical PSIART sections
 //! (Section 6 `PSIALN\0\0` revision 4: unified compact Oracle-PCC columnar
 //! layout for ordinary modular `.psi` artifacts and aligned per-machine
-//! `PSIOEVD\0` format-3 Oracle-PCC spans for zero-copy `mmap` shipped stdlib
+//! `PSIOEVD\0` format-4 Oracle-PCC spans for zero-copy `mmap` shipped stdlib
 //! Format 332 artifacts). No decoded value here represents a successful judgment.
 
 use std::sync::Arc;
@@ -115,8 +115,8 @@ impl LazyPublicationEvidence {
 }
 
 const PSIOEVD_MAGIC: &[u8; 8] = b"PSIOEVD\0";
-const PSIOEVD_FORMAT_MARKER: u16 = 3;
-const PSIOEVD_HEADER_BYTES: usize = 48;
+const PSIOEVD_FORMAT_MARKER: u16 = 4;
+const PSIOEVD_HEADER_BYTES: usize = 80;
 
 fn placeholder_identity() -> TerminalPsiIdentity {
     TerminalPsiIdentity {

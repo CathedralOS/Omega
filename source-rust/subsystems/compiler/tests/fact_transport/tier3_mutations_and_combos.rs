@@ -631,7 +631,7 @@ fn mut_5_shared_mutable_alias_invalidates_prior_fact() {
 fn mut_6_bitflip_in_psioevd_seal_fingerprint_and_payload_rejected() {
     let raw_bytes = saved_scalar_route_psi_bytes();
 
-    // Flip last byte inside the packed PSIOEVD format-2 section; must fail closed.
+    // Flip last byte inside the packed PSIOEVD format-4 section; must fail closed.
     let flipped_fingerprint = flip_bit_in_psioevd(raw_bytes, 0);
     let fingerprint_error = CanonicalTerminalArtifact::from_bytes(&flipped_fingerprint)
         .expect_err("bit-flip in PSIOEVD section must be rejected");
@@ -642,14 +642,14 @@ fn mut_6_bitflip_in_psioevd_seal_fingerprint_and_payload_rejected() {
                 CodecError::NonCanonicalEncoding
                     | CodecError::UnexpectedEnd
                     | CodecError::MalformedMathematicalProofEvidence(
-                        "operation evidence seal fingerprint mismatch"
+                        "operation evidence seal commitment mismatch"
                     )
             )
         ),
-        "expected packed decode or seal fingerprint rejection, got: {fingerprint_error:?}"
+        "expected packed decode or commitment rejection, got: {fingerprint_error:?}"
     );
 
-    // Flipping a bit inside a decoded seal's SHA-256 fingerprint must be rejected
+    // Flipping a bit inside a decoded seal's BLAKE3 fingerprint must be rejected
     // with the exact seal fingerprint mismatch diagnostic.
     let intact = CanonicalTerminalArtifact::from_bytes(raw_bytes).expect("decode intact artifact");
     let evidence = intact
@@ -1095,7 +1095,7 @@ fn tier3_combo_mut_summary_report_emits_zero_undetected_mutations() {
         detected_categories += 1;
     }
 
-    // MUT-6: Both a raw wire bit-flip in packed PSIOEVD format 2 and a direct
+    // MUT-6: Both a raw wire bit-flip in packed PSIOEVD format 4 and a direct
     // seal fingerprint bit-flip must be refused fail-closed.
     let raw_bitflip_rejected = matches!(
         CanonicalTerminalArtifact::from_bytes(&flip_bit_in_psioevd(raw_bytes, 0)),
@@ -1103,7 +1103,7 @@ fn tier3_combo_mut_summary_report_emits_zero_undetected_mutations() {
             CodecError::NonCanonicalEncoding
                 | CodecError::UnexpectedEnd
                 | CodecError::MalformedMathematicalProofEvidence(
-                    "operation evidence seal fingerprint mismatch"
+                    "operation evidence seal commitment mismatch"
                 )
         ))
     );

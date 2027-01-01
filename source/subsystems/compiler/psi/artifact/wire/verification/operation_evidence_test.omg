@@ -7,6 +7,7 @@ use {psi_declaration_encoding}/error.omg as codec;
 use codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
 use codecs/sections/structure/expanded_module.omg as expanded;
 use {wire}/codec_bytes.omg as bytes;
+use {wire}/hashes/digest_encoder.omg as digest;
 use loading_and_sections.omg as loading;
 use verification/operation_evidence.omg as evidence;
 use verification/oracle_bitstream/compact_terms.omg as terms;
@@ -78,8 +79,8 @@ machine build_truth_v3_payload(
     payload_res.total_len
 }
 
-// Encodes `seals[..]` with shared payload bytes into canonical `PSIOEVD\0` v3.
-machine encode_v3_bundle(
+// Encodes `seals[..]` with shared payload bytes into canonical `PSIOEVD\0` v4.
+machine encode_v4_bundle(
     module: |loading|::TerminalPsiIdentity,
     seals: @[|evidence|::RawSealRecord],
     payload_bytes: @[u8],
@@ -98,7 +99,7 @@ machine encode_v3_bundle(
     mutable pool_starts: [u32; 128];
     mutable pool_lens: [u32; 128];
     mutable pool_buckets: [|prop_pool|::PropPoolBucket; 256];
-    let res: |evidence|::EncodeV3Outcome = |evidence|::encode_psioevd_v3_in_slices(
+    let res: |evidence|::EncodeV4Outcome = |evidence|::encode_psioevd_v4_in_slices(
         module,
         seals,
         payload_bytes,
@@ -117,7 +118,7 @@ machine encode_v3_bundle(
         @mutable pool_lens[..],
         @mutable pool_buckets[..]
     );
-    require_true(res.status == |evidence|::ENCODE_V3_OK && res.written > 0u64 && res.written <= output.length);
+    require_true(res.status == |evidence|::ENCODE_V4_OK && res.written > 0u64 && res.written <= output.length);
     res.written
 }
 
@@ -253,8 +254,19 @@ machine read_cand_helper(
     )
 }
 
+machine truth_fingerprint(
+    obligation: u64
+) -> [u8; 32]
+    crashes? Trap
+{
+    mutable encoder: |digest|::DomainDigestEncoder;
+    mutable payload: [u8; 256];
+    let length: u64 = build_truth_v3_payload(@mutable payload[..]);
+    |oracle|::compute_raw_seal_fingerprint(@mutable encoder, 1u64, obligation, @payload[..length])
+}
+
 // Encodes two canonical v3 seals on machine 1 (obligations 2 and 4).
-machine build_two_seal_v3_companion(
+machine build_two_seal_v4_companion(
     output: @mutable [u8]
 ) -> u64
     crashes? Trap
@@ -276,7 +288,7 @@ machine build_two_seal_v3_companion(
             payload_len: payload_len
         }
     ];
-    encode_v3_bundle(zero_module_identity(), @seals[..], @payload_buf[..payload_len], output)
+    encode_v4_bundle(zero_module_identity(), @seals[..], @payload_buf[..payload_len], output)
 }
 
 machine read_default(
@@ -322,8 +334,8 @@ public machine test_seal_framing_and_module()
     crashes? Trap
 {
     mutable bundle: [u8; 2048];
-    let bundle_len: u64 = build_two_seal_v3_companion(@mutable bundle[..]);
-    require_true(bundle_len > 112u64 && bundle_len < bundle.length);
+    let bundle_len: u64 = build_two_seal_v4_companion(@mutable bundle[..]);
+    require_true(bundle_len > 80u64 && bundle_len < bundle.length);
     require_true(is_intact(@bundle[..bundle_len], 2u64));
     // Truncated and trailing-byte inputs fail closed.
     require_true(is_invalid(@bundle[..bundle_len - 1u64]));
@@ -335,9 +347,9 @@ public machine test_seal_framing_and_module()
     require_true(is_invalid(@bundle[..bundle_len]));
     bundle[8] = 1u8;
     require_true(is_invalid(@bundle[..bundle_len]));
-    bundle[8] = 4u8;
-    require_true(is_invalid(@bundle[..bundle_len]));
     bundle[8] = 3u8;
+    require_true(is_invalid(@bundle[..bundle_len]));
+    bundle[8] = 4u8;
     require_true(is_intact(@bundle[..bundle_len], 2u64));
 
     // Wrong vocabulary marker and wrong program fingerprint fail closed.
@@ -349,14 +361,14 @@ public machine test_seal_framing_and_module()
     bundle[43] = 0u8;
     require_true(is_intact(@bundle[..bundle_len], 2u64));
 
-    // Canonical zero-seal v3 companion (48-byte header + packed([0])) is intact.
+    // Canonical zero-seal v4 companion (80-byte header + packed([0])) is intact.
     let empty_seals: [|evidence|::RawSealRecord; 0] = [];
     mutable empty_bundle: [u8; 256];
-    let empty_len: u64 = encode_v3_bundle(zero_module_identity(), @empty_seals[..], "", @mutable empty_bundle[..]);
-    require_true(empty_len > 48u64);
+    let empty_len: u64 = encode_v4_bundle(zero_module_identity(), @empty_seals[..], "", @mutable empty_bundle[..]);
+    require_true(empty_len > 80u64);
     require_true(is_intact(@empty_bundle[..empty_len], 0u64));
-    // Header-only (missing packed pool_count=0 body) is invalid in v3.
-    require_true(is_invalid(@empty_bundle[..48]));
+    // Header-only (missing packed pool_count=0 body) is invalid in v4.
+    require_true(is_invalid(@empty_bundle[..80]));
     empty_bundle[43] = 1u8;
     require_true(is_invalid(@empty_bundle[..empty_len]));
 }
@@ -385,7 +397,7 @@ public machine test_seal_keys_are_unique_across_the_companion()
             payload_len: payload_len
         }
     ];
-    let unsorted_len: u64 = encode_v3_bundle(zero_module_identity(), @unsorted_seals[..], @payload_buf[..payload_len], @mutable bundle[..]);
+    let unsorted_len: u64 = encode_v4_bundle(zero_module_identity(), @unsorted_seals[..], @payload_buf[..payload_len], @mutable bundle[..]);
     require_true(is_intact(@bundle[..unsorted_len], 2u64));
     mutable short_slots: [|prefix|::IdentitySlot; 1];
     require_true(
@@ -416,7 +428,7 @@ public machine test_seal_keys_are_unique_across_the_companion()
             payload_len: payload_len
         }
     ];
-    let dup_len: u64 = encode_v3_bundle(zero_module_identity(), @duplicate_seals[..], @payload_buf[..payload_len], @mutable bundle[..]);
+    let dup_len: u64 = encode_v4_bundle(zero_module_identity(), @duplicate_seals[..], @payload_buf[..payload_len], @mutable bundle[..]);
     require_true(is_invalid(@bundle[..dup_len]));
 
     // Same obligation on machine 2 is a distinct claim and succeeds.
@@ -440,7 +452,7 @@ public machine test_seal_keys_are_unique_across_the_companion()
             payload_len: payload_len
         }
     ];
-    let dist_len: u64 = encode_v3_bundle(zero_module_identity(), @distinct_seals[..], @payload_buf[..payload_len], @mutable bundle[..]);
+    let dist_len: u64 = encode_v4_bundle(zero_module_identity(), @distinct_seals[..], @payload_buf[..payload_len], @mutable bundle[..]);
     mutable six_slots: [|prefix|::IdentitySlot; 6];
     require_true(
         match read_limited(@bundle[..dist_len], @mutable six_slots[..], 4096u64) {
@@ -455,7 +467,7 @@ public machine test_seal_index_capacity_and_work()
     crashes? Trap
 {
     mutable bundle: [u8; 2048];
-    let bundle_len: u64 = build_two_seal_v3_companion(@mutable bundle[..]);
+    let bundle_len: u64 = build_two_seal_v4_companion(@mutable bundle[..]);
     mutable slots: [|prefix|::IdentitySlot; 2];
     // Ordered streams still fit without an index when unpacked table charge fits.
     require_true(
@@ -484,8 +496,8 @@ public machine test_reused_seal_index_forgets_unoccupied_goals()
     crashes? Trap
 {
     mutable bundle: [u8; 2048];
-    let bundle_len: u64 = build_two_seal_v3_companion(@mutable bundle[..]);
-    require_true(bundle_len >= 112u64);
+    let bundle_len: u64 = build_two_seal_v4_companion(@mutable bundle[..]);
+    require_true(bundle_len >= 80u64);
     mutable slots: [|prefix|::IdentitySlot; 4];
     mutable goals: [|evidence|::GoalLink; 4];
     mutable page: |prefix|::PageScratch;
@@ -525,7 +537,7 @@ public machine test_reused_seal_index_forgets_unoccupied_goals()
         bundle_view: @[u8],
         index: u64
     )
-        requires keys.length == links.length && index <= keys.length && bundle_view.length >= 112u64
+        requires keys.length == links.length && index <= keys.length && bundle_view.length >= 80u64
         crashes? Trap
         terminates by keys.length - index
     {
@@ -544,7 +556,7 @@ public machine test_reused_seal_index_forgets_unoccupied_goals()
                         require_true(rows_view[link.start] == 0u8);
                         require_true(link.fingerprint_start <= rows_view.length && rows_view.length - link.fingerprint_start >= 32u64);
                         let actual_fp: [u8; 32] = |loading|::read_bytes32_from(@rows_view[link.fingerprint_start..link.fingerprint_start + 32u64]);
-                        let expected_fp: [u8; 32] = |loading|::read_bytes32_from(@bundle_view[48..80]);
+                        let expected_fp: [u8; 32] = truth_fingerprint(2u64);
                         require_true(|loading|::bytes32_eq(actual_fp, expected_fp));
                     },
                     key.end == 4u64 -> {
@@ -552,7 +564,7 @@ public machine test_reused_seal_index_forgets_unoccupied_goals()
                         require_true(rows_view[link.start] == 0u8);
                         require_true(link.fingerprint_start <= rows_view.length && rows_view.length - link.fingerprint_start >= 32u64);
                         let actual_fp: [u8; 32] = |loading|::read_bytes32_from(@rows_view[link.fingerprint_start..link.fingerprint_start + 32u64]);
-                        let expected_fp: [u8; 32] = |loading|::read_bytes32_from(@bundle_view[80..112]);
+                        let expected_fp: [u8; 32] = truth_fingerprint(4u64);
                         require_true(|loading|::bytes32_eq(actual_fp, expected_fp));
                     },
                     _ -> {
@@ -570,7 +582,7 @@ public machine test_seal_lookup_binds_the_machine_operation_and_obligation()
     crashes? Trap
 {
     mutable bundle: [u8; 2048];
-    let bundle_len: u64 = build_two_seal_v3_companion(@mutable bundle[..]);
+    let bundle_len: u64 = build_two_seal_v4_companion(@mutable bundle[..]);
     mutable keys: [|prefix|::IdentitySlot; 2];
     mutable goals: [|evidence|::GoalLink; 2];
     mutable page: |prefix|::PageScratch;
@@ -600,7 +612,7 @@ public machine test_seal_lookup_binds_the_machine_operation_and_obligation()
     goals[slot_index].site.operation = |scalar|::TAG_EXACT_ADD;
     match |evidence|::integer_seal(@rows[..], @keys[..], @goals[..], 1u64, op_entry, 4u64, @mutable work) {
         |evidence|::IntegerSeal::Sealed { fingerprint } -> {
-            let expected: [u8; 32] = |loading|::read_bytes32_from(@bundle[80..112]);
+            let expected: [u8; 32] = truth_fingerprint(4u64);
             require_true(|loading|::bytes32_eq(fingerprint, expected));
         },
         _ -> {
@@ -641,19 +653,19 @@ public machine test_every_seal_binds_parts_and_all_digest_bytes()
     crashes? Trap
 {
     mutable bundle: [u8; 2048];
-    let bundle_len: u64 = build_two_seal_v3_companion(@mutable bundle[..]);
-    require_true(bundle_len > 116u64);
+    let bundle_len: u64 = build_two_seal_v4_companion(@mutable bundle[..]);
+    require_true(bundle_len > 84u64);
     require_true(is_intact(@bundle[..bundle_len], 2u64));
 
-    // Flipping the first fingerprint byte of seal 0 fails closed.
+    // Flipping the first commitment byte fails closed.
     bundle[48] = bundle[48] ^ 1u8;
     require_true(is_invalid(@bundle[..bundle_len]));
     bundle[48] = bundle[48] ^ 1u8;
 
-    // Flipping the last fingerprint byte of seal 1 fails closed.
-    bundle[111] = bundle[111] ^ 1u8;
+    // Flipping the last commitment byte fails closed.
+    bundle[79] = bundle[79] ^ 1u8;
     require_true(is_invalid(@bundle[..bundle_len]));
-    bundle[111] = bundle[111] ^ 1u8;
+    bundle[79] = bundle[79] ^ 1u8;
 
     // Flipping a packed columnar body byte fails closed.
     bundle[bundle_len - 2u64] = bundle[bundle_len - 2u64] ^ 1u8;
@@ -734,10 +746,10 @@ public machine test_v3_oracle_payload_validation_and_negative_refusal()
     let nested_len: u64 = nested_res.total_len;
     require_true(|evidence|::check_publication_payload(@nested_payload[..nested_len]));
 
-    // Encoding this complex proof inside a PSIOEVD v3 bundle succeeds.
+    // Encoding this complex proof inside a PSIOEVD v4 bundle succeeds.
     let nested_seals: [|evidence|::RawSealRecord; 1] = [|evidence|::RawSealRecord { machine_id: 1u64, obligation_id: 9u64, payload_offset: 0u64, payload_len: nested_len }];
     mutable nested_bundle: [u8; 2048];
-    let nested_bundle_len: u64 = encode_v3_bundle(zero_module_identity(), @nested_seals[..], @nested_payload[..nested_len], @mutable nested_bundle[..]);
+    let nested_bundle_len: u64 = encode_v4_bundle(zero_module_identity(), @nested_seals[..], @nested_payload[..nested_len], @mutable nested_bundle[..]);
     require_true(is_intact(@nested_bundle[..nested_bundle_len], 1u64));
 
     // 3. Citation scope checks: Assumption(0) strictly requires an in-scope
@@ -805,7 +817,7 @@ public machine test_v3_oracle_payload_validation_and_negative_refusal()
     require_true(!as_missing_res.ok);
 }
 
-// Check contract proof-envelope framing independently of PSIOEVD v3.
+// Check contract proof-envelope framing independently of PSIOEVD v4.
 machine envelope_consumed(
     data: @[u8]
 ) -> bool8 {
@@ -1306,8 +1318,8 @@ public machine test_finish_site_matches_unowned_seal_and_publication_error()
     crashes? Trap
 {
     mutable bundle: [u8; 2048];
-    let bundle_len: u64 = build_two_seal_v3_companion(@mutable bundle[..]);
-    require_true(bundle_len >= 112u64);
+    let bundle_len: u64 = build_two_seal_v4_companion(@mutable bundle[..]);
+    require_true(bundle_len >= 80u64);
     mutable slots: [|prefix|::IdentitySlot; 4];
     let receipt: |evidence|::Receipt = read_limited(@bundle[..bundle_len], @mutable slots[..], 4096u64);
     let seal_count: u64 = match receipt {
@@ -1416,7 +1428,7 @@ public machine test_read_machine_candidates_enforces_order_and_machine_ownership
     mutable work: |loading|::LoadAccount = |loading|::LoadAccount { used: 0u64, limit: 4096u64 };
 
     // Ordered seals owned by machine 1 succeed for machine 1 and fail for machine 2 or 0.
-    let ordered_len: u64 = build_two_seal_v3_companion(@mutable bundle[..]);
+    let ordered_len: u64 = build_two_seal_v4_companion(@mutable bundle[..]);
     require_true(
         match read_cand_helper(@bundle[..ordered_len], zero_module_identity(), 1u64, @mutable work) {
             |evidence|::Receipt::Intact { seal_count } -> seal_count == 2u64,
@@ -1430,7 +1442,7 @@ public machine test_read_machine_candidates_enforces_order_and_machine_ownership
 
     // Zero seals are intact for any nonzero machine ID.
     let empty_seals: [|evidence|::RawSealRecord; 0] = [];
-    let empty_len: u64 = encode_v3_bundle(zero_module_identity(), @empty_seals[..], "", @mutable bundle[..]);
+    let empty_len: u64 = encode_v4_bundle(zero_module_identity(), @empty_seals[..], "", @mutable bundle[..]);
     work.used = 0u64;
     require_true(
         match read_cand_helper(@bundle[..empty_len], zero_module_identity(), 1u64, @mutable work) {
@@ -1454,7 +1466,7 @@ public machine test_read_machine_candidates_enforces_order_and_machine_ownership
             payload_len: payload_len
         }
     ];
-    let rev_len: u64 = encode_v3_bundle(zero_module_identity(), @reversed_seals[..], @payload_buf[..payload_len], @mutable bundle[..]);
+    let rev_len: u64 = encode_v4_bundle(zero_module_identity(), @reversed_seals[..], @payload_buf[..payload_len], @mutable bundle[..]);
     work.used = 0u64;
     require_true(read_cand_helper(@bundle[..rev_len], zero_module_identity(), 1u64, @mutable work) in |evidence|::Receipt::Invalid);
 
@@ -1473,7 +1485,7 @@ public machine test_read_machine_candidates_enforces_order_and_machine_ownership
             payload_len: payload_len
         }
     ];
-    let mix_len: u64 = encode_v3_bundle(zero_module_identity(), @mixed_seals[..], @payload_buf[..payload_len], @mutable bundle[..]);
+    let mix_len: u64 = encode_v4_bundle(zero_module_identity(), @mixed_seals[..], @payload_buf[..payload_len], @mutable bundle[..]);
     work.used = 0u64;
     require_true(read_cand_helper(@bundle[..mix_len], zero_module_identity(), 1u64, @mutable work) in |evidence|::Receipt::Invalid);
 
@@ -1492,7 +1504,7 @@ public machine test_read_machine_candidates_enforces_order_and_machine_ownership
             payload_len: payload_len
         }
     ];
-    let dup_len: u64 = encode_v3_bundle(zero_module_identity(), @dup_seals[..], @payload_buf[..payload_len], @mutable bundle[..]);
+    let dup_len: u64 = encode_v4_bundle(zero_module_identity(), @dup_seals[..], @payload_buf[..payload_len], @mutable bundle[..]);
     work.used = 0u64;
     require_true(read_cand_helper(@bundle[..dup_len], zero_module_identity(), 1u64, @mutable work) in |evidence|::Receipt::Invalid);
 }
@@ -1502,7 +1514,7 @@ public machine test_goal_lookup_enforces_mutually_exclusive_kinds()
     crashes? Trap
 {
     mutable bundle: [u8; 2048];
-    let bundle_len: u64 = build_two_seal_v3_companion(@mutable bundle[..]);
+    let bundle_len: u64 = build_two_seal_v4_companion(@mutable bundle[..]);
     mutable keys: [|prefix|::IdentitySlot; 2];
     mutable goals: [|evidence|::GoalLink; 2];
     mutable page: |prefix|::PageScratch;
@@ -1553,7 +1565,7 @@ public machine test_read_publication_evidence_bounds_and_order()
     mutable payload_buf: [u8; 256];
     let payload_len: u64 = build_truth_v3_payload(@mutable payload_buf[..]);
     mutable ordered: [u8; 2048];
-    let ordered_len: u64 = build_two_seal_v3_companion(@mutable ordered[..]);
+    let ordered_len: u64 = build_two_seal_v4_companion(@mutable ordered[..]);
     mutable slots: [|prefix|::IdentitySlot; 8];
     mutable empty_slots: [|prefix|::IdentitySlot; 0] = [];
     mutable goals: [|evidence|::GoalLink; 0] = [];
@@ -1577,7 +1589,7 @@ public machine test_read_publication_evidence_bounds_and_order()
     // Zero seals are intact with machine_count == 0, while nonzero seals fail Invalid.
     let empty_seals: [|evidence|::RawSealRecord; 0] = [];
     mutable empty_bundle: [u8; 256];
-    let empty_len: u64 = encode_v3_bundle(module, @empty_seals[..], "", @mutable empty_bundle[..]);
+    let empty_len: u64 = encode_v4_bundle(module, @empty_seals[..], "", @mutable empty_bundle[..]);
     work.used = 0u64;
     require_true(
         match read_pub_helper(@empty_bundle[..empty_len], module, 0u64, @mutable slots[..], @mutable goals[..], @mutable work) {
@@ -1606,7 +1618,7 @@ public machine test_read_publication_evidence_bounds_and_order()
         }
     ];
     mutable reversed: [u8; 2048];
-    let rev_len: u64 = encode_v3_bundle(module, @reversed_seals[..], @payload_buf[..payload_len], @mutable reversed[..]);
+    let rev_len: u64 = encode_v4_bundle(module, @reversed_seals[..], @payload_buf[..payload_len], @mutable reversed[..]);
     work.used = 0u64;
     require_true(
         match read_pub_helper(@reversed[..rev_len], module, 1u64, @mutable slots[..], @mutable goals[..], @mutable work) {
@@ -1633,7 +1645,7 @@ public machine test_read_publication_evidence_bounds_and_order()
         }
     ];
     mutable dup_bundle: [u8; 2048];
-    let dup_len: u64 = encode_v3_bundle(module, @dup_seals[..], @payload_buf[..payload_len], @mutable dup_bundle[..]);
+    let dup_len: u64 = encode_v4_bundle(module, @dup_seals[..], @payload_buf[..payload_len], @mutable dup_bundle[..]);
     work.used = 0u64;
     require_true(read_pub_helper(@dup_bundle[..dup_len], module, 1u64, @mutable slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Invalid);
     work.used = 0u64;
@@ -1655,7 +1667,7 @@ public machine test_read_publication_evidence_bounds_and_order()
         }
     ];
     mutable cross_bundle: [u8; 2048];
-    let cross_len: u64 = encode_v3_bundle(module, @cross_seals[..], @payload_buf[..payload_len], @mutable cross_bundle[..]);
+    let cross_len: u64 = encode_v4_bundle(module, @cross_seals[..], @payload_buf[..payload_len], @mutable cross_bundle[..]);
     work.used = 0u64;
     require_true(
         match read_pub_helper(@cross_bundle[..cross_len], module, 2u64, @mutable slots[..], @mutable goals[..], @mutable work) {
@@ -1676,84 +1688,63 @@ public machine test_read_publication_evidence_bounds_and_order()
     require_true(read_pub_helper(@ordered[..ordered_len], module, 1u64, @mutable slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Invalid);
 }
 
-// Compare the eight seals with a 691-byte `PSIOEVD\0` v3 section emitted
+// Compare the eight seals with a 467-byte `PSIOEVD\0` v4 section emitted
 // by the Rust compiler using `omega --emit-psi`.
-public machine test_rust_psioevd_v3_parity_and_tamper_refusal()
+public machine test_rust_psioevd_v4_parity_and_tamper_refusal()
     satisfies OperationEvidenceTests::run
     crashes? Trap
 {
-    mutable rust_evd: [u8; 691];
+    mutable rust_evd: [u8; 467];
     require_true(|bytes|::write_bytes(
         @mutable rust_evd[..],
         0u64,
-        "\x50\x53\x49\x4f\x45\x56\x44\x00\x03\x00\x8f\x00\x0d\xb0\x07\x34\x9e\xa2\x93\x50\xd2\x59\x92\x70\xd8\x93\x56\xa8\xf2\x54\x1f\xf0\xcf\xf7\x42\x75\x14\xa1\xa2\x7a\x8d\x49\x14\x20\x08\x00\x00\x00"
+        "\x50\x53\x49\x4f\x45\x56\x44\x00\x04\x00\x8f\x00\x0d\xb0\x07\x34\x9e\xa2\x93\x50\xd2\x59\x92\x70\xd8\x93\x56\xa8\xf2\x54\x1f\xf0\xcf\xf7\x42\x75\x14\xa1\xa2\x7a\x8d\x49\x14\x20\x08\x00\x00\x00"
     ).ok);
     require_true(|bytes|::write_bytes(
         @mutable rust_evd[..],
         48u64,
-        "\xe6\x8b\x53\x00\xab\xf7\x96\xa2\xea\xc2\xe9\xfb\xfb\xe4\x55\x48\x7b\x79\xaa\xdd\xec\x90\x3a\x08\xac\x3c\xe5\x66\x3d\x5e\xd4\xf8\x15\xf4\x0c\x78\x2b\x83\x30\x53\x4d\xee\x88\x09\x5a\x10\x60\xcc"
+        "\xb3\xfd\x46\xdf\x09\xa5\xa0\xc4\xeb\xc7\x24\xc8\x12\xf0\xe5\x1b\xbb\x66\xc1\x29\xca\xab\x18\x7a\x0b\x8e\xaa\x89\xe6\x53\x86\xe5\xfa\x04\xff\x02\xb4\x19\x07\x04\x00\x03\x31\x03\xcf\xec\x93\x0c"
     ).ok);
     require_true(|bytes|::write_bytes(
         @mutable rust_evd[..],
         96u64,
-        "\xbe\x51\x83\x48\xd7\x4b\x58\xd4\xa6\xd7\x4c\xa1\x89\xa8\x04\xa4\xc9\x57\x74\xbc\xc1\x23\x59\x7a\x4e\x2e\xa2\x25\xb6\x09\x02\x57\x95\x1c\xa9\xc2\xfe\xf9\x07\x18\xef\x73\x6f\x60\xd1\x28\xb9\xe3"
+        "\x62\x25\x1b\xcf\xa3\xe2\xd6\xf8\x5a\x46\x6b\x5d\xc1\x29\x4b\x6f\x91\x4b\x4c\xac\x14\x38\x89\xf6\x4a\x90\x49\x5b\xae\xb6\x7d\x10\x18\xe0\x52\xef\xe5\x88\x92\x4f\x94\x01\xf7\x51\xd9\xc7\x1b\x51"
     ).ok);
     require_true(|bytes|::write_bytes(
         @mutable rust_evd[..],
         144u64,
-        "\x25\xc5\x9f\x8b\x0f\x93\xc6\xa8\xa7\xd7\xc7\xe2\xdc\x41\xca\x5e\x41\xad\xc9\x3d\xf7\xf5\x2b\x0b\x54\x9b\xdc\xa0\x4e\x1a\x96\x3a\xc5\xa7\xef\x52\xe4\x23\xb2\x65\xf2\xb4\xfd\x26\xc4\x4e\x34\x75"
+        "\x48\x12\xa3\x74\xe3\x21\xa1\x59\x99\xb1\x29\xe7\xf3\x0d\x27\x5e\x63\xda\xc3\xfa\xb8\xa7\x36\x6c\x7e\x16\xf3\x4f\xfe\xe0\xaa\xd3\x35\xe1\xe1\x9a\xe0\xcb\xef\x01\xcb\x92\x39\xe9\x01\x55\x9a\xae"
     ).ok);
     require_true(|bytes|::write_bytes(
         @mutable rust_evd[..],
         192u64,
-        "\xad\x42\xf7\xe8\x1b\x20\x04\xf4\xfb\x23\x60\xbf\x6f\x1d\xac\x35\xd0\xa5\x36\x6b\x75\x3e\xf0\xd2\x51\x3a\xe6\xfc\xb4\xad\xca\x70\x51\x69\xf7\xe1\x63\xcd\xd8\x48\x06\x08\xe9\x90\x49\xf9\x6b\xda"
+        "\xd7\x7e\x28\x1c\x1e\x6b\x2a\x5c\x32\x0b\x6f\xf9\xe2\x5a\xf9\xb0\xda\x85\x2d\x61\x0d\x4e\x47\x9f\x8a\x0a\xf6\xf7\xd1\x08\x24\xdb\x7d\x06\xe3\x0b\x93\xb7\xbf\xf6\x5b\xe4\xd4\x94\x58\xe8\x31\x58"
     ).ok);
     require_true(|bytes|::write_bytes(
         @mutable rust_evd[..],
         240u64,
-        "\xbb\xbc\x96\x9f\x2c\xa1\x18\x6d\x77\xa0\xdf\x47\x88\xb9\x2e\x27\x9c\x1f\xed\xcf\x17\x4d\xc0\x12\xdc\xf5\x3a\x7e\xa9\x08\xcb\x1f\xdf\x82\xa5\xc2\x96\xf0\xf5\xed\x84\xd7\x7d\x06\x9d\xed\x74\xe8"
+        "\x8f\x64\xc5\x6e\xf8\xbf\xc6\xe3\x30\x2f\x19\xb0\x74\xdf\x4b\x13\x3b\x28\x92\xce\x8a\x61\x5a\xe8\x4a\x2b\xdc\xec\x3a\xb2\xf9\x0f\x6a\x46\xb8\x4b\xdf\x90\x70\x14\xfa\x71\xf4\x7f\x6a\xda\xd8\xd0"
     ).ok);
     require_true(|bytes|::write_bytes(
         @mutable rust_evd[..],
         288u64,
-        "\x86\xd2\x3c\x99\x29\x6e\xc9\x27\xb2\x54\x26\xc6\x66\x20\x3c\x09\xfa\x04\xff\x02\xb4\x19\x07\x04\x00\x03\x31\x03\xcf\xec\x93\x0c\x62\x25\x1b\xcf\xa3\xe2\xd6\xf8\x5a\x46\x6b\x5d\xc1\x29\x4b\x6f"
+        "\x7a\x9a\x33\x3f\x4f\xb2\x76\x4b\x8b\xe5\xc8\x72\xda\x97\xef\x95\x7c\x01\x97\xc7\x4d\x15\x2a\xd7\xa1\x26\x4a\x69\x4d\x08\x5f\x5a\xa6\x5f\x42\x2c\x35\x2d\x7b\x98\x41\x07\x3a\x5b\x22\x15\x66\x78"
     ).ok);
     require_true(|bytes|::write_bytes(
         @mutable rust_evd[..],
         336u64,
-        "\x91\x4b\x4c\xac\x14\x38\x89\xf6\x4a\x90\x49\x5b\xae\xb6\x7d\x10\x18\xe0\x52\xef\xe5\x88\x92\x4f\x94\x01\xf7\x51\xd9\xc7\x1b\x51\x48\x12\xa3\x74\xe3\x21\xa1\x59\x99\xb1\x29\xe7\xf3\x0d\x27\x5e"
+        "\x91\x30\x20\x92\x5e\x11\xf1\xda\x42\xf1\x49\x81\x80\xef\xed\x61\x2a\xfb\xd6\x1b\xdc\xc1\x6a\x5c\xd8\x4a\x57\x1e\xe5\x3b\xde\xe5\xca\x40\x28\xff\x69\x14\x5f\x68\xfb\xa9\x26\xaa\x0d\xfc\x1a\xc7"
     ).ok);
     require_true(|bytes|::write_bytes(
         @mutable rust_evd[..],
         384u64,
-        "\x63\xda\xc3\xfa\xb8\xa7\x36\x6c\x7e\x16\xf3\x4f\xfe\xe0\xaa\xd3\x35\xe1\xe1\x9a\xe0\xcb\xef\x01\xcb\x92\x39\xe9\x01\x55\x9a\xae\xd7\x7e\x28\x1c\x1e\x6b\x2a\x5c\x32\x0b\x6f\xf9\xe2\x5a\xf9\xb0"
+        "\x7b\xfe\x60\x0b\xe4\xb8\xb7\x9f\x8d\x47\xd6\x9c\x14\x44\x13\x53\xf7\x18\xf2\x83\x05\x87\x15\xcb\x1f\x31\x6f\xe4\x16\xb9\x17\x04\x54\xdb\x22\x5e\x91\x69\xb7\x50\xec\x2c\xfa\xea\x02\xf8\x75\xf8"
     ).ok);
     require_true(|bytes|::write_bytes(
         @mutable rust_evd[..],
         432u64,
-        "\xda\x85\x2d\x61\x0d\x4e\x47\x9f\x8a\x0a\xf6\xf7\xd1\x08\x24\xdb\x7d\x06\xe3\x0b\x93\xb7\xbf\xf6\x5b\xe4\xd4\x94\x58\xe8\x31\x58\x8f\x64\xc5\x6e\xf8\xbf\xc6\xe3\x30\x2f\x19\xb0\x74\xdf\x4b\x13"
+        "\xcf\x05\x60\x72\x98\x4b\x4c\xe8\x06\x64\xca\xd9\xa2\x70\x96\xb1\xbc\x38\x7f\x7d\x20\x7d\xd4\x9f\x96\xbc\x9a\x95\x3d\xf9\x53\x59\xb3\x0e\x00"
     ).ok);
-    require_true(|bytes|::write_bytes(
-        @mutable rust_evd[..],
-        480u64,
-        "\x3b\x28\x92\xce\x8a\x61\x5a\xe8\x4a\x2b\xdc\xec\x3a\xb2\xf9\x0f\x6a\x46\xb8\x4b\xdf\x90\x70\x14\xfa\x71\xf4\x7f\x6a\xda\xd8\xd0\x7a\x9a\x33\x3f\x4f\xb2\x76\x4b\x8b\xe5\xc8\x72\xda\x97\xef\x95"
-    ).ok);
-    require_true(|bytes|::write_bytes(
-        @mutable rust_evd[..],
-        528u64,
-        "\x7c\x01\x97\xc7\x4d\x15\x2a\xd7\xa1\x26\x4a\x69\x4d\x08\x5f\x5a\xa6\x5f\x42\x2c\x35\x2d\x7b\x98\x41\x07\x3a\x5b\x22\x15\x66\x78\x91\x30\x20\x92\x5e\x11\xf1\xda\x42\xf1\x49\x81\x80\xef\xed\x61"
-    ).ok);
-    require_true(|bytes|::write_bytes(
-        @mutable rust_evd[..],
-        576u64,
-        "\x2a\xfb\xd6\x1b\xdc\xc1\x6a\x5c\xd8\x4a\x57\x1e\xe5\x3b\xde\xe5\xca\x40\x28\xff\x69\x14\x5f\x68\xfb\xa9\x26\xaa\x0d\xfc\x1a\xc7\x7b\xfe\x60\x0b\xe4\xb8\xb7\x9f\x8d\x47\xd6\x9c\x14\x44\x13\x53"
-    ).ok);
-    require_true(|bytes|::write_bytes(
-        @mutable rust_evd[..],
-        624u64,
-        "\xf7\x18\xf2\x83\x05\x87\x15\xcb\x1f\x31\x6f\xe4\x16\xb9\x17\x04\x54\xdb\x22\x5e\x91\x69\xb7\x50\xec\x2c\xfa\xea\x02\xf8\x75\xf8\xcf\x05\x60\x72\x98\x4b\x4c\xe8\x06\x64\xca\xd9\xa2\x70\x96\xb1"
-    ).ok);
-    require_true(|bytes|::write_bytes(@mutable rust_evd[..], 672u64, "\xbc\x38\x7f\x7d\x20\x7d\xd4\x9f\x96\xbc\x9a\x95\x3d\xf9\x53\x59\xb3\x0e\x00").ok);
 
     let rust_module: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity {
         vocabulary_marker: 143u16,
@@ -1784,26 +1775,26 @@ public machine test_rust_psioevd_v3_parity_and_tamper_refusal()
     );
 
     // Every populated slot must carry a valid non-empty compact goal span and
-    // a 32-byte fingerprint matching the Rust header fingerprint table.
+    // a reconstructed fingerprint covered by the Rust commitment.
     let populated: u64 = count_valid_slots(@slots[..], @goals[..], @rows[..], 0u64, 0u64);
     require_true(populated == 8u64);
 
     // Marker downgrade, module fingerprint tamper, seal fingerprint tamper, and
     // columnar body tamper must all fail closed.
-    rust_evd[8] = 2u8;
-    work.used = 0u64;
-    require_true(read_default_helper(@rust_evd[..], rust_module, @mutable slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Invalid);
     rust_evd[8] = 3u8;
+    work.used = 0u64;
+    require_true(read_default_helper(@rust_evd[..], rust_module, @mutable slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Invalid);
+    rust_evd[8] = 4u8;
 
     rust_evd[48] = rust_evd[48] ^ 1u8;
     work.used = 0u64;
     require_true(read_default_helper(@rust_evd[..], rust_module, @mutable slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Invalid);
     rust_evd[48] = rust_evd[48] ^ 1u8;
 
-    rust_evd[303] = rust_evd[303] ^ 1u8;
+    rust_evd[79] = rust_evd[79] ^ 1u8;
     work.used = 0u64;
     require_true(read_default_helper(@rust_evd[..], rust_module, @mutable slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Invalid);
-    rust_evd[303] = rust_evd[303] ^ 1u8;
+    rust_evd[79] = rust_evd[79] ^ 1u8;
 
     rust_evd[400] = rust_evd[400] ^ 1u8;
     work.used = 0u64;
@@ -2150,7 +2141,7 @@ public machine test_publication_evidence_in_slices_positive_and_capacity_limit()
     crashes? Trap
 {
     mutable bundle: [u8; 2048];
-    let bundle_len: u64 = build_two_seal_v3_companion(@mutable bundle[..]);
+    let bundle_len: u64 = build_two_seal_v4_companion(@mutable bundle[..]);
     mutable slots: [|prefix|::IdentitySlot; 4];
     mutable goals: [|evidence|::GoalLink; 4];
     mutable rows: [u8; 4096];
@@ -2249,20 +2240,19 @@ public machine test_psioevd_header_uses_exact_u32_seal_bound_twins()
     satisfies OperationEvidenceTests::run
     crashes? Trap
 {
-    mutable header: [u8; 64];
-    // Positive twin: valid u32 count (0 seals) encodes its 48-byte header cleanly.
-    require_true(|evidence|::encode_psioevd_v3_header(zero_module_identity(), 0u64, @mutable header[..]));
+    mutable header: [u8; 80];
+    // Positive twin: valid u32 count (0 seals) encodes its 80-byte header cleanly.
+    require_true(|evidence|::encode_psioevd_v4_header(zero_module_identity(), 0u64, @mutable header[..]));
 
     // Negative twin 1: count > u32::MAX fails closed without overflowing `48 + count * 32`.
-    require_true(!|evidence|::encode_psioevd_v3_header(zero_module_identity(), 4294967296u64, @mutable header[..]));
+    require_true(!|evidence|::encode_psioevd_v4_header(zero_module_identity(), 4294967296u64, @mutable header[..]));
 
-    // Negative twin 2: count above legacy 134,217,728 cap (134,217,729) fails closed on
-    // insufficient output buffer / truncated fingerprint table rather than a fixed ceiling.
-    require_true(!|evidence|::encode_psioevd_v3_header(zero_module_identity(), 134217729u64, @mutable header[..]));
+    // Header length is constant, but no count can excuse a missing column body.
+    require_true(|evidence|::encode_psioevd_v4_header(zero_module_identity(), 134217729u64, @mutable header[..]));
     header[44u64] = 1u8;
     header[45u64] = 0u8;
     header[46u64] = 0u8;
     header[47u64] = 8u8;
-    let probed: |evidence|::PsioevdSizeInfo = |evidence|::inspect_psioevd_v3_sizes(@header[..]);
+    let probed: |evidence|::PsioevdSizeInfo = |evidence|::inspect_psioevd_v4_sizes(@header[..]);
     require_true(!probed.ok);
 }

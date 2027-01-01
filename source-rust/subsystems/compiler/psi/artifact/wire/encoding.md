@@ -2601,22 +2601,27 @@ This physical class adds no portable semantic operation or proof rule.
 The archived native derivation format stored optional operation evidence separately
 from the immutable Psi bytes. Native record `OMGNTI39` appended an optional counted
 byte string after its retained native bindings. The string is an operation-evidence
-companion with magic `PSIOEVD\0`, `u16` format marker 3, `u16` vocabulary marker,
-32-byte module semantic fingerprint and a `u32` seal count followed by `count` raw 32-byte seal
-SHA-256 fingerprints and one packed columnar body. Inside the packed body, unique propositions are stored
+companion with magic `PSIOEVD\0`, `u16` format marker 4, `u16` vocabulary marker,
+32-byte module semantic fingerprint and a `u32` seal count followed by one 32-byte BLAKE3
+commitment and one packed columnar body. The commitment covers the concatenation of
+the canonical 32-byte seal fingerprints in row order (empty input for zero rows).
+Readers reconstruct every fingerprint and check the commitment before accepting
+any seals, including when unpacking a single machine for the ledger. Count must
+fit the actual columns; the fixed header does not authorize count-sized allocation.
+Inside the packed body, unique propositions are stored
 once in canonical first-seen compact ULEB128 form, followed by columnar seal metadata (`machine`,
 `obligation`, `identity`, `proof_system_marker - 1`, `bit_bytes_len`, `literal_bytes_len`),
 hybrid recent/global and prefix-shared hypothesis pool references, concatenated Necula-Rahul POPL '01
 Oracle-Based PCC bitstreams (0 bits when 1 rule/premise choice applies, `ceil(log2(N))` bits for
 `N`-way choices, top-down and bottom-up deterministic conclusion synthesis, and child-order flip on
 binary transitivity/substitution rules), and concatenated compact literal streams. Seal order and all
-hypothesis orders are preserved, and readers reject format marker 2 or earlier.
+hypothesis orders are preserved, and readers reject format marker 3 or earlier.
 The existing `psi-obligation-evidence-fingerprint\0` domain and fingerprint
 preimage remain unchanged.
 
 #### Oracle-PCC v3 compact scalar-term tags
 
-Within the `PSIOEVD\0` format 3 compact literal streams, scalar terms use canonical
+Within the `PSIOEVD\0` format 4 compact literal streams, scalar terms use canonical
 single-byte prefix tags up to nesting depth 32, paired with a single-byte compact
 integer-type code (`0..=4` unsigned `u8`..`u128`, `5..=9` signed `i8`..`i128`,
 `10` `addr64`, `11` `addr32`, `12` unbounded unsigned, `13` unbounded signed, and
@@ -4166,7 +4171,7 @@ first seal index, `u32` seal count, 32-byte ABI hash, 32-byte content SHA-256,
 32-byte nominal machine identity hash, `u64` relative byte offset into the per-machine
 evidence region, `u32` byte length, and 4 zero bytes), raw CSR `u32` ABI and body
 reverse adjacency tables, a `u32` Build companion length + bytes, and the contiguous
-concatenation of per-machine canonical `PSIOEVD\0` format-3 Oracle-PCC records (one
+concatenation of per-machine canonical `PSIOEVD\0` format-4 Oracle-PCC records (one
 per non-empty machine in dense machine order) so `MappedProofLedger` decodes
 candidate proofs lazily on demand for matched machines only. Records within each machine follow
 strictly increasing obligation IDs. These candidate proofs have no execution
@@ -4326,7 +4331,7 @@ outside this codec.
 | --- | --- | --- | --- |
 | semantic module | `PSITERM\0` | 344 | yes |
 | canonical artifact | `PSIART\0\0` | 5 | no |
-| operation evidence | `PSIOEVD\0` | 3 | yes |
+| operation evidence | `PSIOEVD\0` | 4 | yes |
 | debug map | `PSIDBG\0\0` | 1 | yes |
 | optimization execution | `PSIOEXE\0` | 2 | no |
 | mathematical proof evidence | `PSICORE\0` | 5 | no |

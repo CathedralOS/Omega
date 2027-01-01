@@ -1,4 +1,4 @@
-// Oracle-PCC `PSIOEVD\0` (format marker 3) companion codec, shared deduplicated
+// Oracle-PCC `PSIOEVD\0` (format marker 4) companion codec, shared deduplicated
 // proposition pool with relative first-seen delta indexing, columnar metadata,
 // constant-RAM streaming validation, and online proof-kernel verification adapter.
 
@@ -18,6 +18,7 @@ use psi_declaration_encoding::terms::table::TermTableScratch;
 
 use crate::CodecError;
 use crate::semantic_module::{Reader, Writer};
+use wire::crypto::blake3;
 
 use super::{
     DOMAIN, EncodedOperationEvidence, EvidenceSealList, EvidenceSealValidationError,
@@ -26,7 +27,7 @@ use super::{
 };
 
 const OPERATION_EVIDENCE_MAGIC: &[u8; 8] = b"PSIOEVD\0";
-const OPERATION_EVIDENCE_FORMAT_MARKER: u16 = 3;
+const OPERATION_EVIDENCE_FORMAT_MARKER: u16 = 4;
 
 /// Decoded hypotheses and zero-copy oracle bitstream slices for one
 /// [`ObligationEvidenceSeal`], avoiding syntactic `ProofNode` AST allocation.
@@ -1057,8 +1058,8 @@ pub(super) fn verify_operation_evidence_oracle_online(
 // ---------------------------------------------------------------------------
 
 /// Encodes operation evidence as a separate companion to the semantic module
-/// using format marker 3 (deduplicated proposition pool + columnar relative-ID
-/// raw SHA-256 fingerprints + packed columnar metadata and oracle PCC bitstreams).
+/// using format marker 4 (deduplicated proposition pool + columnar relative-ID
+/// ordered BLAKE3 seal commitment + packed columnar metadata and oracle PCC bitstreams).
 pub fn encode_operation_evidence(evidence: &EvidenceSeals) -> Result<Vec<u8>, CodecError> {
     let mut writer = Writer::default();
     encode_operation_evidence_into(evidence, &mut writer)?;
@@ -1104,7 +1105,6 @@ pub(crate) fn write_seal_chunks(
     let mut pool_refs_col = Writer::with_capacity(total_seals.saturating_mul(8));
     let mut bits_column = Vec::with_capacity(total_seals.saturating_mul(16));
     let mut literals_column = Vec::with_capacity(total_seals.saturating_mul(16));
-    let mut fingerprints = Vec::with_capacity(total_seals.saturating_mul(32));
 
     if single_threaded {
         let mut scratch_assumptions = Vec::new();
@@ -1154,7 +1154,6 @@ pub(crate) fn write_seal_chunks(
                 )?;
                 bits_column.extend_from_slice(raw.bit_bytes);
                 literals_column.extend_from_slice(raw.literal_bytes);
-                fingerprints.extend_from_slice(&seal.fingerprint);
             }
         }
     } else {
@@ -1177,7 +1176,6 @@ pub(crate) fn write_seal_chunks(
             literal_lens_col: Vec<u8>,
             bits_column: Vec<u8>,
             literals_column: Vec<u8>,
-            fingerprints: Vec<u8>,
         }
 
         const TARGET_BATCH_SEALS: usize = 256;
@@ -1216,7 +1214,6 @@ pub(crate) fn write_seal_chunks(
                 let mut local_literal_lens = Writer::with_capacity(batch_count.saturating_mul(2));
                 let mut local_bits = Vec::with_capacity(batch_count.saturating_mul(16));
                 let mut local_literals = Vec::with_capacity(batch_count.saturating_mul(16));
-                let mut local_fingerprints = Vec::with_capacity(batch_count.saturating_mul(32));
 
                 for chunk in chunk_batch {
                     for seal in *chunk {
@@ -1247,7 +1244,6 @@ pub(crate) fn write_seal_chunks(
                         write_usize(&mut local_literal_lens, raw.literal_bytes.len())?;
                         local_bits.extend_from_slice(raw.bit_bytes);
                         local_literals.extend_from_slice(raw.literal_bytes);
-                        local_fingerprints.extend_from_slice(&seal.fingerprint);
 
                         let goal_hash = PropositionBytePool::hash_bytes(raw.goal_bytes);
                         let assumptions_start = u32::try_from(hashed_hyps.len())
@@ -1283,7 +1279,6 @@ pub(crate) fn write_seal_chunks(
                     literal_lens_col: local_literal_lens.finish(),
                     bits_column: local_bits,
                     literals_column: local_literals,
-                    fingerprints: local_fingerprints,
                 })
             },
         );
@@ -1298,7 +1293,6 @@ pub(crate) fn write_seal_chunks(
             literal_lens_col.bytes(&batch.literal_lens_col);
             bits_column.extend_from_slice(&batch.bits_column);
             literals_column.extend_from_slice(&batch.literals_column);
-            fingerprints.extend_from_slice(&batch.fingerprints);
             for seal in &batch.seals {
                 let goal_idx = pool.intern_prehashed(seal.goal_bytes, seal.goal_hash)?;
                 write_hybrid_pool_index(&mut pool_refs_col, goal_idx, &mut next_expected_new_id)?;
@@ -1350,14 +1344,21 @@ pub(crate) fn write_seal_chunks(
     body.bytes(&bits_column);
     body.bytes(&literals_column);
 
-    writer.bytes(&fingerprints);
+    // Hash the verified source order directly, without collecting a second fingerprint table.
+    let mut commitment = blake3::Hasher::new();
+    for chunk in chunks {
+        for seal in chunk {
+            commitment.update(&seal.fingerprint);
+        }
+    }
+    writer.bytes(commitment.finalize().as_bytes());
     crate::packed::write(writer, body.as_bytes())?;
     Ok(())
 }
 
-/// Decodes canonical `PSIOEVD\0` format-3 companion data, streaming every oracle
+/// Decodes canonical `PSIOEVD\0` format-4 companion data, streaming every oracle
 /// certificate in constant RAM (zero `ProofNode` allocation) and verifying all
-/// SHA-256 fingerprints.
+/// BLAKE3 fingerprints.
 pub fn decode_operation_evidence(bytes: &[u8]) -> Result<EvidenceSeals, CodecError> {
     let mut seals = Vec::new();
     let module = read_seals(bytes, |seal| {
@@ -1472,16 +1473,13 @@ fn read_psioevd_envelope<'input>(
         program_fingerprint: crate::SemanticFingerprint::from_bytes(reader.array()?),
     };
     let count = reader.count()? as usize;
-    let expected_fingerprint_bytes = count
-        .checked_mul(32)
-        .ok_or(CodecError::NonCanonicalEncoding)?;
-    let fingerprints = reader.take(expected_fingerprint_bytes)?;
+    let expected_commitment = reader.take(32)?;
     let mut account = crate::LoadAccount::open(Default::default(), bytes.len())?;
     let unpacked = crate::packed::read(&mut reader, &mut account)?.into_cow();
     if reader.remaining() != 0 {
         return Err(CodecError::TrailingBytes(reader.remaining()));
     }
-    Ok((module, count, fingerprints, unpacked))
+    Ok((module, count, expected_commitment, unpacked))
 }
 
 pub(crate) fn read_marker_column(
@@ -1568,105 +1566,90 @@ pub(crate) fn read_pooled_seal_rows(
 
 /// Validates oracle bitstreams and assembles [`ObligationEvidenceSeal`]s in
 /// constant RAM per seal (zero `ProofNode` AST allocation), parallelizing
-/// across worker batches when large. When `expected_fingerprints` is `Some`,
-/// every seal's SHA-256 fingerprint is checked strictly against it; when `None`
-/// (Section 6), the seal's fingerprint is computed fresh.
-pub(crate) fn validate_and_materialize_pooled_seals(
+/// across worker batches when large. Preserve order for the envelope commitment.
+fn validate_and_materialize_pooled_seals(
     unpacked: &[u8],
     pool: &DecodedPropositionPool,
     rows: &[ParsedSealRow],
     bits_column: &[u8],
     literals_column: &[u8],
-    expected_fingerprints: Option<&[u8]>,
 ) -> Result<Vec<ObligationEvidenceSeal>, CodecError> {
     let base_digest = crate::digest_encoder::DomainDigestEncoder::new(DOMAIN);
-    let process_batch = |base_index: usize,
-                         slice: &[ParsedSealRow]|
-     -> Result<Vec<ObligationEvidenceSeal>, CodecError> {
-        with_seal_decode_scratch(|scratch| {
-            let mut batch_seals = Vec::with_capacity(slice.len());
-            let mut assumptions_scratch = Vec::new();
-            let mut axioms_scratch = Vec::new();
-            for (local_index, row) in slice.iter().enumerate() {
-                let row_index = base_index + local_index;
-                let goal = pool
-                    .propositions
-                    .get(row.goal_index)
-                    .ok_or(CodecError::NonCanonicalEncoding)?;
-                for (indices, destination) in [
-                    (&row.assumption_indices, &mut assumptions_scratch),
-                    (&row.axiom_indices, &mut axioms_scratch),
-                ] {
-                    destination.clear();
-                    for &pool_index in indices {
-                        destination.push(
-                            pool.propositions
-                                .get(pool_index)
-                                .ok_or(CodecError::NonCanonicalEncoding)?
-                                .clone(),
-                        );
+    let process_batch =
+        |slice: &[ParsedSealRow]| -> Result<Vec<ObligationEvidenceSeal>, CodecError> {
+            with_seal_decode_scratch(|scratch| {
+                let mut batch_seals = Vec::with_capacity(slice.len());
+                let mut assumptions_scratch = Vec::new();
+                let mut axioms_scratch = Vec::new();
+                for row in slice {
+                    let goal = pool
+                        .propositions
+                        .get(row.goal_index)
+                        .ok_or(CodecError::NonCanonicalEncoding)?;
+                    for (indices, destination) in [
+                        (&row.assumption_indices, &mut assumptions_scratch),
+                        (&row.axiom_indices, &mut axioms_scratch),
+                    ] {
+                        destination.clear();
+                        for &pool_index in indices {
+                            destination.push(
+                                pool.propositions
+                                    .get(pool_index)
+                                    .ok_or(CodecError::NonCanonicalEncoding)?
+                                    .clone(),
+                            );
+                        }
                     }
+                    let bit_bytes = &bits_column[row.bit_range.clone()];
+                    let literal_bytes = &literals_column[row.literal_range.clone()];
+                    let _node_count = validate_oracle_proof_streams(
+                        goal,
+                        &assumptions_scratch,
+                        &axioms_scratch,
+                        bit_bytes,
+                        literal_bytes,
+                        &mut scratch.prop_scratch,
+                        &mut scratch.scalar_scratch,
+                        &mut scratch.integer_scratch,
+                    )?;
+                    let (payload, goal_end) = assemble_seal_payload_from_pool(
+                        unpacked,
+                        &pool.spans,
+                        row.goal_index,
+                        &row.assumption_indices,
+                        &row.axiom_indices,
+                        row.identity,
+                        row.proof_system_marker,
+                        bit_bytes,
+                        literal_bytes,
+                    )?;
+                    let computed = compute_seal_fingerprint(
+                        &base_digest,
+                        row.machine,
+                        row.obligation,
+                        &payload,
+                    )?;
+                    batch_seals.push(ObligationEvidenceSeal {
+                        machine: row.machine,
+                        obligation: row.obligation,
+                        payload,
+                        goal_end,
+                        fingerprint: computed,
+                    });
                 }
-                let bit_bytes = &bits_column[row.bit_range.clone()];
-                let literal_bytes = &literals_column[row.literal_range.clone()];
-                let _node_count = validate_oracle_proof_streams(
-                    goal,
-                    &assumptions_scratch,
-                    &axioms_scratch,
-                    bit_bytes,
-                    literal_bytes,
-                    &mut scratch.prop_scratch,
-                    &mut scratch.scalar_scratch,
-                    &mut scratch.integer_scratch,
-                )?;
-                let (payload, goal_end) = assemble_seal_payload_from_pool(
-                    unpacked,
-                    &pool.spans,
-                    row.goal_index,
-                    &row.assumption_indices,
-                    &row.axiom_indices,
-                    row.identity,
-                    row.proof_system_marker,
-                    bit_bytes,
-                    literal_bytes,
-                )?;
-                let computed =
-                    compute_seal_fingerprint(&base_digest, row.machine, row.obligation, &payload)?;
-                if let Some(raw_fingerprints) = expected_fingerprints {
-                    let fingerprint_offset = row_index * 32;
-                    if computed != raw_fingerprints[fingerprint_offset..fingerprint_offset + 32] {
-                        return Err(CodecError::MalformedMathematicalProofEvidence(
-                            "operation evidence seal fingerprint mismatch",
-                        ));
-                    }
-                }
-                batch_seals.push(ObligationEvidenceSeal {
-                    machine: row.machine,
-                    obligation: row.obligation,
-                    payload,
-                    goal_end,
-                    fingerprint: computed,
-                });
-            }
-            Ok(batch_seals)
-        })
-    };
+                Ok(batch_seals)
+            })
+        };
 
     const BATCH_SIZE: usize = 256;
     if rows.len() < BATCH_SIZE
         || std::thread::available_parallelism().map_or(1, |count| count.get()) <= 1
     {
-        return process_batch(0, rows);
+        return process_batch(rows);
     }
 
-    let batches: Vec<(usize, &[ParsedSealRow])> = rows
-        .chunks(BATCH_SIZE)
-        .enumerate()
-        .map(|(batch_index, slice)| (batch_index * BATCH_SIZE, slice))
-        .collect();
-    let results = terminal_semantics::ordered_work::map_batches(batches, |(base_index, slice)| {
-        process_batch(base_index, slice)
-    });
+    let batches = rows.chunks(BATCH_SIZE).collect();
+    let results = terminal_semantics::ordered_work::map_batches(batches, process_batch);
     let mut seals = Vec::with_capacity(rows.len());
     for batch_result in results {
         seals.extend(batch_result?);
@@ -1674,11 +1657,20 @@ pub(crate) fn validate_and_materialize_pooled_seals(
     Ok(seals)
 }
 
+fn verify_seal_commitment(commitment: blake3::Hasher, expected: &[u8]) -> Result<(), CodecError> {
+    if commitment.finalize().as_bytes() != expected {
+        return Err(CodecError::MalformedMathematicalProofEvidence(
+            "operation evidence seal commitment mismatch",
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn read_seals(
     bytes: &[u8],
     mut accept: impl FnMut(ObligationEvidenceSeal) -> Result<(), CodecError>,
 ) -> Result<crate::TerminalPsiIdentity, CodecError> {
-    let (module, count, fingerprints, unpacked) = read_psioevd_envelope(bytes)?;
+    let (module, count, expected_commitment, unpacked) = read_psioevd_envelope(bytes)?;
     let mut body_reader = Reader::new_untracked(&unpacked);
     let pool =
         with_seal_decode_scratch(|scratch| decode_proposition_pool(&mut body_reader, scratch))?;
@@ -1743,8 +1735,12 @@ pub(crate) fn read_seals(
         &rows,
         bits_column,
         literals_column,
-        Some(fingerprints),
     )?;
+    let mut commitment = blake3::Hasher::new();
+    for seal in &seals {
+        commitment.update(&seal.fingerprint);
+    }
+    verify_seal_commitment(commitment, expected_commitment)?;
     for seal in seals {
         accept(seal)?;
     }
@@ -1789,7 +1785,7 @@ pub(crate) fn read_hypothesis_pool_refs_into_csr(
 }
 
 /// Validates every seal's oracle proof bitstream in a modular columnar ledger
-/// without allocating `ObligationEvidenceSeal` payloads, computing SHA-256
+/// without allocating `ObligationEvidenceSeal` payloads, computing BLAKE3
 /// fingerprints, or re-encoding per-machine `PSIOEVD\0` blobs.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn validate_modular_columnar_streams(
@@ -2019,17 +2015,17 @@ pub(crate) fn materialize_modular_machine_seals(
     Ok(seals)
 }
 
-/// Validates and unpacks one machine's canonical `PSIOEVD\0` format-3 blob into
+/// Validates and unpacks one machine's canonical `PSIOEVD\0` format-4 blob into
 /// flat columnar byte spans and CSR pool indices without allocating `Proposition`
 /// ASTs, re-materializing per-seal `Box<[u8]>` payloads, or recomputing
-/// discarded SHA-256 fingerprints.
+/// discarded BLAKE3 fingerprints.
 pub(crate) fn unpack_machine_psioevd_columns<'input>(
     machine_slot: usize,
     expected_seal_count: u32,
     bytes: &'input [u8],
     expected_module: crate::TerminalPsiIdentity,
 ) -> Result<UnpackedMachineSeals<'input>, CodecError> {
-    let (module, count, fingerprints, unpacked) = read_psioevd_envelope(bytes)?;
+    let (module, count, expected_commitment, unpacked) = read_psioevd_envelope(bytes)?;
     if module != expected_module
         || count != expected_seal_count as usize
         || unpacked.len() > u32::MAX as usize
@@ -2177,11 +2173,12 @@ pub(crate) fn unpack_machine_psioevd_columns<'input>(
             return Err(CodecError::TrailingBytes(body_reader.remaining()));
         }
 
-        // Verify every seal's canonical SHA-256 fingerprint using one reused
+        // Verify every seal's canonical BLAKE3 fingerprint using one reused
         // scratch buffer so any single-bit tamper in metadata, pool bytes, or
         // oracle bitstreams fails closed without allocating per-seal payloads.
         let base_digest = crate::digest_encoder::DomainDigestEncoder::new(DOMAIN);
         let mut payload_scratch = Vec::with_capacity(256);
+        let mut commitment = blake3::Hasher::new();
         for seal_index in 0..count {
             payload_scratch.clear();
             let mut payload_writer = Writer::with_bytes(std::mem::take(&mut payload_scratch));
@@ -2212,13 +2209,9 @@ pub(crate) fn unpack_machine_psioevd_columns<'input>(
                 obligations[seal_index],
                 &payload_scratch,
             )?;
-            let fingerprint_offset = seal_index * 32;
-            if computed != fingerprints[fingerprint_offset..fingerprint_offset + 32] {
-                return Err(CodecError::MalformedMathematicalProofEvidence(
-                    "operation evidence seal fingerprint mismatch",
-                ));
-            }
+            commitment.update(&computed);
         }
+        verify_seal_commitment(commitment, expected_commitment)?;
         (
             pool_spans.into_boxed_slice(),
             obligation_deltas_writer.finish().into_boxed_slice(),

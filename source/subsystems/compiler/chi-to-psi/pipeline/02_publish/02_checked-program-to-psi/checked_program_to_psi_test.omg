@@ -2903,7 +2903,8 @@ public machine test_stage07_section6_rev4_and_tier6a_psi_native_reuse()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let semantic: [u8; 12] = "PSITERM\0\x50\x01\x8f\0";
+    let semantic: [u8; 12] = "PSITERM\0\x58\x01\x8f\0";
+    let ledger_start: u64 = |artifact_envelope|::ENVELOPE_HEADER_BYTES_NO_DEBUG + 12u64;
     mutable enc: |digest_enc|::DomainDigestEncoder;
     |digest_enc|::dde_init(@mutable enc, "psi-terminal-semantic-fingerprint\0");
     |digest_enc|::dde_bytes(@mutable enc, @semantic[..]);
@@ -2914,7 +2915,7 @@ public machine test_stage07_section6_rev4_and_tier6a_psi_native_reuse()
 
     mutable artifact: [u8; 4096];
     let bare: |artifact_envelope|::EnvelopeEncodeResult = |artifact_envelope|::envelope_encode(@semantic[..], "", false, "", false, "", @mutable artifact[..]);
-    require_ok(bare.status == |artifact_envelope|::ENV_OK && bare.written == 47u64);
+    require_ok(bare.status == |artifact_envelope|::ENV_OK && bare.written == ledger_start);
 
     mutable arena: |terms|::CompactTermArena;
     |terms|::arena_reset(@mutable arena);
@@ -2973,7 +2974,7 @@ public machine test_stage07_section6_rev4_and_tier6a_psi_native_reuse()
     let empty_comp: [u8; 0] = [];
 
     let suffix_res: |proof_ledger|::LedgerEncodeResult = |publisher|::append_canonical_proof_ledger_v4(
-        @artifact[..47u64],
+        @artifact[..ledger_start],
         mod_id,
         compiler_id,
         decl_digest,
@@ -2985,22 +2986,22 @@ public machine test_stage07_section6_rev4_and_tier6a_psi_native_reuse()
         @empty_comp[..],
         @seals[..],
         @raw_payload[..wr.total_len],
-        @mutable artifact[47u64..]
+        @mutable artifact[ledger_start..]
     );
-    require_ok(suffix_res.ok && suffix_res.written >= 178u64 && suffix_res.written <= 4096u64 - 47u64);
-    let total_len: u64 = 47u64 + suffix_res.written;
+    require_ok(suffix_res.ok && suffix_res.written >= 178u64 && suffix_res.written <= 4096u64 - ledger_start);
+    let total_len: u64 = ledger_start + suffix_res.written;
     let reopened: |artifact_envelope|::EnvelopeDecodeResult = |ledger_dyn|::envelope_decode_within_dynamic(
         @artifact[..total_len],
         |closed_module|::default_load_limits()
     );
     require_ok(reopened.status == |artifact_envelope|::ENV_OK && reopened.slices.semantic_len == 12u64 && reopened.slices.proof_ledger_len == suffix_res.written);
     require_ok(|artifact_envelope|::portable_output_length(total_len, reopened.slices.proof_ledger_len, false) == total_len);
-    require_ok(|artifact_envelope|::portable_output_length(total_len, reopened.slices.proof_ledger_len, true) == 47u64);
+    require_ok(|artifact_envelope|::portable_output_length(total_len, reopened.slices.proof_ledger_len, true) == ledger_start);
 
     // 0. `--omit-proof-certificates` skips Section 6 emission and supplies zero Tier 6A reuse candidates.
     mutable omitted_suffix: [u8; 64];
     let omitted_res: |proof_ledger|::LedgerEncodeResult = |publisher|::append_optional_canonical_proof_ledger_v4(
-        @artifact[..47u64],
+        @artifact[..ledger_start],
         mod_id,
         compiler_id,
         decl_digest,
@@ -3017,15 +3018,15 @@ public machine test_stage07_section6_rev4_and_tier6a_psi_native_reuse()
     );
     require_ok(omitted_res.ok && omitted_res.written == 0u64);
     let omitted_env: |artifact_envelope|::EnvelopeDecodeResult = |ledger_dyn|::envelope_decode_within_dynamic(
-        @artifact[..47u64],
+        @artifact[..ledger_start],
         |closed_module|::default_load_limits()
     );
     require_ok(omitted_env.status == |artifact_envelope|::ENV_OK && omitted_env.slices.proof_ledger_len == 0u64);
     mutable omitted_verdicts: [u8; 2];
     mutable omitted_account: |closed_module|::LoadAccount = |closed_module|::LoadAccount { limit: 100000u64, used: 0u64 };
     let omitted_reuse: |proof_ledger|::ModularReusePlanResult = |publisher|::plan_psi_native_proof_reuse_v4(
-        @artifact[..47u64],
-        47u64,
+        @artifact[..ledger_start],
+        ledger_start,
         @semantic[..],
         compiler_id,
         decl_digest,
@@ -3041,7 +3042,7 @@ public machine test_stage07_section6_rev4_and_tier6a_psi_native_reuse()
     mutable account: |closed_module|::LoadAccount = |closed_module|::LoadAccount { limit: 100000u64, used: 0u64 };
     let reuse_same: |proof_ledger|::ModularReusePlanResult = |publisher|::plan_psi_native_proof_reuse_v4(
         @artifact[..total_len],
-        47u64,
+        ledger_start,
         @semantic[..],
         compiler_id,
         decl_digest,
@@ -3057,7 +3058,7 @@ public machine test_stage07_section6_rev4_and_tier6a_psi_native_reuse()
     account = |closed_module|::LoadAccount { limit: 100000u64, used: 0u64 };
     let reuse_body: |proof_ledger|::ModularReusePlanResult = |publisher|::plan_psi_native_proof_reuse_v4(
         @artifact[..total_len],
-        47u64,
+        ledger_start,
         @semantic[..],
         compiler_id,
         decl_digest,
@@ -3074,7 +3075,7 @@ public machine test_stage07_section6_rev4_and_tier6a_psi_native_reuse()
     account = |closed_module|::LoadAccount { limit: 100000u64, used: 0u64 };
     let reuse_abi: |proof_ledger|::ModularReusePlanResult = |publisher|::plan_psi_native_proof_reuse_v4(
         @artifact[..total_len],
-        47u64,
+        ledger_start,
         @semantic[..],
         compiler_id,
         decl_digest,
@@ -3088,7 +3089,7 @@ public machine test_stage07_section6_rev4_and_tier6a_psi_native_reuse()
     account = |closed_module|::LoadAccount { limit: 100000u64, used: 0u64 };
     require_ok(!|publisher|::plan_psi_native_proof_reuse_v4(
         @artifact[..total_len],
-        47u64,
+        ledger_start,
         @semantic[..],
         digest_byte(99u8),
         decl_digest,
@@ -3098,7 +3099,7 @@ public machine test_stage07_section6_rev4_and_tier6a_psi_native_reuse()
     ).valid);
 
     // 5. Legacy revision <= 3 -> refused by envelope_decode_within fail-closed.
-    artifact[55u64] = 3u8;
+    artifact[ledger_start + 8u64] = 3u8;
     let body_end: u64 = total_len - 32u64;
     |digest_enc|::dde_init(@mutable enc, "");
     |digest_enc|::dde_raw(@mutable enc, @artifact[..body_end]);
@@ -3108,7 +3109,7 @@ public machine test_stage07_section6_rev4_and_tier6a_psi_native_reuse()
 
     // 6. Optional rev-4 emission with `omit_proof_certificates == false` reproduces the full Section 6 ledger.
     let opt_full_res: |proof_ledger|::LedgerEncodeResult = |publisher|::append_optional_canonical_proof_ledger_v4(
-        @artifact[..47u64],
+        @artifact[..ledger_start],
         mod_id,
         compiler_id,
         decl_digest,
@@ -3121,7 +3122,7 @@ public machine test_stage07_section6_rev4_and_tier6a_psi_native_reuse()
         @seals[..],
         @raw_payload[..wr.total_len],
         false,
-        @mutable artifact[47u64..]
+        @mutable artifact[ledger_start..]
     );
     require_ok(opt_full_res.ok && opt_full_res.written == suffix_res.written);
 
@@ -3148,10 +3149,10 @@ public machine test_stage07_section6_rev4_and_tier6a_psi_native_reuse()
                 "",
                 @mutable ws_art[..]
             );
-            require_ok(bare_ws.status == |artifact_envelope|::ENV_OK && bare_ws.written == 47u64);
+            require_ok(bare_ws.status == |artifact_envelope|::ENV_OK && bare_ws.written == ledger_start);
             let ws_enc: |proof_ledger|::LedgerEncodeResult = |ledger_dyn|::encode_modular_columnar_with_workspace(
                 @mutable ws,
-                @ws_art[..47u64],
+                @ws_art[..ledger_start],
                 mod_id,
                 compiler_id,
                 decl_digest,
@@ -3163,10 +3164,10 @@ public machine test_stage07_section6_rev4_and_tier6a_psi_native_reuse()
                 @empty_comp[..],
                 @big_seals[..],
                 @big_payloads[..p_end],
-                @mutable ws_art[47u64..]
+                @mutable ws_art[ledger_start..]
             );
-            require_ok(ws_enc.ok && ws_enc.written >= 178u64 && ws_enc.written <= 16384u64 - 47u64 && ws.pool_buckets.length >= 256u64);
-            let ws_total: u64 = 47u64 + ws_enc.written;
+            require_ok(ws_enc.ok && ws_enc.written >= 178u64 && ws_enc.written <= 16384u64 - ledger_start && ws.pool_buckets.length >= 256u64);
+            let ws_total: u64 = ledger_start + ws_enc.written;
             let ws_env: |artifact_envelope|::EnvelopeDecodeResult = |ledger_dyn|::envelope_decode_within_with_workspace(
                 @mutable ws,
                 @ws_art[..ws_total],
@@ -3178,7 +3179,7 @@ public machine test_stage07_section6_rev4_and_tier6a_psi_native_reuse()
             let ws_reuse: |proof_ledger|::ModularReusePlanResult = |ledger_dyn|::plan_modular_proof_reuse_with_workspace(
                 @mutable ws,
                 @ws_art[..ws_total],
-                47u64,
+                ledger_start,
                 @semantic[..],
                 compiler_id,
                 decl_digest,

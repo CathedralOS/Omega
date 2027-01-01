@@ -1411,7 +1411,7 @@ machine extract_psioevd_seals(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let info: |evidence|::PsioevdSizeInfo = |evidence|::inspect_psioevd_v3_sizes(ev_bytes);
+    let info: |evidence|::PsioevdSizeInfo = |evidence|::inspect_psioevd_v4_sizes(ev_bytes);
     let slot_cap: u64 = next_pow2_slots(info.seal_count);
     let outcome: bool8 = match !info.ok || (info.seal_count > 0u64 && slot_cap == 0u64) {
         true -> false,
@@ -1489,7 +1489,7 @@ machine extract_psioevd_seals(
     {
         mutable empty_stream: [u8; 0] = [];
         mutable dict_epoch: |evidence|::PackedDictEpoch;
-        |evidence|::unpack_psioevd_v3(
+        |evidence|::unpack_psioevd_v4(
             ev,
             id,
             work,
@@ -1506,7 +1506,7 @@ machine extract_psioevd_seals(
         m_count: u64,
         is_pub: bool8,
         slots_buf: @mutable |dynamic_buffer|::DynamicBuffer<|prefix|::IdentitySlot>,
-        rows_buf: @|dynamic_buffer|::DynamicBuffer<u8>,
+        rows_buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
         core_buf: @mutable |pages|::PageBuffer<|prop_pool|::EvidenceReadCore>,
         handles_buf: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         spans_buf: @mutable |dynamic_buffer|::DynamicBuffer<|oracle|::ByteSpan>,
@@ -1514,15 +1514,16 @@ machine extract_psioevd_seals(
     ) -> bool8
         reaches none
     {
-        let rows_sl: @[u8] = |dynamic_buffer|::as_slice::<u8>(rows_buf);
+        let rows_sl: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(rows_buf);
         let core_sl: @mutable [|prop_pool|::EvidenceReadCore] = |pages|::as_mut_slice::<|prop_pool|::EvidenceReadCore>(core_buf);
         let outcome: bool8 = match core_sl.length == 0u64 || unpacked.unpacked_end > rows_sl.length || unpacked.fp_end > rows_sl.length || unpacked.unpacked_end > unpacked.fp_end {
             true -> false,
             false -> {
                 mutable empty_goals: [|evidence|::GoalLink; 0] = [];
-                let receipt: |evidence|::Receipt = |evidence|::receive_unpacked_psioevd_v3(
-                    @rows_sl[..unpacked.unpacked_end],
-                    @rows_sl[unpacked.unpacked_end..unpacked.fp_end],
+                let receipt: |evidence|::Receipt = |evidence|::receive_unpacked_psioevd_v4(
+                    @mutable rows_sl[..unpacked.fp_end],
+                    unpacked.unpacked_end,
+                    unpacked.commitment,
                     0u64,
                     @mutable core_sl[0u64],
                     |dynamic_buffer|::as_mut_slice::<u32>(handles_buf),
