@@ -389,20 +389,14 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                     let intact_guarded = value.access == StructuralAccess::Owned
                         && !expected_paths.is_empty()
                         && destination_type.shape.sum_cases().is_some()
-                        && ((value.path.is_empty()
-                            && self
-                                .guarded_calls
-                                .binary_search_by_key(&value.place, |&(place, _)| place)
-                                .ok()
-                                .and_then(|slot| self.fresh_results.get(self.guarded_calls[slot].1))
-                                .is_some_and(|bindings| {
-                                    state.matches_bindings(value.place, bindings)
-                                }))
-                            || state.matches_entry_projection(
-                                &value,
-                                &self.plan.entry_claims,
-                                expected_paths,
-                            ));
+                        && is_intact_guarded_projection(
+                            state,
+                            &value,
+                            expected_paths,
+                            &self.plan,
+                            &self.guarded_result_claims,
+                            &self.fresh_results,
+                        );
                     // Select only within the intact value, never a sibling field.
                     if intact_guarded && let Some(case) = active_case {
                         state.select_case(value.place, &value.path, case);
@@ -1080,6 +1074,47 @@ impl<'shared, 'types> Flow<'shared, 'types> {
         }
         Ok(())
     }
+}
+
+/// Returns true when the live claims under `value` form an intact, complete
+/// projection of one guarded-catalogue origin (machine formal, block formal,
+/// guarded call/exclusive-borrow move result, or loan completion), even
+/// after relocation or field projection.
+fn is_intact_guarded_projection(
+    state: &ClaimsState,
+    value: &StructuralArgument,
+    expected_paths: &[Arc<[Path]>],
+    plan: &ClaimsPlan,
+    guarded_result_claims: &[(ClaimId, OperationId)],
+    fresh_results: &BindingTable<OperationId>,
+) -> bool {
+    let Some(first_identity) = state.first_claim_under(value) else {
+        return false;
+    };
+    if state.matches_entry_projection(value, &plan.entry_claims, expected_paths) {
+        return true;
+    }
+    if state.matches_entry_projection(value, &plan.block_entry_claims, expected_paths) {
+        return true;
+    }
+    if let Ok(slot) =
+        guarded_result_claims.binary_search_by_key(&first_identity, |&(claim, _)| claim)
+        && let Some(bindings) = fresh_results.get(guarded_result_claims[slot].1)
+        && state.matches_binding_projection(value, bindings, expected_paths)
+    {
+        return true;
+    }
+    plan.loan_completions
+        .iter()
+        .find(|completion| {
+            completion
+                .claims
+                .iter()
+                .any(|binding| binding.claim == first_identity)
+        })
+        .is_some_and(|completion| {
+            state.matches_binding_projection(value, &completion.claims, expected_paths)
+        })
 }
 
 fn validate_store_claim_frontier(

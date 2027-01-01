@@ -583,14 +583,62 @@ impl ClaimsState {
                     && live.location.path.as_slice() == binding.path.as_ref()
             })
     }
+    /// Returns the first live claim identity under `value` without allocating.
+    pub(super) fn first_claim_under(&self, value: &StructuralArgument) -> Option<ClaimId> {
+        self.at(value.place).find_map(|claim| {
+            claim
+                .path
+                .starts_with(value.path.as_slice())
+                .then_some(claim.identity)
+        })
+    }
+
     /// A move can change the place and strip the enclosing field prefix. It
-    /// cannot change a claim's identity or its path within that field. Entry
-    /// rows for one formal and live rows for one place are in claim order.
+    /// cannot change a claim's identity or its path within that field.
     pub(super) fn matches_entry_projection(
         &self,
         value: &StructuralArgument,
         entries: &[EntryClaim],
         expected: &[Arc<[Path]>],
+    ) -> bool {
+        let Some(first_identity) = self.first_claim_under(value) else {
+            return false;
+        };
+        let Some(origin) = entries.iter().find(|row| row.claim == first_identity) else {
+            return false;
+        };
+        let origin_input = origin.input;
+        self.matches_origin_projection(
+            value,
+            expected,
+            entries
+                .iter()
+                .filter(move |row| row.input == origin_input)
+                .map(|row| (row.claim, row.path.as_ref())),
+        )
+    }
+
+    /// Verifies that live claims under `value` match an intact projection of
+    /// one guarded-catalogue binding slice (from a call result, exclusive-borrow
+    /// move, or loan completion), even after relocation or field projection.
+    pub(super) fn matches_binding_projection(
+        &self,
+        value: &StructuralArgument,
+        bindings: &[Binding],
+        expected: &[Arc<[Path]>],
+    ) -> bool {
+        self.matches_origin_projection(
+            value,
+            expected,
+            bindings.iter().map(|row| (row.claim, row.path.as_ref())),
+        )
+    }
+
+    fn matches_origin_projection<'origin>(
+        &self,
+        value: &StructuralArgument,
+        expected: &[Arc<[Path]>],
+        origin_rows: impl Iterator<Item = (ClaimId, &'origin [Path])> + Clone,
     ) -> bool {
         let mut live = self.at(value.place).filter_map(|claim| {
             claim
@@ -598,28 +646,54 @@ impl ClaimsState {
                 .strip_prefix(value.path.as_slice())
                 .map(|path| (claim.identity, path))
         });
-        let Some((identity, relative)) = live.next() else {
+        let Some((first_identity, first_relative)) = live.next() else {
             return false;
         };
-        let Some(origin) = entries.iter().find(|row| row.claim == identity) else {
+        let Some((_, origin_path)) = origin_rows
+            .clone()
+            .find(|&(claim, _)| claim == first_identity)
+        else {
             return false;
         };
-        let Some(prefix) = origin.path.strip_suffix(relative) else {
+        let Some(prefix) = origin_path.strip_suffix(first_relative) else {
             return false;
         };
-        let mut remaining = std::iter::once((identity, relative)).chain(live);
-        let mut count = 0;
-        for row in entries.iter().filter(|row| row.input == origin.input) {
-            if let Some(path) = row.path.strip_prefix(prefix) {
-                if remaining.next() != Some((row.claim, path))
-                    || !expected.iter().any(|candidate| candidate.as_ref() == path)
-                {
-                    return false;
-                }
-                count += 1;
-            }
+        let live_matches_origin = |identity: ClaimId, relative: &[Path]| {
+            expected
+                .iter()
+                .any(|candidate| candidate.as_ref() == relative)
+                && origin_rows.clone().any(|(row_claim, row_path)| {
+                    row_claim == identity
+                        && row_path
+                            .strip_prefix(prefix)
+                            .is_some_and(|stripped| stripped == relative)
+                })
+        };
+        if !live_matches_origin(first_identity, first_relative) {
+            return false;
         }
-        count == expected.len() && remaining.next().is_none()
+        let mut live_count = 1usize;
+        for (identity, relative) in live {
+            if !live_matches_origin(identity, relative) {
+                return false;
+            }
+            live_count += 1;
+        }
+        let origin_count = origin_rows
+            .clone()
+            .filter(|&(_, row_path)| row_path.strip_prefix(prefix).is_some())
+            .count();
+        if live_count != expected.len() || origin_count != expected.len() {
+            return false;
+        }
+        expected.iter().all(|candidate| {
+            self.at(value.place).any(|claim| {
+                claim
+                    .path
+                    .strip_prefix(value.path.as_slice())
+                    .is_some_and(|relative| relative == candidate.as_ref())
+            })
+        })
     }
 
     /// Collects live claim bindings at `place`, reusing canonical `Arc<[Path]>` slices from the
