@@ -1857,6 +1857,102 @@ public machine join_project(
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
+    project_predicate(arena, prop_id, allowed_values, false)
+}
+
+// As in joins/scope.rs::project, an unavailable atom weakens to Truth.
+// For storage, filter by proposition identity. Two reads of the same value
+// can refer to different versions of a place.
+public machine project_fresh_conjunct(
+    program: @|lp_ir|::LoweredProgram,
+    arena: @mutable |sa|::SymbolicPropArena,
+    storage: @mutable |sr_mach|::MachineStorageContext,
+    scratch: @mutable JoinConjuncts,
+    prop_id: u32,
+    from_point: |sr_flow|::Point,
+    to_point: |sr_flow|::Point
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let fresh: bool8 = !storage.has_writes || (from_point.block_id != 0u32 && |sr_mach|::prop_storage_unchanged_at(
+        program,
+        @$arena,
+        storage,
+        prop_id,
+        from_point,
+        to_point
+    ));
+    let lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@$arena, prop_id);
+    let result: u32 = match {
+        fresh -> prop_id,
+        from_point.block_id == 0u32 || !lookup.found || lookup.node.kind != |sa|::PROP_NODE_DISJUNCTION -> |sa|::SYMBOLIC_NONE,
+        _ -> {
+            |dynamic_buffer|::clear::<u32>(@mutable scratch.flatten.stack);
+            |dynamic_buffer|::clear::<u32>(@mutable scratch.remainder);
+            let budget: u64 = sat_add_u64(|sa|::symbolic_arena_prop_len(@$arena) *| 8u64, 256u64);
+            let collected: bool8 = push_prop_members_rev(@$arena, lookup.node, @mutable scratch.flatten.stack, lookup.node.b) && collect_stale_atoms(
+                program,
+                @$arena,
+                storage,
+                scratch,
+                from_point,
+                to_point,
+                budget
+            );
+            match !collected || scratch.remainder.length == 0u64 {
+                true -> |sa|::SYMBOLIC_NONE,
+                false -> project_predicate(arena, prop_id, |dynamic_buffer|::as_slice::<u32>(@scratch.remainder), true)
+            }
+        }
+    };
+    result
+
+    machine collect_stale_atoms(
+        program: @|lp_ir|::LoweredProgram,
+        arena: @|sa|::SymbolicPropArena,
+        storage: @mutable |sr_mach|::MachineStorageContext,
+        scratch: @mutable JoinConjuncts,
+        from_point: |sr_flow|::Point,
+        to_point: |sr_flow|::Point,
+        remaining: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining
+    {
+        let pending: @[u32] = |dynamic_buffer|::as_slice::<u32>(@scratch.flatten.stack);
+        let count: u64 = pending.length;
+        let next: u32 = match count > 0u64 {
+            true -> pending[count - 1u64],
+            false -> |sa|::SYMBOLIC_NONE
+        };
+        |dynamic_buffer|::truncate::<u32>(@mutable scratch.flatten.stack, count -| 1u64);
+        let entry: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, next);
+        let ok: bool8 = match {
+            !entry.found -> false,
+            entry.node.kind == |sa|::PROP_NODE_CONJUNCTION || entry.node.kind == |sa|::PROP_NODE_DISJUNCTION ->
+                push_prop_members_rev(arena, entry.node, @mutable scratch.flatten.stack, entry.node.b),
+            _ ->
+                |sr_mach|::prop_storage_unchanged_at(program, arena, storage, next, from_point, to_point) || |dynamic_buffer|::push_in_place::<u32>(
+                    @mutable scratch.remainder,
+                    next
+                )
+        };
+        transition {
+            count == 0u64 -> true,
+            !ok || remaining == 0u64 -> false,
+            _ -> collect_stale_atoms(program, arena, storage, scratch, from_point, to_point, remaining - 1u64)
+        }
+    }
+}
+
+machine project_predicate(
+    arena: @mutable |sa|::SymbolicPropArena,
+    prop_id: u32,
+    identities: @[u32],
+    exclude_atoms: bool8
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
     let truth_id: u32 = |sa|::symbolic_arena_intern_truth(arena);
     let false_id: u32 = |sa|::symbolic_arena_intern_falsehood(arena);
     let outcome: u32 = match prop_id == |sa|::SYMBOLIC_NONE || truth_id == |sa|::SYMBOLIC_NONE || false_id == |sa|::SYMBOLIC_NONE {
@@ -1889,7 +1985,8 @@ public machine join_project(
                                             run_join_project(
                                                 @mutable scope_stack,
                                                 arena,
-                                                allowed_values,
+                                                identities,
+                                                exclude_atoms,
                                                 truth_id,
                                                 false_id,
                                                 @mutable work_stack,
@@ -1909,10 +2006,27 @@ public machine join_project(
     };
     outcome
 
+    machine atom_visible(
+        stack: @mutable |dynamic_buffer|::DynamicBuffer<ScopeWalkItem>,
+        arena: @|sa|::SymbolicPropArena,
+        prop: u32,
+        identities: @[u32],
+        exclude_atoms: bool8
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let visible: bool8 = match exclude_atoms {
+            true -> !u32_slice_contains(identities, prop, 0u64),
+            false -> join_prop_values_in_scope(stack, arena, prop, identities)
+        };
+        visible
+    }
+
     machine run_join_project(
         scope_stack: @mutable |dynamic_buffer|::DynamicBuffer<ScopeWalkItem>,
         arena: @mutable |sa|::SymbolicPropArena,
-        allowed_values: @[u32],
+        identities: @[u32],
+        exclude_atoms: bool8,
         truth_id: u32,
         false_id: u32,
         work_stack: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
@@ -1951,18 +2065,38 @@ public machine join_project(
                                         match !ok_cd {
                                             true -> |sa|::SYMBOLIC_NONE,
                                             false ->
-                                                run_join_project(scope_stack, arena, allowed_values, truth_id, false_id, work_stack, eval_stack, fuel - 1u64)
+                                                run_join_project(
+                                                    scope_stack,
+                                                    arena,
+                                                    identities,
+                                                    exclude_atoms,
+                                                    truth_id,
+                                                    false_id,
+                                                    work_stack,
+                                                    eval_stack,
+                                                    fuel - 1u64
+                                                )
                                         }
                                     },
                                     false -> {
-                                        let kept: u32 = match join_prop_values_in_scope(scope_stack, @$arena, pid, allowed_values) {
+                                        let kept: u32 = match atom_visible(scope_stack, @$arena, pid, identities, exclude_atoms) {
                                             true -> pid,
                                             false -> truth_id
                                         };
                                         match !|dynamic_buffer|::push_in_place::<u32>(eval_stack, kept) {
                                             true -> |sa|::SYMBOLIC_NONE,
                                             false ->
-                                                run_join_project(scope_stack, arena, allowed_values, truth_id, false_id, work_stack, eval_stack, fuel - 1u64)
+                                                run_join_project(
+                                                    scope_stack,
+                                                    arena,
+                                                    identities,
+                                                    exclude_atoms,
+                                                    truth_id,
+                                                    false_id,
+                                                    work_stack,
+                                                    eval_stack,
+                                                    fuel - 1u64
+                                                )
                                         }
                                     }
                                 },
@@ -1996,7 +2130,17 @@ public machine join_project(
                                         match built == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, built) {
                                             true -> |sa|::SYMBOLIC_NONE,
                                             false ->
-                                                run_join_project(scope_stack, arena, allowed_values, truth_id, false_id, work_stack, eval_stack, fuel - 1u64)
+                                                run_join_project(
+                                                    scope_stack,
+                                                    arena,
+                                                    identities,
+                                                    exclude_atoms,
+                                                    truth_id,
+                                                    false_id,
+                                                    work_stack,
+                                                    eval_stack,
+                                                    fuel - 1u64
+                                                )
                                         }
                                     }
                                 }
@@ -14598,7 +14742,7 @@ public machine check_joins_fixed_point(
 
 machine append_unchanged_conjuncts_at(
     program: @|lp_ir|::LoweredProgram,
-    arena: @|sa|::SymbolicPropArena,
+    arena: @mutable |sa|::SymbolicPropArena,
     storage_ctx: @mutable |sr_mach|::MachineStorageContext,
     prop_id: u32,
     from_point: |sr_flow|::Point,
@@ -14608,21 +14752,21 @@ machine append_unchanged_conjuncts_at(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let collected: bool8 = join_collect_conjuncts(arena, prop_id, conj_scratch);
+    let collected: bool8 = join_collect_conjuncts(@$arena, prop_id, conj_scratch);
     let total: u64 = conj_scratch.values.length;
     let outcome: bool8 = match !collected {
         true -> false,
-        false -> filter_step(program, arena, storage_ctx, from_point, arrival_point, @conj_scratch.values, out_props, 0u64, total)
+        false -> filter_step(program, arena, storage_ctx, from_point, arrival_point, conj_scratch, out_props, 0u64, total)
     };
     outcome
 
     machine filter_step(
         prog: @|lp_ir|::LoweredProgram,
-        ar: @|sa|::SymbolicPropArena,
+        ar: @mutable |sa|::SymbolicPropArena,
         sctx: @mutable |sr_mach|::MachineStorageContext,
         from_pt: |sr_flow|::Point,
         arr_pt: |sr_flow|::Point,
-        conj_buf: @|dynamic_buffer|::DynamicBuffer<u32>,
+        conj_buf: @mutable JoinConjuncts,
         out: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         cursor: u64,
         limit: u64
@@ -14634,19 +14778,19 @@ machine append_unchanged_conjuncts_at(
         let res: bool8 = match cursor >= limit {
             true -> true,
             false -> {
-                let c_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(conj_buf);
+                let c_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@conj_buf.values);
                 let step_ok: bool8 = match cursor >= c_slice.length {
                     true -> true,
                     false -> {
                         let cid: u32 = c_slice[cursor];
-                        let fresh: bool8 = |sr_mach|::prop_storage_unchanged_at(prog, ar, sctx, cid, from_pt, arr_pt);
-                        match !fresh {
+                        let projected: u32 = project_fresh_conjunct(prog, ar, sctx, conj_buf, cid, from_pt, arr_pt);
+                        match projected == |sa|::SYMBOLIC_NONE {
                             true -> true,
                             false -> {
                                 let existing: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$out);
-                                match u32_slice_contains(existing, cid, 0u64) {
+                                match u32_slice_contains(existing, projected, 0u64) {
                                     true -> true,
-                                    false -> |dynamic_buffer|::push_in_place::<u32>(out, cid)
+                                    false -> |dynamic_buffer|::push_in_place::<u32>(out, projected)
                                 }
                             }
                         }
@@ -14772,7 +14916,7 @@ machine count_current_observed_reads_at_edge(
 
 machine collect_node_chain_with_storage(
     program: @|lp_ir|::LoweredProgram,
-    arena: @|sa|::SymbolicPropArena,
+    arena: @mutable |sa|::SymbolicPropArena,
     storage_ctx: @mutable |sr_mach|::MachineStorageContext,
     nodes: @[DominanceKnowledgeNode],
     node_idx: u32,
@@ -14832,7 +14976,7 @@ machine collect_node_chain_with_storage(
 
 machine walk_dominator_chain_facts_with_storage(
     program: @|lp_ir|::LoweredProgram,
-    arena: @|sa|::SymbolicPropArena,
+    arena: @mutable |sa|::SymbolicPropArena,
     storage_ctx: @mutable |sr_mach|::MachineStorageContext,
     index: @DominanceRowIndex,
     preds: @BlockPredicates,
@@ -14857,7 +15001,7 @@ machine walk_dominator_chain_facts_with_storage(
 
     machine run_walk_with_conj_buf(
         prog: @|lp_ir|::LoweredProgram,
-        ar: @|sa|::SymbolicPropArena,
+        ar: @mutable |sa|::SymbolicPropArena,
         sctx: @mutable |sr_mach|::MachineStorageContext,
         idx: @DominanceRowIndex,
         bp: @BlockPredicates,
@@ -14879,7 +15023,7 @@ machine walk_dominator_chain_facts_with_storage(
 
     machine run_walk_body(
         prog: @|lp_ir|::LoweredProgram,
-        ar: @|sa|::SymbolicPropArena,
+        ar: @mutable |sa|::SymbolicPropArena,
         sctx: @mutable |sr_mach|::MachineStorageContext,
         idx: @DominanceRowIndex,
         bp: @BlockPredicates,
@@ -14905,12 +15049,12 @@ machine walk_dominator_chain_facts_with_storage(
             false -> walk_dom_loop(prog, ar, sctx, idx, bp, idoms, src_slot, arr_pt, conj_scratch, out, sat_add_u64(idx.block_heads.length, 1u64))
         };
         let edge_ok: bool8 = dom_ok && collect_edge_facts(|dynamic_buffer|::as_slice::<DominanceEdgeFact>(@idx.edge_facts), eid, out, 0u64);
-        edge_ok && |sr_mach|::collect_fresh_arrival_storage_facts(prog, ar, sctx, src_blk, dst_blk, out)
+        edge_ok && |sr_mach|::collect_fresh_arrival_storage_facts(prog, @$ar, sctx, src_blk, dst_blk, out)
     }
 
     machine walk_dom_loop(
         prog: @|lp_ir|::LoweredProgram,
-        ar: @|sa|::SymbolicPropArena,
+        ar: @mutable |sa|::SymbolicPropArena,
         sctx: @mutable |sr_mach|::MachineStorageContext,
         idx: @DominanceRowIndex,
         bp: @BlockPredicates,
@@ -14986,7 +15130,7 @@ machine run_expand_arrival_work_with_storage(
     requires source_block > 0u32
     reaches |virtual_memory|::OsPageMemory
 {
-    let walked: bool8 = walk_dominator_chain_facts_with_storage(program, @$arena, storage_ctx, index, preds, idom, source_block, target_block, edge_id, facts);
+    let walked: bool8 = walk_dominator_chain_facts_with_storage(program, arena, storage_ctx, index, preds, idom, source_block, target_block, edge_id, facts);
     let flat_ok: bool8 = walked && join_flatten_fact_list(
         @mutable work.rewrite.flatten,
         @$arena,

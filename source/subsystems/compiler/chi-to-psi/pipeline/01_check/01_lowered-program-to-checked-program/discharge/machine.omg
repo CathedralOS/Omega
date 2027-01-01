@@ -5667,7 +5667,7 @@ machine build_filtered_knowledge_for_point(
     program: @|lp_ir|::LoweredProgram,
     graph_dom: @|kis|::SymbolicGraphDom,
     join_plan: @|joins|::JoinPlan,
-    arena: @|sa|::SymbolicPropArena,
+    arena: @mutable |sa|::SymbolicPropArena,
     storage_ctx: @mutable |sr_mach|::MachineStorageContext,
     conj_scratch: @mutable |joins|::JoinConjuncts,
     obl_point: |lp_obl|::ProgramPoint,
@@ -5711,7 +5711,7 @@ machine build_filtered_knowledge_for_point(
 
     machine push_fresh_conjuncts(
         prog: @|lp_ir|::LoweredProgram,
-        ar: @|sa|::SymbolicPropArena,
+        ar: @mutable |sa|::SymbolicPropArena,
         sctx: @mutable |sr_mach|::MachineStorageContext,
         conjs: @mutable |joins|::JoinConjuncts,
         prop_id: u32,
@@ -5723,21 +5723,21 @@ machine build_filtered_knowledge_for_point(
     ) -> bool8
         reaches |virtual_memory|::OsPageMemory
     {
-        let collected: bool8 = |joins|::join_collect_conjuncts(ar, prop_id, conjs);
+        let collected: bool8 = |joins|::join_collect_conjuncts(@$ar, prop_id, conjs);
         let outcome: bool8 = match !collected {
             true -> false,
             false -> {
                 let total: u64 = conjs.values.length;
-                push_step(prog, ar, sctx, @conjs.values, from_pt, avail_from, just, to_pt, out_know, 0u64, total)
+                push_step(prog, ar, sctx, conjs, from_pt, avail_from, just, to_pt, out_know, 0u64, total)
             }
         };
         outcome
 
         machine push_step(
             p: @|lp_ir|::LoweredProgram,
-            a: @|sa|::SymbolicPropArena,
+            a: @mutable |sa|::SymbolicPropArena,
             sc: @mutable |sr_mach|::MachineStorageContext,
-            cs: @|dynamic_buffer|::DynamicBuffer<u32>,
+            cs: @mutable |joins|::JoinConjuncts,
             f_pt: |sr_flow|::Point,
             av: |lp_obl|::ProgramPoint,
             jst: |lp_val|::Justification,
@@ -5754,15 +5754,15 @@ machine build_filtered_knowledge_for_point(
             let res: bool8 = match cursor == limit {
                 true -> true,
                 false -> {
-                    let c_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(cs);
+                    let c_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@cs.values);
                     let step_ok: bool8 = match cursor >= c_slice.length {
                         true -> true,
                         false -> {
                             let cid: u32 = c_slice[cursor];
-                            let fresh: bool8 = !sc.has_writes || (f_pt.block_id != 0u32 && |sr_mach|::prop_storage_unchanged_at(p, a, sc, cid, f_pt, t_pt));
-                            match !fresh {
+                            let projected: u32 = |joins|::project_fresh_conjunct(p, a, sc, cs, cid, f_pt, t_pt);
+                            match projected == |sa|::SYMBOLIC_NONE {
                                 true -> true,
-                                false -> |lp_know|::knowledge_table_push(ok_tab, cid, av, jst, @empty_prems[..]) != 0u32
+                                false -> |lp_know|::knowledge_table_push(ok_tab, projected, av, jst, @empty_prems[..]) != 0u32
                             }
                         }
                     };
@@ -5779,7 +5779,7 @@ machine build_filtered_knowledge_for_point(
     machine copy_knowledge_rows(
         prog: @|lp_ir|::LoweredProgram,
         gdom: @|kis|::SymbolicGraphDom,
-        ar: @|sa|::SymbolicPropArena,
+        ar: @mutable |sa|::SymbolicPropArena,
         sctx: @mutable |sr_mach|::MachineStorageContext,
         conjs: @mutable |joins|::JoinConjuncts,
         rows: @[|lp_val|::KnowledgeRow],
@@ -5816,7 +5816,7 @@ machine build_filtered_knowledge_for_point(
         prog: @|lp_ir|::LoweredProgram,
         gdom: @|kis|::SymbolicGraphDom,
         jplan: @|joins|::JoinPlan,
-        ar: @|sa|::SymbolicPropArena,
+        ar: @mutable |sa|::SymbolicPropArena,
         sctx: @mutable |sr_mach|::MachineStorageContext,
         conjs: @mutable |joins|::JoinConjuncts,
         o_point: |lp_obl|::ProgramPoint,
@@ -5870,7 +5870,7 @@ machine build_filtered_knowledge_for_point(
     machine copy_seeded_bucket(
         prog: @|lp_ir|::LoweredProgram,
         gdom: @|kis|::SymbolicGraphDom,
-        ar: @|sa|::SymbolicPropArena,
+        ar: @mutable |sa|::SymbolicPropArena,
         sctx: @mutable |sr_mach|::MachineStorageContext,
         conjs: @mutable |joins|::JoinConjuncts,
         bucket: u8,
@@ -7017,7 +7017,7 @@ machine discharge_block_obligations_single_path(
                                                             program,
                                                             @prepared.graph_dom,
                                                             @prepared.join_plan,
-                                                            @$work_arena,
+                                                            work_arena,
                                                             storage_ctx,
                                                             conj_scratch,
                                                             obl_row.created_at,

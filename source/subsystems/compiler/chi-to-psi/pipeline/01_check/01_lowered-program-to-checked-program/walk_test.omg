@@ -1,0 +1,269 @@
+use fixture_types.omg;
+use machine_fixture.omg as fixture;
+use check_lowered.omg as checker;
+use {lowered_program_names}/publication_facts.omg as publication;
+use {lowered_program_names}/lowered_types.omg;
+use {lowered_program_names}/lowered_program_ir.omg as lpir;
+use {checked_program}/checked_program_verdict.omg as cverdict;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+
+use {chi_to_lowered_program}/wave_obligations/builder.omg as wave;
+use {compiler_foundation}/semantic-records/scalars/scalars.omg;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/proofs/symbolic_tables.omg as contracts;
+use {lowered_program_names}/values/values.omg;
+
+machine make_program(
+) -> |lpir|::LoweredProgram
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |lpir|::LoweredProgram = match |lpir|::lowered_program_create() {
+        |lpir|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lpir|::LoweredProgramCreateOutcome::Ok { program } -> move program
+    };
+    outcome
+}
+
+machine make_verdict(
+) -> |cverdict|::CheckedProgramVerdict
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |cverdict|::CheckedProgramVerdict = match |cverdict|::verdict_create() {
+        |cverdict|::VerdictCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |cverdict|::VerdictCreateOutcome::Ok { verdict } -> move verdict
+    };
+    outcome
+}
+
+machine require_ok(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine init_symbols(
+    program: @mutable |lpir|::LoweredProgram,
+    symbol_count: u64
+)
+    requires symbol_count <= 4294967295u64
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    require_ok(|lowered_types|::ensure_sym_types_capacity(@mutable program.types, symbol_count));
+    require_ok(|publication|::ensure_publication_symbol_capacity(@mutable program.types.publication, symbol_count));
+    program.types.symbol_count = symbol_count;
+    program.types.publication.symbol_count = symbol_count as u32;
+}
+
+// Exercise the source program on both execution engines. Keep the match
+// local so the test also satisfies the terminal dispatch rule.
+machine need_le(
+    lower: u64,
+    upper: u64
+) -> u64
+    requires lower <= upper
+    reaches none
+{
+    lower
+}
+
+machine walk(
+    start: u64,
+    end: u64,
+    counter: @mutable u64
+) -> u64
+    reaches none
+{
+    let is_queue: bool8 = start <= end && end <= 100u64;
+    let result_value: u64 = match is_queue {
+        true -> {
+            $counter = 1u64;
+            need_le(start, end)
+        },
+        false -> 0u64
+    };
+    result_value
+}
+
+public trait GuardStoreTests {
+    machine run()
+        reaches |vm|::OsPageMemory
+        crashes? Trap;
+}
+
+public machine test_short_circuit_guard_across_whole_store()
+    satisfies GuardStoreTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable counter: u64 = 0;
+    let skipped: u64 = walk(9, 4, @mutable counter);
+    require_ok(skipped == 0 && counter == 0);
+    let taken: u64 = walk(4, 9, @mutable counter);
+    require_ok(taken == 4 && counter == 1);
+    // The Omega checker must independently prove the call in floor-only mode.
+    check_walk(false, false, true);
+    check_walk(true, true, false);
+}
+
+machine check_walk(
+    reference: bool8,
+    overwrite: bool8,
+    accepted: bool8
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lpir|::LoweredProgram = make_program();
+    mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
+    build_walk(@mutable program, reference, overwrite);
+    let built: |wave|::WaveBuildOutcome = |wave|::build_wave_tables(@mutable program, 0u64, 2u64);
+    require_ok(built.ok);
+    require_ok(program.wave_tables.obligations.rows.length > 0u64);
+    match |checker|::machine_check_scratch_create() {
+        |checker|::MachineCheckScratchCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |checker|::MachineCheckScratchCreateOutcome::Ok { scratch as created } -> {
+            mutable scratch: |checker|::MachineCheckScratch = move created;
+            scratch.floor_only = true;
+            |checker|::check_lowered_program_in(@program, @mutable scratch, @mutable verdict);
+            |checker|::machine_check_scratch_release(move scratch);
+        }
+    };
+    require_ok(|checker|::is_admitted(@verdict) == accepted);
+    require_ok(accepted || verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+    |cverdict|::verdict_release(move verdict);
+    |lpir|::lowered_program_release(move program);
+}
+
+machine build_walk(
+    program: @mutable |lpir|::LoweredProgram,
+    reference: bool8,
+    overwrite: bool8
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    |lpir|::init_lowered_program(program);
+    |fixture_types|::seed(@mutable program.types);
+    init_symbols(program, 8u64);
+    // need_le(lower, upper) requires lower <= upper.
+    let lower: u32 = |lpir|::append_local(program, 1, |lowered_types|::TYPE_U64, true, false);
+    _ = |lpir|::append_local(program, 2, |lowered_types|::TYPE_U64, true, false);
+    let callee: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, callee);
+    let returned: u32 = |lpir|::append_inst(program, callee, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, lower, 0, 0);
+    |lpir|::set_block_terminator(program, callee, |lpir|::TERM_RETURN, returned, 0, 0, 0);
+    _ = |lpir|::append_machine(program, |fixture|::row(7, |lowered_types|::TYPE_U64, |fixture|::frame(0, 2, 2), |fixture|::block_range(0, callee, 1)));
+    let scalar: u32 = |sa|::symbolic_arena_intern_scalar_type(
+        @mutable program.symbolic_catalog.contract_props,
+        |sa|::ScalarTypeRow {
+            kind: |scalars|::SCALAR_TYPE_INTEGER,
+            int_carrier: |scalars|::INT_CARRIER_FIXED,
+            int_sign: |values|::SYMBOLIC_INT_SIGN_UNSIGNED,
+            int_bits: 64,
+            ..
+        }
+    );
+    let left_term: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable program.symbolic_catalog.contract_props, 1, scalar);
+    let right_term: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable program.symbolic_catalog.contract_props, 2, scalar);
+    let requirement: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+        @mutable program.symbolic_catalog.contract_props,
+        |sa|::PROP_NODE_LESS_OR_EQUAL,
+        left_term,
+        right_term
+    );
+    require_ok(|contracts|::symbolic_catalog_push_machine_requires(
+        @mutable program.symbolic_catalog,
+        |contracts|::ContractClauseRow { machine_id: 1, prop_id: requirement, .. }
+    ) != 0);
+    require_ok(|dynamic_buffer|::push_in_place::<|contracts|::MachineContractSpan>(
+        @mutable program.symbolic_catalog.machine_spans,
+        |contracts|::MachineContractSpan { machine_id: 1, requires_len: 1, .. }
+    ));
+    let mutable_word: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, |lowered_types|::TYPE_U64);
+    let start_type: u32 = match reference {
+        true -> mutable_word,
+        false -> |lowered_types|::TYPE_U64
+    };
+    let start: u32 = |lpir|::append_local(program, 3, start_type, true, false);
+    let end: u32 = |lpir|::append_local(program, 4, |lowered_types|::TYPE_U64, true, false);
+    let counter: u32 = |lpir|::append_local(program, 5, mutable_word, true, false);
+    let guard: u32 = |lpir|::append_local(program, 6, |lowered_types|::TYPE_BOOL, false, false);
+    // Match expand_boolean_value. Both false paths share a block. The right
+    // operand is allocated after the join and populated before either arm.
+    let entry: u32 = |lpir|::append_block(program);
+    let success: u32 = |lpir|::append_block(program);
+    let stop: u32 = |lpir|::append_block(program);
+    let join: u32 = |lpir|::append_block(program);
+    let right: u32 = |lpir|::append_block(program);
+    let selected: u32 = |lpir|::append_block(program);
+    let done: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, entry);
+    let input: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_PARAM, start_type, start, 0, 0);
+    let first: u32 = match reference {
+        true -> |lpir|::append_inst(program, entry, |lpir|::OP_DEREF, |lowered_types|::TYPE_U64, input, 0, 0),
+        false -> input
+    };
+    let last: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, end, 0, 0);
+    let ordered: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_LE, |lowered_types|::TYPE_BOOL, first, last, 0);
+    |lpir|::set_block_terminator(program, entry, |lpir|::TERM_BRANCH, ordered, 0, right, stop);
+    |lpir|::begin_block_insts(program, right);
+    let next_end: u32 = |lpir|::append_inst(program, right, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, end, 0, 0);
+    let limit: u32 = |lpir|::append_inst(program, right, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0, 0, 100);
+    let bounded: u32 = |lpir|::append_inst(program, right, |lpir|::OP_LE, |lowered_types|::TYPE_BOOL, next_end, limit, 0);
+    |lpir|::set_block_terminator(program, right, |lpir|::TERM_BRANCH, bounded, 0, success, stop);
+    |lpir|::begin_block_insts(program, success);
+    let holds: u32 = |lpir|::append_inst(program, success, |lpir|::OP_CONST_BOOL, |lowered_types|::TYPE_BOOL, 0, 0, 1);
+    |lpir|::set_block_terminator(program, success, |lpir|::TERM_JUMP, holds, 0, join, 0);
+    |lpir|::begin_block_insts(program, stop);
+    let missed: u32 = |lpir|::append_inst(program, stop, |lpir|::OP_CONST_BOOL, |lowered_types|::TYPE_BOOL, 0, 0, 0);
+    |lpir|::set_block_terminator(program, stop, |lpir|::TERM_JUMP, missed, 0, join, 0);
+    |lpir|::begin_block_insts(program, join);
+    let result_guard: u32 = |lpir|::append_inst(program, join, |lpir|::OP_BLOCK_PARAM, |lowered_types|::TYPE_BOOL, 0, 0, 0);
+    _ = |lpir|::append_inst(program, join, |lpir|::OP_STORE_LOCAL, |lowered_types|::TYPE_BOOL, guard, result_guard, 0);
+    let loaded: u32 = |lpir|::append_inst(program, join, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_BOOL, guard, 0, 0);
+    |lpir|::set_block_terminator(program, join, |lpir|::TERM_BRANCH, loaded, 0, selected, done);
+    |lpir|::begin_block_insts(program, selected);
+    // Reread the argument after the store. Only the negative case writes
+    // through the reference that supplied the first comparison operand.
+    let destination: u32 = match overwrite {
+        true -> start,
+        false -> counter
+    };
+    let replacement: u64 = match overwrite {
+        true -> 999,
+        false -> 1
+    };
+    let one: u32 = |lpir|::append_inst(program, selected, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0, 0, replacement);
+    _ = |lpir|::append_inst(program, selected, |lpir|::OP_STORE_LOCAL, |lowered_types|::TYPE_U64, destination, one, 0);
+    let reloaded: u32 = |lpir|::append_inst(program, selected, |lpir|::OP_LOAD_LOCAL, start_type, start, 0, 0);
+    let current_start: u32 = match reference {
+        true -> |lpir|::append_inst(program, selected, |lpir|::OP_DEREF, |lowered_types|::TYPE_U64, reloaded, 0, 0),
+        false -> reloaded
+    };
+    let current_end: u32 = |lpir|::append_inst(program, selected, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_U64, end, 0, 0);
+    let arguments: u32 = program.arg_count;
+    require_ok(|lpir|::append_arg(program, current_start));
+    require_ok(|lpir|::append_arg(program, current_end));
+    let call_result: u32 = |lpir|::append_inst(program, selected, |lpir|::OP_CALL, |lowered_types|::TYPE_U64, 7, arguments, 2);
+    |lpir|::set_block_terminator(program, selected, |lpir|::TERM_RETURN, call_result, 0, 0, 0);
+    |lpir|::begin_block_insts(program, done);
+    |lpir|::set_block_terminator(program, done, |lpir|::TERM_RETURN, first, 0, 0, 0);
+    _ = |lpir|::append_machine(program, |fixture|::row(8, |lowered_types|::TYPE_U64, |fixture|::frame(2, 3, 4), |fixture|::block_range(1, entry, 7)));
+}
