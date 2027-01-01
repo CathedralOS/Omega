@@ -2612,7 +2612,7 @@ mod tests {
         header[27..35].copy_from_slice(&(publication.len() as u64).to_le_bytes());
         let prefix = [header.as_slice(), publication.as_slice()];
         let suffix = ledger.encode(&prefix, module()).unwrap();
-        assert_eq!(suffix[HEADER_BYTES], 3);
+        assert_eq!(suffix[HEADER_BYTES], shared::SHARED | NOMINAL_LOOKUP);
         let mapped =
             MappedProofLedger::open_verified_sections(&prefix, &suffix, module(), [1; 32], None)
                 .unwrap();
