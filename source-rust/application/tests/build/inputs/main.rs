@@ -4,10 +4,9 @@
 // CLI (`--check`, `build`, `run`) to verify how Build and Product scopes admit
 // local files, generated sources, deferred imports, and path dependencies.
 
-// Platform-gated suites in this directory (`authored_git_source.rs` on Unix and
-// `prechecked_dependency.rs` on Linux x86_64) stay separate integration binaries
-// so their `#[cfg(...)]` gates and custom allocator do not affect the portable
-// modules listed here.
+// The Git suite runs on Unix and Windows. The prechecked dependency suite
+// runs on Linux x86_64. Separate integration binaries keep their platform
+// gates and custom allocator out of the portable modules below.
 
 #[path = "../../support/project.rs"]
 mod project;

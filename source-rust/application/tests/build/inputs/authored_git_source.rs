@@ -1,6 +1,6 @@
 // End-to-end checks that an authored Git dependency pin builds offline from its cached commit and respects borrowed-registration lifetimes.
 
-#![cfg(unix)]
+#![cfg(any(unix, windows))]
 
 #[path = "../../support/project.rs"]
 mod project;
@@ -72,9 +72,8 @@ fn publish_answer(remote: &Path) -> String {
 
 const APP: &str = r#"use {pinned_answers}/answer.omg as answer;
 machine main() crashes? Trap {
-    match |answer|::value() { 37u64 -> passed(), _ -> failed() };
-    machine passed() {}
-    machine failed() crashes? Trap { crash Trap; }
+    let value: u64 = |answer|::value();
+    transition value { 37u64 -> {}, _ -> { crash Trap; } }
 }"#;
 
 #[test]
@@ -197,16 +196,9 @@ machine build(plan: @mutable BuildPlan) suspends? {{
     );
 }
 
-#[test]
-fn sibling_git_selections_resolve_their_own_relative_dependencies_in_either_order() {
-    let Some(target) = target::TargetProfile::host_if_supported() else {
-        return;
-    };
-    let directory = project::stage("named-git-siblings", &[]);
-    let remote = directory.path().join("remote");
-    let app = directory.path().join("app");
+fn publish_workspace(remote: &Path) -> String {
     project::write(
-        &remote,
+        remote,
         &[
             (
                 "build.omg",
@@ -247,18 +239,83 @@ machine build(plan: @mutable BuildPlan) {{
             ],
         );
     }
-    git(&remote, &["init", "--quiet"]);
-    git(&remote, &["add", "."]);
-    git(&remote, &["commit", "--quiet", "-m", "publish workspace"]);
-    let pin = git(&remote, &["rev-parse", "HEAD"]);
-    let dependency = |name: &str| {
-        format!(
-            r#"    _ = Build::dependency(plan, |dependency|::from_source(Source::Git {{
+    git(remote, &["init", "--quiet"]);
+    git(remote, &["add", "."]);
+    git(remote, &["commit", "--quiet", "-m", "publish workspace"]);
+    git(remote, &["rev-parse", "HEAD"])
+}
+
+fn named_member(pin: &str, name: &str) -> String {
+    format!(
+        r#"    _ = Build::dependency(plan, |dependency|::from_source(Source::Git {{
         repository: "ssh://git@pin.invalid/workspace.git", revision: "{pin}",
         selection: PackageSelection::Named {{ package: "{name}" }}
     }}));"#
-        )
+    )
+}
+
+#[test]
+fn a_path_dependency_can_select_a_named_git_member_while_its_build_is_deferred() {
+    let Some(target) = target::TargetProfile::host_if_supported() else {
+        return;
     };
+    let directory = project::stage("nested-git-selection", &[]);
+    let remote = directory.path().join("remote");
+    let pin = publish_workspace(&remote);
+    let child = format!(
+        r#"use {{omega}}/build/dependency.omg;
+machine build(plan: @mutable BuildPlan) {{
+    plan.product = BuildProduct::Package {{ name: "pinned_answers" }};
+{}
+}}"#,
+        named_member(&pin, "east")
+    );
+    project::write(
+        &directory.path().join("answers"),
+        &[
+            ("build.omg", &child),
+            (
+                "answer.omg",
+                "use {east}/answer.omg as east;\npublic machine value() -> u64 { |east|::value() }",
+            ),
+        ],
+    );
+    let app = directory.path().join("app");
+    let manifest = format!(
+        r#"use main.omg as app;
+use {{omega}}/build/dependency.omg;
+machine build(plan: @mutable BuildPlan) {{
+    plan.product = BuildProduct::Application {{ name: "nested" }};
+    _ = Build::dependency(plan, |dependency|::from_source(Source::Path {{ location: "../answers" }}));
+    Build::bind(plan, {}::ProgramEntry, |app|::main);
+}}"#,
+        target.target_name()
+    );
+    project::write(&app, &[("build.omg", &manifest), ("main.omg", APP)]);
+    let destination = directory.path().join("out");
+    let output = build(&app, &remote, &destination, false);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        Command::new(destination.join("nested"))
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
+#[test]
+fn sibling_git_selections_resolve_their_own_relative_dependencies_in_either_order() {
+    let Some(target) = target::TargetProfile::host_if_supported() else {
+        return;
+    };
+    let directory = project::stage("named-git-siblings", &[]);
+    let remote = directory.path().join("remote");
+    let app = directory.path().join("app");
+    let pin = publish_workspace(&remote);
     let main = r#"use {east}/answer.omg as east;
 use {west}/answer.omg as west;
 machine main() crashes? Trap {
@@ -287,8 +344,8 @@ machine build(plan: @mutable BuildPlan) {{
 {}
     Build::bind(plan, {}::ProgramEntry, |app|::main);
 }}"#,
-            dependency(first),
-            dependency(second),
+            named_member(&pin, first),
+            named_member(&pin, second),
             target.target_name()
         );
         project::write(&app, &[("build.omg", &manifest), ("main.omg", main)]);
