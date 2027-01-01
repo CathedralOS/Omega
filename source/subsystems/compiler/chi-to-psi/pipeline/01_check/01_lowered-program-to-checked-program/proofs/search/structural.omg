@@ -752,43 +752,35 @@ machine fill_order_fact_rows(
 machine by_ordering_escalation(
     storage: @|arena|::SymbolicPropArena,
     context: @|facts|::Known,
+    cache: @mutable |graph|::OrderScratch,
     goal: u32
 ) -> bool8
     reaches |vm|::OsPageMemory
 {
-    let fact_rows: @[|facts|::Fact] = |db|::as_slice::<|facts|::Fact>(@context.facts);
-    let outcome: bool8 = match !context.ready || fact_rows.length == 0u64 || fact_rows.length > 4096u64 {
+    let rows: @[|facts|::Fact] = |db|::as_slice::<|facts|::Fact>(@context.facts);
+    let current: bool8 = |graph|::orders_current(@$cache, context);
+    let outcome: bool8 = match !context.ready || rows.length == 0u64 || rows.length > 4096u64 {
         true -> false,
-        false ->
-            match |db|::allocate::<|ord_solver|::OrderFactRow>(fact_rows.length) {
-                |db|::CreateOutcome::<|ord_solver|::OrderFactRow>::Failed -> false,
-                |db|::CreateOutcome::<|ord_solver|::OrderFactRow>::Ok { buffer as rows_init } -> {
-                    mutable rows_buf: |db|::DynamicBuffer<|ord_solver|::OrderFactRow> = move rows_init;
-                    let sized: bool8 = |db|::ensure_len_zeroed_in_place::<|ord_solver|::OrderFactRow>(@mutable rows_buf, fact_rows.length);
-                    let proved: bool8 = match !sized || fact_rows.length > rows_buf.length {
-                        true -> false,
-                        false -> {
-                            fill_order_fact_rows(fact_rows, |db|::as_mut_slice::<|ord_solver|::OrderFactRow>(@mutable rows_buf), 0u64);
-                            match |cmp_solver|::comparison_scratch_create() {
-                                |cmp_solver|::ComparisonScratchCreateOutcome::Failed -> false,
-                                |cmp_solver|::ComparisonScratchCreateOutcome::Ok { scratch as cmp_init } -> {
-                                    mutable cmp_scratch: |cmp_solver|::ComparisonScratch = move cmp_init;
-                                    let cmp_res: |cmp_solver|::ComparisonOutcome = |cmp_solver|::compare_goal(
-                                        storage,
-                                        |db|::as_slice::<|ord_solver|::OrderFactRow>(@rows_buf),
-                                        goal,
-                                        @mutable cmp_scratch
-                                    );
-                                    |cmp_solver|::comparison_scratch_release(move cmp_scratch);
-                                    cmp_res.proved
-                                }
-                            }
+        false -> {
+            let ready: bool8 = match current && cache.index.premises.ready {
+                true -> true,
+                false -> {
+                    cache.index.premises.ready = false;
+                    |db|::clear::<|ord_solver|::OrderFactRow>(@mutable cache.index.premises.rows);
+                    let sized: bool8 = |db|::ensure_len_zeroed_in_place::<|ord_solver|::OrderFactRow>(@mutable cache.index.premises.rows, rows.length);
+                    match sized && rows.length <= cache.index.premises.rows.length {
+                        false -> false,
+                        true -> {
+                            fill_order_fact_rows(rows, |db|::as_mut_slice::<|ord_solver|::OrderFactRow>(@mutable cache.index.premises.rows), 0u64);
+                            |ord_solver|::prepare_facts(storage, @mutable cache.index.premises)
                         }
-                    };
-                    |db|::release::<|ord_solver|::OrderFactRow>(move rows_buf);
-                    proved
+                    }
                 }
-            }
+            };
+            let proved: bool8 = ready && |cmp_solver|::compare_goal(storage, @cache.index.premises, goal, @mutable cache.index.comparison).proved;
+            cache.index.premises.ready = current && ready;
+            proved
+        }
     };
     outcome
 }
@@ -944,7 +936,7 @@ machine scalar_consequence(
         |transport|::antisymmetry(storage, context, goal) -> established(ORDER, 0u32),
         |graph|::translated_fact_order(storage, context, @mutable worker.known, cache, goal, mode) -> established(ORDER, 0u32),
         !full -> Decision { .. },
-        |graph|::order_relation(kind) && by_ordering_escalation(@$storage, context, goal) -> established(ORDER, 0u32),
+        |graph|::order_relation(kind) && by_ordering_escalation(@$storage, context, cache, goal) -> established(ORDER, 0u32),
         (equality || kind == |arena|::PROP_NODE_MATH_EQUAL) && equivalent_integer_equality(storage, context, worker, cache, goal, mode) ->
             established(ORDER, 0u32),
         equality && equal_through_equations(storage, context, worker, goal) -> established(TRANSPORT, 0u32),

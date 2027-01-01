@@ -227,7 +227,7 @@ machine count_path_hops(
 
 public machine relation_bfs(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[|ord|::OrderFactRow],
+    facts: @|ord|::IndexedFacts,
     from_term: u32,
     to_term: u32,
     strict: bool8,
@@ -264,7 +264,7 @@ public machine relation_bfs(
 
     machine bfs_pop_loop(
         arena: @|sa|::SymbolicPropArena,
-        facts: @[|ord|::OrderFactRow],
+        facts: @|ord|::IndexedFacts,
         to_term: u32,
         need_strict: bool8,
         is_unsigned: bool8,
@@ -369,7 +369,7 @@ public machine relation_bfs(
 
     machine expand_from_term_shape(
         arena: @|sa|::SymbolicPropArena,
-        facts: @[|ord|::OrderFactRow],
+        facts: @|ord|::IndexedFacts,
         at_term: u32,
         at_strict: bool8,
         parent_idx: u32,
@@ -501,7 +501,7 @@ public machine relation_bfs(
 
     machine expand_from_facts(
         arena: @|sa|::SymbolicPropArena,
-        facts: @[|ord|::OrderFactRow],
+        facts: @|ord|::IndexedFacts,
         at_term: u32,
         at_strict: bool8,
         parent_idx: u32,
@@ -511,14 +511,14 @@ public machine relation_bfs(
         scratch: @mutable ComparisonScratch,
         entry_index: u64
     ) -> ComparisonOutcome
-        requires entry_index <= facts.length
-        terminates by facts.length - entry_index
+        requires entry_index <= facts.rows.length
+        terminates by facts.rows.length - entry_index
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: ComparisonOutcome = match entry_index >= facts.length {
+        let outcome: ComparisonOutcome = match entry_index >= facts.rows.length {
             true -> cmp_outcome_unproved(),
             false -> {
-                let row: |ord|::OrderFactRow = facts[entry_index];
+                let row: |ord|::OrderFactRow = |dynamic_buffer|::as_slice::<|ord|::OrderFactRow>(@facts.rows)[entry_index];
                 let src: u32 = |ord|::fact_source_or_index(row.source_id, entry_index);
                 let prop_looked: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, row.prop_id);
                 let step_hit: ComparisonOutcome = match prop_looked.found {
@@ -740,7 +740,7 @@ data BelowWorkFrame [copy] {
 
 public machine below_compound(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[|ord|::OrderFactRow],
+    facts: @|ord|::IndexedFacts,
     sub_term: u32,
     compound_term: u32,
     scratch: @mutable |ord|::OrderScratch
@@ -760,7 +760,7 @@ public machine below_compound(
 
     machine walk_below(
         arena: @|sa|::SymbolicPropArena,
-        facts: @[|ord|::OrderFactRow],
+        facts: @|ord|::IndexedFacts,
         sub_term: u32,
         work: @mutable [BelowWorkFrame],
         sp: u64,
@@ -860,7 +860,7 @@ public machine below_compound(
 
 machine upper_subterm_tail(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[|ord|::OrderFactRow],
+    facts: @|ord|::IndexedFacts,
     compound_term: u32,
     acc_found: bool8,
     acc_strict: bool8,
@@ -904,7 +904,7 @@ machine upper_subterm_tail(
 
 public machine upper_subterm(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[|ord|::OrderFactRow],
+    facts: @|ord|::IndexedFacts,
     compound_term: u32,
     scratch: @mutable |ord|::OrderScratch
 ) -> UpperSubtermOutcome
@@ -915,7 +915,7 @@ public machine upper_subterm(
 
 public machine compound_order_step(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[|ord|::OrderFactRow],
+    facts: @|ord|::IndexedFacts,
     at_term: u32,
     left_term: u32,
     right_term: u32,
@@ -959,7 +959,7 @@ public machine compound_order_step(
 
 public machine successor_order(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[|ord|::OrderFactRow],
+    facts: @|ord|::IndexedFacts,
     left_term: u32,
     right_term: u32
 ) -> ComparisonOutcome
@@ -998,7 +998,7 @@ public machine successor_order(
 
 public machine remainder_below_divisor(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[|ord|::OrderFactRow],
+    facts: @|ord|::IndexedFacts,
     left_term: u32,
     right_term: u32,
     order_scratch: @mutable |ord|::OrderScratch
@@ -1029,7 +1029,7 @@ public machine remainder_below_divisor(
 
 public machine saturating_subtract_order(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[|ord|::OrderFactRow],
+    facts: @|ord|::IndexedFacts,
     left_term: u32,
     right_term: u32,
     strict: bool8,
@@ -1069,7 +1069,7 @@ public machine saturating_subtract_order(
 
 public machine unsigned_difference_order(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[|ord|::OrderFactRow],
+    facts: @|ord|::IndexedFacts,
     left_term: u32,
     right_term: u32,
     strict: bool8,
@@ -1144,7 +1144,7 @@ public machine unsigned_difference_order(
 
 public machine compare_goal(
     arena: @|sa|::SymbolicPropArena,
-    facts: @[|ord|::OrderFactRow],
+    facts: @|ord|::IndexedFacts,
     goal_prop_id: u32,
     scratch: @mutable ComparisonScratch
 ) -> ComparisonOutcome
@@ -1182,7 +1182,7 @@ public machine compare_goal(
 
     machine compare_integer_terms(
         arena: @|sa|::SymbolicPropArena,
-        facts: @[|ord|::OrderFactRow],
+        facts: @|ord|::IndexedFacts,
         goal_prop_id: u32,
         left_term: u32,
         right_term: u32,

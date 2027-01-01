@@ -1,0 +1,132 @@
+// One recycled buffer holds a directory followed by immutable posting lists.
+// Index zero stores the bucket count and also serves as the end cursor.
+// Prepending preserves the caller's chosen traversal order. Every link
+// points to a smaller cursor, including when unrelated keys collide.
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+public data Link [copy] {
+    key: u64;
+    row: u64;
+    next: u64;
+}
+
+machine write(
+    rows: @mutable [Link],
+    slot: u64,
+    link: Link
+) {
+    match slot < rows.length {
+        true -> {
+            rows[slot] = link;
+        },
+        false -> {}
+    };
+}
+
+public machine reset(
+    index: @mutable |db|::DynamicBuffer<Link>,
+    count: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    |db|::clear::<Link>(index);
+    let buckets: u64 = (count *| 3u64) +| 1u64;
+    let sized: bool8 = |db|::ensure_len_zeroed_in_place::<Link>(index, buckets +| 1u64);
+    let ready: bool8 = sized && buckets < index.length;
+    match ready && index.length > 0u64 {
+        true -> {
+            write(|db|::as_mut_slice::<Link>(index), 0u64, Link { row: buckets,.. });
+        },
+        false -> {}
+    };
+    ready
+}
+
+machine bucket(
+    rows: @[Link],
+    key: u64
+) -> u64 {
+    let size: u64 = match rows.length > 0u64 {
+        true -> rows[0u64].row,
+        false -> 0u64
+    };
+    let mixed: u64 = (key ^ (key >> 32u64)) *% 11400714819323198485u64;
+    transition size > 0u64 {
+        true -> ((mixed ^ (mixed >> 29u64)) % size) +| 1u64,
+        false -> 0u64
+    }
+}
+
+public machine prepend(
+    index: @mutable |db|::DynamicBuffer<Link>,
+    key: u64,
+    row: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let slot: u64 = bucket(|db|::as_slice::<Link>(@$index), key);
+    let cursor: u64 = index.length;
+    let previous: u64 = match slot < index.length {
+        true -> |db|::as_slice::<Link>(@$index)[slot].next,
+        false -> 0u64
+    };
+    let saved: bool8 = slot != 0u64 && slot < cursor && |db|::push_in_place::<Link>(index, Link { key: key, row: row, next: previous });
+    match saved && slot < index.length {
+        true -> {
+            write(|db|::as_mut_slice::<Link>(index), slot, Link { next: cursor,.. });
+        },
+        false -> {}
+    };
+    saved
+}
+
+machine seek(
+    rows: @[Link],
+    key: u64,
+    cursor: u64
+) -> u64
+    terminates by cursor
+{
+    let link: Link = match cursor < rows.length {
+        true -> rows[cursor],
+        false -> Link { .. }
+    };
+    transition {
+        cursor == 0u64 || cursor >= rows.length -> 0u64,
+        link.key == key -> cursor,
+        link.next < cursor -> seek(rows, key, link.next),
+        _ -> 0u64
+    }
+}
+
+public machine first(
+    rows: @[Link],
+    key: u64
+) -> u64 {
+    let slot: u64 = bucket(rows, key);
+    transition slot != 0u64 && slot < rows.length {
+        true -> seek(rows, key, rows[slot].next),
+        false -> 0u64
+    }
+}
+
+public machine following(
+    rows: @[Link],
+    cursor: u64
+) -> u64 {
+    transition cursor != 0u64 && cursor < rows.length {
+        true -> seek(rows, rows[cursor].key, rows[cursor].next),
+        false -> 0u64
+    }
+}
+
+public machine position(
+    rows: @[Link],
+    cursor: u64
+) -> u64 {
+    transition cursor != 0u64 && cursor < rows.length {
+        true -> rows[cursor].row,
+        false -> 18446744073709551615u64
+    }
+}

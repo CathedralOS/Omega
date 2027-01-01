@@ -1413,24 +1413,46 @@ public machine test_p1_s06b_order_and_comparison_parity_twins()
                     let p_vw_def: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, vwrap, w_add);
                     let g_unfold_ok: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, v2, lit_20);
                     let g_unfold_bad: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, vwrap, lit_20);
+                    // The first reversed equality beats later definitions and non-strict
+                    // matches. Strict lookup must skip it and retain the explicit source.
+                    let reverse_definition: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, x_plus_1, v1);
+                    let later_definition: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, v1, lit_2);
+                    let strict_pair: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, v1, x_plus_1);
+                    let competing: [|ord|::OrderFactRow; 5] = [
+                        |ord|::OrderFactRow { prop_id: p_x_le_10, .. },
+                        |ord|::OrderFactRow { prop_id: reverse_definition, .. },
+                        |ord|::OrderFactRow { prop_id: later_definition, source_id: 31u32, .. },
+                        |ord|::OrderFactRow { prop_id: strict_pair, source_id: 72u32, .. },
+                        |ord|::OrderFactRow { prop_id: reverse_definition, source_id: 98u32, .. }
+                    ];
+                    let indexed: |ord|::IndexedFacts = |ord|::indexed_facts(@arena, @competing[..]);
+                    let chosen: |ord|::TermDefLookup = |ord|::find_value_definition(@arena, @indexed, v1);
+                    assert_true(chosen.found && chosen.rhs_term_id == x_plus_1 && chosen.source_id == 2u32);
+                    assert_true(|ord|::find_direct_prop_fact(@indexed, reverse_definition) == 2u32);
+                    assert_true(|ord|::find_scalar_order_fact(@arena, @indexed, v1, x_plus_1, false) == 2u32);
+                    assert_true(|ord|::find_scalar_order_fact(@arena, @indexed, v1, x_plus_1, true) == 72u32);
+                    assert_true(|ord|::find_scalar_order_fact(@arena, @indexed, x_plus_1, v1, true) == 0u32);
+                    |ord|::release_facts(move indexed);
                     let unfold_facts: [|ord|::OrderFactRow; 4] = [
                         |ord|::OrderFactRow { prop_id: p_x_le_10, source_id: 1u32, is_axiom: false },
                         |ord|::OrderFactRow { prop_id: p_v1_def, source_id: 2u32, is_axiom: true },
                         |ord|::OrderFactRow { prop_id: p_v2_def, source_id: 3u32, is_axiom: true },
                         |ord|::OrderFactRow { prop_id: p_vw_def, source_id: 4u32, is_axiom: true }
                     ];
+                    let indexed_unfold_facts: |ord|::IndexedFacts = |ord|::indexed_facts(@arena, @unfold_facts[..]);
                     let res_u_ok: |ord|::OrderProofOutcome = |ord|::unfolded_arithmetic_order(
                         @arena,
-                        @unfold_facts[..],
+                        @indexed_unfold_facts,
                         g_unfold_ok,
                         @mutable cmp_scratch.order_scratch
                     );
                     let res_u_bad: |ord|::OrderProofOutcome = |ord|::unfolded_arithmetic_order(
                         @arena,
-                        @unfold_facts[..],
+                        @indexed_unfold_facts,
                         g_unfold_bad,
                         @mutable cmp_scratch.order_scratch
                     );
+                    |ord|::release_facts(move indexed_unfold_facts);
                     assert_true(res_u_ok.proved && !res_u_bad.proved);
 
                     // 2. `summand_product_order` + `product_premise_order` positive & negative twins.
@@ -1459,20 +1481,32 @@ public machine test_p1_s06b_order_and_comparison_parity_twins()
                         |ord|::OrderFactRow { prop_id: p_2_le_k, source_id: 10u32, is_axiom: false },
                         |ord|::OrderFactRow { prop_id: p_acc_kn_le_lim, source_id: 11u32, is_axiom: false }
                     ];
-                    let res_sp_ok: |ord|::OrderProofOutcome = |ord|::summand_product_order(@arena, @prod_facts[..], g_sp_ok, @mutable cmp_scratch.order_scratch);
+                    let indexed_prod_facts: |ord|::IndexedFacts = |ord|::indexed_facts(@arena, @prod_facts[..]);
+                    let res_sp_ok: |ord|::OrderProofOutcome = |ord|::summand_product_order(
+                        @arena,
+                        @indexed_prod_facts,
+                        g_sp_ok,
+                        @mutable cmp_scratch.order_scratch
+                    );
                     let res_sp_bad: |ord|::OrderProofOutcome = |ord|::summand_product_order(
                         @arena,
-                        @prod_facts[..],
+                        @indexed_prod_facts,
                         g_sp_bad,
                         @mutable cmp_scratch.order_scratch
                     );
-                    let res_pp_ok: |ord|::OrderProofOutcome = |ord|::product_premise_order(@arena, @prod_facts[..], g_pp_ok, @mutable cmp_scratch.order_scratch);
+                    let res_pp_ok: |ord|::OrderProofOutcome = |ord|::product_premise_order(
+                        @arena,
+                        @indexed_prod_facts,
+                        g_pp_ok,
+                        @mutable cmp_scratch.order_scratch
+                    );
                     let res_pp_bad: |ord|::OrderProofOutcome = |ord|::product_premise_order(
                         @arena,
-                        @prod_facts[..],
+                        @indexed_prod_facts,
                         g_pp_bad,
                         @mutable cmp_scratch.order_scratch
                     );
+                    |ord|::release_facts(move indexed_prod_facts);
                     assert_true(res_sp_ok.proved && !res_sp_bad.proved && res_pp_ok.proved && !res_pp_bad.proved);
 
                     // 3. `mathematical_transitive_order` positive (`a < m <= lim => a < lim`) + negative (non-strict for `<`).
@@ -1488,18 +1522,22 @@ public machine test_p1_s06b_order_and_comparison_parity_twins()
                         |ord|::OrderFactRow { prop_id: p_n_le_k, source_id: 22u32, is_axiom: false },
                         |ord|::OrderFactRow { prop_id: p_k_le_lim, source_id: 23u32, is_axiom: false }
                     ];
+                    let indexed_tr_ok_facts: |ord|::IndexedFacts = |ord|::indexed_facts(@arena, @tr_ok_facts[..]);
                     let res_tr_ok: |ord|::OrderProofOutcome = |ord|::mathematical_transitive_order(
                         @arena,
-                        @tr_ok_facts[..],
+                        @indexed_tr_ok_facts,
                         g_tr_lt,
                         @mutable cmp_scratch.order_scratch
                     );
+                    |ord|::release_facts(move indexed_tr_ok_facts);
+                    let indexed_tr_bad_facts: |ord|::IndexedFacts = |ord|::indexed_facts(@arena, @tr_bad_facts[..]);
                     let res_tr_bad: |ord|::OrderProofOutcome = |ord|::mathematical_transitive_order(
                         @arena,
-                        @tr_bad_facts[..],
+                        @indexed_tr_bad_facts,
                         g_tr_lt,
                         @mutable cmp_scratch.order_scratch
                     );
+                    |ord|::release_facts(move indexed_tr_bad_facts);
                     assert_true(res_tr_ok.proved && !res_tr_bad.proved);
 
                     // 4. `translated_exact_math_order` positive (subtract antitonicity: x <= y && d <= c => (x - c) <= (y - d))
@@ -1526,18 +1564,22 @@ public machine test_p1_s06b_order_and_comparison_parity_twins()
                         |ord|::OrderFactRow { prop_id: p_v1_sub, source_id: 32u32, is_axiom: true },
                         |ord|::OrderFactRow { prop_id: p_v2_sub, source_id: 33u32, is_axiom: true }
                     ];
+                    let indexed_tx_ok_facts: |ord|::IndexedFacts = |ord|::indexed_facts(@arena, @tx_ok_facts[..]);
                     let res_tx_ok: |ord|::OrderProofOutcome = |ord|::translated_exact_math_order(
                         @arena,
-                        @tx_ok_facts[..],
+                        @indexed_tx_ok_facts,
                         g_tx_le,
                         @mutable cmp_scratch.order_scratch
                     );
+                    |ord|::release_facts(move indexed_tx_ok_facts);
+                    let indexed_tx_bad_facts: |ord|::IndexedFacts = |ord|::indexed_facts(@arena, @tx_bad_facts[..]);
                     let res_tx_bad: |ord|::OrderProofOutcome = |ord|::translated_exact_math_order(
                         @arena,
-                        @tx_bad_facts[..],
+                        @indexed_tx_bad_facts,
                         g_tx_le,
                         @mutable cmp_scratch.order_scratch
                     );
+                    |ord|::release_facts(move indexed_tx_bad_facts);
                     assert_true(res_tx_ok.proved && !res_tx_bad.proved);
 
                     // 5. `comparison.omg`: `below_compound`, `upper_subterm`, `compound_order_step`
@@ -1548,13 +1590,17 @@ public machine test_p1_s06b_order_and_comparison_parity_twins()
                     let p_cmp_pos: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, u_add_xc, u_sub_y1);
                     let g_cmp_pos: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, vx, vy);
                     let cmp_pos_facts: [|ord|::OrderFactRow; 1] = [|ord|::OrderFactRow { prop_id: p_cmp_pos, source_id: 40u32, is_axiom: false }];
-                    let res_cmp_pos: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @cmp_pos_facts[..], g_cmp_pos, @mutable cmp_scratch);
+                    let indexed_cmp_pos_facts: |ord|::IndexedFacts = |ord|::indexed_facts(@arena, @cmp_pos_facts[..]);
+                    let res_cmp_pos: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @indexed_cmp_pos_facts, g_cmp_pos, @mutable cmp_scratch);
+                    |ord|::release_facts(move indexed_cmp_pos_facts);
 
                     let s_add_xc: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_EXACT_ADD, sx_i64, sc_i64, i64_int);
                     let p_cmp_neg: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, s_add_xc, sy_i64);
                     let g_cmp_neg: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, sx_i64, sy_i64);
                     let cmp_neg_facts: [|ord|::OrderFactRow; 1] = [|ord|::OrderFactRow { prop_id: p_cmp_neg, source_id: 41u32, is_axiom: false }];
-                    let res_cmp_neg: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @cmp_neg_facts[..], g_cmp_neg, @mutable cmp_scratch);
+                    let indexed_cmp_neg_facts: |ord|::IndexedFacts = |ord|::indexed_facts(@arena, @cmp_neg_facts[..]);
+                    let res_cmp_neg: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @indexed_cmp_neg_facts, g_cmp_neg, @mutable cmp_scratch);
+                    |ord|::release_facts(move indexed_cmp_neg_facts);
                     assert_true(res_cmp_pos.proved && !res_cmp_neg.proved);
 
                     |cmp|::comparison_scratch_release(move cmp_scratch);
@@ -1650,7 +1696,8 @@ public machine test_shift_left_and_remainder_interval_twins()
                     let shl_1_and: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_SHIFT_LEFT, m_1, m_and);
                     let g_p1: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, shl_1_and, u64_max_m);
                     let f_p1: [|ord|::OrderFactRow; 1] = [|ord|::OrderFactRow { prop_id: eq_and, source_id: 1u32, is_axiom: true }];
-                    let r_p1: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @f_p1[..], g_p1, @mutable cmp_scratch);
+                    let indexed_f_p1: |ord|::IndexedFacts = |ord|::indexed_facts(@arena, @f_p1[..]);
+                    let r_p1: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @indexed_f_p1, g_p1, @mutable cmp_scratch);
                     assert_true(r_p1.proved);
 
                     // P2: `vrem == (vx % 64)` -> `1 << vrem <= u64::MAX` PROVED.
@@ -1659,13 +1706,16 @@ public machine test_shift_left_and_remainder_interval_twins()
                     let shl_1_rem: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_SHIFT_LEFT, m_1, m_rem);
                     let g_p2: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, shl_1_rem, u64_max_m);
                     let f_p2: [|ord|::OrderFactRow; 1] = [|ord|::OrderFactRow { prop_id: eq_rem, source_id: 2u32, is_axiom: true }];
-                    let r_p2: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @f_p2[..], g_p2, @mutable cmp_scratch);
+                    let indexed_f_p2: |ord|::IndexedFacts = |ord|::indexed_facts(@arena, @f_p2[..]);
+                    let r_p2: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @indexed_f_p2, g_p2, @mutable cmp_scratch);
+                    |ord|::release_facts(move indexed_f_p2);
                     assert_true(r_p2.proved);
 
                     // N1: `vand == (vx & 63)` -> `2 << vand <= u64::MAX` MUST NOT BE PROVED.
                     let shl_2_and: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_SHIFT_LEFT, m_2, m_and);
                     let g_n1: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, shl_2_and, u64_max_m);
-                    let r_n1: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @f_p1[..], g_n1, @mutable cmp_scratch);
+                    let r_n1: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @indexed_f_p1, g_n1, @mutable cmp_scratch);
+                    |ord|::release_facts(move indexed_f_p1);
                     assert_true(!r_n1.proved);
 
                     // N2: signed `svrem == (sx % 64i64)` without `sx >= 0` -> `1 << svrem <= u64::MAX` MUST NOT BE PROVED.
@@ -1674,7 +1724,9 @@ public machine test_shift_left_and_remainder_interval_twins()
                     let shl_1_srem: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_SHIFT_LEFT, m_1, m_srem);
                     let g_n2: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, shl_1_srem, u64_max_m);
                     let f_n2: [|ord|::OrderFactRow; 1] = [|ord|::OrderFactRow { prop_id: eq_srem, source_id: 3u32, is_axiom: true }];
-                    let r_n2: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @f_n2[..], g_n2, @mutable cmp_scratch);
+                    let indexed_f_n2: |ord|::IndexedFacts = |ord|::indexed_facts(@arena, @f_n2[..]);
+                    let r_n2: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @indexed_f_n2, g_n2, @mutable cmp_scratch);
+                    |ord|::release_facts(move indexed_f_n2);
                     assert_true(!r_n2.proved);
 
                     |cmp|::comparison_scratch_release(move cmp_scratch);
@@ -1765,14 +1817,17 @@ public machine test_carrier_bound_exact_offset_u64_twins()
                     let x_plus_1_exact: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_EXACT_ADD, vx, lit_1u, u64_int);
                     let p_exact_lt: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, x_plus_1_exact, vlim);
                     let f_p1: [|ord|::OrderFactRow; 1] = [|ord|::OrderFactRow { prop_id: p_exact_lt, source_id: 1u32, is_axiom: true }];
-                    let r_p1: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @f_p1[..], g_add2_u64, @mutable cmp_scratch);
+                    let indexed_f_p1: |ord|::IndexedFacts = |ord|::indexed_facts(@arena, @f_p1[..]);
+                    let r_p1: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @indexed_f_p1, g_add2_u64, @mutable cmp_scratch);
                     assert_true(r_p1.proved);
 
                     // P2: math `embed(vx) + 1 < embed(vlim)` -> `embed(vx) + 2 <= u64::MAX` PROVED.
                     let m_x_plus_1: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_ADD, m_x, m_1);
                     let p_math_lt: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_THAN, m_x_plus_1, m_lim);
                     let f_p2: [|ord|::OrderFactRow; 1] = [|ord|::OrderFactRow { prop_id: p_math_lt, source_id: 2u32, is_axiom: true }];
-                    let r_p2: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @f_p2[..], g_add2_u64, @mutable cmp_scratch);
+                    let indexed_f_p2: |ord|::IndexedFacts = |ord|::indexed_facts(@arena, @f_p2[..]);
+                    let r_p2: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @indexed_f_p2, g_add2_u64, @mutable cmp_scratch);
+                    |ord|::release_facts(move indexed_f_p2);
                     assert_true(r_p2.proved);
 
                     // P3: 1-hop `vy == vx + 1u64 && vy < vlim` -> `embed(vx) + 2 <= u64::MAX` PROVED.
@@ -1782,7 +1837,9 @@ public machine test_carrier_bound_exact_offset_u64_twins()
                         |ord|::OrderFactRow { prop_id: p_y_eq, source_id: 3u32, is_axiom: true },
                         |ord|::OrderFactRow { prop_id: p_y_lt, source_id: 4u32, is_axiom: true }
                     ];
-                    let r_p3: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @f_p3[..], g_add2_u64, @mutable cmp_scratch);
+                    let indexed_f_p3: |ord|::IndexedFacts = |ord|::indexed_facts(@arena, @f_p3[..]);
+                    let r_p3: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @indexed_f_p3, g_add2_u64, @mutable cmp_scratch);
+                    |ord|::release_facts(move indexed_f_p3);
                     assert_true(r_p3.proved);
 
                     // P4: lower-bound symmetry `slow < (sx - 1i64)` -> `i64::MIN + 2 <= embed(sx)` PROVED.
@@ -1790,24 +1847,31 @@ public machine test_carrier_bound_exact_offset_u64_twins()
                     let p_low_lt: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, slow, sx_minus_1);
                     let g_low: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, i64_min_plus2_m, m_sx);
                     let f_p4: [|ord|::OrderFactRow; 1] = [|ord|::OrderFactRow { prop_id: p_low_lt, source_id: 5u32, is_axiom: true }];
-                    let r_p4: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @f_p4[..], g_low, @mutable cmp_scratch);
+                    let indexed_f_p4: |ord|::IndexedFacts = |ord|::indexed_facts(@arena, @f_p4[..]);
+                    let r_p4: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @indexed_f_p4, g_low, @mutable cmp_scratch);
+                    |ord|::release_facts(move indexed_f_p4);
                     assert_true(r_p4.proved);
 
                     // N1 (fail-closed): only `vx < vlim` -> `embed(vx) + 2 <= u64::MAX` MUST NOT BE PROVED.
                     let p_x_lt_lim: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, vx, vlim);
                     let f_n1: [|ord|::OrderFactRow; 1] = [|ord|::OrderFactRow { prop_id: p_x_lt_lim, source_id: 6u32, is_axiom: true }];
-                    let r_n1: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @f_n1[..], g_add2_u64, @mutable cmp_scratch);
+                    let indexed_f_n1: |ord|::IndexedFacts = |ord|::indexed_facts(@arena, @f_n1[..]);
+                    let r_n1: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @indexed_f_n1, g_add2_u64, @mutable cmp_scratch);
+                    |ord|::release_facts(move indexed_f_n1);
                     assert_true(!r_n1.proved);
 
                     // N2 (fail-closed): wrapping `(vx +% 1u64) < vlim` -> `embed(vx) + 2 <= u64::MAX` MUST NOT BE PROVED.
                     let x_plus_1_wrap: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_WRAPPING_ADD, vx, lit_1u, u64_int);
                     let p_wrap_lt: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, x_plus_1_wrap, vlim);
                     let f_n2: [|ord|::OrderFactRow; 1] = [|ord|::OrderFactRow { prop_id: p_wrap_lt, source_id: 7u32, is_axiom: true }];
-                    let r_n2: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @f_n2[..], g_add2_u64, @mutable cmp_scratch);
+                    let indexed_f_n2: |ord|::IndexedFacts = |ord|::indexed_facts(@arena, @f_n2[..]);
+                    let r_n2: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @indexed_f_n2, g_add2_u64, @mutable cmp_scratch);
+                    |ord|::release_facts(move indexed_f_n2);
                     assert_true(!r_n2.proved);
 
                     // N3 (fail-closed): `(vx + 1u64) < vlim` -> `embed(vx) + 3 <= u64::MAX` MUST NOT BE PROVED.
-                    let r_n3: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @f_p1[..], g_add3_u64, @mutable cmp_scratch);
+                    let r_n3: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @indexed_f_p1, g_add3_u64, @mutable cmp_scratch);
+                    |ord|::release_facts(move indexed_f_p1);
                     assert_true(!r_n3.proved);
 
                     |cmp|::comparison_scratch_release(move cmp_scratch);
@@ -1869,9 +1933,12 @@ public machine test_wide_product_bounds()
                     let overflow: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_MULTIPLY, operand, excessive);
                     let safe_goal: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, product, maximum);
                     let unsafe_goal: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, overflow, maximum);
-                    let safe: |ord|::OrderProofOutcome = |ord|::prove_order_goal(@arena, @facts[..], safe_goal, @mutable scratch);
-                    let unsafe_product: |ord|::OrderProofOutcome = |ord|::prove_order_goal(@arena, @facts[..], unsafe_goal, @mutable scratch);
-                    let unbounded: |ord|::OrderProofOutcome = |ord|::prove_order_goal(@arena, @facts[0u64..0u64], safe_goal, @mutable scratch);
+                    let indexed_facts: |ord|::IndexedFacts = |ord|::indexed_facts(@arena, @facts[..]);
+                    let safe: |ord|::OrderProofOutcome = |ord|::prove_order_goal(@arena, @indexed_facts, safe_goal, @mutable scratch);
+                    let unsafe_product: |ord|::OrderProofOutcome = |ord|::prove_order_goal(@arena, @indexed_facts, unsafe_goal, @mutable scratch);
+                    let indexed_facts_prefix: |ord|::IndexedFacts = |ord|::indexed_facts(@arena, @facts[0u64..0u64]);
+                    let unbounded: |ord|::OrderProofOutcome = |ord|::prove_order_goal(@arena, @indexed_facts_prefix, safe_goal, @mutable scratch);
+                    |ord|::release_facts(move indexed_facts_prefix);
                     let denominator: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 2u32, scalar_type);
                     let zero: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, carrier, 0u64, false);
                     let positive: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, zero, denominator);
@@ -1890,9 +1957,13 @@ public machine test_wide_product_bounds()
                     let twice: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_MULTIPLY, remainder, two);
                     let rounding_goal: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, rounded, maximum);
                     let twice_goal: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, twice, maximum);
-                    let rounding: |ord|::OrderProofOutcome = |ord|::prove_order_goal(@arena, @guards[..], rounding_goal, @mutable scratch);
-                    let doubling: |ord|::OrderProofOutcome = |ord|::prove_order_goal(@arena, @guards[..], twice_goal, @mutable scratch);
-                    let missing_guard: |ord|::OrderProofOutcome = |ord|::prove_order_goal(@arena, @guards[0u64..2u64], rounding_goal, @mutable scratch);
+                    let indexed_guards: |ord|::IndexedFacts = |ord|::indexed_facts(@arena, @guards[..]);
+                    let rounding: |ord|::OrderProofOutcome = |ord|::prove_order_goal(@arena, @indexed_guards, rounding_goal, @mutable scratch);
+                    let doubling: |ord|::OrderProofOutcome = |ord|::prove_order_goal(@arena, @indexed_guards, twice_goal, @mutable scratch);
+                    |ord|::release_facts(move indexed_guards);
+                    let indexed_guards_prefix: |ord|::IndexedFacts = |ord|::indexed_facts(@arena, @guards[0u64..2u64]);
+                    let missing_guard: |ord|::OrderProofOutcome = |ord|::prove_order_goal(@arena, @indexed_guards_prefix, rounding_goal, @mutable scratch);
+                    |ord|::release_facts(move indexed_guards_prefix);
                     assert_true(rounding.proved && doubling.proved && !missing_guard.proved);
                     let scaled: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 3u32, scalar_type);
                     let factor: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, carrier, 10000u64, false);
@@ -1911,8 +1982,11 @@ public machine test_wide_product_bounds()
                     let scaled_value: u32 = |sa|::symbolic_arena_intern_math_value(@mutable arena, carrier, 3u32);
                     let increment: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_ADD, scaled_value, one);
                     let increment_goal: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, increment, maximum);
-                    let increment_safe: |ord|::OrderProofOutcome = |ord|::prove_order_goal(@arena, @with_definition[..], increment_goal, @mutable scratch);
-                    let undefined_value: |ord|::OrderProofOutcome = |ord|::prove_order_goal(@arena, @facts[..], increment_goal, @mutable scratch);
+                    let indexed_with_definition: |ord|::IndexedFacts = |ord|::indexed_facts(@arena, @with_definition[..]);
+                    let increment_safe: |ord|::OrderProofOutcome = |ord|::prove_order_goal(@arena, @indexed_with_definition, increment_goal, @mutable scratch);
+                    |ord|::release_facts(move indexed_with_definition);
+                    let undefined_value: |ord|::OrderProofOutcome = |ord|::prove_order_goal(@arena, @indexed_facts, increment_goal, @mutable scratch);
+                    |ord|::release_facts(move indexed_facts);
                     assert_true(increment_safe.proved && !undefined_value.proved);
                     |ord|::order_scratch_release(move scratch);
                     |sa|::symbolic_arena_release(move arena);

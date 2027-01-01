@@ -722,7 +722,8 @@ public machine test_order_carrier_and_difference_descent_twins()
 
                     // Positive 1: `difference_pair_order` proves `unit_count - next_in < unit_count - in_offset`.
                     let goal_desc: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_THAN, m_after, m_before);
-                    let res_desc: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @facts_pos[..], goal_desc, @mutable scratch);
+                    let indexed_facts_pos: |ord|::IndexedFacts = |ord|::indexed_facts(@arena, @facts_pos[..]);
+                    let res_desc: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @indexed_facts_pos, goal_desc, @mutable scratch);
                     require_true(res_desc.proved && res_desc.rule == |cmp|::CMP_RULE_DELEGATED_ORDER);
 
                     // Negative twin 1: non-strict `in_offset <= next_in` must NOT prove strict descent `<`!
@@ -735,29 +736,32 @@ public machine test_order_carrier_and_difference_descent_twins()
                             is_axiom: false
                         }
                     ];
-                    let res_desc_neg: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @facts_nonstrict[..], goal_desc, @mutable scratch);
+                    let indexed_facts_nonstrict: |ord|::IndexedFacts = |ord|::indexed_facts(@arena, @facts_nonstrict[..]);
+                    let res_desc_neg: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @indexed_facts_nonstrict, goal_desc, @mutable scratch);
+                    |ord|::release_facts(move indexed_facts_nonstrict);
                     require_true(!res_desc_neg.proved);
 
                     // Positive 2: `carrier_order` lifts `v_cur < v_next` to `m_cur < m_next`.
                     let goal_lift: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_THAN, m_cur, m_next);
-                    let res_lift: |ord|::OrderProofOutcome = |ord|::carrier_order(@arena, @facts_pos[..], goal_lift);
+                    let res_lift: |ord|::OrderProofOutcome = |ord|::carrier_order(@arena, @indexed_facts_pos, goal_lift);
                     require_true(res_lift.proved && res_lift.rule == |ord|::ORDER_RULE_CARRIER_LIFT);
 
                     // Positive 3: `order_through_cast` proves `widen(u16->u64, small) <= widen(u16->u64, big)`.
                     let w_small: u32 = |sa|::symbolic_arena_intern_scalar_unary(@mutable arena, |st|::SCALAR_KIND_INTEGER_WIDEN, v_small16, u16_int, u64_int);
                     let w_big: u32 = |sa|::symbolic_arena_intern_scalar_unary(@mutable arena, |st|::SCALAR_KIND_INTEGER_WIDEN, v_big16, u16_int, u64_int);
                     let goal_widen: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, w_small, w_big);
-                    let res_widen: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @facts_pos[..], goal_widen, @mutable scratch);
+                    let res_widen: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @indexed_facts_pos, goal_widen, @mutable scratch);
                     require_true(res_widen.proved);
 
                     // Negative twin 3: reverse cast order `widen(big) < widen(small)` must fail closed!
                     let goal_widen_bad: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, w_big, w_small);
-                    let res_widen_bad: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @facts_pos[..], goal_widen_bad, @mutable scratch);
+                    let res_widen_bad: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @indexed_facts_pos, goal_widen_bad, @mutable scratch);
                     require_true(!res_widen_bad.proved);
 
                     // Negative twin 4: mismatched carriers (`u16 <= u64`) must fail closed!
                     let goal_mismatch: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v_small16, v_count);
-                    let res_mismatch: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @facts_pos[..], goal_mismatch, @mutable scratch);
+                    let res_mismatch: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @indexed_facts_pos, goal_mismatch, @mutable scratch);
+                    |ord|::release_facts(move indexed_facts_pos);
                     require_true(!res_mismatch.proved);
 
                     |cmp|::comparison_scratch_release(move scratch);
@@ -844,44 +848,46 @@ public machine test_comparison_bfs_arith_and_fail_closed_twins()
 
                     // Positive 1: multi-hop BFS `a < d` (3 hops: a <= b == c < d).
                     let goal_ad: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, v_a, v_d);
-                    let res_ad: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @facts[..], goal_ad, @mutable scratch);
+                    let indexed_facts: |ord|::IndexedFacts = |ord|::indexed_facts(@arena, @facts[..]);
+                    let res_ad: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @indexed_facts, goal_ad, @mutable scratch);
                     require_true(res_ad.proved && res_ad.rule == |cmp|::CMP_RULE_RELATION_BFS && res_ad.step_count == 3u32);
 
                     // Negative twin 1: reverse `d <= a` MUST fail closed!
                     let goal_da: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v_d, v_a);
-                    require_true(!|cmp|::compare_goal(@arena, @facts[..], goal_da, @mutable scratch).proved);
+                    require_true(!|cmp|::compare_goal(@arena, @indexed_facts, goal_da, @mutable scratch).proved);
 
                     // Positive 2: exact add `a < v_exact` proved.
                     let goal_a_lt_ex: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, v_a, v_exact);
-                    require_true(|cmp|::compare_goal(@arena, @facts[..], goal_a_lt_ex, @mutable scratch).proved);
+                    require_true(|cmp|::compare_goal(@arena, @indexed_facts, goal_a_lt_ex, @mutable scratch).proved);
 
                     // Negative twin 2: wrapping add `a <= v_wrap` MUST fail closed!
                     let goal_a_le_wrap: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v_a, v_wrap);
-                    require_true(!|cmp|::compare_goal(@arena, @facts[..], goal_a_le_wrap, @mutable scratch).proved);
+                    require_true(!|cmp|::compare_goal(@arena, @indexed_facts, goal_a_le_wrap, @mutable scratch).proved);
 
                     // Positive 3: unsigned mask `(a & 255) <= 255` and `(a & 255) < d`.
                     let goal_mask_255: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, t_mask, c_mask);
                     let goal_mask_d: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, t_mask, v_d);
-                    require_true(|cmp|::compare_goal(@arena, @facts[..], goal_mask_255, @mutable scratch).proved);
-                    require_true(|cmp|::compare_goal(@arena, @facts[..], goal_mask_d, @mutable scratch).proved);
+                    require_true(|cmp|::compare_goal(@arena, @indexed_facts, goal_mask_255, @mutable scratch).proved);
+                    require_true(|cmp|::compare_goal(@arena, @indexed_facts, goal_mask_d, @mutable scratch).proved);
 
                     // Positive 4: unsigned remainder `(a % div) < div`.
                     let goal_rem: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, t_rem, v_div);
-                    require_true(|cmp|::compare_goal(@arena, @facts[..], goal_rem, @mutable scratch).proved);
+                    require_true(|cmp|::compare_goal(@arena, @indexed_facts, goal_rem, @mutable scratch).proved);
 
                     // Negative twin 4: remainder with unguarded divisor `b` MUST fail closed!
                     let t_rem_bad: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_EXACT_REMAINDER, v_a, v_b, u64_int);
                     let goal_rem_bad: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, t_rem_bad, v_b);
-                    require_true(!|cmp|::compare_goal(@arena, @facts[..], goal_rem_bad, @mutable scratch).proved);
+                    require_true(!|cmp|::compare_goal(@arena, @indexed_facts, goal_rem_bad, @mutable scratch).proved);
 
                     // Positive 5: saturating sub `(d -| 1) <= d`.
                     let goal_sat_le: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, t_sat_sub, v_d);
-                    require_true(|cmp|::compare_goal(@arena, @facts[..], goal_sat_le, @mutable scratch).proved);
+                    require_true(|cmp|::compare_goal(@arena, @indexed_facts, goal_sat_le, @mutable scratch).proved);
 
                     // Negative twin 5: `(a -| 1) < a` MUST fail closed when `a` could be `0`!
                     let t_sat_zero: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_SATURATING_SUBTRACT, v_a, c_one, u64_int);
                     let goal_sat_zero_lt: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, t_sat_zero, v_a);
-                    require_true(!|cmp|::compare_goal(@arena, @facts[..], goal_sat_zero_lt, @mutable scratch).proved);
+                    require_true(!|cmp|::compare_goal(@arena, @indexed_facts, goal_sat_zero_lt, @mutable scratch).proved);
+                    |ord|::release_facts(move indexed_facts);
 
                     |cmp|::comparison_scratch_release(move scratch);
                     |sa|::symbolic_arena_release(move arena);
@@ -1313,11 +1319,13 @@ public machine test_w3a_bitwise_cast_math_nowrap_and_mul_twins()
                     ];
                     let g_nested_cast: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, w2_a, w2_b);
                     let g_nested_cast_bad: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, w2_b, w2_a);
-                    require_true(|ord|::order_through_cast(@arena, @ord_facts[..], g_nested_cast).proved);
-                    require_true(!|ord|::order_through_cast(@arena, @ord_facts[..], g_nested_cast_bad).proved);
+                    let indexed_ord_facts: |ord|::IndexedFacts = |ord|::indexed_facts(@arena, @ord_facts[..]);
+                    require_true(|ord|::order_through_cast(@arena, @indexed_ord_facts, g_nested_cast).proved);
+                    require_true(!|ord|::order_through_cast(@arena, @indexed_ord_facts, g_nested_cast_bad).proved);
 
                     match |ord|::order_scratch_create() {
                         |ord|::OrderScratchCreateOutcome::Failed -> {
+                            |ord|::release_facts(move indexed_ord_facts);
                             |trail|::trail_release(move state);
                             |sa|::symbolic_arena_release(move arena);
                             crash Trap;
@@ -1325,9 +1333,12 @@ public machine test_w3a_bitwise_cast_math_nowrap_and_mul_twins()
                         |ord|::OrderScratchCreateOutcome::Ok { scratch as ord_s_init } -> {
                             mutable ord_s: |ord|::OrderScratch = move ord_s_init;
                             let g_mul_pos: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v_ma, v_mp);
-                            require_true(|ord|::exact_arithmetic_order(@arena, @ord_facts[..], g_mul_pos, @mutable ord_s).proved);
+                            require_true(|ord|::exact_arithmetic_order(@arena, @indexed_ord_facts, g_mul_pos, @mutable ord_s).proved);
+                            |ord|::release_facts(move indexed_ord_facts);
                             let ord_facts_no_ge1: [|ord|::OrderFactRow; 1] = [|ord|::OrderFactRow { prop_id: f_mp_def, source_id: 4u32, is_axiom: true }];
-                            require_true(!|ord|::exact_arithmetic_order(@arena, @ord_facts_no_ge1[..], g_mul_pos, @mutable ord_s).proved);
+                            let indexed_ord_facts_no_ge1: |ord|::IndexedFacts = |ord|::indexed_facts(@arena, @ord_facts_no_ge1[..]);
+                            require_true(!|ord|::exact_arithmetic_order(@arena, @indexed_ord_facts_no_ge1, g_mul_pos, @mutable ord_s).proved);
+                            |ord|::release_facts(move indexed_ord_facts_no_ge1);
                             |ord|::order_scratch_release(move ord_s);
                         }
                     };
