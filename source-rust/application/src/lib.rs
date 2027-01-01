@@ -21,5 +21,8 @@ pub mod build;
 #[path = "execution/observation.rs"]
 pub mod observation;
 
+#[path = "execution/provider_loader.rs"]
+pub mod provider_loader;
+
 #[path = "stdlib_bundle.rs"]
 pub mod stdlib_bundle;

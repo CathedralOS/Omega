@@ -350,6 +350,7 @@ impl<'m, 'g> Permissions<'_, 'm, 'g> {
                         if header
                             .reach_beyond_owning_supply()
                             .all(|service| self.module.is_core_operand_bounded_service(service))
+                            || crate::hosted_compiler_invocation(self.module, header).is_some()
                 )
             {
                 // A direct native call or a provider requirement can still

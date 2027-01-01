@@ -17,12 +17,13 @@ ProviderInstallationAccess satisfies |layout|::AccessPolicy {
     machine plan(
         schema: |reflect|::TypeSchema
     ) -> |layout|::AccessPlan
-        reaches none {
+        reaches none
+    {
         mutable plan: |layout|::AccessPlan = |access|::new_plan(
             @schema,
             |layout|::Issuance::Only { routes: [|reflect|::callable(ProviderLoader::load_provider)] }
         );
-        |access|::allow_writers(@mutable plan, |reflect|::field(ProviderInstallation::handle), []);
+        |access|::allow_writers(@mutable plan, |reflect|::field(ProviderInstallation::handle), [|reflect|::callable(replace)]);
         |access|::allow_readers(@mutable plan, |reflect|::field(ProviderInstallation::handle), []);
         plan
     }
@@ -59,6 +60,19 @@ public boundary trait ProviderLoader<R> {
 public machine get<'owner, R>(
     provider: @'owner Provider<R>
 ) -> @'owner R
-    reaches none {
+    reaches none
+{
     @provider.storage.operations
+}
+
+// Replaces an owned `Provider<R>` slot sequentially with a newly admitted
+// `Provider<R>` once all dependent borrows and extracted callables from the
+// prior provider have ended.
+public machine replace<R>(
+    slot: @mutable Provider<R>,
+    replacement: Provider<R>
+)
+    reaches none
+{
+    $slot = move replacement;
 }
