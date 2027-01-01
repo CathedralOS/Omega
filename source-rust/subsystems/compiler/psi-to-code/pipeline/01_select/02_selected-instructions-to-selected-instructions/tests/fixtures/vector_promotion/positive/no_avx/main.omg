@@ -9,7 +9,8 @@ public machine main()
 {
     let values: [u64; 2] = rotate([4294967297u64, 8589934595u64], 3u64);
     let scaled: f64 = scale(1.25f64, 3u64);
-    transition scaled == 10.0f64 && values[0] == 8589934598u64 && values[1] == 4294967300u64 {
+    let combined: f64 = reused(6.0f64, 2.0f64);
+    transition scaled == 10.0f64 && combined == 27.0f64 && values[0] == 8589934598u64 && values[1] == 4294967300u64 {
         true -> {},
         false -> {
             crash Trap;
@@ -39,4 +40,15 @@ machine scale(
         true -> scale(value * 2.0f64, remaining - 1u64),
         false -> value
     }
+}
+
+machine reused(
+    left: f64,
+    right: f64
+) -> f64 {
+    let sum: f64 = left + right;
+    let diff: f64 = left - right;
+    let prod: f64 = left * right;
+    let quot: f64 = left / right;
+    (sum + diff) + (prod + quot)
 }

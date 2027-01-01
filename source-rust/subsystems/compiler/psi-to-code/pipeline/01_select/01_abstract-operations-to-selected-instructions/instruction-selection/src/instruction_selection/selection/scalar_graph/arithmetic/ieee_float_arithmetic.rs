@@ -60,6 +60,7 @@ pub(crate) struct NativeFloatRegKeys {
     pub(crate) materialize_imm_key: Option<RegisterConstraintKey>,
     pub(crate) compare_flags_key: Option<RegisterConstraintKey>,
     pub(crate) copy_float64_key: Option<RegisterConstraintKey>,
+    pub(crate) binary_ties_left: bool,
     pub(crate) max_live_gpr_shadows: usize, // Cap on cached GPR->FP shadows in `LiveFloatRegisters` before FIFO eviction.
 }
 
@@ -271,7 +272,8 @@ impl NativeFloatRegKeys {
         } else {
             None
         };
-        if uses_float64 && copy_float64_key.is_none() {
+        let binary_ties_left = binary_row.operands[2].tied_to == Some(0);
+        if (uses_float64 || binary_ties_left) && (!uses_float64 || copy_float64_key.is_none()) {
             return None;
         }
         let max_live_gpr_shadows = match architecture {
@@ -301,6 +303,7 @@ impl NativeFloatRegKeys {
             materialize_imm_key,
             compare_flags_key,
             copy_float64_key,
+            binary_ties_left,
             max_live_gpr_shadows,
         })
     }

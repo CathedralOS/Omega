@@ -39,6 +39,7 @@ pub(super) struct SkeletonScratch {
     vreg_remap: Vec<u32>,
     block_uses: Vec<u32>,
     class_vreg: Vec<u32>,
+    tied_consumed: Vec<bool>,
 }
 
 impl Default for SkeletonScratch {
@@ -49,6 +50,7 @@ impl Default for SkeletonScratch {
             vreg_remap: Vec::new(),
             block_uses: Vec::new(),
             class_vreg: Vec::new(),
+            tied_consumed: Vec::new(),
         }
     }
 }
@@ -66,6 +68,10 @@ impl SkeletonScratch {
         trim(&mut self.vreg_remap);
         trim(&mut self.block_uses);
         trim(&mut self.class_vreg);
+        if self.tied_consumed.capacity() > max_bytes {
+            self.tied_consumed.clear();
+            self.tied_consumed.shrink_to(max_bytes);
+        }
     }
 
     fn reset(&mut self, vreg_capacity: usize, estimated_nodes: usize) {
@@ -77,6 +83,24 @@ impl SkeletonScratch {
         self.block_uses.clear();
         self.block_uses.resize(vreg_capacity, 0u32);
         self.class_vreg.clear();
+        self.tied_consumed.clear();
+        self.tied_consumed.resize(vreg_capacity, false);
+    }
+
+    #[inline]
+    fn mark_tied_consumed(&mut self, register: VirtualRegisterId) {
+        let index = register.0 as usize;
+        if index < self.tied_consumed.len() {
+            self.tied_consumed[index] = true;
+        }
+    }
+
+    #[inline]
+    fn is_tied_consumed(&self, register: VirtualRegisterId) -> bool {
+        self.tied_consumed
+            .get(register.0 as usize)
+            .copied()
+            .unwrap_or(false)
     }
 
     #[inline]
@@ -99,7 +123,9 @@ impl SkeletonScratch {
             self.vreg_class[index] = canonical.0;
         }
         self.ensure_class_slot(canonical);
-        if self.class_vreg[canonical.0 as usize] == NO_VREG {
+        if self.class_vreg[canonical.0 as usize] == NO_VREG
+            || self.is_tied_consumed(VirtualRegisterId(self.class_vreg[canonical.0 as usize]))
+        {
             self.class_vreg[canonical.0 as usize] = register.0;
         }
         canonical
@@ -109,7 +135,11 @@ impl SkeletonScratch {
     fn vreg_for_class(&self, class: EClassId) -> Option<VirtualRegisterId> {
         let canonical = self.graph.find_const(class);
         let raw = self.class_vreg.get(canonical.0 as usize).copied()?;
-        (raw != NO_VREG).then_some(VirtualRegisterId(raw))
+        if raw == NO_VREG {
+            return None;
+        }
+        let register = VirtualRegisterId(raw);
+        (!self.is_tied_consumed(register)).then_some(register)
     }
 }
 
@@ -258,13 +288,39 @@ fn peel_displacement(scratch: &SkeletonScratch, class: EClassId) -> (EClassId, i
     (current, total_disp)
 }
 
+/// Peel nested `AddImm(inner, disp)` nodes from `class` even when intermediate
+/// classes were consumed by a tied definition, so `decompose_indexed_address`
+/// can still reach underlying live non-tied `(base, index)` registers.
+fn peel_displacement_any(scratch: &SkeletonScratch, class: EClassId) -> (EClassId, i64) {
+    let mut current = scratch.graph.find_const(class);
+    let mut total_disp = 0i64;
+    for _ in 0..MAX_DISP_PEEL_DEPTH {
+        let mut stepped = None;
+        for &node_id in scratch.graph.class_nodes(current) {
+            if let ENode::AddImm(inner, offset) = scratch.graph.node(node_id) {
+                let inner_canon = scratch.graph.find_const(inner);
+                if let Some(next_disp) = total_disp.checked_add(i64::from(offset)) {
+                    stepped = Some((inner_canon, next_disp));
+                    break;
+                }
+            }
+        }
+        let Some((next_class, next_disp)) = stepped else {
+            break;
+        };
+        current = next_class;
+        total_disp = next_disp;
+    }
+    (current, total_disp)
+}
+
 /// Look for `(base_vreg, index_vreg, scale, displacement)` representing `class`
-/// using only registers already live in this block.
+/// using only registers already live (and not tied-consumed) in this block.
 fn decompose_indexed_address(
     scratch: &SkeletonScratch,
     class: EClassId,
 ) -> Option<(VirtualRegisterId, VirtualRegisterId, u8, i64)> {
-    let (core_class, outer_disp) = peel_displacement(scratch, class);
+    let (core_class, outer_disp) = peel_displacement_any(scratch, class);
     for &node_id in scratch.graph.class_nodes(core_class) {
         match scratch.graph.node(node_id) {
             ENode::AddShiftedLeft { base, index, shift } if (1..=3).contains(&shift) => {
@@ -980,29 +1036,45 @@ pub(super) fn optimize_block(
         });
 
         // 1. Apply any cross-load CSE remaps to unpinned read operands
-        //    (preserving parallel-copy snapshot order for edge-transfer arguments).
+        //    (preserving parallel-copy snapshot order for edge-transfer arguments,
+        //    never rewriting a 2-address tied input operand, and never extending a
+        //    virtual register already consumed by an earlier tied definition).
         if any_remap && !defines_edge_arg {
-            for operand in &mut instruction.operands {
+            let mut tied_input_mask = 0u64;
+            for operand in &instruction.operands {
+                if let Some(tied_index) = operand.tied_to
+                    && usize::from(tied_index) < u64::BITS as usize
+                {
+                    tied_input_mask |= 1u64 << tied_index;
+                }
+            }
+            for (op_idx, operand) in instruction.operands.iter_mut().enumerate() {
+                let is_tied_input =
+                    op_idx < u64::BITS as usize && (tied_input_mask & (1u64 << op_idx)) != 0;
                 if operand.access == RegisterOperandAccess::Use
                     && operand.fixed_view.is_none()
                     && operand.tied_to.is_none()
+                    && !is_tied_input
                 {
                     let old_index = operand.virtual_register.0 as usize;
                     if old_index < vreg_capacity && scratch.vreg_remap[old_index] != NO_VREG {
                         let new_vreg = VirtualRegisterId(scratch.vreg_remap[old_index]);
-                        let new_index = new_vreg.0 as usize;
-                        operand.virtual_register = new_vreg;
-                        total_uses[old_index] = total_uses[old_index].saturating_sub(1);
-                        if new_index < vreg_capacity {
-                            total_uses[new_index] = total_uses[new_index].saturating_add(1);
+                        if !scratch.is_tied_consumed(new_vreg) {
+                            let new_index = new_vreg.0 as usize;
+                            operand.virtual_register = new_vreg;
+                            total_uses[old_index] = total_uses[old_index].saturating_sub(1);
+                            if new_index < vreg_capacity {
+                                total_uses[new_index] = total_uses[new_index].saturating_add(1);
+                            }
+                            changed = true;
                         }
-                        changed = true;
                     }
                 }
             }
         }
 
         // 2. Fold block-AeGraph address expressions into skeleton loads/stores.
+        let mut folded_memory = false;
         if is_skeleton_memory_kind(instruction.kind) {
             let mut old_uses = [NO_VREG; 4];
             let mut old_use_count = 0usize;
@@ -1028,180 +1100,207 @@ pub(super) fn optimize_block(
                     }
                 }
                 changed = true;
-                continue;
+                folded_memory = true;
             }
         }
 
         // 3. Intern single-def pure scalar/address operations into the block
         //    `AeGraph` and deduplicate identical pure block-local computations
         //    across read-only loads and vector operations.
-        if !is_skeleton_address_kind(instruction.kind)
-            || !is_internable_address_instruction(instruction)
+        if !folded_memory
+            && is_skeleton_address_kind(instruction.kind)
+            && is_internable_address_instruction(instruction)
+            && let Some(destination_operand) = instruction.operands.last()
+            && destination_operand.access == RegisterOperandAccess::Def
         {
-            continue;
-        }
-        let Some(destination_operand) = instruction.operands.last() else {
-            continue;
-        };
-        if destination_operand.access != RegisterOperandAccess::Def {
-            continue;
-        }
-        let destination = destination_operand.virtual_register;
-        let destination_index = destination.0 as usize;
-        if destination_index >= vreg_capacity
-            || context.def_count[destination_index] != 1
-            || context.banks[destination_index] != Some(RegFileClass::Gpr)
-        {
-            continue;
-        }
-
-        #[allow(clippy::wildcard_enum_match_arm)]
-        let inserted_class: Option<EClassId> = match instruction.kind {
-            SelectedInstructionKind::CopyI64 if instruction.operands.len() == 2 => {
-                let source = instruction.operands[0].virtual_register;
-                Some(scratch.class_for_vreg(source))
-            }
-            SelectedInstructionKind::MaterializeI64 { value }
-                if instruction.operands.len() == 1 =>
+            let destination = destination_operand.virtual_register;
+            let destination_index = destination.0 as usize;
+            if destination_index < vreg_capacity
+                && context.def_count[destination_index] == 1
+                && context.banks[destination_index] == Some(RegFileClass::Gpr)
             {
-                integer_value_to_u64(value.into_integer_value())
-                    .map(|constant| scratch.graph.add(ENode::Const(constant)))
-            }
-            SelectedInstructionKind::AddressOffset { byte_offset }
-                if instruction.operands.len() == 2 =>
-            {
-                i32::try_from(byte_offset).ok().map(|offset| {
-                    let base_class =
-                        scratch.class_for_vreg(instruction.operands[0].virtual_register);
-                    if offset == 0 {
-                        base_class
-                    } else {
-                        scratch.graph.add(ENode::AddImm(base_class, offset))
+                #[allow(clippy::wildcard_enum_match_arm)]
+                let inserted_class: Option<EClassId> = match instruction.kind {
+                    SelectedInstructionKind::CopyI64 if instruction.operands.len() == 2 => {
+                        let source = instruction.operands[0].virtual_register;
+                        Some(scratch.class_for_vreg(source))
                     }
-                })
-            }
-            SelectedInstructionKind::WrappingAddI64Immediate { offset }
-                if instruction.operands.len() == 2 =>
-            {
-                let base_class = scratch.class_for_vreg(instruction.operands[0].virtual_register);
-                Some(if offset == 0 {
-                    base_class
-                } else {
-                    scratch.graph.add(ENode::AddImm(base_class, offset))
-                })
-            }
-            SelectedInstructionKind::ExactAddI64Immediate { immediate, .. }
-                if instruction.operands.len() == 2 =>
-            {
-                integer_value_to_u64(immediate.into_integer_value())
-                    .and_then(|value| i32::try_from(value).ok())
-                    .map(|offset| {
+                    SelectedInstructionKind::MaterializeI64 { value }
+                        if instruction.operands.len() == 1 =>
+                    {
+                        integer_value_to_u64(value.into_integer_value())
+                            .map(|constant| scratch.graph.add(ENode::Const(constant)))
+                    }
+                    SelectedInstructionKind::AddressOffset { byte_offset }
+                        if instruction.operands.len() == 2 =>
+                    {
+                        i32::try_from(byte_offset).ok().map(|offset| {
+                            let base_class =
+                                scratch.class_for_vreg(instruction.operands[0].virtual_register);
+                            if offset == 0 {
+                                base_class
+                            } else {
+                                scratch.graph.add(ENode::AddImm(base_class, offset))
+                            }
+                        })
+                    }
+                    SelectedInstructionKind::WrappingAddI64Immediate { offset }
+                        if instruction.operands.len() == 2 =>
+                    {
                         let base_class =
                             scratch.class_for_vreg(instruction.operands[0].virtual_register);
-                        if offset == 0 {
+                        Some(if offset == 0 {
                             base_class
                         } else {
                             scratch.graph.add(ENode::AddImm(base_class, offset))
-                        }
-                    })
-            }
-            SelectedInstructionKind::WrappingSubtractI64Immediate { immediate }
-            | SelectedInstructionKind::ExactSubtractI64Immediate { immediate, .. }
-                if instruction.operands.len() == 2 =>
-            {
-                integer_value_to_u64(immediate.into_integer_value())
-                    .and_then(|value| i64::try_from(value).ok())
-                    .and_then(i64::checked_neg)
-                    .and_then(|negated| i32::try_from(negated).ok())
-                    .map(|offset| {
+                        })
+                    }
+                    SelectedInstructionKind::ExactAddI64Immediate { immediate, .. }
+                        if instruction.operands.len() == 2 =>
+                    {
+                        integer_value_to_u64(immediate.into_integer_value())
+                            .and_then(|value| i32::try_from(value).ok())
+                            .map(|offset| {
+                                let base_class = scratch
+                                    .class_for_vreg(instruction.operands[0].virtual_register);
+                                if offset == 0 {
+                                    base_class
+                                } else {
+                                    scratch.graph.add(ENode::AddImm(base_class, offset))
+                                }
+                            })
+                    }
+                    SelectedInstructionKind::WrappingSubtractI64Immediate { immediate }
+                    | SelectedInstructionKind::ExactSubtractI64Immediate { immediate, .. }
+                        if instruction.operands.len() == 2 =>
+                    {
+                        integer_value_to_u64(immediate.into_integer_value())
+                            .and_then(|value| i64::try_from(value).ok())
+                            .and_then(i64::checked_neg)
+                            .and_then(|negated| i32::try_from(negated).ok())
+                            .map(|offset| {
+                                let base_class = scratch
+                                    .class_for_vreg(instruction.operands[0].virtual_register);
+                                if offset == 0 {
+                                    base_class
+                                } else {
+                                    scratch.graph.add(ENode::AddImm(base_class, offset))
+                                }
+                            })
+                    }
+                    SelectedInstructionKind::WrappingAddI64
+                    | SelectedInstructionKind::ExactAddI64 { .. }
+                    | SelectedInstructionKind::ByteViewAddress
+                        if instruction.operands.len() == 3 =>
+                    {
+                        let left_class =
+                            scratch.class_for_vreg(instruction.operands[0].virtual_register);
+                        let right_class =
+                            scratch.class_for_vreg(instruction.operands[1].virtual_register);
+                        Some(scratch.graph.add(ENode::Add(left_class, right_class)))
+                    }
+                    SelectedInstructionKind::ShiftLeftI64Immediate { shift }
+                        if instruction.operands.len() == 2 && (1..=3).contains(&shift) =>
+                    {
+                        let source_class =
+                            scratch.class_for_vreg(instruction.operands[0].virtual_register);
+                        Some(scratch.graph.add(ENode::ShlImm(source_class, shift)))
+                    }
+                    SelectedInstructionKind::AddShiftedLeftI64 { shift }
+                        if instruction.operands.len() == 3 && (1..=3).contains(&shift) =>
+                    {
                         let base_class =
                             scratch.class_for_vreg(instruction.operands[0].virtual_register);
-                        if offset == 0 {
-                            base_class
-                        } else {
-                            scratch.graph.add(ENode::AddImm(base_class, offset))
-                        }
-                    })
-            }
-            SelectedInstructionKind::WrappingAddI64
-            | SelectedInstructionKind::ExactAddI64 { .. }
-            | SelectedInstructionKind::ByteViewAddress
-                if instruction.operands.len() == 3 =>
-            {
-                let left_class = scratch.class_for_vreg(instruction.operands[0].virtual_register);
-                let right_class = scratch.class_for_vreg(instruction.operands[1].virtual_register);
-                Some(scratch.graph.add(ENode::Add(left_class, right_class)))
-            }
-            SelectedInstructionKind::ShiftLeftI64Immediate { shift }
-                if instruction.operands.len() == 2 && (1..=3).contains(&shift) =>
-            {
-                let source_class = scratch.class_for_vreg(instruction.operands[0].virtual_register);
-                Some(scratch.graph.add(ENode::ShlImm(source_class, shift)))
-            }
-            SelectedInstructionKind::AddShiftedLeftI64 { shift }
-                if instruction.operands.len() == 3 && (1..=3).contains(&shift) =>
-            {
-                let base_class = scratch.class_for_vreg(instruction.operands[0].virtual_register);
-                let index_class = scratch.class_for_vreg(instruction.operands[1].virtual_register);
-                Some(scratch.graph.add(ENode::AddShiftedLeft {
-                    base: base_class,
-                    index: index_class,
-                    shift,
-                }))
-            }
-            _ => None,
-        };
+                        let index_class =
+                            scratch.class_for_vreg(instruction.operands[1].virtual_register);
+                        Some(scratch.graph.add(ENode::AddShiftedLeft {
+                            base: base_class,
+                            index: index_class,
+                            shift,
+                        }))
+                    }
+                    _ => None,
+                };
 
-        let Some(class) = inserted_class else {
-            continue;
-        };
-        let canonical = scratch.graph.find(class);
-        scratch.vreg_class[destination_index] = canonical.0;
-        scratch.ensure_class_slot(canonical);
+                if let Some(class) = inserted_class {
+                    let canonical = scratch.graph.find(class);
+                    scratch.vreg_class[destination_index] = canonical.0;
+                    scratch.ensure_class_slot(canonical);
 
-        let existing_vreg = scratch.class_vreg[canonical.0 as usize];
-        let can_cse_destination = is_plain_instruction(instruction)
-            && existing_vreg != NO_VREG
-            && existing_vreg != destination.0
-            && !context.is_edge_transfer_argument[destination_index]
-            && scratch.block_uses[destination_index] == total_uses[destination_index]
-            && context.mem_inst_ids.binary_search(&instruction.id).is_err()
-            && (context.protected_foreign_ops.is_empty()
-                || !crate::selected_rewrites::vector_promotion::cleanup::has_protected_foreign_op(
-                    instruction,
-                    context.protected_foreign_ops,
-                ))
-            && instruction.provenance.edges_slice().is_empty()
-            && !instruction.provenance.has_any_obligations()
-            && instruction.provenance.work_slice().is_empty()
-            && !matches!(
-                instruction.kind,
-                SelectedInstructionKind::MaterializeI64 { .. }
-            );
-        if can_cse_destination {
-            scratch.vreg_remap[destination_index] = existing_vreg;
-            any_remap = true;
-        } else if existing_vreg == NO_VREG {
-            scratch.class_vreg[canonical.0 as usize] = destination.0;
+                    let existing_vreg = scratch.class_vreg[canonical.0 as usize];
+                    let existing_live = existing_vreg != NO_VREG
+                        && !scratch.is_tied_consumed(VirtualRegisterId(existing_vreg));
+                    let can_cse_destination = is_plain_instruction(instruction)
+                        && existing_live
+                        && existing_vreg != destination.0
+                        && !context.is_edge_transfer_argument[destination_index]
+                        && scratch.block_uses[destination_index] == total_uses[destination_index]
+                        && context.mem_inst_ids.binary_search(&instruction.id).is_err()
+                        && (context.protected_foreign_ops.is_empty()
+                            || !crate::selected_rewrites::vector_promotion::cleanup::has_protected_foreign_op(
+                                instruction,
+                                context.protected_foreign_ops,
+                            ))
+                        && instruction.provenance.edges_slice().is_empty()
+                        && !instruction.provenance.has_any_obligations()
+                        && instruction.provenance.work_slice().is_empty()
+                        && !matches!(
+                            instruction.kind,
+                            SelectedInstructionKind::MaterializeI64 { .. }
+                        );
+                    if can_cse_destination {
+                        scratch.vreg_remap[destination_index] = existing_vreg;
+                        any_remap = true;
+                    } else if !existing_live {
+                        scratch.class_vreg[canonical.0 as usize] = destination.0;
+                    }
+                }
+            }
+        }
+
+        // 4. Mark any input virtual register consumed by a 2-address tied
+        //    definition so later folding or CSE never extends its live range
+        //    across this instruction (`TiedRegistersInterfere`).
+        for operand in &instruction.operands {
+            if let Some(tied_index) = operand.tied_to
+                && let Some(tied_operand) = instruction.operands.get(usize::from(tied_index))
+                && tied_operand.virtual_register != operand.virtual_register
+            {
+                scratch.mark_tied_consumed(tied_operand.virtual_register);
+            }
         }
     }
 
     if any_remap {
-        for operand in &mut terminator_instruction_mut(&mut block.terminator).operands {
+        let term_inst = terminator_instruction_mut(&mut block.terminator);
+        let mut tied_input_mask = 0u64;
+        for operand in &term_inst.operands {
+            if let Some(tied_index) = operand.tied_to
+                && usize::from(tied_index) < u64::BITS as usize
+            {
+                tied_input_mask |= 1u64 << tied_index;
+            }
+        }
+        for (op_idx, operand) in term_inst.operands.iter_mut().enumerate() {
+            let is_tied_input =
+                op_idx < u64::BITS as usize && (tied_input_mask & (1u64 << op_idx)) != 0;
             if operand.access == RegisterOperandAccess::Use
                 && operand.fixed_view.is_none()
                 && operand.tied_to.is_none()
+                && !is_tied_input
             {
                 let old_index = operand.virtual_register.0 as usize;
                 if old_index < vreg_capacity && scratch.vreg_remap[old_index] != NO_VREG {
                     let new_vreg = VirtualRegisterId(scratch.vreg_remap[old_index]);
-                    let new_index = new_vreg.0 as usize;
-                    operand.virtual_register = new_vreg;
-                    total_uses[old_index] = total_uses[old_index].saturating_sub(1);
-                    if new_index < vreg_capacity {
-                        total_uses[new_index] = total_uses[new_index].saturating_add(1);
+                    if !scratch.is_tied_consumed(new_vreg) {
+                        let new_index = new_vreg.0 as usize;
+                        operand.virtual_register = new_vreg;
+                        total_uses[old_index] = total_uses[old_index].saturating_sub(1);
+                        if new_index < vreg_capacity {
+                            total_uses[new_index] = total_uses[new_index].saturating_add(1);
+                        }
+                        changed = true;
                     }
-                    changed = true;
                 }
             }
         }
@@ -1420,5 +1519,105 @@ mod tests {
             no_avx_block.instructions[3].kind,
             SelectedInstructionKind::PackedLoad256 { byte_offset: 0 }
         ));
+    }
+
+    #[test]
+    fn skeleton_refuses_extending_or_remapping_tied_input_registers() {
+        let environment = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+        let keys = environment.selected_keys();
+        let add_imm_key = keys.add_i64_immediate;
+        let addr_off_key = keys.address_offset.expect("x86_64 has address_offset");
+        let load64_key = keys.load64.expect("x86_64 has load64");
+        let source_block = semantic_vocabulary::BlockId::new(1).unwrap();
+
+        let v_in = VirtualRegisterId(0);
+        let v_addr1 = VirtualRegisterId(1);
+        let v_addr2 = VirtualRegisterId(2);
+        let v_val = VirtualRegisterId(3);
+        let v_dup = VirtualRegisterId(4);
+        let v_tied_out = VirtualRegisterId(5);
+
+        // 1. Displacement folding must NOT peel `v_addr2 = WrappingAddI64Immediate(v_addr1, 16)`
+        //    back to `v_addr1` once `v_addr1` has been consumed by a 2-address tied definition;
+        //    doing so extends `v_addr1` across `v_addr2` and triggers `TiedRegistersInterfere`.
+        // 2. Cross-load CSE must NOT remap the tied input operand of `v_tied_out = add(v_dup, 8)`
+        //    onto `v_in` (whose live range may extend beyond the tied definition).
+        let mut block = SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(source_block),
+            instructions: vec![
+                make_inst(
+                    1,
+                    SelectedInstructionKind::AddressOffset { byte_offset: 8 },
+                    &environment,
+                    addr_off_key,
+                    &[v_in, v_addr1],
+                ),
+                make_inst(
+                    2,
+                    SelectedInstructionKind::WrappingAddI64Immediate { offset: 16 },
+                    &environment,
+                    add_imm_key,
+                    &[v_addr1, v_addr2],
+                ),
+                make_inst(
+                    3,
+                    SelectedInstructionKind::Load64 { byte_offset: 0 },
+                    &environment,
+                    load64_key,
+                    &[v_addr2, v_val],
+                ),
+                make_inst(
+                    4,
+                    SelectedInstructionKind::CopyI64,
+                    &environment,
+                    keys.copy_i64,
+                    &[v_in, v_dup],
+                ),
+                make_inst(
+                    5,
+                    SelectedInstructionKind::WrappingAddI64Immediate { offset: 8 },
+                    &environment,
+                    add_imm_key,
+                    &[v_dup, v_tied_out],
+                ),
+            ],
+            terminator: SelectedTerminator::Return {
+                psi_return_edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+                instruction: make_inst(
+                    6,
+                    SelectedInstructionKind::ReturnUnit,
+                    &environment,
+                    keys.return_unit,
+                    &[],
+                ),
+            },
+        };
+        block.instructions[1].operands[1].tied_to = Some(0);
+        block.instructions[4].operands[1].tied_to = Some(0);
+
+        let def_count = [1u32; 6];
+        let banks = [Some(RegFileClass::Gpr); 6];
+        let is_edge_arg = [false; 6];
+        let mut total_uses = [2u32, 1, 2, 0, 1, 1];
+        let context = SkeletonContext {
+            def_count: &def_count,
+            banks: &banks,
+            is_edge_transfer_argument: &is_edge_arg,
+            mem_inst_ids: &[],
+            protected_foreign_ops: &[],
+            environment: &environment,
+            keys: &keys,
+            features: AvailableFeatures::X86_64(X86FeatureSet::EMPTY),
+            architecture: Architecture::X86_64,
+        };
+        let mut scratch = SkeletonScratch::default();
+        let _ = optimize_block(&mut block, &context, &mut total_uses, &mut scratch);
+
+        // `Load64 [v_addr2]` may NOT reference tied-consumed `v_addr1`.
+        // (It may either stay on `v_addr2` or peel all the way to untied `v_in` + 24.)
+        assert_ne!(block.instructions[2].operands[0].virtual_register, v_addr1);
+        // `WrappingAddI64Immediate(v_dup, 8)`'s tied input must remain `v_dup`, never `v_in`.
+        assert_eq!(block.instructions[4].operands[0].virtual_register, v_dup);
     }
 }

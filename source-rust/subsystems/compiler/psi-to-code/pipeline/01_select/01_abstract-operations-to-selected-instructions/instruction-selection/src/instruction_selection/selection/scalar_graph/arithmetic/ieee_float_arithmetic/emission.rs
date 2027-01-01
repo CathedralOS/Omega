@@ -362,6 +362,25 @@ pub(crate) fn emit(
                     ),
                     SupportedFloatOp::Compare => unreachable!(),
                 };
+                if matches!(supported, SupportedFloatOp::Binary) && reg_keys.binary_ties_left {
+                    // Legacy SSE2 scalar binary ops (`addsd`/`subsd`/`mulsd`/`divsd`) tie
+                    // destination operand 2 to left input operand 0. Copy `left` into a fresh
+                    // scratch register so a still-live shared input never interferes with the
+                    // tied destination (`TiedRegistersInterfere`); when `left` is dead, the
+                    // allocator coalesces the copy away.
+                    let copy_key = reg_keys
+                        .copy_float64_key
+                        .ok_or_else(SelectedInstructionError::custody)?;
+                    let copied_left =
+                        alloc_vec_scratch(state, reg_keys.vec128_class, result.scalar_type, 1)?;
+                    state.emit(
+                        SelectedInstructionKind::CopyFloat64,
+                        copy_key,
+                        &[vec_operands[0], copied_left],
+                        super::super::super::value_provenance(values[0]),
+                    )?;
+                    vec_operands[0] = copied_left;
+                }
                 if state.scalar_float_plan.is_vec_only(result.value) {
                     let destination_vec =
                         state.register(result.value, result.definition_site, result.scalar_type)?;
