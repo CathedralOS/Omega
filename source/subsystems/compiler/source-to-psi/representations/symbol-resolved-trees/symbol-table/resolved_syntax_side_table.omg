@@ -184,6 +184,7 @@ public const COLD_CALL_DEMANDED: u64 = 1u64 << 30u64;
 public const COLD_MACHINE_OVERLOADS: u64 = 1u64 << 31u64;
 public const COLD_MACHINE_NAME_SPANS: u64 = 1u64 << 32u64;
 public const COLD_ALIAS_TARGETS: u64 = 1u64 << 33u64;
+public const COLD_MACHINE_SATISFIES_REQUIREMENT: u64 = 1u64 << 34u64;
 
 public data NamePool [linear] {
     bytes: |dynamic_buffer|::DynamicBuffer<u8>;
@@ -866,6 +867,7 @@ public data ResolvedSyntaxSideTable [linear] {
     // Declaration identity from an authenticated bundled page, indexed by symbol.
     core_vocabulary: |dynamic_buffer|::DynamicBuffer<|vocabulary|::CoreVocabularyResult>;
     machine_attached_data: |dynamic_buffer|::DynamicBuffer<u32>;
+    machine_satisfies_requirement: |dynamic_buffer|::DynamicBuffer<u32>;
     machine_bodies: |dynamic_buffer|::DynamicBuffer<MachineBody>;
     // A resolved imported header may be one of several candidates.
     // Only a selected call requests its implementation in Stage 04.
@@ -1879,6 +1881,7 @@ data RsideColGroup6 [linear] {
     installed_machine_header: |dynamic_buffer|::DynamicBuffer<bool8>;
     core_vocabulary: |dynamic_buffer|::DynamicBuffer<|vocabulary|::CoreVocabularyResult>;
     machine_attached_data: |dynamic_buffer|::DynamicBuffer<u32>;
+    machine_satisfies_requirement: |dynamic_buffer|::DynamicBuffer<u32>;
     machine_bodies: |dynamic_buffer|::DynamicBuffer<MachineBody>;
     call_demanded: |dynamic_buffer|::DynamicBuffer<bool8>;
 }
@@ -1927,7 +1930,7 @@ machine rsidecolgroup6_create(
                                             RsideColGroup6CreateOutcome::Failed
                                         },
                                         |dynamic_buffer|::CreateOutcome::Ok { buffer as machine_attached_data } -> {
-                                            match |dynamic_buffer|::allocate::<MachineBody>(0u64) {
+                                            match |dynamic_buffer|::allocate::<u32>(0u64) {
                                                 |dynamic_buffer|::CreateOutcome::Failed -> {
                                                     |dynamic_buffer|::release::<u32>(move machine_attached_data);
                                                     |dynamic_buffer|::release::<|vocabulary|::CoreVocabularyResult>(move core_vocabulary);
@@ -1936,10 +1939,10 @@ machine rsidecolgroup6_create(
                                                     |dynamic_buffer|::release::<u32>(move symbol_decl_index);
                                                     RsideColGroup6CreateOutcome::Failed
                                                 },
-                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as machine_bodies } -> {
-                                                    match |dynamic_buffer|::allocate::<bool8>(0u64) {
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as machine_satisfies_requirement } -> {
+                                                    match |dynamic_buffer|::allocate::<MachineBody>(0u64) {
                                                         |dynamic_buffer|::CreateOutcome::Failed -> {
-                                                            |dynamic_buffer|::release::<MachineBody>(move machine_bodies);
+                                                            |dynamic_buffer|::release::<u32>(move machine_satisfies_requirement);
                                                             |dynamic_buffer|::release::<u32>(move machine_attached_data);
                                                             |dynamic_buffer|::release::<|vocabulary|::CoreVocabularyResult>(move core_vocabulary);
                                                             |dynamic_buffer|::release::<bool8>(move installed_machine_header);
@@ -1947,16 +1950,31 @@ machine rsidecolgroup6_create(
                                                             |dynamic_buffer|::release::<u32>(move symbol_decl_index);
                                                             RsideColGroup6CreateOutcome::Failed
                                                         },
-                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as call_demanded } -> {
-                                                            RsideColGroup6CreateOutcome::Ok {
-                                                                group: RsideColGroup6 {
-                                                                    symbol_decl_index: move symbol_decl_index,
-                                                                    machine_name_spans: move machine_name_spans,
-                                                                    installed_machine_header: move installed_machine_header,
-                                                                    core_vocabulary: move core_vocabulary,
-                                                                    machine_attached_data: move machine_attached_data,
-                                                                    machine_bodies: move machine_bodies,
-                                                                    call_demanded: move call_demanded
+                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as machine_bodies } -> {
+                                                            match |dynamic_buffer|::allocate::<bool8>(0u64) {
+                                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                                    |dynamic_buffer|::release::<MachineBody>(move machine_bodies);
+                                                                    |dynamic_buffer|::release::<u32>(move machine_satisfies_requirement);
+                                                                    |dynamic_buffer|::release::<u32>(move machine_attached_data);
+                                                                    |dynamic_buffer|::release::<|vocabulary|::CoreVocabularyResult>(move core_vocabulary);
+                                                                    |dynamic_buffer|::release::<bool8>(move installed_machine_header);
+                                                                    |dynamic_buffer|::release::<|relocation|::SyntaxSourceSpan>(move machine_name_spans);
+                                                                    |dynamic_buffer|::release::<u32>(move symbol_decl_index);
+                                                                    RsideColGroup6CreateOutcome::Failed
+                                                                },
+                                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as call_demanded } -> {
+                                                                    RsideColGroup6CreateOutcome::Ok {
+                                                                        group: RsideColGroup6 {
+                                                                            symbol_decl_index: move symbol_decl_index,
+                                                                            machine_name_spans: move machine_name_spans,
+                                                                            installed_machine_header: move installed_machine_header,
+                                                                            core_vocabulary: move core_vocabulary,
+                                                                            machine_attached_data: move machine_attached_data,
+                                                                            machine_satisfies_requirement: move machine_satisfies_requirement,
+                                                                            machine_bodies: move machine_bodies,
+                                                                            call_demanded: move call_demanded
+                                                                        }
+                                                                    }
                                                                 }
                                                             }
                                                         }
@@ -1987,11 +2005,13 @@ machine rsidecolgroup6_release(
         installed_machine_header,
         core_vocabulary,
         machine_attached_data,
+        machine_satisfies_requirement,
         machine_bodies,
         call_demanded
     } = move group;
     |dynamic_buffer|::release::<bool8>(move call_demanded);
     |dynamic_buffer|::release::<MachineBody>(move machine_bodies);
+    |dynamic_buffer|::release::<u32>(move machine_satisfies_requirement);
     |dynamic_buffer|::release::<u32>(move machine_attached_data);
     |dynamic_buffer|::release::<|vocabulary|::CoreVocabularyResult>(move core_vocabulary);
     |dynamic_buffer|::release::<bool8>(move installed_machine_header);
@@ -4505,6 +4525,36 @@ public machine machine_attached_data_get(
     }
 }
 
+public machine machine_satisfies_requirement_set(
+    resolved: @mutable ResolvedSyntaxSideTable,
+    slot: u64,
+    value: u32
+)
+    ensures resolved.machine_satisfies_requirement.length == old(resolved.machine_satisfies_requirement.length)
+    reaches none
+{
+    let rows: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable resolved.machine_satisfies_requirement);
+    match slot < rows.length {
+        true -> {
+            rows[slot] = value;
+        },
+        false -> {}
+    };
+}
+
+public machine machine_satisfies_requirement_get(
+    resolved: @ResolvedSyntaxSideTable,
+    slot: u64
+) -> u32
+    reaches none
+{
+    let rows: @[u32] = |dynamic_buffer|::as_slice::<u32>(@resolved.machine_satisfies_requirement);
+    transition slot < rows.length {
+        true -> rows[slot],
+        false -> zero_value::<u32>()
+    }
+}
+
 public machine machine_bodies_slice(
     resolved: @ResolvedSyntaxSideTable
 ) -> @[MachineBody]
@@ -5328,31 +5378,31 @@ public machine ensure_symbol_len(
     ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|vocabulary|::CoreVocabularyResult>(@mutable resolved.core_vocabulary, needed) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(
         @mutable resolved.machine_attached_data,
         needed
-    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<MachineBody>(@mutable resolved.machine_bodies, needed) && |dynamic_buffer|::ensure_len_zeroed_in_place::<bool8>(
-        @mutable resolved.call_demanded,
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable resolved.machine_satisfies_requirement, needed) && |dynamic_buffer|::ensure_len_zeroed_in_place::<MachineBody>(
+        @mutable resolved.machine_bodies,
         needed
-    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<bool8>(@mutable resolved.expression_references, needed) && |dynamic_buffer|::ensure_len_zeroed_in_place::<bool8>(
-        @mutable resolved.invoked_requirements,
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<bool8>(@mutable resolved.call_demanded, needed) && |dynamic_buffer|::ensure_len_zeroed_in_place::<bool8>(
+        @mutable resolved.expression_references,
         needed
-    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable resolved.operator_next, needed) && |dynamic_buffer|::ensure_len_zeroed_in_place::<MachineOverload>(
-        @mutable resolved.machine_overloads,
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<bool8>(@mutable resolved.invoked_requirements, needed) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(
+        @mutable resolved.operator_next,
         needed
-    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable resolved.checked_termination_kind, needed) && |dynamic_buffer|::ensure_len_zeroed_in_place::<RankingViewSelection>(
-        @mutable resolved.ranking_views,
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<MachineOverload>(@mutable resolved.machine_overloads, needed) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(
+        @mutable resolved.checked_termination_kind,
         needed
-    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable resolved.natural_ranking_view, needed) && |dynamic_buffer|::ensure_len_zeroed_in_place::<AliasTarget>(
-        @mutable resolved.alias_targets,
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<RankingViewSelection>(@mutable resolved.ranking_views, needed) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(
+        @mutable resolved.natural_ranking_view,
         needed
-    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable resolved.layout_types, needed) && |dynamic_buffer|::ensure_len_zeroed_in_place::<bool8>(
-        @mutable resolved.callable_alias,
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<AliasTarget>(@mutable resolved.alias_targets, needed) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(
+        @mutable resolved.layout_types,
         needed
-    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|relocation|::PageHandleSpan>(@mutable resolved.type_parameters, needed) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(
-        @mutable resolved.data_lifetime_count,
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<bool8>(@mutable resolved.callable_alias, needed) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|relocation|::PageHandleSpan>(
+        @mutable resolved.type_parameters,
         needed
-    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable resolved.stored_view_owner, needed) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(
-        @mutable resolved.multiplicity,
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable resolved.data_lifetime_count, needed) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(
+        @mutable resolved.stored_view_owner,
         needed
-    )
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable resolved.multiplicity, needed)
 }
 
 machine record_hash_capacity(
@@ -6238,6 +6288,7 @@ machine assemble_rside(
         installed_machine_header,
         core_vocabulary,
         machine_attached_data,
+        machine_satisfies_requirement,
         machine_bodies,
         call_demanded
     } = move rsidecolgroup6;
@@ -6317,6 +6368,7 @@ machine assemble_rside(
         installed_machine_header: move installed_machine_header,
         core_vocabulary: move core_vocabulary,
         machine_attached_data: move machine_attached_data,
+        machine_satisfies_requirement: move machine_satisfies_requirement,
         machine_bodies: move machine_bodies,
         call_demanded: move call_demanded,
         expression_references: move expression_references,
@@ -6400,6 +6452,7 @@ public machine resolved_syntax_side_table_release(
         installed_machine_header,
         core_vocabulary,
         machine_attached_data,
+        machine_satisfies_requirement,
         machine_bodies,
         call_demanded,
         expression_references,
@@ -6434,6 +6487,7 @@ public machine resolved_syntax_side_table_release(
     |dynamic_buffer|::release::<bool8>(move expression_references);
     |dynamic_buffer|::release::<bool8>(move call_demanded);
     |dynamic_buffer|::release::<MachineBody>(move machine_bodies);
+    |dynamic_buffer|::release::<u32>(move machine_satisfies_requirement);
     |dynamic_buffer|::release::<u32>(move machine_attached_data);
     |dynamic_buffer|::release::<|vocabulary|::CoreVocabularyResult>(move core_vocabulary);
     |dynamic_buffer|::release::<bool8>(move installed_machine_header);
@@ -9873,6 +9927,12 @@ machine clear_dirty_cold(
                 match (mask & COLD_MACHINE_ATTACHED_DATA) != 0u64 {
                     true -> {
                         machine_attached_data_set(resolved, slot, SYMBOL_NONE);
+                    },
+                    false -> {}
+                };
+                match (mask & COLD_MACHINE_SATISFIES_REQUIREMENT) != 0u64 {
+                    true -> {
+                        machine_satisfies_requirement_set(resolved, slot, SYMBOL_NONE);
                     },
                     false -> {}
                 };

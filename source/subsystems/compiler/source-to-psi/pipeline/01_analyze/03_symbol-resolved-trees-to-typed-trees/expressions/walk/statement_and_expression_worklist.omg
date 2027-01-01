@@ -1614,11 +1614,17 @@ machine check_result_domain(
 ) {
     let kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, carrier);
     let scalar: bool8 = kind == |typed_syntax_side_table|::TY_KIND_INT || kind == |typed_syntax_side_table|::TY_KIND_BOOL || kind == |typed_syntax_side_table|::TY_KIND_FLOAT;
+    let data_carrier: bool8 = kind == |typed_syntax_side_table|::TY_KIND_DATA || kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE;
+    let wanted: u32 = match {
+        scalar -> |type_declarations|::scalar_dispatch(typed, owner, carrier),
+        data_carrier && owner != 0u32 && (owner as u64) <= typed.binding_domains.length ->
+            |typed_syntax_side_table|::binding_domains_get(typed, (owner - 1u32) as u64),
+        _ -> 0u32
+    };
     let index: u64 = expression.arena_index as u64;
-    match scalar && owner != 0u32 && index > 0u64 && index <= tables.expressions.nodes.length {
+    match (scalar || (data_carrier && wanted != 0u32)) && owner != 0u32 && index > 0u64 && index <= tables.expressions.nodes.length {
         false -> {},
         true -> {
-            let wanted: u32 = |type_declarations|::scalar_dispatch(typed, owner, carrier);
             match |exprs|::expr_nodes_get(@tables.expressions, index - 1u64) {
                 |exprs|::ExpressionNode::Block { value } ->
                     |work|::push_expr_work(stack, |work|::WORK_CHECK_RETURN, value.tail, carrier, value.tail.arena_index, typed),

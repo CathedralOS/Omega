@@ -199,9 +199,16 @@ machine resolve_leaf_supplied_domain(
                         true -> |typed_syntax_side_table|::binding_domains_get(typed, row),
                         false -> 0u32
                     };
-                    match domain != 0u32 {
-                        true -> SuppliedDomainResult { known: true, domain: domain },
-                        false -> SuppliedDomainResult { known: false, domain: 0u32 }
+                    let expr_ty: u32 = match slot < typed.expr_types.length {
+                        true -> |typed_syntax_side_table|::expr_types_get(typed, slot),
+                        false -> 0u32
+                    };
+                    let expr_kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, expr_ty);
+                    let non_scalar_data: bool8 = expr_kind == |typed_syntax_side_table|::TY_KIND_DATA || expr_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE;
+                    match {
+                        domain != 0u32 -> SuppliedDomainResult { known: true, domain: domain },
+                        callee_sym != 0u32 && non_scalar_data -> SuppliedDomainResult { known: true, domain: 0u32 },
+                        _ -> SuppliedDomainResult { known: false, domain: 0u32 }
                     }
                 }
             },

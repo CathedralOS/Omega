@@ -23,6 +23,7 @@ use expressions/walk/pattern_checks.omg as patterns;
 use expressions/walk/statement_and_expression_worklist.omg as worklist;
 use expressions/calls/inferred_call_types.omg as inference;
 use expressions/calls/call_resolution.omg as calls;
+use expressions/calls/const_implementation_arguments.omg as static_values;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {compiler_foundation}/language-core/bundled_files.omg as core_files;
@@ -150,6 +151,180 @@ public machine test_scalar_result_domain_twins()
     |typed_syntax_side_table|::binding_domains_set(@mutable typed, 1u64, 4u32);
     |worklist|::check_result_domain(@tables, @resolved, 1u32, |typed_syntax_side_table|::TYPE_I64, make_test_handle(0u64), @mutable stack, @mutable typed);
     assert_ok(typed.refusal.kind == |typed_syntax_side_table|::TYPE_REFUSAL_DOMAIN_CONSTRAINT);
+    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+    |trees|::syntax_tree_tables_release(move tables);
+    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+}
+
+// A nominal/boundary data carrier (`TY_KIND_DATA`) returning into a declared
+// domain must reject unqualified names and unqualified calls while accepting
+// values carrying the declared domain.
+public machine test_data_result_domain_twins()
+    satisfies SemanticFixesTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = make_resolved();
+    mutable tables: |trees|::SyntaxTreeTables = make_tables();
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = make_typed();
+    mutable stack: |work|::ExprWorkStack = |work|::ExprWorkStack { .. };
+    let data_ty: u32 = |typed_syntax_side_table|::intern_type(@mutable typed.pool, |typed_syntax_side_table|::TY_KIND_DATA, 10u32, 0u32, 0u32);
+    assert_ok(data_ty != |typed_syntax_side_table|::TYPE_NONE);
+    tables.expressions.count = 2u64;
+    |typed_syntax_side_table|::binding_domains_set(@mutable typed, 0u64, 3u32);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 0u64, data_ty);
+
+    // Negative twin 1: unqualified Name returned for `A in D`.
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 0u64, |exprs|::ExpressionNode::Name { .. });
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 0u64, 2u32);
+    |typed_syntax_side_table|::binding_domains_set(@mutable typed, 1u64, 0u32);
+    |worklist|::check_result_domain(@tables, @resolved, 1u32, data_ty, make_test_handle(0u64), @mutable stack, @mutable typed);
+    assert_ok(typed.refusal.kind == |typed_syntax_side_table|::TYPE_REFUSAL_DOMAIN_CONSTRAINT);
+
+    // Positive twin 1: Name carrying domain 3 is admitted.
+    reset_refusal(@mutable typed);
+    |typed_syntax_side_table|::binding_domains_set(@mutable typed, 1u64, 3u32);
+    |worklist|::check_result_domain(@tables, @resolved, 1u32, data_ty, make_test_handle(0u64), @mutable stack, @mutable typed);
+    assert_ok(|typed_syntax_side_table|::is_ok(@typed));
+
+    // Negative twin 2: unqualified Call (`callee_sym = 5`, domain = 0) is refused.
+    reset_refusal(@mutable typed);
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 0u64, |exprs|::ExpressionNode::Call { slot: 0u32 });
+    |exprs|::expr_call_expressions_set(@mutable tables.expressions, 0u64, |exprs|::TableCallExpression { callee: make_test_handle(1u64),.. });
+    |typed_syntax_side_table|::call_targets_set(@mutable typed, 0u64, 5u32);
+    |typed_syntax_side_table|::binding_domains_set(@mutable typed, 4u64, 0u32);
+    |worklist|::check_result_domain(@tables, @resolved, 1u32, data_ty, make_test_handle(0u64), @mutable stack, @mutable typed);
+    assert_ok(typed.refusal.kind == |typed_syntax_side_table|::TYPE_REFUSAL_DOMAIN_CONSTRAINT);
+
+    // Positive twin 2: Call whose callee returns domain 3 is admitted.
+    reset_refusal(@mutable typed);
+    |typed_syntax_side_table|::binding_domains_set(@mutable typed, 4u64, 3u32);
+    |worklist|::check_result_domain(@tables, @resolved, 1u32, data_ty, make_test_handle(0u64), @mutable stack, @mutable typed);
+    assert_ok(|typed_syntax_side_table|::is_ok(@typed));
+
+    // Negative twin 3: Call whose callee returns a different domain (4 != 3) is refused.
+    |typed_syntax_side_table|::binding_domains_set(@mutable typed, 4u64, 4u32);
+    |worklist|::check_result_domain(@tables, @resolved, 1u32, data_ty, make_test_handle(0u64), @mutable stack, @mutable typed);
+    assert_ok(typed.refusal.kind == |typed_syntax_side_table|::TYPE_REFUSAL_DOMAIN_CONSTRAINT);
+
+    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+    |trees|::syntax_tree_tables_release(move tables);
+    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+}
+
+// A `const Step: StepContract::step` callback formal requires the supplied
+// machine to declare `satisfies StepContract::step`.
+public machine test_nominal_callback_const_argument_twins()
+    satisfies ConstTraitRequirementTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = make_resolved();
+    mutable tables: |trees|::SyntaxTreeTables = make_tables();
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = make_typed();
+
+    let trait_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_TRAIT,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "StepContract"),
+        true,
+        0u32,
+        0u64,
+        12u64
+    );
+    let req_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_STATE,
+        trait_sym,
+        |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "step"),
+        true,
+        0u32,
+        0u64,
+        4u64
+    );
+    let other_req_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_STATE,
+        trait_sym,
+        |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "other"),
+        true,
+        0u32,
+        0u64,
+        5u64
+    );
+    let walk_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_MACHINE,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "walk"),
+        true,
+        0u32,
+        0u64,
+        4u64
+    );
+    let good_cb: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_MACHINE,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "good_step"),
+        true,
+        0u32,
+        0u64,
+        9u64
+    );
+    let bad_cb: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_MACHINE,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "noise"),
+        true,
+        0u32,
+        0u64,
+        5u64
+    );
+    assert_ok(req_sym > 0u32 && walk_sym > 0u32 && good_cb > 0u32 && bad_cb > 0u32);
+    |resolved_syntax_side_table|::machine_satisfies_requirement_set(@mutable resolved, (good_cb - 1u32) as u64, req_sym);
+    |resolved_syntax_side_table|::machine_satisfies_requirement_set(@mutable resolved, (bad_cb - 1u32) as u64, 0u32);
+
+    tables.text.sources[0].generation = 1u32;
+    let formal_span: |relocation|::PageHandleSpan = |relocation|::PageHandleSpan { start: make_test_handle(0u64), count: 1u32 };
+    |resolved_syntax_side_table|::type_parameters_set(@mutable resolved, (walk_sym - 1u32) as u64, formal_span);
+    |resolved_syntax_side_table|::generic_binders_set(
+        @mutable resolved,
+        (walk_sym - 1u32) as u64,
+        |resolved_syntax_side_table|::GenericBinders { plain_types: false, .. }
+    );
+    tables.generics.type_count = 1u32;
+    |decl|::gen_types_set(
+        @mutable tables.generics,
+        0u64,
+        |decl|::TypeParameter {
+            kind: |decl|::TypeParameterKind::Const { type_reference: make_test_handle(0u64) },
+            ..
+        }
+    );
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 0u64, req_sym);
+
+    |exprs|::expr_static_arguments_set(@mutable tables.expressions, 0u64, |exprs|::StaticMachineArgument::Name { .. });
+    let arg_span: |relocation|::PageHandleSpan = |relocation|::PageHandleSpan { start: make_test_handle(0u64), count: 1u32 };
+
+    // Positive twin: `good_step` satisfies `StepContract::step`.
+    |resolved_syntax_side_table|::static_syms_set(@mutable resolved, 0u64, good_cb);
+    |static_values|::check(@tables.spellings, @tables, @resolved, walk_sym, arg_span, 0u64, 1u64, @mutable typed);
+    assert_ok(|typed_syntax_side_table|::is_ok(@typed));
+
+    // Negative twin 1: `noise` has no `satisfies` clause -> TYPE_REFUSAL_CONTRACT_MISMATCH.
+    |resolved_syntax_side_table|::static_syms_set(@mutable resolved, 0u64, bad_cb);
+    |static_values|::check(@tables.spellings, @tables, @resolved, walk_sym, arg_span, 0u64, 1u64, @mutable typed);
+    assert_ok(typed.refusal.kind == |typed_syntax_side_table|::TYPE_REFUSAL_CONTRACT_MISMATCH);
+
+    // Negative twin 2: machine satisfying a different trait requirement -> TYPE_REFUSAL_CONTRACT_MISMATCH.
+    reset_refusal(@mutable typed);
+    |resolved_syntax_side_table|::machine_satisfies_requirement_set(@mutable resolved, (bad_cb - 1u32) as u64, other_req_sym);
+    |static_values|::check(@tables.spellings, @tables, @resolved, walk_sym, arg_span, 0u64, 1u64, @mutable typed);
+    assert_ok(typed.refusal.kind == |typed_syntax_side_table|::TYPE_REFUSAL_CONTRACT_MISMATCH);
+
     |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
     |trees|::syntax_tree_tables_release(move tables);
     |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
