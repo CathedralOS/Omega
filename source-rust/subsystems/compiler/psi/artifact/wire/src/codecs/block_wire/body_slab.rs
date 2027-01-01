@@ -3,8 +3,7 @@
 //! module headers and semantic admission stay with the module codec.
 use super::id_widths::{BodyColumns, Family, Widths};
 use super::{
-    AssemblyExit, CodecError, Field, List, Optional, Reader, StructuralParameter, Tables,
-    ValueDeclarationField, Writer, decode_proof_formals, encode_proof_formals,
+    AssemblyExit, CodecError, Field, List, Optional, Reader, StructuralParameter, Tables, Writer,
     read_operation_fields, write_operation_fields,
 };
 use crate::columns::{BLOCKS, OPERATIONS};
@@ -22,6 +21,47 @@ fn write_list<Row, Element: Field<Row>>(
         Element::write(writer, row)?;
     }
     Ok(())
+}
+
+fn write_parameters(
+    writer: &mut Writer,
+    parameters: &[terminal_psi::ValueDeclaration],
+    widths: Widths,
+) -> Result<(), CodecError> {
+    writer.len("parameters", parameters.len())?;
+    for value in parameters {
+        widths.put(writer, Family::Value, value.id.get());
+        crate::scalar_wire::encode_scalar_type(writer, value.scalar_type)?;
+        widths.put(writer, Family::Qualification, value.qualifications.get());
+        psi_declaration_encoding::declarations::results::encode_scalar_secrecy(
+            writer,
+            value.secrecy,
+        );
+    }
+    Ok(())
+}
+
+fn read_parameters(
+    reader: &mut Reader<'_>,
+    columns: &mut BodyColumns,
+) -> Result<Vec<terminal_psi::ValueDeclaration>, CodecError> {
+    let count = crate::wire::bounded_count(reader, 4)?;
+    (0..count)
+        .map(|_| {
+            Ok(terminal_psi::ValueDeclaration {
+                id: columns.value(reader)?,
+                scalar_type: crate::scalar_wire::decode_scalar_type(reader)?,
+                qualifications: semantic_vocabulary::ScalarQualificationSetId::new(
+                    columns
+                        .widths
+                        .read(reader, &mut columns.observed, Family::Qualification)?,
+                ),
+                secrecy: psi_declaration_encoding::declarations::results::decode_scalar_secrecy(
+                    reader,
+                )?,
+            })
+        })
+        .collect()
 }
 
 fn block_fields(block: &terminal_psi::Block) -> BlockFields<'_> {
@@ -52,13 +92,17 @@ fn write_header(
     widths.put(writer, Family::Block, fields.id.get());
     put(writer, (u64::from(count) << 4) | lists);
     if !fields.parameters.is_empty() {
-        write_list::<_, ValueDeclarationField>(writer, fields.parameters)?;
+        write_parameters(writer, fields.parameters, widths)?;
     }
     if !fields.erased_scalar_formals.is_empty() {
-        write_list::<_, ValueDeclarationField>(writer, fields.erased_scalar_formals)?;
+        write_parameters(writer, fields.erased_scalar_formals, widths)?;
     }
     if !fields.erased_proof_formals.is_empty() {
-        encode_proof_formals(writer, fields.erased_proof_formals)?;
+        psi_callable_encoding::contracts::write_proof_formals(
+            writer,
+            fields.erased_proof_formals,
+            widths.proof_type(),
+        )?;
     }
     if !fields.structural_parameters.is_empty() {
         write_list::<_, StructuralParameter>(writer, fields.structural_parameters)?;
@@ -98,10 +142,16 @@ fn read_header(
     .ok_or(CodecError::ZeroIdentity("block"))?;
     let header = get(reader)?;
     let count = u32::try_from(header >> 4).map_err(|_| CodecError::NonCanonicalEncoding)?;
-    let parameters = read_present(reader, header & 1 != 0, List::<ValueDeclarationField>::read)?;
-    let erased_scalar_formals =
-        read_present(reader, header & 2 != 0, List::<ValueDeclarationField>::read)?;
-    let erased_proof_formals = read_present(reader, header & 4 != 0, decode_proof_formals)?;
+    let parameters = read_present(reader, header & 1 != 0, |reader| {
+        read_parameters(reader, columns)
+    })?;
+    let erased_scalar_formals = read_present(reader, header & 2 != 0, |reader| {
+        read_parameters(reader, columns)
+    })?;
+    let erased_proof_formals = read_present(reader, header & 4 != 0, |reader| {
+        psi_callable_encoding::contracts::read_proof_formals(reader, columns.widths.proof_type())
+    })?;
+    columns.observed.proof_formals(&erased_proof_formals);
     let structural_parameters =
         read_present(reader, header & 8 != 0, List::<StructuralParameter>::read)?;
     let terminator = super::branch_columns::read(reader, columns)?;
@@ -156,12 +206,17 @@ pub(crate) fn write_body_rows(
 ) -> Result<(), CodecError> {
     let mut widths = Widths::default();
     for (position, row) in slab.blocks(span).iter().enumerate() {
+        let fields = slab.block_fields(span, position);
+        widths.parameters(fields.parameters);
+        widths.parameters(fields.erased_scalar_formals);
+        widths.proof_formals(fields.erased_proof_formals);
         widths.block(
-            slab.block_fields(span, position).id.get(),
+            fields.id.get(),
             &slab.terminator(row).decode_terminator(slab),
         );
         for operation in slab.block_ops(row) {
             widths.operation(operation.header(slab));
+            super::observe_inputs(&mut widths, &operation.decode_kind(slab));
         }
     }
     let mut projections = widths.start(&mut tables[BLOCKS]);

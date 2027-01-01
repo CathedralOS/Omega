@@ -2,6 +2,7 @@
 // contracts use final declaration IDs. All three columns share a compressor
 // and a byte pool of completed pages, then frame in canonical order.
 use {psi_packed_tables}/packed.omg;
+use {psi_artifact_wire}/codecs/sections/structure/value_columns.omg as values;
 use {psi_packed_tables}/page.omg;
 use {psi_packed_tables}/varint.omg;
 use {psi_packed_tables}/id_widths.omg as ids;
@@ -57,8 +58,7 @@ machine append_bytes(
     offset: u64
 ) -> bool8
     requires offset <= input.length
-    terminates by input.length - offset
-{
+    terminates by input.length - offset {
     let used: u64 = column.used;
     let outcome: bool8 = match {
         offset == input.length -> true,
@@ -142,6 +142,56 @@ machine append_span(
     start <= end && end <= input.length && append_bytes(column, compressor, output, @input[start..end], 0)
 }
 
+machine append_values(
+    column: @mutable Column,
+    compressor: @mutable Compressor,
+    output: @mutable [u8],
+    input: @[u8],
+    span: |results|::Span,
+    kind: u8,
+    codes: u64
+) -> bool8 {
+    mutable cursor: |values|::Cursor = |values|::begin(input, span, kind);
+    append_fields(column, compressor, output, input, span.start, span.end, @mutable cursor, codes, span.end -| span.start)
+}
+
+machine append_fields(
+    column: @mutable Column,
+    compressor: @mutable Compressor,
+    output: @mutable [u8],
+    input: @[u8],
+    start: u64,
+    end: u64,
+    cursor: @mutable |values|::Cursor,
+    codes: u64,
+    budget: u64
+) -> bool8
+    terminates by budget {
+    let outcome: bool8 = match {
+        !cursor.valid -> false,
+        cursor.remaining == 0 -> start == end || append_span(column, compressor, output, input, start, end),
+        budget == 0 -> false,
+        _ -> {
+            let field: |values|::Field = |values|::next(input, cursor);
+            mutable encoded: [u8; 8];
+            let size: u64 = |ids|::put(@mutable encoded[..], 0, codes, field.shift, field.value);
+            field.valid && size > 0 && size <= encoded.length && (start == field.start || append_span(column, compressor, output, input, start, field.start))
+                && append_bytes(column, compressor, output, @encoded[..size], 0) && append_fields(
+                column,
+                compressor,
+                output,
+                input,
+                field.after,
+                end,
+                cursor,
+                codes,
+                budget - 1
+            )
+        }
+    };
+    outcome
+}
+
 machine append_list(
     state: @mutable Stream,
     output: @mutable [u8],
@@ -172,8 +222,7 @@ machine append_fragments(
     output: @mutable [u8],
     remaining: u64
 ) -> bool8
-    terminates by remaining
-{
+    terminates by remaining {
     let outcome: bool8 = match remaining == 0 {
         true -> false,
         false -> {
@@ -189,28 +238,10 @@ machine append_fragments(
                         output,
                         @prefix_bytes[..length],
                         0
-                    ) && (lists.parameters.end == 0 || append_span(
-                        @mutable state.blocks,
-                        @mutable state.compressor,
-                        output,
-                        input,
-                        lists.parameters.start,
-                        lists.parameters.end
-                    )) && (lists.scalars.end == 0 || append_span(
-                        @mutable state.blocks,
-                        @mutable state.compressor,
-                        output,
-                        input,
-                        lists.scalars.start,
-                        lists.scalars.end
-                    )) && (lists.proofs.end == 0 || append_span(
-                        @mutable state.blocks,
-                        @mutable state.compressor,
-                        output,
-                        input,
-                        lists.proofs.start,
-                        lists.proofs.end
-                    )) && (lists.structural.end == 0 || append_span(
+                    ) && append_values(@mutable state.blocks, @mutable state.compressor, output, input, lists.parameters, |values|::PARAMETERS, cursor.codes)
+                        && append_values(@mutable state.blocks, @mutable state.compressor, output, input, lists.scalars, |values|::PARAMETERS, cursor.codes)
+                        && append_values(@mutable state.blocks, @mutable state.compressor, output, input, lists.proofs, |values|::PROOF_FORMALS, cursor.codes)
+                        && (lists.structural.end == 0 || append_span(
                         @mutable state.blocks,
                         @mutable state.compressor,
                         output,
@@ -223,14 +254,8 @@ machine append_fragments(
                     mutable bytes: [u8; 32];
                     let length: u64 = |branches|::encode(cursor.codes, @row, @mutable bytes[..]);
                     length != 0 && length <= bytes.length && append_bytes(@mutable state.blocks, @mutable state.compressor, output, @bytes[..length], 0)
-                        && (row.arguments.end == 0 || append_span(
-                        @mutable state.blocks,
-                        @mutable state.compressor,
-                        output,
-                        input,
-                        row.arguments.start,
-                        row.arguments.end
-                    )) && (row.scalars.end == 0 || append_span(
+                        && append_values(@mutable state.blocks, @mutable state.compressor, output, input, row.arguments, |values|::ARGUMENTS, cursor.codes)
+                        && (row.scalars.end == 0 || append_span(
                         @mutable state.blocks,
                         @mutable state.compressor,
                         output,
@@ -238,14 +263,8 @@ machine append_fragments(
                         row.scalars.start,
                         row.scalars.end
                     )) && (row.proofs.end == 0 || append_span(@mutable state.blocks, @mutable state.compressor, output, input, row.proofs.start, row.proofs.end))
-                        && (row.structural.end == 0 || append_span(
-                        @mutable state.blocks,
-                        @mutable state.compressor,
-                        output,
-                        input,
-                        row.structural.start,
-                        row.structural.end
-                    )) && (row.cleanup.end == 0 || append_span(
+                        && append_values(@mutable state.blocks, @mutable state.compressor, output, input, row.structural, |values|::STRUCTURAL, cursor.codes)
+                        && (row.cleanup.end == 0 || append_span(
                         @mutable state.blocks,
                         @mutable state.compressor,
                         output,
@@ -269,13 +288,14 @@ machine append_fragments(
                         header.type_start,
                         header.type_end
                     ) && append_bytes(@mutable state.operations, @mutable state.compressor, output, @qualification[..size], 0))) && (header.result_tag != 2u8
-                        || append_lists(state, output, input, @structural)) && append_span(
+                        || append_lists(state, output, input, @structural)) && append_values(
                         @mutable state.operations,
                         @mutable state.compressor,
                         output,
                         input,
-                        start,
-                        end
+                        |results|::Span { start: start, end: end },
+                        |values|::OPERATION,
+                        cursor.codes
                     )
                 }
             };
@@ -370,8 +390,7 @@ machine copy_children_state(
         encoded: u64
     ) -> bool8
         requires index <= source_spans.length
-        terminates by source_spans.length - index
-    {
+        terminates by source_spans.length - index {
         let outcome: bool8 = match {
             index == source_spans.length -> true,
             index >= target_spans.length || source_spans[index].start >= source_spans[index].end || source_spans[index].end > encoded -> false,
@@ -436,11 +455,7 @@ public machine append_children(
                 !append_fragments(state, body, @mutable cursor, pages, body.length) -> 0,
                 _ -> {
                     state.previous = cursor.previous_machine;
-                    let saved: |bytes|::WriteResult = |bytes|::write_bytes(headers, position, @body[..end]);
-                    match saved.ok {
-                        true -> saved.next_pos,
-                        false -> 0
-                    }
+                    |rows|::compact_header(body, start, end, cursor.header_codes, headers, position)
                 }
             }
         },
@@ -456,14 +471,16 @@ public machine append_parent(
     header: @[u8],
     contract: @[u8]
 ) -> bool8 {
-    let opened: bool8 = match state.emitted == 0 && !state.failed && state.expected <= 4294967295u64 {
-        false -> state.emitted != 0,
-        true -> {
+    let opened: bool8 = match
+    state.emitted == 0 && !state.failed && state.expected <= 4294967295u64 {
+        false ->
+        state.emitted != 0, true -> {
             let size: |bytes|::WriteResult = |bytes|::write_u32(@mutable state.machines.pending[..], 0, state.expected as u32);
             state.machines.used = size.next_pos;
             size.ok
         }
-    };
+    }
+    ;
     let valid: bool8 = opened && !state.failed && state.emitted < state.expected && append_bytes(
         @mutable state.machines,
         @mutable state.compressor,
@@ -489,8 +506,7 @@ machine copy_pages(
     position: u64
 ) -> u64
     requires index <= spans.length
-    terminates by spans.length - index
-{
+    terminates by spans.length - index {
     let outcome: u64 = match index == spans.length {
         true -> position,
         false -> {
@@ -557,9 +573,9 @@ public machine finish_pages(
     pages: @[u8],
     output: @mutable [u8]
 ) -> u64 {
-    let outcome: u64 = match state.failed || state.emitted != state.expected || state.compressor.encoded > pages.length {
-        true -> 0,
-        false -> {
+    let outcome: u64 = match
+    state.failed || state.emitted != state.expected || state.compressor.encoded > pages.length {
+        true -> 0, false -> {
             let blocks: u64 = finish_column(@state.machines, @mutable state.compressor, pages, output, 0);
             let operations: u64 = match blocks == 0 {
                 true -> 0u64,
@@ -570,7 +586,8 @@ public machine finish_pages(
                 false -> finish_column(@state.operations, @mutable state.compressor, pages, output, operations)
             }
         }
-    };
+    }
+    ;
     state.failed = true;
     outcome
 }

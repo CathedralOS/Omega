@@ -329,10 +329,8 @@ wire_enum! {
         3 => CompareExchangeContention,
     }
 }
-crate::columns::split_record! {
-    Machine: TerminalMachine, MACHINES, BLOCKS,
-    write_machine_columns, read_machine_columns, crate::block_wire::write_block_row, crate::block_wire::read_block_row,
-    {
+wire_record! {
+    Machine: TerminalMachine {
         id: Id,
         assembly_target_requirement: AssemblyTarget,
         assembly_verbatim: Flag,
@@ -345,9 +343,7 @@ crate::columns::split_record! {
         content_identity_reshuffles: crate::columns::RangeField<super::content_wire::Reshuffle>,
         content_partition_compositions: crate::columns::RangeField<super::content_wire::PartitionComposition>,
         entry: Id,
-    }
-    blocks: crate::columns::RangeField<BlockRow>,
-    {
+        blocks: crate::columns::RangeField<BlockRow>,
         contract: super::contract_wire::Contract,
     }
 }
@@ -363,27 +359,7 @@ pub(crate) fn write_machine_row_from_slab(
     ),
 ) -> Result<(), CodecError> {
     let (slab, span) = body;
-    let writer = &mut tables[crate::columns::MACHINES];
-    Id::write(writer, &machine.id)?;
-    AssemblyTarget::write(writer, &machine.assembly_target_requirement)?;
-    Flag::write(writer, &machine.assembly_verbatim)?;
-    OptionalId::write(writer, &machine.attachment)?;
-    RankedScc::write(writer, &machine.ranked_scc)?;
-    crate::columns::RangeField::<Place>::write(writer, &machine.structural_places)?;
-    crate::columns::RangeField::<Claim>::write(writer, &machine.block_entry_claims)?;
-    crate::columns::RangeField::<CallFormationRow>::write(writer, &machine.call_formations)?;
-    crate::columns::RangeField::<LoanCompletionRow>::write(writer, &machine.loan_completions)?;
-    crate::columns::RangeField::<super::content_wire::Reshuffle>::write(
-        writer,
-        &machine.content_identity_reshuffles,
-    )?;
-    crate::columns::RangeField::<super::content_wire::PartitionComposition>::write(
-        writer,
-        &machine.content_partition_compositions,
-    )?;
-    Id::write(writer, &machine.entry)?;
-    writer.len("blocks", span.blocks_len as usize)?;
-    super::contract_wire::Contract::write(writer, &machine.contract)?;
+    write_parent(tables, machine, span.blocks_len as usize)?;
     crate::EncodedPsiTables::write_body_rows_to_tables(tables, slab, span)
 }
 
@@ -399,13 +375,89 @@ pub(crate) fn read_machine_row_into_slab(
     ),
     CodecError,
 > {
+    let (machine, count) = read_parent(tables)?;
+    let span = crate::EncodedPsiTables::read_body_rows_from_tables(tables, count, builder)?;
+    Ok((machine, span))
+}
+
+use crate::wire::IdWidth;
+
+fn header_directory(machine: &TerminalMachine) -> u8 {
+    let place = machine
+        .structural_places
+        .iter()
+        .map(|place| place.id.get())
+        .max()
+        .unwrap_or(0);
+    IdWidth::covering(machine.id.get()) as u8
+        | (IdWidth::covering(machine.attachment.map_or(0, |attachment| attachment.get())) as u8)
+            << 2
+        | (IdWidth::covering(place) as u8) << 4
+        | (IdWidth::covering(machine.entry.get()) as u8) << 6
+}
+
+fn write_parent(
+    tables: &mut crate::columns::Tables<Writer>,
+    machine: &TerminalMachine,
+    count: usize,
+) -> Result<(), CodecError> {
+    let writer = &mut tables[crate::columns::MACHINES];
+    let directory = header_directory(machine);
+    writer.u8(directory);
+    IdWidth::from_pair(directory, 0).put(writer, machine.id.get())?;
+    AssemblyTarget::write(writer, &machine.assembly_target_requirement)?;
+    Flag::write(writer, &machine.assembly_verbatim)?;
+    writer.u8(u8::from(machine.attachment.is_some()));
+    if let Some(attachment) = machine.attachment {
+        IdWidth::from_pair(directory, 2).put(writer, attachment.get())?;
+    }
+    RankedScc::write(writer, &machine.ranked_scc)?;
+    writer.len("structural places", machine.structural_places.len())?;
+    for place in &machine.structural_places {
+        IdWidth::from_pair(directory, 4).put(writer, place.id.get())?;
+        PlaceKind::write(writer, &place.kind)?;
+    }
+    crate::columns::RangeField::<Claim>::write(writer, &machine.block_entry_claims)?;
+    crate::columns::RangeField::<CallFormationRow>::write(writer, &machine.call_formations)?;
+    crate::columns::RangeField::<LoanCompletionRow>::write(writer, &machine.loan_completions)?;
+    crate::columns::RangeField::<super::content_wire::Reshuffle>::write(
+        writer,
+        &machine.content_identity_reshuffles,
+    )?;
+    crate::columns::RangeField::<super::content_wire::PartitionComposition>::write(
+        writer,
+        &machine.content_partition_compositions,
+    )?;
+    IdWidth::from_pair(directory, 6).put(writer, machine.entry.get())?;
+    writer.len("blocks", count)?;
+    super::contract_wire::Contract::write(writer, &machine.contract)?;
+    Ok(())
+}
+
+fn read_parent(
+    tables: &mut crate::columns::Tables<Reader<'_>>,
+) -> Result<(TerminalMachine, usize), CodecError> {
     let reader = &mut tables[crate::columns::MACHINES];
-    let id = Id::read(reader)?;
+    let directory = reader.u8()?;
+    let id = IdWidth::from_pair(directory, 0).read_id(reader, "MachineId")?;
     let assembly_target_requirement = AssemblyTarget::read(reader)?;
     let assembly_verbatim = Flag::read(reader)?;
-    let attachment = OptionalId::read(reader)?;
+    let attachment = if Flag::read(reader)? {
+        Some(IdWidth::from_pair(directory, 2).read_id(reader, "attachment")?)
+    } else {
+        None
+    };
     let ranked_scc = RankedScc::read(reader)?;
-    let structural_places = crate::columns::RangeField::<Place>::read(reader)?;
+    let place_count = bounded_count(reader, 2)?;
+    let structural_places = (0..place_count)
+        .map(|_| {
+            Ok(StructuralPlaceDeclaration {
+                id: IdWidth::from_pair(directory, 4).read_id(reader, "PlaceId")?,
+                kind: PlaceKind::read(reader)?,
+            })
+        })
+        .collect::<Result<Vec<_>, CodecError>>()?
+        .into();
     let block_entry_claims = crate::columns::RangeField::<Claim>::read(reader)?;
     let call_formations = crate::columns::RangeField::<CallFormationRow>::read(reader)?;
     let loan_completions = crate::columns::RangeField::<LoanCompletionRow>::read(reader)?;
@@ -413,42 +465,56 @@ pub(crate) fn read_machine_row_into_slab(
         crate::columns::RangeField::<super::content_wire::Reshuffle>::read(reader)?;
     let content_partition_compositions =
         crate::columns::RangeField::<super::content_wire::PartitionComposition>::read(reader)?;
-    let entry = Id::read(reader)?;
+    let entry = IdWidth::from_pair(directory, 6).read_id(reader, "BlockId")?;
     let count = reader.count()? as usize;
     let contract = super::contract_wire::Contract::read(reader)?;
-    let span = crate::EncodedPsiTables::read_body_rows_from_tables(tables, count, builder)?;
-    Ok((
-        TerminalMachine {
-            id,
-            assembly_target_requirement,
-            assembly_verbatim,
-            attachment,
-            ranked_scc,
-            structural_places,
-            block_entry_claims,
-            call_formations,
-            loan_completions,
-            content_identity_reshuffles,
-            content_partition_compositions,
-            entry,
-            blocks: terminal_psi::SlabRange::default(),
-            contract,
-        },
-        span,
-    ))
+    let machine = TerminalMachine {
+        id,
+        assembly_target_requirement,
+        assembly_verbatim,
+        attachment,
+        ranked_scc,
+        structural_places,
+        block_entry_claims,
+        call_formations,
+        loan_completions,
+        content_identity_reshuffles,
+        content_partition_compositions,
+        entry,
+        blocks: terminal_psi::SlabRange::default(),
+        contract,
+    };
+    if header_directory(&machine) != directory {
+        return Err(CodecError::NonCanonicalEncoding);
+    }
+    Ok((machine, count))
 }
 
 pub(crate) fn write_machine_row(
     tables: &mut crate::columns::Tables<Writer>,
     machine: &TerminalMachine,
 ) -> Result<(), CodecError> {
-    write_machine_columns(tables, machine)
+    write_parent(tables, machine, machine.blocks.len())?;
+    let mut columns = crate::block_wire::id_widths::Widths::for_blocks(&machine.blocks)
+        .start(&mut tables[crate::columns::BLOCKS]);
+    for block in &machine.blocks {
+        crate::block_wire::write_block_row(tables, block, &mut columns)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn read_machine_row(
     tables: &mut crate::columns::Tables<Reader<'_>>,
 ) -> Result<TerminalMachine, CodecError> {
-    read_machine_columns(tables)
+    let (mut machine, count) = read_parent(tables)?;
+    let mut columns =
+        crate::block_wire::id_widths::BodyColumns::open(&mut tables[crate::columns::BLOCKS])?;
+    machine.blocks = crate::columns::rows(tables, crate::columns::BLOCKS, count, |tables| {
+        crate::block_wire::read_block_row(tables, &mut columns)
+    })?
+    .into();
+    columns.finish()?;
+    Ok(machine)
 }
 
 wire_record! {

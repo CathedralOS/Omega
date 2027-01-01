@@ -1,0 +1,519 @@
+// Digest spans are already validated by the catalog. Enumerate only typed
+// fields, leaving counts, scalar types, secrecy and trailing evidence intact.
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as err;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_packed_tables}/id_widths.omg as ids;
+use {psi_packed_tables}/varint.omg;
+use codecs/sections/structure/structural_columns.omg as lists;
+use codecs/sections/structure/machine_body/leaf_primitives.omg as leaf;
+use codecs/sections/structure/machine_body/content_and_cleanup.omg as cleanup;
+use codecs/values/semantic_prefix.omg as prefix;
+use verification/operation_evidence.omg as evidence;
+use {psi_declaration_encoding}/declarations/crash_routes.omg as routes;
+
+public const PARAMETERS: u8 = 1;
+public const ARGUMENTS: u8 = 2;
+public const OPERATION: u8 = 3;
+public const STRUCTURAL: u8 = 4;
+public const PROOF_FORMALS: u8 = 5;
+
+public data Cursor [copy] {
+    offset: u64;
+    remaining: u64;
+    parameters: bool8;
+    formals: bool8;
+    structural: u64;
+    places_start: u64;
+    qualification: bool8;
+    valid: bool8;
+}
+
+public data Field [copy] {
+    after: u64;
+    start: u64;
+    value: u64;
+    shift: u64;
+    valid: bool8;
+}
+
+machine arity(
+    tag: u8
+) -> u64 {
+    transition {
+        tag == 9 || tag == 19 || tag == 20 || tag == 21 || tag == 101 || tag == 117 || tag == 162 || tag == 163 -> 1,
+        tag >= 3 && tag <= 32 -> 2,
+        tag == 45 || tag == 161 -> 3,
+        _ -> 0
+    }
+}
+
+public machine is_call_or_array(
+    tag: u8
+) -> bool8 {
+    tag == 33 || tag == 35 || tag == 64 || tag == 107 || tag == 139
+}
+
+machine structural_tail(
+    input: @[u8],
+    reader: @mutable |wire|::WireReader
+) -> bool8 {
+    mutable keys: [|prefix|::IdentitySlot; 0];
+    mutable sites: |evidence|::SiteMatches;
+    |leaf|::skip_structural_access(reader, input) == |err|::CODEC_OK && |leaf|::skip_structural_path(reader, input, @keys[..], @mutable sites) == |err|::CODEC_OK
+}
+
+machine call_lists(
+    input: @[u8],
+    start: u64,
+    tag: u8
+) -> Cursor {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: start +| 1 };
+    let kind: |wire|::ReadU8Result = match tag == 33 {
+        true -> |wire|::read_u8(@mutable reader, input),
+        false -> |wire|::ReadU8Result { status: |err|::CODEC_OK, value: 0 }
+    };
+    let valid: bool8 = kind.status == |err|::CODEC_OK && (tag != 33 || kind.value >= 1 && kind.value <= 5) && (tag == 64 || tag == 107 || |wire|::read_id(
+        @mutable reader,
+        input
+    ).status == |err|::CODEC_OK) && (tag != 139 || |wire|::read_id(@mutable reader, input).status == |err|::CODEC_OK);
+    let count: |wire|::ReadU32Result = match kind.value == 4 || tag == 107 {
+        true -> |wire|::ReadU32Result { status: |err|::CODEC_OK, value: 0 },
+        false -> |wire|::read_u32(@mutable reader, input)
+    };
+    let offset: u64 = reader.offset;
+    let ready: bool8 = valid && count.status == |err|::CODEC_OK && |leaf|::skip_fixed_ids(@mutable reader, input, count.value as u64) == |err|::CODEC_OK
+        && (tag == 64 || tag == 107 || tag == 35 || kind.value == 4 || (|leaf|::skip_scalar_terms(@mutable reader, input) == |err|::CODEC_OK && |leaf|::skip_proof_terms(
+        @mutable reader,
+        input
+    ) == |err|::CODEC_OK));
+    let places_count: |wire|::ReadU32Result = match kind.value == 1 || tag == 64 {
+        true -> |wire|::ReadU32Result { status: |err|::CODEC_OK, value: 0 },
+        false -> |wire|::read_u32(@mutable reader, input)
+    };
+    Cursor {
+        valid: ready && places_count.status == |err|::CODEC_OK,
+        offset: offset,
+        remaining: (count.value as u64) +| (places_count.value as u64),
+        places_start: reader.offset,
+        structural: places_count.value as u64,
+        ..
+    }
+}
+
+public machine begin(
+    input: @[u8],
+    span: |lists|::Span,
+    kind: u8
+) -> Cursor {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: span.start, .. };
+    let result_cursor: Cursor = match {
+        span.end == 0 -> Cursor { valid: true, .. },
+        span.start >= span.end || span.end > input.length -> Cursor { .. },
+        kind == OPERATION && is_call_or_array(input[span.start]) -> call_lists(input, span.start, input[span.start]),
+        kind == OPERATION -> Cursor {
+                valid: true,
+                offset: span.start + 1,
+                remaining: arity(input[span.start]),
+                ..
+            },
+        _ -> {
+            let count: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, input);
+            Cursor {
+                valid: count.status == |err|::CODEC_OK && count.value != 0,
+                offset: reader.offset,
+                remaining: count.value as u64,
+                parameters: kind == PARAMETERS,
+                formals: kind == PROOF_FORMALS,
+                places_start: reader.offset,
+                structural: match kind == STRUCTURAL {
+                    true -> count.value as u64,
+                    false -> 0u64
+                },
+                ..
+            }
+        }
+    };
+    result_cursor
+}
+
+public machine next(
+    input: @[u8],
+    cursor: @mutable Cursor
+) -> Field {
+    let field: Field = match cursor.formals {
+        true -> {
+            let start: u64 = cursor.offset +| 5;
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: start };
+            let identity: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, input);
+            cursor.offset = reader.offset;
+            cursor.remaining = cursor.remaining -| 1;
+            Field {
+                valid: identity.status == |err|::CODEC_OK && identity.value != 0,
+                shift: |ids|::PROOF_TYPE,
+                start: start,
+                after: reader.offset,
+                value: identity.value as u64
+            }
+        },
+        false -> next_value(input, cursor)
+    };
+    field
+}
+
+machine next_value(
+    input: @[u8],
+    cursor: @mutable Cursor
+) -> Field {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor.offset, .. };
+    let structural: bool8 = cursor.remaining <= cursor.structural;
+    match structural && cursor.offset < cursor.places_start {
+        true -> {
+            reader.offset = cursor.places_start;
+        },
+        false -> {}
+    };
+    let qualified: bool8 = cursor.qualification;
+    let valid: bool8 = !qualified || |places|::decode_scalar_type_wire(@mutable reader, input).status == |err|::CODEC_OK;
+    let start: u64 = reader.offset;
+    let value: |wire|::ReadU64Result = |wire|::read_u64(@mutable reader, input);
+    let complete: bool8 = !structural || structural_tail(input, @mutable reader);
+    let shift: u64 = match {
+        structural -> |ids|::PLACE,
+        qualified -> |ids|::QUALIFICATION,
+        _ -> |ids|::VALUE
+    };
+    cursor.qualification = cursor.parameters && !qualified;
+    cursor.offset = match qualified {
+        true -> reader.offset +| 1,
+        false -> reader.offset
+    };
+    match !cursor.qualification {
+        true -> {
+            cursor.remaining = cursor.remaining -| 1;
+        },
+        false -> {}
+    };
+    Field {
+        valid: complete && valid && value.status == |err|::CODEC_OK && (qualified || value.value != 0),
+        start: start,
+        after: start +| 8,
+        shift: shift,
+        value: value.value
+    }
+}
+
+public machine measure(
+    input: @[u8],
+    span: |lists|::Span,
+    kind: u8,
+    codes: u64
+) -> u64 {
+    mutable cursor: Cursor = begin(input, span, kind);
+    measure_fields(input, @mutable cursor, codes, span.end -| span.start)
+}
+
+machine measure_fields(
+    input: @[u8],
+    cursor: @mutable Cursor,
+    codes: u64,
+    budget: u64
+) -> u64
+    terminates by budget {
+    transition {
+        !cursor.valid -> |ids|::INVALID_CODES,
+        cursor.remaining == 0 -> codes,
+        budget == 0 -> |ids|::INVALID_CODES,
+        _ -> advance(input, cursor, codes, budget - 1)
+    }
+
+    machine advance(
+        input: @[u8],
+        cursor: @mutable Cursor,
+        codes: u64,
+        budget: u64
+    ) -> u64 {
+        let field: Field = next(input, cursor);
+        transition field.valid {
+            true -> measure_fields(input, cursor, |ids|::include(codes, field.shift, field.value), budget),
+            false -> |ids|::INVALID_CODES
+        }
+    }
+}
+
+public machine compact(
+    input: @[u8],
+    span: |lists|::Span,
+    kind: u8,
+    codes: u64,
+    output: @mutable [u8],
+    writer: @mutable |wire|::WireWriter
+) -> bool8 {
+    mutable cursor: Cursor = begin(input, span, kind);
+    emit(input, @mutable cursor, span.start, span.end, codes, output, writer, span.end -| span.start)
+}
+
+machine emit(
+    input: @[u8],
+    cursor: @mutable Cursor,
+    start: u64,
+    end: u64,
+    codes: u64,
+    output: @mutable [u8],
+    writer: @mutable |wire|::WireWriter,
+    budget: u64
+) -> bool8
+    terminates by budget {
+    let outcome: bool8 = match {
+        !cursor.valid || start > end || end > input.length -> false,
+        cursor.remaining == 0 -> start == end || |wire|::write_bytes(writer, output, @input[start..end]) == |err|::CODEC_OK,
+        budget == 0 -> false,
+        _ -> {
+            let field: Field = next(input, cursor);
+            let stop: u64 = field.start;
+            match !field.valid || stop < start || stop > end || |wire|::write_bytes(writer, output, @input[start..stop]) != |err|::CODEC_OK {
+                true -> false,
+                false -> {
+                    let after: u64 = |ids|::put(output, writer.offset, codes, field.shift, field.value);
+                    writer.offset = after;
+                    after != 0 && emit(input, cursor, field.after, end, codes, output, writer, budget - 1)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine expand_list(
+    directory: @mutable |ids|::Directory,
+    input: @[u8],
+    reader: @mutable |wire|::WireReader,
+    output: @mutable [u8],
+    writer: @mutable |wire|::WireWriter,
+    present: bool8,
+    parameters: bool8
+) -> bool8 {
+    let count: |wire|::ReadU32Result = match present {
+        true -> |wire|::read_u32(reader, input),
+        false -> |wire|::ReadU32Result { status: |err|::CODEC_OK, value: 0 }
+    };
+    count.status == |err|::CODEC_OK && (!present || count.value != 0) && |wire|::write_u32(writer, output, count.value) == |err|::CODEC_OK && expand_values(
+        directory,
+        input,
+        reader,
+        output,
+        writer,
+        parameters,
+        count.value as u64
+    )
+}
+
+machine expand_values(
+    directory: @mutable |ids|::Directory,
+    input: @[u8],
+    reader: @mutable |wire|::WireReader,
+    output: @mutable [u8],
+    writer: @mutable |wire|::WireWriter,
+    parameters: bool8,
+    remaining: u64
+) -> bool8
+    terminates by remaining {
+    let ready: bool8 = match remaining == 0 {
+        true -> true,
+        false -> {
+            let identity: |varint|::Number = |ids|::get(input, reader.offset, directory, |ids|::VALUE);
+            reader.offset = identity.next;
+            identity.ok && identity.value != 0 && |wire|::write_id(writer, output, identity.value) == |err|::CODEC_OK && (!parameters || expand_type(
+                directory,
+                input,
+                reader,
+                output,
+                writer
+            ))
+        }
+    };
+    transition {
+        !ready -> false,
+        remaining == 0 -> true,
+        _ -> expand_values(directory, input, reader, output, writer, parameters, remaining - 1)
+    }
+}
+
+machine expand_type(
+    directory: @mutable |ids|::Directory,
+    input: @[u8],
+    reader: @mutable |wire|::WireReader,
+    output: @mutable [u8],
+    writer: @mutable |wire|::WireWriter
+) -> bool8 {
+    let start: u64 = reader.offset;
+    let scalar: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(reader, input);
+    let end: u64 = reader.offset;
+    let qualification: |varint|::Number = |ids|::get(input, end, directory, |ids|::QUALIFICATION);
+    reader.offset = qualification.next;
+    let secret: |wire|::ReadBoolResult = |wire|::read_bool(reader, input);
+    scalar.status == |err|::CODEC_OK && start <= end && end <= input.length && qualification.ok && secret.status == |err|::CODEC_OK && |wire|::write_bytes(
+        writer,
+        output,
+        @input[start..end]
+    ) == |err|::CODEC_OK && |wire|::write_u64(writer, output, qualification.value) == |err|::CODEC_OK && |wire|::write_bool(writer, output, secret.value) == |err|::CODEC_OK
+}
+
+public machine expand_operands(
+    directory: @mutable |ids|::Directory,
+    input: @[u8],
+    reader: @mutable |wire|::WireReader,
+    output: @mutable [u8],
+    writer: @mutable |wire|::WireWriter,
+    tag: u8
+) -> bool8 {
+    expand_values(directory, input, reader, output, writer, false, arity(tag))
+}
+
+public machine has_operands(
+    tag: u8
+) -> bool8 {
+    arity(tag) != 0
+}
+
+machine expand_places(
+    directory: @mutable |ids|::Directory,
+    input: @[u8],
+    reader: @mutable |wire|::WireReader,
+    output: @mutable [u8],
+    writer: @mutable |wire|::WireWriter,
+    remaining: u64
+) -> bool8
+    terminates by remaining {
+    let ready: bool8 = match remaining == 0 {
+        true -> true,
+        false -> {
+            let place: |varint|::Number = |ids|::get(input, reader.offset, directory, |ids|::PLACE);
+            let start: u64 = place.next;
+            reader.offset = start;
+            let valid: bool8 = place.ok && place.value != 0 && structural_tail(input, reader);
+            let end: u64 = reader.offset;
+            valid && start <= end && end <= input.length && |wire|::write_id(writer, output, place.value) == |err|::CODEC_OK && |wire|::write_bytes(
+                writer,
+                output,
+                @input[start..end]
+            ) == |err|::CODEC_OK
+        }
+    };
+    transition {
+        !ready -> false,
+        remaining == 0 -> true,
+        _ -> expand_places(directory, input, reader, output, writer, remaining - 1)
+    }
+}
+
+public machine expand_structural(
+    directory: @mutable |ids|::Directory,
+    input: @[u8],
+    reader: @mutable |wire|::WireReader,
+    output: @mutable [u8],
+    writer: @mutable |wire|::WireWriter,
+    present: bool8,
+    masked: bool8
+) -> bool8 {
+    let count: |wire|::ReadU32Result = match present {
+        true -> |wire|::read_u32(reader, input),
+        false -> |wire|::ReadU32Result { status: |err|::CODEC_OK, value: 0 }
+    };
+    count.status == |err|::CODEC_OK && (!masked || !present || count.value != 0) && |wire|::write_u32(writer, output, count.value) == |err|::CODEC_OK
+        && expand_places(directory, input, reader, output, writer, count.value as u64)
+}
+
+public machine expand_call(
+    directory: @mutable |ids|::Directory,
+    input: @[u8],
+    reader: @mutable |wire|::WireReader,
+    output: @mutable [u8],
+    writer: @mutable |wire|::WireWriter,
+    tag: u8
+) -> bool8 {
+    let start: u64 = reader.offset;
+    reader.offset = start +| 1;
+    let kind: |wire|::ReadU8Result = match tag == 33 {
+        true -> |wire|::read_u8(reader, input),
+        false -> |wire|::ReadU8Result { status: |err|::CODEC_OK, value: 0 }
+    };
+    let valid: bool8 = kind.status == |err|::CODEC_OK && (tag != 33 || kind.value >= 1 && kind.value <= 5) && (tag == 64 || tag == 107 || |wire|::read_id(
+        reader,
+        input
+    ).status == |err|::CODEC_OK) && (tag != 139 || |wire|::read_id(reader, input).status == |err|::CODEC_OK);
+    let prefix_end: u64 = reader.offset;
+    let ready: bool8 = valid && start <= prefix_end && prefix_end <= input.length && |wire|::write_bytes(writer, output, @input[start..prefix_end]) == |err|::CODEC_OK;
+    let count: |wire|::ReadU32Result = match kind.value == 4 || tag == 107 {
+        true -> |wire|::ReadU32Result { status: |err|::CODEC_OK, value: 0 },
+        false -> |wire|::read_u32(reader, input)
+    };
+    let arguments: bool8 = ready && count.status == |err|::CODEC_OK && (kind.value == 4 || tag == 107 || (|wire|::write_u32(writer, output, count.value) == |err|::CODEC_OK
+        && expand_values(directory, input, reader, output, writer, false, count.value as u64)));
+    let terms: u64 = reader.offset;
+    let erased: bool8 = arguments && (tag == 64 || tag == 107 || tag == 35 || kind.value == 4 || (|leaf|::skip_scalar_terms(reader, input) == |err|::CODEC_OK
+        && |leaf|::skip_proof_terms(reader, input) == |err|::CODEC_OK));
+    let after: u64 = reader.offset;
+    let records: bool8 = erased && terms <= after && after <= input.length && |wire|::write_bytes(writer, output, @input[terms..after]) == |err|::CODEC_OK
+        && (tag == 64 || kind.value == 1 || expand_structural(directory, input, reader, output, writer, true, false));
+    let suffix: u64 = reader.offset;
+    mutable keys: [|prefix|::IdentitySlot; 0];
+    mutable sites: |evidence|::SiteMatches;
+    let complete: bool8 = records && (tag == 64 || tag == 107 || ((kind.value == 1 || |leaf|::skip_claim_transfers(reader, input, @keys[..], @mutable sites) == |err|::CODEC_OK)
+        && |leaf|::skip_counted_ids(reader, input) == |err|::CODEC_OK && (tag == 35 || |routes|::read(reader, input).status == |err|::CODEC_OK)
+        && (kind.value < 4 || |cleanup|::skip_selected_evidence(reader, input, @keys[..], @mutable sites) == |err|::CODEC_OK)));
+    let end: u64 = reader.offset;
+    complete && suffix <= end && end <= input.length && |wire|::write_bytes(writer, output, @input[suffix..end]) == |err|::CODEC_OK
+}
+
+public machine expand_formals(
+    directory: @mutable |ids|::Directory,
+    input: @[u8],
+    reader: @mutable |wire|::WireReader,
+    output: @mutable [u8],
+    writer: @mutable |wire|::WireWriter,
+    present: bool8
+) -> bool8 {
+    let count: |wire|::ReadU32Result = match present {
+        true -> |wire|::read_u32(reader, input),
+        false -> |wire|::ReadU32Result { status: |err|::CODEC_OK, value: 0 }
+    };
+    count.status == |err|::CODEC_OK && (!present || count.value != 0) && |wire|::write_u32(writer, output, count.value) == |err|::CODEC_OK && formal_rows(
+        directory,
+        input,
+        reader,
+        output,
+        writer,
+        count.value as u64
+    )
+}
+
+machine formal_rows(
+    directory: @mutable |ids|::Directory,
+    input: @[u8],
+    reader: @mutable |wire|::WireReader,
+    output: @mutable [u8],
+    writer: @mutable |wire|::WireWriter,
+    remaining: u64
+) -> bool8
+    terminates by remaining {
+    let valid: bool8 = match remaining == 0 {
+        true -> true,
+        false -> {
+            let start: u64 = reader.offset;
+            let identity: |varint|::Number = |ids|::get(input, start +| 5, directory, |ids|::PROOF_TYPE);
+            reader.offset = identity.next;
+            identity.ok && identity.value != 0 && identity.value <= 4294967295 && start <= input.length && input.length - start >= 5 && (input[start] == 1
+                || input[start] == 2) && |wire|::write_bytes(writer, output, @input[start..start + 5]) == |err|::CODEC_OK && |wire|::write_u32(
+                writer,
+                output,
+                identity.value as u32
+            ) == |err|::CODEC_OK
+        }
+    };
+    transition {
+        !valid -> false,
+        remaining == 0 -> true,
+        _ -> formal_rows(directory, input, reader, output, writer, remaining - 1)
+    }
+}

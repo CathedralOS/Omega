@@ -31,49 +31,6 @@ impl<Row, Element: crate::wire_fields::Field<Row>>
     }
 }
 
-// The digest uses the original interleaved record. Publication stores only
-// the child count in the parent and advances the next table in row order.
-macro_rules! split_record {
-    ($marker:ident: $model:ident, $table:ident, $next:ident,
-     $write:ident, $read:ident, $write_child:path, $read_child:path,
-     { $($before:ident: $first:ty,)* }
-     $children:ident: $list:ty,
-     { $($after:ident: $last:ty,)* }) => {
-        wire_record! { $marker: $model {
-            $($before: $first,)* $children: $list, $($after: $last,)*
-        }}
-        pub(crate) fn $write(
-            tables: &mut crate::columns::Tables<Writer>,
-            value: &$model,
-        ) -> Result<(), CodecError> {
-            let $model { $($before,)* $children, $($after,)* } = value;
-            let writer = &mut tables[crate::columns::$table];
-            $(<$first as Field<_>>::write(writer, $before)?;)*
-            writer.len(stringify!($children), $children.len())?;
-            $(<$last as Field<_>>::write(writer, $after)?;)*
-            let mut projections = crate::block_wire::id_widths::Widths::for_blocks($children).start(&mut tables[crate::columns::$next]);
-            for child in $children {
-                $write_child(tables, child, &mut projections)?;
-            }
-            Ok(())
-        }
-
-        pub(crate) fn $read(
-            tables: &mut crate::columns::Tables<Reader<'_>>,
-        ) -> Result<$model, CodecError> {
-            let reader = &mut tables[crate::columns::$table];
-            $(let $before = <$first as Field<_>>::read(reader)?;)*
-            let count = reader.count()? as usize;
-            $(let $after = <$last as Field<_>>::read(reader)?;)*
-            let mut projections = crate::block_wire::id_widths::BodyColumns::open(&mut tables[crate::columns::$next])?;
-            let $children = crate::columns::rows(tables, crate::columns::$next, count, |tables| $read_child(tables, &mut projections))?.into();
-            projections.finish()?;
-            Ok($model { $($before,)* $children, $($after,)* })
-        }
-    };
-}
-pub(crate) use split_record;
-
 pub(crate) fn rows<T>(
     tables: &mut Tables<Reader<'_>>,
     table: usize,

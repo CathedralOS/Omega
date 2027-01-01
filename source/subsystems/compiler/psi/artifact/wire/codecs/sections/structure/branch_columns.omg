@@ -3,6 +3,7 @@
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as err;
 use {psi_packed_tables}/varint.omg;
+use codecs/sections/structure/value_columns.omg as values;
 use {psi_packed_tables}/id_widths.omg as ids;
 use codecs/sections/structure/structural_columns.omg as lists;
 use codecs/sections/structure/machine_body/leaf_primitives.omg as leaf;
@@ -65,7 +66,7 @@ machine read_lists(
     column: bool8,
     row: @mutable Edge
 ) -> bool8 {
-    payload(reader, input, column, 1u8, @mutable row.mask, @mutable row.arguments) && payload(
+    (column || payload(reader, input, column, 1u8, @mutable row.mask, @mutable row.arguments)) && payload(
         reader,
         input,
         column,
@@ -149,14 +150,24 @@ machine expand_edge(
             mutable row: Edge;
             row.mask = input[offset];
             reader.offset = offset + 1;
-            row.mask < 32u8 && read_lists(input, reader, true, @mutable row) && |wire|::write_id(writer, output, identity.value) == |err|::CODEC_OK
-                && |wire|::write_id(writer, output, target.value) == |err|::CODEC_OK && |lists|::write_list(input, row.arguments, writer, output)
-                && |lists|::write_list(input, row.scalars, writer, output) && |lists|::write_list(input, row.proofs, writer, output) && |lists|::write_list(
+            row.mask < 32u8 && |wire|::write_id(writer, output, identity.value) == |err|::CODEC_OK && |wire|::write_id(writer, output, target.value) == |err|::CODEC_OK
+                && |values|::expand_list(directory, input, reader, output, writer, (row.mask & 1u8) != 0u8, false) && payload(
+                reader,
                 input,
-                row.structural,
+                true,
+                2u8,
+                @mutable row.mask,
+                @mutable row.scalars
+            ) && payload(reader, input, true, 4u8, @mutable row.mask, @mutable row.proofs) && |lists|::write_list(input, row.scalars, writer, output)
+                && |lists|::write_list(input, row.proofs, writer, output) && |values|::expand_structural(
+                directory,
+                input,
+                reader,
+                output,
                 writer,
-                output
-            ) && |lists|::write_list(input, row.cleanup, writer, output)
+                (row.mask & 8u8) != 0u8,
+                true
+            ) && payload(reader, input, true, 16u8, @mutable row.mask, @mutable row.cleanup) && |lists|::write_list(input, row.cleanup, writer, output)
         }
     };
     valid

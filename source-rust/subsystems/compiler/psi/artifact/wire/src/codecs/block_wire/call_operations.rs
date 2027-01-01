@@ -5,7 +5,7 @@
 use super::super::super::CodecError;
 use super::super::super::wire::{Reader, Writer};
 use super::super::super::wire_fields::{
-    Arguments, ClaimTransfers, CrashRoutes, Field, Id, Ids, OptionalId, ProofTerms, ScalarTerms,
+    ClaimTransfers, CrashRoutes, Field, Id, Ids, OptionalId, ProofTerms, ScalarTerms,
     SelectedEvidence,
 };
 use semantic_vocabulary::{MachineId, ObligationId, ProofTerm, ScalarTerm, ServiceId, ValueId};
@@ -66,7 +66,9 @@ pub(crate) enum DirectCall<'a> {
 
 // @Volatile: opcode 33 carries a `DirectCallKind` sub-tag (1..=5); retired direct-call opcodes
 // 34, 39, 41, and 50 fail closed.
-pub(crate) fn encode_direct_call(
+use super::id_widths::{BodyColumns, Inputs, Places, Widths};
+pub(super) fn encode_direct_call(
+    widths: Option<Widths>,
     writer: &mut Writer,
     call: DirectCall<'_>,
 ) -> Result<(), CodecError> {
@@ -82,7 +84,7 @@ pub(crate) fn encode_direct_call(
         } => {
             writer.u8(1);
             Id::write(writer, &callee)?;
-            Ids::write(writer, arguments)?;
+            Inputs::write(writer, arguments, widths)?;
             ScalarTerms::write(writer, erased_arguments)?;
             ProofTerms::write(writer, erased_proof_arguments)?;
             Ids::write(writer, requirement_obligations)?;
@@ -100,10 +102,10 @@ pub(crate) fn encode_direct_call(
         } => {
             writer.u8(2);
             Id::write(writer, &callee)?;
-            Ids::write(writer, arguments)?;
+            Inputs::write(writer, arguments, widths)?;
             ScalarTerms::write(writer, erased_arguments)?;
             ProofTerms::write(writer, erased_proof_arguments)?;
-            Arguments::write(writer, structural_arguments)?;
+            Places::write(writer, structural_arguments, widths)?;
             ClaimTransfers::write(writer, claim_transfers)?;
             Ids::write(writer, requirement_obligations)?;
             CrashRoutes::write(writer, crash_continuations)
@@ -120,10 +122,10 @@ pub(crate) fn encode_direct_call(
         } => {
             writer.u8(3);
             Id::write(writer, &callee)?;
-            Ids::write(writer, arguments)?;
+            Inputs::write(writer, arguments, widths)?;
             ScalarTerms::write(writer, erased_arguments)?;
             ProofTerms::write(writer, erased_proof_arguments)?;
-            Arguments::write(writer, structural_arguments)?;
+            Places::write(writer, structural_arguments, widths)?;
             ClaimTransfers::write(writer, claim_transfers)?;
             Ids::write(writer, requirement_obligations)?;
             CrashRoutes::write(writer, crash_continuations)
@@ -138,7 +140,7 @@ pub(crate) fn encode_direct_call(
         } => {
             writer.u8(4);
             Id::write(writer, &callee)?;
-            Arguments::write(writer, structural_arguments)?;
+            Places::write(writer, structural_arguments, widths)?;
             ClaimTransfers::write(writer, claim_transfers)?;
             Ids::write(writer, requirement_obligations)?;
             CrashRoutes::write(writer, crash_continuations)?;
@@ -157,10 +159,10 @@ pub(crate) fn encode_direct_call(
         } => {
             writer.u8(5);
             Id::write(writer, &callee)?;
-            Ids::write(writer, arguments)?;
+            Inputs::write(writer, arguments, widths)?;
             ScalarTerms::write(writer, erased_arguments)?;
             ProofTerms::write(writer, erased_proof_arguments)?;
-            Arguments::write(writer, structural_arguments)?;
+            Places::write(writer, structural_arguments, widths)?;
             ClaimTransfers::write(writer, claim_transfers)?;
             Ids::write(writer, requirement_obligations)?;
             CrashRoutes::write(writer, crash_continuations)?;
@@ -169,11 +171,14 @@ pub(crate) fn encode_direct_call(
     }
 }
 
-pub(crate) fn decode_direct_call(reader: &mut Reader<'_>) -> Result<OperationKind, CodecError> {
+pub(super) fn decode_direct_call(
+    mut columns: Option<&mut BodyColumns>,
+    reader: &mut Reader<'_>,
+) -> Result<OperationKind, CodecError> {
     Ok(match reader.u8()? {
         1 => OperationKind::Call {
             callee: Id::read(reader)?,
-            arguments: Ids::read(reader)?,
+            arguments: Inputs::read(reader, columns.as_deref_mut())?,
             erased_arguments: ScalarTerms::read(reader)?,
             erased_proof_arguments: ProofTerms::read(reader)?,
             requirement_obligations: Ids::read(reader)?,
@@ -181,27 +186,27 @@ pub(crate) fn decode_direct_call(reader: &mut Reader<'_>) -> Result<OperationKin
         },
         2 => OperationKind::CallUnit {
             callee: Id::read(reader)?,
-            arguments: Ids::read(reader)?,
+            arguments: Inputs::read(reader, columns.as_deref_mut())?,
             erased_arguments: ScalarTerms::read(reader)?,
             erased_proof_arguments: ProofTerms::read(reader)?,
-            structural_arguments: Arguments::read(reader)?,
+            structural_arguments: Places::read(reader, columns)?,
             claim_transfers: ClaimTransfers::read(reader)?,
             requirement_obligations: Ids::read(reader)?,
             crash_continuations: CrashRoutes::read(reader)?,
         },
         3 => OperationKind::CallStructuralScalar {
             callee: Id::read(reader)?,
-            arguments: Ids::read(reader)?,
+            arguments: Inputs::read(reader, columns.as_deref_mut())?,
             erased_arguments: ScalarTerms::read(reader)?,
             erased_proof_arguments: ProofTerms::read(reader)?,
-            structural_arguments: Arguments::read(reader)?,
+            structural_arguments: Places::read(reader, columns)?,
             claim_transfers: ClaimTransfers::read(reader)?,
             requirement_obligations: Ids::read(reader)?,
             crash_continuations: CrashRoutes::read(reader)?,
         },
         4 => OperationKind::CallStructural {
             callee: Id::read(reader)?,
-            structural_arguments: Arguments::read(reader)?,
+            structural_arguments: Places::read(reader, columns)?,
             claim_transfers: ClaimTransfers::read(reader)?,
             requirement_obligations: Ids::read(reader)?,
             crash_continuations: CrashRoutes::read(reader)?,
@@ -209,10 +214,10 @@ pub(crate) fn decode_direct_call(reader: &mut Reader<'_>) -> Result<OperationKin
         },
         5 => OperationKind::CallStructuralWithScalarArguments {
             callee: Id::read(reader)?,
-            arguments: Ids::read(reader)?,
+            arguments: Inputs::read(reader, columns.as_deref_mut())?,
             erased_arguments: ScalarTerms::read(reader)?,
             erased_proof_arguments: ProofTerms::read(reader)?,
-            structural_arguments: Arguments::read(reader)?,
+            structural_arguments: Places::read(reader, columns)?,
             claim_transfers: ClaimTransfers::read(reader)?,
             requirement_obligations: Ids::read(reader)?,
             crash_continuations: CrashRoutes::read(reader)?,

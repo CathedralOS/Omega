@@ -1,8 +1,8 @@
 //! Compact successors in the published block table. The digest still
 //! uses the full terminator record, including all five list counts.
-use super::id_widths::{BodyColumns, Family, Widths};
+use super::id_widths::{BodyColumns, Family, Inputs, Places, Widths};
 use super::{CodecError, Field, List, Reader, TerminatorField, Writer};
-use crate::wire_fields::{Arguments, CleanupAction, Ids, ProofTerms, ScalarTerms};
+use crate::wire_fields::{CleanupAction, ProofTerms, ScalarTerms};
 use semantic_vocabulary::{BlockId, EdgeId, ProofTerm, ScalarTerm, ValueId};
 use terminal_psi::{
     SlabItem, StructuralArgument, SuccessorEdge, TerminalAffineCleanupAction, Terminator, ThinList,
@@ -32,7 +32,7 @@ fn write_edge(
         | u8::from(!row.cleanup.is_empty()) << 4;
     writer.u8(mask);
     if mask & 1 != 0 {
-        Ids::write(writer, row.arguments)?;
+        Inputs::write(writer, row.arguments, Some(widths))?;
     }
     if mask & 2 != 0 {
         ScalarTerms::write(writer, row.scalars)?;
@@ -41,7 +41,7 @@ fn write_edge(
         ProofTerms::write(writer, row.proofs)?;
     }
     if mask & 8 != 0 {
-        Arguments::write(writer, row.structural)?;
+        Places::write(writer, row.structural, Some(widths))?;
     }
     if mask & 16 != 0 {
         List::<CleanupAction, 9>::write(writer, row.cleanup)?;
@@ -152,10 +152,26 @@ fn read_edge(
     Ok(SuccessorEdge {
         edge,
         target,
-        arguments: read_list::<_, Ids>(reader, mask & 1 != 0)?,
+        arguments: if mask & 1 == 0 {
+            ThinList::new()
+        } else {
+            let values: ThinList<ValueId> = Inputs::read(reader, Some(columns))?;
+            if values.is_empty() {
+                return Err(CodecError::NonCanonicalEncoding);
+            }
+            values
+        },
         erased_arguments: read_list::<_, ScalarTerms>(reader, mask & 2 != 0)?,
         erased_proof_arguments: read_list::<_, ProofTerms>(reader, mask & 4 != 0)?,
-        structural_arguments: read_list::<_, Arguments>(reader, mask & 8 != 0)?,
+        structural_arguments: if mask & 8 == 0 {
+            ThinList::new()
+        } else {
+            let values: ThinList<StructuralArgument> = Places::read(reader, Some(columns))?;
+            if values.is_empty() {
+                return Err(CodecError::NonCanonicalEncoding);
+            }
+            values
+        },
         cleanup_actions: read_list::<_, List<CleanupAction, 9>>(reader, mask & 16 != 0)?,
     })
 }
@@ -208,7 +224,7 @@ pub(super) fn read(
 fn successor_masks_are_canonical() {
     for bytes in [
         &[14u8, 1, 2, 0][..],
-        &[15, 1, 1, 2, 1, 1, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 2, 3, 0],
+        &[15, 1, 1, 2, 1, 1, 0, 0, 0, 3, 2, 3, 0],
     ] {
         let mut reader = Reader::new(bytes);
         let value = read(&mut reader, &mut Default::default()).unwrap();

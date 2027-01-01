@@ -4,6 +4,58 @@
 use crate::CodecError;
 use arena::NumericId;
 
+/// Unsigned little-endian widths used by physical publication directories.
+/// Digest writers continue to use the full numeric identity.
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(u8)]
+pub enum IdWidth {
+    #[default]
+    Byte,
+    Two,
+    Four,
+    Eight,
+}
+
+impl IdWidth {
+    pub fn covering(value: u64) -> Self {
+        match value {
+            0..=0xff => Self::Byte,
+            0x100..=0xffff => Self::Two,
+            0x1_0000..=0xffff_ffff => Self::Four,
+            _ => Self::Eight,
+        }
+    }
+
+    pub fn from_pair(directory: u8, shift: u32) -> Self {
+        [Self::Byte, Self::Two, Self::Four, Self::Eight][usize::from((directory >> shift) & 3)]
+    }
+
+    pub fn put(self, writer: &mut Writer, value: u64) -> Result<(), CodecError> {
+        if Self::covering(value) > self {
+            return Err(CodecError::NonCanonicalEncoding);
+        }
+        writer.bytes(&value.to_le_bytes()[..1usize << self as u8]);
+        Ok(())
+    }
+
+    pub fn read(self, reader: &mut Reader<'_>) -> Result<u64, CodecError> {
+        match self {
+            Self::Byte => reader.u8().map(u64::from),
+            Self::Two => reader.u16().map(u64::from),
+            Self::Four => reader.u32().map(u64::from),
+            Self::Eight => reader.u64(),
+        }
+    }
+
+    pub fn read_id<T: NumericId>(
+        self,
+        reader: &mut Reader<'_>,
+        label: &'static str,
+    ) -> Result<T, CodecError> {
+        T::new(self.read(reader)?).ok_or(CodecError::ZeroIdentity(label))
+    }
+}
+
 pub const MAX_CONTENT_IDENTITY_BYTES: usize = 1 << 20;
 
 #[derive(Clone, Copy, Default)]

@@ -181,3 +181,50 @@ fn structural_column_rejects_invalid_or_noncanonical_reuse() {
         assert!(check_rows(&PROJECTED_RESULT[..end]).is_err());
     }
 }
+
+#[test]
+fn nested_operands_choose_the_machine_value_width() {
+    use crate::columns::{BLOCKS, OPERATIONS, Tables};
+    use semantic_vocabulary::ValueId;
+    for (maximum, width) in [
+        (255, 1),
+        (256, 2),
+        (65535, 2),
+        (65536, 4),
+        (u64::from(u32::MAX), 4),
+        (1u64 << 32, 8),
+        (u64::MAX, 8),
+    ] {
+        let operation = Operation::unsuspended(
+            OperationId::new(1).unwrap(),
+            OperationResult::Unit,
+            OperationKind::WrappingIntegerAdd {
+                left: ValueId::new(255).unwrap(),
+                right: ValueId::new(maximum).unwrap(),
+            },
+        );
+        let mut widths = super::id_widths::Widths::default();
+        widths.operation((&operation).into());
+        super::observe_inputs(&mut widths, &operation.kind);
+        let mut tables = Tables::default();
+        let mut columns = widths.start(&mut tables[BLOCKS]);
+        super::write_operation_row(&mut tables, &operation, &mut columns).unwrap();
+        let bytes = tables[OPERATIONS].as_bytes();
+        assert_eq!(bytes.len(), 3 + 2 * width);
+        if maximum == 256 {
+            assert_eq!(bytes, &[1, 0, 3, 255, 0, 0, 1]);
+        }
+        for end in 0..=bytes.len() {
+            let mut readers = tables.each_ref().map(|table| Reader::new(table.as_bytes()));
+            readers[OPERATIONS] = Reader::new(&bytes[..end]);
+            let mut columns = super::BodyColumns::open(&mut readers[BLOCKS]).unwrap();
+            let decoded = super::read_operation_row(&mut readers, &mut columns);
+            if end < bytes.len() {
+                assert!(decoded.is_err());
+            } else {
+                assert_eq!(decoded.unwrap(), operation);
+                columns.finish().unwrap();
+            }
+        }
+    }
+}

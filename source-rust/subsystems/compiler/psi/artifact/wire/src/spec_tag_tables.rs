@@ -737,6 +737,18 @@ fn observation_refusal<T>(result: Result<T, crate::ObservationProfileError>) -> 
 
 #[test]
 fn semantic_envelope_row_matches_the_codec() {
+    let omega = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../../../../source/subsystems/compiler/psi/artifact/wire/codecs/packed/columns.omg"
+    ));
+    let marker = format!(
+        "public const MARKER: u16 = {}u16;",
+        crate::WIRE_FORMAT_MARKER
+    );
+    assert!(
+        omega.lines().any(|line| line == marker),
+        "Omega semantic marker differs"
+    );
     assert_vocabulary_envelope("semantic module", r"`PSITERM\0`", crate::WIRE_FORMAT_MARKER);
 }
 
