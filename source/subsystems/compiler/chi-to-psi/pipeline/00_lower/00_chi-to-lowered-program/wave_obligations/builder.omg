@@ -9800,6 +9800,28 @@ machine build_machine_with_scratch(
         outcome
     }
 
+    // The query operand already identifies the instantiated type in the
+    // lowered pool. Use that same identity for contract and executable terms.
+    machine layout_application(
+        arena: @mutable |sa|::SymbolicPropArena,
+        subject: u32,
+        alignment: bool8,
+        scalar_type: u32
+    ) -> u32
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let base: u64 = match alignment {
+            true -> LAYOUT_ALIGN_DECL_BASE,
+            false -> LAYOUT_SIZE_DECL_BASE
+        };
+        let arguments: [u32; 0] = [];
+        let term: u32 = match subject != 0u32 && scalar_type != |sa|::SYMBOLIC_NONE {
+            true -> |sa|::symbolic_arena_intern_scalar_decl_app(arena, base | (subject as u64), scalar_type, @arguments[..]),
+            false -> |sa|::SYMBOLIC_NONE
+        };
+        term
+    }
+
     machine transplant_data_invariant_for_type(
         program: @mutable |lowered_program|::LoweredProgram,
         row_prop_id: u32,
@@ -9912,55 +9934,21 @@ machine build_machine_with_scratch(
                             let arg_ty: u32 = args_slice[args_base + offset];
                             let sz: |lowered_types|::LayoutQueryResult = |lowered_types|::primitive_layout_query(@program.types.pool, arg_ty, false);
                             let al: |lowered_types|::LayoutQueryResult = |lowered_types|::primitive_layout_query(@program.types.pool, arg_ty, true);
-                            let empty_args: [u32; 0] = [];
-                            let sz_term: u32 = match sz.known {
+                            let size_term: u32 = match sz.known {
                                 true -> |sa|::symbolic_arena_intern_scalar_int(@mutable program.wave_tables.body_props, u64_ity, sz.bytes, false),
-                                false ->
-                                    match arg_ty != 0u32 {
-                                        true ->
-                                            |sa|::symbolic_arena_intern_scalar_decl_app(
-                                                @mutable program.wave_tables.body_props,
-                                                LAYOUT_SIZE_DECL_BASE | (arg_ty as u64),
-                                                u64_sty,
-                                                @empty_args[..]
-                                            ),
-                                        false -> |sa|::SYMBOLIC_NONE
-                                    }
+                                false -> layout_application(@mutable program.wave_tables.body_props, arg_ty, false, u64_sty)
                             };
-                            let sz_ok: bool8 = match sz_term != |sa|::SYMBOLIC_NONE {
-                                true ->
-                                    |dynamic_buffer|::push_in_place::<u32>(from_vals, TYPE_PARAM_SIZE_VAL_BASE +| (offset as u32)) && |dynamic_buffer|::push_in_place::<u32>(
-                                        to_terms,
-                                        sz_term
-                                    ),
-                                false -> arg_ty == 0u32
+                            let align_term: u32 = match al.known {
+                                true -> |sa|::symbolic_arena_intern_scalar_int(@mutable program.wave_tables.body_props, u64_ity, al.bytes, false),
+                                false -> layout_application(@mutable program.wave_tables.body_props, arg_ty, true, u64_sty)
                             };
-                            let al_term: u32 = match sz_ok {
-                                false -> |sa|::SYMBOLIC_NONE,
-                                true ->
-                                    match al.known {
-                                        true -> |sa|::symbolic_arena_intern_scalar_int(@mutable program.wave_tables.body_props, u64_ity, al.bytes, false),
-                                        false ->
-                                            match arg_ty != 0u32 {
-                                                true ->
-                                                    |sa|::symbolic_arena_intern_scalar_decl_app(
-                                                        @mutable program.wave_tables.body_props,
-                                                        LAYOUT_ALIGN_DECL_BASE | (arg_ty as u64),
-                                                        u64_sty,
-                                                        @empty_args[..]
-                                                    ),
-                                                false -> |sa|::SYMBOLIC_NONE
-                                            }
-                                    }
-                            };
-                            sz_ok && match al_term != |sa|::SYMBOLIC_NONE {
-                                true ->
-                                    |dynamic_buffer|::push_in_place::<u32>(from_vals, TYPE_PARAM_ALIGN_VAL_BASE +| (offset as u32)) && |dynamic_buffer|::push_in_place::<u32>(
-                                        to_terms,
-                                        al_term
-                                    ),
-                                false -> arg_ty == 0u32
-                            }
+                            size_term != |sa|::SYMBOLIC_NONE && align_term != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(
+                                from_vals,
+                                TYPE_PARAM_SIZE_VAL_BASE +| (offset as u32)
+                            ) && |dynamic_buffer|::push_in_place::<u32>(to_terms, size_term) && |dynamic_buffer|::push_in_place::<u32>(
+                                from_vals,
+                                TYPE_PARAM_ALIGN_VAL_BASE +| (offset as u32)
+                            ) && |dynamic_buffer|::push_in_place::<u32>(to_terms, align_term)
                         }
                     };
                     match ok {
@@ -13514,6 +13502,61 @@ machine build_machine_with_scratch(
         }
     }
 
+    // A whole value must satisfy its domain before it escapes into another
+    // value or call. A field read inside a restoration window is not an escape.
+    machine restore_consumed_local(
+        program: @mutable |lowered_program|::LoweredProgram,
+        scratch: @WaveBuilderScratch,
+        source: u32,
+        consumer: u32,
+        operation: u8,
+        before: |lp_obl|::ProgramPoint
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let local: u32 = read_u32_map(@scratch.extra.mut_state.inst_source_local, source);
+        let outcome: bool8 = match local != 0u32 && read_u8_map(@scratch.extra.mut_state.block_domain_dirty, local) != 0u8 {
+            false -> true,
+            true -> {
+                let source_type: u32 = read_u32_map(@scratch.extra.inst_type_ids, source);
+                let place: u32 = eff_place_for_inst(scratch, source);
+                match {
+                    source_type == 0u32 -> false,
+                    peel_ref_type_once(@program.types.pool, source_type) != source_type -> true,
+                    nominal_data_symbol_for_type(@program.types.pool, source_type) == 0u32 -> true,
+                    _ -> place != 0u32 && emit_data_invariants_for_type(program, consumer, place, source_type, operation, before, 0u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine restore_consumed_arguments(
+        program: @mutable |lowered_program|::LoweredProgram,
+        scratch: @WaveBuilderScratch,
+        start: u64,
+        remaining: u64,
+        consumer: u32,
+        operation: u8,
+        before: |lp_obl|::ProgramPoint
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            remaining == 0u64 -> true,
+            start >= program.args.length -> false,
+            _ -> {
+                let source: u32 = |lowered_program|::args_at(@$program, start);
+                match restore_consumed_local(program, scratch, source, consumer, operation, before) {
+                    false -> false,
+                    true -> restore_consumed_arguments(program, scratch, start +| 1u64, remaining - 1u64, consumer, operation, before)
+                }
+            }
+        };
+        outcome
+    }
+
     // Exhaustive dispatch over all 68 `OP_*` SSA opcodes.
     machine dispatch_inst_semantics(
         program: @mutable |lowered_program|::LoweredProgram,
@@ -13533,6 +13576,14 @@ machine build_machine_with_scratch(
     {
         let op: u8 = inst.op;
         let ok: bool8 = match {
+            (op == |lowered_program|::OP_STRUCT_INIT || op == |lowered_program|::OP_CASE_INIT || op == |lowered_program|::OP_ARRAY_INIT) && !restore_consumed_arguments(program, @$scratch, inst.arg_a as u64, inst.arg_b as u64, inst_id, op, before) ->
+                false,
+            (op == |lowered_program|::OP_CALL || op == |lowered_program|::OP_BOUNDARY_CALL || op == |lowered_program|::OP_INDIRECT_CALL) && !restore_consumed_arguments(program, @$scratch, inst.arg_b as u64, inst.imm_u64, inst_id, op, before) ->
+                false,
+            (op == |lowered_program|::OP_STORE_LOCAL || op == |lowered_program|::OP_FIELD_WRITE) && !restore_consumed_local(program, @$scratch, inst.arg_b, inst_id, op, before) ->
+                false,
+            op == |lowered_program|::OP_INDEX_WRITE && (inst.imm_u64 > 4294967295u64 || !restore_consumed_local(program, @$scratch, (inst.imm_u64 & 4294967295u64) as u32, inst_id, op, before)) ->
+                false,
             // --- Constants ---
             op == |lowered_program|::OP_CONST_UINT -> {
                 let int_tid: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, inst.type_id);
@@ -13628,23 +13679,9 @@ machine build_machine_with_scratch(
                     true -> true,
                     false -> {
                         let is_align: bool8 = op == |lowered_program|::OP_ALIGN_OF;
-                        let decl_base: u64 = match is_align {
-                            true -> LAYOUT_ALIGN_DECL_BASE,
-                            false -> LAYOUT_SIZE_DECL_BASE
-                        };
                         let u64_sty: u32 = intern_body_scalar_type_for(@program.types.pool, @mutable program.wave_tables.body_props, |lowered_types|::TYPE_U64);
                         let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |lowered_types|::TYPE_U64);
-                        let empty_args_lo: [u32; 0] = [];
-                        let layout_app: u32 = match u64_sty != |sa|::SYMBOLIC_NONE {
-                            true ->
-                                |sa|::symbolic_arena_intern_scalar_decl_app(
-                                    @mutable program.wave_tables.body_props,
-                                    decl_base | (queried_ty as u64),
-                                    u64_sty,
-                                    @empty_args_lo[..]
-                                ),
-                            false -> |sa|::SYMBOLIC_NONE
-                        };
+                        let layout_app: u32 = layout_application(@mutable program.wave_tables.body_props, queried_ty, is_align, u64_sty);
                         let app_eq: u32 = match layout_app != |sa|::SYMBOLIC_NONE {
                             true ->
                                 |sa|::symbolic_arena_intern_scalar_relation(
@@ -13656,7 +13693,12 @@ machine build_machine_with_scratch(
                             false -> |sa|::SYMBOLIC_NONE
                         };
                         let ok_app: bool8 = match app_eq != |sa|::SYMBOLIC_NONE {
-                            true -> emit_op_semantics_fact(program, @$scratch, inst_id, pt_after, app_eq),
+                            true ->
+                                emit_op_semantics_fact(program, @$scratch, inst_id, pt_after, app_eq) && write_u32_map(
+                                    @mutable scratch.inst_scalar_terms,
+                                    inst_id,
+                                    layout_app
+                                ),
                             false -> false
                         };
                         let ok_const: bool8 = match !ok_app {

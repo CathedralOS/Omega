@@ -26,6 +26,7 @@ use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
 use {stage06_effects_check}/fx_control.omg as fx_ctrl;
 use {stage06_effects_check}/gs_regime.omg as gs_reg;
 use {stage06_proof_prove}/prover.omg;
+use {stage06_storage_reads}/machine_storage.omg as storage;
 use {stage06_verdict}/symbolic_scratch.omg as sym_scratch;
 use {stage06_verdict_checks}/verdict.omg as s6_verdict;
 use {stage06_verdict_checks}/verdict_bridge.omg as bridge;
@@ -101,6 +102,7 @@ public data SymbolicDischargeSession [linear] {
     call_graph_cursor: |dynamic_buffer|::DynamicBuffer<u32>;
     call_graph_stack_node: |dynamic_buffer|::DynamicBuffer<u32>;
     call_graph_stack_edge: |dynamic_buffer|::DynamicBuffer<u32>;
+    storage_context: |storage|::MachineStorageContext;
     result_loan_cache: |loan_phase|::ResultLoanMaskCache;
     // Cross-wave verdict accumulators.
     had_failure: bool8;
@@ -130,6 +132,7 @@ data SessionGlobalScratch [linear] {
     call_graph_cursor: |dynamic_buffer|::DynamicBuffer<u32>;
     call_graph_stack_node: |dynamic_buffer|::DynamicBuffer<u32>;
     call_graph_stack_edge: |dynamic_buffer|::DynamicBuffer<u32>;
+    storage_context: |storage|::MachineStorageContext;
     result_loan_cache: |loan_phase|::ResultLoanMaskCache;
 }
 
@@ -152,8 +155,10 @@ machine release_global_scratch(
         call_graph_cursor,
         call_graph_stack_node,
         call_graph_stack_edge,
+        storage_context,
         result_loan_cache
     } = move bufs;
+    |storage|::machine_storage_context_release(move storage_context);
     |loan_phase|::result_loan_mask_cache_release(move result_loan_cache);
     |dynamic_buffer|::release::<u32>(move call_graph_stack_edge);
     |dynamic_buffer|::release::<u32>(move call_graph_stack_node);
@@ -248,18 +253,34 @@ machine alloc_global_scratch(
                                                                             SessionGlobalScratchOutcome::Failed
                                                                         },
                                                                         |loan_phase|::ResultLoanMaskCacheOutcome::Ok { cache as result_loan_cache } ->
-                                                                            SessionGlobalScratchOutcome::Ok {
-                                                                                bufs: SessionGlobalScratch {
-                                                                                    discharged_rows: move discharged_rows,
-                                                                                    dfs_stack: move dfs_stack,
-                                                                                    call_graph_color: move call_graph_color,
-                                                                                    call_graph_offsets: move call_graph_offsets,
-                                                                                    call_graph_targets: move call_graph_targets,
-                                                                                    call_graph_cursor: move call_graph_cursor,
-                                                                                    call_graph_stack_node: move call_graph_stack_node,
-                                                                                    call_graph_stack_edge: move call_graph_stack_edge,
-                                                                                    result_loan_cache: move result_loan_cache
-                                                                                }
+                                                                            match |storage|::machine_storage_context_create() {
+                                                                                |storage|::MachineStorageContextCreateOutcome::Failed -> {
+                                                                                    |loan_phase|::result_loan_mask_cache_release(move result_loan_cache);
+                                                                                    |dynamic_buffer|::release::<u32>(move call_graph_stack_edge);
+                                                                                    |dynamic_buffer|::release::<u32>(move call_graph_stack_node);
+                                                                                    |dynamic_buffer|::release::<u32>(move call_graph_cursor);
+                                                                                    |dynamic_buffer|::release::<u32>(move call_graph_targets);
+                                                                                    |dynamic_buffer|::release::<u32>(move call_graph_offsets);
+                                                                                    |dynamic_buffer|::release::<u8>(move call_graph_color);
+                                                                                    |dynamic_buffer|::release::<|mach|::DomDfsFrame>(move dfs_stack);
+                                                                                    |dynamic_buffer|::release::<|sem_facts|::DischargedObligationRecord>(move discharged_rows);
+                                                                                    SessionGlobalScratchOutcome::Failed
+                                                                                },
+                                                                                |storage|::MachineStorageContextCreateOutcome::Ok { ctx as storage_context } ->
+                                                                                    SessionGlobalScratchOutcome::Ok {
+                                                                                        bufs: SessionGlobalScratch {
+                                                                                            discharged_rows: move discharged_rows,
+                                                                                            dfs_stack: move dfs_stack,
+                                                                                            call_graph_color: move call_graph_color,
+                                                                                            call_graph_offsets: move call_graph_offsets,
+                                                                                            call_graph_targets: move call_graph_targets,
+                                                                                            call_graph_cursor: move call_graph_cursor,
+                                                                                            call_graph_stack_node: move call_graph_stack_node,
+                                                                                            call_graph_stack_edge: move call_graph_stack_edge,
+                                                                                            storage_context: move storage_context,
+                                                                                            result_loan_cache: move result_loan_cache
+                                                                                        }
+                                                                                    }
                                                                             }
                                                                     }
                                                             }
@@ -379,6 +400,7 @@ public machine symbolic_discharge_session_create(
                                                                                         call_graph_cursor,
                                                                                         call_graph_stack_node,
                                                                                         call_graph_stack_edge,
+                                                                                        storage_context,
                                                                                         result_loan_cache
                                                                                     } = move global_bufs;
                                                                                     match |sa|::symbolic_arena_create() {
@@ -392,6 +414,7 @@ public machine symbolic_discharge_session_create(
                                                                                                 call_graph_cursor: move call_graph_cursor,
                                                                                                 call_graph_stack_node: move call_graph_stack_node,
                                                                                                 call_graph_stack_edge: move call_graph_stack_edge,
+                                                                                                storage_context: move storage_context,
                                                                                                 result_loan_cache: move result_loan_cache
                                                                                             });
                                                                                             |gs_reg|::gs_dynamic_scratch_release(move gs_scratch);
@@ -418,6 +441,7 @@ public machine symbolic_discharge_session_create(
                                                                                                         call_graph_cursor: move call_graph_cursor,
                                                                                                         call_graph_stack_node: move call_graph_stack_node,
                                                                                                         call_graph_stack_edge: move call_graph_stack_edge,
+                                                                                                        storage_context: move storage_context,
                                                                                                         result_loan_cache: move result_loan_cache
                                                                                                     });
                                                                                                     |gs_reg|::gs_dynamic_scratch_release(move gs_scratch);
@@ -453,6 +477,7 @@ public machine symbolic_discharge_session_create(
                                                                                                             call_graph_cursor: move call_graph_cursor,
                                                                                                             call_graph_stack_node: move call_graph_stack_node,
                                                                                                             call_graph_stack_edge: move call_graph_stack_edge,
+                                                                                                            storage_context: move storage_context,
                                                                                                             result_loan_cache: move result_loan_cache,
                                                                                                             had_failure: false,
                                                                                                             primary_failure_machine: 0u64,
@@ -508,6 +533,7 @@ public machine symbolic_discharge_session_release(
         call_graph_cursor,
         call_graph_stack_node,
         call_graph_stack_edge,
+        storage_context,
         result_loan_cache,
         had_failure as _,
         primary_failure_machine as _,
@@ -530,6 +556,7 @@ public machine symbolic_discharge_session_release(
         call_graph_cursor: move call_graph_cursor,
         call_graph_stack_node: move call_graph_stack_node,
         call_graph_stack_edge: move call_graph_stack_edge,
+        storage_context: move storage_context,
         result_loan_cache: move result_loan_cache
     });
     |gs_reg|::gs_dynamic_scratch_release(move gs_scratch);
@@ -768,7 +795,13 @@ public machine check_wave_symbolic(
                 let advanced: bool8 = |sym_scratch|::symbolic_check_scratch_advance_wave(@mutable session.symbolic_scratch, wave_limit, wave_insts as u64);
                 session.total_trail_proved = session.total_trail_proved +| wave_trail;
                 session.total_escalated_proved = session.total_escalated_proved +| wave_escalated;
-                match committed && advanced {
+                let cached: bool8 = committed && advanced && (wave_limit == (program.machine_count as u64) || |storage|::cache_wave_param_effects(
+                    program,
+                    @mutable session.storage_context.callee_effects,
+                    wave_start,
+                    wave_limit
+                ));
+                match cached {
                     true ->
                         WaveCheckOutcome {
                             ok: true,

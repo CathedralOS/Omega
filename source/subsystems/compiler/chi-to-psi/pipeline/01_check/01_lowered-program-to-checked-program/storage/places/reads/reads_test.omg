@@ -1852,14 +1852,73 @@ public machine test_precise_callee_field_write_and_returned_mut_slice_twins()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    run_mode(0u8);
-    run_mode(1u8);
-    run_mode(2u8);
-    run_mode(3u8);
-    run_mode(4u8);
+    check_callee_effect(0u8, 0u8);
+    check_callee_effect(1u8, 0u8);
+    check_callee_effect(2u8, 0u8);
+    check_callee_effect(3u8, 0u8);
+    check_callee_effect(4u8, 0u8);
+}
+
+public machine test_cross_wave_sibling_field_preserved()
+    satisfies StorageReadsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    check_callee_effect(0u8, 1u8);
+}
+
+public machine test_cross_wave_returned_window()
+    satisfies StorageReadsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    check_callee_effect(1u8, 1u8);
+}
+
+public machine test_cross_wave_written_field_invalidated()
+    satisfies StorageReadsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    check_callee_effect(2u8, 1u8);
+}
+
+public machine test_cross_wave_whole_write_invalidated()
+    satisfies StorageReadsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    check_callee_effect(3u8, 1u8);
+}
+
+public machine test_cross_wave_opaque_return_invalidated()
+    satisfies StorageReadsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    check_callee_effect(4u8, 1u8);
+}
+
+public machine test_cross_wave_uncached_window_invalidated()
+    satisfies StorageReadsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    check_callee_effect(1u8, 2u8);
+}
+
+machine check_callee_effect(
+    scenario: u8,
+    wave_mode: u8
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    run_mode(scenario, wave_mode);
 
     machine run_mode(
-        mode: u8
+        mode: u8,
+        wave: u8
     )
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
@@ -1885,7 +1944,7 @@ public machine test_precise_callee_field_write_and_returned_mut_slice_twins()
                             },
                             |sr_mach|::MachineStorageContextCreateOutcome::Ok { ctx as ctx_init } -> {
                                 mutable ctx: |sr_mach|::MachineStorageContext = move ctx_init;
-                                run_with_buffers(@mutable program, @mutable work_arena, @mutable ctx, mode);
+                                run_with_buffers(@mutable program, @mutable work_arena, @mutable ctx, mode, wave);
                                 |sr_mach|::machine_storage_context_release(move ctx);
                                 |sa|::symbolic_arena_release(move work_arena);
                                 |lp_ir|::lowered_program_release(move program);
@@ -1930,7 +1989,8 @@ public machine test_precise_callee_field_write_and_returned_mut_slice_twins()
         program: @mutable |lp_ir|::LoweredProgram,
         work_arena: @mutable |sa|::SymbolicPropArena,
         ctx: @mutable |sr_mach|::MachineStorageContext,
-        mode: u8
+        mode: u8,
+        wave: u8
     )
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
@@ -2000,8 +2060,25 @@ public machine test_precise_callee_field_write_and_returned_mut_slice_twins()
             }
         );
 
-        // Machine 1 (spec 20): caller calling helper(b) and (in modes 1/4) writing through returned ref
+        // The summary freezes both local identities before either wave runs.
         let caller_buf: u32 = |lp_ir|::append_local(program, 20u32, mut_rec_ty, true, false);
+        assert_read(caller_buf == 2u32);
+        match wave != 0u8 {
+            true -> {
+                program.wave_start = 0u32;
+                program.wave_end = 1u32;
+                match wave == 1u8 {
+                    true -> assert_read(|sr_mach|::cache_wave_param_effects(@$program, @mutable ctx.callee_effects, 0u64, 1u64)),
+                    false -> {}
+                };
+                |lp_ir|::clear_wave(program);
+                program.wave_start = 1u32;
+                program.wave_end = 2u32;
+            },
+            false -> {}
+        };
+
+        // Machine 1 (spec 20): caller calling helper(b) and (in modes 1/4) writing through returned ref
         let b1: u32 = |lp_ir|::append_block(program);
         |lp_ir|::begin_block_insts(program, b1);
         let bp: u32 = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_PARAM, mut_rec_ty, caller_buf, 0u32, 0u64);
@@ -2072,6 +2149,7 @@ public machine test_precise_callee_field_write_and_returned_mut_slice_twins()
         let f1_preserved: bool8 = |sr_mach|::prop_storage_unchanged_at(@$program, @$work_arena, ctx, prop_f1_gt0, entry_pt, end_pt);
 
         match {
+            wave == 2u8 -> assert_read(!f0_preserved && !f1_preserved),
             mode == 0u8 -> {
                 assert_read(!f0_preserved);
                 assert_read(f1_preserved);

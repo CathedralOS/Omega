@@ -2356,6 +2356,8 @@ public machine test_layout_query_size_and_align_facts_twins()
         },
         |lowered_program|::LoweredProgramCreateOutcome::Ok { program as raw_prog } -> {
             mutable program: |lowered_program|::LoweredProgram = move raw_prog;
+            let subject: u32 = push_test_type(@mutable program, |lowered_types|::TY_KIND_GENERIC_INSTANCE, 903u32, 0u32);
+            let local: u32 = |lowered_program|::append_local(@mutable program, 904u32, |lowered_types|::TYPE_U64, false, false);
             let size_u64: u32 = |lowered_program|::append_inst(
                 @mutable program,
                 1u32,
@@ -2383,11 +2385,30 @@ public machine test_layout_query_size_and_align_facts_twins()
                 0u32,
                 0u64
             );
+            let alignment: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                1u32,
+                |lowered_program|::OP_ALIGN_OF,
+                |lowered_types|::TYPE_U64,
+                subject,
+                0u32,
+                0u64
+            );
+            _ = |lowered_program|::append_inst(@mutable program, 1u32, |lowered_program|::OP_STORE_LOCAL, |lowered_types|::TYPE_U64, local, alignment, 0u64);
+            let loaded: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                1u32,
+                |lowered_program|::OP_LOAD_LOCAL,
+                |lowered_types|::TYPE_U64,
+                local,
+                0u32,
+                0u64
+            );
             assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredBlock>(
                 @mutable program.blocks,
                 |lowered_program|::LoweredBlock {
                     inst_start: 0u32,
-                    inst_count: 3u32,
+                    inst_count: 6u32,
                     terminator_kind: |lowered_program|::TERM_RETURN,
                     ..
                 }
@@ -2397,7 +2418,7 @@ public machine test_layout_query_size_and_align_facts_twins()
                 @mutable program.machines,
                 |lowered_program|::LoweredMachine {
                     local_start: 0u32,
-                    local_count: 0u32,
+                    local_count: 1u32,
                     param_count: 0u32,
                     entry_block: 1u32,
                     block_start: 0u32,
@@ -2411,6 +2432,9 @@ public machine test_layout_query_size_and_align_facts_twins()
             let res: |wave_builder|::WaveBuildOutcome = |wave_builder|::build_wave_tables(@mutable program, 0u64, 1u64);
             assert_true(res.ok && res.machines_built == 1u32);
             let rows: @[|lp_val|::KnowledgeRow] = |dynamic_buffer|::as_slice::<|lp_val|::KnowledgeRow>(@program.wave_tables.knowledge.rows);
+            assert_true(has_layout_decl_eq(@program.wave_tables.body_props, rows, loaded, 8589934592u64 | (subject as u64), 0u64));
+            assert_true(!has_layout_decl_eq(@program.wave_tables.body_props, rows, loaded, 4294967296u64 | (subject as u64), 0u64));
+            assert_true(!has_layout_decl_eq(@program.wave_tables.body_props, rows, loaded, 8589934592u64 | (|lowered_types|::TYPE_U64 as u64), 0u64));
             let size_decl_ok: bool8 = has_layout_decl_eq(
                 @program.wave_tables.body_props,
                 rows,
@@ -2606,6 +2630,7 @@ public machine test_field_read_data_invariant_assumption_and_field_domain_skip_t
                 |lowered_program|::LoweredLocal { sym_id: 8100u32, type_id: wrap_ty, is_param: true, .. }
             ));
             program.local_count = 1u32;
+            assert_true(|lowered_program|::append_local(@mutable program, 8101u32, explicit_rec_ty, false, true) == 2u32);
 
             let b1: u32 = |lowered_program|::append_block(@mutable program);
             let param_wrap: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_PARAM, wrap_ty, 1u32, 0u32, 0u64);
@@ -2618,12 +2643,29 @@ public machine test_field_read_data_invariant_assumption_and_field_domain_skip_t
             // Fail-closed negative twin 2: OP_STRUCT_INIT of explicit_rec_ty MUST emit OBL_DATA_DOMAIN!
             let init_exp: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_STRUCT_INIT, explicit_rec_ty, 0u32, 0u32, 0u64);
 
+            let clean: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_LOAD_LOCAL, explicit_rec_ty, 2u32, 0u32, 0u64);
+            assert_true(|lowered_program|::append_arg(@mutable program, clean));
+            let clean_case: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_CASE_INIT, wrap_ty, 0u32, 1u32, 1u64);
+            let replacement: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                b1,
+                |lowered_program|::OP_CONST_UINT,
+                |lowered_types|::TYPE_U64,
+                0u32,
+                0u32,
+                0u64
+            );
+            _ = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_FIELD_WRITE, |lowered_types|::TYPE_U64, clean, replacement, 0u64);
+            let dirty: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_LOAD_LOCAL, explicit_rec_ty, 2u32, 0u32, 0u64);
+            assert_true(|lowered_program|::append_arg(@mutable program, dirty));
+            let dirty_case: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_CASE_INIT, wrap_ty, 1u32, 1u32, 1u64);
+
             assert_true(|lowered_program|::set_blocks_at(
                 @mutable program,
                 0u64,
                 |lowered_program|::LoweredBlock {
                     inst_start: 0u32,
-                    inst_count: 5u32,
+                    inst_count: 11u32,
                     terminator_kind: |lowered_program|::TERM_RETURN,
                     term_val_a: proj_dom,
                     ..
@@ -2641,7 +2683,7 @@ public machine test_field_read_data_invariant_assumption_and_field_domain_skip_t
                     block_start: 0u32,
                     block_count: 1u32,
                     local_start: 0u32,
-                    local_count: 1u32,
+                    local_count: 2u32,
                     assembly_verbatim: false
                 }
             ) == 1u32);
@@ -2659,6 +2701,8 @@ public machine test_field_read_data_invariant_assumption_and_field_domain_skip_t
             let dom_obls_for_explicit: u64 = count_domain_obls_for_inst(obl_rows, init_exp, 0u64, 0u64);
             assert_true(dom_obls_for_field_dom == 0u64);
             assert_true(dom_obls_for_explicit == 1u64);
+            assert_true(count_domain_obls_for_inst(obl_rows, clean_case, 0u64, 0u64) == 0u64);
+            assert_true(count_domain_obls_for_inst(obl_rows, dirty_case, 0u64, 0u64) == 1u64);
 
             |lowered_program|::lowered_program_release(move program);
         }
