@@ -1830,3 +1830,71 @@ public machine test_alpha_response_prefix()
     let short: |entry|::StandaloneDispatchOutcome = |entry|::prepare_response(@mutable response[..39], missing);
     require_ok(!short.encoded && short.response_length == 0u64 && short.exit_code == |entry|::ALPHA_EXIT_INTERNAL_FAILURE);
 }
+
+public trait AlphaEntryRetainedTests {
+    machine run()
+        reaches none
+        crashes? Trap;
+}
+
+// Positive and fail-closed negative twins for contained execution policy
+// (`contained.rs`) and retained fixture host adapters (`retained_artifacts.rs`, Matrix T.4).
+public machine test_contained_policy_and_retained_fixture_bundle_twins()
+    satisfies AlphaEntryRetainedTests::run
+    reaches none
+    crashes? Trap
+{
+    // Positive 1: Default contained policy with non-zero work budget is admitted.
+    let valid_policy: |entry|::ContainedExecutionPolicy = |entry|::default_contained_execution_policy(1000000u64);
+    require_ok(|entry|::admit_contained_execution_policy(valid_policy) == |entry|::CONTAINED_POLICY_OK);
+    require_ok(|entry|::admit_contained_output_usage(valid_policy, 1024u64, 2048u64));
+
+    // Negative 1: Zero work budget, native provider enabled, uncontained exit, or oversized output fail closed.
+    let zero_budget: |entry|::ContainedExecutionPolicy = |entry|::default_contained_execution_policy(0u64);
+    require_ok(|entry|::admit_contained_execution_policy(zero_budget) == |entry|::CONTAINED_POLICY_ERR_ZERO_BUDGET);
+
+    mutable with_native: |entry|::ContainedExecutionPolicy = valid_policy;
+    with_native.native_provider_enabled = true;
+    require_ok(|entry|::admit_contained_execution_policy(with_native) == |entry|::CONTAINED_POLICY_ERR_NATIVE_PROVIDER_FORBIDDEN);
+
+    mutable uncontained: |entry|::ContainedExecutionPolicy = valid_policy;
+    uncontained.mapped_filesystem_only = false;
+    require_ok(|entry|::admit_contained_execution_policy(uncontained) == |entry|::CONTAINED_POLICY_ERR_UNCONTAINED_ISOLATION);
+
+    require_ok(!|entry|::admit_contained_output_usage(valid_policy, |entry|::CONTAINED_STDOUT_LIMIT_BYTES + 1u64, 0u64));
+
+    // Positive 2: `psi.identity` (66B) + `psi.receiver` (98B) round-trip and pass bundle verification.
+    mutable id: |entry|::RetainedArtifactIdentity;
+    id.vocabulary_marker = 5u16;
+    id.program_fingerprint[0u64] = 171u8;
+    id.program_fingerprint[31u64] = 205u8;
+    id.manifest_identity[0u64] = 239u8;
+    id.manifest_identity[31u64] = 18u8;
+
+    mutable id_bytes: [u8; 66];
+    require_ok(|entry|::encode_retained_psi_identity(@id, @mutable id_bytes[..]) == |entry|::RETAINED_OK);
+    mutable decoded_id: |entry|::RetainedArtifactIdentity;
+    require_ok(|entry|::decode_retained_psi_identity(@id_bytes[..], @mutable decoded_id) == |entry|::RETAINED_OK);
+    require_ok(decoded_id.vocabulary_marker == 5u16 && decoded_id.program_fingerprint[0u64] == 171u8 && decoded_id.manifest_identity[31u64] == 18u8);
+
+    mutable lock_bytes: [u8; 32];
+    lock_bytes[0u64] = 77u8;
+    lock_bytes[31u64] = 88u8;
+    mutable recv_bytes: [u8; 98];
+    require_ok(|entry|::encode_retained_psi_receiver(@id, @lock_bytes, @mutable recv_bytes[..]) == |entry|::RETAINED_OK);
+    mutable decoded_lock: [u8; 32];
+    require_ok(|entry|::decode_retained_psi_receiver(@recv_bytes[..], @mutable decoded_id, @mutable decoded_lock) == |entry|::RETAINED_OK);
+    require_ok(decoded_lock[0u64] == 77u8 && decoded_lock[31u64] == 88u8);
+
+    let vm_ctrl: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let oterm_ok: [u8; 8] = [80u8, 83u8, 73u8, 65u8, 82u8, 84u8, 0u8, 0u8];
+    require_ok(|entry|::verify_retained_fixture_bundle(@id_bytes[..], true, @recv_bytes[..], @vm_ctrl[..], @oterm_ok[..]) == |entry|::RETAINED_OK);
+
+    // Negative 2: Tampered receiver identity prefix, empty vm control, or bad oterm magic fail closed.
+    recv_bytes[10u64] = recv_bytes[10u64] ^ 1u8;
+    require_ok(|entry|::verify_retained_fixture_bundle(@id_bytes[..], true, @recv_bytes[..], @vm_ctrl[..], @oterm_ok[..]) == |entry|::RETAINED_ERR_IDENTITY_MISMATCH);
+    let empty_vm: [u8; 0] = [];
+    require_ok(|entry|::verify_retained_fixture_bundle(@id_bytes[..], false, @recv_bytes[..], @empty_vm[..], @oterm_ok[..]) == |entry|::RETAINED_ERR_EMPTY_VM_CONTROL);
+    let bad_oterm: [u8; 8] = [0u8, 83u8, 73u8, 65u8, 82u8, 84u8, 0u8, 0u8];
+    require_ok(|entry|::verify_retained_fixture_bundle(@id_bytes[..], false, @recv_bytes[..], @vm_ctrl[..], @bad_oterm[..]) == |entry|::RETAINED_ERR_INVALID_OTERM_MAGIC);
+}

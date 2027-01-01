@@ -27,5 +27,6 @@ machine build(
     ];
     _ = |dependency|::add(builder, system, @system_reach[..]);
     _ = builder.tests.group::<|test|::AlphaEntryTests::run>();
+    _ = builder.tests.group::<|test|::AlphaEntryRetainedTests::run>();
     _ = builder.tests.group::<|test|::AlphaEntryAggregateTests::run, |test|::with_alpha_entry_bufs>();
 }

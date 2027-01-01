@@ -2406,3 +2406,284 @@ public machine prepare_response(
     };
     ready
 }
+
+// --- Matrix T.4: Contained execution limits & retained fixture host adapters ---
+// 1:1 port of `source-rust/application/src/execution/contained.rs` and
+// `source-rust/application/src/execution/retained_artifacts.rs`.
+
+public const CONTAINED_STDOUT_LIMIT_BYTES: u64 = 16777216u64;
+public const CONTAINED_STDERR_LIMIT_BYTES: u64 = 16777216u64;
+public const CONTAINED_COMBINED_OUTPUT_LIMIT_BYTES: u64 = 33554432u64;
+public const CONTAINED_LIVE_STORAGE_CELLS: u64 = 4194304u64;
+public const CONTAINED_LIVE_PAYLOAD_BYTES: u64 = 268435456u64;
+public const CONTAINED_LIVE_WAIT_NANOSECONDS: u64 = 60000000000u64;
+
+public const CONTAINED_POLICY_OK: u8 = 0u8;
+public const CONTAINED_POLICY_ERR_ZERO_BUDGET: u8 = 1u8;
+public const CONTAINED_POLICY_ERR_NATIVE_PROVIDER_FORBIDDEN: u8 = 2u8;
+public const CONTAINED_POLICY_ERR_UNCONTAINED_ISOLATION: u8 = 3u8;
+public const CONTAINED_POLICY_ERR_LIMITS_EXCEEDED: u8 = 4u8;
+
+public data ContainedExecutionPolicy [copy] {
+    psi_work_budget: u64;
+    stdout_limit_bytes: u64;
+    stderr_limit_bytes: u64;
+    combined_output_limit_bytes: u64;
+    live_storage_cells: u64;
+    live_payload_bytes: u64;
+    remaining_wait_nanoseconds: u64;
+    native_provider_enabled: bool8;
+    native_services_enabled: bool8;
+    isolated_domain_exit: bool8;
+    mapped_filesystem_only: bool8;
+}
+
+public machine default_contained_execution_policy(
+    psi_work_budget: u64
+) -> ContainedExecutionPolicy
+    reaches none
+{
+    ContainedExecutionPolicy {
+        psi_work_budget: psi_work_budget,
+        stdout_limit_bytes: CONTAINED_STDOUT_LIMIT_BYTES,
+        stderr_limit_bytes: CONTAINED_STDERR_LIMIT_BYTES,
+        combined_output_limit_bytes: CONTAINED_COMBINED_OUTPUT_LIMIT_BYTES,
+        live_storage_cells: CONTAINED_LIVE_STORAGE_CELLS,
+        live_payload_bytes: CONTAINED_LIVE_PAYLOAD_BYTES,
+        remaining_wait_nanoseconds: CONTAINED_LIVE_WAIT_NANOSECONDS,
+        native_provider_enabled: false,
+        native_services_enabled: false,
+        isolated_domain_exit: true,
+        mapped_filesystem_only: true
+    }
+}
+
+// Contained saved `.psi` runs are never given a native provider, native
+// services, or host components; all resource ceilings must lie within the
+// contained maxima (`contained.rs:50-120`).
+public machine admit_contained_execution_policy(
+    policy: ContainedExecutionPolicy
+) -> u8
+    reaches none
+{
+    let outcome: u8 = match {
+        policy.psi_work_budget == 0u64 -> CONTAINED_POLICY_ERR_ZERO_BUDGET,
+        policy.native_provider_enabled || policy.native_services_enabled -> CONTAINED_POLICY_ERR_NATIVE_PROVIDER_FORBIDDEN,
+        !policy.isolated_domain_exit || !policy.mapped_filesystem_only -> CONTAINED_POLICY_ERR_UNCONTAINED_ISOLATION,
+        policy.stdout_limit_bytes == 0u64 || policy.stdout_limit_bytes > CONTAINED_STDOUT_LIMIT_BYTES || policy.stderr_limit_bytes == 0u64 || policy.stderr_limit_bytes > CONTAINED_STDERR_LIMIT_BYTES || policy.combined_output_limit_bytes == 0u64 || policy.combined_output_limit_bytes > CONTAINED_COMBINED_OUTPUT_LIMIT_BYTES || policy.live_storage_cells == 0u64 || policy.live_storage_cells > CONTAINED_LIVE_STORAGE_CELLS || policy.live_payload_bytes == 0u64 || policy.live_payload_bytes > CONTAINED_LIVE_PAYLOAD_BYTES || policy.remaining_wait_nanoseconds == 0u64 || policy.remaining_wait_nanoseconds > CONTAINED_LIVE_WAIT_NANOSECONDS ->
+            CONTAINED_POLICY_ERR_LIMITS_EXCEEDED,
+        _ -> CONTAINED_POLICY_OK
+    };
+    outcome
+}
+
+public machine admit_contained_output_usage(
+    policy: ContainedExecutionPolicy,
+    stdout_bytes: u64,
+    stderr_bytes: u64
+) -> bool8
+    reaches none
+{
+    stdout_bytes <= policy.stdout_limit_bytes && stderr_bytes <= policy.stderr_limit_bytes && stdout_bytes <= policy.combined_output_limit_bytes
+        && stderr_bytes <= policy.combined_output_limit_bytes - stdout_bytes
+}
+
+// Fixed 66-byte `psi.identity` layout (2-byte LE vocabulary marker + 32-byte
+// semantic fingerprint + 32-byte manifest identity) and 98-byte `psi.receiver`
+// layout (`psi.identity` + 32-byte receiver lock) matching `retained_artifacts.rs`.
+public const RETAINED_IDENTITY_BYTES: u64 = 66u64;
+public const RETAINED_RECEIVER_BYTES: u64 = 98u64;
+
+public const RETAINED_OK: u8 = 0u8;
+public const RETAINED_ERR_INVALID_MARKER: u8 = 1u8;
+public const RETAINED_ERR_BAD_LENGTH: u8 = 2u8;
+public const RETAINED_ERR_IDENTITY_MISMATCH: u8 = 3u8;
+public const RETAINED_ERR_EMPTY_VM_CONTROL: u8 = 4u8;
+public const RETAINED_ERR_INVALID_OTERM_MAGIC: u8 = 5u8;
+
+public data RetainedArtifactIdentity [copy] {
+    vocabulary_marker: u16;
+    program_fingerprint: [u8; 32];
+    manifest_identity: [u8; 32];
+}
+
+machine retained_copy_done()
+    reaches none
+{
+}
+
+machine retained_copy32_to_slice(
+    out: @mutable [u8],
+    out_off: u64,
+    src: @[u8; 32],
+    index: u64
+)
+    requires out_off <= out.length && out.length - out_off >= 32u64 && index <= 32u64
+    terminates by 32u64 - index
+    reaches none
+{
+    match index < 32u64 {
+        true -> {
+            out[out_off + index] = src[index];
+        },
+        false -> {}
+    };
+    transition index < 32u64 {
+        true -> retained_copy32_to_slice(out, out_off, src, index + 1u64),
+        false -> retained_copy_done()
+    }
+}
+
+machine retained_copy32_from_slice(
+    dst: @mutable [u8; 32],
+    src: @[u8],
+    src_off: u64,
+    index: u64
+)
+    requires src_off <= src.length && src.length - src_off >= 32u64 && index <= 32u64
+    terminates by 32u64 - index
+    reaches none
+{
+    match index < 32u64 {
+        true -> {
+            dst[index] = src[src_off + index];
+        },
+        false -> {}
+    };
+    transition index < 32u64 {
+        true -> retained_copy32_from_slice(dst, src, src_off, index + 1u64),
+        false -> retained_copy_done()
+    }
+}
+
+machine retained_prefix_eq(
+    left: @[u8],
+    right: @[u8],
+    len: u64,
+    index: u64
+) -> bool8
+    requires len <= left.length && len <= right.length && index <= len
+    terminates by len - index
+    reaches none
+{
+    transition {
+        index == len -> true,
+        left[index] != right[index] -> false,
+        _ -> retained_prefix_eq(left, right, len, index + 1u64)
+    }
+}
+
+public machine encode_retained_psi_identity(
+    identity: @RetainedArtifactIdentity,
+    out: @mutable [u8]
+) -> u8
+    reaches none
+{
+    let outcome: u8 = match {
+        identity.vocabulary_marker == 0u16 -> RETAINED_ERR_INVALID_MARKER,
+        out.length < RETAINED_IDENTITY_BYTES -> RETAINED_ERR_BAD_LENGTH,
+        _ -> {
+            out[0u64] = (identity.vocabulary_marker & 255u16) as u8;
+            out[1u64] = ((identity.vocabulary_marker >> 8u16) & 255u16) as u8;
+            retained_copy32_to_slice(out, 2u64, @identity.program_fingerprint, 0u64);
+            retained_copy32_to_slice(out, 34u64, @identity.manifest_identity, 0u64);
+            RETAINED_OK
+        }
+    };
+    outcome
+}
+
+public machine decode_retained_psi_identity(
+    bytes: @[u8],
+    out: @mutable RetainedArtifactIdentity
+) -> u8
+    reaches none
+{
+    let outcome: u8 = match bytes.length != RETAINED_IDENTITY_BYTES {
+        true -> RETAINED_ERR_BAD_LENGTH,
+        false -> {
+            let marker: u16 = (bytes[0u64] as u16) | ((bytes[1u64] as u16) << 8u16);
+            match marker == 0u16 {
+                true -> RETAINED_ERR_INVALID_MARKER,
+                false -> {
+                    out.vocabulary_marker = marker;
+                    retained_copy32_from_slice(@mutable out.program_fingerprint, bytes, 2u64, 0u64);
+                    retained_copy32_from_slice(@mutable out.manifest_identity, bytes, 34u64, 0u64);
+                    RETAINED_OK
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine encode_retained_psi_receiver(
+    identity: @RetainedArtifactIdentity,
+    receiver_lock: @[u8; 32],
+    out: @mutable [u8]
+) -> u8
+    reaches none
+{
+    let outcome: u8 = match out.length < RETAINED_RECEIVER_BYTES {
+        true -> RETAINED_ERR_BAD_LENGTH,
+        false -> {
+            let id_status: u8 = encode_retained_psi_identity(identity, out);
+            match id_status != RETAINED_OK {
+                true -> id_status,
+                false -> {
+                    retained_copy32_to_slice(out, 66u64, receiver_lock, 0u64);
+                    RETAINED_OK
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine decode_retained_psi_receiver(
+    bytes: @[u8],
+    out_identity: @mutable RetainedArtifactIdentity,
+    out_receiver_lock: @mutable [u8; 32]
+) -> u8
+    reaches none
+{
+    let outcome: u8 = match bytes.length != RETAINED_RECEIVER_BYTES {
+        true -> RETAINED_ERR_BAD_LENGTH,
+        false -> {
+            let id_status: u8 = decode_retained_psi_identity(@bytes[0u64..RETAINED_IDENTITY_BYTES], out_identity);
+            match id_status != RETAINED_OK {
+                true -> id_status,
+                false -> {
+                    retained_copy32_from_slice(out_receiver_lock, bytes, 66u64, 0u64);
+                    RETAINED_OK
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine verify_retained_fixture_bundle(
+    identity_bytes: @[u8],
+    has_receiver: bool8,
+    receiver_bytes: @[u8],
+    vm_control_bytes: @[u8],
+    oterm_bytes: @[u8]
+) -> u8
+    reaches none
+{
+    mutable decoded_id: RetainedArtifactIdentity;
+    let id_status: u8 = decode_retained_psi_identity(identity_bytes, @mutable decoded_id);
+    let oterm_magic_ok: bool8 = oterm_bytes.length >= 8u64 && oterm_bytes[0u64] == 80u8 && oterm_bytes[1u64] == 83u8 && oterm_bytes[2u64] == 73u8
+        && oterm_bytes[3u64] == 65u8 && oterm_bytes[4u64] == 82u8 && oterm_bytes[5u64] == 84u8 && oterm_bytes[6u64] == 0u8 && oterm_bytes[7u64] == 0u8;
+    let outcome: u8 = match {
+        identity_bytes.length != RETAINED_IDENTITY_BYTES -> RETAINED_ERR_BAD_LENGTH,
+        id_status != RETAINED_OK -> id_status,
+        has_receiver && receiver_bytes.length != RETAINED_RECEIVER_BYTES -> RETAINED_ERR_BAD_LENGTH,
+        has_receiver && !retained_prefix_eq(identity_bytes, receiver_bytes, RETAINED_IDENTITY_BYTES, 0u64) -> RETAINED_ERR_IDENTITY_MISMATCH,
+        vm_control_bytes.length == 0u64 -> RETAINED_ERR_EMPTY_VM_CONTROL,
+        !oterm_magic_ok -> RETAINED_ERR_INVALID_OTERM_MAGIC,
+        _ -> RETAINED_OK
+    };
+    outcome
+}
