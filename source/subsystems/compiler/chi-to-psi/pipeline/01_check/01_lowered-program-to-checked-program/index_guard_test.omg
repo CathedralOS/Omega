@@ -134,11 +134,7 @@ machine check_guard(
         |lpir|::LoweredProgramCreateOutcome::Ok { program as created } -> {
             mutable program: |lpir|::LoweredProgram = move created;
             build_guard(@mutable program, scenario);
-            let machine_count: u64 = program.machines.length;
-            let built: |wave|::WaveBuildOutcome = |wave|::build_wave_tables(@mutable program, 0u64, machine_count);
-            require_ok(built.ok);
-            require_ok(program.wave_tables.obligations.rows.length > 0u64);
-            check_verdict(@program, accepted);
+            check_wave(@mutable program, accepted);
             |lpir|::lowered_program_release(move program);
         }
     };
@@ -279,4 +275,160 @@ machine build_guard(
     |lpir|::begin_block_insts(program, done);
     |lpir|::set_block_terminator(program, done, |lpir|::TERM_RETURN, position, 0, 0, 0);
     require_ok(|lpir|::append_machine(program, |fixture|::row(7, |types|::TYPE_U64, |fixture|::frame(0, 5, 6), |fixture|::block_range(0, entry, 9))) != 0);
+}
+
+machine check_wave(
+    program: @mutable |lpir|::LoweredProgram,
+    accepted: bool8
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    let machine_count: u64 = program.machines.length;
+    let built: |wave|::WaveBuildOutcome = |wave|::build_wave_tables(program, 0u64, machine_count);
+    require_ok(built.ok);
+    require_ok(program.wave_tables.obligations.rows.length > 0u64);
+    check_verdict(@$program, accepted);
+}
+
+public machine test_padding_span()
+    satisfies IndexGuardTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    check_offset(OffsetCase::Padding, true);
+    check_offset(OffsetCase::PaddingAtEnd, false);
+}
+
+public machine test_subject_handle()
+    satisfies IndexGuardTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    check_offset(OffsetCase::Subject, true);
+    check_offset(OffsetCase::SubjectAtLength, false);
+}
+
+data OffsetCase [copy] {
+    case Padding;
+    case PaddingAtEnd;
+    case Subject;
+    case SubjectAtLength;
+}
+
+machine check_offset(
+    scenario: OffsetCase,
+    accepted: bool8
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    match |lpir|::lowered_program_create() {
+        |lpir|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lpir|::LoweredProgramCreateOutcome::Ok { program as created } -> {
+            mutable program: |lpir|::LoweredProgram = move created;
+            build_offset(@mutable program, scenario);
+            check_wave(@mutable program, accepted);
+            |lpir|::lowered_program_release(move program);
+        }
+    };
+}
+
+// scan_padding_fields and verify_permutation read start + index after
+// excluding index == count. save_subject converts a one-based handle
+// to a zero-based offset after checking both ends of the range.
+machine build_offset(
+    program: @mutable |lpir|::LoweredProgram,
+    scenario: OffsetCase
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    |lpir|::init_lowered_program(program);
+    |fixture_types|::seed(@mutable program.types);
+    require_ok(|types|::ensure_sym_types_capacity(@mutable program.types, 6u64));
+    require_ok(|publication|::ensure_publication_symbol_capacity(@mutable program.types.publication, 6u64));
+    program.types.symbol_count = 6u64;
+    program.types.publication.symbol_count = 6u32;
+    let slice: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U64, 0, 0);
+    let view: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice);
+    let collection_local: u32 = |lpir|::append_local(program, 1, view, true, false);
+    let index_local: u32 = |lpir|::append_local(program, 2, |types|::TYPE_U64, true, false);
+    let padding: bool8 = scenario in OffsetCase::Padding || scenario in OffsetCase::PaddingAtEnd;
+    let entry: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, entry);
+    let collection: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_PARAM, view, collection_local, 0, 0);
+    let index: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_PARAM, |types|::TYPE_U64, index_local, 0, 0);
+    match padding {
+        true -> {
+            let start_local: u32 = |lpir|::append_local(program, 3, |types|::TYPE_U64, true, false);
+            let count_local: u32 = |lpir|::append_local(program, 4, |types|::TYPE_U64, true, false);
+            let start: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_PARAM, |types|::TYPE_U64, start_local, 0, 0);
+            let count: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_PARAM, |types|::TYPE_U64, count_local, 0, 0);
+            let length: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, collection, 0, 0);
+            let span: u32 = |lpir|::append_block(program);
+            let cursor: u32 = |lpir|::append_block(program);
+            let stop: u32 = |lpir|::append_block(program);
+            let read: u32 = |lpir|::append_block(program);
+            let done: u32 = |lpir|::append_block(program);
+            let valid_start: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_LE, |types|::TYPE_BOOL, start, length, 0);
+            |lpir|::set_block_terminator(program, entry, |lpir|::TERM_BRANCH, valid_start, 0, span, done);
+            |lpir|::begin_block_insts(program, span);
+            let remaining: u32 = |lpir|::append_inst(program, span, |lpir|::OP_SUB, |types|::TYPE_U64, length, start, 0);
+            let fits: u32 = |lpir|::append_inst(program, span, |lpir|::OP_LE, |types|::TYPE_BOOL, count, remaining, 0);
+            |lpir|::set_block_terminator(program, span, |lpir|::TERM_BRANCH, fits, 0, cursor, done);
+            |lpir|::begin_block_insts(program, cursor);
+            let within: u32 = |lpir|::append_inst(program, cursor, |lpir|::OP_LE, |types|::TYPE_BOOL, index, count, 0);
+            |lpir|::set_block_terminator(program, cursor, |lpir|::TERM_BRANCH, within, 0, stop, done);
+            |lpir|::begin_block_insts(program, stop);
+            let stop_test: u8 = match scenario in OffsetCase::Padding {
+                true -> |lpir|::OP_EQ,
+                false -> |lpir|::OP_GT
+            };
+            let finished: u32 = |lpir|::append_inst(program, stop, stop_test, |types|::TYPE_BOOL, index, count, 0);
+            |lpir|::set_block_terminator(program, stop, |lpir|::TERM_BRANCH, finished, 0, done, read);
+            |lpir|::begin_block_insts(program, read);
+            let offset: u32 = |lpir|::append_inst(program, read, |lpir|::OP_ADD, |types|::TYPE_U64, start, index, 0);
+            finish_read(program, collection, offset, index, read, done);
+            require_ok(|lpir|::append_machine(program, |fixture|::row(5, |types|::TYPE_U64, |fixture|::frame(0, 4, 4), |fixture|::block_range(0, entry, 6))) != 0);
+        },
+        false -> {
+            let bound: u32 = |lpir|::append_block(program);
+            let read: u32 = |lpir|::append_block(program);
+            let done: u32 = |lpir|::append_block(program);
+            let zero: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_CONST_UINT, |types|::TYPE_U64, 0, 0, 0);
+            let present: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_GT, |types|::TYPE_BOOL, index, zero, 0);
+            |lpir|::set_block_terminator(program, entry, |lpir|::TERM_BRANCH, present, 0, bound, done);
+            |lpir|::begin_block_insts(program, bound);
+            let length: u32 = |lpir|::append_inst(program, bound, |lpir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, collection, 0, 0);
+            let fits: u32 = |lpir|::append_inst(program, bound, |lpir|::OP_LE, |types|::TYPE_BOOL, index, length, 0);
+            |lpir|::set_block_terminator(program, bound, |lpir|::TERM_BRANCH, fits, 0, read, done);
+            |lpir|::begin_block_insts(program, read);
+            let one: u32 = |lpir|::append_inst(program, read, |lpir|::OP_CONST_UINT, |types|::TYPE_U64, 0, 0, 1);
+            let offset: u32 = match scenario in OffsetCase::Subject {
+                true -> |lpir|::append_inst(program, read, |lpir|::OP_SUB, |types|::TYPE_U64, index, one, 0),
+                false -> index
+            };
+            finish_read(program, collection, offset, index, read, done);
+            require_ok(|lpir|::append_machine(program, |fixture|::row(5, |types|::TYPE_U64, |fixture|::frame(0, 2, 2), |fixture|::block_range(0, entry, 4))) != 0);
+        }
+    };
+}
+
+machine finish_read(
+    program: @mutable |lpir|::LoweredProgram,
+    collection: u32,
+    offset: u32,
+    index: u32,
+    read: u32,
+    done: u32
+)
+    reaches |vm|::OsPageMemory
+{
+    let value: u32 = |lpir|::append_inst(program, read, |lpir|::OP_INDEX_READ, |types|::TYPE_U64, collection, offset, 0);
+    |lpir|::set_block_terminator(program, read, |lpir|::TERM_RETURN, value, 0, 0, 0);
+    |lpir|::begin_block_insts(program, done);
+    |lpir|::set_block_terminator(program, done, |lpir|::TERM_RETURN, index, 0, 0, 0);
 }
