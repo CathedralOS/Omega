@@ -1,5 +1,6 @@
 use {backend_target}/target_profile.omg as catalog;
 use checked_product.omg;
+use build_constant_rejoin.omg;
 
 public trait BuildPlanningProductTests {
     machine run()
@@ -289,4 +290,264 @@ public machine test_verify_flag_bound_row_lockfile_consent()
 
     let invalid_target: [|checked_product|::BoundRowConsentState; 1] = [|checked_product|::BoundRowConsentState { target: 255u8, selected: false, has_accepted_consent: true }];
     require_true(|checked_product|::check_bound_row_consents(@invalid_target[..], false).status == |checked_product|::CONSENT_ERR_INVALID_TARGET);
+}
+
+public machine test_build_constant_rejoin_and_provider_provenance()
+    satisfies BuildPlanningProductTests::run
+    crashes? Trap
+{
+    let empty_reads: [|build_constant_rejoin|::BuildConstantReadRecord; 0] = [];
+    let toolchain_read: [|build_constant_rejoin|::BuildConstantReadRecord; 1] = [|build_constant_rejoin|::BuildConstantReadRecord { has_declaration: true, declaration_id: 100u64, is_toolchain_origin: true, has_value: true, value_digest: 4u64, folded_under_providers: false }];
+
+    // 1. `build_recheck_required` never exempts provider-folded Builds.
+    let pure_empty: |build_constant_rejoin|::EvaluatedBuildConstantsSummary = |build_constant_rejoin|::EvaluatedBuildConstantsSummary {
+        folded_under_providers: false,
+        read_count: 0u64
+    };
+    let pure_toolchain: |build_constant_rejoin|::EvaluatedBuildConstantsSummary = |build_constant_rejoin|::EvaluatedBuildConstantsSummary {
+        folded_under_providers: false,
+        read_count: 1u64
+    };
+    let provider_folded_empty: |build_constant_rejoin|::EvaluatedBuildConstantsSummary = |build_constant_rejoin|::EvaluatedBuildConstantsSummary {
+        folded_under_providers: true,
+        read_count: 0u64
+    };
+    let provider_folded_toolchain: |build_constant_rejoin|::EvaluatedBuildConstantsSummary = |build_constant_rejoin|::EvaluatedBuildConstantsSummary {
+        folded_under_providers: true,
+        read_count: 1u64
+    };
+
+    require_true(!|build_constant_rejoin|::build_recheck_required(|build_constant_rejoin|::SUBJECT_VALIDATION_CHECKED, pure_empty, @empty_reads[..]));
+    require_true(!|build_constant_rejoin|::build_recheck_required(|build_constant_rejoin|::SUBJECT_VALIDATION_CHECKED, pure_toolchain, @toolchain_read[..]));
+    require_true(|build_constant_rejoin|::build_recheck_required(|build_constant_rejoin|::SUBJECT_VALIDATION_NEEDS_OWNER_CHECK, pure_empty, @empty_reads[..]));
+    require_true(|build_constant_rejoin|::build_recheck_required(|build_constant_rejoin|::SUBJECT_VALIDATION_CHECKED, provider_folded_empty, @empty_reads[..]));
+    require_true(|build_constant_rejoin|::build_recheck_required(
+        |build_constant_rejoin|::SUBJECT_VALIDATION_CHECKED,
+        provider_folded_toolchain,
+        @toolchain_read[..]
+    ));
+
+    // 2. Build a `RejoinableConstIndex` for FIRST (decl 10 -> ord 1) and SECOND (decl 20 -> ord 2).
+    mutable index: |build_constant_rejoin|::RejoinableConstIndex = |build_constant_rejoin|::rejoinable_const_index_init();
+    require_true(|build_constant_rejoin|::rejoinable_const_index_push(
+        @mutable index,
+        |build_constant_rejoin|::RejoinableConstEntry {
+            declaration_id: 10u64,
+            const_ordinal: 1u64,
+            is_const_symbol: true,
+            continues_capture: true
+        }
+    ) == |build_constant_rejoin|::REJOIN_OK);
+    require_true(|build_constant_rejoin|::rejoinable_const_index_push(
+        @mutable index,
+        |build_constant_rejoin|::RejoinableConstEntry {
+            declaration_id: 20u64,
+            const_ordinal: 2u64,
+            is_const_symbol: true,
+            continues_capture: true
+        }
+    ) == |build_constant_rejoin|::REJOIN_OK);
+
+    let first_read: |build_constant_rejoin|::BuildConstantReadRecord = |build_constant_rejoin|::BuildConstantReadRecord {
+        has_declaration: true,
+        declaration_id: 10u64,
+        is_toolchain_origin: false,
+        has_value: true,
+        value_digest: 4001u64,
+        folded_under_providers: false
+    };
+    let second_read_provider_one: |build_constant_rejoin|::BuildConstantReadRecord = |build_constant_rejoin|::BuildConstantReadRecord {
+        has_declaration: true,
+        declaration_id: 20u64,
+        is_toolchain_origin: false,
+        has_value: true,
+        value_digest: 9001u64,
+        folded_under_providers: true
+    };
+    let second_read_provider_two: |build_constant_rejoin|::BuildConstantReadRecord = |build_constant_rejoin|::BuildConstantReadRecord {
+        has_declaration: true,
+        declaration_id: 20u64,
+        is_toolchain_origin: false,
+        has_value: true,
+        value_digest: 9002u64,
+        folded_under_providers: true
+    };
+
+    // Positive twin: pure-machine constants matching on rejoin (including reversed order + matching duplicate).
+    let pure_current_reads: [|build_constant_rejoin|::BuildConstantReadRecord; 2] = [
+        first_read,
+        |build_constant_rejoin|::BuildConstantReadRecord {
+            has_declaration: true,
+            declaration_id: 20u64,
+            is_toolchain_origin: false,
+            has_value: true,
+            value_digest: 9001u64,
+            folded_under_providers: false
+        }
+    ];
+    let pure_staged_reads: [|build_constant_rejoin|::BuildConstantReadRecord; 3] = [pure_current_reads[1u64], first_read, pure_current_reads[1u64]];
+    let pure_orig_summary: |build_constant_rejoin|::EvaluatedBuildConstantsSummary = |build_constant_rejoin|::EvaluatedBuildConstantsSummary {
+        folded_under_providers: false,
+        read_count: 3u64
+    };
+    let pure_curr_summary: |build_constant_rejoin|::EvaluatedBuildConstantsSummary = |build_constant_rejoin|::EvaluatedBuildConstantsSummary {
+        folded_under_providers: false,
+        read_count: 2u64
+    };
+    require_true(|build_constant_rejoin|::settle_rejoined_build_constants(
+        pure_orig_summary,
+        @pure_staged_reads[..],
+        pure_curr_summary,
+        @pure_current_reads[..],
+        @index,
+        |build_constant_rejoin|::SUBJECT_VALIDATION_CHECKED
+    ).status == |build_constant_rejoin|::REJOIN_OK);
+
+    // Positive twin: provider-folded constants matching on rejoin pass cleanly.
+    let provider_reads: [|build_constant_rejoin|::BuildConstantReadRecord; 2] = [first_read, second_read_provider_one];
+    let provider_summary: |build_constant_rejoin|::EvaluatedBuildConstantsSummary = |build_constant_rejoin|::EvaluatedBuildConstantsSummary {
+        folded_under_providers: true,
+        read_count: 2u64
+    };
+    require_true(|build_constant_rejoin|::settle_rejoined_build_constants(
+        provider_summary,
+        @provider_reads[..],
+        provider_summary,
+        @provider_reads[..],
+        @index,
+        |build_constant_rejoin|::SUBJECT_VALIDATION_CHECKED
+    ).status == |build_constant_rejoin|::REJOIN_OK);
+
+    // Negative twin: provenance mismatch (`true` vs `false`).
+    let provenance_drift: |build_constant_rejoin|::RejoinSettlementOutcome = |build_constant_rejoin|::settle_rejoined_build_constants(
+        provider_summary,
+        @provider_reads[..],
+        pure_curr_summary,
+        @pure_current_reads[..],
+        @index,
+        |build_constant_rejoin|::SUBJECT_VALIDATION_CHECKED
+    );
+    require_true(provenance_drift.status == |build_constant_rejoin|::REJOIN_ERR_PROVENANCE_MISMATCH);
+
+    // Negative twin: missing `declaration` on either side fails closed.
+    mutable missing_decl_reads: [|build_constant_rejoin|::BuildConstantReadRecord; 2] = provider_reads;
+    missing_decl_reads[0u64].has_declaration = false;
+    let missing_decl_outcome: |build_constant_rejoin|::RejoinSettlementOutcome = |build_constant_rejoin|::settle_rejoined_build_constants(
+        provider_summary,
+        @missing_decl_reads[..],
+        provider_summary,
+        @provider_reads[..],
+        @index,
+        |build_constant_rejoin|::SUBJECT_VALIDATION_CHECKED
+    );
+    require_true(missing_decl_outcome.status == |build_constant_rejoin|::REJOIN_ERR_MISSING_DECLARATION_OR_VALUE);
+
+    // Negative twin: missing `value` on either side fails closed.
+    mutable missing_val_reads: [|build_constant_rejoin|::BuildConstantReadRecord; 2] = provider_reads;
+    missing_val_reads[1u64].has_value = false;
+    let missing_val_outcome: |build_constant_rejoin|::RejoinSettlementOutcome = |build_constant_rejoin|::settle_rejoined_build_constants(
+        provider_summary,
+        @provider_reads[..],
+        provider_summary,
+        @missing_val_reads[..],
+        @index,
+        |build_constant_rejoin|::SUBJECT_VALIDATION_CHECKED
+    );
+    require_true(missing_val_outcome.status == |build_constant_rejoin|::REJOIN_ERR_MISSING_DECLARATION_OR_VALUE);
+
+    // Negative twin: diverging rejoined value (`ProviderOne` vs `ProviderTwo`) fails closed.
+    let diverging_reads: [|build_constant_rejoin|::BuildConstantReadRecord; 2] = [first_read, second_read_provider_two];
+    let diverging_outcome: |build_constant_rejoin|::RejoinSettlementOutcome = |build_constant_rejoin|::settle_rejoined_build_constants(
+        provider_summary,
+        @provider_reads[..],
+        provider_summary,
+        @diverging_reads[..],
+        @index,
+        |build_constant_rejoin|::SUBJECT_VALIDATION_CHECKED
+    );
+    require_true(diverging_outcome.status == |build_constant_rejoin|::REJOIN_ERR_VALUE_OR_DEMAND_MISMATCH && diverging_outcome.failing_declaration_id == 20u64);
+
+    // Negative twin: missing constant demand (empty vs non-empty) fails closed.
+    let missing_demand: |build_constant_rejoin|::RejoinSettlementOutcome = |build_constant_rejoin|::settle_rejoined_build_constants(
+        provider_folded_empty,
+        @empty_reads[..],
+        provider_summary,
+        @provider_reads[..],
+        @index,
+        |build_constant_rejoin|::SUBJECT_VALIDATION_CHECKED
+    );
+    require_true(missing_demand.status == |build_constant_rejoin|::REJOIN_ERR_VALUE_OR_DEMAND_MISMATCH);
+
+    // Negative twin: duplicate/ambiguous declaration in `RejoinableConstIndex` fails closed.
+    mutable ambiguous_index: |build_constant_rejoin|::RejoinableConstIndex = index;
+    require_true(|build_constant_rejoin|::rejoinable_const_index_push(
+        @mutable ambiguous_index,
+        |build_constant_rejoin|::RejoinableConstEntry {
+            declaration_id: 20u64,
+            const_ordinal: 99u64,
+            is_const_symbol: true,
+            continues_capture: true
+        }
+    ) == |build_constant_rejoin|::REJOIN_OK);
+    let ambiguous_outcome: |build_constant_rejoin|::RejoinSettlementOutcome = |build_constant_rejoin|::settle_rejoined_build_constants(
+        provider_summary,
+        @provider_reads[..],
+        provider_summary,
+        @provider_reads[..],
+        @ambiguous_index,
+        |build_constant_rejoin|::SUBJECT_VALIDATION_CHECKED
+    );
+    require_true(ambiguous_outcome.status == |build_constant_rejoin|::REJOIN_ERR_AMBIGUOUS_DECLARATION && ambiguous_outcome.failing_declaration_id == 20u64);
+
+    // 3. Cross-target provider-selection agreement for provider-folded constants.
+    let matching_targets: [|build_constant_rejoin|::TargetConstProviderSelection; 3] = [
+        |build_constant_rejoin|::TargetConstProviderSelection {
+            target_profile: |catalog|::PROFILE_LINUX_X64,
+            is_realized: true,
+            has_provider_digest: true,
+            provider_digest: 777u64
+        },
+        |build_constant_rejoin|::TargetConstProviderSelection {
+            target_profile: |catalog|::PROFILE_MACOS_ARM64,
+            is_realized: true,
+            has_provider_digest: true,
+            provider_digest: 777u64
+        },
+        |build_constant_rejoin|::TargetConstProviderSelection {
+            target_profile: |catalog|::PROFILE_WINDOWS_X64,
+            is_realized: false,
+            has_provider_digest: true,
+            provider_digest: 888u64
+        }
+    ];
+    let matching_agreement: |build_constant_rejoin|::MultiTargetProviderAgreementOutcome = |build_constant_rejoin|::verify_multi_target_const_provider_agreement(
+        true,
+        @matching_targets[..]
+    );
+    require_true(matching_agreement.status == |build_constant_rejoin|::REJOIN_OK && matching_agreement.baseline_provider_digest == 777u64);
+
+    // Negative twin: two realized targets selecting diverging providers fail closed naming the diverging target index.
+    let diverging_targets: [|build_constant_rejoin|::TargetConstProviderSelection; 2] = [
+        |build_constant_rejoin|::TargetConstProviderSelection {
+            target_profile: |catalog|::PROFILE_LINUX_X64,
+            is_realized: true,
+            has_provider_digest: true,
+            provider_digest: 777u64
+        },
+        |build_constant_rejoin|::TargetConstProviderSelection {
+            target_profile: |catalog|::PROFILE_MACOS_ARM64,
+            is_realized: true,
+            has_provider_digest: true,
+            provider_digest: 888u64
+        }
+    ];
+    let diverging_agreement: |build_constant_rejoin|::MultiTargetProviderAgreementOutcome = |build_constant_rejoin|::verify_multi_target_const_provider_agreement(
+        true,
+        @diverging_targets[..]
+    );
+    require_true(diverging_agreement.status == |build_constant_rejoin|::REJOIN_ERR_TARGET_PROVIDER_DIVERGENCE && diverging_agreement.baseline_target_index == 0u64
+        && diverging_agreement.diverging_target_index == 1u64 && diverging_agreement.baseline_provider_digest == 777u64 && diverging_agreement.diverging_provider_digest == 888u64);
+
+    // Pure-machine constant ignores target provider selection differences.
+    require_true(|build_constant_rejoin|::verify_multi_target_const_provider_agreement(false, @diverging_targets[..]).status == |build_constant_rejoin|::REJOIN_OK);
 }
