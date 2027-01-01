@@ -3079,3 +3079,64 @@ public machine test_direct_tail_return_guard_inlining_twins(
     |test_support|::require_true(count_terminator(bufs, |selected_program|::SEL_TERM_RETURN_VALUE) == 1u64);
     |test_support|::require_true(count_terminator(bufs, |selected_program|::SEL_TERM_JUMP) == 2u64);
 }
+
+public machine test_wide_integer_selection(
+    bufs: @mutable SelectTestBufs
+)
+    satisfies SelectPipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let settings: |selections|::OptimizationSelections = |selections|::OptimizationSelections { .. };
+    seed_shifted_add(bufs, |abstract_program|::TARGET_ARCH_X86_64);
+    bufs.ab_operations[0] = |abstract_program|::AbstractOperationEntry {
+        operation_kind: |abstract_program|::ADMIT_OP_WIDE_INTEGER_CONSTANT,
+        result_scalar_type: |abstract_program|::SCALAR_TYPE_WIDE_UNSIGNED,
+        register_class: |abstract_program|::REG_CLASS_GPR64,
+        psi_operation: 11,
+        result_value_id: 2,
+        wide: |abstract_program|::WideIntegerSpan { start: 1, bits: 65, limbs: 2 },
+        ..
+    };
+    bufs.ab_operations[1] = |test_support|::const_int_operation(12, 3, |abstract_program|::SCALAR_TYPE_U64, false, 7);
+    bufs.abstract_program.arguments.count = 5;
+    bufs.ab_arguments[1] = 1;
+    bufs.ab_arguments[2] = 2;
+    bufs.ab_arguments[3] = 1;
+    bufs.ab_arguments[4] = 0;
+    |test_support|::require_true(select_program(bufs, settings) == |selected_program|::SELECT_OK);
+    |test_support|::require_true(bufs.si_instructions[0].opcode == |selected_program|::SEL_OP_FRAME_ADDRESS && bufs.si_instructions[0].local_storage_bytes == 16);
+    |test_support|::require_true(bufs.si_instructions[1].opcode == |selected_program|::SEL_OP_MOV_IMM64 && bufs.si_instructions[1].immediate_value == 8589934593u64);
+    |test_support|::require_true(bufs.si_instructions[2].opcode == |selected_program|::SEL_OP_STORE_MEM && bufs.si_instructions[2].source_left_vreg == 2
+        && bufs.si_instructions[2].source_right_vreg == bufs.si_instructions[1].destination_vreg && bufs.si_instructions[2].memory_width_bytes == 8);
+    |test_support|::require_true(bufs.si_instructions[3].immediate_value == 1 && bufs.si_instructions[4].memory_offset == 8);
+    bufs.ab_arguments[3] = 2;
+    |test_support|::require_true(select_program(bufs, settings) == |selected_program|::SELECT_REFUSAL_INVALID_OPERAND);
+    bufs.ab_arguments[3] = 1;
+    bufs.ab_operations[0].result_scalar_type = |abstract_program|::SCALAR_TYPE_WIDE_SIGNED;
+    |test_support|::require_true(select_program(bufs, settings) == |selected_program|::SELECT_REFUSAL_INVALID_OPERAND);
+    bufs.ab_arguments[3] = 4294967295u32;
+    bufs.ab_arguments[4] = 4294967295u32;
+    |test_support|::require_true(select_program(bufs, settings) == |selected_program|::SELECT_OK);
+    |test_support|::require_true(bufs.si_instructions[3].immediate_value == 18446744073709551615u64);
+    bufs.ab_operations[0].wide.bits = 128;
+    |test_support|::require_true(select_program(bufs, settings) == |selected_program|::SELECT_OK);
+    bufs.ab_operations[0].wide.bits = 64;
+    |test_support|::require_true(select_program(bufs, settings) == |selected_program|::SELECT_REFUSAL_INVALID_OPERAND);
+    bufs.abstract_program.target_arch = |abstract_program|::TARGET_ARCH_AARCH64;
+    bufs.ab_operations[0].wide = |abstract_program|::WideIntegerSpan { start: 0, bits: 4096, limbs: 64 };
+    bufs.abstract_program.arguments.count = 128;
+    bufs.ab_arguments[126] = 0;
+    bufs.ab_arguments[127] = 2147483648u32;
+    |test_support|::require_true(select_program(bufs, settings) == |selected_program|::SELECT_OK);
+    |test_support|::require_true(bufs.si_instructions[0].local_storage_bytes == 512 && bufs.si_instructions[127].immediate_value == 9223372036854775808u64
+        && bufs.si_instructions[128].memory_offset == 504);
+    bufs.ab_operations[0].wide.bits = 4097;
+    |test_support|::require_true(select_program(bufs, settings) == |selected_program|::SELECT_REFUSAL_INVALID_OPERAND);
+    bufs.ab_operations[0].wide.bits = 4096;
+    bufs.ab_operations[0].wide.limbs = 63;
+    |test_support|::require_true(select_program(bufs, settings) == |selected_program|::SELECT_REFUSAL_INVALID_OPERAND);
+    bufs.ab_operations[0].wide.limbs = 64;
+    bufs.ab_operations[0].wide.start = 4294967295u32;
+    |test_support|::require_true(select_program(bufs, settings) == |selected_program|::SELECT_REFUSAL_INVALID_OPERAND);
+}

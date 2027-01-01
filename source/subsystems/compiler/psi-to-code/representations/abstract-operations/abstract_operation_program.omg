@@ -35,6 +35,8 @@ public const SCALAR_TYPE_U8: u8 = 114;
 public const SCALAR_TYPE_I8: u8 = 115;
 public const SCALAR_TYPE_F32: u8 = 130;
 public const SCALAR_TYPE_F64: u8 = 131;
+public const SCALAR_TYPE_WIDE_UNSIGNED: u8 = 132;
+public const SCALAR_TYPE_WIDE_SIGNED: u8 = 133;
 public const SCALAR_TYPE_INVALID: u8 = 255;
 
 public machine integer_type(
@@ -175,6 +177,56 @@ public const ADMIT_OP_SCALAR_SELECT: u8 = 67u8;
 public const ADMIT_OP_SCALAR_CLASSIFY: u8 = 68u8;
 public const ADMIT_OP_SCALAR_DECLASSIFY: u8 = 69u8;
 public const ADMIT_OP_RECLASSIFY_STORAGE: u8 = 70u8;
+public const ADMIT_OP_WIDE_INTEGER_CONSTANT: u8 = 71u8;
+public const WIDE_INTEGER_BITS_LIMIT: u16 = 4096;
+
+// Wide values use a disjoint span in the flat operand pool. Each limb is
+// stored low half first. These words are never SSA argument identifiers.
+public data WideIntegerSpan [copy] {
+    start: u32;
+    bits: u16;
+    limbs: u16;
+}
+
+public machine wide_integer_type(
+    scalar: u8
+) -> bool8 {
+    scalar == SCALAR_TYPE_WIDE_UNSIGNED || scalar == SCALAR_TYPE_WIDE_SIGNED
+}
+
+public machine wide_limb(
+    words: @[u32],
+    start: u64
+) -> u64
+    requires start < words.length && words.length - start >= 2
+{
+    (words[start] as u64) | ((words[start + 1] as u64) << 32u32)
+}
+
+public machine wide_integer_limbs_valid(
+    scalar: u8,
+    span: WideIntegerSpan,
+    words: @[u32],
+    active: u64
+) -> bool8 {
+    let bits: u64 = span.bits as u64;
+    let count: u64 = (span.limbs as u64) * 2;
+    let start: u64 = span.start as u64;
+    let remainder: u64 = bits & 63u64;
+    let valid: bool8 = match {
+        !wide_integer_type(scalar) || bits <= 64 || span.bits > WIDE_INTEGER_BITS_LIMIT || count != ((bits + 63) / 64) * 2 -> false,
+        active > words.length || start > active || count > active - start || count < 2 || start > words.length || count > words.length - start -> false,
+        remainder == 0 -> true,
+        _ -> {
+            let top: u64 = wide_limb(words, start + count - 2);
+            match scalar == SCALAR_TYPE_WIDE_SIGNED {
+                true -> (top >>(remainder - 1)) == 0 || ((~top) >>(remainder - 1)) == 0,
+                false -> (top >> remainder) == 0
+            }
+        }
+    };
+    valid
+}
 
 // Auxiliary sub-operation tags for system/privileged operations.
 public const PRIVILEGE_EXIT_SYSRET: u8 = 1u8;
@@ -1169,6 +1221,8 @@ public data AdmittedOpInput [copy] {
     local_storage_bytes: u32;
     shift_site: IntegerShiftSite;
     trapping: TrappingInteger;
+    // Wide constants index raw u32 halves in the admitted operand pool.
+    wide_bits: u16;
     operation_kind: u8;
     auxiliary_kind: u8;
     result_scalar_type: u8;
@@ -1344,6 +1398,7 @@ public data AbstractBlockEntry [copy] {
 }
 
 public data AbstractOperationEntry [copy] {
+    wide: WideIntegerSpan;
     literal: |literals|::Span;
     // Original machine-local Psi site. Auxiliary instructions have no site.
     psi_machine: u64;

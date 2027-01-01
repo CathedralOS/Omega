@@ -1,3 +1,4 @@
+use {native_abstract_operations}/abstract_operation_program.omg as ir;
 use encoding.omg;
 use binding.omg;
 use program.omg as prog;
@@ -3010,4 +3011,34 @@ public machine test_rvv_loop_detector_positive_and_negative()
         @mutable loops[..]
     );
     require_true(det_short_scratch.status == |vdet|::RVV_DETECT_OK && det_short_scratch.loop_count == 0u64);
+}
+
+public machine test_scalar_selection_refusals()
+    satisfies IsaRiscv64Tests::run
+    crashes? Trap
+{
+    mutable operation: |ir|::AdmittedOpInput = |ir|::AdmittedOpInput {
+        operation_kind: |ir|::ADMIT_OP_CONST_INT,
+        result_scalar_type: |ir|::SCALAR_TYPE_U64,
+        immediate_magnitude: 18446744073709551615u64,
+        has_immediate: true,
+        ..
+    };
+    require_true(|isel|::scalar_refusal(@operation) == |isel|::ScalarRefusal::None);
+    operation.immediate_negative = true;
+    require_true(|isel|::scalar_refusal(@operation) == |isel|::ScalarRefusal::ExceedsXlen);
+    operation.immediate_magnitude = 9223372036854775808u64;
+    require_true(|isel|::scalar_refusal(@operation) == |isel|::ScalarRefusal::None);
+    operation = |ir|::AdmittedOpInput { operation_kind: |ir|::ADMIT_OP_WIDE_INTEGER_CONSTANT, .. };
+    require_true(|isel|::scalar_refusal(@operation) == |isel|::ScalarRefusal::ExceedsXlen);
+    operation = |ir|::AdmittedOpInput { operation_kind: |ir|::ADMIT_OP_CONST_INT, wide_bits: 65, .. };
+    require_true(|isel|::scalar_refusal(@operation) == |isel|::ScalarRefusal::ExceedsXlen);
+    operation = |ir|::AdmittedOpInput { operation_kind: |ir|::ADMIT_OP_SCALAR_SELECT, .. };
+    require_true(|isel|::scalar_refusal(@operation) == |isel|::ScalarRefusal::MissingTimingModel);
+    operation.operation_kind = |ir|::ADMIT_OP_SCALAR_CLASSIFY;
+    require_true(|isel|::scalar_refusal(@operation) == |isel|::ScalarRefusal::MissingTimingModel);
+    operation.operation_kind = |ir|::ADMIT_OP_SCALAR_DECLASSIFY;
+    require_true(|isel|::scalar_refusal(@operation) == |isel|::ScalarRefusal::MissingTimingModel);
+    operation.operation_kind = |ir|::ADMIT_OP_RECLASSIFY_STORAGE;
+    require_true(|isel|::scalar_refusal(@operation) == |isel|::ScalarRefusal::MissingTimingModel);
 }

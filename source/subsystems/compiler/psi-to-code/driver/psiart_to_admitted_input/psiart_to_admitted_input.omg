@@ -648,6 +648,25 @@ machine float_operands(
     }
 }
 
+// Psi IntegerConstant carries one compact i128/u128. Extend it according
+// to its declared sign. Full limb payloads enter admission already expanded.
+machine extend_compact_integer(
+    words: @mutable [u32],
+    index: u64,
+    extension: u32
+)
+    requires index <= words.length
+    terminates by words.length - index
+{
+    match index < words.length {
+        true -> {
+            words[index] = extension;
+            extend_compact_integer(words, index + 1, extension)
+        },
+        false -> {}
+    };
+}
+
 machine lower_one_scalar_op(
     types: @[|scalar_body|::ScalarType],
     records: @|inputs|::Table,
@@ -1054,6 +1073,54 @@ machine lower_one_scalar_op(
                 admitted_operations
             );
             ScalarOpEmitOutcome { ok: step.ok, error_code: 0u32, next_dest: step.next_dest }
+        },
+        operation_kind == |scalar_body|::INTEGER_CONSTANT && operation.result.scalar_type.width > 64 -> {
+            let carrier: |scalar_body|::ScalarType = operation.result.scalar_type;
+            let start: u64 = output_input.arguments.count;
+            let limbs: u64 = ((carrier.width as u64) + 63) / 64;
+            let count: u64 = limbs * 2;
+            let scalar: u8 = match carrier.signed {
+                true -> |abstract_ir|::SCALAR_TYPE_WIDE_SIGNED,
+                false -> |abstract_ir|::SCALAR_TYPE_WIDE_UNSIGNED
+            };
+            match {
+                carrier.tag != |scalar_body|::unsigned_type(64).tag || carrier.is_address || carrier.width > |abstract_ir|::WIDE_INTEGER_BITS_LIMIT || operation.result.id == 0 || operation.id == 0 || operation.obligation != 0 || destination_cursor >= admitted_operations.length || start > admitted_arguments.length || count < 4 || count > admitted_arguments.length - start || limbs > 64 ->
+                    failed_scalar_op(destination_cursor),
+                _ -> {
+                    let span: |abstract_ir|::WideIntegerSpan = |abstract_ir|::WideIntegerSpan {
+                        start: start as u32,
+                        bits: carrier.width,
+                        limbs: limbs as u16
+                    };
+                    admitted_arguments[start] = (operation.constant & 4294967295u64) as u32;
+                    admitted_arguments[start + 1] = (operation.constant >> 32u32) as u32;
+                    admitted_arguments[start + 2] = (operation.constant_high & 4294967295u64) as u32;
+                    admitted_arguments[start + 3] = (operation.constant_high >> 32u32) as u32;
+                    let extension: u32 = match carrier.signed && (operation.constant_high >> 63u32) != 0 {
+                        true -> 4294967295u32,
+                        false -> 0
+                    };
+                    extend_compact_integer(@mutable admitted_arguments[start..start + count], 4, extension);
+                    match |abstract_ir|::wide_integer_limbs_valid(scalar, span, @admitted_arguments[..], start + count) {
+                        false -> failed_scalar_op(destination_cursor),
+                        true -> {
+                            admitted_operations[destination_cursor] = |abstract_ir|::AdmittedOpInput {
+                                operation_kind: |abstract_ir|::ADMIT_OP_WIDE_INTEGER_CONSTANT,
+                                psi_operation: operation.id,
+                                psi_result_value: psi_value_u32(operation.result.id),
+                                result_value_id: operation.result.id,
+                                result_scalar_type: scalar,
+                                register_class: |abstract_ir|::REG_CLASS_GPR64,
+                                wide_bits: span.bits,
+                                arguments: |abstract_ir|::CallArgumentSpan { start: span.start, count: count as u32 },
+                                ..
+                            };
+                            output_input.arguments.count = start + count;
+                            ScalarOpEmitOutcome { ok: true, error_code: 0, next_dest: destination_cursor + 1 }
+                        }
+                    }
+                }
+            }
         },
         operation_kind == |scalar_body|::INTEGER_CONSTANT || operation_kind == |scalar_body|::BOOLEAN_CONSTANT || operation_kind == |structural|::OP_IEEE_FLOAT_CONSTANT ->
             match destination_cursor < admitted_operations.length && (operation_kind != |structural|::OP_IEEE_FLOAT_CONSTANT || mapped_result_type == |abstract_ir|::SCALAR_TYPE_F32
@@ -3675,7 +3742,10 @@ public machine populate_tail_plan_rows(
                     @input.arguments,
                     admitted_arguments,
                     operation.arguments.start as u64,
-                    operation.arguments.count as u64,
+                    match operation.operation_kind == |abstract_ir|::ADMIT_OP_WIDE_INTEGER_CONSTANT {
+                        true -> 0u64,
+                        false -> operation.arguments.count as u64
+                    },
                     0u64,
                     step0
                 );

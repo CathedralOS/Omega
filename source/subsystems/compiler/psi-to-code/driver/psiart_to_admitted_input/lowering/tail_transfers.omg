@@ -1100,7 +1100,11 @@ machine operations(
                         output_arguments,
                         counts,
                         item.arguments,
-                        member.base as u64,
+                        // Limb bits survive register renumbering unchanged.
+                        match item.operation_kind == |abstract_operation_program|::ADMIT_OP_WIDE_INTEGER_CONSTANT {
+                            true -> 0u64,
+                            false -> member.base as u64
+                        },
                         0u64
                     );
                     match arguments_status != FOLD_OK {

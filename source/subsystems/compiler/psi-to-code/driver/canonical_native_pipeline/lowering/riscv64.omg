@@ -15,6 +15,7 @@
 use {backend_isa_riscv64}/isa_riscv64.omg as rv;
 use {backend_isa_riscv64}/encoding.omg as rv_enc;
 use {backend_isa_riscv64}/selection/call.omg as rv_call;
+use {backend_isa_riscv64}/selection/integer.omg as rv_integer;
 use {native_image_elf}/static_executable.omg as elf;
 use {native_abstract_operations}/abstract_operation_program.omg as ir;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
@@ -4227,7 +4228,19 @@ machine precollect_block_slots(
     {
         let op_site: u64 = op_start + offset;
         let op: |ir|::AdmittedOpInput = ad_ops[op_site];
-        let slot_ok: bool8 = match op.result_value_id != 0u64 {
+        let refusal: |rv_integer|::ScalarRefusal = |rv_integer|::scalar_refusal(@op);
+        let supported: bool8 = match refusal {
+            |rv_integer|::ScalarRefusal::None -> true,
+            |rv_integer|::ScalarRefusal::ExceedsXlen -> {
+                state.status = status_err(|pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, op_site);
+                false
+            },
+            |rv_integer|::ScalarRefusal::MissingTimingModel -> {
+                state.status = status_err(|pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, op_site);
+                false
+            }
+        };
+        let slot_ok: bool8 = supported && match op.result_value_id != 0u64 {
             true -> ensure_slot(state, op.result_value_id, op_site).found,
             false -> true
         };

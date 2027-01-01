@@ -3,11 +3,35 @@
 // check planning, 64-bit direct-destination ALU emission, integer compare
 // lowering, optimized SwapBytes lowering, and trapping integer conversions.
 
+use {native_abstract_operations}/abstract_operation_program.omg as ir;
 use encoding.omg;
 use binding.omg;
 use program.omg as prog;
 use selection/float.omg as fsel;
 use selection/call.omg as csel;
+
+// Check the admitted form before allocating any RV64 slots. A wide
+// constant exceeds XLEN even when its leading limbs are all zero.
+// The target has no admitted DIT/DOIT timing model for secret data.
+public data ScalarRefusal [copy] {
+    case None;
+    case ExceedsXlen;
+    case MissingTimingModel;
+}
+
+public machine scalar_refusal(
+    operation: @|ir|::AdmittedOpInput
+) -> ScalarRefusal {
+    let kind: u8 = operation.operation_kind;
+    let secret: bool8 = |ir|::is_secret_oblivious_op(kind);
+    let wide: bool8 = |ir|::wide_integer_type(operation.result_scalar_type);
+    transition {
+        secret -> ScalarRefusal::MissingTimingModel,
+        kind == |ir|::ADMIT_OP_WIDE_INTEGER_CONSTANT || wide || operation.wide_bits != 0 || (kind == |ir|::ADMIT_OP_CONST_INT && operation.immediate_negative && operation.immediate_magnitude > 9223372036854775808u64) ->
+            ScalarRefusal::ExceedsXlen,
+        _ -> ScalarRefusal::None
+    }
+}
 
 // Additional integer selection operation tag extending `call_selection.omg`.
 public const OP_BINARY: u8 = 34u8;
