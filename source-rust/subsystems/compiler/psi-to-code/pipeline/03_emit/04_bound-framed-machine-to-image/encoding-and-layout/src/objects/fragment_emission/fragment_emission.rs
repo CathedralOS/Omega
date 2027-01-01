@@ -309,8 +309,9 @@ pub(super) fn emit_functions(
                 .ok()
                 .map(|position| frame_by_machine[position].1)
         };
+        let has_secret_registers = function.payloads.has_secret_registers();
         let mut peephole_rewritten: Vec<bool> = Vec::new();
-        if run_post_alloc_peephole && !is_checked_assembly {
+        if run_post_alloc_peephole && !is_checked_assembly && !has_secret_registers {
             scratch.emit.snapshot(&fragment);
             let changed = scratch.optimize_function_fragment_tracked(
                 &mut fragment,

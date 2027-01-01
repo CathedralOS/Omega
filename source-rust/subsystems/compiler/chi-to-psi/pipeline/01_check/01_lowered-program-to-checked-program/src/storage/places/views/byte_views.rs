@@ -852,8 +852,21 @@ impl<'a> Storage<'a> {
             return Ok(backing.extent);
         }
         let window = if typed {
-            // Reject typed element views of raw byte arrays; use byte descriptors instead.
-            if terminal_semantics::fixed_byte_extent(self.type_index, selected.id).is_some() {
+            // Reject typed element views of public raw byte arrays; use byte descriptors instead.
+            // `[Secret<u8>; N]` has secret scalar elements and legitimately forms a typed
+            // `ElementView` over `Secret<u8>` (since `ByteSequence` carries public bytes only).
+            let is_secret_byte_array = matches!(
+                selected.shape,
+                StructuralTypeShape::FixedArray { element, .. }
+                    if terminal_semantics::scalar_qualifications::primitive_secrecy(
+                        self.module,
+                        element,
+                    )
+                    .is_secret()
+            );
+            if !is_secret_byte_array
+                && terminal_semantics::fixed_byte_extent(self.type_index, selected.id).is_some()
+            {
                 return Err(self.foreign(concerns, "a byte array forms a typed element view"));
             }
             terminal_semantics::fixed_collection_storage_window(

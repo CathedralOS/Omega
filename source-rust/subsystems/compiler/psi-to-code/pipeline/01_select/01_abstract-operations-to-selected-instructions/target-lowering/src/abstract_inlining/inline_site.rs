@@ -670,6 +670,7 @@ pub(super) fn inline_call_site_with_scratch(
                         result: result.clone(),
                         source: move_source,
                         package_storage_type: None,
+                        reclassify_storage: false,
                     });
                 }
             }

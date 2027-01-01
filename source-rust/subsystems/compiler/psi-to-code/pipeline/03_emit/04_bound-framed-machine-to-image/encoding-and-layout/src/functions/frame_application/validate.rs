@@ -126,6 +126,7 @@ impl std::ops::Deref for FragmentRef<'_> {
 pub(crate) struct FrameProtocolValidationOptions<'a> {
     pub frame_plan: Option<&'a TargetFrameLayoutPlan>,
     pub contracts: Option<&'a selected_instructions::SelectedProgramContracts>,
+    pub secret_machines: &'a [MachineId],
     pub run_pgo_layout: bool,
     pub run_post_alloc_peephole: bool,
     pub run_ipra: bool,
@@ -315,23 +316,30 @@ impl FunctionValidationContext<'_> {
                     crate::pgo_layout::ResolvedControls::unchanged(controls),
                 )
             };
-        let source = if !self.options.run_post_alloc_peephole || is_checked_assembly {
-            reordered
-        } else {
-            FragmentRef::Owned(crate::post_alloc_opt::replay_optimized_source(
-                &reordered,
-                architecture,
-                Some(crate::post_alloc_opt::PlacementContext {
-                    controls: &mut resolved_controls,
-                    contracts: self.options.contracts,
-                    value_ranges: None,
-                    next_machine,
-                    preserve_unwritten_volatiles,
-                    ipra_enabled: self.options.run_ipra,
-                }),
-                frame_layout,
-            )?)
-        };
+        let has_secret_registers = self
+            .options
+            .secret_machines
+            .binary_search(&source.machine)
+            .is_ok();
+        let source =
+            if !self.options.run_post_alloc_peephole || is_checked_assembly || has_secret_registers
+            {
+                reordered
+            } else {
+                FragmentRef::Owned(crate::post_alloc_opt::replay_optimized_source(
+                    &reordered,
+                    architecture,
+                    Some(crate::post_alloc_opt::PlacementContext {
+                        controls: &mut resolved_controls,
+                        contracts: self.options.contracts,
+                        value_ranges: None,
+                        next_machine,
+                        preserve_unwritten_volatiles,
+                        ipra_enabled: self.options.run_ipra,
+                    }),
+                    frame_layout,
+                )?)
+            };
         let source = &*source;
         let controls = &resolved_controls;
         let loop_headers = super::branch_patching::x86_64_loop_header_blocks(source, architecture);

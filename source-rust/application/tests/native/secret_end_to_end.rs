@@ -1,0 +1,745 @@
+// End-to-end verification of first-class constant-time secret handling (`#30775`,
+// owner decision `#30622`, `wiki/spec/language/secret_data.md`,
+// `wiki/spec/language/effects.md#declassification`).
+//
+// Exercises the production `omega` CLI and saved Format 341 Psi across:
+// - one generic algorithm parameterized by `const S: Secrecy` covering unsized
+//   and sized Booleans, ordinary public loops over secret slices, `select`,
+//   erased contracts, released comparison, public callers needing no release,
+//   and dependency audit deltas for `Declassification`;
+// - negative twins (invalid mutable reclassification, secret address, secret
+//   trap, hidden release under `reaches none`, release isolation preserving
+//   secrecy of the original operand, and unadmitted foreign contracts);
+// - saved Format 341 Psi reopened without source, interpreted and lowered to
+//   supported native products (`linux_x86_64`, `linux_arm64`, `macos_arm64`)
+//   with `--every-validator`, native execution on host, and fail-closed refusal
+//   of unsupported targets (`wasm32_freestanding`).
+
+#[path = "../support/project.rs"]
+mod project;
+
+use std::fs;
+use std::process::{Command, Stdio};
+use terminal_codec::CanonicalTerminalArtifact;
+use terminal_psi::{OperationKind, Terminator};
+
+const GENERIC_ALGORITHM_LIBRARY: &str = r#"use {omega}/language/core/secret.omg as secret;
+
+// Generic data-oblivious slice comparison + selection parameterized by `S: Secrecy`.
+public machine equal_bytes<const S: |secret|::Secrecy>(
+    left: @[|secret|::Classified<u8, S>],
+    right: @[|secret|::Classified<u8, S>]
+) -> |secret|::Classified<bool, S>
+    reaches none
+    requires left.length == right.length
+{
+    let zero_u8: u8 = 0u8;
+    let init: |secret|::Classified<u8, S> = zero_u8 as |secret|::Classified<u8, S>;
+    step(left, right, 0u64, init) == init
+
+    machine step(
+        left: @[|secret|::Classified<u8, S>],
+        right: @[|secret|::Classified<u8, S>],
+        index: u64,
+        acc: |secret|::Classified<u8, S>
+    ) -> |secret|::Classified<u8, S>
+        reaches none
+        requires left.length == right.length
+        requires index <= left.length
+        terminates by left.length - index
+    {
+        transition index < left.length {
+            true -> advance(left, right, index, acc),
+            false -> done(acc)
+        }
+    }
+
+    machine advance(
+        left: @[|secret|::Classified<u8, S>],
+        right: @[|secret|::Classified<u8, S>],
+        index: u64,
+        acc: |secret|::Classified<u8, S>
+    ) -> |secret|::Classified<u8, S>
+        reaches none
+        requires left.length == right.length
+        requires index < left.length
+        terminates by left.length - index
+    {
+        let diff: |secret|::Classified<u8, S> = left[index] ^ right[index];
+        step(left, right, index + 1u64, acc | diff)
+    }
+
+    machine done(acc: |secret|::Classified<u8, S>) -> |secret|::Classified<u8, S>
+        reaches none
+    {
+        acc
+    }
+}
+
+public machine select_sized_flag<const S: |secret|::Secrecy>(
+    left: @[|secret|::Classified<u8, S>],
+    right: @[|secret|::Classified<u8, S>],
+    when_equal: |secret|::Classified<u32, S>,
+    when_diff: |secret|::Classified<u32, S>
+) -> |secret|::Classified<u32, S>
+    reaches none
+    requires left.length == right.length
+    ensures result == when_equal || result == when_diff
+{
+    let eq_unsized: |secret|::Classified<bool, S> = equal_bytes::<S>(left, right);
+    let eq_sized: |secret|::Classified<bool8, S> = eq_unsized as |secret|::Classified<bool8, S>;
+    |secret|::select(eq_sized, when_equal, when_diff)
+}
+
+public machine public_caller(
+    a: @[u8],
+    b: @[u8],
+    when_equal: u32,
+    when_diff: u32
+) -> u32
+    reaches none
+    requires a.length == b.length
+{
+    select_sized_flag::<|secret|::Secrecy::Public>(a, b, when_equal, when_diff)
+}
+
+public machine secret_only_caller(
+    a: @[u8],
+    b: @[u8],
+    when_equal: |secret|::Secret<u32>,
+    when_diff: |secret|::Secret<u32>
+) -> |secret|::Secret<u32>
+    reaches none
+    requires a.length == b.length
+{
+    let sa: @[|secret|::Secret<u8>] = a as @[|secret|::Secret<u8>];
+    let sb: @[|secret|::Secret<u8>] = b as @[|secret|::Secret<u8>];
+    select_sized_flag::<|secret|::Secrecy::Secret>(sa, sb, when_equal, when_diff)
+}
+"#;
+
+const RELEASING_CALLER_EXTENSION: &str = r#"
+public machine secret_releasing_caller(
+    a: @[u8],
+    b: @[u8],
+    when_equal: u32,
+    when_diff: u32
+) -> u32
+    reaches |secret|::Declassification
+    requires a.length == b.length
+{
+    let sa: @[|secret|::Secret<u8>] = a as @[|secret|::Secret<u8>];
+    let sb: @[|secret|::Secret<u8>] = b as @[|secret|::Secret<u8>];
+    let chosen: |secret|::Secret<u32> = select_sized_flag::<|secret|::Secrecy::Secret>(
+        sa,
+        sb,
+        when_equal as |secret|::Secret<u32>,
+        when_diff as |secret|::Secret<u32>,
+    );
+    |secret|::declassify(chosen)
+}
+"#;
+
+fn run_omega_with_lib(working_dir: &std::path::Path, args: &[&str]) -> std::process::Output {
+    let lib = project::library_root_directory();
+    project::omega_with_env(
+        working_dir,
+        args,
+        &[("OMEGA_LIBRARY_ROOT", lib.to_str().unwrap())],
+    )
+}
+
+#[test]
+fn generic_public_and_secret_compare_tests_and_dependency_audit_delta() {
+    let main_with_tests = format!(
+        r#"{GENERIC_ALGORITHM_LIBRARY}{RELEASING_CALLER_EXTENSION}
+public trait SecretE2eTests {{
+    machine run()
+        reaches |secret|::Declassification
+        crashes? Trap;
+}}
+
+machine assert_true(cond: bool)
+    ensures cond
+    crashes? Trap
+{{
+    transition cond {{
+        true -> {{}},
+        false -> {{ crash Trap; }}
+    }}
+}}
+
+public machine test_public_and_secret_parity()
+    satisfies SecretE2eTests::run
+    reaches |secret|::Declassification
+    crashes? Trap
+{{
+    // Matching public inputs (length 4, fallback words 111/222), differing
+    // sensitive inputs (equal vs differing byte 0 vs differing byte 3).
+    let a: [u8; 4] = [0x10u8, 0x20u8, 0x30u8, 0x40u8];
+    let b_same: [u8; 4] = [0x10u8, 0x20u8, 0x30u8, 0x40u8];
+    let b_diff_head: [u8; 4] = [0x99u8, 0x20u8, 0x30u8, 0x40u8];
+    let b_diff_tail: [u8; 4] = [0x10u8, 0x20u8, 0x30u8, 0xFFu8];
+    assert_true(public_caller(@a[..], @b_same[..], 111u32, 222u32) == 111u32);
+    assert_true(public_caller(@a[..], @b_diff_head[..], 111u32, 222u32) == 222u32);
+    assert_true(public_caller(@a[..], @b_diff_tail[..], 111u32, 222u32) == 222u32);
+    assert_true(secret_releasing_caller(@a[..], @b_same[..], 111u32, 222u32) == 111u32);
+    assert_true(secret_releasing_caller(@a[..], @b_diff_head[..], 111u32, 222u32) == 222u32);
+    assert_true(secret_releasing_caller(@a[..], @b_diff_tail[..], 111u32, 222u32) == 222u32);
+    // Verify `[Secret<u8>; 4]` forms a typed `@mutable [Secret<u8>]` element view.
+    mutable secret_buf: [|secret|::Secret<u8>; 4];
+    let sec_view: @mutable [|secret|::Secret<u8>] = @mutable secret_buf[..];
+    sec_view[0u64] = 0x5Au8 as |secret|::Secret<u8>;
+    assert_true(|secret|::declassify(secret_buf[0u64]) == 0x5Au8);
+}}
+"#
+    );
+
+    let pkg_dir = project::stage(
+        "secret-e2e-generic",
+        &[
+            (
+                "build.omg",
+                r#"use main.omg as main;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "secret_e2e" };
+    _ = builder.tests.group::<|main|::SecretE2eTests::run>();
+}
+"#,
+            ),
+            ("main.omg", &main_with_tests),
+        ],
+    );
+
+    // 1. Source check passes cleanly.
+    let check_out = run_omega_with_lib(pkg_dir.path(), &["--check", "build.omg"]);
+    assert!(
+        check_out.status.success(),
+        "omega --check failed:\n{}",
+        project::combined_output(&check_out)
+    );
+
+    // 2. Compare-tests executes both the Psi interpreter and compiled native
+    // host executable on identical public inputs and differing secret inputs.
+    let compare_out = run_omega_with_lib(
+        pkg_dir.path(),
+        &["build", "--offline", "--compare-tests", "build.omg"],
+    );
+    let compare_text = project::combined_output(&compare_out);
+    assert!(
+        compare_out.status.success(),
+        "omega build --compare-tests failed:\n{compare_text}"
+    );
+    assert!(
+        compare_text.contains("passed on Psi interpreter, native; native/Psi comparison agrees"),
+        "expected interpreter/native agreement, got:\n{compare_text}"
+    );
+
+    // 3. Dependency audit delta: v1 (public + pure secret, zero declassify) vs
+    // v2 (adds `secret_releasing_caller` reaching Core `Declassification`).
+    let audit_build = r#"use {omega}/language/core/secret.omg as secret;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "secret_audit_pkg" };
+    Build::audit_service::<|secret|::Declassification>(builder);
+}
+"#;
+    let v1_dir = project::stage(
+        "secret-e2e-audit-v1",
+        &[
+            ("build.omg", audit_build),
+            ("main.omg", GENERIC_ALGORITHM_LIBRARY),
+        ],
+    );
+    let v1_audit = run_omega_with_lib(
+        v1_dir.path(),
+        &[
+            "packages",
+            "audit",
+            "--target",
+            "linux_x86_64",
+            "--details",
+            "--offline",
+        ],
+    );
+    let v1_stdout = String::from_utf8_lossy(&v1_audit.stdout);
+    assert_eq!(
+        v1_audit.status.code(),
+        Some(3),
+        "v1 with registered audit_service should complete analysis:\n{v1_stdout}{}",
+        String::from_utf8_lossy(&v1_audit.stderr)
+    );
+    assert!(
+        v1_stdout.contains("  dangerous-authority 0 ("),
+        "v1 without declassify must have zero dangerous-authority findings:\n{v1_stdout}"
+    );
+    for callable in [
+        "equal_bytes",
+        "select_sized_flag",
+        "public_caller",
+        "secret_only_caller",
+    ] {
+        let heading =
+            format!(r#"  callable "secret_audit_pkg"::"main.omg::{callable}" role Public"#);
+        let section = v1_stdout
+            .split_once(&heading)
+            .unwrap_or_else(|| panic!("missing callable `{callable}` in v1 audit:\n{v1_stdout}"))
+            .1;
+        let next_row = section.split("\n  callable ").next().unwrap();
+        assert!(
+            next_row.contains("checked-reach []"),
+            "expected empty checked-reach for `{callable}` in v1, got:\n{next_row}"
+        );
+    }
+
+    let v2_source = format!("{GENERIC_ALGORITHM_LIBRARY}{RELEASING_CALLER_EXTENSION}");
+    let v2_dir = project::stage(
+        "secret-e2e-audit-v2",
+        &[("build.omg", audit_build), ("main.omg", &v2_source)],
+    );
+    let v2_audit = run_omega_with_lib(
+        v2_dir.path(),
+        &[
+            "packages",
+            "audit",
+            "--target",
+            "linux_x86_64",
+            "--details",
+            "--offline",
+        ],
+    );
+    let v2_stdout = String::from_utf8_lossy(&v2_audit.stdout);
+    assert_eq!(
+        v2_audit.status.code(),
+        Some(3),
+        "v2 adding declassify must trigger Declassification audit finding (exit 3):\n{v2_stdout}{}",
+        String::from_utf8_lossy(&v2_audit.stderr)
+    );
+    assert!(
+        v2_stdout.contains("ConsumerAudit") && v2_stdout.contains(r#"::"Declassification""#),
+        "expected ConsumerAudit finding for authentic Core Declassification in v2:\n{v2_stdout}"
+    );
+    let release_section = v2_stdout
+        .split_once(
+            r#"  callable "secret_audit_pkg"::"main.omg::secret_releasing_caller" role Public"#,
+        )
+        .expect("missing secret_releasing_caller in v2 audit")
+        .1
+        .split("\n  callable ")
+        .next()
+        .unwrap();
+    assert!(
+        release_section.contains(r#"::"Declassification""#),
+        "expected secret_releasing_caller to publish Declassification reach:\n{release_section}"
+    );
+    let public_section = v2_stdout
+        .split_once(r#"  callable "secret_audit_pkg"::"main.omg::public_caller" role Public"#)
+        .expect("missing public_caller in v2 audit")
+        .1
+        .split("\n  callable ")
+        .next()
+        .unwrap();
+    assert!(
+        public_section.contains("checked-reach []"),
+        "public_caller must still require zero Declassification reach:\n{public_section}"
+    );
+}
+
+#[test]
+fn negative_twins_and_release_isolation_fail_closed() {
+    let build_pkg = r#"machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "secret_neg" };
+}
+"#;
+
+    let cases: &[(&str, &str)] = &[
+        (
+            "invalid mutable public-to-secret reclassification",
+            r#"use {omega}/language/core/secret.omg as secret;
+public machine bad_mut_reclassify(buf: @mutable [u8]) -> @mutable [|secret|::Secret<u8>] {
+    buf as @mutable [|secret|::Secret<u8>]
+}
+"#,
+        ),
+        (
+            "invalid mutable secret-to-public reclassification",
+            r#"use {omega}/language/core/secret.omg as secret;
+public machine bad_mut_declassify(buf: @mutable [|secret|::Secret<u8>]) -> @mutable [u8] {
+    buf as @mutable [u8]
+}
+"#,
+        ),
+        (
+            "secret address indexing",
+            r#"use {omega}/language/core/secret.omg as secret;
+public machine bad_secret_index(table: @[u8; 4], idx: |secret|::Secret<u64>) -> u8 {
+    table[idx]
+}
+"#,
+        ),
+        (
+            "secret trapping division",
+            r#"use {omega}/language/core/secret.omg as secret;
+public machine bad_secret_div(a: |secret|::Secret<u32>, b: |secret|::Secret<u32>) -> |secret|::Secret<u32> {
+    a / b
+}
+"#,
+        ),
+        (
+            "secret trapping exact addition",
+            r#"use {omega}/language/core/secret.omg as secret;
+public machine bad_secret_exact_add(a: |secret|::Secret<u32>, b: |secret|::Secret<u32>) -> |secret|::Secret<u32> {
+    a + b
+}
+"#,
+        ),
+        (
+            "hidden release under reaches none",
+            r#"use {omega}/language/core/secret.omg as secret;
+machine helper(x: |secret|::Secret<u32>) -> u32 {
+    |secret|::declassify(x)
+}
+public machine hidden_release(x: |secret|::Secret<u32>) -> u32
+    reaches none
+{
+    helper(x)
+}
+"#,
+        ),
+        (
+            "valid release must not expose original secret operand",
+            r#"use {omega}/language/core/secret.omg as secret;
+public machine release_does_not_leak_source(
+    x: |secret|::Secret<u32>,
+    mask: |secret|::Secret<u32>
+) -> u32
+    reaches |secret|::Declassification
+{
+    let released: u32 = |secret|::declassify(x ^ mask);
+    let _check: u32 = match released == 0u32 {
+        true -> 1u32,
+        false -> 2u32,
+    };
+    // Original operand `x` remains Secret and cannot control a branch.
+    transition x == (0u32 as |secret|::Secret<u32>) {
+        true -> 10u32,
+        false -> 20u32,
+    }
+}
+"#,
+        ),
+        (
+            "unadmitted foreign boundary taking secret scalar",
+            r#"use {omega}/language/core/secret.omg as secret;
+public boundary trait OpaqueCrypto {
+    machine raw_mix(x: |secret|::Secret<u32>) -> |secret|::Secret<u32>;
+}
+public machine call_opaque(x: |secret|::Secret<u32>) -> |secret|::Secret<u32> {
+    OpaqueCrypto::raw_mix(x)
+}
+"#,
+        ),
+    ];
+
+    for (label, source) in cases {
+        let dir = project::stage(
+            "secret-e2e-neg",
+            &[("build.omg", build_pkg), ("main.omg", source)],
+        );
+        let out = run_omega_with_lib(dir.path(), &["--check", "build.omg"]);
+        assert!(
+            !out.status.success(),
+            "expected fail-closed refusal for `{label}`, but omega --check succeeded:\n{}",
+            project::combined_output(&out)
+        );
+    }
+
+    // Positive control for release isolation: releasing a derived value and
+    // branching ONLY on the released public copy succeeds cleanly.
+    let positive_release = r#"use {omega}/language/core/secret.omg as secret;
+public machine release_copy_branch_ok(
+    x: |secret|::Secret<u32>,
+    mask: |secret|::Secret<u32>
+) -> u32
+    reaches |secret|::Declassification
+{
+    let released: u32 = |secret|::declassify(x ^ mask);
+    transition released == 0u32 {
+        true -> 1u32,
+        false -> 2u32,
+    }
+}
+"#;
+    let pos_dir = project::stage(
+        "secret-e2e-release-pos",
+        &[("build.omg", build_pkg), ("main.omg", positive_release)],
+    );
+    let pos_out = run_omega_with_lib(pos_dir.path(), &["--check", "build.omg"]);
+    assert!(
+        pos_out.status.success(),
+        "expected positive release-isolation twin to pass:\n{}",
+        project::combined_output(&pos_out)
+    );
+}
+
+#[test]
+fn saved_psi_and_cross_target_native_products_with_validators_and_refusals() {
+    let app_main = format!(
+        r#"{GENERIC_ALGORITHM_LIBRARY}{RELEASING_CALLER_EXTENSION}
+public machine main()
+    reaches |secret|::Declassification
+    crashes? Trap
+{{
+    let a: [u8; 4] = [0x11u8, 0x22u8, 0x33u8, 0x44u8];
+    let b_same: [u8; 4] = [0x11u8, 0x22u8, 0x33u8, 0x44u8];
+    let b_diff: [u8; 4] = [0x11u8, 0x22u8, 0x99u8, 0x44u8];
+    let pub_eq: u32 = public_caller(@a[..], @b_same[..], 101u32, 202u32);
+    let pub_ne: u32 = public_caller(@a[..], @b_diff[..], 101u32, 202u32);
+    let sec_eq: u32 = secret_releasing_caller(@a[..], @b_same[..], 101u32, 202u32);
+    let sec_ne: u32 = secret_releasing_caller(@a[..], @b_diff[..], 101u32, 202u32);
+    transition pub_eq == 101u32 && pub_ne == 202u32 && sec_eq == 101u32 && sec_ne == 202u32 {{
+        true -> {{}},
+        false -> {{ crash Trap; }}
+    }}
+}}
+"#
+    );
+    let app_build = r#"use main.omg as app;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "secret_app" };
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, wasm32_freestanding::ProgramEntry, |app|::main);
+}
+"#;
+
+    let app_dir = project::stage(
+        "secret-e2e-app",
+        &[("build.omg", app_build), ("main.omg", &app_main)],
+    );
+
+    // 1. Supported DIT/DOIT native targets build cleanly with --every-validator
+    // and emit byte-for-byte identical binaries compared to ordinary builds.
+    for target in ["linux_x86_64", "linux_arm64", "macos_arm64"] {
+        let norm_dir = format!("out_norm_{target}");
+        let norm_out = run_omega_with_lib(
+            app_dir.path(),
+            &[
+                "build",
+                "--offline",
+                "--target",
+                target,
+                "--build-dir",
+                &norm_dir,
+                "build.omg",
+            ],
+        );
+        let norm_text = project::combined_output(&norm_out);
+        assert!(
+            norm_out.status.success(),
+            "expected ordinary native build to pass for `{target}`, got:\n{norm_text}"
+        );
+
+        let out_dir = format!("out_{target}");
+        let build_out = run_omega_with_lib(
+            app_dir.path(),
+            &[
+                "build",
+                "--offline",
+                "--every-validator",
+                "--target",
+                target,
+                "--build-dir",
+                &out_dir,
+                "build.omg",
+            ],
+        );
+        let text = project::combined_output(&build_out);
+        assert!(
+            build_out.status.success(),
+            "expected native build + --every-validator to pass for `{target}`, got:\n{text}"
+        );
+        assert!(
+            text.contains("TargetOperationCorrespondence")
+                && text.contains("FixedFrameCorrespondence")
+                && text.contains("FactTransportAccounting"),
+            "expected full stage validator roster for `{target}`, got:\n{text}"
+        );
+        let norm_bytes = fs::read(app_dir.path().join(&norm_dir).join("secret_app")).unwrap();
+        let val_bytes = fs::read(app_dir.path().join(&out_dir).join("secret_app")).unwrap();
+        assert_eq!(
+            norm_bytes, val_bytes,
+            "ordinary and --every-validator native builds must be byte-for-byte identical for secret program on `{target}`"
+        );
+    }
+
+    // 2. Unsupported WebAssembly target fails closed on secret data.
+    let wasm_out = run_omega_with_lib(
+        app_dir.path(),
+        &[
+            "build",
+            "--offline",
+            "--target",
+            "wasm32_freestanding",
+            "--build-dir",
+            "out_wasm32",
+            "build.omg",
+        ],
+    );
+    let wasm_text = project::combined_output(&wasm_out);
+    assert!(
+        !wasm_out.status.success(),
+        "expected wasm32_freestanding secret build to fail closed, got:\n{wasm_text}"
+    );
+    assert!(
+        wasm_text.contains("DIT/DOIT") || wasm_text.contains("WebAssembly"),
+        "expected DIT/DOIT timing-model refusal for wasm32_freestanding, got:\n{wasm_text}"
+    );
+
+    // 3. Emit Format 341 saved Psi for all 3 DIT/DOIT targets, delete ALL
+    // source files, then reopen, verify, interpret, and build native binaries
+    // without source.
+    let emit_out = run_omega_with_lib(
+        app_dir.path(),
+        &[
+            "--emit-psi",
+            "saved.psi",
+            "--target",
+            "linux_x86_64",
+            "--target",
+            "linux_arm64",
+            "--target",
+            "macos_arm64",
+            "build.omg",
+        ],
+    );
+    let emit_text = project::combined_output(&emit_out);
+    assert!(
+        emit_out.status.success(),
+        "omega --emit-psi failed:\n{emit_text}"
+    );
+    let manifest = emit_text
+        .lines()
+        .find_map(|line| line.strip_prefix("Psi manifest "))
+        .map(str::trim)
+        .expect("emit-psi should print Psi manifest digest")
+        .to_owned();
+
+    // Remove all source files so subsequent steps cannot touch source.
+    fs::remove_file(app_dir.path().join("main.omg")).unwrap();
+    fs::remove_file(app_dir.path().join("build.omg")).unwrap();
+
+    // Reopen saved Format 341 Psi directly and verify structural/secret invariants.
+    let saved_bytes = fs::read(app_dir.path().join("saved.psi")).unwrap();
+    let reopened = CanonicalTerminalArtifact::from_bytes(&saved_bytes)
+        .expect("saved Format 341 secret Psi must reopen cleanly without source");
+    assert_eq!(reopened.to_bytes(), saved_bytes);
+    let module = reopened.semantic_module();
+    terminal_semantics::secret_flow::validate_module_admission(module)
+        .expect("reopened Format 341 module must pass canonical receiver secret_flow admission");
+    let mut saw_select = false;
+    let mut saw_declassify = false;
+    let mut saw_reclassify = false;
+    for machine in &module.machines {
+        let mut secret_vals = std::collections::HashSet::new();
+        for param in &machine.contract.parameters {
+            if param.secrecy.is_secret() {
+                secret_vals.insert(param.id);
+            }
+        }
+        for block in &machine.blocks {
+            for param in &block.parameters {
+                if param.secrecy.is_secret() {
+                    secret_vals.insert(param.id);
+                }
+            }
+            for op in &block.operations {
+                if let Some(res) = op.result.scalar()
+                    && res.secrecy.is_secret()
+                {
+                    secret_vals.insert(res.id);
+                }
+                match op.kind {
+                    OperationKind::ScalarSelect { .. } => saw_select = true,
+                    OperationKind::ScalarDeclassify { .. } => saw_declassify = true,
+                    OperationKind::ReclassifyStorage { .. } => saw_reclassify = true,
+                    _ => {}
+                }
+            }
+            if let Terminator::Conditional { condition, .. } = block.terminator {
+                assert!(
+                    !secret_vals.contains(&condition),
+                    "saved Psi must never branch on a secret Boolean (machine {:?}, block {:?})",
+                    machine.id,
+                    block.id
+                );
+            }
+        }
+    }
+    assert!(
+        saw_select && saw_declassify && saw_reclassify,
+        "saved Format 341 Psi must retain secret ops (select={saw_select}, declassify={saw_declassify}, reclassify={saw_reclassify})"
+    );
+
+    // Interpret saved Psi without source.
+    let host_target = project::host_target_name();
+    let run_saved = project::omega(
+        app_dir.path(),
+        &[
+            "run",
+            "--target",
+            host_target,
+            "--trusted-artifact",
+            &manifest,
+            "saved.psi",
+        ],
+    );
+    assert!(
+        run_saved.status.success(),
+        "omega run on saved Psi without source failed:\n{}",
+        project::combined_output(&run_saved)
+    );
+
+    // Compile saved Psi to native executables across all 3 DIT/DOIT targets
+    // without source, and execute the host binary natively.
+    for target in ["linux_x86_64", "linux_arm64", "macos_arm64"] {
+        let from_psi_dir = format!("from_psi_{target}");
+        let build_saved = project::omega(
+            app_dir.path(),
+            &[
+                "--trusted-artifact",
+                &manifest,
+                "--target",
+                target,
+                "--build-dir",
+                &from_psi_dir,
+                "saved.psi",
+            ],
+        );
+        assert!(
+            build_saved.status.success(),
+            "native build from saved Psi failed for `{target}`:\n{}",
+            project::combined_output(&build_saved)
+        );
+        let exe = app_dir.path().join(&from_psi_dir).join("omega-program");
+        assert!(
+            exe.is_file(),
+            "expected native executable at {}",
+            exe.display()
+        );
+        if target == host_target {
+            let native_run = Command::new(&exe)
+                .stdin(Stdio::null())
+                .output()
+                .expect("native executable runs on host");
+            assert!(
+                native_run.status.success(),
+                "native executable built from saved Psi failed on host `{host_target}`:\n{}",
+                project::combined_output(&native_run)
+            );
+        }
+    }
+}

@@ -341,95 +341,125 @@ fn build_secret_select_module() -> TerminalModule {
 
 #[test]
 fn format_341_reopened_secret_twin_compiles_on_x86_64_and_aarch64_and_refuses_wasm32() {
-    let default_opts = OptimizationSelections::default_enabled();
-    for (profile, expect_ok) in [
-        (TargetProfile::LinuxX64, true),
-        (TargetProfile::LinuxArm64, true),
-        (TargetProfile::Wasm32Freestanding, false),
+    use native_compiler::stage_validators::{StageValidationResult, StageValidatorRequest};
+
+    let all_validators = StageValidatorRequest::from_exact_names([], true).unwrap();
+    for (opt_label, opts) in [
+        ("default_enabled", OptimizationSelections::default_enabled()),
+        ("none", OptimizationSelections::new([]).unwrap()),
     ] {
-        let module = build_secret_select_module();
-        let record = terminal_codec::build_identity_optimization_execution_record(&module).unwrap();
-        let mut provenance = TerminalMachineProvenance::default();
-        provenance.name(MachineId::new(1).unwrap(), "select_secret".to_owned(), None);
-        let metadata =
-            PublishedEntryMetadata::new(provenance, false, Vec::new(), Ok(Vec::new()), Vec::new())
-                .with_exported_machines(vec![ExportedMachine {
-                    target: profile.target_name().into(),
-                    declaration_path: "select_secret".into(),
-                    machine: MachineId::new(1).unwrap(),
-                }]);
+        for (profile, expect_ok) in [
+            (TargetProfile::LinuxX64, true),
+            (TargetProfile::LinuxArm64, true),
+            (TargetProfile::MacosArm64, true),
+            (TargetProfile::Wasm32Freestanding, false),
+            (TargetProfile::Wasm64Freestanding, false),
+            (TargetProfile::LinuxRiscv64, false),
+        ] {
+            let module = build_secret_select_module();
+            let record =
+                terminal_codec::build_identity_optimization_execution_record(&module).unwrap();
+            let mut provenance = TerminalMachineProvenance::default();
+            provenance.name(MachineId::new(1).unwrap(), "select_secret".to_owned(), None);
+            let metadata = PublishedEntryMetadata::new(
+                provenance,
+                false,
+                Vec::new(),
+                Ok(Vec::new()),
+                Vec::new(),
+            )
+            .with_exported_machines(vec![ExportedMachine {
+                target: profile.target_name().into(),
+                declaration_path: "select_secret".into(),
+                machine: MachineId::new(1).unwrap(),
+            }]);
 
-        let encoded = CanonicalTerminalArtifact::from_parts(module, record, None)
-            .unwrap()
-            .with_publication(Arc::new(metadata), None)
-            .unwrap()
-            .to_bytes();
-        // Round-trip through Format 341 bytes without source before native lowering.
-        let reopened = CanonicalTerminalArtifact::from_bytes(&encoded)
-            .expect("Format 341 secret artifact must reopen cleanly without source");
-        assert_eq!(reopened.to_bytes(), encoded);
-        let decoded_module = reopened.semantic_module().clone();
-        let decoded_record =
-            terminal_codec::build_identity_optimization_execution_record(&decoded_module).unwrap();
-        let artifact = CanonicalTerminalArtifact::from_parts(decoded_module, decoded_record, None)
-            .unwrap()
-            .with_publication(reopened.publication_metadata().unwrap().clone(), None)
-            .unwrap();
+            let encoded = CanonicalTerminalArtifact::from_parts(module, record, None)
+                .unwrap()
+                .with_publication(Arc::new(metadata), None)
+                .unwrap()
+                .to_bytes();
+            // Round-trip through Format 341 bytes without source before native lowering.
+            let reopened = CanonicalTerminalArtifact::from_bytes(&encoded)
+                .expect("Format 341 secret artifact must reopen cleanly without source");
+            assert_eq!(reopened.to_bytes(), encoded);
+            let decoded_module = reopened.semantic_module().clone();
+            let decoded_record =
+                terminal_codec::build_identity_optimization_execution_record(&decoded_module)
+                    .unwrap();
+            let artifact =
+                CanonicalTerminalArtifact::from_parts(decoded_module, decoded_record, None)
+                    .unwrap()
+                    .with_publication(reopened.publication_metadata().unwrap().clone(), None)
+                    .unwrap();
 
-        let identity = artifact.manifest().identity();
-        let trust = HostProducerTrust::accept("format 341 secret backend test");
-        let program = authorize_terminal_artifact(Arc::new(artifact), Some(&trust)).unwrap();
+            let identity = artifact.manifest().identity();
+            let trust = HostProducerTrust::accept("format 341 secret backend test");
+            let program = authorize_terminal_artifact(Arc::new(artifact), Some(&trust)).unwrap();
 
-        let file_ext = if matches!(profile, TargetProfile::Wasm32Freestanding) {
-            "wasm"
-        } else {
-            "so"
-        };
-        let application = NativeApplicationMetadata {
-            name: Some("secret_mod".to_owned()),
-            foreign_shared_library: Some(ForeignSharedLibraryRequest {
-                library_name: b"secret_mod".to_vec(),
-                file_name: format!("libsecret_mod.{file_ext}"),
-                exports: vec![ForeignSharedLibraryExportRequest {
-                    declaration_path: "select_secret".to_owned(),
-                    target: ForeignSharedLibraryExportTarget::Function { machine_id: 1 },
-                    export_name: b"select_secret".to_vec(),
-                    ordinal: None,
-                    section: Vec::new(),
-                }],
-            }),
-            ..Default::default()
-        };
+            let file_ext = match profile {
+                TargetProfile::Wasm32Freestanding | TargetProfile::Wasm64Freestanding => "wasm",
+                TargetProfile::MacosArm64 => "dylib",
+                _ => "so",
+            };
+            let application = NativeApplicationMetadata {
+                name: Some("secret_mod".to_owned()),
+                foreign_shared_library: Some(ForeignSharedLibraryRequest {
+                    library_name: b"secret_mod".to_vec(),
+                    file_name: format!("libsecret_mod.{file_ext}"),
+                    exports: vec![ForeignSharedLibraryExportRequest {
+                        declaration_path: "select_secret".to_owned(),
+                        target: ForeignSharedLibraryExportTarget::Function { machine_id: 1 },
+                        export_name: b"select_secret".to_vec(),
+                        ordinal: None,
+                        section: Vec::new(),
+                    }],
+                }),
+                ..Default::default()
+            };
 
-        let target = SavedProgramTarget {
-            profile,
-            installation: TargetProviderInstallation::new(identity, profile, Default::default()),
-            requested_boundaries: Vec::new(),
-            application,
-            optimizations: &default_opts,
-            behavior_exclusions: &[],
-            x86_features: target::X86FeatureSet::EMPTY,
-            x86_scalar_fma_provider: None,
-        };
+            let target = SavedProgramTarget {
+                profile,
+                installation: TargetProviderInstallation::new(
+                    identity,
+                    profile,
+                    Default::default(),
+                ),
+                requested_boundaries: Vec::new(),
+                application,
+                optimizations: &opts,
+                behavior_exclusions: &[],
+                x86_features: target::X86FeatureSet::EMPTY,
+                x86_scalar_fma_provider: None,
+            };
 
-        let result = native_compiler::prepare_saved_program(program, target)
-            .map_err(|err| format!("{err:?}"))
-            .and_then(|prepared| {
-                prepared
-                    .emit(&[], &Default::default())
-                    .map_err(|err| format!("{err:?}"))
-            });
-        if expect_ok {
-            assert!(
-                result.is_ok(),
-                "expected reopened Format 341 secret twin to compile cleanly on {profile:?}, got: {:?}",
-                result.err()
-            );
-        } else {
-            assert!(
-                result.is_err(),
-                "expected reopened Format 341 secret twin to fail closed on {profile:?}"
-            );
+            let result = native_compiler::prepare_saved_program(program, target)
+                .map_err(|err| format!("{err:?}"))
+                .and_then(|prepared| {
+                    prepared
+                        .emit(&[], &all_validators)
+                        .map_err(|err| format!("{err:?}"))
+                });
+            if expect_ok {
+                let emission = result.unwrap_or_else(|err| {
+                    panic!(
+                        "expected reopened Format 341 secret twin to compile cleanly on {profile:?} ({opt_label}), got: {err}"
+                    )
+                });
+                assert!(
+                    emission
+                        .validations
+                        .iter()
+                        .all(|row| row.result == StageValidationResult::Passed),
+                    "expected all stage validators to pass on {profile:?} ({opt_label}), got: {:?}",
+                    emission.validations
+                );
+            } else {
+                assert!(
+                    result.is_err(),
+                    "expected reopened Format 341 secret twin to fail closed on {profile:?} ({opt_label})"
+                );
+            }
         }
     }
 }

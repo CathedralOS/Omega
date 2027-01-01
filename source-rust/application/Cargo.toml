@@ -701,3 +701,7 @@ path = "tests/native/cross_target_emission_determinism.rs"
 [[test]]
 name = "packed_endian_torture"
 path = "tests/native/packed_endian_torture.rs"
+
+[[test]]
+name = "secret_end_to_end"
+path = "tests/native/secret_end_to_end.rs"

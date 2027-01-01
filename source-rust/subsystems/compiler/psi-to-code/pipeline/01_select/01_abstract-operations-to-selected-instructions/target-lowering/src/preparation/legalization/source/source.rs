@@ -113,6 +113,7 @@ fn project_function_borrowed(
     let mut numeric_rows = Vec::new();
     let mut blocks = Vec::with_capacity(function.graph.blocks.len());
     let mut columns = legalized_operations::LegalizedSlab::default();
+    columns.secret_values = function.secret_values.clone();
     for block in function.graph.blocks.iter() {
         if let Some(checks) = validation {
             checks

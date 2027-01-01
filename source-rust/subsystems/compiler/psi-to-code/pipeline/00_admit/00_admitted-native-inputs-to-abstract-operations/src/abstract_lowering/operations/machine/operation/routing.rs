@@ -760,6 +760,7 @@ pub(super) fn lower(
                 result: result.clone(),
                 source: source.clone(),
                 package_storage_type,
+                reclassify_storage: false,
             })
         }
         OperationKind::DecomposeStructuralValue { subject } => {
@@ -1031,6 +1032,7 @@ pub(super) fn lower(
                 result: result.clone(),
                 source: source.clone(),
                 package_storage_type: None,
+                reclassify_storage: true,
             })
         }
     }
