@@ -275,11 +275,12 @@ fn assert_separate_format(bytes: &[u8], reason: CodecError) {
 
     // Also check the actual inner decoder of a portable artifact. The
     // semantic section must fail before any companion data is consulted.
-    let mut envelope = b"PSIART\0\0\x04\0".to_vec();
+    let mut envelope = b"PSIART\0\0\x05\0".to_vec();
     envelope.extend((bytes.len() as u64).to_le_bytes());
     envelope.extend(0u64.to_le_bytes()); // empty optimization section
     envelope.push(0); // no debug section
     envelope.extend(0u64.to_le_bytes()); // empty publication section
+    envelope.extend(0u64.to_le_bytes()); // empty named mathematical exports
     envelope.extend(bytes);
     assert_eq!(
         CanonicalTerminalArtifact::from_bytes(&envelope).unwrap_err(),
