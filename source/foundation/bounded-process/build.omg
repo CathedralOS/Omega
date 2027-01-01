@@ -1,3 +1,9 @@
+use duplex_test.omg;
+use windows/channel_bindings.omg as windows_bindings;
+use windows/channel.omg as windows_channel;
+use darwin/channel_bindings.omg as darwin_bindings;
+use darwin/channel.omg as darwin;
+use duplex.omg;
 use windows/kernel.omg as windows;
 use bounded_process_test.omg as bptest;
 use linux/kernel.omg;
@@ -10,7 +16,15 @@ use {system}/time/time_host.omg as sys_time;
 machine build(
     builder: @mutable BuildPlan
 ) {
+    |darwin_bindings|::register(builder);
+    |windows_bindings|::register(builder);
     builder.product = BuildProduct::Package { name: "bounded_process" };
+    Build::bind_native::<|kernel|::LinuxX86::clock_gettime>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 228 });
+    Build::bind_native::<|kernel|::LinuxArm64::clock_gettime>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 113 });
+    Build::bind_native::<|kernel|::LinuxX86::getdents64>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 217 });
+    Build::bind_native::<|kernel|::LinuxArm64::getdents64>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 61 });
+    Build::bind_native::<|kernel|::LinuxX86::setpgid>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 109 });
+    Build::bind_native::<|kernel|::LinuxArm64::setpgid>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 154 });
     Build::bind_native::<|kernel|::LinuxX86::getpid>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 39 });
     Build::bind_native::<|kernel|::LinuxX86::prctl>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 157 });
     Build::bind_native::<|kernel|::LinuxX86::chdir>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 80 });
@@ -273,6 +287,12 @@ machine build(
     Build::select_provider::<|worker|::Supervisor, |worker|::Unsupported>(builder, windows_arm64);
     Build::select_provider::<|worker|::Supervisor, |worker|::Unsupported>(builder, macos_arm64);
     Build::select_provider::<|worker|::Supervisor, |worker|::Unsupported>(builder, macos_x86_64);
+    Build::select_provider::<|duplex|::Transport, |duplex|::LinuxX86>(builder, linux_x86_64);
+    Build::select_provider::<|duplex|::Transport, |duplex|::LinuxArm64>(builder, linux_arm64);
+    Build::select_provider::<|duplex|::Transport, |windows_channel|::Windows>(builder, windows_x86_64);
+    Build::select_provider::<|duplex|::Transport, |windows_channel|::Windows>(builder, windows_arm64);
+    Build::select_provider::<|duplex|::Transport, |darwin|::Darwin>(builder, macos_arm64);
+    Build::select_provider::<|duplex|::Transport, |darwin|::Darwin>(builder, macos_x86_64);
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     let system_reach: [BoundaryServiceReference; 2] = [
         Build::service::<|launch_authority|::ProgramLaunch>(builder),
@@ -280,6 +300,7 @@ machine build(
     ];
     _ = |dependency|::add(builder, system, @system_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "capture_and_syscalls" }));
+    _ = builder.tests.group::<|duplex_test|::DuplexTests::run>();
     _ = builder.tests.group::<|bptest|::BoundedProcessTests::run>();
     let host_tests: TestGroup = builder.tests.group::<|bptest|::BoundedProcessHostTests::run>();
     Build::select_provider::<|sys_time|::TimeHost, |bptest|::DeterministicTestTimeHost>(builder, windows_x86_64, host_tests);

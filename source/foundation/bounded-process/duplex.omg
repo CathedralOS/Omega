@@ -1,0 +1,613 @@
+// A single owner retains the socket and process group until release.
+// The directory name includes 128 random bits. mkdirat is exclusive.
+use linux/kernel.omg;
+use linux/sponsor.omg;
+use linux/worker.omg;
+use {omega}/language/core/process/program_launch.omg as authority;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/collections/slice.omg as slices;
+
+public data Child {
+    pid: i32;
+    socket: i32;
+    timeout_ms: u64;
+    home: [u8; 44];
+    windows: WindowsChild;
+}
+
+// GetTempPathW returns at most MAX_PATH + 1 UTF-16 code units.
+// Reserve another 43 for the unique subdirectory and its terminator.
+public data WindowsChild {
+    root: [u16; 304];
+    utf8: [u8; 912];
+    utf8_length: u64;
+    process: u64;
+    pipe: u64;
+    job: u64;
+    port: u64;
+    pid: u32;
+}
+
+public machine connected(
+    child: @Child
+) -> bool8
+    reaches none
+{
+    (child.pid > 1 && child.socket >= 3) || (child.windows.process != 0 && child.windows.pipe != 0 && child.windows.pid != 0)
+}
+
+machine empty_windows_child(
+) -> WindowsChild
+    reaches none
+{
+    mutable state: WindowsChild;
+    move state
+}
+
+public machine vacant(
+) -> Child
+    reaches none
+{
+    Child {
+        windows: empty_windows_child(),
+        pid: -1,
+        socket: -1,
+        timeout_ms: 0,
+        home: "/tmp/omega-00000000000000000000000000000000\0"
+    }
+}
+
+public boundary trait Transport {
+    machine open(
+        program: @[u8],
+        timeout_ms: u64,
+        child: @mutable Child
+    ) -> bool8
+        reaches |authority|::ProgramLaunch
+        blocks?
+        terminates?;
+
+    machine transfer(
+        child: @Child,
+        outgoing: @[u8],
+        incoming: @mutable [u8],
+        deadline: u64
+    ) -> bool8
+        reaches |authority|::ProgramLaunch
+        blocks?
+        terminates?;
+
+    machine deadline(
+        child: @Child
+    ) -> u64
+        reaches |authority|::ProgramLaunch
+        blocks?
+        terminates?;
+
+    machine release(
+        child: @mutable Child,
+        graceful: bool8
+    ) -> bool8
+        reaches |authority|::ProgramLaunch
+        blocks?
+        terminates?;
+}
+public LinuxX86 satisfies Transport {
+    machine open(
+        program: @[u8],
+        timeout_ms: u64,
+        child: @mutable Child
+    ) -> bool8
+        reaches |authority|::ProgramLaunch
+        blocks?
+        terminates?
+    {
+        blocks? open_linux::<|kernel|::X86Kernel>(program, timeout_ms, child)
+    }
+
+    machine transfer(
+        child: @Child,
+        outgoing: @[u8],
+        incoming: @mutable [u8],
+        deadline: u64
+    ) -> bool8
+        reaches |authority|::ProgramLaunch
+        blocks?
+        terminates?
+    {
+        blocks? transfer_linux::<|kernel|::X86Kernel>(child, outgoing, incoming, deadline)
+    }
+
+    machine deadline(
+        child: @Child
+    ) -> u64
+        reaches |authority|::ProgramLaunch
+        blocks?
+        terminates?
+    {
+        blocks? deadline_linux::<|kernel|::X86Kernel>(child)
+    }
+
+    machine release(
+        child: @mutable Child,
+        graceful: bool8
+    ) -> bool8
+        reaches |authority|::ProgramLaunch
+        blocks?
+        terminates?
+    {
+        blocks? release_linux::<|kernel|::X86Kernel>(child, graceful)
+    }
+}
+public LinuxArm64 satisfies Transport {
+    machine open(
+        program: @[u8],
+        timeout_ms: u64,
+        child: @mutable Child
+    ) -> bool8
+        reaches |authority|::ProgramLaunch
+        blocks?
+        terminates?
+    {
+        blocks? open_linux::<|kernel|::Arm64Kernel>(program, timeout_ms, child)
+    }
+
+    machine transfer(
+        child: @Child,
+        outgoing: @[u8],
+        incoming: @mutable [u8],
+        deadline: u64
+    ) -> bool8
+        reaches |authority|::ProgramLaunch
+        blocks?
+        terminates?
+    {
+        blocks? transfer_linux::<|kernel|::Arm64Kernel>(child, outgoing, incoming, deadline)
+    }
+
+    machine deadline(
+        child: @Child
+    ) -> u64
+        reaches |authority|::ProgramLaunch
+        blocks?
+        terminates?
+    {
+        blocks? deadline_linux::<|kernel|::Arm64Kernel>(child)
+    }
+
+    machine release(
+        child: @mutable Child,
+        graceful: bool8
+    ) -> bool8
+        reaches |authority|::ProgramLaunch
+        blocks?
+        terminates?
+    {
+        blocks? release_linux::<|kernel|::Arm64Kernel>(child, graceful)
+    }
+}
+
+machine now<const Io: |kernel|::Kernel>(
+) -> u64
+    reaches |authority|::ProgramLaunch
+{
+    mutable stamp: [u64; 2];
+    let result_code: u64 = match Io::clock_gettime(1, @mutable stamp) == 0 && stamp[0] < 18446744073 && stamp[1] < 1000000000 {
+        true -> stamp[0] * 1000000000 + stamp[1],
+        false -> 0
+    };
+    result_code
+}
+
+machine deadline_linux<const Io: |kernel|::Kernel>(
+    child: @Child
+) -> u64
+    reaches |authority|::ProgramLaunch
+    blocks?
+    terminates?
+{
+    let start: u64 = now::<Io>();
+    let deadline: u64 = match start > 0 && start < 18446740000000000000 && child.timeout_ms > 0 && child.timeout_ms <= 3600000 {
+        true -> start + child.timeout_ms * 1000000,
+        false -> 0
+    };
+    deadline
+}
+
+machine ready<const Io: |kernel|::Kernel>(
+    descriptor: i32,
+    interest: i32,
+    deadline: u64
+) -> bool8
+    reaches |authority|::ProgramLaunch
+{
+    let stamp: u64 = now::<Io>();
+    let ok: bool8 = match stamp > 0 && stamp < deadline {
+        false -> false,
+        true -> {
+            let remaining: u64 = deadline - stamp;
+            mutable events: [i32; 2] = [descriptor, interest];
+            mutable interval: [u64; 2] = [remaining / 1000000000, remaining % 1000000000];
+            Io::ppoll(@mutable events, 1, @mutable interval, 0, 8) == 1
+        }
+    };
+    ok
+}
+
+// The parent endpoint is nonblocking. Every partial transfer consumes
+// the same absolute monotonic deadline, including the response header.
+machine transfer_linux<const Io: |kernel|::Kernel>(
+    child: @Child,
+    outgoing: @[u8],
+    incoming: @mutable [u8],
+    deadline: u64
+) -> bool8
+    reaches |authority|::ProgramLaunch
+    blocks?
+    terminates?
+{
+    let moved: i64 = match {
+        child.pid <= 1 || child.socket < 3 -> -1,
+        outgoing.length > 0 -> {
+            let vector: [u64; 2] = [address_of(@outgoing[0]) as u64, outgoing.length];
+            let message: [u64; 7] = [
+                0u64,
+                0u64,
+                address_of(@vector[0]) as u64,
+                1u64,
+                0u64,
+                0u64,
+                0u64
+            ];
+            match ready::<Io>(child.socket, 4, deadline) {
+                true -> Io::sendmsg(child.socket, @message, 16384),
+                false -> -1
+            }
+        },
+        incoming.length > 0 && ready::<Io>(child.socket, 1, deadline) -> Io::read(child.socket, incoming),
+        _ -> -1
+    };
+    transition {
+        outgoing.length == 0 && incoming.length == 0 -> child.pid > 1 && child.socket >= 3 && deadline > 0,
+        moved <= 0 -> false,
+        outgoing.length > 0 && (moved as u64) <= outgoing.length -> blocks? transfer_linux::<Io>(child, @outgoing[moved as u64..], incoming, deadline),
+        outgoing.length == 0 && (moved as u64) <= incoming.length -> blocks? transfer_linux::<Io>(child, outgoing, @mutable incoming[moved as u64..], deadline),
+        _ -> false
+    }
+}
+
+machine decimal(
+    output: @mutable [u8],
+    end: u64,
+    value: u64
+) -> u64
+    requires end <= output.length
+    terminates by end
+    reaches none
+{
+    match end > 0 {
+        true -> {
+            output[end - 1] = 48u8 + ((value % 10) as u8);
+        },
+        false -> {}
+    };
+    transition {
+        end == 0 -> 0,
+        value < 10 -> end - 1,
+        _ -> decimal(output, end - 1, value / 10)
+    }
+}
+
+machine variable(
+    output: @mutable [u8],
+    prefix: @[u8],
+    value: u64
+) -> bool8
+    reaches none
+{
+    mutable digits: [u8; 20];
+    let start: u64 = decimal(@mutable digits[..], 20, value);
+    start < 20 && prefix.length < output.length && 20 - start < output.length - prefix.length && |slices|::copy_bytes_range(prefix, output, 0, 0, prefix.length)
+        && |slices|::copy_bytes_range(@digits[..], output, start, prefix.length, 20 - start)
+}
+
+machine execute<const Io: |kernel|::Kernel>(
+    program: @[u8],
+    parent: i32,
+    channel: i32,
+    child: @Child
+) -> i32
+    reaches |authority|::ProgramLaunch
+{
+    let null_path: [u8; 10] = "/dev/null\0";
+    let opened: i32 = Io::openat(-100, address_of(@null_path[0]) as u64, 524290, 0u32);
+    let null_fd: i32 = match opened >= 0 && opened < 3 {
+        true -> Io::fcntl(opened, 1030, 4),
+        false -> opened
+    };
+    let endpoint: [u8; 41] = "OMEGA_INTERNAL_NATIVE_PROVIDER_CHANNEL=3\0";
+    mutable root: [u8; 80];
+    mutable owner: [u8; 60];
+    mutable timeout: [u8; 64];
+    let prefix: @[u8] = "OMEGA_INTERNAL_NATIVE_PROVIDER_ROOT=";
+    let outcome: i32 = match {
+        program.length < 2 || parent <= 1 || channel < 4 || null_fd < 3 -> -1,
+        Io::setpgid(0, 0) != 0 || Io::prctl(1, 9, 0, 0, 0) != 0 || Io::getppid() != parent || Io::prctl(38, 1, 0, 0, 0) != 0 -> -1,
+        Io::close_range(3u32, 4294967295u32, 4u32) != 0 -> -1,
+        Io::dup3(null_fd, 0, 0) != 0 || Io::dup3(null_fd, 1, 0) != 1 || Io::dup3(null_fd, 2, 0) != 2 || Io::dup3(channel, 3, 0) != 3 -> -1,
+        !|worker|::limit::<Io>(4, 0) || !|worker|::limit::<Io>(0, 120) || !|worker|::limit::<Io>(9, 8589934592) || !|worker|::limit::<Io>(1, 67108864) || !|worker|::limit::<Io>(7, 128) ->
+            -1,
+        !variable(@mutable owner[..], "OMEGA_INTERNAL_NATIVE_PROVIDER_PARENT=", parent as u64) || !variable(@mutable timeout[..], "OMEGA_INTERNAL_NATIVE_PROVIDER_TIMEOUT_MS=", child.timeout_ms) ->
+            -1,
+        !|slices|::copy_bytes_range(prefix, @mutable root[..], 0, 0, prefix.length) || !|slices|::copy_bytes_range(@child.home[..], @mutable root[..], 0, prefix.length, 44) ->
+            -1,
+        _ -> {
+            let argv: [u64; 2] = [address_of(@program[0]) as u64, 0u64];
+            let environment: [u64; 5] = [
+                address_of(@endpoint[0]) as u64,
+                address_of(@root[0]) as u64,
+                address_of(@owner[0]) as u64,
+                address_of(@timeout[0]) as u64,
+                0u64
+            ];
+            Io::execveat(-100, argv[0], address_of(@argv[0]) as u64, address_of(@environment[0]) as u64, 0)
+        }
+    };
+    outcome
+}
+
+// Linux dirent64 has a 19-byte prefix followed by a NUL-terminated
+// name. Remove only entries relative to the pinned private directory.
+machine remove_entries<const Io: |kernel|::Kernel>(
+    root: i32,
+    entries: @[u8]
+) -> bool8
+    terminates by entries.length
+    reaches |authority|::ProgramLaunch
+{
+    let size: u64 = match entries.length >= 24 {
+        true -> (entries[16] as u64) | ((entries[17] as u64) << 8u64),
+        false -> 0
+    };
+    let removed: bool8 = match size >= 24 && size <= entries.length && entries.length >= 24 {
+        false -> false,
+        true -> {
+            let dot: bool8 = entries[19] == 46u8 && (entries[20] == 0u8 || (entries[20] == 46u8 && entries[21] == 0u8));
+            dot || (!|bytes|::no_nul(@entries[19..size]) && Io::unlinkat(root, address_of(@entries[19]) as u64, 0) == 0)
+        }
+    };
+    transition removed && size >= 24 && size <= entries.length {
+        true -> remove_entries::<Io>(root, @entries[size..]),
+        false -> entries.length == 0
+    }
+}
+
+machine drain<const Io: |kernel|::Kernel>(
+    root: i32,
+    buffer: @mutable [u8; 4096]
+) -> bool8
+    reaches |authority|::ProgramLaunch
+    terminates?
+{
+    let count: i32 = Io::getdents64(root, buffer, 4096u32);
+    let consumed: bool8 = count > 0 && count <= 4096 && remove_entries::<Io>(root, @buffer[..count as u64]);
+    transition consumed {
+        true -> drain::<Io>(root, buffer),
+        false -> count == 0
+    }
+}
+
+machine cleanup<const Io: |kernel|::Kernel>(
+    child: @Child
+) -> bool8
+    reaches |authority|::ProgramLaunch
+    terminates?
+{
+    let path: u64 = address_of(@child.home[0]) as u64;
+    let root: i32 = Io::openat(-100, path, 720896, 0u32);
+    let cleaned: bool8 = match root >= 0 {
+        false -> false,
+        true -> {
+            mutable buffer: [u8; 4096];
+            let drained: bool8 = drain::<Io>(root, @mutable buffer);
+            Io::close(root) == 0 && drained
+        }
+    };
+    Io::unlinkat(-100, path, 512) == 0 && cleaned
+}
+
+// Keep the PID unreaped until the process group is terminated. A successful
+// shutdown also requires the worker to exit normally after its response.
+machine retire<const Io: |kernel|::Kernel>(
+    child: @mutable Child,
+    graceful: bool8
+) -> bool8
+    reaches |authority|::ProgramLaunch
+    blocks?
+    terminates?
+{
+    let pid: i32 = child.pid;
+    let ok: bool8 = match pid > 1 {
+        false -> false,
+        true -> {
+            let pidfd: i32 = Io::pidfd_open(pid, 0u32);
+            let deadline: u64 = blocks? deadline_linux::<Io>(child);
+            let instant: u64 = now::<Io>();
+            let grace: u64 = match !graceful && instant < deadline && deadline - instant > 100000000 {
+                true -> instant + 100000000,
+                false -> deadline
+            };
+            let acknowledged: bool8 = pidfd >= 0 && ready::<Io>(pidfd, 1, grace);
+            let group: i32 = Io::kill(0 - pid, 9);
+            let direct: i32 = Io::kill(pid, 9);
+            let exited: bool8 = acknowledged || (pidfd >= 0 && ready::<Io>(pidfd, 1, blocks? deadline_linux::<Io>(child)));
+            match pidfd >= 0 {
+                true -> {
+                    _ = Io::close(pidfd);
+                },
+                false -> {}
+            };
+            mutable status: [i32; 1];
+            let reaped: i32 = Io::wait4(pid, @mutable status, 1, 0);
+            match reaped == pid {
+                true -> {
+                    child.pid = -1;
+                },
+                false -> {}
+            };
+            reaped == pid && exited && (group == 0 || group == -3) && (direct == 0 || direct == -3) && (!graceful || (acknowledged && status[0] == 0))
+        }
+    };
+    ok
+}
+
+machine release_linux<const Io: |kernel|::Kernel>(
+    child: @mutable Child,
+    graceful: bool8
+) -> bool8
+    reaches |authority|::ProgramLaunch
+    blocks?
+    terminates?
+{
+    let ok: bool8 = match child.pid > 1 {
+        false -> false,
+        true -> {
+            let closed: bool8 = child.socket == -1 || (child.socket >= 3 && Io::close(child.socket) == 0);
+            child.socket = -1;
+            let reaped: bool8 = blocks? retire::<Io>(child, graceful);
+            let cleaned: bool8 = child.pid == -1 && cleanup::<Io>(child);
+            closed && reaped && cleaned
+        }
+    };
+    ok
+}
+
+machine start<const Io: |kernel|::Kernel>(
+    program: @[u8],
+    child: @mutable Child,
+    endpoint: i32
+) -> bool8
+    reaches |authority|::ProgramLaunch
+    blocks?
+    terminates?
+{
+    mutable signal: [i32; 2];
+    let parent: i32 = Io::getpid();
+    let deadline: u64 = blocks? deadline_linux::<Io>(child);
+    let ok: bool8 = match parent > 1 && deadline > 0 && Io::pipe2(@mutable signal, 524288) == 0 {
+        false -> false,
+        true -> {
+            // The exec error writer must survive the standard stream and fd 3 remap.
+            let writer: i32 = Io::fcntl(signal[1], 1030, 4);
+            _ = Io::close(signal[1]);
+            let pid: i32 = match writer >= 4 {
+                true -> Io::clone_fork(17, 0, 0, 0, 0),
+                false -> -1
+            };
+            match pid == 0 {
+                true -> {
+                    _ = execute::<Io>(program, parent, endpoint, child);
+                    let failure: [u8; 1] = [1u8];
+                    _ = Io::write(writer, @failure[..]);
+                    _ = Io::exit_group(127);
+                    false
+                },
+                false -> {
+                    match writer >= 4 {
+                        true -> {
+                            _ = Io::close(writer);
+                        },
+                        false -> {}
+                    };
+                    mutable response: [u8; 1];
+                    let started: bool8 = pid > 1 && ready::<Io>(signal[0], 1, deadline) && Io::read(signal[0], @mutable response[..]) == 0;
+                    _ = Io::close(signal[0]);
+                    match started {
+                        true -> {
+                            child.pid = pid;
+                        },
+                        false -> {
+                            match pid > 1 {
+                                true -> {
+                                    child.pid = pid;
+                                    _ = blocks? retire::<Io>(child, false);
+                                },
+                                false -> {}
+                            };
+                        }
+                    };
+                    started
+                }
+            }
+        }
+    };
+    ok
+}
+
+machine open_linux<const Io: |kernel|::Kernel>(
+    program: @[u8],
+    timeout_ms: u64,
+    child: @mutable Child
+) -> bool8
+    reaches |authority|::ProgramLaunch
+    blocks?
+    terminates?
+{
+    mutable random: [u8; 16];
+    mutable pair: [i32; 2];
+    let opened: bool8 = match {
+        child.pid != -1 || child.socket != -1 || timeout_ms == 0 || timeout_ms > 3600000 -> false,
+        program.length < 2 || program[0] != 47u8 || program[program.length - 1] != 0u8 || !|bytes|::no_nul(@program[..program.length - 1]) -> false,
+        Io::getrandom(@mutable random, 16, 0u32) != 16 -> false,
+        _ -> {
+            child.home = "/tmp/omega-00000000000000000000000000000000\0";
+            match |sponsor|::spell(@random, @mutable child.home, 0) && Io::mkdirat(-100, address_of(@child.home[0]) as u64, 448u32) == 0 {
+                false -> false,
+                true -> {
+                    let started: bool8 = match Io::socketpair(1, 524289, 0, @mutable pair) == 0 {
+                        false -> false,
+                        true -> {
+                            child.socket = Io::fcntl(pair[0], 1030, 3);
+                            let endpoint: i32 = Io::fcntl(pair[1], 1030, 4);
+                            _ = Io::close(pair[0]);
+                            _ = Io::close(pair[1]);
+                            child.timeout_ms = timeout_ms;
+                            let running: bool8 = child.socket >= 3 && endpoint >= 4 && Io::fcntl(child.socket, 4, 2048) == 0 && blocks? start::<Io>(
+                                program,
+                                child,
+                                endpoint
+                            );
+                            match endpoint >= 4 {
+                                true -> {
+                                    _ = Io::close(endpoint);
+                                },
+                                false -> {}
+                            };
+                            running
+                        }
+                    };
+                    match !started {
+                        true -> {
+                            match child.socket >= 3 {
+                                true -> {
+                                    _ = Io::close(child.socket);
+                                },
+                                false -> {}
+                            };
+                            child.socket = -1;
+                            match child.pid == -1 {
+                                true -> {
+                                    _ = cleanup::<Io>(child);
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                    started
+                }
+            }
+        }
+    };
+    opened
+}

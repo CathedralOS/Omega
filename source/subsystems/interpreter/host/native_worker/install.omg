@@ -1,0 +1,69 @@
+use ipc_wire.omg as wire;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/collections/slice.omg as slices;
+
+public const INSTALL: u8 = 1u8;
+public const SHUTDOWN: u8 = 4u8;
+
+// Only the roster lookup may produce an install. The worker owns the
+// command namespace and the storage telescope follows the digest verbatim.
+public machine ordinary_request(
+    packet: @[u8]
+) -> bool8
+    reaches none
+{
+    packet.length > 0 && packet.length <= |wire|::MAXIMUM_PACKET_BYTES && packet[0] >= 2u8 && packet[0] <= 9u8 && (packet[0] != SHUTDOWN || packet.length == 1)
+}
+
+public machine encode_install(
+    ordinal: u64,
+    symbol: @[u8],
+    image: @[u8],
+    digest: @[u8],
+    storage: @[u8],
+    output: @mutable [u8]
+) -> |wire|::IpcFrameEncodeResult
+    reaches none
+{
+    // Tag, ordinal, three u64 lengths and the 32-byte image digest.
+    let budget: u64 = |wire|::MAXIMUM_PACKET_BYTES - 65;
+    let result_code: |wire|::IpcFrameEncodeResult = match {
+        digest.length != 32 || !|bytes|::valid_utf8(symbol) -> |wire|::IpcFrameEncodeResult { status: |wire|::IPC_ERR_MALFORMED_TAG, written: 0 },
+        symbol.length > budget || image.length > budget || storage.length > budget ->
+            |wire|::IpcFrameEncodeResult { status: |wire|::IPC_ERR_EMPTY_OR_EXCESSIVE, written: 0 },
+        _ -> {
+            let image_prefix: u64 = 17 + symbol.length;
+            let digest_prefix: u64 = image_prefix + 8 + image.length;
+            let total: u64 = digest_prefix + 40 + storage.length;
+            match {
+                total > |wire|::MAXIMUM_PACKET_BYTES -> |wire|::IpcFrameEncodeResult { status: |wire|::IPC_ERR_EMPTY_OR_EXCESSIVE, written: 0 },
+                output.length < total -> |wire|::IpcFrameEncodeResult { status: |wire|::IPC_ERR_BUFFER_TOO_SMALL, written: 0 },
+                _ -> {
+                    output[0] = INSTALL;
+                    |bytes|::store_u64_le(output, 1, ordinal);
+                    |bytes|::store_u64_le(output, 9, symbol.length);
+                    |bytes|::store_u64_le(output, image_prefix, image.length);
+                    |bytes|::store_u64_le(output, digest_prefix, 32);
+                    let copied: bool8 = |slices|::copy_bytes_range(symbol, output, 0, 17, symbol.length) && |slices|::copy_bytes_range(
+                        image,
+                        output,
+                        0,
+                        image_prefix + 8,
+                        image.length
+                    ) && |slices|::copy_bytes_range(digest, output, 0, digest_prefix + 8, 32) && |slices|::copy_bytes_range(
+                        storage,
+                        output,
+                        0,
+                        digest_prefix + 40,
+                        storage.length
+                    );
+                    match copied {
+                        true -> |wire|::IpcFrameEncodeResult { status: |wire|::IPC_OK, written: total },
+                        false -> |wire|::IpcFrameEncodeResult { status: |wire|::IPC_ERR_BUFFER_TOO_SMALL, written: 0 }
+                    }
+                }
+            }
+        }
+    };
+    result_code
+}

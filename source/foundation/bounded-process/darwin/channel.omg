@@ -1,0 +1,374 @@
+use duplex.omg;
+use darwin/system.omg as api;
+use {omega}/language/core/process/program_launch.omg as authority;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/collections/slice.omg as slices;
+
+machine expires(
+    child: @|duplex|::Child
+) -> u64
+    reaches |authority|::ProgramLaunch
+{
+    let instant: u64 = |api|::System::clock(6);
+    let deadline: u64 = match instant > 0 && instant < 18446740000000000000 && child.timeout_ms > 0 && child.timeout_ms <= 3600000 {
+        true -> instant + child.timeout_ms * 1000000,
+        false -> 0
+    };
+    deadline
+}
+
+machine ready(
+    descriptor: i32,
+    interest: i32,
+    deadline: u64
+) -> bool8
+    reaches |authority|::ProgramLaunch
+{
+    let stamp: u64 = |api|::System::clock(6);
+    mutable events: [i32; 2] = [descriptor, interest];
+    stamp > 0 && stamp < deadline && deadline - stamp <= 3600000000000 && |api|::System::poll(
+        address_of(@mutable events[0]) as u64,
+        1u32,
+        (((deadline - stamp + 999999) / 1000000) as i32)
+    ) == 1
+}
+
+machine transfer_exact(
+    socket: i32,
+    outgoing: @[u8],
+    incoming: @mutable [u8],
+    deadline: u64
+) -> bool8
+    reaches |authority|::ProgramLaunch
+    blocks?
+    terminates?
+{
+    let count: i64 = match {
+        socket < 3 -> -1,
+        outgoing.length > 0 && ready(socket, 4, deadline) -> |api|::System::write(socket, address_of(@outgoing[0]) as u64, outgoing.length),
+        outgoing.length == 0 && incoming.length > 0 && ready(socket, 1, deadline) ->
+            |api|::System::read(socket, address_of(@mutable incoming[0]) as u64, incoming.length),
+        _ -> -1
+    };
+    transition {
+        outgoing.length == 0 && incoming.length == 0 -> socket >= 3 && deadline > 0,
+        count <= 0 -> false,
+        outgoing.length > 0 && (count as u64) <= outgoing.length -> blocks? transfer_exact(socket, @outgoing[count as u64..], incoming, deadline),
+        outgoing.length == 0 && (count as u64) <= incoming.length -> blocks? transfer_exact(socket, outgoing, @mutable incoming[count as u64..], deadline),
+        _ -> false
+    }
+}
+
+machine limit(
+    resource: i32,
+    ceiling: u64
+) -> bool8
+    reaches |authority|::ProgramLaunch
+{
+    mutable limits: [u64; 2];
+    let read: i32 = |api|::System::get_limit(resource, @mutable limits);
+    match limits[0] > ceiling {
+        true -> {
+            limits[0] = ceiling;
+        },
+        false -> {}
+    };
+    match limits[1] > ceiling {
+        true -> {
+            limits[1] = ceiling;
+        },
+        false -> {}
+    };
+    read == 0 && |api|::System::set_limit(resource, address_of(@limits[0]) as u64) == 0
+}
+
+machine close_extra(
+    end: i32
+)
+    reaches |authority|::ProgramLaunch
+    terminates?
+{
+    match end > 5 {
+        true -> {
+            _ = |api|::System::close(end - 1);
+        },
+        false -> {}
+    };
+    transition end > 5 {
+        true -> close_extra(end - 1),
+        false -> {}
+    }
+}
+
+machine execute(
+    program: @[u8],
+    parent: i32,
+    channel: i32,
+    child: @|duplex|::Child
+) -> i32
+    reaches |authority|::ProgramLaunch
+    terminates?
+{
+    let null_path: [u8; 10] = "/dev/null\0";
+    let opened: i32 = |api|::System::open(address_of(@null_path[0]) as u64, 2);
+    let null_fd: i32 = |api|::System::control(opened, 67, 5);
+    let end: i32 = |api|::System::table_size();
+    let endpoint: [u8; 41] = "OMEGA_INTERNAL_NATIVE_PROVIDER_CHANNEL=3\0";
+    mutable root: [u8; 80];
+    mutable owner: [u8; 60];
+    mutable timeout: [u8; 64];
+    let prefix: @[u8] = "OMEGA_INTERNAL_NATIVE_PROVIDER_ROOT=";
+    let outcome: i32 = match {
+        program.length < 2 || parent <= 1 || null_fd < 5 || end < 5 || |api|::System::group(0, 0) != 0 || |api|::System::parent() != parent -> -1,
+        |api|::System::duplicate(null_fd, 0) != 0 || |api|::System::duplicate(null_fd, 1) != 1 || |api|::System::duplicate(null_fd, 2) != 2 || |api|::System::duplicate(channel, 3) != 3 || |api|::System::control(4, 2, 1) != 0 ->
+            -1,
+        !limit(4, 0) || !limit(0, 120) || !limit(1, 67108864) || !limit(8, 128) -> -1,
+        !|duplex|::variable(@mutable owner[..], "OMEGA_INTERNAL_NATIVE_PROVIDER_PARENT=", parent as u64) || !|duplex|::variable(@mutable timeout[..], "OMEGA_INTERNAL_NATIVE_PROVIDER_TIMEOUT_MS=", child.timeout_ms) ->
+            -1,
+        !|slices|::copy_bytes_range(prefix, @mutable root[..], 0, 0, prefix.length) || !|slices|::copy_bytes_range(@child.home[..], @mutable root[..], 0, prefix.length, 44) ->
+            -1,
+        _ -> {
+            close_extra(end);
+            let argv: [u64; 2] = [address_of(@program[0]) as u64, 0u64];
+            let environment: [u64; 5] = [
+                address_of(@endpoint[0]) as u64,
+                address_of(@root[0]) as u64,
+                address_of(@owner[0]) as u64,
+                address_of(@timeout[0]) as u64,
+                0u64
+            ];
+            |api|::System::execute(argv[0], address_of(@argv[0]) as u64, address_of(@environment[0]) as u64)
+        }
+    };
+    outcome
+}
+
+// The fork child reports exec failure on fd 4. Successful exec closes
+// that pipe and retains only the private endpoint at fd 3.
+machine launch_child(
+    program: @[u8],
+    child: @mutable |duplex|::Child,
+    channel: i32
+) -> bool8
+    reaches |authority|::ProgramLaunch
+    blocks?
+    terminates?
+{
+    mutable pair: [i32; 2];
+    let parent: i32 = |api|::System::pid();
+    let deadline: u64 = expires(child);
+    let ok: bool8 = match parent > 1 && deadline > 0 && |api|::System::pipe(address_of(@mutable pair[0]) as u64) == 0 {
+        false -> false,
+        true -> {
+            let writer: i32 = |api|::System::control(pair[1], 67, 5);
+            _ = |api|::System::close(pair[1]);
+            let pid: i32 = match writer >= 5 && |api|::System::control(pair[0], 2, 1) == 0 {
+                true -> |api|::System::fork(),
+                false -> -1
+            };
+            match pid == 0 {
+                true -> {
+                    let copied: bool8 = |api|::System::duplicate(writer, 4) == 4;
+                    match copied {
+                        true -> {
+                            _ = execute(program, parent, channel, child);
+                        },
+                        false -> {}
+                    };
+                    let failure: u8 = 1u8;
+                    let descriptor: i32 = match copied {
+                        true -> 4,
+                        false -> writer
+                    };
+                    _ = |api|::System::write(descriptor, address_of(@failure) as u64, 1);
+                    _ = |api|::System::exit(127);
+                    false
+                },
+                false -> {
+                    match writer >= 5 {
+                        true -> {
+                            _ = |api|::System::close(writer);
+                        },
+                        false -> {}
+                    };
+                    mutable reply: u8;
+                    let success: bool8 = pid > 1 && ready(pair[0], 1, deadline) && |api|::System::read(pair[0], address_of(@mutable reply) as u64, 1) == 0;
+                    _ = |api|::System::close(pair[0]);
+                    match pid > 1 {
+                        true -> {
+                            child.pid = pid;
+                        },
+                        false -> {}
+                    };
+                    success
+                }
+            }
+        }
+    };
+    ok
+}
+
+// Observe exit without freeing the process group ID before group cleanup.
+// Darwin waitid(P_PID, ..., WEXITED | WNOHANG | WNOWAIT) writes si_pid at byte 12.
+machine exited(
+    pid: i32,
+    deadline: u64
+) -> bool8
+    reaches |authority|::ProgramLaunch
+    blocks?
+    terminates?
+{
+    mutable info: [i32; 26];
+    let result: i32 = |api|::System::inspect(1, pid, @mutable info, 37);
+    let retry: bool8 = result == 0 && info[3] != pid && |api|::System::clock(6) < deadline && |api|::System::pause(1000u32) == 0;
+    transition retry {
+        true -> blocks? exited(pid, deadline),
+        false -> result == 0 && info[3] == pid
+    }
+}
+
+machine reap(
+    pid: i32,
+    deadline: u64
+) -> i32
+    reaches |authority|::ProgramLaunch
+    blocks?
+    terminates?
+{
+    mutable status: i32;
+    let result: i32 = |api|::System::wait(pid, address_of(@mutable status) as u64, 1);
+    let retry: bool8 = result == 0 && |api|::System::clock(6) < deadline && |api|::System::pause(1000u32) == 0;
+    transition {
+        result == pid -> status,
+        retry -> blocks? reap(pid, deadline),
+        _ -> -1
+    }
+}
+
+machine retire(
+    child: @mutable |duplex|::Child,
+    graceful: bool8
+) -> bool8
+    reaches |authority|::ProgramLaunch
+    blocks?
+    terminates?
+{
+    let pid: i32 = child.pid;
+    let closed: bool8 = child.socket < 0 || |api|::System::close(child.socket) == 0;
+    child.socket = -1;
+    let normal: bool8 = pid > 1 && graceful && blocks? exited(pid, expires(child));
+    let status: i32 = match pid > 1 {
+        true -> {
+            _ = |api|::System::kill(0 - pid, 9);
+            match !normal {
+                true -> {
+                    _ = |api|::System::kill(pid, 9);
+                },
+                false -> {}
+            };
+            blocks? reap(pid, expires(child))
+        },
+        false -> -1
+    };
+    let reaped: bool8 = pid <= 1 || status >= 0;
+    match reaped {
+        true -> {
+            child.pid = -1;
+        },
+        false -> {}
+    };
+    reaped && |api|::System::remove(address_of(@child.home[0]) as u64, 0, 1u32) == 0 && closed && (!graceful || (normal && status == 0))
+}
+
+public Darwin satisfies |duplex|::Transport {
+    machine open(
+        program: @[u8],
+        timeout_ms: u64,
+        child: @mutable |duplex|::Child
+    ) -> bool8
+        reaches |authority|::ProgramLaunch
+        blocks?
+        terminates?
+    {
+        mutable pair: [i32; 2];
+        let enabled: i32 = 1;
+        let ok: bool8 = match {
+            child.pid != -1 || child.socket != -1 || timeout_ms == 0 || timeout_ms > 3600000 -> false,
+            program.length < 2 || program[0] != 47u8 || program[program.length - 1] != 0u8 || !|bytes|::no_nul(@program[..program.length - 1]) -> false,
+            _ -> {
+                child.timeout_ms = timeout_ms;
+                child.home = "/tmp/omega-XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX\0";
+                match |api|::System::directory(address_of(@mutable child.home[0]) as u64) != 0 {
+                    false -> false,
+                    true -> {
+                        let running: bool8 = match |api|::System::pair(1, 1, 0, address_of(@mutable pair[0]) as u64) == 0 {
+                            false -> false,
+                            true -> {
+                                child.socket = |api|::System::control(pair[0], 67, 5);
+                                let channel: i32 = |api|::System::control(pair[1], 67, 5);
+                                _ = |api|::System::close(pair[0]);
+                                _ = |api|::System::close(pair[1]);
+                                let started: bool8 = channel >= 5 && child.socket >= 5 && |api|::System::control(child.socket, 4, 4) == 0 && |api|::System::option(
+                                    child.socket,
+                                    65535,
+                                    0x1022,
+                                    address_of(@enabled) as u64,
+                                    4u32
+                                ) == 0 && blocks? launch_child(program, child, channel);
+                                match channel >= 5 {
+                                    true -> {
+                                        _ = |api|::System::close(channel);
+                                    },
+                                    false -> {}
+                                };
+                                started
+                            }
+                        };
+                        match !running {
+                            true -> {
+                                _ = blocks? retire(child, false);
+                            },
+                            false -> {}
+                        };
+                        running
+                    }
+                }
+            }
+        };
+        ok
+    }
+
+    machine transfer(
+        child: @|duplex|::Child,
+        outgoing: @[u8],
+        incoming: @mutable [u8],
+        deadline: u64
+    ) -> bool8
+        reaches |authority|::ProgramLaunch
+        blocks?
+        terminates?
+    {
+        child.pid > 1 && blocks? transfer_exact(child.socket, outgoing, incoming, deadline)
+    }
+
+    machine deadline(
+        child: @|duplex|::Child
+    ) -> u64
+        reaches |authority|::ProgramLaunch
+        blocks?
+        terminates?
+    {
+        expires(child)
+    }
+
+    machine release(
+        child: @mutable |duplex|::Child,
+        graceful: bool8
+    ) -> bool8
+        reaches |authority|::ProgramLaunch
+        blocks?
+        terminates?
+    {
+        child.pid > 1 && blocks? retire(child, graceful)
+    }
+}

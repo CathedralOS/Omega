@@ -1,3 +1,6 @@
+use {omega}/language/core/collections/byte_observation.omg as words;
+use {omega}/language/core/collections/slice.omg as slices;
+
 // Bounded length-prefixed framing (`Packet`, `Cursor`, `exchange` response codec)
 // for the private native-worker IPC channel.
 // 1:1 port of `source-rust/subsystems/interpreter/host/native-worker/src/ipc/wire.rs` (Matrix T.17).
@@ -53,86 +56,6 @@ public data CursorBytesResult [copy] {
     next_offset: u64;
 }
 
-machine write_u32_le(
-    out: @mutable [u8],
-    pos: u64,
-    value: u32
-)
-    requires pos <= out.length && out.length - pos >= 4u64
-    reaches none
-{
-    out[pos] = (value & 255u32) as u8;
-    out[pos + 1u64] = ((value >> 8u32) & 255u32) as u8;
-    out[pos + 2u64] = ((value >> 16u32) & 255u32) as u8;
-    out[pos + 3u64] = ((value >> 24u32) & 255u32) as u8;
-}
-
-machine read_u32_le(
-    bytes: @[u8],
-    pos: u64
-) -> u32
-    requires pos <= bytes.length && bytes.length - pos >= 4u64
-    reaches none
-{
-    (bytes[pos] as u32) | ((bytes[pos + 1u64] as u32) << 8u32) | ((bytes[pos + 2u64] as u32) << 16u32) | ((bytes[pos + 3u64] as u32) << 24u32)
-}
-
-machine write_u64_le(
-    out: @mutable [u8],
-    pos: u64,
-    value: u64
-)
-    requires pos <= out.length && out.length - pos >= 8u64
-    reaches none
-{
-    out[pos] = (value & 255u64) as u8;
-    out[pos + 1u64] = ((value >> 8u64) & 255u64) as u8;
-    out[pos + 2u64] = ((value >> 16u64) & 255u64) as u8;
-    out[pos + 3u64] = ((value >> 24u64) & 255u64) as u8;
-    out[pos + 4u64] = ((value >> 32u64) & 255u64) as u8;
-    out[pos + 5u64] = ((value >> 40u64) & 255u64) as u8;
-    out[pos + 6u64] = ((value >> 48u64) & 255u64) as u8;
-    out[pos + 7u64] = ((value >> 56u64) & 255u64) as u8;
-}
-
-machine read_u64_le(
-    bytes: @[u8],
-    pos: u64
-) -> u64
-    requires pos <= bytes.length && bytes.length - pos >= 8u64
-    reaches none
-{
-    (bytes[pos] as u64) | ((bytes[pos + 1u64] as u64) << 8u64) | ((bytes[pos + 2u64] as u64) << 16u64) | ((bytes[pos + 3u64] as u64) << 24u64) | ((bytes[pos + 4u64] as u64) << 32u64) | ((bytes[pos + 5u64] as u64) << 40u64) | ((bytes[pos + 6u64] as u64) << 48u64) | ((bytes[pos + 7u64] as u64) << 56u64)
-}
-
-machine ipc_copy_done()
-    reaches none
-{
-}
-
-machine copy_bytes_loop(
-    dst: @mutable [u8],
-    dst_off: u64,
-    src: @[u8],
-    src_off: u64,
-    len: u64
-)
-    requires dst_off <= dst.length && len <= dst.length - dst_off && src_off <= src.length && len <= src.length - src_off
-    terminates by len
-    reaches none
-{
-    match len > 0u64 {
-        true -> {
-            dst[dst_off] = src[src_off];
-        },
-        false -> {}
-    };
-    transition len > 0u64 && dst_off < dst.length && src_off < src.length {
-        true -> copy_bytes_loop(dst, dst_off + 1u64, src, src_off + 1u64, len - 1u64),
-        false -> ipc_copy_done()
-    }
-}
-
 public machine encode_frame(
     payload: @[u8],
     out: @mutable [u8]
@@ -143,9 +66,11 @@ public machine encode_frame(
         payload.length == 0u64 || payload.length > MAXIMUM_PACKET_BYTES -> IpcFrameEncodeResult { status: IPC_ERR_EMPTY_OR_EXCESSIVE, written: 0u64 },
         out.length < 4u64 || out.length - 4u64 < payload.length -> IpcFrameEncodeResult { status: IPC_ERR_BUFFER_TOO_SMALL, written: 0u64 },
         _ -> {
-            write_u32_le(out, 0u64, payload.length as u32);
-            copy_bytes_loop(out, 4u64, payload, 0u64, payload.length);
-            IpcFrameEncodeResult { status: IPC_OK, written: 4u64 + payload.length }
+            |words|::store_u32_le(out, 0u64, payload.length as u32);
+            match |slices|::copy_bytes_range(payload, out, 0, 4u64, payload.length) {
+                true -> IpcFrameEncodeResult { status: IPC_OK, written: 4u64 + payload.length },
+                false -> IpcFrameEncodeResult { status: IPC_ERR_BUFFER_TOO_SMALL, written: 0 }
+            }
         }
     };
     outcome
@@ -163,7 +88,7 @@ public machine decode_frame(
                 payload_len: 0u64
             },
         false -> {
-            let declared_len: u64 = read_u32_le(wire, 0u64) as u64;
+            let declared_len: u64 = |words|::load_u32_le(wire, 0u64) as u64;
             match {
                 declared_len == 0u64 || declared_len > MAXIMUM_PACKET_BYTES ->
                     IpcFrameDecodeResult {
@@ -207,9 +132,11 @@ public machine encode_response_packet(
                 true -> 1u8,
                 false -> 0u8
             };
-            write_u64_le(out, 1u64, body.length);
-            copy_bytes_loop(out, 9u64, body, 0u64, body.length);
-            IpcFrameEncodeResult { status: IPC_OK, written: 9u64 + body.length }
+            |words|::store_u64_le(out, 1u64, body.length);
+            match |slices|::copy_bytes_range(body, out, 0, 9u64, body.length) {
+                true -> IpcFrameEncodeResult { status: IPC_OK, written: 9u64 + body.length },
+                false -> IpcFrameEncodeResult { status: IPC_ERR_BUFFER_TOO_SMALL, written: 0 }
+            }
         }
     };
     outcome
@@ -229,7 +156,7 @@ public machine decode_response_packet(
             },
         false -> {
             let tag: u8 = response[0u64];
-            let declared_len: u64 = read_u64_le(response, 1u64);
+            let declared_len: u64 = |words|::load_u64_le(response, 1u64);
             match {
                 tag != 0u8 && tag != 1u8 ->
                     IpcResponseDecodeResult {
@@ -258,6 +185,13 @@ public machine decode_response_packet(
                         is_error_response: false,
                         body_start: 0u64,
                         body_len: 0u64
+                    },
+                tag == 1u8 && !|words|::valid_utf8(@response[9u64..]) ->
+                    IpcResponseDecodeResult {
+                        status: IPC_ERR_MALFORMED_TAG,
+                        is_error_response: false,
+                        body_start: 0,
+                        body_len: 0
                     },
                 tag == 1u8 -> IpcResponseDecodeResult {
                         status: IPC_ERR_WORKER_FAILURE,
@@ -300,11 +234,11 @@ public machine cursor_read_u64(
 ) -> CursorU64Result
     reaches none
 {
-    let outcome: CursorU64Result = match offset > bytes.length || bytes.length - offset < 8u64 {
+    let outcome: CursorU64Result = match bytes.length < 8u64 || offset > bytes.length - 8u64 {
         true -> CursorU64Result { status: IPC_ERR_TRUNCATED, value: 0u64, next_offset: offset },
         false -> CursorU64Result {
                 status: IPC_OK,
-                value: read_u64_le(bytes, offset),
+                value: |words|::load_u64_le(bytes, offset),
                 next_offset: offset + 8u64
             }
     };

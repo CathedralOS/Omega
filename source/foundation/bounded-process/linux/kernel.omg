@@ -195,6 +195,25 @@ trait Kernel {
     ) -> i32
         reaches |authority|::ProgramLaunch;
 
+    machine clock_gettime(
+        clock: i32,
+        stamp: @mutable [u64; 2]
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine getdents64(
+        directory: i32,
+        buffer: @mutable [u8; 4096],
+        capacity: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine setpgid(
+        pid: i32,
+        group: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
     machine ppoll(
         events: @mutable [i32; 2],
         count: u64,
@@ -395,6 +414,25 @@ boundary trait LinuxX86: |abi|::Calling<|views|::LinuxX86ByteViewCalling> {
     machine pidfd_open(
         pid: i32,
         flags: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine clock_gettime(
+        clock: i32,
+        stamp: @mutable [u64; 2]
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine getdents64(
+        directory: i32,
+        buffer: @mutable [u8; 4096],
+        capacity: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine setpgid(
+        pid: i32,
+        group: i32
     ) -> i32
         reaches |authority|::ProgramLaunch;
 
@@ -687,6 +725,34 @@ X86Kernel satisfies Kernel {
         LinuxX86::pidfd_open(pid, flags)
     }
 
+    machine clock_gettime(
+        clock: i32,
+        stamp: @mutable [u64; 2]
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxX86::clock_gettime(clock, stamp)
+    }
+
+    machine getdents64(
+        directory: i32,
+        buffer: @mutable [u8; 4096],
+        capacity: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxX86::getdents64(directory, buffer, capacity)
+    }
+
+    machine setpgid(
+        pid: i32,
+        group: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxX86::setpgid(pid, group)
+    }
+
     machine ppoll(
         events: @mutable [i32; 2],
         count: u64,
@@ -890,6 +956,25 @@ boundary trait LinuxArm64: |abi|::Calling<|views|::LinuxArm64ByteViewCalling> {
     machine pidfd_open(
         pid: i32,
         flags: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine clock_gettime(
+        clock: i32,
+        stamp: @mutable [u64; 2]
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine getdents64(
+        directory: i32,
+        buffer: @mutable [u8; 4096],
+        capacity: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine setpgid(
+        pid: i32,
+        group: i32
     ) -> i32
         reaches |authority|::ProgramLaunch;
 
@@ -1180,6 +1265,34 @@ Arm64Kernel satisfies Kernel {
         reaches |authority|::ProgramLaunch
     {
         LinuxArm64::pidfd_open(pid, flags)
+    }
+
+    machine clock_gettime(
+        clock: i32,
+        stamp: @mutable [u64; 2]
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxArm64::clock_gettime(clock, stamp)
+    }
+
+    machine getdents64(
+        directory: i32,
+        buffer: @mutable [u8; 4096],
+        capacity: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxArm64::getdents64(directory, buffer, capacity)
+    }
+
+    machine setpgid(
+        pid: i32,
+        group: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+    {
+        LinuxArm64::setpgid(pid, group)
     }
 
     machine ppoll(

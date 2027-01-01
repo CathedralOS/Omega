@@ -1,0 +1,499 @@
+// First-instance, local-only Windows pipe. Authenticate the connecting
+// process before sending any request. Every pending I/O owns its event
+// until completion or cancellation has been observed.
+use windows/pipe.omg as io;
+use windows/kernel.omg as api;
+use windows/job.omg;
+use host/container_and_windows_job.omg as lifecycle;
+use policy.omg;
+use duplex.omg;
+use linux/sponsor.omg as names;
+use {omega}/language/core/process/program_launch.omg as authority;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+
+const INVALID: u64 = 18446744073709551615u64;
+const PENDING: u32 = 997u32;
+const CONNECTED: u32 = 535u32;
+
+machine expires(
+    child: @|duplex|::Child
+) -> u64
+    reaches |authority|::ProgramLaunch
+{
+    let stamp: u64 = |api|::Kernel::time();
+    let deadline: u64 = match stamp < 18446744073705000000 && child.timeout_ms > 0 && child.timeout_ms <= 3600000 {
+        true -> stamp + child.timeout_ms,
+        false -> 0
+    };
+    deadline
+}
+
+machine complete(
+    pipe: u64,
+    event: u64,
+    operation: u64,
+    transferred: @mutable u32,
+    deadline: u64
+) -> bool8
+    reaches |authority|::ProgramLaunch
+    blocks?
+    terminates?
+{
+    let stamp: u64 = |api|::Kernel::time();
+    let ok: bool8 = match stamp < deadline && deadline - stamp <= 3600000 && |io|::Pipe::wait(event, (deadline - stamp) as u32) == 0u32 {
+        true -> |io|::Pipe::result(pipe, operation, transferred, 0) != 0,
+        false -> {
+            _ = |io|::Pipe::cancel(pipe, operation);
+            _ = |io|::Pipe::result(pipe, operation, transferred, 1);
+            false
+        }
+    };
+    ok
+}
+
+machine accept(
+    child: @|duplex|::Child
+) -> bool8
+    reaches |authority|::ProgramLaunch
+    blocks?
+    terminates?
+{
+    let pipe: u64 = child.windows.pipe;
+    let event: u64 = |io|::Pipe::event(0, 1, 0, 0);
+    mutable state: [u64; 4];
+    state[3] = event;
+    let operation: u64 = address_of(@mutable state[0]) as u64;
+    mutable count: u32;
+    mutable actual: u32;
+    let ok: bool8 = match event != 0 {
+        false -> false,
+        true -> {
+            let deadline: u64 = expires(child);
+            let immediate: i32 = |io|::Pipe::connect(pipe, operation);
+            let error: u32 = |api|::Kernel::error();
+            let connected: bool8 = immediate != 0 || error == CONNECTED || (error == PENDING && blocks? complete(
+                pipe,
+                event,
+                operation,
+                @mutable count,
+                deadline
+            ));
+            |api|::Kernel::close(event) != 0 && connected && |io|::Pipe::client(pipe, @mutable actual) != 0 && actual == child.windows.pid
+        }
+    };
+    ok
+}
+
+machine transfer_exact(
+    pipe: u64,
+    outgoing: @[u8],
+    incoming: @mutable [u8],
+    deadline: u64
+) -> bool8
+    reaches |authority|::ProgramLaunch
+    blocks?
+    terminates?
+{
+    let count: u64 = match {
+        outgoing.length > 4294967295 || incoming.length > 4294967295 || |api|::Kernel::time() >= deadline -> 0,
+        outgoing.length > 0 -> blocks? transfer_one(pipe, address_of(@outgoing[0]) as u64, outgoing.length as u32, true, deadline),
+        incoming.length > 0 -> blocks? transfer_one(pipe, address_of(@mutable incoming[0]) as u64, incoming.length as u32, false, deadline),
+        _ -> 0
+    };
+    transition {
+        outgoing.length == 0 && incoming.length == 0 -> deadline != 0,
+        count == 0 -> false,
+        count <= outgoing.length -> blocks? transfer_exact(pipe, @outgoing[count..], incoming, deadline),
+        outgoing.length == 0 && count <= incoming.length -> blocks? transfer_exact(pipe, outgoing, @mutable incoming[count..], deadline),
+        _ -> false
+    }
+}
+
+machine transfer_one(
+    pipe: u64,
+    buffer: u64,
+    size: u32,
+    writing: bool8,
+    deadline: u64
+) -> u64
+    reaches |authority|::ProgramLaunch
+    blocks?
+    terminates?
+{
+    let event: u64 = |io|::Pipe::event(0, 1, 0, 0);
+    mutable state: [u64; 4];
+    state[3] = event;
+    let operation: u64 = address_of(@mutable state[0]) as u64;
+    mutable transferred: u32;
+    let amount: u64 = match event != 0 {
+        false -> 0,
+        true -> {
+            let immediate: i32 = match writing {
+                true -> |io|::Pipe::write(pipe, buffer, size, 0, operation),
+                false -> |io|::Pipe::read(pipe, buffer, size, 0, operation)
+            };
+            let error: u32 = |api|::Kernel::error();
+            let ready: bool8 = (immediate != 0 || error == PENDING) && blocks? complete(pipe, event, operation, @mutable transferred, deadline);
+            match |api|::Kernel::close(event) != 0 && ready && transferred <= size {
+                true -> transferred as u64,
+                false -> 0
+            }
+        }
+    };
+    amount
+}
+
+// Append a NUL-terminated environment entry or path segment.
+machine append(
+    output: @mutable [u16],
+    offset: u64,
+    input: @[u16],
+    index: u64
+) -> u64
+    requires index <= input.length
+    terminates by input.length - index
+    reaches none
+{
+    match index < input.length && offset < output.length {
+        true -> {
+            output[offset] = input[index];
+        },
+        false -> {}
+    };
+    transition {
+        offset >= output.length || index >= input.length -> 0,
+        input[index] == 0u16 -> offset + 1,
+        _ -> append(output, offset + 1, input, index + 1)
+    }
+}
+
+machine widen(
+    output: @mutable [u16],
+    offset: u64,
+    input: @[u8],
+    index: u64
+) -> u64
+    requires index <= input.length
+    terminates by input.length - index
+    reaches none
+{
+    match index < input.length && offset < output.length {
+        true -> {
+            output[offset] = input[index] as u16;
+        },
+        false -> {}
+    };
+    transition {
+        offset >= output.length || index >= input.length -> 0,
+        input[index] == 0u8 -> offset + 1,
+        _ -> widen(output, offset + 1, input, index + 1)
+    }
+}
+
+machine prepare(
+    child: @mutable |duplex|::Child,
+    name: @mutable [u16; 64]
+) -> bool8
+    reaches |authority|::ProgramLaunch
+{
+    mutable random: [u8; 16];
+    let length: u64 = |io|::Pipe::temp(261u32, address_of(@mutable child.windows.root[0]) as u64) as u64;
+    let prefix: @[u8] = "\\\\.\\pipe\\\0";
+    let ok: bool8 = match {
+        length == 0 || length > 260 || |io|::Pipe::random(0, address_of(@mutable random[0]) as u64, 16u32, 2u32) != 0 -> false,
+        !|names|::spell(@random, @mutable child.home, 0) -> false,
+        widen(@mutable name[..], 0, prefix, 0) != 10 || widen(@mutable name[..], 9, @child.home[..], 5) != 48 -> false,
+        widen(@mutable child.windows.root[..], length, @child.home[..], 5) != length + 39 -> false,
+        _ -> {
+            let encoded: i32 = |io|::Pipe::encode(
+                65001u32,
+                128u32,
+                address_of(@child.windows.root[0]) as u64,
+                -1,
+                address_of(@mutable child.windows.utf8[0]) as u64,
+                912,
+                0,
+                0
+            );
+            match encoded > 1 && encoded <= 912 {
+                true -> {
+                    child.windows.utf8_length = (encoded - 1) as u64;
+                    |io|::Pipe::mkdir(address_of(@child.windows.root[0]) as u64, 0) != 0
+                },
+                false -> false
+            }
+        }
+    };
+    ok
+}
+
+machine environment(
+    parent: u64,
+    child: @|duplex|::Child,
+    name: @[u16; 64],
+    output: @mutable [u16; 640]
+) -> bool8
+    reaches none
+{
+    mutable owner: [u8; 60];
+    mutable timeout: [u8; 64];
+    let channel: u64 = widen(@mutable output[..], 0, "OMEGA_INTERNAL_NATIVE_PROVIDER_CHANNEL=\0", 0);
+    let after_channel: u64 = append(@mutable output[..], 39, @name[..], 0);
+    let ok: bool8 = match parent > 0 && child.timeout_ms > 0 && child.timeout_ms <= 3600000 && name[0] != 0u16 && child.windows.root[0] != 0u16
+            && channel == 40 && after_channel > 0 && |duplex|::variable(@mutable owner[..], "OMEGA_INTERNAL_NATIVE_PROVIDER_PARENT=", parent)
+            && |duplex|::variable(@mutable timeout[..], "OMEGA_INTERNAL_NATIVE_PROVIDER_TIMEOUT_MS=", child.timeout_ms) {
+        false -> false,
+        true -> {
+            let after_parent: u64 = widen(@mutable output[..], after_channel, @owner[..], 0);
+            let root: u64 = widen(@mutable output[..], after_parent, "OMEGA_INTERNAL_NATIVE_PROVIDER_ROOT=\0", 0);
+            match after_parent > 0 && root > 0 {
+                false -> false,
+                true -> {
+                    let after_root: u64 = append(@mutable output[..], root - 1, @child.windows.root[..], 0);
+                    let end: u64 = widen(@mutable output[..], after_root, @timeout[..], 0);
+                    after_root > 0 && end > 0 && end < output.length
+                }
+            }
+        }
+    };
+    ok
+}
+
+// WIN32_FIND_DATAW contains a 260-unit name starting at byte 44.
+// The worker creates flat adapter and shared backing files only.
+machine files(
+    search: u64,
+    data: @mutable [u16; 296],
+    path: @mutable [u16; 566],
+    start: u64
+) -> bool8
+    reaches |authority|::ProgramLaunch
+    terminates?
+{
+    let dot: bool8 = data[22] == 46u16 && (data[23] == 0u16 || (data[23] == 46u16 && data[24] == 0u16));
+    let removed: bool8 = dot || ((data[0] & 16u16) == 0u16 && append(@mutable path[..], start, @data[..], 22) > 0 && |io|::Pipe::delete_file(address_of(@path[0]) as u64) != 0);
+    let next: i32 = |io|::Pipe::next(search, address_of(@mutable data[0]) as u64);
+    let done: bool8 = next == 0 && |api|::Kernel::error() == 18u32;
+    transition {
+        !removed -> false,
+        next == 0 -> done,
+        _ -> files(search, data, path, start)
+    }
+}
+
+machine cleanup(
+    state: @|duplex|::WindowsChild
+) -> bool8
+    reaches |authority|::ProgramLaunch
+    terminates?
+{
+    mutable path: [u16; 566];
+    mutable data: [u16; 296];
+    let end: u64 = append(@mutable path[..], 0, @state.root[..], 0);
+    let ok: bool8 = match end > 1 && end <= 304 && widen(@mutable path[..], end - 1, "\\*\0", 0) > 0 {
+        false -> false,
+        true -> {
+            let search: u64 = |io|::Pipe::first(address_of(@path[0]) as u64, address_of(@mutable data[0]) as u64);
+            match search == INVALID {
+                true -> |api|::Kernel::error() == 2u32,
+                false -> {
+                    let removed: bool8 = files(search, @mutable data, @mutable path, end);
+                    |io|::Pipe::finish(search) != 0 && removed
+                }
+            }
+        }
+    };
+    ok && |io|::Pipe::rmdir(address_of(@state.root[0]) as u64) != 0
+}
+
+machine close(
+    handle: u64
+) -> bool8
+    reaches |authority|::ProgramLaunch
+{
+    handle == 0 || handle == INVALID || |api|::Kernel::close(handle) != 0
+}
+
+machine retire(
+    child: @mutable |duplex|::Child,
+    graceful: bool8
+) -> bool8
+    reaches |authority|::ProgramLaunch
+    blocks?
+    terminates?
+{
+    let pipe_closed: bool8 = close(child.windows.pipe);
+    child.windows.pipe = 0;
+    let process: u64 = child.windows.process;
+    let handle: u64 = child.windows.job;
+    let port: u64 = child.windows.port;
+    mutable code: u32;
+    let normal: bool8 = !graceful || (process != 0 && child.timeout_ms <= 3600000 && |io|::Pipe::wait(process, child.timeout_ms as u32) == 0u32
+        && |io|::Pipe::status(process, @mutable code) != 0 && code == 0u32);
+    mutable observer: |lifecycle|::WindowsJobObserverState = |lifecycle|::windows_job_observer_init(handle);
+    let stopped: bool8 = process == 0 || |api|::Kernel::terminate_job(handle, 1u32) != 0;
+    observer.primary_exited = process != 0 && child.timeout_ms <= 3600000 && |io|::Pipe::wait(process, child.timeout_ms as u32) == 0u32;
+    let drained: bool8 = process == 0 || (stopped && blocks? |job|::drain(port, @mutable observer, |api|::Kernel::time()) && |lifecycle|::windows_job_is_complete(@observer)
+        && observer.limits_reached_mask == 0u8);
+    let process_closed: bool8 = close(process);
+    let job_closed: bool8 = close(handle);
+    let port_closed: bool8 = close(port);
+    let removed: bool8 = cleanup(@child.windows);
+    child.windows.process = 0;
+    child.windows.job = 0;
+    child.windows.port = 0;
+    child.windows.pid = 0u32;
+    child.windows.utf8_length = 0;
+    pipe_closed && normal && drained && process_closed && job_closed && port_closed && removed
+}
+
+machine launch(
+    program: u64,
+    variables: u64,
+    child: @mutable |duplex|::Child
+) -> bool8
+    reaches |authority|::ProgramLaunch
+    blocks?
+    terminates?
+{
+    mutable startup: [u64; 13];
+    startup[0] = 104;
+    startup[7] = 256u64 << 32;
+    mutable handles: [u64; 3];
+    let started: i32 = blocks? |api|::Kernel::create_process(
+        program,
+        0,
+        0,
+        0,
+        0,
+        0x08000404u32,
+        variables,
+        0,
+        address_of(@startup[0]) as u64,
+        address_of(@mutable handles[0]) as u64
+    );
+    let ok: bool8 = match started != 0 {
+        false -> false,
+        true -> {
+            let assigned: bool8 = |api|::Kernel::assign(child.windows.job, handles[0]) != 0;
+            let resumed: bool8 = match assigned {
+                true -> {
+                    child.windows.process = handles[0];
+                    child.windows.pid = (handles[2] & 4294967295u64) as u32;
+                    |api|::Kernel::resume(handles[1]) == 1u32
+                },
+                false -> {
+                    _ = |api|::Kernel::terminate_process(handles[0], 1u32);
+                    _ = close(handles[0]);
+                    false
+                }
+            };
+            close(handles[1]) && resumed && blocks? accept(child)
+        }
+    };
+    ok
+}
+
+machine spawn(
+    program: @[u8],
+    name: @[u16; 64],
+    child: @mutable |duplex|::Child
+) -> bool8
+    reaches |authority|::ProgramLaunch
+    blocks?
+    terminates?
+{
+    mutable variables: [u16; 640];
+    child.windows.pipe = |io|::Pipe::pipe(address_of(@name[0]) as u64, 0x40080003u32, 8u32, 1u32, 65536u32, 65536u32, 0u32, 0);
+    child.windows.job = |api|::Kernel::create_job(0, 0);
+    child.windows.port = |api|::Kernel::create_port(INVALID, 0, 0, 1u32);
+    let limits: |lifecycle|::WindowsJobLimitsResult = |lifecycle|::build_windows_job_limits(|policy|::BoundedProcessLimits {
+        cpu_seconds: 120,
+        address_space_bytes: 8589934592,
+        file_size_bytes: 67108864,
+        open_files: 128,
+        active_processes: 16,
+        process_memory_bytes: 1073741824,
+        aggregate_memory_bytes: 2147483648
+    });
+    let ok: bool8 = match {
+        child.windows.pipe == INVALID || child.windows.pipe == 0 || child.windows.job == 0 || child.windows.port == 0 -> false,
+        !|job|::apply_limits(child.windows.job, child.windows.port, limits) || !environment(|io|::Pipe::parent() as u64, child, name, @mutable variables) ->
+            false,
+        program.length < 2 || program.length > 2147483647 -> false,
+        _ -> {
+            let wide: u64 = |io|::Pipe::allocate(0u32, program.length * 2);
+            let launched: bool8 = wide != 0 && |io|::Pipe::decode(65001u32, 8u32, address_of(@program[0]) as u64, -1, wide, program.length as i32) > 0
+                && blocks? launch(wide, address_of(@variables[0]) as u64, child);
+            (wide == 0 || |io|::Pipe::free(wide) == 0) && launched
+        }
+    };
+    ok
+}
+
+public Windows satisfies |duplex|::Transport {
+    machine open(
+        program: @[u8],
+        timeout_ms: u64,
+        child: @mutable |duplex|::Child
+    ) -> bool8
+        reaches |authority|::ProgramLaunch
+        blocks?
+        terminates?
+    {
+        mutable name: [u16; 64];
+        let absolute: bool8 = program.length >= 4 && ((program[1] == 58u8 && (program[2] == 92u8 || program[2] == 47u8)) || (program[0] == 92u8
+            && program[1] == 92u8));
+        let ok: bool8 = match {
+            child.windows.process != 0 || timeout_ms == 0 || timeout_ms > 3600000 -> false,
+            !absolute || program.length < 4 || program[program.length - 1] != 0u8 || !|bytes|::no_nul(@program[..program.length - 1]) -> false,
+            !prepare(child, @mutable name) -> false,
+            _ -> {
+                child.timeout_ms = timeout_ms;
+                let launched: bool8 = blocks? spawn(program, @name, child);
+                match !launched {
+                    true -> {
+                        _ = blocks? retire(child, false);
+                    },
+                    false -> {}
+                };
+                launched
+            }
+        };
+        ok
+    }
+
+    machine transfer(
+        child: @|duplex|::Child,
+        outgoing: @[u8],
+        incoming: @mutable [u8],
+        deadline: u64
+    ) -> bool8
+        reaches |authority|::ProgramLaunch
+        blocks?
+        terminates?
+    {
+        |duplex|::connected(child) && blocks? transfer_exact(child.windows.pipe, outgoing, incoming, deadline)
+    }
+
+    machine deadline(
+        child: @|duplex|::Child
+    ) -> u64
+        reaches |authority|::ProgramLaunch
+        blocks?
+        terminates?
+    {
+        expires(child)
+    }
+
+    machine release(
+        child: @mutable |duplex|::Child,
+        graceful: bool8
+    ) -> bool8
+        reaches |authority|::ProgramLaunch
+        blocks?
+        terminates?
+    {
+        child.windows.process != 0 && blocks? retire(child, graceful)
+    }
+}

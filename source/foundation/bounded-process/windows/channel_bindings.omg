@@ -1,0 +1,335 @@
+use windows/pipe.omg as windows_io;
+use {omega}/language/core/process/external_binding.omg as native;
+
+machine register(
+    builder: @mutable BuildPlan
+) {
+    Build::bind_native::<|windows_io|::Pipe::temp>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetTempPathW" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::temp>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetTempPathW" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::mkdir>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CreateDirectoryW" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::mkdir>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CreateDirectoryW" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::rmdir>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "RemoveDirectoryW" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::rmdir>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "RemoveDirectoryW" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::first>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "FindFirstFileW" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::first>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "FindFirstFileW" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::next>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "FindNextFileW" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::next>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "FindNextFileW" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::finish>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "FindClose" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::finish>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "FindClose" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::delete_file>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "DeleteFileW" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::delete_file>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "DeleteFileW" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::random>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "bcrypt.dll", export: "BCryptGenRandom" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::random>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "bcrypt.dll", export: "BCryptGenRandom" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::parent>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetCurrentProcessId" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::parent>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetCurrentProcessId" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::pipe>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CreateNamedPipeW" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::pipe>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CreateNamedPipeW" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::connect>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "ConnectNamedPipe" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::connect>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "ConnectNamedPipe" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::client>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName {
+                library: "kernel32.dll",
+                export: "GetNamedPipeClientProcessId"
+            }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::client>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName {
+                library: "kernel32.dll",
+                export: "GetNamedPipeClientProcessId"
+            }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::event>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CreateEventW" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::event>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CreateEventW" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::wait>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "WaitForSingleObject" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::wait>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "WaitForSingleObject" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::result>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetOverlappedResult" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::result>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetOverlappedResult" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::cancel>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CancelIoEx" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::cancel>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CancelIoEx" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::read>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "ReadFile" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::read>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "ReadFile" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::write>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "WriteFile" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::write>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "WriteFile" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::status>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetExitCodeProcess" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::status>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetExitCodeProcess" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::decode>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "MultiByteToWideChar" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::decode>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "MultiByteToWideChar" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::encode>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "WideCharToMultiByte" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::encode>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "WideCharToMultiByte" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::allocate>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "LocalAlloc" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::allocate>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "LocalAlloc" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::free>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "LocalFree" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Pipe::free>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "LocalFree" }
+        }
+    );
+}

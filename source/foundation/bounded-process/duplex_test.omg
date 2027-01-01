@@ -1,0 +1,42 @@
+use windows/channel.omg;
+use duplex.omg;
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public trait DuplexTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_duplex_environment()
+    satisfies DuplexTests::run
+    crashes? Trap
+{
+    mutable child: |duplex|::Child = |duplex|::vacant();
+    mutable pipe: [u16; 64];
+    mutable output: [u16; 640];
+    require_true(!|duplex|::connected(@child));
+    pipe[0] = 112u16;
+    child.windows.root[0] = 114u16;
+    child.timeout_ms = 5000;
+    require_true(|channel|::environment(42, @child, @pipe, @mutable output));
+    require_true(output[38] == 61u16 && output[39] == 112u16 && output[40] == 0u16);
+    require_true(output[78] == 61u16 && output[79] == 52u16 && output[80] == 50u16 && output[81] == 0u16);
+    require_true(output[117] == 61u16 && output[118] == 114u16 && output[119] == 0u16);
+    require_true(output[161] == 61u16 && output[162] == 53u16 && output[163] == 48u16 && output[164] == 48u16 && output[165] == 48u16 && output[166] == 0u16);
+    require_true(output[167] == 0u16);
+    require_true(!|channel|::environment(0, @child, @pipe, @mutable output));
+    child.timeout_ms = 3600001;
+    require_true(!|channel|::environment(42, @child, @pipe, @mutable output));
+}

@@ -34,6 +34,16 @@ machine configure(
         process_memory_bytes: 1073741824,
         aggregate_memory_bytes: 1073741824
     });
+    apply_limits(job, port, limits)
+}
+
+machine apply_limits(
+    job: u64,
+    port: u64,
+    limits: |lifecycle|::WindowsJobLimitsResult
+) -> bool8
+    reaches |authority|::ProgramLaunch
+{
     mutable info: [u64; 18];
     mutable association: [u64; 2] = [job, port];
     let ready: bool8 = match limits.status == |lifecycle|::JOB_LIMIT_OK && limits.aggregate_cpu_ticks > 0 {
@@ -68,15 +78,19 @@ machine drain(
     mutable key: u64;
     mutable overlapped: u64;
     let elapsed: u64 = |api|::Kernel::time() -% started;
-    let ok: bool8 = match {
+    let received: bool8 = !observer.active_processes_zero && elapsed < 2000 && blocks? |api|::Kernel::completion(
+        port,
+        address_of(@mutable message) as u64,
+        address_of(@mutable key) as u64,
+        address_of(@mutable overlapped) as u64,
+        (2000 - elapsed) as u32
+    ) != 0;
+    let accepted: bool8 = received && |lifecycle|::windows_job_process_notification(observer, key, message) == |lifecycle|::JOB_NOTIFY_OK;
+    transition {
         observer.active_processes_zero -> true,
-        elapsed >= 2000 -> false,
-        blocks? |api|::Kernel::completion(port, address_of(@mutable message) as u64, address_of(@mutable key) as u64, address_of(@mutable overlapped) as u64, (2000 - elapsed) as u32) == 0 ->
-            false,
-        |lifecycle|::windows_job_process_notification(observer, key, message) != |lifecycle|::JOB_NOTIFY_OK -> false,
-        _ -> blocks? drain(port, observer, started)
-    };
-    ok
+        accepted -> blocks? drain(port, observer, started),
+        _ -> false
+    }
 }
 
 // DEBUG_ONLY_THIS_PROCESS distinguishes an ordinary nonzero exit code
@@ -91,6 +105,7 @@ machine observe(
     terminates?
 {
     mutable event: [u8; 176];
+    mutable again: bool8 = false;
     let elapsed: u64 = |api|::Kernel::time() -% started;
     let result: Result = match {
         timeout_ms > 300000 -> Result::Invalid,
@@ -120,13 +135,19 @@ machine observe(
             let closed: bool8 = (kind != 3u32 && kind != 6u32) || file == 0 || |api|::Kernel::close(file) != 0;
             match {
                 |api|::Kernel::continue_debug(pid, tid, disposition) == 0 || !closed || pid != observer.child_pid -> Result::Invalid,
-                !step.should_stop -> blocks? observe(observer, started, timeout_ms),
+                !step.should_stop -> {
+                    again = true;
+                    Result::Invalid
+                },
                 observer.abnormal_termination -> Result::AbnormalExit,
                 _ -> Result::Exited { code: payload }
             }
         }
     };
-    result
+    transition again {
+        true -> blocks? observe(observer, started, timeout_ms),
+        false -> result
+    }
 }
 
 machine spawn(

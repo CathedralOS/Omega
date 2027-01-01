@@ -1,0 +1,162 @@
+use {omega}/language/core/process/program_launch.omg as authority;
+boundary trait Pipe {
+    machine temp(
+        capacity: u32,
+        path: u64
+    ) -> u32
+        reaches |authority|::ProgramLaunch;
+
+    machine mkdir(
+        path: u64,
+        attributes: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine rmdir(
+        path: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine first(
+        pattern: u64,
+        data: u64
+    ) -> u64
+        reaches |authority|::ProgramLaunch;
+
+    machine next(
+        search: u64,
+        data: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine finish(
+        search: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine delete_file(
+        path: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine random(
+        algorithm: u64,
+        buffer: u64,
+        length: u32,
+        flags: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine parent(
+    ) -> u32
+        reaches |authority|::ProgramLaunch;
+
+    machine pipe(
+        name: u64,
+        access: u32,
+        mode: u32,
+        instances: u32,
+        output: u32,
+        input: u32,
+        timeout: u32,
+        security: u64
+    ) -> u64
+        reaches |authority|::ProgramLaunch;
+
+    machine connect(
+        pipe: u64,
+        operation: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine client(
+        pipe: u64,
+        pid: @mutable u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine event(
+        attributes: u64,
+        manual: i32,
+        initial: i32,
+        name: u64
+    ) -> u64
+        reaches |authority|::ProgramLaunch;
+
+    machine wait(
+        handle: u64,
+        timeout: u32
+    ) -> u32
+        reaches |authority|::ProgramLaunch;
+
+    machine result(
+        pipe: u64,
+        operation: u64,
+        count: @mutable u32,
+        wait: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine cancel(
+        pipe: u64,
+        operation: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine read(
+        pipe: u64,
+        buffer: u64,
+        size: u32,
+        count: u64,
+        operation: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine write(
+        pipe: u64,
+        buffer: u64,
+        size: u32,
+        count: u64,
+        operation: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine status(
+        process: u64,
+        code: @mutable u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine decode(
+        page: u32,
+        flags: u32,
+        text: u64,
+        count: i32,
+        output: u64,
+        capacity: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine encode(
+        page: u32,
+        flags: u32,
+        text: u64,
+        count: i32,
+        output: u64,
+        capacity: i32,
+        default_char: u64,
+        used: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine allocate(
+        flags: u32,
+        size: u64
+    ) -> u64
+        reaches |authority|::ProgramLaunch;
+
+    machine free(
+        address: u64
+    ) -> u64
+        reaches |authority|::ProgramLaunch;
+}
