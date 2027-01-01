@@ -1499,3 +1499,173 @@ public machine test_view_extent_survives_element_and_slice_call_writes_twins()
         };
     }
 }
+
+public machine test_nonmonotonic_block_inst_span_tracks_call_and_preserves_extent_twins()
+    satisfies StorageReadsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Models short-circuit `match a && b` lowering where the last-allocated block (`b_rhs`)
+    // is populated BEFORE the earlier-allocated arm block (`b_true`), so `last_blk.inst_end`
+    // is strictly smaller than `b_true.inst_start`. The call `copy_one(destination)` in `b_true`
+    // must still resolve `destination` without firing `record_unknown_write`, preserving
+    // `VIEW_EXTENT(destination)` while strictly invalidating `destination[0]`.
+    match |lp_ir|::lowered_program_create() {
+        |lp_ir|::LoweredProgramCreateOutcome::Failed -> assert_read(false),
+        |lp_ir|::LoweredProgramCreateOutcome::Ok { program as prog_init } ->
+            match |sa|::symbolic_arena_create() {
+                |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+                    |lp_ir|::lowered_program_release(move prog_init);
+                    assert_read(false);
+                },
+                |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } ->
+                    match |sr_mach|::machine_storage_context_create() {
+                        |sr_mach|::MachineStorageContextCreateOutcome::Failed -> {
+                            |sa|::symbolic_arena_release(move arena_init);
+                            |lp_ir|::lowered_program_release(move prog_init);
+                            assert_read(false);
+                        },
+                        |sr_mach|::MachineStorageContextCreateOutcome::Ok { ctx as ctx_init } -> {
+                            mutable program: |lp_ir|::LoweredProgram = move prog_init;
+                            mutable work_arena: |sa|::SymbolicPropArena = move arena_init;
+                            mutable ctx: |sr_mach|::MachineStorageContext = move ctx_init;
+                            run_check(@mutable program, @mutable work_arena, @mutable ctx);
+                            |sr_mach|::machine_storage_context_release(move ctx);
+                            |sa|::symbolic_arena_release(move work_arena);
+                            |lp_ir|::lowered_program_release(move program);
+                        }
+                    }
+            }
+    };
+
+    machine reg_type(
+        pool: @mutable |lp_ty|::TypePool,
+        kind: u8,
+        da: u32,
+        db_val: u32
+    ) -> u32
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let next_slot: u64 = (pool.count as u64) +| 1u64;
+        let slot_count: u64 = match next_slot < 20u64 {
+            true -> 20u64,
+            false -> next_slot
+        };
+        assert_read(|lp_ty|::ensure_type_pool_capacity(pool, slot_count));
+        let ty_idx: u64 = slot_count - 1u64;
+        let kinds_m: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable pool.kind);
+        assert_read(ty_idx < kinds_m.length);
+        kinds_m[ty_idx] = kind;
+        let da_m: @mutable [u32] = |db|::as_mut_slice::<u32>(@mutable pool.data_a);
+        assert_read(ty_idx < da_m.length);
+        da_m[ty_idx] = da;
+        let db_m: @mutable [u32] = |db|::as_mut_slice::<u32>(@mutable pool.data_b);
+        assert_read(ty_idx < db_m.length);
+        db_m[ty_idx] = db_val;
+        assert_read(slot_count <= 4294967295u64);
+        pool.count = slot_count as u32;
+        slot_count as u32
+    }
+
+    machine run_check(
+        program: @mutable |lp_ir|::LoweredProgram,
+        work_arena: @mutable |sa|::SymbolicPropArena,
+        ctx: @mutable |sr_mach|::MachineStorageContext
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        |lp_ir|::init_lowered_program(program);
+        let slice_ty: u32 = reg_type(@mutable program.types.pool, |lp_ty|::TY_KIND_SLICE, |lp_ty|::TYPE_U64, 0u32);
+        let mut_slice_ty: u32 = reg_type(@mutable program.types.pool, |lp_ty|::TY_KIND_REFERENCE, slice_ty, |lp_ty|::REF_ACCESS_MUTABLE);
+        let l_dest: u32 = |lp_ir|::append_local(program, 10u32, mut_slice_ty, true, false);
+
+        // Allocate blocks in short-circuit `match a && b` order:
+        // b_entry (1), b_true (2), b_false (3), b_merge (4), b_rhs (5 = last block).
+        let b_entry: u32 = |lp_ir|::append_block(program);
+        let b_true: u32 = |lp_ir|::append_block(program);
+        let b_false: u32 = |lp_ir|::append_block(program);
+        let b_merge: u32 = |lp_ir|::append_block(program);
+        let b_rhs: u32 = |lp_ir|::append_block(program);
+
+        // Populate b_entry first, then b_rhs (last block!), then b_true, b_false, b_merge.
+        |lp_ir|::begin_block_insts(program, b_entry);
+        let op_cond1: u32 = |lp_ir|::append_inst(program, b_entry, |lp_ir|::OP_CONST_BOOL, |lp_ty|::TYPE_BOOL, 0u32, 0u32, 1u64);
+        |lp_ir|::set_block_terminator(program, b_entry, |lp_ir|::TERM_BRANCH, op_cond1, 0u32, b_rhs, b_false);
+
+        |lp_ir|::begin_block_insts(program, b_rhs);
+        let op_cond2: u32 = |lp_ir|::append_inst(program, b_rhs, |lp_ir|::OP_CONST_BOOL, |lp_ty|::TYPE_BOOL, 0u32, 0u32, 1u64);
+        |lp_ir|::set_block_terminator(program, b_rhs, |lp_ir|::TERM_BRANCH, op_cond2, 0u32, b_true, b_false);
+
+        |lp_ir|::begin_block_insts(program, b_true);
+        let op_load_dest: u32 = |lp_ir|::append_inst(program, b_true, |lp_ir|::OP_LOAD_LOCAL, mut_slice_ty, l_dest, 0u32, 0u64);
+        let arg_start: u32 = program.arg_count;
+        _ = |lp_ir|::append_arg(program, op_load_dest);
+        _ = |lp_ir|::append_inst(program, b_true, |lp_ir|::OP_CALL, |lp_ty|::TYPE_UNIT, 999u32, arg_start, 1u64);
+        |lp_ir|::set_block_terminator(program, b_true, |lp_ir|::TERM_JUMP, 0u32, 0u32, b_merge, 0u32);
+
+        |lp_ir|::begin_block_insts(program, b_false);
+        |lp_ir|::set_block_terminator(program, b_false, |lp_ir|::TERM_JUMP, 0u32, 0u32, b_merge, 0u32);
+
+        |lp_ir|::begin_block_insts(program, b_merge);
+        let op_zero: u32 = |lp_ir|::append_inst(program, b_merge, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, 0u64);
+        |lp_ir|::set_block_terminator(program, b_merge, |lp_ir|::TERM_RETURN, op_zero, 0u32, 0u32, 0u32);
+
+        _ = |lp_ir|::append_machine(
+            program,
+            |lp_ir|::LoweredMachine {
+                sym_id: 778u32,
+                spec_id: 778u32,
+                param_start: 0u32,
+                param_count: 1u32,
+                return_type: |lp_ty|::TYPE_U64,
+                entry_block: b_entry,
+                block_start: 0u32,
+                block_count: 5u32,
+                local_start: 0u32,
+                local_count: 1u32,
+                assembly_verbatim: false
+            }
+        );
+
+        let u64_sty: |sa|::ScalarTypeRow = |sb_terms|::unsigned(64u16);
+        let u64_ity: u32 = |sb_terms|::int_id(work_arena, u64_sty);
+        let lit0: u32 = |sb_terms|::literal(work_arena, u64_sty, 0u64, false);
+        let p_empty: [|sa|::PathSegmentRow; 0] = [];
+        let p_elem0: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIXED_INDEX, payload: 0u64 }];
+        let ext_term: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+            work_arena,
+            |st|::SCALAR_KIND_VIEW_EXTENT,
+            |st|::PLACE_VERSION_CURRENT,
+            0u8,
+            1u64,
+            u64_ity,
+            @p_empty[..]
+        );
+        let elem0_term: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+            work_arena,
+            |st|::SCALAR_KIND_INTEGER_FIELD,
+            |st|::PLACE_VERSION_CURRENT,
+            0u8,
+            1u64,
+            u64_ity,
+            @p_elem0[..]
+        );
+        let prop_ext_gt0: u32 = |sb_terms|::relation(work_arena, |sa|::PROP_NODE_LESS_THAN, lit0, ext_term);
+        let prop_elem0_gt0: u32 = |sb_terms|::relation(work_arena, |sa|::PROP_NODE_LESS_THAN, lit0, elem0_term);
+
+        let wave_span: |sym_tables|::MachineWaveSpan = |sym_tables|::MachineWaveSpan { machine_id: 1u32, .. };
+        assert_read(|sr_mach|::machine_storage_context_build(@$program, 0u64, wave_span, work_arena, ctx));
+        assert_read(!ctx.has_unknown_write);
+        let entry_pt: |sr_flow|::Point = |sr_flow|::point(b_entry, 0u64);
+        let merge_end: |sr_flow|::Point = |sr_mach|::block_end_point(@$program, @$ctx, b_merge);
+
+        // Positive: `VIEW_EXTENT(destination)` survives across `b_true` call into `b_merge`.
+        assert_read(|sr_mach|::prop_storage_unchanged_at(@$program, @$work_arena, ctx, prop_ext_gt0, entry_pt, merge_end));
+        assert_read(|sr_mach|::prop_is_write_invariant_in_machine(@$work_arena, ctx, prop_ext_gt0));
+
+        // Fail-closed negative twin: `destination[0]` MUST be invalidated at `b_merge`.
+        assert_read(!|sr_mach|::prop_storage_unchanged_at(@$program, @$work_arena, ctx, prop_elem0_gt0, entry_pt, merge_end));
+    }
+}

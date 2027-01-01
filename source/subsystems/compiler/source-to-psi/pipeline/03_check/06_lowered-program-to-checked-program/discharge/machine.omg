@@ -1328,6 +1328,54 @@ machine find_machine_by_sym_id_matching(
     res
 }
 
+data CalleeInstSpan [copy] {
+    start: u64;
+    count: u64;
+}
+
+machine compute_callee_inst_span(
+    blocks: @[|lp_ir|::LoweredBlock],
+    b_start: u64,
+    b_count: u64,
+    cursor: u64,
+    has_any: bool8,
+    min_start: u64,
+    max_end: u64
+) -> CalleeInstSpan
+    requires b_start <=
+    blocks.length && b_count <=
+    blocks.length - b_start && cursor <= b_count
+    reaches none
+    terminates by b_count - cursor
+{
+    let outcome: CalleeInstSpan = match cursor == b_count {
+        true ->
+            match has_any && max_end >= min_start {
+                true -> CalleeInstSpan { start: min_start, count: max_end - min_start },
+                false -> CalleeInstSpan { start: 0u64, count: 0u64 }
+            },
+        false -> {
+            let blk: |lp_ir|::LoweredBlock = blocks[b_start + cursor];
+            let s: u64 = blk.inst_start as u64;
+            let c: u64 = blk.inst_count as u64;
+            let e: u64 = s +| c;
+            let next_has: bool8 = has_any || c > 0u64;
+            let next_min: u64 = match {
+                c == 0u64 -> min_start,
+                !has_any || s < min_start -> s,
+                _ -> min_start
+            };
+            let next_max: u64 = match {
+                c == 0u64 -> max_end,
+                !has_any || e > max_end -> e,
+                _ -> max_end
+            };
+            compute_callee_inst_span(blocks, b_start, b_count, cursor + 1u64, next_has, next_min, next_max)
+        }
+    };
+    outcome
+}
+
 machine eval_pure_decl_app_machine(
     program: @|lp_ir|::LoweredProgram,
     callee: |lp_ir|::LoweredMachine,
@@ -1347,15 +1395,9 @@ machine eval_pure_decl_app_machine(
             || l_count > program.locals.length - l_start {
         true -> |sa|::SYMBOLIC_NONE,
         false -> {
-            let last_b_idx: u64 = b_start + (b_count - 1u64);
-            let first_blk: |lp_ir|::LoweredBlock = blocks[b_start];
-            let last_blk: |lp_ir|::LoweredBlock = blocks[last_b_idx];
-            let m_inst_start: u64 = first_blk.inst_start as u64;
-            let m_inst_end: u64 = (last_blk.inst_start as u64) +| (last_blk.inst_count as u64);
-            let m_inst_count: u64 = match m_inst_end >= m_inst_start {
-                true -> m_inst_end - m_inst_start,
-                false -> 0u64
-            };
+            let inst_span: CalleeInstSpan = compute_callee_inst_span(blocks, b_start, b_count, 0u64, false, 0u64, 0u64);
+            let m_inst_start: u64 = inst_span.start;
+            let m_inst_count: u64 = inst_span.count;
             match m_inst_start > insts.length || m_inst_count > insts.length - m_inst_start {
                 true -> |sa|::SYMBOLIC_NONE,
                 false ->

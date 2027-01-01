@@ -1120,6 +1120,54 @@ machine find_current_scalar_field_term_matching_path(
 // Machine `StoreLog` + `ObservedRead` + `held::StorageFact` derivation pass.
 // ---------------------------------------------------------------------------
 
+data MachineInstSpan [copy] {
+    start: u64;
+    count: u64;
+}
+
+machine compute_machine_inst_span(
+    program: @|lp_ir|::LoweredProgram,
+    block_start: u64,
+    block_count: u64,
+    cursor: u64,
+    has_any: bool8,
+    min_start: u64,
+    max_end: u64
+) -> MachineInstSpan
+    requires block_start <= program.
+    blocks.length && block_count <= program.
+    blocks.length - block_start && cursor <= block_count
+    reaches none
+    terminates by block_count - cursor
+{
+    let outcome: MachineInstSpan = match cursor == block_count {
+        true ->
+            match has_any && max_end >= min_start {
+                true -> MachineInstSpan { start: min_start, count: max_end - min_start },
+                false -> MachineInstSpan { start: 0u64, count: 0u64 }
+            },
+        false -> {
+            let blk: |lp_ir|::LoweredBlock = |lp_ir|::blocks_at(program, block_start + cursor);
+            let b_start: u64 = blk.inst_start as u64;
+            let b_count: u64 = blk.inst_count as u64;
+            let b_end: u64 = b_start +| b_count;
+            let next_has: bool8 = has_any || b_count > 0u64;
+            let next_min: u64 = match {
+                b_count == 0u64 -> min_start,
+                !has_any || b_start < min_start -> b_start,
+                _ -> min_start
+            };
+            let next_max: u64 = match {
+                b_count == 0u64 -> max_end,
+                !has_any || b_end > max_end -> b_end,
+                _ -> max_end
+            };
+            compute_machine_inst_span(program, block_start, block_count, cursor + 1u64, next_has, next_min, next_max)
+        }
+    };
+    outcome
+}
+
 machine derive_machine_stores_and_reads(
     program: @|lp_ir|::LoweredProgram,
     lowered_machine: |lp_ir|::LoweredMachine,
@@ -1136,14 +1184,9 @@ machine derive_machine_stores_and_reads(
     let outcome: bool8 = match block_start > program.blocks.length || block_count > program.blocks.length - block_start || block_count == 0u64 {
         true -> true,
         false -> {
-            let first_blk: |lp_ir|::LoweredBlock = |lp_ir|::blocks_at(program, block_start);
-            let last_blk: |lp_ir|::LoweredBlock = |lp_ir|::blocks_at(program, block_start + (block_count - 1u64));
-            let m_inst_start: u64 = first_blk.inst_start as u64;
-            let m_inst_end: u64 = (last_blk.inst_start as u64) +| (last_blk.inst_count as u64);
-            let m_inst_count: u64 = match m_inst_end >= m_inst_start {
-                true -> m_inst_end - m_inst_start,
-                false -> 0u64
-            };
+            let inst_span: MachineInstSpan = compute_machine_inst_span(program, block_start, block_count, 0u64, false, 0u64, 0u64);
+            let m_inst_start: u64 = inst_span.start;
+            let m_inst_count: u64 = inst_span.count;
             match m_inst_start > program.insts.length || m_inst_count > program.insts.length - m_inst_start {
                 true -> false,
                 false -> {
