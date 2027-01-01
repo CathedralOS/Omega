@@ -153,7 +153,7 @@ machine enqueue_authored_assembly(
                     |assembly|::AssemblyOperands::Transition { .. } -> {},
                     |assembly|::AssemblyOperands::Expressions { handles } -> {
                         match |assembly|::walks_expressions(inst, generation) {
-                            true -> enqueue_operands(tables, resolved, handles, 0u32, generation, prepared),
+                            true -> enqueue_operands(tables, resolved, |assembly|::value_operands(inst, handles), 0u32, generation, prepared),
                             false -> {}
                         };
                     }

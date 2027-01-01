@@ -58,7 +58,7 @@ public machine view_valid(
 public machine scalar_type(
     type_id: u32
 ) -> bool8 {
-    type_id == |types|::TYPE_U32 || type_id == |types|::TYPE_U64
+    type_id == |types|::TYPE_U8 || type_id == |types|::TYPE_U16 || type_id == |types|::TYPE_U32 || type_id == |types|::TYPE_U64
 }
 
 public machine unknown(
@@ -299,7 +299,7 @@ public machine write(
                         !allowed_reference(program, reference, true) -> |verdict|::CHECK_REFUSAL_IMMUTABLE_STORE,
                         carrier == 0 -> |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
                         |scalar|::convert(value, carrier).carrier != carrier -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
-                        carrier == |types|::TYPE_U32 || carrier == |types|::TYPE_U64 -> |verdict|::CHECK_REFUSAL_NONE,
+                        scalar_type(carrier) -> |verdict|::CHECK_REFUSAL_NONE,
                         _ -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE
                     }
                 },

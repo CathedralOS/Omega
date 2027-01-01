@@ -7,7 +7,8 @@ use language_core::inline_assembly::{
     AsmAuthorityRequirement, AsmCatalogEntry, AsmFenceKind, AsmFlagsDataFlow,
     AsmInstructionContract, AsmInstructionShape, AsmMemoryTransferKind, AsmRegisterOperation,
     AsmRegisterView, AsmSchedulingHintKind, AsmTargetApplicability, CarryChain, FlagEffects,
-    ProductForm, WordOperands, WordOperation, asm_catalog_entry, scratch_register,
+    FlagTest, ProductForm, TransformInputs, WordOperands, WordOperation, WordTransform,
+    resolve_asm_form, scratch_register,
 };
 use semantic_vocabulary::{
     CanonicalStructuralPathSegment, ContentPlaceVersion, IntegerSign, IntegerType, IntegerValue,
@@ -30,8 +31,12 @@ use crate::{SourceOrigin, Unserved, reject};
 mod register_bank;
 #[path = "word_flags.rs"]
 mod word_flags;
+#[path = "word_memory.rs"]
+mod word_memory;
 #[path = "word_product.rs"]
 mod word_product;
+#[path = "word_transform.rs"]
+mod word_transform;
 use register_bank::{RegisterBank, cast_word, view_of, word_type};
 use word_flags::{ArithmeticResult, Chains};
 
@@ -81,9 +86,15 @@ pub(super) fn lower_authored_assembly(
             has_block_clauses = true;
         }
         for instruction in block.instructions.iter() {
-            if matches!(instruction.operands, AssemblyOperands::Expressions(_)) {
+            if let AssemblyOperands::Expressions(ref operands) = instruction.operands {
                 let spelling = instruction.mnemonic.as_str(lowerer.context.syntax);
-                let Some(AsmCatalogEntry::Contract(contract)) = asm_catalog_entry(spelling) else {
+                let Some(AsmCatalogEntry::Contract(contract)) = resolve_asm_form(
+                    spelling,
+                    Some(operands.len()),
+                    operands
+                        .last()
+                        .and_then(|handle| bare_identifier(lowerer.context.syntax, *handle)),
+                ) else {
                     return Err(reject(
                         lowerer.machine_id,
                         SourceOrigin::of(instruction.source_span),
@@ -92,6 +103,38 @@ pub(super) fn lower_authored_assembly(
                 };
                 if let AsmInstructionShape::Arithmetic(form) = contract.shape {
                     chain_inputs |= form.operation.flags(contract.target).reads;
+                }
+                if let AsmInstructionShape::ConditionalJump { test, .. }
+                | AsmInstructionShape::ConditionalMove { test, .. }
+                | AsmInstructionShape::ConditionalSelect { test, .. }
+                | AsmInstructionShape::ConditionalSet { test, .. } = contract.shape
+                {
+                    if matches!(
+                        contract.shape,
+                        AsmInstructionShape::ConditionalJump {
+                            test: FlagTest::Zero,
+                            ..
+                        }
+                    ) {
+                        has_zero_branch = true;
+                    } else {
+                        chain_inputs |= test.inputs();
+                    }
+                    if authored.verbatim
+                        && !matches!(
+                            contract.shape,
+                            AsmInstructionShape::ConditionalJump {
+                                test: FlagTest::Zero,
+                                ..
+                            }
+                        )
+                    {
+                        return Err(reject(
+                            lowerer.machine_id,
+                            SourceOrigin::of(instruction.source_span),
+                            "verbatim assembly requires an exact conditional encoding",
+                        ));
+                    }
                 }
                 if let AsmInstructionShape::UnsignedProduct(form) = contract.shape {
                     has_product = true;
@@ -117,9 +160,10 @@ pub(super) fn lower_authored_assembly(
                 contracts.push(contract);
                 match contract.flags_data_flow {
                     AsmFlagsDataFlow::ArithmeticResult => has_flag_producer = true,
-                    AsmFlagsDataFlow::ZeroFlagBranch => has_zero_branch = true,
                     AsmFlagsDataFlow::SnapshotToOperand => has_flags_snapshot = true,
-                    AsmFlagsDataFlow::RestoreFromOperand | AsmFlagsDataFlow::None => {}
+                    AsmFlagsDataFlow::ConditionalBranch
+                    | AsmFlagsDataFlow::RestoreFromOperand
+                    | AsmFlagsDataFlow::None => {}
                 }
             }
         }
@@ -150,7 +194,17 @@ pub(super) fn lower_authored_assembly(
 
     // Arithmetic becomes ordinary Psi operations. They carry the result but
     // cannot certify the original encoding, register assignment or flag write.
-    if authored.verbatim && (has_flag_producer || has_product) {
+    if authored.verbatim
+        && (has_product
+            || contracts.iter().any(|contract| {
+                matches!(
+                    contract.shape,
+                    AsmInstructionShape::Arithmetic(_)
+                        | AsmInstructionShape::Transform(..)
+                        | AsmInstructionShape::NarrowTransfer { .. }
+                )
+            }))
+    {
         return Err(reject(
             lowerer.machine_id,
             asm_source,
@@ -653,22 +707,75 @@ fn lower_block_instructions(
                 )?;
                 exit = AssemblyGraphExit::Jump(target_raw);
             }
-            AsmInstructionShape::JumpZeroFlag { when_set } => {
+            AsmInstructionShape::ConditionalJump { test, when_set } => {
                 let target_raw = resolve_branch_target(
                     lowerer,
                     operand_handles,
                     raw_labels,
-                    "zero-flag branch",
+                    "conditional branch",
                     "branch",
                     instr_source,
                 )?;
-                let zf = zf_slot.expect("zf slot allocated when JumpZeroFlag is present");
+                let predicate = if test == FlagTest::Zero {
+                    zf_slot.expect("allocated zero predicate")
+                } else {
+                    let slot = lowerer.scope.push_local(bool_type, None, "asm#predicate");
+                    let bit = chains.predicate(test, instr_source);
+                    out.push(Statement::Bind {
+                        slot,
+                        value: strict_bin(
+                            Strict::Equal,
+                            None,
+                            bit,
+                            u64_literal(1, instr_source),
+                            bool_type,
+                            instr_source,
+                        ),
+                    });
+                    slot
+                };
                 exit = AssemblyGraphExit::ZeroFlag {
-                    zf_slot: zf,
+                    zf_slot: predicate,
                     target: target_raw,
                     when_set,
                 };
             }
+            AsmInstructionShape::ConditionalSet { test, when_set }
+                if contract.target == AsmTargetApplicability::X86_64 =>
+            {
+                let bit = chains.predicate(test, instr_source);
+                word_memory::store_bit(
+                    lowerer,
+                    operand_handles.as_ref(),
+                    bit,
+                    when_set,
+                    instr_source,
+                    out,
+                )?;
+            }
+            AsmInstructionShape::ConditionalMove { test, when_set }
+            | AsmInstructionShape::ConditionalSelect { test, when_set }
+            | AsmInstructionShape::ConditionalSet { test, when_set } => {
+                let bit = chains.predicate(test, instr_source);
+                out.push(word_flags::select(
+                    lowerer,
+                    register_slots,
+                    contract,
+                    operand_handles.as_ref(),
+                    bit,
+                    when_set,
+                    instr_source,
+                )?);
+            }
+            AsmInstructionShape::NarrowTransfer { access, bits } => word_memory::lower(
+                lowerer,
+                register_slots,
+                access,
+                bits,
+                operand_handles.as_ref(),
+                instr_source,
+                out,
+            )?,
             AsmInstructionShape::RegisterMove | AsmInstructionShape::MemoryTransfer(_) => {
                 let [first, second] = operand_handles.as_ref() else {
                     return Err(reject(
@@ -727,6 +834,17 @@ fn lower_block_instructions(
                 instr_source,
                 out,
             )?,
+            AsmInstructionShape::Transform(..) => {
+                word_transform::lower(
+                    lowerer,
+                    register_slots,
+                    contract,
+                    operand_handles.as_ref(),
+                    instr_source,
+                    &flags,
+                    out,
+                )?;
+            }
             AsmInstructionShape::Arithmetic(form) => {
                 let Some((destination, left_handle, right_handle)) =
                     form.bind(operand_handles.as_ref())
@@ -770,6 +888,21 @@ fn lower_block_instructions(
                     operand_handles.as_ref(),
                     instr_source,
                 )?;
+                if left.target() == AsmTargetApplicability::Aarch64
+                    && matches!(
+                        form.operation,
+                        WordOperation::BitwiseAnd
+                            | WordOperation::BitwiseOr
+                            | WordOperation::BitwiseXor
+                    )
+                    && view_of(lowerer, right_handle).is_none()
+                {
+                    return Err(reject(
+                        lowerer.machine_id,
+                        instr_source,
+                        "Arm logical form requires register sources",
+                    ));
+                }
                 validate_arithmetic_source(lowerer, right_handle, left, mnemonic, instr_source)?;
                 let bits = left.bits();
                 let carrier = word_type(bits);
@@ -796,9 +929,13 @@ fn lower_block_instructions(
                     }
                     WordOperation::Subtract => (Strict::Subtract, Some(Policy::Wrapping)),
                     WordOperation::BitwiseAnd => (Strict::BitwiseAnd, None),
+                    WordOperation::BitwiseOr => (Strict::BitwiseOr, None),
+                    WordOperation::BitwiseXor => (Strict::BitwiseXor, None),
                 };
-                let result = if form.operation == WordOperation::BitwiseAnd
-                    && view_of(lowerer, right_handle) == Some(left)
+                let result = if matches!(
+                    form.operation,
+                    WordOperation::BitwiseAnd | WordOperation::BitwiseOr
+                ) && view_of(lowerer, right_handle) == Some(left)
                 {
                     left_value.clone()
                 } else {
@@ -825,7 +962,10 @@ fn lower_block_instructions(
                 };
                 // Resolve all flag inputs against the pre-write versions, even for
                 // an in-place operation or an aliased three-register destination.
-                let result = if flag_slots.is_some() || zf_slot.is_some() || chains.live() {
+                let writes_status = contract.flags_data_flow == AsmFlagsDataFlow::ArithmeticResult;
+                let result = if writes_status
+                    && (flag_slots.is_some() || zf_slot.is_some() || chains.live())
+                {
                     let slot = lowerer
                         .scope
                         .push_local(carrier, None, "asm#arithmetic_result");
@@ -837,23 +977,25 @@ fn lower_block_instructions(
                 } else {
                     result
                 };
-                if flag_slots.is_some() && effects.undefined != 0 {
+                if writes_status && flag_slots.is_some() && effects.undefined != 0 {
                     return Err(reject(
                         lowerer.machine_id,
                         instr_source,
-                        "cannot snapshot undefined auxiliary carry after test",
+                        "cannot snapshot undefined auxiliary carry after test or logical instruction",
                     ));
                 }
-                ArithmeticResult {
-                    operation: form.operation,
-                    target: left.target(),
-                    bits,
-                    left: left_value,
-                    right: right_value,
-                    result: result.clone(),
-                    source: instr_source,
+                if writes_status {
+                    ArithmeticResult {
+                        operation: form.operation,
+                        target: left.target(),
+                        bits,
+                        left: left_value,
+                        right: right_value,
+                        result: result.clone(),
+                        source: instr_source,
+                    }
+                    .publish(&flags, out);
                 }
-                .publish(&flags, out);
                 if let Some(view) = destination {
                     out.push(register_slots.write(view, result, instr_source));
                 }

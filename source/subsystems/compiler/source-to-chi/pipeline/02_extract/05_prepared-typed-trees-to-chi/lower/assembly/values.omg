@@ -119,6 +119,10 @@ public machine source(
 {
     let row: |plan|::Row = |plan|::read(@program.types.assembly, handle);
     let value: u32 = match {
+        expected == |types|::TYPE_U8 && (row in |plan|::Row::Integer) && row.carrier == expected && row.value <= 1 ->
+            |ir|::append_inst(program, block.id, |ir|::OP_CONST_UINT, expected, 0, 0, row.value),
+        (expected == |types|::TYPE_U8 || expected == |types|::TYPE_U16) && ((row in |plan|::Row::Dereference) || (row in |plan|::Row::Element)) ->
+            read_place(program, typed, block, frame, row, expected),
         expected != |types|::TYPE_U32 && expected != |types|::TYPE_U64 -> |ir|::VALUE_NONE,
         _ ->
             match row {

@@ -3,6 +3,7 @@ use {checked_program}/checked_program_verdict.omg as verdict;
 use {compiler_foundation}/language-core/machine/scratch_registers.omg as registers;
 use {system}/virtual_memory/dynamic_buffer.omg as buffer;
 use scalar.omg;
+use {compiler_foundation}/language-core/machine/inline_assembly.omg as catalog;
 use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {lowered_program_names}/assembly_contracts.omg as plan;
@@ -40,11 +41,24 @@ machine expect_word(
     let output: |scalar|::Value = |scalar|::calculate(kind, left, right, false);
     let image: |scalar|::Value = |scalar|::flags(kind, left, right, output, false);
     require_true(output.carrier == carrier && output.minimum == result && output.maximum == result);
-    let mask: u64 = match kind in |plan|::Arithmetic::Test {
+    let mask: u64 = match (kind in |plan|::Arithmetic::Test) || (kind in |plan|::Arithmetic::Logical) {
         true -> 0x8c5u64,
         false -> 0x8d5u64
     };
     require_true(image.mask == mask && image.bits == expected_flags);
+}
+
+public machine test_condition_flags_and_unsigned_polarity()
+    satisfies AssemblyTests::run
+    crashes? Trap
+{
+    require_true(|catalog|::condition_value(|catalog|::TEST_SIGNED_LESS, 128u64));
+    require_true(!|catalog|::condition_value(|catalog|::TEST_SIGNED_LESS, 2176u64));
+    require_true(|catalog|::condition_value(|catalog|::TEST_SIGNED_LESS_EQUAL, 64u64));
+    require_true(|catalog|::condition_value(|catalog|::TEST_BELOW_EQUAL, 1u64));
+    require_true(!|catalog|::condition_value(|catalog|::TEST_LOWER_SAME, 1u64));
+    require_true(|catalog|::condition_value(|catalog|::TEST_LOWER_SAME, 65u64));
+    require_true(|catalog|::condition_inputs(99u16) == 0);
 }
 
 public machine test_arithmetic_flags_and_word_wrap()
@@ -56,6 +70,9 @@ public machine test_arithmetic_flags_and_word_wrap()
     expect_word(|types|::TYPE_U32, |plan|::Arithmetic::Subtract, 1, 1, 0, 68);
     expect_word(|types|::TYPE_U32, |plan|::Arithmetic::Subtract, 0, 1, 4294967295, 149);
     expect_word(|types|::TYPE_U32, |plan|::Arithmetic::Compare, 2147483648, 1, 2147483647, 2068);
+    expect_word(|types|::TYPE_U32, |plan|::Arithmetic::Logical { operation: |ir|::OP_BIT_OR }, 10, 5, 15, 4);
+    expect_word(|types|::TYPE_U64, |plan|::Arithmetic::Logical { operation: |ir|::OP_BIT_XOR }, 15, 15, 0, 68);
+    expect_word(|types|::TYPE_U32, |plan|::Arithmetic::Logical { operation: |ir|::OP_BIT_AND }, 12, 3, 0, 68);
     expect_word(|types|::TYPE_U32, |plan|::Arithmetic::Test, 1, 2, 0, 68);
     expect_word(|types|::TYPE_U64, |plan|::Arithmetic::Add, 18446744073709551615u64, 1, 0, 85);
     expect_word(|types|::TYPE_U64, |plan|::Arithmetic::Add, 9223372036854775807u64, 1, 9223372036854775808u64, 2196);
@@ -200,7 +217,17 @@ machine countdown(
     _ = append(@mutable program, |plan|::Row::Move { destination: incoming, source: seed });
     let counter: u32 = append(@mutable program, register);
     let decrement: u32 = append(@mutable program, |plan|::Row::Integer { value: step, carrier: |types|::TYPE_U32 });
-    _ = append(@mutable program, |plan|::Row::Calculate { chain: 0, kind: |plan|::Arithmetic::Subtract, destination: counter, left: counter, right: decrement });
+    _ = append(
+        @mutable program,
+        |plan|::Row::Calculate {
+            writes_flags: true,
+            chain: 0,
+            kind: |plan|::Arithmetic::Subtract,
+            destination: counter,
+            left: counter,
+            right: decrement
+        }
+    );
     let observed: u32 = append(@mutable program, register);
     let literal: u32 = append(@mutable program, |plan|::Row::Integer { value: expected, carrier: |types|::TYPE_U32 });
     let equality: u32 = append(@mutable program, |plan|::Row::Binary { operation: |ir|::OP_EQ, left: observed, right: literal });
@@ -227,7 +254,7 @@ machine countdown(
             first: counter,
             limit: observed,
             ranking: rank,
-            exit: |plan|::Exit::Branch { when_zero: false, taken: 2, adjacent: 3 }
+            exit: |plan|::Exit::Branch { test: 0u16, when_set: false, taken: 2, adjacent: 3 }
         }
     ));
     require_true(|plan|::fill(
@@ -299,4 +326,11 @@ public machine test_carry_inputs_and_product_halves()
     require_true(sum.maximum == 0 && (merged.bits & 2113u64) == 2113u64);
     let joined: |scalar|::Value = |scalar|::join(merged, equal, false);
     require_true((joined.mask & 2049u64) == 0);
+    let unchanged: |scalar|::Value = |scalar|::shift_status(merged, false, 0);
+    require_true(unchanged.bits == merged.bits && unchanged.defined_status == merged.defined_status);
+    let rotated: |scalar|::Value = |scalar|::shift_status(merged, true, 1);
+    require_true((rotated.bits & 64u64) == 64u64 && (rotated.defined_status & 2049u16) == 2049u16);
+    let shifted: |scalar|::Value = |scalar|::shift_status(merged, false, 2);
+    let partial: |scalar|::Value = |scalar|::join(shifted, rotated, false);
+    require_true((partial.defined_status & 2048u16) == 0 && (partial.defined_status & 65u16) == 65u16);
 }

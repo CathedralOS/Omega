@@ -11,6 +11,7 @@ use {compiler_foundation}/language-core/machine/inline_assembly.omg as catalog;
 use lower/authored_assembly_lower.omg as hardware;
 use lower/assembly/values.omg;
 use lower/assembly/flags.omg;
+use lower/assembly/transform.omg;
 
 // Discover the largest view before binding inputs. Allocation must not
 // depend on which spelling the source happens to use first.
@@ -66,6 +67,41 @@ machine allocate(
     ok
 }
 
+// Reserve only the bits consumed by branches and incoming carries.
+machine reserve_status(
+    program: @mutable |ir|::LoweredProgram,
+    frame: @mutable |hardware|::AsmRegisterState,
+    mask: u64
+) -> bool8
+    reaches |memory|::OsPageMemory
+{
+    match (mask & 1u64) != 0 && frame.carry_local == 0 {
+        true -> {
+            frame.carry_local = |ir|::append_local(program, 0, |types|::TYPE_U64, false, true);
+        },
+        false -> {}
+    };
+    match (mask & 4u64) != 0 && frame.parity_local == 0 {
+        true -> {
+            frame.parity_local = |ir|::append_local(program, 0, |types|::TYPE_U64, false, true);
+        },
+        false -> {}
+    };
+    match (mask & 128u64) != 0 && frame.sign_local == 0 {
+        true -> {
+            frame.sign_local = |ir|::append_local(program, 0, |types|::TYPE_U64, false, true);
+        },
+        false -> {}
+    };
+    match (mask & 2048u64) != 0 && frame.overflow_local == 0 {
+        true -> {
+            frame.overflow_local = |ir|::append_local(program, 0, |types|::TYPE_U64, false, true);
+        },
+        false -> {}
+    };
+    mask != 0 && |ir|::is_ok(program)
+}
+
 // Bind the explicit register inputs in the parameter block. A jump to
 // the first instruction block must never re-evaluate an initializer.
 machine reserve(
@@ -101,6 +137,14 @@ machine reserve(
         false -> {
             let row: |plan|::Row = |plan|::read(@program.types.assembly, cursor);
             let valid: bool8 = match row {
+                |plan|::Row::Block { exit,.. } ->
+                    match exit {
+                        |plan|::Exit::Branch { test,.. } -> reserve_status(program, frame, |catalog|::condition_inputs(test)),
+                        |plan|::Exit::Missing -> false,
+                        |plan|::Exit::Jump { .. } -> true,
+                        |plan|::Exit::ReturnRegister { .. } -> true,
+                        |plan|::Exit::Return -> true
+                    },
                 |plan|::Row::Register { view } -> |registers|::valid_view(view) && allocate(program, frame, |registers|::parent(view)),
                 |plan|::Row::Initialize { destination, source } -> {
                     let target: |plan|::Row = |plan|::read(@program.types.assembly, destination);
@@ -122,22 +166,16 @@ machine reserve(
                         _ -> false
                     }
                 },
+                |plan|::Row::Select { test,.. } -> reserve_status(program, frame, |catalog|::condition_inputs(test)),
+                |plan|::Row::NarrowTransfer { .. } -> true,
+                |plan|::Row::Transform { writes_flags,.. } -> {
+                    frame.has_flag_producer = frame.has_flag_producer || writes_flags;
+                    true
+                },
                 |plan|::Row::Product { .. } -> true,
-                |plan|::Row::Calculate { chain,.. } -> {
-                    match chain == 1u64 && frame.carry_local == 0 {
-                        true -> {
-                            frame.carry_local = |ir|::append_local(program, 0, |types|::TYPE_U64, false, true);
-                        },
-                        false -> {}
-                    };
-                    match chain == 2048u64 && frame.overflow_local == 0 {
-                        true -> {
-                            frame.overflow_local = |ir|::append_local(program, 0, |types|::TYPE_U64, false, true);
-                        },
-                        false -> {}
-                    };
-                    frame.has_flag_producer = true;
-                    chain == 0 || chain == 1 || chain == 2048
+                |plan|::Row::Calculate { chain, writes_flags,.. } -> {
+                    frame.has_flag_producer = frame.has_flag_producer || writes_flags;
+                    chain == 0 || ((chain == 1 || chain == 2048) && reserve_status(program, frame, chain))
                 },
                 // Only register bindings and flag producers require scratch locals.
                 |plan|::Row::Parameter { .. } -> true,
@@ -191,15 +229,8 @@ public machine prepare(
                 true -> collect_widths(program, frame, first as u32, limit),
                 false -> {}
             };
-            first <= limit as u64 && first <= 4294967295u64 && (limit as u64) <= program.types.assembly.length +| 1 && reserve(
-                program,
-                typed,
-                entry,
-                frame,
-                first as u32,
-                limit,
-                false
-            )
+            graph +| 1u32 <= limit && first <= limit as u64 && first <= 4294967295u64 && (limit as u64) <= program.types.assembly.length +| 1
+                && reserve(program, typed, entry, frame, graph +| 1u32, limit, false)
         },
         _ -> false
     };
@@ -207,6 +238,54 @@ public machine prepare(
         true -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, graph),
         false -> {}
     };
+}
+
+// Place reads and writes retain their declared type. Widen only after the
+// read, and mask before the narrowing store so no checked cast can trap.
+machine narrow_transfer(
+    program: @mutable |ir|::LoweredProgram,
+    typed: @|typing|::TypedSyntaxSideTable,
+    body: |values|::Block,
+    frame: @mutable |hardware|::AsmRegisterState,
+    access: u16,
+    carrier: u32,
+    register: u32,
+    place: u32
+) -> bool8
+    reaches |memory|::OsPageMemory
+{
+    let word: u32 = |values|::carrier(program, typed, body, |plan|::read(@program.types.assembly, register));
+    let top: u64 = match carrier {
+        |types|::TYPE_U8 -> 128u64,
+        |types|::TYPE_U16 -> 32768u64,
+        |types|::TYPE_U32 -> 2147483648u64,
+        _ -> 0u64
+    };
+    let valid: bool8 = match {
+        top == 0 || word == 0 -> false,
+        access == |catalog|::MEMORY_STORE_LOW -> {
+            let value: u32 = |values|::source(program, typed, body, frame, register, word);
+            let mask: u32 = |flags|::constant(program, body.id, word, (top +% top) -% 1u64);
+            let low: u32 = |flags|::word(program, body.id, word, |ir|::OP_BIT_AND, value, mask);
+            let narrowed: u32 = |ir|::append_inst(program, body.id, |ir|::OP_CAST, carrier, low, 0, 0);
+            value != 0 && narrowed != 0 && |values|::store(program, typed, body, frame, place, carrier, narrowed)
+        },
+        access == |catalog|::MEMORY_ZERO_EXTEND || access == |catalog|::MEMORY_SIGN_EXTEND -> {
+            let source: u32 = |values|::source(program, typed, body, frame, place, carrier);
+            let extended: u32 = |ir|::append_inst(program, body.id, |ir|::OP_CAST, word, source, 0, 0);
+            let result: u32 = match access == |catalog|::MEMORY_SIGN_EXTEND {
+                false -> extended,
+                true -> {
+                    let sign: u32 = |flags|::constant(program, body.id, word, top);
+                    let biased: u32 = |flags|::word(program, body.id, word, |ir|::OP_BIT_XOR, extended, sign);
+                    |flags|::word(program, body.id, word, |ir|::OP_SUB, biased, sign)
+                }
+            };
+            source != 0 && result != 0 && |values|::store(program, typed, body, frame, register, word, result)
+        },
+        _ -> false
+    };
+    valid
 }
 
 machine transfer(
@@ -286,12 +365,44 @@ machine product(
     ok
 }
 
+machine select_word(
+    program: @mutable |ir|::LoweredProgram,
+    typed: @|typing|::TypedSyntaxSideTable,
+    body: |values|::Block,
+    frame: @mutable |hardware|::AsmRegisterState,
+    test: u16,
+    destination: u32,
+    on_set: u32,
+    on_clear: u32
+) -> bool8
+    reaches |memory|::OsPageMemory
+{
+    let carrier: u32 = |values|::carrier(program, typed, body, |plan|::read(@program.types.assembly, destination));
+    let left: u32 = |values|::source(program, typed, body, frame, on_set, carrier);
+    let right: u32 = |values|::source(program, typed, body, frame, on_clear, carrier);
+    let condition: u32 = |flags|::predicate(program, body.id, frame, test);
+    let valid: bool8 = match left != 0 && right != 0 && condition != 0 && (carrier == |types|::TYPE_U8 || carrier == |types|::TYPE_U32 || carrier == |types|::TYPE_U64) {
+        false -> false,
+        true -> {
+            let bit: u32 = |ir|::append_inst(program, body.id, |ir|::OP_CAST, carrier, condition, 0, 0);
+            let zero: u32 = |flags|::constant(program, body.id, carrier, 0);
+            let mask: u32 = |flags|::word(program, body.id, carrier, |ir|::OP_SUB, zero, bit);
+            let difference: u32 = |flags|::word(program, body.id, carrier, |ir|::OP_BIT_XOR, left, right);
+            let selected: u32 = |flags|::word(program, body.id, carrier, |ir|::OP_BIT_AND, difference, mask);
+            let result: u32 = |flags|::word(program, body.id, carrier, |ir|::OP_BIT_XOR, right, selected);
+            result != 0 && |values|::store(program, typed, body, frame, destination, carrier, result)
+        }
+    };
+    valid
+}
+
 machine calculate(
     program: @mutable |ir|::LoweredProgram,
     typed: @|typing|::TypedSyntaxSideTable,
     body: |values|::Block,
     frame: @mutable |hardware|::AsmRegisterState,
     kind: |plan|::Arithmetic,
+    writes_flags: bool8,
     chain: u64,
     destination: u32,
     left: u32,
@@ -307,9 +418,10 @@ machine calculate(
         |plan|::Arithmetic::Add -> |ir|::OP_ADD,
         |plan|::Arithmetic::Subtract -> |ir|::OP_SUB,
         |plan|::Arithmetic::Compare -> |ir|::OP_SUB,
+        |plan|::Arithmetic::Logical { operation as opcode } -> opcode,
         |plan|::Arithmetic::Test -> |ir|::OP_BIT_AND
     };
-    let policy: u64 = match kind in |plan|::Arithmetic::Test {
+    let policy: u64 = match (kind in |plan|::Arithmetic::Test) || (kind in |plan|::Arithmetic::Logical) {
         true -> 0u64,
         false -> 1u64
     };
@@ -318,17 +430,8 @@ machine calculate(
         true -> {
             let partial: u32 = |ir|::append_inst(program, body.id, operation, carrier, first, second, policy);
             let result: u32 = |flags|::accumulate(program, body.id, carrier, frame, chain, partial);
-            result != 0 && (destination == 0 || |values|::store(program, typed, body, frame, destination, carrier, result)) && |flags|::produce(
-                program,
-                body.id,
-                carrier,
-                frame,
-                kind,
-                chain,
-                first,
-                second,
-                result
-            )
+            result != 0 && (destination == 0 || |values|::store(program, typed, body, frame, destination, carrier, result)) && (!writes_flags
+                || |flags|::produce(program, body.id, carrier, frame, kind, chain, first, second, result))
         }
     };
     valid
@@ -374,8 +477,13 @@ machine effects(
             let valid: bool8 = match row {
                 |plan|::Row::Move { destination, source } -> transfer(program, typed, body, frame, destination, source),
                 |plan|::Row::Product { high, low, left, right } -> product(program, typed, body, frame, high, low, left, right),
-                |plan|::Row::Calculate { kind, chain, destination, left, right } ->
-                    calculate(program, typed, body, frame, kind, chain, destination, left, right),
+                |plan|::Row::NarrowTransfer { access, carrier, register, place } ->
+                    narrow_transfer(program, typed, body, frame, access, carrier, register, place),
+                |plan|::Row::Transform { operation, writes_flags, destination, input, other } ->
+                    |transform|::emit(program, typed, body, frame, operation, writes_flags, destination, input, other),
+                |plan|::Row::Select { test, destination, on_set, on_clear } -> select_word(program, typed, body, frame, test, destination, on_set, on_clear),
+                |plan|::Row::Calculate { kind, writes_flags, chain, destination, left, right } ->
+                    calculate(program, typed, body, frame, kind, writes_flags, chain, destination, left, right),
                 |plan|::Row::Snapshot { destination } -> {
                     let image: u32 = |flags|::snapshot(program, body.id, frame);
                     |values|::store(program, typed, body, frame, destination, |types|::TYPE_U64, image)
@@ -463,12 +571,21 @@ public machine block(
         |plan|::Exit::ReturnRegister { .. } -> |hardware|::AsmBlockExit { kind: |hardware|::ASM_EXIT_RETURN, .. },
         |plan|::Exit::Return -> |hardware|::AsmBlockExit { kind: |hardware|::ASM_EXIT_RETURN, .. },
         |plan|::Exit::Jump { target } -> |hardware|::AsmBlockExit { kind: |hardware|::ASM_EXIT_JUMP, target_offset: target, .. },
-        |plan|::Exit::Branch { when_zero, taken,.. } ->
-            |hardware|::AsmBlockExit {
-                kind: |hardware|::ASM_EXIT_ZERO_FLAG,
-                target_offset: taken,
-                when_set: when_zero
-            },
+        |plan|::Exit::Branch { test, when_set, taken,.. } -> {
+            let condition: u32 = |flags|::predicate(program, block_id, frame, test);
+            match condition == 0 {
+                true -> {
+                    |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, offset);
+                    |hardware|::fallthrough_exit()
+                },
+                false -> |hardware|::AsmBlockExit {
+                        kind: |hardware|::ASM_EXIT_ZERO_FLAG,
+                        target_offset: taken,
+                        when_set: when_set,
+                        condition_value: condition
+                    }
+            }
+        },
         |plan|::Exit::Missing -> {
             |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, offset);
             |hardware|::fallthrough_exit()

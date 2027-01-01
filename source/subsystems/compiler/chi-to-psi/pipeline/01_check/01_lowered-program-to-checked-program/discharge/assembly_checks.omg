@@ -658,12 +658,12 @@ machine edges(
                         },
                         |plan|::Exit::Jump { target } ->
                             block.terminator_kind == |ir|::TERM_JUMP && target != 0u32 && (block.term_target_true as u64) == (entry as u64) +| (target as u64),
-                        |plan|::Exit::Branch { when_zero, taken, adjacent } -> {
-                            let yes: u32 = match when_zero {
+                        |plan|::Exit::Branch { when_set, taken, adjacent,.. } -> {
+                            let yes: u32 = match when_set {
                                 true -> taken,
                                 false -> adjacent
                             };
-                            let no: u32 = match when_zero {
+                            let no: u32 = match when_set {
                                 true -> adjacent,
                                 false -> taken
                             };

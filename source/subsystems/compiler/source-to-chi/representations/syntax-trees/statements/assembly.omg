@@ -4,6 +4,7 @@ use {system}/virtual_memory/dynamic_buffer.omg;
 // Register interpretation and target instruction checks belong downstream.
 use names/identifiers.omg;
 use {compiler_foundation}/language-core/machine/inline_assembly.omg as catalog;
+use {compiler_foundation}/language-core/machine/scratch_registers.omg as registers;
 use storage/relocation.omg;
 
 public data AuthoredAssembly [copy] {
@@ -68,9 +69,13 @@ public machine identify(
     let end: u64 = item.mnemonic.source_span.span.end as u64;
     let first: u64 = item.condition.source_span.span.start as u64;
     let last: u64 = item.condition.source_span.span.end as u64;
+    let count: u32 = match item.operands {
+        AssemblyOperands::Expressions { handles } -> handles.count,
+        AssemblyOperands::Transition { .. } -> 0u32
+    };
     let result: |catalog|::AsmCatalogEntry = match {
         item.mnemonic.kind != |identifiers|::IDENT_KIND_SOURCE_BACKED || start >= end || end > source.length -> |catalog|::AsmCatalogEntry { .. },
-        item.condition.kind == |identifiers|::IDENT_KIND_MISSING -> |catalog|::asm_catalog_entry(@source[start..end]),
+        item.condition.kind == |identifiers|::IDENT_KIND_MISSING -> |catalog|::resolve_asm_form(@source[start..end], count),
         item.condition.kind != |identifiers|::IDENT_KIND_SOURCE_BACKED || item.condition.source_gen != item.mnemonic.source_gen || first >= last || last > source.length ->
             |catalog|::AsmCatalogEntry { .. },
         _ -> |catalog|::conditional_form(@source[start..end], @source[first..last])
@@ -88,7 +93,26 @@ public machine walks_expressions(
 {
     let shape: u8 = item.form.contract.shape;
     item.mnemonic.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && item.mnemonic.source_gen == generation && item.form.entry_kind == |catalog|::ASM_CATALOG_CONTRACT
-        && shape != |catalog|::ASM_SHAPE_JUMP_STATE && shape != |catalog|::ASM_SHAPE_JUMP_ZERO_FLAG && shape != |catalog|::ASM_SHAPE_MEMORY_FENCE
+        && shape != |catalog|::ASM_SHAPE_JUMP_STATE && shape != |catalog|::ASM_SHAPE_CONDITIONAL_JUMP && shape != |catalog|::ASM_SHAPE_MEMORY_FENCE
+}
+
+// ARM condition codes are tokens. Walk the register prefix while keeping
+// the complete operand span available to instruction validation.
+public machine value_operands(
+    item: Instruction,
+    handles: |relocation|::PageHandleSpan
+) -> |relocation|::PageHandleSpan
+    reaches none
+{
+    let shape: u8 = item.form.contract.shape;
+    mutable values: |relocation|::PageHandleSpan = handles;
+    match shape == |catalog|::ASM_SHAPE_CONDITIONAL_SELECT || (shape == |catalog|::ASM_SHAPE_CONDITIONAL_SET && item.form.contract.target == |registers|::ASM_TARGET_AARCH64) {
+        true -> {
+            values.count = handles.count -| 1u32;
+        },
+        false -> {}
+    };
+    values
 }
 
 // File-local ranges use the same one-based handles as the statement page.

@@ -74,6 +74,21 @@ machine expect_parse_error(
     check(|source_syntax|::parse_text(source, parsed_text) in |source_syntax|::ParseResult::Parse);
 }
 
+public machine test_registers_are_values_and_condition_codes_are_tokens()
+    satisfies AssemblyTests::run
+    crashes? Trap
+{
+    mutable file: |source_syntax|::ParsedText = create_parsed_text();
+    expect_parse_complete(@mutable file, "asm machine pick() { csel w0, w1, w0, lo; cset w2, ne; }");
+    let choice: |assembly|::Instruction = |assembly|::asm_instructions_get(@file.roots.tables.statements.assembly, 0);
+    let bit: |assembly|::Instruction = |assembly|::asm_instructions_get(@file.roots.tables.statements.assembly, 1);
+    let inputs: |spans|::PageHandleSpan = expressions_of(choice);
+    let result: |spans|::PageHandleSpan = expressions_of(bit);
+    check(inputs.count == 4 && |assembly|::value_operands(choice, inputs).count == 3);
+    check(result.count == 2 && |assembly|::value_operands(bit, result).count == 1);
+    |source_syntax|::parsed_text_release(move file);
+}
+
 public machine test_jump_targets_share_the_transition_page()
     satisfies AssemblyTests::run
     crashes? Trap
@@ -113,7 +128,7 @@ public machine test_jump_targets_share_the_transition_page()
     let jump: |assembly|::Instruction = |assembly|::asm_instructions_get(@file.roots.tables.statements.assembly, 2);
     let conditional: |assembly|::Instruction = |assembly|::asm_instructions_get(@file.roots.tables.statements.assembly, 3);
     check(jump.form.entry_kind == |catalog|::ASM_CATALOG_CONTRACT && jump.form.contract.shape == |catalog|::ASM_SHAPE_JUMP_STATE);
-    check(conditional.form.entry_kind == |catalog|::ASM_CATALOG_CONTRACT && conditional.form.contract.shape == |catalog|::ASM_SHAPE_JUMP_ZERO_FLAG);
+    check(conditional.form.entry_kind == |catalog|::ASM_CATALOG_CONTRACT && conditional.form.contract.shape == |catalog|::ASM_SHAPE_CONDITIONAL_JUMP);
     check(conditional.form.contract.shape_payload == 1 && !|assembly|::walks_expressions(conditional, conditional.mnemonic.source_gen));
     |source_syntax|::parsed_text_release(move file);
 }

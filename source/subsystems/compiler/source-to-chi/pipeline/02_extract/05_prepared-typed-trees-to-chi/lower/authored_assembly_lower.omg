@@ -63,6 +63,7 @@ public data AsmBlockExit [copy] {
     kind: u8;
     target_offset: u32;
     when_set: bool8;
+    condition_value: u32;
 }
 
 public data AsmRegisterState [copy] {
@@ -75,6 +76,8 @@ public data AsmRegisterState [copy] {
     service: u32;
     carry_local: u32;
     overflow_local: u32;
+    sign_local: u32;
+    parity_local: u32;
     flags_image: u32;
     flags_mask: u32;
     zf_local: u32;
@@ -201,6 +204,8 @@ public machine empty_register_state(
         service: 0,
         carry_local: 0,
         overflow_local: 0,
+        sign_local: 0,
+        parity_local: 0,
         flags_image: 0,
         flags_mask: 0,
         zf_local: |lowered_program|::LOCAL_NONE,
@@ -215,6 +220,7 @@ public machine fallthrough_exit(
     AsmBlockExit {
         kind: ASM_EXIT_FALLTHROUGH,
         target_offset: 0u32,
+        condition_value: 0,
         when_set: false
     }
 }
@@ -283,7 +289,7 @@ public machine assembly_source_operand_mask(
                                 }
                             }
                         },
-                        shape == |inline_asm|::ASM_SHAPE_CHECKED_RETURN || shape == |inline_asm|::ASM_SHAPE_JUMP_STATE || shape == |inline_asm|::ASM_SHAPE_JUMP_ZERO_FLAG || shape == |inline_asm|::ASM_SHAPE_HALT || shape == |inline_asm|::ASM_SHAPE_SWAP_GS_BASE || shape == |inline_asm|::ASM_SHAPE_MEMORY_FENCE || shape == |inline_asm|::ASM_SHAPE_INTERRUPT_CONTROL || shape == |inline_asm|::ASM_SHAPE_FLAGS_SNAPSHOT || shape == |inline_asm|::ASM_SHAPE_TIME_STAMP_COUNTER_READ || shape == |inline_asm|::ASM_SHAPE_CONTROL_REGISTER_READ || shape == |inline_asm|::ASM_SHAPE_SYSTEM_REGISTER_READ || shape == |inline_asm|::ASM_SHAPE_SCHEDULING_HINT ->
+                        shape == |inline_asm|::ASM_SHAPE_CHECKED_RETURN || shape == |inline_asm|::ASM_SHAPE_JUMP_STATE || shape == |inline_asm|::ASM_SHAPE_CONDITIONAL_JUMP || shape == |inline_asm|::ASM_SHAPE_HALT || shape == |inline_asm|::ASM_SHAPE_SWAP_GS_BASE || shape == |inline_asm|::ASM_SHAPE_MEMORY_FENCE || shape == |inline_asm|::ASM_SHAPE_INTERRUPT_CONTROL || shape == |inline_asm|::ASM_SHAPE_FLAGS_SNAPSHOT || shape == |inline_asm|::ASM_SHAPE_TIME_STAMP_COUNTER_READ || shape == |inline_asm|::ASM_SHAPE_CONTROL_REGISTER_READ || shape == |inline_asm|::ASM_SHAPE_SYSTEM_REGISTER_READ || shape == |inline_asm|::ASM_SHAPE_SCHEDULING_HINT ->
                             0u8,
                         // These shapes have no ordinary hardware emitter here.
                         shape == |inline_asm|::ASM_SHAPE_INSTRUCTION_SERIALIZATION || shape == |inline_asm|::ASM_SHAPE_CACHE_OPERATION || shape == |inline_asm|::ASM_SHAPE_DESCRIPTOR_TABLE_LOAD || shape == |inline_asm|::ASM_SHAPE_PRIVILEGE_EXIT || shape == |inline_asm|::ASM_SHAPE_PACKED_INTEGER || shape == |inline_asm|::ASM_SHAPE_DERIVED_EXIT ->
@@ -498,7 +504,7 @@ public machine allocate_implicit_registers(
                                                 reg_state.has_flag_producer = true;
                                             },
                                             false ->
-                                                match shape == |inline_asm|::ASM_SHAPE_JUMP_ZERO_FLAG {
+                                                match shape == |inline_asm|::ASM_SHAPE_CONDITIONAL_JUMP {
                                                     true -> {
                                                         $needs_zf = true;
                                                     },
@@ -605,7 +611,7 @@ public machine graph_needs_cfg_blocks(
                             true -> {
                                 let catalog: |inline_asm|::AsmCatalogEntry = instruction.form;
                                 catalog.entry_kind == |inline_asm|::ASM_CATALOG_CONTRACT && (catalog.contract.shape == |inline_asm|::ASM_SHAPE_JUMP_STATE
-                                    || catalog.contract.shape == |inline_asm|::ASM_SHAPE_JUMP_ZERO_FLAG || catalog.contract.shape == |inline_asm|::ASM_SHAPE_CHECKED_RETURN)
+                                    || catalog.contract.shape == |inline_asm|::ASM_SHAPE_CONDITIONAL_JUMP || catalog.contract.shape == |inline_asm|::ASM_SHAPE_CHECKED_RETURN)
                             }
                         }
                 };
@@ -1183,6 +1189,7 @@ public machine emit_asm_instruction(
                         true -> AsmBlockExit {
                                 kind: ASM_EXIT_JUMP,
                                 target_offset: target_offset,
+                                condition_value: 0,
                                 when_set: false
                             },
                         false -> {
@@ -1301,7 +1308,12 @@ machine emit_contract_instruction(
     let outcome: AsmBlockExit = match {
         shape == |inline_asm|::ASM_SHAPE_CHECKED_RETURN ->
             match operands.count == 0u32 {
-                true -> AsmBlockExit { kind: ASM_EXIT_RETURN, target_offset: 0u32, when_set: false },
+                true -> AsmBlockExit {
+                        kind: ASM_EXIT_RETURN,
+                        target_offset: 0u32,
+                        condition_value: 0,
+                        when_set: false
+                    },
                 false -> {
                     |lowered_program|::record_refusal(
                         program,
@@ -1322,6 +1334,7 @@ machine emit_contract_instruction(
                 true -> AsmBlockExit {
                         kind: ASM_EXIT_JUMP,
                         target_offset: target_offset,
+                        condition_value: 0,
                         when_set: false
                     },
                 false -> {
@@ -1336,15 +1349,16 @@ machine emit_contract_instruction(
                 }
             }
         },
-        shape == |inline_asm|::ASM_SHAPE_JUMP_ZERO_FLAG -> {
+        shape == |inline_asm|::ASM_SHAPE_CONDITIONAL_JUMP -> {
             let target_offset: u32 = match operands.count == 1u32 {
                 true -> |assembly_operands|::resolve_block_label_offset(tables, graph_blocks, operand_handle_at(tables, operands, 0u32), generation),
                 false -> 0u32
             };
-            match target_offset != 0u32 && reg_state.zf_local != |lowered_program|::LOCAL_NONE && reg_state.has_flag_producer {
+            match contract.shape_payload <= 1u16 && target_offset != 0u32 && reg_state.zf_local != |lowered_program|::LOCAL_NONE && reg_state.has_flag_producer {
                 true -> AsmBlockExit {
                         kind: ASM_EXIT_ZERO_FLAG,
                         target_offset: target_offset,
+                        condition_value: 0,
                         when_set: contract.shape_payload != 0u16
                     },
                 false -> {
@@ -1834,7 +1848,8 @@ machine emit_arithmetic_instruction(
     };
     // The direct embedded route has no checked graph for implicit inputs,
     // multi-output writes or carry dependencies. Refuse before emitting SSA.
-    let direct: bool8 = form.operation == |inline_asm|::ASM_WORD_ADD || form.operation == |inline_asm|::ASM_WORD_SUBTRACT || form.operation == |inline_asm|::ASM_WORD_BIT_AND;
+    let logical: bool8 = form.operation == |inline_asm|::ASM_WORD_BIT_AND || form.operation == |inline_asm|::ASM_WORD_BIT_XOR || form.operation == |inline_asm|::ASM_WORD_BIT_OR;
+    let direct: bool8 = form.operation == |inline_asm|::ASM_WORD_ADD || form.operation == |inline_asm|::ASM_WORD_SUBTRACT || logical;
     match !form.valid || !direct || operands.count != expected_arity {
         true ->
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span.start as u64, span.end as u64, operands.count),
@@ -1873,6 +1888,7 @@ machine emit_arithmetic_instruction(
                     let right_reg: |scratch_regs|::ScratchRegisterResult = |assembly_operands|::bare_scratch_slot_at(tables, right_handle, generation);
                     let same_reg_test: bool8 = form.operation == |inline_asm|::ASM_WORD_BIT_AND && right_reg.found && right_reg.slot == left_reg.slot;
                     let right_val: u32 = match {
+                        logical && left_reg.target == |scratch_regs|::ASM_TARGET_AARCH64 && !right_reg.found -> |lowered_program|::VALUE_NONE,
                         !valid_word_source(left_reg.wide, program, left_reg.target, right_reg, right_pre) -> |lowered_program|::VALUE_NONE,
                         same_reg_test -> left_val,
                         _ -> resolve_source_value(tables, resolved, block_id, local_start, right_handle, right_pre, carrier, reg_state, generation, program)
@@ -1899,6 +1915,10 @@ machine emit_arithmetic_instruction(
                                         right_val,
                                         ARITH_POLICY_WRAPPING
                                     ),
+                                form.operation == |inline_asm|::ASM_WORD_BIT_XOR ->
+                                    |lowered_program|::append_inst(program, block_id, |lowered_program|::OP_BIT_XOR, carrier, left_val, right_val, 0u64),
+                                form.operation == |inline_asm|::ASM_WORD_BIT_OR ->
+                                    |lowered_program|::append_inst(program, block_id, |lowered_program|::OP_BIT_OR, carrier, left_val, right_val, 0u64),
                                 form.operation == |inline_asm|::ASM_WORD_BIT_AND ->
                                     |lowered_program|::append_inst(program, block_id, |lowered_program|::OP_BIT_AND, carrier, left_val, right_val, 0u64),
                                 form.operation == |inline_asm|::ASM_WORD_SUBTRACT ->
@@ -1924,7 +1944,8 @@ machine emit_arithmetic_instruction(
                                     ),
                                 false -> {}
                             };
-                            match reg_state.zf_local != |lowered_program|::LOCAL_NONE && result_val != |lowered_program|::VALUE_NONE {
+                            match contract.flags_data_flow == |inline_asm|::ASM_FLAGS_FLOW_ARITHMETIC_RESULT && reg_state.zf_local != |lowered_program|::LOCAL_NONE
+                                    && result_val != |lowered_program|::VALUE_NONE {
                                 true -> {
                                     let zero_value_id: u32 = |lowered_program|::append_inst(
                                         program,
@@ -2688,15 +2709,19 @@ public machine terminate_asm_block(
                         block_exit.kind == ASM_EXIT_ZERO_FLAG && block_exit.target_offset > 0u32 && block_exit.target_offset <= graph_blocks.count && reg_state.zf_local != |lowered_program|::LOCAL_NONE -> {
                             let taken_block: u32 = cfg_block_base +| (block_exit.target_offset - 1u32);
                             let fall_block: u32 = cfg_block_base +| (block_offset +| 1u32);
-                            let zf_val: u32 = |lowered_program|::append_inst(
-                                program,
-                                cur_cfg_block,
-                                |lowered_program|::OP_LOAD_LOCAL,
-                                |typed_table|::TYPE_BOOL,
-                                reg_state.zf_local,
-                                0u32,
-                                0u64
-                            );
+                            let condition: u32 = match block_exit.condition_value != 0 {
+                                true -> block_exit.condition_value,
+                                false ->
+                                    |lowered_program|::append_inst(
+                                        program,
+                                        cur_cfg_block,
+                                        |lowered_program|::OP_LOAD_LOCAL,
+                                        |typed_table|::TYPE_BOOL,
+                                        reg_state.zf_local,
+                                        0u32,
+                                        0u64
+                                    )
+                            };
                             let true_dest: u32 = match block_exit.when_set {
                                 true -> taken_block,
                                 false -> fall_block
@@ -2705,7 +2730,15 @@ public machine terminate_asm_block(
                                 true -> fall_block,
                                 false -> taken_block
                             };
-                            |lowered_program|::set_block_terminator(program, cur_cfg_block, |lowered_program|::TERM_BRANCH, zf_val, 0u32, true_dest, false_dest);
+                            |lowered_program|::set_block_terminator(
+                                program,
+                                cur_cfg_block,
+                                |lowered_program|::TERM_BRANCH,
+                                condition,
+                                0u32,
+                                true_dest,
+                                false_dest
+                            );
                         },
                         _ -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0u64, 0u64, block_offset)
                     },
