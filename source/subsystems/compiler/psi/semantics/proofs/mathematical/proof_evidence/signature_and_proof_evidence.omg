@@ -1,3 +1,4 @@
+use {psi_mathematical_term_arena}/declarations/assumptions.omg;
 use {psi_mathematical_term_arena}/reduction/term_summaries.omg as summaries;
 use typing/inferred_types.omg as types;
 use {psi_mathematical_term_arena}/core/syntax.omg;
@@ -22,6 +23,19 @@ use typing/typing_and_conversion.omg;
 
 public const PROOF_EVIDENCE_OK: u8 = 0u8;
 public const PROOF_EVIDENCE_ERR_INVALID_INDUCTIVE: u8 = |blocks|::INVALID_BLOCK;
+
+public const EXPORT_VERIFY_OK: u8 = 0u8;
+public const EXPORT_VERIFY_ERR_INVALID_ROOT: u8 = 1u8;
+public const EXPORT_VERIFY_ERR_OPAQUE_ROOT: u8 = 2u8;
+public const EXPORT_VERIFY_ERR_CLOSURE_MISMATCH: u8 = 3u8;
+public const EXPORT_VERIFY_ERR_UNGRANTED_ASSUMPTION: u8 = 4u8;
+public const EXPORT_VERIFY_ERR_KERNEL: u8 = 5u8;
+
+public data NamedExportVerificationResult [copy] {
+    status: u8;
+    kernel_status: u8;
+    recomputed_assumptions: u64;
+}
 
 public data SignatureCheckResult [copy] {
     // Only terms retained by checked computation rules survive admission.
@@ -1101,4 +1115,94 @@ public machine quotient_effective(
         proof
     ];
     quotient_family_law(terms, term_len, family, family.scheme.effective, @args[..])
+}
+
+// Independently verifies one named mathematical export root's assumption
+// closure against its stored assumption table and caller-supplied per-root
+// grants. Fails closed on opaque roots, recomputation errors, forged/stripped
+// stored assumption closures, or ungranted assumptions.
+public machine verify_named_export_root_assumptions(
+    nodes: @[|term_reduction|::TermNode],
+    term_len: u32,
+    declarations: @[|term_reduction|::Declaration],
+    root_declaration: u32,
+    stored_assumptions: @[u32],
+    allowed_assumptions: @[u32],
+    seen_terms: @mutable [u64],
+    seen_declarations: @mutable [u64],
+    pending: @mutable [|assumptions|::Root],
+    recomputed_out: @mutable [u32],
+    steps: u64
+) -> NamedExportVerificationResult {
+    let root_slot: u64 = root_declaration as u64;
+    let outcome: NamedExportVerificationResult = match {
+        root_slot >= declarations.length ->
+            NamedExportVerificationResult {
+                status: EXPORT_VERIFY_ERR_INVALID_ROOT,
+                kernel_status: |term_reduction|::KERNEL_ERR_UNKNOWN_DECL,
+                recomputed_assumptions: 0u64
+            },
+        !declarations[root_slot].has_body ->
+            NamedExportVerificationResult {
+                status: EXPORT_VERIFY_ERR_OPAQUE_ROOT,
+                kernel_status: |term_reduction|::KERNEL_OK,
+                recomputed_assumptions: 0u64
+            },
+        pending.length < 1u64 ->
+            NamedExportVerificationResult {
+                status: EXPORT_VERIFY_ERR_KERNEL,
+                kernel_status: |term_reduction|::KERNEL_ERR_STACK_OVERFLOW,
+                recomputed_assumptions: 0u64
+            },
+        _ -> {
+            let roots: [|assumptions|::Root; 1] = [|assumptions|::Root::Declaration { index: root_declaration }];
+            let collected: |assumptions|::Result = |assumptions|::collect(
+                nodes,
+                term_len,
+                declarations,
+                |assumptions|::Prefix { .. },
+                @roots[..],
+                seen_terms,
+                seen_declarations,
+                pending,
+                recomputed_out,
+                steps
+            );
+            match collected.status != |term_reduction|::KERNEL_OK {
+                true -> NamedExportVerificationResult {
+                        status: EXPORT_VERIFY_ERR_KERNEL,
+                        kernel_status: collected.status,
+                        recomputed_assumptions: 0u64
+                    },
+                false -> {
+                    let stored_matches: bool8 = stored_assumptions.length == collected.count && |assumptions|::grants_admit(
+                        @recomputed_out[..],
+                        collected.count,
+                        stored_assumptions
+                    ) && |assumptions|::grants_admit(stored_assumptions, stored_assumptions.length, @recomputed_out[0u64..collected.count]);
+                    match {
+                        !stored_matches ->
+                            NamedExportVerificationResult {
+                                status: EXPORT_VERIFY_ERR_CLOSURE_MISMATCH,
+                                kernel_status: |term_reduction|::KERNEL_OK,
+                                recomputed_assumptions: collected.count
+                            },
+                        !|assumptions|::grants_admit(@recomputed_out[..], collected.count, allowed_assumptions) ->
+                            NamedExportVerificationResult {
+                                status: EXPORT_VERIFY_ERR_UNGRANTED_ASSUMPTION,
+                                kernel_status: |term_reduction|::KERNEL_OK,
+                                recomputed_assumptions: collected.count
+                            },
+                        _ ->
+                            NamedExportVerificationResult {
+                                status: EXPORT_VERIFY_OK,
+                                kernel_status: |term_reduction|::KERNEL_OK,
+                                recomputed_assumptions: collected.count
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
 }

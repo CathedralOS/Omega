@@ -23,6 +23,7 @@
 
 pub(crate) mod closed_types;
 pub(crate) mod identity_formations;
+pub(crate) mod mathematical_exports;
 #[path = "mathematical_proof_actual/mathematical_proof_actual.rs"]
 pub(crate) mod mathematical_proof_actual;
 pub(crate) mod obligation_evidence;

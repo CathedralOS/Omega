@@ -69,13 +69,18 @@ pub use semantic_module::machine_wire::{
 };
 pub(crate) use semantic_module::*;
 pub(crate) use verification::{
-    closed_types, identity_formations, mathematical_proof_actual, obligation_evidence,
-    theorem_citations,
+    closed_types, identity_formations, mathematical_exports, mathematical_proof_actual,
+    obligation_evidence, theorem_citations,
 };
 
 pub use closed_types::ClosedTypeCatalog;
 pub use identity_formations::{
     ExpectedIdentityFormation, ExpectedIdentityFormations, verify_identity_formations,
+};
+pub use mathematical_exports::{
+    ExpectedMathematicalExport, ExpectedMathematicalStatement, MathematicalKernelBudget,
+    NamedMathematicalExportVerificationError, VerifiedMathematicalExportRoot,
+    VerifiedNamedMathematicalExports, verify_named_mathematical_exports,
 };
 pub(crate) use mathematical_proof_actual::indexed_theorem_roots;
 pub use theorem_citations::{

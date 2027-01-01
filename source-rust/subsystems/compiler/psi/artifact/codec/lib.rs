@@ -49,7 +49,9 @@ pub(crate) use ::wire::cursor;
 
 pub use codec::{
     CanonicalTerminalArtifact, CanonicalTerminalArtifactEnvelopeError,
-    CanonicalTerminalArtifactError, EncodedPsiSections, PendingOptimization, TerminalArtifactView,
+    CanonicalTerminalArtifactError, EncodedPsiSections, PendingOptimization,
+    SavedNamedMathematicalExportsVerificationError, TerminalArtifactView,
+    verify_named_mathematical_exports_from_bytes,
 };
 pub use execution_code::{
     InvocationTerminalCode, RetainedTerminalCode, TerminalExecutionIdentity, TerminalExecutionView,
