@@ -7303,3 +7303,105 @@ public machine test_p1_sym_block_statements_twins()
 {
     run_p1_sym_section(4u8);
 }
+
+public machine test_value_generic_param_scope_binding_twins()
+    satisfies SymbolicContractsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable resolved: |resolved_side|::ResolvedSyntaxSideTable = match |resolved_side|::resolved_syntax_side_table_create() {
+        |resolved_side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as r } -> move r,
+        |resolved_side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    };
+    mutable typed: |typed_side|::TypedSyntaxSideTable = match |typed_side|::typed_syntax_side_table_create() {
+        |typed_side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as ty } -> move ty,
+        |typed_side|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+            |resolved_side|::resolved_syntax_side_table_release(move resolved);
+            crash Trap;
+        }
+    };
+    mutable prepared: |prepared_side|::PreparedSyntaxSideTable = match |prepared_side|::prepared_syntax_side_table_create() {
+        |prepared_side|::PreparedCreateOutcome::Ok { prepared as pr } -> move pr,
+        |prepared_side|::PreparedCreateOutcome::Failed -> {
+            |typed_side|::typed_syntax_side_table_release(move typed);
+            |resolved_side|::resolved_syntax_side_table_release(move resolved);
+            crash Trap;
+        }
+    };
+    mutable scope: |sc|::ClauseScope = match |sc|::clause_scope_create() {
+        |sc|::ClauseScopeCreateOutcome::Ok { scope as sc_val } -> move sc_val,
+        |sc|::ClauseScopeCreateOutcome::Failed -> {
+            |prepared_side|::prepared_syntax_side_table_release(move prepared);
+            |typed_side|::typed_syntax_side_table_release(move typed);
+            |resolved_side|::resolved_syntax_side_table_release(move resolved);
+            crash Trap;
+        }
+    };
+
+    // Symbols: 1 = machine, 2 = type generic param T, 3 = value generic param base: address,
+    // 4 = value generic param length: u64, 5 = math integer generic param m: Int (must not bind).
+    |typed_side|::init_typed_side_table(@mutable typed);
+    assert_true(|resolved_side|::ensure_symbol_len(@mutable resolved, 5u64));
+    assert_true(|typed_side|::ensure_symbol_len(@mutable typed, 5u64));
+    assert_true(|prepared_side|::ensure_sym_len(@mutable prepared, 5u64));
+    resolved.symbol_count = 5u32;
+
+    |resolved_side|::symbol_kind_set(@mutable resolved, 0u64, |resolved_side|::KIND_MACHINE);
+    |resolved_side|::symbol_kind_set(@mutable resolved, 1u64, |resolved_side|::KIND_GENERIC_PARAM);
+    |resolved_side|::symbol_kind_set(@mutable resolved, 2u64, |resolved_side|::KIND_GENERIC_PARAM);
+    |resolved_side|::symbol_kind_set(@mutable resolved, 3u64, |resolved_side|::KIND_GENERIC_PARAM);
+    |resolved_side|::symbol_kind_set(@mutable resolved, 4u64, |resolved_side|::KIND_GENERIC_PARAM);
+
+    |resolved_side|::symbol_parent_set(@mutable resolved, 1u64, 1u32);
+    |resolved_side|::symbol_parent_set(@mutable resolved, 2u64, 1u32);
+    |resolved_side|::symbol_parent_set(@mutable resolved, 3u64, 1u32);
+    |resolved_side|::symbol_parent_set(@mutable resolved, 4u64, 1u32);
+
+    |resolved_side|::symbol_decl_index_set(@mutable resolved, 1u64, 0u32);
+    |resolved_side|::symbol_decl_index_set(@mutable resolved, 2u64, 1u32);
+    |resolved_side|::symbol_decl_index_set(@mutable resolved, 3u64, 2u32);
+    |resolved_side|::symbol_decl_index_set(@mutable resolved, 4u64, 3u32);
+    |resolved_side|::rebuild_symbol_index(@mutable resolved);
+
+    |resolved_side|::type_parameters_set(
+        @mutable resolved,
+        0u64,
+        |reloc|::PageHandleSpan {
+            start: |reloc|::PageHandle { arena_index: 1u32, generation: 1u32 },
+            count: 4u32
+        }
+    );
+
+    let math_int_ty: u32 = |typed_side|::intern_type(@mutable typed.pool, |typed_side|::TY_KIND_MATHEMATICAL_INTEGER, 0u32, 0u32, 0u32);
+    |typed_side|::sym_types_set(@mutable typed, 1u64, |typed_side|::TYPE_U64);
+    |typed_side|::sym_types_set(@mutable typed, 2u64, |typed_side|::TYPE_ADDRESS);
+    |typed_side|::sym_types_set(@mutable typed, 3u64, |typed_side|::TYPE_U64);
+    |typed_side|::sym_types_set(@mutable typed, 4u64, math_int_ty);
+
+    // Mark symbols 3, 4, 5 as runtime value binders (symbol 2 is a type generic param).
+    |prepared_side|::runtime_value_binder_set(@mutable prepared, 2u64, 1u8);
+    |prepared_side|::runtime_value_binder_set(@mutable prepared, 3u64, 1u8);
+    |prepared_side|::runtime_value_binder_set(@mutable prepared, 4u64, 1u8);
+
+    |sc|::clause_scope_reset(@mutable scope, |sc|::CLAUSE_OWNER_MACHINE_REQUIRES, 1u32, 1u32);
+    assert_true(|sc|::clause_scope_bind_value_generic_parameters(@mutable scope, @resolved, @typed, @prepared, 1u32, 1u32));
+
+    // Positive twins: `base` (sym 3) at position 1, `length` (sym 4) at position 2.
+    let lu_base: |sc|::ClauseBindingLookup = |sc|::clause_scope_lookup_symbol(@scope, 3u32);
+    assert_true(lu_base.found && lu_base.row.place_id == 3u32 && lu_base.row.type_id == |typed_side|::TYPE_ADDRESS && lu_base.row.param_position == 1u32);
+    let lu_len: |sc|::ClauseBindingLookup = |sc|::clause_scope_lookup_symbol(@scope, 4u32);
+    assert_true(lu_len.found && lu_len.row.place_id == 4u32 && lu_len.row.type_id == |typed_side|::TYPE_U64 && lu_len.row.param_position == 2u32);
+
+    // Negative twins (fail-closed): non-value generic param (sym 2) and mathematical integer binder (sym 5) must NOT bind.
+    assert_true(!|sc|::clause_scope_lookup_symbol(@scope, 2u32).found);
+    assert_true(!|sc|::clause_scope_lookup_symbol(@scope, 5u32).found);
+    // Negative twin: zero owner symbol is a safe no-op.
+    assert_true(|sc|::clause_scope_bind_value_generic_parameters(@mutable scope, @resolved, @typed, @prepared, 0u32, 0u32));
+
+    |sc|::clause_scope_release(move scope);
+    |prepared_side|::prepared_syntax_side_table_release(move prepared);
+    |typed_side|::typed_syntax_side_table_release(move typed);
+    |resolved_side|::resolved_syntax_side_table_release(move resolved);
+}

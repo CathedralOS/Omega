@@ -852,6 +852,14 @@ public machine lower_boundary_symbolic_contract_with_predicates(
                                                         boundary_symbol,
                                                         declaration.parameters
                                                     );
+                                                    _ = |sc|::clause_scope_bind_value_generic_parameters(
+                                                        @mutable scope,
+                                                        resolved,
+                                                        typed,
+                                                        prepared,
+                                                        boundary_symbol,
+                                                        declaration.parameters.count
+                                                    );
                                                     scope.result_type_id = return_type;
                                                     // Collect parameter domain constraints (`x: T in Domain`).
                                                     collect_boundary_param_domains_loop(@scope, typed, boundary_symbol, 0u64, catalog, @mutable dom_reqs);
@@ -1500,6 +1508,14 @@ public machine lower_machine_symbolic_contracts_full(
                                 |dynamic_buffer|::as_slice::<u32>(@catalog.math_predicate_param_vals)
                             );
                             _ = |sc|::clause_scope_bind_parameters(@mutable scope, parameters, resolved, typed, machine_symbol, declaration.parameters);
+                            _ = |sc|::clause_scope_bind_value_generic_parameters(
+                                @mutable scope,
+                                resolved,
+                                typed,
+                                prepared,
+                                machine_symbol,
+                                declaration.parameters.count
+                            );
                             scope.result_type_id = return_type;
 
                             let req_start: u32 = (catalog.machine_requires.length & 4294967295u64) as u32;
