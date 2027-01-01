@@ -1,7 +1,7 @@
 //! The three-byte directory belongs to one machine. Bodies are published
 //! before the next wave exists, so later machines cannot widen earlier IDs.
 use super::{CodecError, OperationHeader, Reader, ResultFields, Writer};
-use crate::wire_fields::{Access, Argument, Arguments, Field, Id, Ids, Path};
+use crate::wire_fields::{Access, Field, Id, Ids, Path};
 use semantic_vocabulary::ValueId;
 use terminal_psi::{StructuralArgument, Terminator};
 
@@ -64,13 +64,19 @@ impl Widths {
                     self.observe(Family::Block, successor.target.get());
                 }
             }
+            Terminator::Return { edge, value, .. } => {
+                self.observe(Family::Edge, edge.get());
+                self.observe(Family::Value, value.get());
+            }
+            Terminator::ReturnUnit { edge, .. } => self.observe(Family::Edge, edge.get()),
+            Terminator::ReturnStructural { edge, source, .. } => {
+                self.observe(Family::Edge, edge.get());
+                self.observe(Family::Place, source.get());
+            }
             Terminator::EliminateEmpty { .. }
             | Terminator::InvokeNoNormal { .. }
             | Terminator::ExternalCompletion { .. }
             | Terminator::StructuralCase { .. }
-            | Terminator::Return { .. }
-            | Terminator::ReturnUnit { .. }
-            | Terminator::ReturnStructural { .. }
             | Terminator::Crash { .. }
             | Terminator::PrivilegeExit { .. } => (),
         }
@@ -85,42 +91,6 @@ impl Widths {
     pub(super) fn places(&mut self, arguments: &[StructuralArgument]) {
         for argument in arguments {
             self.observe(Family::Place, argument.place.get());
-        }
-    }
-    pub(super) fn observe_custom(&mut self, kind: &terminal_psi::OperationKind) {
-        use terminal_psi::OperationKind;
-        match kind {
-            OperationKind::Call { arguments, .. } => self.arguments(arguments),
-            OperationKind::CallUnit {
-                arguments,
-                structural_arguments,
-                ..
-            }
-            | OperationKind::CallStructuralScalar {
-                arguments,
-                structural_arguments,
-                ..
-            }
-            | OperationKind::CallStructuralWithScalarArguments {
-                arguments,
-                structural_arguments,
-                ..
-            } => {
-                self.arguments(arguments);
-                self.places(structural_arguments);
-            }
-            OperationKind::CallStructural {
-                structural_arguments,
-                ..
-            } => self.places(structural_arguments),
-            OperationKind::EstablishReference { .. }
-            | OperationKind::TransformContent { .. }
-            | OperationKind::StructuralCaseLeafCopy { .. }
-            | OperationKind::StoreStructuralField { .. }
-            | OperationKind::ElementViewRead { .. }
-            | OperationKind::RegisterAccess { .. }
-            | OperationKind::AtomicAccess { .. } => (),
-            _ => unreachable!("ordinary operations are measured by the row schema"),
         }
     }
     pub(super) fn proof_formals(&mut self, formals: &[terminal_psi::ErasedProofFormal]) {
@@ -281,6 +251,72 @@ impl Inputs {
     }
 }
 
+macro_rules! input_field {
+    ($codec:ident, $kind:ident, $family:ident) => {
+        pub(super) struct $codec;
+        impl $codec {
+            pub(super) fn observe(widths: &mut Widths, value: &semantic_vocabulary::$kind) {
+                widths.observe(Family::$family, value.get());
+            }
+
+            pub(super) fn write(
+                writer: &mut Writer,
+                value: &semantic_vocabulary::$kind,
+                widths: Option<Widths>,
+            ) -> Result<(), CodecError> {
+                match widths {
+                    Some(directory) => directory.put(writer, Family::$family, value.get()),
+                    None => writer.id(*value),
+                }
+                Ok(())
+            }
+
+            pub(super) fn read(
+                reader: &mut Reader<'_>,
+                columns: Option<&mut BodyColumns>,
+            ) -> Result<semantic_vocabulary::$kind, CodecError> {
+                match columns {
+                    Some(columns) => semantic_vocabulary::$kind::new(columns.widths.read(
+                        reader,
+                        &mut columns.observed,
+                        Family::$family,
+                    )?)
+                    .ok_or(CodecError::ZeroIdentity(stringify!($kind))),
+                    None => reader.id(stringify!($kind)),
+                }
+            }
+        }
+    };
+}
+input_field!(PlaceInput, PlaceId, Place);
+input_field!(ValueInput, ValueId, Value);
+
+pub(super) struct StructuralInput;
+impl StructuralInput {
+    pub(super) fn observe(widths: &mut Widths, value: &StructuralArgument) {
+        PlaceInput::observe(widths, &value.place);
+    }
+    pub(super) fn write(
+        writer: &mut Writer,
+        value: &StructuralArgument,
+        widths: Option<Widths>,
+    ) -> Result<(), CodecError> {
+        PlaceInput::write(writer, &value.place, widths)?;
+        Access::write(writer, &value.access)?;
+        <Path as Field<_>>::write(writer, &value.path)
+    }
+    pub(super) fn read(
+        reader: &mut Reader<'_>,
+        columns: Option<&mut BodyColumns>,
+    ) -> Result<StructuralArgument, CodecError> {
+        Ok(StructuralArgument {
+            place: PlaceInput::read(reader, columns)?,
+            access: Access::read(reader)?,
+            path: <Path as Field<_>>::read(reader)?,
+        })
+    }
+}
+
 pub(super) struct Places;
 impl Places {
     pub(super) fn observe(widths: &mut Widths, values: &[StructuralArgument]) {
@@ -291,49 +327,54 @@ impl Places {
         values: &[StructuralArgument],
         widths: Option<Widths>,
     ) -> Result<(), CodecError> {
-        let Some(widths) = widths else {
-            writer.len("arguments", values.len())?;
-            for value in values {
-                Argument::write(writer, value)?;
-            }
-            return Ok(());
-        };
         writer.len("structural arguments", values.len())?;
         for value in values {
-            widths.put(writer, Family::Place, value.place.get());
-            Access::write(writer, &value.access)?;
-            <Path as Field<_>>::write(writer, &value.path)?;
+            StructuralInput::write(writer, value, widths)?;
         }
         Ok(())
     }
     pub(super) fn read<T: From<Vec<StructuralArgument>>>(
         reader: &mut Reader<'_>,
-        columns: Option<&mut BodyColumns>,
-    ) -> Result<T, CodecError>
-    where
-        Arguments: Field<T>,
-    {
-        let Some(columns) = columns else {
-            return Arguments::read(reader);
-        };
-        let count = crate::wire::bounded_count(reader, 6)?;
+        mut columns: Option<&mut BodyColumns>,
+    ) -> Result<T, CodecError> {
+        let count = crate::wire::bounded_count(reader, if columns.is_some() { 6 } else { 13 })?;
         (0..count)
-            .map(|_| {
-                Ok(StructuralArgument {
-                    place: semantic_vocabulary::PlaceId::new(columns.widths.read(
-                        reader,
-                        &mut columns.observed,
-                        Family::Place,
-                    )?)
-                    .ok_or(CodecError::ZeroIdentity("PlaceId"))?,
-                    access: Access::read(reader)?,
-                    path: <Path as Field<_>>::read(reader)?,
-                })
-            })
+            .map(|_| StructuralInput::read(reader, columns.as_deref_mut()))
             .collect::<Result<Vec<_>, _>>()
             .map(Into::into)
     }
 }
+
+pub(super) struct ProofInputs;
+impl ProofInputs {
+    pub(super) fn write(
+        writer: &mut Writer,
+        values: &[semantic_vocabulary::ProofTerm],
+        widths: Option<Widths>,
+    ) -> Result<(), CodecError> {
+        if widths.is_some() {
+            writer.counted(
+                "proof terms",
+                values,
+                crate::proof_term_wire::write_column_term,
+            )
+        } else {
+            crate::proof_term_wire::encode_proof_terms(writer, values)
+        }
+    }
+    pub(super) fn read<T: From<Vec<semantic_vocabulary::ProofTerm>>>(
+        reader: &mut Reader<'_>,
+        columns: Option<&mut BodyColumns>,
+    ) -> Result<T, CodecError> {
+        if columns.is_some() {
+            crate::wire::decode_counted(reader, crate::proof_term_wire::read_column_term)
+                .map(Into::into)
+        } else {
+            crate::proof_term_wire::decode_proof_terms(reader).map(Into::into)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

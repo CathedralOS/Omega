@@ -186,6 +186,13 @@ pub(crate) fn decode_operation(reader: &mut Reader<'_>) -> Result<Operation, Cod
     OperationRow::read(reader)
 }
 
+macro_rules! observe_column {
+    (ProofInputs,$widths:ident,$field:ident) => {};
+    ($column:ident,$widths:ident,$field:ident) => {
+        id_widths::$column::observe($widths, $field);
+    };
+}
+
 macro_rules! operation_field {
     (put $writer:ident, $field:ident, $widths:ident, $kind:ty) => {
         <$kind as Field<_>>::write($writer, $field)
@@ -203,19 +210,18 @@ macro_rules! operation_field {
 
 macro_rules! operation_wire {
     (
-        rows { $($tag:literal => $variant:ident $([$($input:ident),+])? { $($field:ident: $kind:ty $(as $column:ident)?),* $(,)? }),* $(,)? }
-        encode($writer:ident,$widths:ident) { $($encode_pattern:pat => $encode_body:expr),* $(,)? }
+        rows { $($tag:literal => $variant:ident { $($field:ident: $kind:ty $(as $column:ident)?),* $(,)? }),* $(,)? }
+        encode($writer:ident,$widths:ident) { $($encode_pattern:pat => $(@observe($($family:ident($argument:ident)),+);)? $encode_body:expr),* $(,)? }
         decode($reader:ident,$columns:ident) { $($decode_tag:pat => $decode_body:expr),* $(,)? }
     ) => {
         fn observe_inputs(widths: &mut id_widths::Widths, kind: &OperationKind) {
             #[allow(unused_variables)]
             match kind {
-                $(OperationKind::$variant { $($($input,)+)? $($field),* } => {
-                    $($(widths.observe(Family::Value, $input.get());)+)?
-                    $($(id_widths::$column::observe(widths,$field);)?)*
+                $(OperationKind::$variant { $($field),* } => {
+                    $($(observe_column!($column,widths,$field);)?)*
                 })*
                 $($encode_pattern => {
-                    widths.observe_custom(kind);
+                    $($(id_widths::$family::observe(widths,$argument);)+)?
                 })*
             }
         }
@@ -231,12 +237,8 @@ macro_rules! operation_wire {
         ) -> Result<(), CodecError> {
             use wire_fields::*;
             match kind {
-                $(OperationKind::$variant { $($($input,)+)? $($field),* } => {
+                $(OperationKind::$variant { $($field),* } => {
                     $writer.u8($tag);
-                    $($(match $widths {
-                        Some(directory) => directory.put($writer, Family::Value, $input.get()),
-                        None => $writer.id(*$input),
-                    })+)?
                     $(operation_field!(put $writer,$field,$widths,$kind $(,$column)?)?;)*
                 })*
                 $($encode_pattern => {
@@ -254,10 +256,6 @@ macro_rules! operation_wire {
             use wire_fields::*;
             Ok(match $reader.u8()? {
                 $($tag => OperationKind::$variant {
-                    $($($input: match $columns.as_deref_mut() {
-                        Some(directory) => directory.value($reader)?,
-                        None => $reader.id("ValueId")?,
-                    },)+)?
                     $($field: operation_field!(get $reader,$columns,$kind $(,$column)?)?),*
                 },)*
                 $($decode_tag => $decode_body,)*
@@ -273,36 +271,36 @@ operation_wire! {
     rows {
         1 => IntegerConstant { value: Integer },
         2 => BooleanConstant { value: Flag },
-        3 => WrappingIntegerAdd [left, right] {  },
-        4 => SaturatingIntegerAdd [left, right] {  },
-        5 => WrappingIntegerSubtract [left, right] {  },
-        6 => SaturatingIntegerSubtract [left, right] {  },
-        7 => WrappingIntegerMultiply [left, right] {  },
-        8 => SaturatingIntegerMultiply [left, right] {  },
-        9 => BooleanNot [operand] {  },
-        10 => BooleanEqual [left, right] {  },
-        11 => IntegerEqual [left, right] {  },
-        12 => IntegerLessThan [left, right] {  },
-        13 => IntegerLessOrEqual [left, right] {  },
-        14 => IntegerBitwiseAnd [left, right] {  },
-        15 => IntegerBitwiseOr [left, right] {  },
-        16 => IntegerBitwiseXor [left, right] {  },
-        17 => WrappingIntegerShiftLeft [value, count] {  },
-        18 => WrappingIntegerShiftRight [value, count] {  },
-        19 => IntegerBitwiseNot [operand] {  },
-        20 => IntegerWiden [operand] {  },
-        21 => IntegerExactCast [operand] { obligation: Id },
-        22 => ExactIntegerShiftRight [value, count] { obligation: Id },
-        23 => ExactIntegerShiftLeft [value, count] { obligation: Id },
-        24 => ExactIntegerAdd [left, right] { obligation: Id },
-        25 => ExactIntegerSubtract [left, right] { obligation: Id },
-        26 => ExactIntegerMultiply [left, right] { obligation: Id },
-        27 => ExactIntegerDivide [left, right] { obligation: Id },
-        28 => ExactIntegerRemainder [left, right] { obligation: Id },
-        29 => WrappingIntegerDivide [left, right] { obligation: Id },
-        30 => WrappingIntegerRemainder [left, right] { obligation: Id },
-        31 => SaturatingIntegerDivide [left, right] { obligation: Id },
-        32 => SaturatingIntegerRemainder [left, right] { obligation: Id },
+        3 => WrappingIntegerAdd { left: Id as ValueInput, right: Id as ValueInput },
+        4 => SaturatingIntegerAdd { left: Id as ValueInput, right: Id as ValueInput },
+        5 => WrappingIntegerSubtract { left: Id as ValueInput, right: Id as ValueInput },
+        6 => SaturatingIntegerSubtract { left: Id as ValueInput, right: Id as ValueInput },
+        7 => WrappingIntegerMultiply { left: Id as ValueInput, right: Id as ValueInput },
+        8 => SaturatingIntegerMultiply { left: Id as ValueInput, right: Id as ValueInput },
+        9 => BooleanNot { operand: Id as ValueInput },
+        10 => BooleanEqual { left: Id as ValueInput, right: Id as ValueInput },
+        11 => IntegerEqual { left: Id as ValueInput, right: Id as ValueInput },
+        12 => IntegerLessThan { left: Id as ValueInput, right: Id as ValueInput },
+        13 => IntegerLessOrEqual { left: Id as ValueInput, right: Id as ValueInput },
+        14 => IntegerBitwiseAnd { left: Id as ValueInput, right: Id as ValueInput },
+        15 => IntegerBitwiseOr { left: Id as ValueInput, right: Id as ValueInput },
+        16 => IntegerBitwiseXor { left: Id as ValueInput, right: Id as ValueInput },
+        17 => WrappingIntegerShiftLeft { value: Id as ValueInput, count: Id as ValueInput },
+        18 => WrappingIntegerShiftRight { value: Id as ValueInput, count: Id as ValueInput },
+        19 => IntegerBitwiseNot { operand: Id as ValueInput },
+        20 => IntegerWiden { operand: Id as ValueInput },
+        21 => IntegerExactCast { operand: Id as ValueInput, obligation: Id },
+        22 => ExactIntegerShiftRight { value: Id as ValueInput, count: Id as ValueInput, obligation: Id },
+        23 => ExactIntegerShiftLeft { value: Id as ValueInput, count: Id as ValueInput, obligation: Id },
+        24 => ExactIntegerAdd { left: Id as ValueInput, right: Id as ValueInput, obligation: Id },
+        25 => ExactIntegerSubtract { left: Id as ValueInput, right: Id as ValueInput, obligation: Id },
+        26 => ExactIntegerMultiply { left: Id as ValueInput, right: Id as ValueInput, obligation: Id },
+        27 => ExactIntegerDivide { left: Id as ValueInput, right: Id as ValueInput, obligation: Id },
+        28 => ExactIntegerRemainder { left: Id as ValueInput, right: Id as ValueInput, obligation: Id },
+        29 => WrappingIntegerDivide { left: Id as ValueInput, right: Id as ValueInput, obligation: Id },
+        30 => WrappingIntegerRemainder { left: Id as ValueInput, right: Id as ValueInput, obligation: Id },
+        31 => SaturatingIntegerDivide { left: Id as ValueInput, right: Id as ValueInput, obligation: Id },
+        32 => SaturatingIntegerRemainder { left: Id as ValueInput, right: Id as ValueInput, obligation: Id },
         35 => BoundaryCall {
             boundary: Id,
             arguments: Ids as Inputs,
@@ -311,71 +309,71 @@ operation_wire! {
             requirement_obligations: Ids,
         },
         36 => PortWrite { service: Id, port: U16, value: U8 },
-        37 => EstablishTrivialAffineLocal { destination: Id },
-        40 => EstablishByteSequenceLiteral { destination: Id, bytes: Bytes, qualifications: Ids },
+        37 => EstablishTrivialAffineLocal { destination: Id as PlaceInput },
+        40 => EstablishByteSequenceLiteral { destination: Id as PlaceInput, bytes: Bytes, qualifications: Ids },
         42 => EstablishScalarCase { result_case: Id, fields: ScalarCaseFields },
         43 => WriteOnlyPrimitiveStore {
-            destination: Id, path: Path, value: Id, range_obligation: OptionalId,
+            destination: Id as PlaceInput, path: Path, value: Id as ValueInput, range_obligation: OptionalId,
         },
         44 => IeeeFloatConstant { value: Float },
-        45 => NearestIeeeFloatFusedMultiplyAdd [left, right, addend] {  },
+        45 => NearestIeeeFloatFusedMultiplyAdd { left: Id as ValueInput, right: Id as ValueInput, addend: Id as ValueInput },
         46 => StructuralScalarFieldStore {
-            destination: Id, path: Path, field: Id, value: Id, range_obligation: OptionalId,
+            destination: Id as PlaceInput, path: Path, field: Id, value: Id as ValueInput, range_obligation: OptionalId,
         },
-        47 => ScalarStructuralField { source: Id, path: FieldPath, field: Id },
+        47 => ScalarStructuralField { source: Id as PlaceInput, path: FieldPath, field: Id },
         58 => StructuralByteSequenceFieldStore {
-            destination: Id, path: Path, field: Id, source: Id, length: Id, obligation: Id,
+            destination: Id as PlaceInput, path: Path, field: Id, source: Id as PlaceInput, length: Id as ValueInput, obligation: Id,
         },
-        59 => StructuralByteSequenceFieldLength { source: Id, path: Path, field: Id },
+        59 => StructuralByteSequenceFieldLength { source: Id as PlaceInput, path: Path, field: Id },
         60 => StructuralByteSequenceFieldByteStore {
-            destination: Id, path: Path, field: Id, index: Id, value: Id, length: Id, obligation: Id,
+            destination: Id as PlaceInput, path: Path, field: Id, index: Id as ValueInput, value: Id as ValueInput, length: Id as ValueInput, obligation: Id,
         },
-        62 => PrimitiveScalarRead { source: Id, path: Path },
+        62 => PrimitiveScalarRead { source: Id as PlaceInput, path: Path },
         64 => EstablishScalarArray { elements: Ids as Inputs },
-        65 => IeeeFloatCompare { comparison: FloatComparison, left: Id, right: Id },
-        66 => StructuralCaseMembership { source: Id, path: Path, case: Id },
+        65 => IeeeFloatCompare { comparison: FloatComparison, left: Id as ValueInput, right: Id as ValueInput },
+        66 => StructuralCaseMembership { source: Id as PlaceInput, path: Path, case: Id },
         68 => EstablishRecord { fields: RecordFields },
-        70 => ReleaseReference { source: Id, path: Path },
-        77 => MoveStructuralField { source: Id, path: Path, field: OptionalField },
+        70 => ReleaseReference { source: Id as PlaceInput, path: Path },
+        77 => MoveStructuralField { source: Id as PlaceInput, path: Path, field: OptionalField },
         79 => EstablishElementView { destination: Id, source: Argument, element: Id, region: Region },
         83 => EstablishStructuralCase { result_case: Id, fields: RecordFields },
-        84 => StructuralLeafCopy { source: Id, path: Path },
+        84 => StructuralLeafCopy { source: Id as PlaceInput, path: Path },
         86 => StructuralByteSequenceFieldRead {
-            source: Id, path: Path, field: Id, index: Id, length: Id, obligation: Id,
+            source: Id as PlaceInput, path: Path, field: Id, index: Id as ValueInput, length: Id as ValueInput, obligation: Id,
         },
         91 => TrappingInteger { operation: scalar_operations::TrappingInteger },
         94 => EstablishZeroedStructural {},
         95 => EstablishByteSequenceConcatenation {
             left: ByteOperand, right: ByteOperand, capacity_obligation: Id,
         },
-        96 => ByteSequenceStore { destination: Id, source: Id, length: Id, obligation: Id },
+        96 => ByteSequenceStore { destination: Id as PlaceInput, source: Id as PlaceInput, length: Id as ValueInput, obligation: Id },
         97 => ElementViewWrite {
-            destination: Argument, path: Path, index: Id, value: Id, length: Id, obligation: Id,
+            destination: Argument as StructuralInput, path: Path, index: Id as ValueInput, value: Id as ValueInput, length: Id as ValueInput, obligation: Id,
         },
         98 => EstablishMutableElementView { destination: Id, source: Argument, element: Id, region: Region },
         99 => FloatResultPolicy { policy: scalar_operations::FloatPolicy },
         100 => StructuralByteViewFieldStore {
-            destination: Id, path: Path, field: OptionalField, source: Id, predicate_obligation: OptionalId,
+            destination: Id as PlaceInput, path: Path, field: OptionalField, source: Id as PlaceInput, predicate_obligation: OptionalId,
         },
-        101 => ScalarRepresentationView [operand] { landing_obligation: OptionalId },
+        101 => ScalarRepresentationView { operand: Id as ValueInput, landing_obligation: OptionalId },
         103 => EstablishStructuralLocal {},
         104 => ByteSequencePredicate { operand: ByteOperand, predicate: Predicate },
         105 => ByteSequenceEqual { left: ByteOperand, right: ByteOperand },
         107 => EstablishStructuralArray { elements: Arguments as Places },
-        112 => ElementViewLength { source: Argument },
-        113 => ByteSequenceSubslice { source: Argument, start: Id, end: Id, length: Id, obligation: Id },
-        114 => ElementViewSubslice { source: Argument, start: Id, end: Id, length: Id, obligation: Id },
-        115 => ByteSequenceLength { source: Argument },
-        117 => EstablishPrimitiveLocal [value] { range_obligation: OptionalId },
+        112 => ElementViewLength { source: Argument as StructuralInput },
+        113 => ByteSequenceSubslice { source: Argument as StructuralInput, start: Id as ValueInput, end: Id as ValueInput, length: Id as ValueInput, obligation: Id },
+        114 => ElementViewSubslice { source: Argument as StructuralInput, start: Id as ValueInput, end: Id as ValueInput, length: Id as ValueInput, obligation: Id },
+        115 => ByteSequenceLength { source: Argument as StructuralInput },
+        117 => EstablishPrimitiveLocal { value: Id as ValueInput, range_obligation: OptionalId },
         119 => AtomicFence { ordering: atomic_operations::Fence },
         120 => EstablishAccessReference { source: Argument, resident: Resident },
         122 => EstablishNativeCodeLayout { machine: Id },
-        123 => StorageAddress { source: Argument },
-        124 => MoveStructuralValue { source: Argument },
+        123 => StorageAddress { source: Argument as StructuralInput },
+        124 => MoveStructuralValue { source: Argument as StructuralInput },
         127 => EstablishActivationClaim {
             bound: U64, committed: Id, backing_type: Id, established_case: Id, rejected_case: Id,
         },
-        128 => ReleaseActivationClaim { source: Argument, claim: Id },
+        128 => ReleaseActivationClaim { source: Argument as StructuralInput, claim: Id },
         129 => SplitActivationClaim {
             source: Argument, claim: Id, bound_at: U64, committed_at: Id, covered_case: Id, rejected_case: Id,
         },
@@ -394,38 +392,38 @@ operation_wire! {
         137 => ReadSegmentSelector { service: Id, register: SegmentSelectorRegister },
         138 => SelectMachine { descriptor: Id },
         139 => CallMachine {
-            callee: Id,
+            callee: Id as ValueInput,
             contract: Id,
             arguments: Ids as Inputs,
             erased_arguments: ScalarTerms,
-            erased_proof_arguments: ProofTerms,
+            erased_proof_arguments: ProofTerms as ProofInputs,
             structural_arguments: Arguments as Places,
             claim_transfers: ClaimTransfers,
             requirement_obligations: Ids,
             crash_continuations: CrashRoutes,
         },
-        140 => DecomposeStructuralValue { subject: Argument },
-        141 => StorageAlignment { source: Argument },
+        140 => DecomposeStructuralValue { subject: Argument as StructuralInput },
+        141 => StorageAlignment { source: Argument as StructuralInput },
         142 => PackedIntegerBinary { operation: PackedIntegerBinary, left: Argument, right: Argument },
         143 => PackedIntegerUnary { operation: PackedIntegerUnary, source: Argument },
-        144 => ElementViewFixedArray { source: Argument, length: Id, extent: U64, obligation: Id },
+        144 => ElementViewFixedArray { source: Argument as StructuralInput, length: Id as ValueInput, extent: U64, obligation: Id },
         145 => BorrowAt { address: Id, element_count: OptionalId },
-        146 => UpgradeMutability { source: Argument },
-        147 => FixedArrayLength { source: Argument },
+        146 => UpgradeMutability { source: Argument as StructuralInput },
+        147 => FixedArrayLength { source: Argument as StructuralInput },
         148 => PackedFloatBinary { operation: PackedFloatBinary, left: Argument, right: Argument },
         149 => PackedFloatTernary { operation: PackedFloatTernary, a: Argument, b: Argument, c: Argument },
         150 => MachineAddress { machine: Id },
-        151 => ByteSequenceRead { source: Argument, index: Id, length: Id, obligation: Id },
-        152 => ByteSequenceWrite { destination: Argument, index: Id, value: Id, length: Id, obligation: Id },
+        151 => ByteSequenceRead { source: Argument as StructuralInput, index: Id as ValueInput, length: Id as ValueInput, obligation: Id },
+        152 => ByteSequenceWrite { destination: Argument as StructuralInput, index: Id as ValueInput, value: Id as ValueInput, length: Id as ValueInput, obligation: Id },
         153 => PackedFloatUnary { operation: PackedFloatUnary, source: Argument },
         154 => FxState { operation: FxState, source: Argument },
-        155 => IntegerBitOp { operation: wire_fields::ScalarBitOp, operand: Id },
+        155 => IntegerBitOp { operation: wire_fields::ScalarBitOp, operand: Id as ValueInput },
         156 => PackedIntegerTernary { operation: wire_fields::PackedIntegerTernary, a: Argument, b: Argument, c: Argument },
         159 => CpuSupports { feature: CpuFeatureField },
-        161 => ScalarSelect [condition, when_true, when_false] {  },
-        162 => ScalarClassify [value] {  },
-        163 => ScalarDeclassify [value] { service: OptionalId },
-        164 => ReclassifyStorage { source: Argument },
+        161 => ScalarSelect { condition: Id as ValueInput, when_true: Id as ValueInput, when_false: Id as ValueInput },
+        162 => ScalarClassify { value: Id as ValueInput },
+        163 => ScalarDeclassify { value: Id as ValueInput, service: OptionalId },
+        164 => ReclassifyStorage { source: Argument as StructuralInput },
     }
     encode(writer,widths) {
         OperationKind::Call {
@@ -435,7 +433,7 @@ operation_wire! {
             erased_proof_arguments,
             requirement_obligations,
             crash_continuations,
-        } => call_operations::encode_direct_call(
+        } => @observe(Inputs(arguments)); call_operations::encode_direct_call(
             widths,
             writer,
             call_operations::DirectCall::Scalar {
@@ -456,7 +454,7 @@ operation_wire! {
             claim_transfers,
             requirement_obligations,
             crash_continuations,
-        } => call_operations::encode_direct_call(
+        } => @observe(Inputs(arguments), Places(structural_arguments)); call_operations::encode_direct_call(
             widths,
             writer,
             call_operations::DirectCall::Unit {
@@ -479,7 +477,7 @@ operation_wire! {
             claim_transfers,
             requirement_obligations,
             crash_continuations,
-        } => call_operations::encode_direct_call(
+        } => @observe(Inputs(arguments), Places(structural_arguments)); call_operations::encode_direct_call(
             widths,
             writer,
             call_operations::DirectCall::StructuralScalar {
@@ -500,7 +498,7 @@ operation_wire! {
             requirement_obligations,
             crash_continuations,
             selected_evidence,
-        } => call_operations::encode_direct_call(
+        } => @observe(Places(structural_arguments)); call_operations::encode_direct_call(
             widths,
             writer,
             call_operations::DirectCall::Structural {
@@ -522,7 +520,7 @@ operation_wire! {
             requirement_obligations,
             crash_continuations,
             selected_evidence,
-        } => call_operations::encode_direct_call(
+        } => @observe(Inputs(arguments), Places(structural_arguments)); call_operations::encode_direct_call(
             widths,
             writer,
             call_operations::DirectCall::StructuralWithScalarArguments {

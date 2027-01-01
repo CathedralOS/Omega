@@ -104,6 +104,9 @@ fn machine_names(module: &TerminalModule) -> Result<Vec<bool>, CodecError> {
 }
 
 macro_rules! proof_field {
+    ($writer:ident, $names:ident, entry, $value:ident, $codec:ty) => {
+        Optional::<callable_wire::Callable>::write($writer, $value)?
+    };
     ($writer:ident, $names:ident, identities, $value:ident, $codec:ty) => {{
         $writer.len("identity", $names.len())?;
         for (name, local) in $value.entries().iter().zip(&$names) {
@@ -340,7 +343,7 @@ module_wire_record! {
         },
     };
     vocabulary_marker, machines, wave_bodies;
-    DECLARATIONS entry: Optional<callable_wire::Callable>,
+    DECLARATIONS entry: callable_wire::Entry,
     IDENTITIES identities: Identities,
     PROOFS theorem_parameters: List<theorem_parameter_wire::Parameter>,
     PROOFS theorem_applications: List<theorem_parameter_wire::Application>,

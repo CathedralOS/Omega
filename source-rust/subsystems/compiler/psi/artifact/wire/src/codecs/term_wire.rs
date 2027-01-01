@@ -1244,6 +1244,78 @@ pub(crate) mod proof_term_wire {
         decode_counted(reader, decode_term_table::<ProofTermTable>)
     }
 
+    use crate::wire::IdWidth;
+
+    // Every row except the final root is consumed exactly once. The largest
+    // referenced index is therefore count - 2, including sparse child lists.
+    pub(crate) fn write_column_term(
+        writer: &mut Writer,
+        term: &ProofTerm,
+    ) -> Result<(), CodecError> {
+        let count =
+            crate::term_table::estimate_term_table_nodes::<ProofTermTable>(term, usize::MAX);
+        let width = IdWidth::covering(count.saturating_sub(2) as u64);
+        crate::term_table::encode_rows_with_width(
+            writer,
+            ProofTermTable::LABEL,
+            std::iter::once(term),
+            |row, sink| {
+                ProofTermTable::children(row, sink);
+                Ok(())
+            },
+            ProofTermTable::write_row,
+            width,
+        )
+    }
+
+    pub(crate) fn read_column_term(reader: &mut Reader<'_>) -> Result<ProofTerm, CodecError> {
+        let count = u32::from_le_bytes(*reader.peek_chunk::<4>().ok_or(CodecError::UnexpectedEnd)?);
+        let width = IdWidth::covering(u64::from(count.saturating_sub(2)));
+        let mut roots = crate::term_table::decode_rows(
+            reader,
+            ProofTermTable::LABEL,
+            1,
+            |reader, children| read_checked_row(reader, children, width),
+        )?;
+        if roots.len() != 1 {
+            return Err(CodecError::NonCanonicalTermTable(ProofTermTable::LABEL));
+        }
+        roots
+            .pop()
+            .ok_or(CodecError::NonCanonicalTermTable(ProofTermTable::LABEL))
+    }
+
+    #[test]
+    fn proof_column_handles_are_zero_based_and_table_local() {
+        for (count, width) in [(1, 1), (256, 1), (257, 2), (65536, 2), (65537, 4)] {
+            let term = ProofTerm::Array {
+                type_identity: "T".into(),
+                elements: (0..count)
+                    .map(|position| ProofTerm::Formal { position })
+                    .collect(),
+            };
+            let mut writer = Writer::default();
+            write_column_term(&mut writer, &term).unwrap();
+            let mut bytes = writer.finish();
+            assert_eq!(bytes.len(), 14 + count as usize * (5 + width));
+            if count == 1 {
+                assert_eq!(
+                    bytes,
+                    [
+                        2, 0, 0, 0, 2, 0, 0, 0, 0, 4, 1, 0, 0, 0, b'T', 1, 0, 0, 0, 0
+                    ]
+                );
+            }
+            let mut reader = Reader::new(&bytes);
+            assert_eq!(read_column_term(&mut reader).unwrap(), term);
+            assert_eq!(reader.remaining(), 0);
+            let last = bytes.len() - 1;
+            assert!(read_column_term(&mut Reader::new(&bytes[..last])).is_err());
+            bytes[last] ^= 1;
+            assert!(read_column_term(&mut Reader::new(&bytes)).is_err());
+        }
+    }
+
     struct ProofTermTable;
 
     impl TermEncoding for ProofTermTable {
@@ -1273,11 +1345,19 @@ pub(crate) mod proof_term_wire {
             reader: &mut Reader<'_>,
             children: &mut TableChildren<'_, Self::Term>,
         ) -> Result<Self::Term, CodecError> {
-            let term = read_proof_row(reader, children)?;
-            term.validate_node()
-                .map_err(CodecError::MalformedProposition)?;
-            Ok(term)
+            read_checked_row(reader, children, IdWidth::Four)
         }
+    }
+
+    fn read_checked_row(
+        reader: &mut Reader<'_>,
+        children: &mut TableChildren<'_, ProofTerm>,
+        width: IdWidth,
+    ) -> Result<ProofTerm, CodecError> {
+        let term = read_proof_row(reader, children, width)?;
+        term.validate_node()
+            .map_err(CodecError::MalformedProposition)?;
+        Ok(term)
     }
 
     /// One row; a construction's field names and an array's length precede
@@ -1381,6 +1461,7 @@ pub(crate) mod proof_term_wire {
     fn read_proof_row(
         reader: &mut Reader<'_>,
         children: &mut TableChildren<'_, ProofTerm>,
+        width: IdWidth,
     ) -> Result<ProofTerm, CodecError> {
         let read_evidence = |reader: &mut Reader<'_>| -> Result<Vec<u8>, CodecError> {
             let proof_evidence = decode_bytes(reader)?;
@@ -1436,7 +1517,7 @@ pub(crate) mod proof_term_wire {
                 let type_identity = reader.arc_str("proof term type identity")?;
                 let case_identity = Optional::<Text>::read(reader)?;
                 let identities: Vec<std::sync::Arc<str>> = List::<Text>::read(reader)?;
-                let terms = children.take(reader, identities.len())?;
+                let terms = children.take_with_width(reader, identities.len(), width)?;
                 let fields = identities
                     .into_iter()
                     .zip(terms)
@@ -1453,10 +1534,10 @@ pub(crate) mod proof_term_wire {
             }
             PROOF_TERM_ARRAY => {
                 let type_identity = reader.arc_str("proof term type identity")?;
-                let count = bounded_count(reader, 4)?;
+                let count = bounded_count(reader, 1usize << width as u8)?;
                 ProofTerm::Array {
                     type_identity,
-                    elements: children.take(reader, count)?,
+                    elements: children.take_with_width(reader, count, width)?,
                 }
             }
             PROOF_TERM_FORMAL => ProofTerm::Formal {

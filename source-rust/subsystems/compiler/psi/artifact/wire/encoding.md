@@ -64,9 +64,10 @@ regenerated. Rust and Omega both use the flat layout and the same scalar tags.
    prefix matches. Nested coordinates in other forms remain literal.
    Expanded coordinates must be nonempty, unique and at most 1 MiB each.
    Form tags do not establish validity, provenance or permission.
-2. Declarations start with the optional entry. Tag 0 omits it. Tag 1 precedes
-   callable tag 1 (machine) or 2 (boundary) and a nonzero little-endian
-   `u64` identity.
+2. Declarations start with the optional entry. Byte zero omits it. Otherwise
+   bits 0–1 select machine (1) or boundary (2), bits 2–3 give the smallest
+   width code for its nonzero ID, and bits 4–7 must be zero. The digest
+   retains the presence byte, callable tag and full little-endian `u64`.
 3. Proofs start with the theorem parameters. The
    [field list](src/codecs/module_wire/module_wire.rs) assigns the remaining
    fields to declarations and proofs. Read each table in that list's order.
@@ -85,7 +86,10 @@ regenerated. Rust and Omega both use the flat layout and the same scalar tags.
    erased proof and structural parameter lists, respectively. Write only
    marked lists, in that order, each with its usual nonzero count. Then
    write the terminator and optional assembly exit. Only the following
-   two terminator payloads differ from the interleaved digest:
+   terminator payloads differ from the interleaved digest:
+   - Returns (2, 13, 18) carry a compact edge ID. Scalar return (2)
+     also carries a compact value ID, and structural return (18) a compact
+     source place ID. Returned claims and cleanup lists follow as usual.
    - Jump (14): one successor.
    - Conditional (15): nonzero condition value ID,
      then the true and false successors in order.
@@ -113,7 +117,7 @@ following fields; use code zero for an absent family. Readers reject a wider
 choice, truncated values and nonzero reserved bits.
 
 - Block prefix and jump/conditional prefixes (including both successor
-  targets and the condition value).
+  targets and the condition value), plus return edges, values and places.
 - Operation prefix and structural result prefix.
 - Scalar operation result: value ID, unchanged scalar type, qualification-set
   ID (which may be zero).
@@ -131,6 +135,18 @@ choice, truncated values and nonzero reserved bits.
   of tags 3–32, 45, 101, 117 and 161–163. Tags 9, 19–21, 101, 117, 162
   and 163 have one operand, tags 45 and 161 have three, and the rest
   have two. Any following evidence retains its own field encoding.
+- Tags 37, 43, 46, 59, 62, 66, 70 and 84 start with a place ID.
+  Tags 112–115, 123–124, 140–141, 146–147, 151–152 and 164 start
+  with a structural argument. Both use the place width. After the
+  path and any field or case, tags 43 and 46 take one value, 151
+  takes two, and 113, 114 and 152 take three at the value width.
+- The same widths apply to places and scalar operands of tags 40,
+  47, 58, 60, 77, 86, 96, 97, 100, 128 and 144. Tags 58, 96 and
+  100 have two places. The comparison and bit operation selectors
+  of 65 and 155 precede two and one values respectively. The indirect
+  callee of 139 is a value, followed by the callable contract ID.
+- Return tags 2, 13 and 18 use the edge width for the return edge
+  and the value or place width for the returned operand when present.
 
 Widths reset per machine, independent of wave, page or worker boundaries.
 The interleaved identity digest retains its original full-width IDs.
@@ -204,6 +220,13 @@ handle per recursive operand, in declared operand order. A handle is the
 zero-based position of an earlier entry in the same table. Operands of another
 term family (a scalar term inside a proposition, say) are that family's own
 table inside the row, not handles.
+
+In the physical call and jump/conditional successor columns the child
+handles of each erased proof argument use the smallest unsigned width
+covering `max(row_count - 2, 0)`. In a single-root postorder tree every
+non-root row is referenced, so the count determines that maximum without
+a directory byte. Handle zero is valid. The digest retains four bytes
+per handle. Formal positions, nested scalar terms and counts are unchanged.
 
 A term table is a tree. Each entry is consumed by exactly one later entry, and a
 row with `k` operand handles names exactly the `k` most recent unconsumed entries,

@@ -458,6 +458,11 @@ machine exit_fields(
             let suffix: u64 = reader.offset;
             branch && |exits|::decode_optional_assembly_exit(reader, input) == |err|::CODEC_OK && transfer(input, suffix, reader.offset, output, writer)
         },
+        input[start] == 2 || input[start] == 13 || input[start] == 18 -> {
+            let branch: bool8 = |values|::expand_return(directory, input, reader, output, writer, input[start]);
+            let suffix: u64 = reader.offset;
+            branch && |exits|::decode_optional_assembly_exit(reader, input) == |err|::CODEC_OK && transfer(input, suffix, reader.offset, output, writer)
+        },
         _ -> read_exit_fields(input, reader) && transfer(input, start, reader.offset, output, writer)
     };
     valid
@@ -615,8 +620,11 @@ machine expand_payload(
             );
             let suffix: u64 = reader.offset;
             let complete: bool8 = match {
-                tag >= 21 && tag <= 32 -> |fields|::read_id(reader, input).status == |err|::CODEC_OK,
-                tag == 101 || tag == 117 || tag == 163 -> |fields|::read_optional_id(reader, input).status == |err|::CODEC_OK,
+                tag == 144 -> |fields|::read_u64(reader, input).status == |err|::CODEC_OK && |fields|::read_id(reader, input).status == |err|::CODEC_OK,
+                tag == 58 || tag == 60 || tag == 86 || tag == 96 || tag == 97 || tag == 128 || (tag >= 21 && tag <= 32) || tag == 113 || tag == 114 || tag == 151 || tag == 152 ->
+                    |fields|::read_id(reader, input).status == |err|::CODEC_OK,
+                tag == 100 || tag == 43 || tag == 46 || tag == 101 || tag == 117 || tag == 163 ->
+                    |fields|::read_optional_id(reader, input).status == |err|::CODEC_OK,
                 _ -> true
             };
             ready && complete && transfer(input, suffix, reader.offset, output, writer)
@@ -814,7 +822,7 @@ machine measure(
                         |values|::measure(input, row.arguments, |values|::ARGUMENTS, |ids|::include(target, |ids|::VALUE, row.condition))
                     )
                 },
-                Fragment::Block { .. } -> codes,
+                Fragment::Block { start, end } -> |values|::measure(input, |results|::Span { start: start, end: end }, |values|::EXIT, codes),
                 Fragment::Operation { header, structural, start, end } -> {
                     let operation: u64 = |ids|::include(codes, |ids|::OPERATION, header.identity);
                     let contract: u64 = |ids|::include(operation, |ids|::CONTRACT, header.contract);
@@ -908,16 +916,22 @@ machine split_fragments(
                         cursor.codes,
                         blocks,
                         children
-                    ) && write_span(input, row.scalars, blocks, children) && write_span(input, row.proofs, blocks, children) && |values|::compact(
+                    ) && write_span(input, row.scalars, blocks, children) && |values|::compact(
                         input,
-                        row.structural,
-                        |values|::STRUCTURAL,
+                        row.proofs,
+                        |values|::PROOFS,
                         cursor.codes,
                         blocks,
                         children
-                    ) && write_span(input, row.cleanup, blocks, children) && transfer(input, start, end, blocks, children)
+                    ) && |values|::compact(input, row.structural, |values|::STRUCTURAL, cursor.codes, blocks, children) && write_span(
+                        input,
+                        row.cleanup,
+                        blocks,
+                        children
+                    ) && transfer(input, start, end, blocks, children)
                 },
-                Fragment::Block { start, end } -> transfer(input, start, end, blocks, children),
+                Fragment::Block { start, end } ->
+                    |values|::compact(input, |results|::Span { start: start, end: end }, |values|::EXIT, cursor.codes, blocks, children),
                 Fragment::Operation { header, structural, start, end } -> {
                     let offset: u64 = leaves.offset;
                     match offset >= rows.length {

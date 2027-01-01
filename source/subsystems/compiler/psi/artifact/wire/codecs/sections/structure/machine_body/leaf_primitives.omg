@@ -31,8 +31,7 @@ public machine skip_scalar_term_rows(
     bytes: @[u8],
     remaining_terms: u64
 ) -> u8
-    terminates by remaining_terms
-{
+    terminates by remaining_terms {
     let outcome: u8 = match remaining_terms == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -62,8 +61,7 @@ public machine skip_proof_term_rows(
     bytes: @[u8],
     remaining_terms: u64
 ) -> u8
-    terminates by remaining_terms
-{
+    terminates by remaining_terms {
     let outcome: u8 = match remaining_terms == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -98,12 +96,16 @@ machine decode_proof_table_rows(
     stack: @mutable |term_table|::TermTableStack,
     remaining_rows: u32
 ) -> u8
-    terminates by remaining_rows
-{
+    terminates by remaining_rows {
     let outcome: u8 = match remaining_rows == 0u32 {
         true -> |term_table|::term_table_finish_single_root(stack),
         false -> {
-            let row_status: u8 = decode_single_proof_row(reader, bytes, stack);
+            mutable handles: u64;
+            let header: u8 = proof_row_header(reader, bytes, @mutable handles, 4);
+            let row_status: u8 = match header == |codec|::CODEC_OK && handles != 0 {
+                true -> |term_table|::term_table_take_n(stack, reader, bytes, handles),
+                false -> header
+            };
             match row_status != |codec|::CODEC_OK {
                 true -> row_status,
                 false -> {
@@ -119,10 +121,11 @@ machine decode_proof_table_rows(
     outcome
 }
 
-machine decode_single_proof_row(
+public machine proof_row_header(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    stack: @mutable |term_table|::TermTableStack
+    handles: @mutable u64,
+    width: u64
 ) -> u8 {
     let tag_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     let outcome: u8 = match {
@@ -143,7 +146,10 @@ machine decode_single_proof_row(
                         false -> {
                             let names_status: u8 = skip_text_entries(reader, bytes, field_count.value);
                             match names_status == |codec|::CODEC_OK {
-                                true -> |term_table|::term_table_take_n(stack, reader, bytes, field_count.value),
+                                true -> {
+                                    $handles = field_count.value;
+                                    |codec|::CODEC_OK
+                                },
                                 false -> names_status
                             }
                         }
@@ -159,10 +165,13 @@ machine decode_single_proof_row(
             match type_status != |codec|::CODEC_OK {
                 true -> type_status,
                 false -> {
-                    let element_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 4u64);
+                    let element_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, width);
                     match element_count.status != |codec|::CODEC_OK {
                         true -> element_count.status,
-                        false -> |term_table|::term_table_take_n(stack, reader, bytes, element_count.value)
+                        false -> {
+                            $handles = element_count.value;
+                            |codec|::CODEC_OK
+                        }
                     }
                 }
             }
@@ -228,8 +237,7 @@ machine skip_mathematical_arguments(
     remaining_arguments: u64,
     is_mixed: bool8
 ) -> u8
-    terminates by remaining_arguments
-{
+    terminates by remaining_arguments {
     let outcome: u8 = match remaining_arguments == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -340,8 +348,7 @@ machine skip_math_term_nodes(
     node_count: u64
 ) -> u8
     requires node_index <= node_count
-    terminates by node_count - node_index
-{
+    terminates by node_count - node_index {
     let outcome: u8 = match node_index == node_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -393,8 +400,7 @@ machine skip_math_levels(
     bytes: @[u8],
     remaining_levels: u64
 ) -> u8
-    terminates by remaining_levels
-{
+    terminates by remaining_levels {
     let outcome: u8 = match remaining_levels == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -434,8 +440,7 @@ machine scan_math_level_prefix(
     pending_levels: u64
 ) -> |wire|::ReadU64Result
     requires byte_offset <= bytes.length
-    terminates by bytes.length - byte_offset
-{
+    terminates by bytes.length - byte_offset {
     let outcome: |wire|::ReadU64Result = match {
         pending_levels == 0u64 -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: byte_offset },
         byte_offset >= bytes.length -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_UNEXPECTED_END, value: 0u64 },
@@ -491,8 +496,7 @@ machine skip_math_handles(
     remaining_handles: u64,
     handle_bound: u64
 ) -> u8
-    terminates by remaining_handles
-{
+    terminates by remaining_handles {
     let outcome: u8 = match remaining_handles == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -536,8 +540,7 @@ machine skip_math_signature_rows(
     remaining_declarations: u64,
     node_count: u64
 ) -> u8
-    terminates by remaining_declarations
-{
+    terminates by remaining_declarations {
     let outcome: u8 = match remaining_declarations == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -607,8 +610,7 @@ public machine skip_fixed_ids(
     bytes: @[u8],
     remaining_ids: u64
 ) -> u8
-    terminates by remaining_ids
-{
+    terminates by remaining_ids {
     let outcome: u8 = match remaining_ids == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -700,8 +702,7 @@ machine skip_text_entries(
     bytes: @[u8],
     remaining_texts: u64
 ) -> u8
-    terminates by remaining_texts
-{
+    terminates by remaining_texts {
     let outcome: u8 = match remaining_texts == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -862,8 +863,7 @@ machine read_path_segments(
     operation: u64,
     goals: @mutable [|evidence|::GoalLink]
 ) -> u8
-    terminates by remaining_segments
-{
+    terminates by remaining_segments {
     let outcome: u8 = match remaining_segments == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -920,8 +920,7 @@ machine skip_canonical_field_segments(
     bytes: @[u8],
     remaining_segments: u64
 ) -> u8
-    terminates by remaining_segments
-{
+    terminates by remaining_segments {
     let outcome: u8 = match remaining_segments == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -962,8 +961,7 @@ machine skip_path_qualification_rows(
     sites: @mutable |evidence|::SiteMatches,
     remaining_rows: u64
 ) -> u8
-    terminates by remaining_rows
-{
+    terminates by remaining_rows {
     let outcome: u8 = match remaining_rows == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1009,8 +1007,7 @@ public machine read_fixed_structural_arguments_with_goals(
     goals: @mutable [|evidence|::GoalLink],
     remaining_arguments: u64
 ) -> u8
-    terminates by remaining_arguments
-{
+    terminates by remaining_arguments {
     let outcome: u8 = match remaining_arguments == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1063,8 +1060,7 @@ public machine skip_fixed_structural_arguments(
     sites: @mutable |evidence|::SiteMatches,
     remaining_arguments: u64
 ) -> u8
-    terminates by remaining_arguments
-{
+    terminates by remaining_arguments {
     let outcome: u8 = match remaining_arguments == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1133,8 +1129,7 @@ machine skip_claim_binding_rows(
     sites: @mutable |evidence|::SiteMatches,
     remaining_bindings: u64
 ) -> u8
-    terminates by remaining_bindings
-{
+    terminates by remaining_bindings {
     let outcome: u8 = match remaining_bindings == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1172,8 +1167,7 @@ machine skip_claim_transfer_rows(
     sites: @mutable |evidence|::SiteMatches,
     remaining_transfers: u64
 ) -> u8
-    terminates by remaining_transfers
-{
+    terminates by remaining_transfers {
     let outcome: u8 = match remaining_transfers == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1229,8 +1223,7 @@ machine read_record_field_rows_with_goals(
     goals: @mutable [|evidence|::GoalLink],
     remaining_fields: u64
 ) -> u8
-    terminates by remaining_fields
-{
+    terminates by remaining_fields {
     let outcome: u8 = match remaining_fields == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {

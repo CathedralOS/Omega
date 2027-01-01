@@ -449,7 +449,7 @@ fn canonical_block_header() {
     )
     .unwrap();
     let bytes = writer.as_bytes();
-    assert_eq!(bytes, &[1, 32, 13, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(bytes, &[1, 32, 13, 1, 0, 0, 0, 0, 0]);
     let (decoded, count) = read_header(&mut Reader::new(bytes), &mut Default::default()).unwrap();
     assert_eq!(count, 2);
     assert_eq!(decoded, block);
@@ -465,4 +465,34 @@ fn canonical_block_header() {
         read_header(&mut Reader::new(&overflow), &mut Default::default()),
         Err(CodecError::NonCanonicalEncoding)
     ));
+}
+
+// Shared with the Omega machine column test. A single parameter determines
+// the value width, while a proof formal determines a different type width.
+#[test]
+fn parameter_and_proof_formal_widths() {
+    let bytes = [
+        16, 0, 8, 1, 5, 1, 0, 0, 0, 0, 1, 5, 8, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 13,
+        1, 0, 0, 0, 0, 0,
+    ];
+    let mut reader = Reader::new(&bytes);
+    let mut columns = BodyColumns::open(&mut reader).unwrap();
+    let (block, count) = read_header(&mut reader, &mut columns).unwrap();
+    assert_eq!(count, 0);
+    assert_eq!(reader.remaining(), 0);
+    columns.finish().unwrap();
+    assert_eq!(block.parameters[0].id.get(), 256);
+    assert_eq!(block.erased_proof_formals[0].type_identity.0, 65536);
+    let mut writer = Writer::default();
+    let widths = Widths::for_blocks(std::slice::from_ref(&block));
+    widths.start(&mut writer);
+    write_header(
+        &mut writer,
+        &block_fields(&block),
+        count,
+        &block.terminator,
+        widths,
+    )
+    .unwrap();
+    assert_eq!(writer.as_bytes(), bytes);
 }

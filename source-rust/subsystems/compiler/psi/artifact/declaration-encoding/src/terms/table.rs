@@ -20,7 +20,7 @@
 
 use crate::CodecError;
 use crate::wire::bounded_count;
-use crate::wire::{Reader, Writer};
+use crate::wire::{IdWidth, Reader, Writer};
 
 /// Stack-buffered child collector avoiding per-term heap allocation for common
 /// small-arity nodes, spilling seamlessly to `Vec` when a node has more than
@@ -136,19 +136,25 @@ impl SmallU32Stack {
     }
 
     #[inline]
-    fn drain_tail_to(&mut self, count: usize, writer: &mut Writer) {
+    fn drain_tail_to(
+        &mut self,
+        count: usize,
+        writer: &mut Writer,
+        width: IdWidth,
+    ) -> Result<(), CodecError> {
         let base = self.len - count;
         writer.reserve(count.saturating_mul(4));
         if self.spill.is_empty() {
             for &handle in &self.inline[base..self.len] {
-                writer.u32(handle);
+                width.put(writer, u64::from(handle))?;
             }
         } else {
             for handle in self.spill.drain(base..) {
-                writer.u32(handle);
+                width.put(writer, u64::from(handle))?;
             }
         }
         self.len = base;
+        Ok(())
     }
 }
 
@@ -314,7 +320,12 @@ impl<T> TableChildren<'_, T> {
         }
     }
 
-    fn validate_handles(&self, reader: &mut Reader<'_>, count: usize) -> Result<usize, CodecError> {
+    fn validate_handles(
+        &self,
+        reader: &mut Reader<'_>,
+        count: usize,
+        width: IdWidth,
+    ) -> Result<usize, CodecError> {
         let pending_rows = self
             .pending_rows
             .as_deref()
@@ -322,7 +333,8 @@ impl<T> TableChildren<'_, T> {
         let base = pending_rows.len().checked_sub(count);
         let row_slice = pending_rows.as_slice();
         for position in 0..count {
-            let handle = reader.u32()?;
+            let handle =
+                u32::try_from(width.read(reader)?).map_err(|_| CodecError::NonCanonicalEncoding)?;
             if handle >= self.row {
                 return Err(CodecError::TermTableForwardReference(self.label));
             }
@@ -401,7 +413,7 @@ impl<T> TableChildren<'_, T> {
         let total = rest_count
             .checked_add(1)
             .ok_or(CodecError::NonCanonicalTermTable(self.label))?;
-        let base = self.validate_handles(reader, total)?;
+        let base = self.validate_handles(reader, total, IdWidth::Four)?;
         self.pending_rows
             .as_deref_mut()
             .ok_or(CodecError::NonCanonicalTermTable(self.label))?
@@ -427,10 +439,19 @@ impl<T> TableChildren<'_, T> {
 
     /// Reads `count` handles and returns the entries they name, in order.
     pub fn take(&mut self, reader: &mut Reader<'_>, count: usize) -> Result<Vec<T>, CodecError> {
+        self.take_with_width(reader, count, IdWidth::Four)
+    }
+
+    pub fn take_with_width(
+        &mut self,
+        reader: &mut Reader<'_>,
+        count: usize,
+        width: IdWidth,
+    ) -> Result<Vec<T>, CodecError> {
         if count == 0 {
             return Ok(Vec::new());
         }
-        let base = self.validate_handles(reader, count)?;
+        let base = self.validate_handles(reader, count, width)?;
         self.pending_rows
             .as_deref_mut()
             .ok_or(CodecError::NonCanonicalTermTable(self.label))?
@@ -470,8 +491,19 @@ pub fn encode_rows<'term, T: 'term>(
     writer: &mut Writer,
     label: &'static str,
     roots: impl IntoIterator<Item = &'term T>,
+    children: impl FnMut(&'term T, &mut ChildSink<'term, T>) -> Result<(), CodecError>,
+    write_row: impl FnMut(&'term T, &mut Writer) -> Result<(), CodecError>,
+) -> Result<(), CodecError> {
+    encode_rows_with_width(writer, label, roots, children, write_row, IdWidth::Four)
+}
+
+pub fn encode_rows_with_width<'term, T: 'term>(
+    writer: &mut Writer,
+    label: &'static str,
+    roots: impl IntoIterator<Item = &'term T>,
     mut children: impl FnMut(&'term T, &mut ChildSink<'term, T>) -> Result<(), CodecError>,
     mut write_row: impl FnMut(&'term T, &mut Writer) -> Result<(), CodecError>,
+    width: IdWidth,
 ) -> Result<(), CodecError> {
     // Patch the row count in place rather than buffering into a nested writer
     // and copying every encoded table twice. Stack-buffered stacks avoid heap
@@ -519,7 +551,7 @@ pub fn encode_rows<'term, T: 'term>(
                 }
                 Step::Emit(term, child_count) => {
                     write_row(term, writer)?;
-                    completed.drain_tail_to(child_count as usize, writer);
+                    completed.drain_tail_to(child_count as usize, writer, width)?;
                     if !pending.is_empty() {
                         completed.push(count);
                     }

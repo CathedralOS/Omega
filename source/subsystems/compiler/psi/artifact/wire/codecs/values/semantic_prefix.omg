@@ -1,4 +1,6 @@
 use {psi_packed_tables}/packed.omg;
+use {psi_packed_tables}/id_widths.omg as ids;
+use {psi_packed_tables}/varint.omg;
 // The identity table and the entry in the declarations table have independent cursors.
 // Identity slots always address the expanded identity bytes, starting at zero.
 use {psi_packed_tables}/columns.omg;
@@ -95,8 +97,14 @@ machine write_callable(
     tag: u8,
     id: u64
 ) -> bool8 {
-    id != 0 && |records|::write_u8(writer, output_bytes, 1) == |err|::CODEC_OK && |records|::write_u8(writer, output_bytes, tag) == |err|::CODEC_OK
-        && |records|::write_id(writer, output_bytes, id) == |err|::CODEC_OK
+    let code: u64 = |ids|::include(0, 0, id);
+    let ready: bool8 = id != 0 && code <= 3 && |records|::write_u8(writer, output_bytes, tag | ((code as u8) <<% 2u8)) == |err|::CODEC_OK;
+    let after: u64 = match ready {
+        true -> |ids|::put(output_bytes, writer.offset, code, 0, id),
+        false -> 0u64
+    };
+    writer.offset = after;
+    after != 0
 }
 
 machine collect_owners(
@@ -107,8 +115,7 @@ machine collect_owners(
     first: u64
 ) -> u64
     requires index <= slots.length
-    terminates by slots.length - index
-{
+    terminates by slots.length - index {
     let result_position: u64 = match {
         first < 8 || first > out.length -> 0,
         index == slots.length -> first,
@@ -136,8 +143,7 @@ machine write_coordinate(
     name: @[u8],
     first: u64
 ) -> bool8
-    requires first <= out.length
-{
+    requires first <= out.length {
     let item: |owners|::Coordinate = |owners|::coordinate(name);
     let count: u64 = (out.length - first) / 32;
     let outcome: bool8 = match {
@@ -166,8 +172,7 @@ machine write_identities(
 ) -> bool8
     requires first <= output_bytes.length
     requires identity_index <= live_identities.length
-    terminates by live_identities.length - identity_index
-{
+    terminates by live_identities.length - identity_index {
     let outcome: bool8 = match identity_index < live_identities.length {
         true -> {
             let row: IdentitySlot = live_identities[identity_index];
@@ -263,18 +268,19 @@ public machine read_entry(
     work: @mutable |loading|::LoadAccount
 ) -> PrefixResult {
     mutable reader: |records|::WireReader = |records|::WireReader { offset: declarations };
-    let present: |records|::ReadBoolResult = |records|::read_bool(@mutable reader, arena);
+    let tag: |records|::ReadU8Result = |records|::read_u8(@mutable reader, arena);
+    let kind: u8 = tag.value & 3u8;
     let outcome: PrefixResult = match {
-        declarations > arena.length || present.status != |err|::CODEC_OK -> PrefixResult::InvalidEntry,
-        !present.value -> read_names(@arena[..declarations], slots, work, CallableEntry::None, reader.offset),
+        declarations > arena.length || tag.status != |err|::CODEC_OK -> PrefixResult::InvalidEntry,
+        tag.value == 0 -> read_names(@arena[..declarations], slots, work, CallableEntry::None, reader.offset),
+        tag.value >= 16 || (kind != 1 && kind != 2) -> PrefixResult::InvalidEntry,
         _ -> {
-            let tag: |records|::ReadU8Result = |records|::read_u8(@mutable reader, arena);
-            let identity: |records|::ReadU64Result = |records|::read_id(@mutable reader, arena);
+            mutable directory: |ids|::Directory = |ids|::Directory { codes: (tag.value >> 2u8) as u64, .. };
+            let identity: |varint|::Number = |ids|::get(arena, reader.offset, @mutable directory, 0);
             match {
-                tag.status != |err|::CODEC_OK || identity.status != |err|::CODEC_OK -> PrefixResult::InvalidEntry,
-                tag.value == 1 -> read_names(@arena[..declarations], slots, work, CallableEntry::Machine { id: identity.value }, reader.offset),
-                tag.value == 2 -> read_names(@arena[..declarations], slots, work, CallableEntry::Boundary { id: identity.value }, reader.offset),
-                _ -> PrefixResult::InvalidEntry
+                !identity.ok || identity.value == 0 || directory.codes != directory.observed -> PrefixResult::InvalidEntry,
+                kind == 1 -> read_names(@arena[..declarations], slots, work, CallableEntry::Machine { id: identity.value }, identity.next),
+                _ -> read_names(@arena[..declarations], slots, work, CallableEntry::Boundary { id: identity.value }, identity.next)
             }
         }
     };
@@ -351,8 +357,7 @@ public machine clear_slots(
     slot_index: u64
 )
     requires slot_index <= slots.length
-    terminates by slots.length - slot_index
-{
+    terminates by slots.length - slot_index {
     match slot_index < slots.length {
         true -> {
             slots[slot_index] = IdentitySlot { start: 0, end: 0 };
@@ -373,8 +378,7 @@ machine read_identities(
     identity_index: u64
 ) -> PrefixResult
     requires identity_index <= count && count > 0 && count <= slots.length
-    terminates by count - identity_index
-{
+    terminates by count - identity_index {
     let outcome: PrefixResult = match identity_index < count {
         true -> {
             // Debit the byte scan before the declaration reader checks UTF-8.
@@ -463,8 +467,7 @@ machine insert(
     work: @mutable |loading|::LoadAccount
 ) -> InsertResult
     requires index < slots.length && bucket < slots.length && count <= slots.length
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     let pair: u64 = bucket / 2;
     let outcome: InsertResult = match {
         remaining_probes == 0 || pair >= slots.length -> InsertResult::Exhausted,
@@ -525,8 +528,7 @@ machine same_bytes(
     byte_index: u64
 ) -> bool8
     requires byte_index <= left_slice.length && byte_index <= right_slice.length
-    terminates by left_slice.length - byte_index
-{
+    terminates by left_slice.length - byte_index {
     let outcome: bool8 = match left_slice.length != right_slice.length {
         true -> false,
         false ->

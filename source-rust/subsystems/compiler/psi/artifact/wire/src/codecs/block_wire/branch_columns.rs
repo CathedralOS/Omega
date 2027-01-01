@@ -2,7 +2,7 @@
 //! uses the full terminator record, including all five list counts.
 use super::id_widths::{BodyColumns, Family, Inputs, Places, Widths};
 use super::{CodecError, Field, List, Reader, TerminatorField, Writer};
-use crate::wire_fields::{CleanupAction, ProofTerms, ScalarTerms};
+use crate::wire_fields::{ClaimBinding, CleanupAction, ScalarTerms};
 use semantic_vocabulary::{BlockId, EdgeId, ProofTerm, ScalarTerm, ValueId};
 use terminal_psi::{
     SlabItem, StructuralArgument, SuccessorEdge, TerminalAffineCleanupAction, Terminator, ThinList,
@@ -38,7 +38,7 @@ fn write_edge(
         ScalarTerms::write(writer, row.scalars)?;
     }
     if mask & 4 != 0 {
-        ProofTerms::write(writer, row.proofs)?;
+        super::id_widths::ProofInputs::write(writer, row.proofs, Some(widths))?;
     }
     if mask & 8 != 0 {
         Places::write(writer, row.structural, Some(widths))?;
@@ -103,13 +103,40 @@ pub(super) fn write(
             }
             Ok(())
         }
+        Terminator::Return {
+            edge,
+            value,
+            cleanup_actions,
+        } => {
+            writer.u8(2);
+            widths.put(writer, Family::Edge, edge.get());
+            widths.put(writer, Family::Value, value.get());
+            List::<CleanupAction, 9>::write(writer, cleanup_actions)
+        }
+        Terminator::ReturnUnit {
+            edge,
+            cleanup_actions,
+        } => {
+            writer.u8(13);
+            widths.put(writer, Family::Edge, edge.get());
+            List::<CleanupAction, 9>::write(writer, cleanup_actions)
+        }
+        Terminator::ReturnStructural {
+            edge,
+            source,
+            returned_claims,
+            cleanup_actions,
+        } => {
+            writer.u8(18);
+            widths.put(writer, Family::Edge, edge.get());
+            widths.put(writer, Family::Place, source.get());
+            List::<ClaimBinding, 12>::write(writer, returned_claims)?;
+            List::<CleanupAction, 9>::write(writer, cleanup_actions)
+        }
         Terminator::EliminateEmpty { .. }
         | Terminator::InvokeNoNormal { .. }
         | Terminator::ExternalCompletion { .. }
         | Terminator::StructuralCase { .. }
-        | Terminator::Return { .. }
-        | Terminator::ReturnUnit { .. }
-        | Terminator::ReturnStructural { .. }
         | Terminator::Crash { .. }
         | Terminator::PrivilegeExit { .. } => TerminatorField::write(writer, terminator),
     }
@@ -162,7 +189,16 @@ fn read_edge(
             values
         },
         erased_arguments: read_list::<_, ScalarTerms>(reader, mask & 2 != 0)?,
-        erased_proof_arguments: read_list::<_, ProofTerms>(reader, mask & 4 != 0)?,
+        erased_proof_arguments: if mask & 4 == 0 {
+            ThinList::new()
+        } else {
+            let terms: ThinList<ProofTerm> =
+                super::id_widths::ProofInputs::read(reader, Some(columns))?;
+            if terms.is_empty() {
+                return Err(CodecError::NonCanonicalEncoding);
+            }
+            terms
+        },
         structural_arguments: if mask & 8 == 0 {
             ThinList::new()
         } else {
@@ -181,6 +217,38 @@ pub(super) fn read(
     columns: &mut BodyColumns,
 ) -> Result<Terminator, CodecError> {
     match reader.peek_chunk::<1>().copied() {
+        Some([tag @ (2 | 13 | 18)]) => {
+            reader.skip(1);
+            let edge = EdgeId::new(columns.widths.read(
+                reader,
+                &mut columns.observed,
+                Family::Edge,
+            )?)
+            .ok_or(CodecError::ZeroIdentity("edge"))?;
+            Ok(match tag {
+                2 => Terminator::Return {
+                    edge,
+                    value: columns.value(reader)?,
+                    cleanup_actions: List::<CleanupAction, 9>::read(reader)?,
+                },
+                13 => Terminator::ReturnUnit {
+                    edge,
+                    cleanup_actions: List::<CleanupAction, 9>::read(reader)?,
+                },
+                18 => Terminator::ReturnStructural {
+                    edge,
+                    source: semantic_vocabulary::PlaceId::new(columns.widths.read(
+                        reader,
+                        &mut columns.observed,
+                        Family::Place,
+                    )?)
+                    .ok_or(CodecError::ZeroIdentity("PlaceId"))?,
+                    returned_claims: List::<ClaimBinding, 12>::read(reader)?,
+                    cleanup_actions: List::<CleanupAction, 9>::read(reader)?,
+                },
+                _ => return Err(CodecError::InvalidTag("Terminator", tag)),
+            })
+        }
         Some([14]) => {
             reader.skip(1);
             let SuccessorEdge {

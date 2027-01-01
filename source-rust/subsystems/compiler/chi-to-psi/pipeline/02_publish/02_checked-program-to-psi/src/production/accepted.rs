@@ -1053,7 +1053,7 @@ impl PreparedTerminalPublication {
         let (program, evidence, semantic_facts) = timings.record_result_counted(
             artifacts::compile_timings::source::PUBLISH,
             || {
-                let published = match self.kind {
+                match self.kind {
                     terminal_codec::TerminalPublication::Portable => {
                         let (mut artifact, seals, semantic_facts) =
                             self.module.publish().map_err(publication_failure)?;
@@ -1091,8 +1091,7 @@ impl PreparedTerminalPublication {
                             )
                         })
                         .map_err(publication_failure),
-                };
-                published
+                }
             },
             |result| {
                 let input = lowered_instructions.unwrap_or(0);

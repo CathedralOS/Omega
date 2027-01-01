@@ -169,14 +169,20 @@ machine append_fields(
     terminates by budget {
     let outcome: bool8 = match {
         !cursor.valid -> false,
-        cursor.remaining == 0 -> start == end || append_span(column, compressor, output, input, start, end),
+        !|values|::pending($cursor) -> start == end || append_span(column, compressor, output, input, start, end),
         budget == 0 -> false,
         _ -> {
             let field: |values|::Field = |values|::next(input, cursor);
             mutable encoded: [u8; 8];
-            let size: u64 = |ids|::put(@mutable encoded[..], 0, codes, field.shift, field.value);
-            field.valid && size > 0 && size <= encoded.length && (start == field.start || append_span(column, compressor, output, input, start, field.start))
-                && append_bytes(column, compressor, output, @encoded[..size], 0) && append_fields(
+            let size: u64 = |values|::put_field(@mutable encoded[..], 0, codes, field);
+            field.valid && (size > 0 || field.start == field.after) && size <= encoded.length && (start == field.start || append_span(
+                column,
+                compressor,
+                output,
+                input,
+                start,
+                field.start
+            )) && (size == 0 || append_bytes(column, compressor, output, @encoded[..size], 0)) && append_fields(
                 column,
                 compressor,
                 output,
@@ -262,7 +268,7 @@ machine append_fragments(
                         input,
                         row.scalars.start,
                         row.scalars.end
-                    )) && (row.proofs.end == 0 || append_span(@mutable state.blocks, @mutable state.compressor, output, input, row.proofs.start, row.proofs.end))
+                    )) && append_values(@mutable state.blocks, @mutable state.compressor, output, input, row.proofs, |values|::PROOFS, cursor.codes)
                         && append_values(@mutable state.blocks, @mutable state.compressor, output, input, row.structural, |values|::STRUCTURAL, cursor.codes)
                         && (row.cleanup.end == 0 || append_span(
                         @mutable state.blocks,
@@ -273,7 +279,16 @@ machine append_fragments(
                         row.cleanup.end
                     )) && (start == end || append_span(@mutable state.blocks, @mutable state.compressor, output, input, start, end))
                 },
-                |rows|::Fragment::Block { start, end } -> append_span(@mutable state.blocks, @mutable state.compressor, output, input, start, end),
+                |rows|::Fragment::Block { start, end } ->
+                    append_values(
+                        @mutable state.blocks,
+                        @mutable state.compressor,
+                        output,
+                        input,
+                        |results|::Span { start: start, end: end },
+                        |values|::EXIT,
+                        cursor.codes
+                    ),
                 |rows|::Fragment::Operation { header, structural, start, end } -> {
                     mutable encoded: [u8; |rows|::PREFIX_BYTES];
                     let length: u64 = |rows|::operation_prefix(cursor.codes, header, @structural, @mutable encoded[..]);

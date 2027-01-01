@@ -5,8 +5,7 @@
 use super::super::super::CodecError;
 use super::super::super::wire::{Reader, Writer};
 use super::super::super::wire_fields::{
-    ClaimTransfers, CrashRoutes, Field, Id, Ids, OptionalId, ProofTerms, ScalarTerms,
-    SelectedEvidence,
+    ClaimTransfers, CrashRoutes, Field, Id, Ids, OptionalId, ScalarTerms, SelectedEvidence,
 };
 use semantic_vocabulary::{MachineId, ObligationId, ProofTerm, ScalarTerm, ServiceId, ValueId};
 use terminal_psi::{
@@ -86,7 +85,7 @@ pub(super) fn encode_direct_call(
             Id::write(writer, &callee)?;
             Inputs::write(writer, arguments, widths)?;
             ScalarTerms::write(writer, erased_arguments)?;
-            ProofTerms::write(writer, erased_proof_arguments)?;
+            super::id_widths::ProofInputs::write(writer, erased_proof_arguments, widths)?;
             Ids::write(writer, requirement_obligations)?;
             CrashRoutes::write(writer, crash_continuations)
         }
@@ -104,7 +103,7 @@ pub(super) fn encode_direct_call(
             Id::write(writer, &callee)?;
             Inputs::write(writer, arguments, widths)?;
             ScalarTerms::write(writer, erased_arguments)?;
-            ProofTerms::write(writer, erased_proof_arguments)?;
+            super::id_widths::ProofInputs::write(writer, erased_proof_arguments, widths)?;
             Places::write(writer, structural_arguments, widths)?;
             ClaimTransfers::write(writer, claim_transfers)?;
             Ids::write(writer, requirement_obligations)?;
@@ -124,7 +123,7 @@ pub(super) fn encode_direct_call(
             Id::write(writer, &callee)?;
             Inputs::write(writer, arguments, widths)?;
             ScalarTerms::write(writer, erased_arguments)?;
-            ProofTerms::write(writer, erased_proof_arguments)?;
+            super::id_widths::ProofInputs::write(writer, erased_proof_arguments, widths)?;
             Places::write(writer, structural_arguments, widths)?;
             ClaimTransfers::write(writer, claim_transfers)?;
             Ids::write(writer, requirement_obligations)?;
@@ -161,7 +160,7 @@ pub(super) fn encode_direct_call(
             Id::write(writer, &callee)?;
             Inputs::write(writer, arguments, widths)?;
             ScalarTerms::write(writer, erased_arguments)?;
-            ProofTerms::write(writer, erased_proof_arguments)?;
+            super::id_widths::ProofInputs::write(writer, erased_proof_arguments, widths)?;
             Places::write(writer, structural_arguments, widths)?;
             ClaimTransfers::write(writer, claim_transfers)?;
             Ids::write(writer, requirement_obligations)?;
@@ -180,7 +179,10 @@ pub(super) fn decode_direct_call(
             callee: Id::read(reader)?,
             arguments: Inputs::read(reader, columns.as_deref_mut())?,
             erased_arguments: ScalarTerms::read(reader)?,
-            erased_proof_arguments: ProofTerms::read(reader)?,
+            erased_proof_arguments: super::id_widths::ProofInputs::read(
+                reader,
+                columns.as_deref_mut(),
+            )?,
             requirement_obligations: Ids::read(reader)?,
             crash_continuations: CrashRoutes::read(reader)?,
         },
@@ -188,7 +190,10 @@ pub(super) fn decode_direct_call(
             callee: Id::read(reader)?,
             arguments: Inputs::read(reader, columns.as_deref_mut())?,
             erased_arguments: ScalarTerms::read(reader)?,
-            erased_proof_arguments: ProofTerms::read(reader)?,
+            erased_proof_arguments: super::id_widths::ProofInputs::read(
+                reader,
+                columns.as_deref_mut(),
+            )?,
             structural_arguments: Places::read(reader, columns)?,
             claim_transfers: ClaimTransfers::read(reader)?,
             requirement_obligations: Ids::read(reader)?,
@@ -198,7 +203,10 @@ pub(super) fn decode_direct_call(
             callee: Id::read(reader)?,
             arguments: Inputs::read(reader, columns.as_deref_mut())?,
             erased_arguments: ScalarTerms::read(reader)?,
-            erased_proof_arguments: ProofTerms::read(reader)?,
+            erased_proof_arguments: super::id_widths::ProofInputs::read(
+                reader,
+                columns.as_deref_mut(),
+            )?,
             structural_arguments: Places::read(reader, columns)?,
             claim_transfers: ClaimTransfers::read(reader)?,
             requirement_obligations: Ids::read(reader)?,
@@ -216,7 +224,10 @@ pub(super) fn decode_direct_call(
             callee: Id::read(reader)?,
             arguments: Inputs::read(reader, columns.as_deref_mut())?,
             erased_arguments: ScalarTerms::read(reader)?,
-            erased_proof_arguments: ProofTerms::read(reader)?,
+            erased_proof_arguments: super::id_widths::ProofInputs::read(
+                reader,
+                columns.as_deref_mut(),
+            )?,
             structural_arguments: Places::read(reader, columns)?,
             claim_transfers: ClaimTransfers::read(reader)?,
             requirement_obligations: Ids::read(reader)?,

@@ -2178,6 +2178,54 @@ mod tests {
         }
     }
 
+    /// Measure the six published programs from #30806. Each input is one
+    /// complete artifact, including all sections outside the semantic image.
+    #[test]
+    #[ignore = "requires the six emitted artifacts in OMEGA_PSI_MEASURE_DIR"]
+    fn measure_published_id_widths() {
+        use terminal_wire::{EncodedPsiTable, EncodedPsiTables, LoadAccount};
+        let directory =
+            std::path::PathBuf::from(std::env::var_os("OMEGA_PSI_MEASURE_DIR").unwrap());
+        for program in [
+            "generic_ring_buffer",
+            "game_of_life",
+            "omega_lexer",
+            "complexity",
+            "generics_heavy",
+            "codegen_heavy",
+        ] {
+            let bytes = std::fs::read(directory.join(format!("{program}.psi"))).unwrap();
+            let received = CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();
+            let used = received.closed_module().load_account().unwrap().used();
+            let semantic = received.semantic_bytes();
+            std::fs::write(directory.join(format!("{program}.semantic")), semantic).unwrap();
+            let mut account = LoadAccount::open(Default::default(), semantic.len()).unwrap();
+            let tables = EncodedPsiTables::parse(semantic, &mut account).unwrap();
+            let mut expanded = bytes.len() - semantic.len() + 12;
+            for table in [
+                tables.identities,
+                tables.declarations,
+                tables.proofs,
+                tables.machines,
+                tables.blocks,
+                tables.operations,
+            ] {
+                let length = match table {
+                    EncodedPsiTable::Inline(data) => data.len(),
+                    EncodedPsiTable::Compressed { length, .. } => length,
+                };
+                expanded +=
+                    length + (usize::BITS - length.leading_zeros()).div_ceil(7).max(1) as usize;
+            }
+            let closed = ClosedTerminalModule::new(received.semantic_module().clone()).unwrap();
+            assert!(closed.semantic_bytes() == semantic, "{program}");
+            println!(
+                "{program} expanded={expanded} packed={} load_work={used}",
+                bytes.len()
+            );
+        }
+    }
+
     #[test]
     fn saved_linux_program_reencodes_from_its_decoded_module_and_publication() {
         use ::wire::digest_encoder::{content_identity, hex};

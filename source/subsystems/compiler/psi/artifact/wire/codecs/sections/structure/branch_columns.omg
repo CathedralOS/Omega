@@ -158,16 +158,21 @@ machine expand_edge(
                 2u8,
                 @mutable row.mask,
                 @mutable row.scalars
-            ) && payload(reader, input, true, 4u8, @mutable row.mask, @mutable row.proofs) && |lists|::write_list(input, row.scalars, writer, output)
-                && |lists|::write_list(input, row.proofs, writer, output) && |values|::expand_structural(
-                directory,
+            ) && |lists|::write_list(input, row.scalars, writer, output) && |values|::expand_proofs(
                 input,
                 reader,
                 output,
                 writer,
-                (row.mask & 8u8) != 0u8,
+                (row.mask & 4u8) != 0u8,
                 true
-            ) && payload(reader, input, true, 16u8, @mutable row.mask, @mutable row.cleanup) && |lists|::write_list(input, row.cleanup, writer, output)
+            ) && |values|::expand_structural(directory, input, reader, output, writer, (row.mask & 8u8) != 0u8, true) && payload(
+                reader,
+                input,
+                true,
+                16u8,
+                @mutable row.mask,
+                @mutable row.cleanup
+            ) && |lists|::write_list(input, row.cleanup, writer, output)
         }
     };
     valid
