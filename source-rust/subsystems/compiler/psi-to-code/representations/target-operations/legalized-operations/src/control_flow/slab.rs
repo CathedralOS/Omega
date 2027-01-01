@@ -74,6 +74,20 @@ pub struct LegalizedSlab {
     pub cold_foreign_calls: Vec<Arc<LegalizedNormalizedForeignCall>>,
     pub cold_structural: Vec<LegalizedScalarInstructionKind>,
     pub wide_constants: Vec<IntegerValue>,
+    /// Sorted, deduplicated `ValueId`s whose Terminal Psi declaration carries `ScalarSecrecy::Secret`.
+    pub secret_values: Arc<[ValueId]>,
+}
+
+impl LegalizedSlab {
+    #[inline]
+    pub fn has_secret_values(&self) -> bool {
+        !self.secret_values.is_empty()
+    }
+
+    #[inline]
+    pub fn is_secret_value(&self, value: ValueId) -> bool {
+        self.secret_values.binary_search(&value).is_ok()
+    }
 }
 
 fn offset(length: usize) -> u32 {
@@ -313,6 +327,9 @@ legalized_tags!(
     WriteOnlyPrimitiveStore,
     HostedWriteByteI32,
     AlphaConsoleReadByte,
+    ScalarSelect,
+    ScalarClassify,
+    ScalarDeclassify,
     AlphaConsoleWriteByte,
     StructuralScalarFieldStore,
     EstablishByteSequenceLiteral,
@@ -1093,6 +1110,9 @@ impl<'a> NativeRow<'a> {
             | Kind::BooleanNot { .. }
             | Kind::IntegerWiden { .. }
             | Kind::ScalarRepresentationView { .. }
+            | Kind::ScalarSelect { .. }
+            | Kind::ScalarClassify { .. }
+            | Kind::ScalarDeclassify { .. }
             | Kind::IntegerExactCast { .. }
             | Kind::SaturatingBinary { .. }
             | Kind::TrappingBinary { .. }

@@ -177,6 +177,9 @@ pub(crate) fn scan_fma_and_boundary_calls<
                 | AbstractOperation::IntegerWiden { .. }
                 | AbstractOperation::IntegerExactCast { .. }
                 | AbstractOperation::ScalarRepresentationView { .. }
+                | AbstractOperation::ScalarSelect { .. }
+                | AbstractOperation::ScalarClassify { .. }
+                | AbstractOperation::ScalarDeclassify { .. }
                 | AbstractOperation::IntegerBitwiseAnd { .. }
                 | AbstractOperation::IntegerBitwiseOr { .. }
                 | AbstractOperation::IntegerBitwiseXor { .. }

@@ -25,6 +25,8 @@ pub struct TargetFunction {
     pub structural_contract: Option<TargetStructuralContract>,
     pub provenance: TerminalPsiProvenance,
     pub graph: TargetControlGraph,
+    /// Sorted, deduplicated `ValueId`s whose Terminal Psi declaration carries `ScalarSecrecy::Secret`.
+    pub secret_values: std::sync::Arc<[ValueId]>,
 }
 
 /// Storage and custody declarations needed to select this function.

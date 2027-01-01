@@ -769,6 +769,9 @@ fn prune_dead_metadata_inner(
     // Renumber virtual registers densely to 0..len so `ids_are_positions()` holds.
     if all_identity {
         // Even identity numbering can have lost a suffix.
+        function
+            .payloads
+            .remap_secret_registers(|old| ((old.0 as usize) < kept_len).then_some(old));
         if let Some(ranges) = ranges {
             ranges.remap_registers(|old| ((old.0 as usize) < kept_len).then_some(old));
         }
@@ -781,6 +784,9 @@ fn prune_dead_metadata_inner(
         vreg_numbers.assign(reg.id.0, new_raw);
         reg.id = VirtualRegisterId(new_raw);
     }
+    function
+        .payloads
+        .remap_secret_registers(|old| vreg_numbers.lookup(old.0).map(VirtualRegisterId));
     if let Some(ranges) = ranges {
         ranges.remap_registers(|old| vreg_numbers.lookup(old.0).map(VirtualRegisterId));
     }

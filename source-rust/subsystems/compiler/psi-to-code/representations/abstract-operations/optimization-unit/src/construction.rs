@@ -887,6 +887,9 @@ pub(super) fn operation_edges(operation: &AbstractOperation) -> Box<[Optimizatio
         | O::IntegerWiden { .. }
         | O::IntegerExactCast { .. }
         | O::ScalarRepresentationView { .. }
+        | O::ScalarSelect { .. }
+        | O::ScalarClassify { .. }
+        | O::ScalarDeclassify { .. }
         | O::IntegerBitwiseAnd { .. }
         | O::IntegerBitwiseOr { .. }
         | O::IntegerBitwiseXor { .. }
@@ -1160,6 +1163,9 @@ fn operation_obligation(operation: &AbstractOperation) -> Option<(ObligationId, 
         | O::IntegerBitOp { .. }
         | O::IntegerWiden { .. }
         | O::ScalarRepresentationView { .. }
+        | O::ScalarSelect { .. }
+        | O::ScalarClassify { .. }
+        | O::ScalarDeclassify { .. }
         | O::IntegerBitwiseAnd { .. }
         | O::IntegerBitwiseOr { .. }
         | O::IntegerBitwiseXor { .. }
@@ -1292,6 +1298,9 @@ pub(super) fn operation_node_provenance(
         | O::IntegerWiden { .. }
         | O::IntegerExactCast { .. }
         | O::ScalarRepresentationView { .. }
+        | O::ScalarSelect { .. }
+        | O::ScalarClassify { .. }
+        | O::ScalarDeclassify { .. }
         | O::IntegerBitwiseAnd { .. }
         | O::IntegerBitwiseOr { .. }
         | O::IntegerBitwiseXor { .. }
@@ -1401,6 +1410,9 @@ pub fn operation_definition(operation: &AbstractOperation) -> Option<(ValueId, S
             target_type,
             ..
         } => Some((*result, *target_type)),
+        O::ScalarSelect { result, .. }
+        | O::ScalarClassify { result, .. }
+        | O::ScalarDeclassify { result, .. } => Some((result.value, result.scalar_type)),
         O::AtomicEvent { event, .. } => {
             use abstract_operations::AbstractAtomicEvent as E;
             match event {
@@ -1631,6 +1643,17 @@ fn for_each_direct_use(operation: &AbstractOperation, visit: &mut impl FnMut(Val
         | O::IntegerBitOp { operand, .. }
         | abstract_operations::integer_widen_or_exact_cast_pattern!(operand, ..)
         | O::ScalarRepresentationView { operand, .. } => visit(*operand),
+        O::ScalarClassify { value, .. } | O::ScalarDeclassify { value, .. } => visit(*value),
+        O::ScalarSelect {
+            condition,
+            when_true,
+            when_false,
+            ..
+        } => {
+            visit(*condition);
+            visit(*when_true);
+            visit(*when_false);
+        }
         O::BooleanEqual { left, right, .. }
         | abstract_operations::integer_equal_less_pair_pattern!(left, right, ..)
         | O::IntegerLessOrEqual { left, right, .. }
@@ -2019,6 +2042,9 @@ pub(super) fn collect_places(operation: &AbstractOperation, places: &mut Vec<Pla
         | abstract_operations::AbstractOperation::IntegerWiden { .. }
         | abstract_operations::AbstractOperation::IntegerExactCast { .. }
         | abstract_operations::AbstractOperation::ScalarRepresentationView { .. }
+        | abstract_operations::AbstractOperation::ScalarSelect { .. }
+        | abstract_operations::AbstractOperation::ScalarClassify { .. }
+        | abstract_operations::AbstractOperation::ScalarDeclassify { .. }
         | abstract_operations::AbstractOperation::IntegerBitwiseAnd { .. }
         | abstract_operations::AbstractOperation::IntegerBitwiseOr { .. }
         | abstract_operations::AbstractOperation::IntegerBitwiseXor { .. }
@@ -2181,6 +2207,9 @@ pub fn operation_ownership(operation: &AbstractOperation) -> InlineList<Ownershi
         | O::IntegerWiden { .. }
         | O::IntegerExactCast { .. }
         | O::ScalarRepresentationView { .. }
+        | O::ScalarSelect { .. }
+        | O::ScalarClassify { .. }
+        | O::ScalarDeclassify { .. }
         | O::IntegerBitwiseAnd { .. }
         | O::IntegerBitwiseOr { .. }
         | O::IntegerBitwiseXor { .. }

@@ -474,6 +474,105 @@ pub(crate) fn lower_operation<'a>(
                 });
             Ok(())
         }
+        AbstractOperation::ScalarSelect {
+            psi_operation,
+            result,
+            condition,
+            when_true,
+            when_false,
+        } => {
+            let condition = super::scalar_sources::source(*condition, function, site.live)?;
+            let when_true = super::scalar_sources::source(*when_true, function, site.live)?;
+            let when_false = super::scalar_sources::source(*when_false, function, site.live)?;
+            if !condition.scalar_type().is_boolean()
+                || when_true.scalar_type() != result.scalar_type
+                || when_false.scalar_type() != result.scalar_type
+            {
+                return Err(LoweringError::ValueTypeMismatch(result.value));
+            }
+            let result_home = TargetUnitScalarHomeRequirement {
+                defining_operation: *psi_operation,
+                source_value: result.value,
+                scalar_type: result.scalar_type,
+                shape: crate::target_lowering::scalar_abi::fixed_native_scalar_shape(
+                    result.scalar_type,
+                )
+                .ok_or(LoweringError::ValueTypeMismatch(result.value))?,
+            };
+            insert_scalar_home(
+                &mut site.live.integers,
+                &mut site.live.scalar_homes,
+                result_home,
+            )?;
+            site.provenance.operations.push(*psi_operation);
+            site.operations.push(TargetUnitOperation::ScalarSelect {
+                result_home,
+                condition,
+                when_true,
+                when_false,
+            });
+            Ok(())
+        }
+        AbstractOperation::ScalarClassify {
+            psi_operation,
+            result,
+            value,
+        } => {
+            let value = super::scalar_sources::source(*value, function, site.live)?;
+            if value.scalar_type() != result.scalar_type {
+                return Err(LoweringError::ValueTypeMismatch(result.value));
+            }
+            let result_home = TargetUnitScalarHomeRequirement {
+                defining_operation: *psi_operation,
+                source_value: result.value,
+                scalar_type: result.scalar_type,
+                shape: crate::target_lowering::scalar_abi::fixed_native_scalar_shape(
+                    result.scalar_type,
+                )
+                .ok_or(LoweringError::ValueTypeMismatch(result.value))?,
+            };
+            insert_scalar_home(
+                &mut site.live.integers,
+                &mut site.live.scalar_homes,
+                result_home,
+            )?;
+            site.provenance.operations.push(*psi_operation);
+            site.operations.push(TargetUnitOperation::ScalarClassify {
+                result_home,
+                value,
+            });
+            Ok(())
+        }
+        AbstractOperation::ScalarDeclassify {
+            psi_operation,
+            result,
+            value,
+        } => {
+            let value = super::scalar_sources::source(*value, function, site.live)?;
+            if value.scalar_type() != result.scalar_type {
+                return Err(LoweringError::ValueTypeMismatch(result.value));
+            }
+            let result_home = TargetUnitScalarHomeRequirement {
+                defining_operation: *psi_operation,
+                source_value: result.value,
+                scalar_type: result.scalar_type,
+                shape: crate::target_lowering::scalar_abi::fixed_native_scalar_shape(
+                    result.scalar_type,
+                )
+                .ok_or(LoweringError::ValueTypeMismatch(result.value))?,
+            };
+            insert_scalar_home(
+                &mut site.live.integers,
+                &mut site.live.scalar_homes,
+                result_home,
+            )?;
+            site.provenance.operations.push(*psi_operation);
+            site.operations.push(TargetUnitOperation::ScalarDeclassify {
+                result_home,
+                value,
+            });
+            Ok(())
+        }
         AbstractOperation::PackedIntegerUnary { psi_operation, result, operation, source } => {
             let (function, types, live, operations, provenance) = site.parts();
             let invalid = || LoweringError::UnsupportedStructuralArray(result.structural_type);

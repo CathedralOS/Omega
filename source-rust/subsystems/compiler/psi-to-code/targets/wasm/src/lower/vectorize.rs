@@ -694,6 +694,9 @@ impl Expression {
             | Operation::IntegerBitOp { .. }
             | Operation::IntegerExactCast { .. }
             | Operation::ScalarRepresentationView { .. }
+            | Operation::ScalarSelect { .. }
+            | Operation::ScalarClassify { .. }
+            | Operation::ScalarDeclassify { .. }
             | Operation::IntegerBitwiseOr { .. }
             | Operation::IntegerBitwiseXor { .. }
             | Operation::IntegerShift { .. }

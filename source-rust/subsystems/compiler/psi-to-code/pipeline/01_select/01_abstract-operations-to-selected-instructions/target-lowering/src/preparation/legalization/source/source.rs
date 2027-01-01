@@ -240,6 +240,7 @@ fn project_pending_function(
         .sum();
     let mut columns =
         legalized_operations::LegalizedSlab::with_capacity(function.blocks.len(), total_ordinary);
+    columns.secret_values = function.secret_values.clone();
     let mut numeric_rows = Vec::new();
     let mut blocks = Vec::with_capacity(function.blocks.len());
     thread_local! {
@@ -547,6 +548,7 @@ fn project_function_taking(
         blocks_mut.len(),
         blocks_mut.iter().map(|block| block.operations.len()).sum(),
     );
+    columns.secret_values = function.secret_values.clone();
     let mut numeric_rows = Vec::new();
     let mut blocks = Vec::with_capacity(blocks_mut.len());
     for block in blocks_mut {

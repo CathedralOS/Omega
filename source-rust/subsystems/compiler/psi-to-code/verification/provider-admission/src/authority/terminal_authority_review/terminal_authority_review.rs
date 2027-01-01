@@ -287,6 +287,9 @@ pub(crate) fn physical_authority_use(operation: &AbstractOperation) -> PhysicalA
         | abstract_operations::return_or_return_unit_pattern!(..)
         | AbstractOperation::ReturnStructural { .. }
         | AbstractOperation::EliminateEmpty { .. }
+        | AbstractOperation::ScalarSelect { .. }
+        | AbstractOperation::ScalarClassify { .. }
+        | AbstractOperation::ScalarDeclassify { .. }
         | AbstractOperation::Crash { .. } => PhysicalAuthorityUse::None,
     }
 }

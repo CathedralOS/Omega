@@ -781,6 +781,9 @@ fn source_checked_obligation_facts<
                     | abstract_operations::AbstractOperation::IntegerWiden { .. }
                     | abstract_operations::AbstractOperation::IntegerExactCast { .. }
                     | abstract_operations::AbstractOperation::ScalarRepresentationView { .. }
+                    | abstract_operations::AbstractOperation::ScalarSelect { .. }
+                    | abstract_operations::AbstractOperation::ScalarClassify { .. }
+                    | abstract_operations::AbstractOperation::ScalarDeclassify { .. }
                     | abstract_operations::AbstractOperation::IntegerBitwiseAnd { .. }
                     | abstract_operations::AbstractOperation::IntegerBitwiseOr { .. }
                     | abstract_operations::AbstractOperation::IntegerBitwiseXor { .. }
@@ -1068,6 +1071,9 @@ fn source_checked_obligation_facts<
                             | abstract_operations::AbstractOperation::IntegerWiden { .. }
                             | abstract_operations::AbstractOperation::IntegerExactCast { .. }
                             | abstract_operations::AbstractOperation::ScalarRepresentationView { .. }
+                    | abstract_operations::AbstractOperation::ScalarSelect { .. }
+                    | abstract_operations::AbstractOperation::ScalarClassify { .. }
+                    | abstract_operations::AbstractOperation::ScalarDeclassify { .. }
                             | abstract_operations::AbstractOperation::IntegerBitwiseAnd { .. }
                             | abstract_operations::AbstractOperation::IntegerBitwiseOr { .. }
                             | abstract_operations::AbstractOperation::IntegerBitwiseXor { .. }
@@ -1201,6 +1207,9 @@ fn source_checked_obligation_facts<
                     | abstract_operations::AbstractOperation::IntegerWiden { .. }
                     | abstract_operations::AbstractOperation::IntegerExactCast { .. }
                     | abstract_operations::AbstractOperation::ScalarRepresentationView { .. }
+                    | abstract_operations::AbstractOperation::ScalarSelect { .. }
+                    | abstract_operations::AbstractOperation::ScalarClassify { .. }
+                    | abstract_operations::AbstractOperation::ScalarDeclassify { .. }
                     | abstract_operations::AbstractOperation::IntegerBitwiseAnd { .. }
                     | abstract_operations::AbstractOperation::IntegerBitwiseOr { .. }
                     | abstract_operations::AbstractOperation::IntegerBitwiseXor { .. }

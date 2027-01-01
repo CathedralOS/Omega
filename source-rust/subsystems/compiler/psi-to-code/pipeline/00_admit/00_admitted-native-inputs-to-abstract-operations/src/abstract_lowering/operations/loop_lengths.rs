@@ -134,7 +134,7 @@ fn preheader(
 }
 
 pub(super) fn hoist(function: &mut AbstractFunction) {
-    if function.blocks.len() < 2 {
+    if function.has_secret_values() || function.blocks.len() < 2 {
         return;
     }
     let mut preds = None;

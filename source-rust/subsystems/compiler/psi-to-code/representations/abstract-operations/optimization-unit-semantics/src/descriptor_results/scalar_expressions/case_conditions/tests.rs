@@ -70,6 +70,7 @@ fn function(
         blocks,
         place_facts: Default::default(),
         inlined_origins: Default::default(),
+        secret_values: Default::default(),
     }
 }
 

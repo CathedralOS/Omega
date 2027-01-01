@@ -149,6 +149,14 @@ impl Selector<'_> {
                 self.normalize(destination, Value(*operand), value_type);
                 return Ok(());
             }
+            Kind::ScalarSelect { .. }
+            | Kind::ScalarClassify { .. }
+            | Kind::ScalarDeclassify { .. } => {
+                return Err(
+                    "RISC-V target lacks an admitted DIT/DOIT hardware timing model for secret data"
+                        .to_owned(),
+                );
+            }
             Kind::ScalarRepresentationView {
                 operand,
                 source_type,

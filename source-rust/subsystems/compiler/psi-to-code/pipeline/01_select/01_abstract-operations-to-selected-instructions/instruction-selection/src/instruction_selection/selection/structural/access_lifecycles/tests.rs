@@ -32,6 +32,7 @@ pub(crate) fn with_builder(
     let installations = bound_installations::BoundInstallations::empty(psi);
     let mut builder = Builder {
         payloads: Default::default(),
+        secret_values: &[],
         source_machine: semantic_vocabulary::MachineId::new(1).unwrap(),
         inlined_origins: None,
         installations: &installations,

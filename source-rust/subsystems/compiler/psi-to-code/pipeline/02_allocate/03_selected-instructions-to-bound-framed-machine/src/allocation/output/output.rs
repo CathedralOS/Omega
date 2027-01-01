@@ -99,6 +99,12 @@ pub enum AllocationAdmissionError {
     MachineEffects(selected_instruction_analyses::MachineEffectStageError),
     Preservation(crate::allocation::AllocatedCalleeSavedRequirementError),
     InvariantViolation(crate::allocation::PostAllocationInvariantError),
+    DataObliviousTimingViolation {
+        machine: semantic_vocabulary::MachineId,
+        instruction: Option<selected_instructions::SelectedInstructionId>,
+        kind: target::SecretTimingViolationKind,
+        detail: &'static str,
+    },
 }
 
 failed_display!(AllocationAdmissionError, "allocation admission failed");

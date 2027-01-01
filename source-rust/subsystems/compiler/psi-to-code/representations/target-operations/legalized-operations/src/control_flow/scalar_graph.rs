@@ -146,6 +146,9 @@ impl crate::LegalizedSlab {
                         source_type,
                         ..
                     } => visit(*source_type),
+                    LegalizedScalarInstructionKind::ScalarSelect { .. }
+                    | LegalizedScalarInstructionKind::ScalarClassify { .. }
+                    | LegalizedScalarInstructionKind::ScalarDeclassify { .. } => {}
                     LegalizedScalarInstructionKind::Compare {
                         operand_type,
                         right_operand_type,
@@ -826,8 +829,19 @@ impl LegalizedScalarInstruction {
             | LegalizedScalarInstructionKind::BitOp { operand, .. }
             | LegalizedScalarInstructionKind::IntegerExactCast { operand, .. }
             | LegalizedScalarInstructionKind::ScalarRepresentationView { operand, .. }
+            | LegalizedScalarInstructionKind::ScalarClassify { value: operand }
+            | LegalizedScalarInstructionKind::ScalarDeclassify { value: operand }
             | LegalizedScalarInstructionKind::TrappingConvert { operand, .. } => {
                 visit(*operand)?;
+            }
+            LegalizedScalarInstructionKind::ScalarSelect {
+                condition,
+                when_true,
+                when_false,
+            } => {
+                visit(*condition)?;
+                visit(*when_true)?;
+                visit(*when_false)?;
             }
             LegalizedScalarInstructionKind::Call(call) => {
                 Self::try_visit_call_operands(call, &mut visit)?;
@@ -1442,6 +1456,17 @@ pub enum LegalizedScalarInstructionKind {
         operand: ValueId,
         source_type: ClosedScalarType,
     },
+    ScalarSelect {
+        condition: ValueId,
+        when_true: ValueId,
+        when_false: ValueId,
+    },
+    ScalarClassify {
+        value: ValueId,
+    },
+    ScalarDeclassify {
+        value: ValueId,
+    },
     IntegerExactCast {
         operand: ValueId,
         source_type: ClosedIntegerType,
@@ -1666,7 +1691,10 @@ impl LegalizedScalarInstructionKind {
             | Self::BitwiseXor { .. }
             | Self::BitwiseNot { .. }
             | Self::BitOp { .. }
-            | Self::Compare { .. } => None,
+            | Self::Compare { .. }
+            | Self::ScalarSelect { .. }
+            | Self::ScalarClassify { .. }
+            | Self::ScalarDeclassify { .. } => None,
         }
     }
 }

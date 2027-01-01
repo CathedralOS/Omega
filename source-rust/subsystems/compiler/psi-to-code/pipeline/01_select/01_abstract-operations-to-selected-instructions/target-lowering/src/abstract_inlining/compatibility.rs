@@ -372,6 +372,9 @@ pub(super) fn callee_is_sound_to_inline(
                 | AbstractOperation::IntegerWiden { .. }
                 | AbstractOperation::IntegerExactCast { .. }
                 | AbstractOperation::ScalarRepresentationView { .. }
+                | AbstractOperation::ScalarSelect { .. }
+                | AbstractOperation::ScalarClassify { .. }
+                | AbstractOperation::ScalarDeclassify { .. }
                 | AbstractOperation::IntegerBitwiseAnd { .. }
                 | AbstractOperation::IntegerBitwiseOr { .. }
                 | AbstractOperation::IntegerBitwiseXor { .. }
@@ -645,6 +648,9 @@ pub(super) fn find_next_inline_site(
                     | AbstractOperation::IntegerWiden { .. }
                     | AbstractOperation::IntegerExactCast { .. }
                     | AbstractOperation::ScalarRepresentationView { .. }
+                    | AbstractOperation::ScalarSelect { .. }
+                    | AbstractOperation::ScalarClassify { .. }
+                    | AbstractOperation::ScalarDeclassify { .. }
                     | AbstractOperation::IntegerBitwiseAnd { .. }
                     | AbstractOperation::IntegerBitwiseOr { .. }
                     | AbstractOperation::IntegerBitwiseXor { .. }
@@ -1526,6 +1532,9 @@ fn callee_param_materialization_eligibility(
                 | AbstractOperation::IntegerWiden { .. }
                 | AbstractOperation::IntegerExactCast { .. }
                 | AbstractOperation::ScalarRepresentationView { .. }
+                | AbstractOperation::ScalarSelect { .. }
+                | AbstractOperation::ScalarClassify { .. }
+                | AbstractOperation::ScalarDeclassify { .. }
                 | AbstractOperation::IntegerBitwiseAnd { .. }
                 | AbstractOperation::IntegerBitwiseOr { .. }
                 | AbstractOperation::IntegerBitwiseXor { .. }
@@ -2205,6 +2214,9 @@ pub(super) fn call_site_arguments_compatible_with_scratch(
                 | AbstractOperation::IntegerWiden { .. }
                 | AbstractOperation::IntegerExactCast { .. }
                 | AbstractOperation::ScalarRepresentationView { .. }
+                | AbstractOperation::ScalarSelect { .. }
+                | AbstractOperation::ScalarClassify { .. }
+                | AbstractOperation::ScalarDeclassify { .. }
                 | AbstractOperation::IntegerBitwiseAnd { .. }
                 | AbstractOperation::IntegerBitwiseOr { .. }
                 | AbstractOperation::IntegerBitwiseXor { .. }
@@ -2645,6 +2657,9 @@ pub(super) fn operation_structural_result(
         | AbstractOperation::IntegerWiden { .. }
         | AbstractOperation::IntegerExactCast { .. }
         | AbstractOperation::ScalarRepresentationView { .. }
+        | AbstractOperation::ScalarSelect { .. }
+        | AbstractOperation::ScalarClassify { .. }
+        | AbstractOperation::ScalarDeclassify { .. }
         | AbstractOperation::IntegerBitwiseAnd { .. }
         | AbstractOperation::IntegerBitwiseOr { .. }
         | AbstractOperation::IntegerBitwiseXor { .. }

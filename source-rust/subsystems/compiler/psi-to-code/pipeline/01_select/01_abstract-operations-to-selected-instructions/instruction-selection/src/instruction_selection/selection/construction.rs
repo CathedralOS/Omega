@@ -251,6 +251,9 @@ pub(crate) fn scan_plan_streaming_facts_in<
                         | LegalizedScalarInstructionKind::BooleanNot { .. }
                         | LegalizedScalarInstructionKind::IntegerWiden { .. }
                         | LegalizedScalarInstructionKind::ScalarRepresentationView { .. }
+                        | LegalizedScalarInstructionKind::ScalarSelect { .. }
+                        | LegalizedScalarInstructionKind::ScalarClassify { .. }
+                        | LegalizedScalarInstructionKind::ScalarDeclassify { .. }
                         | LegalizedScalarInstructionKind::IntegerExactCast { .. }
                         | LegalizedScalarInstructionKind::Call(_)
                         | LegalizedScalarInstructionKind::BoundarySettlement(_)

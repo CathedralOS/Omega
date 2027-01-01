@@ -73,6 +73,9 @@ pub(crate) fn admit<'source>(
         return Err(ConstantBranchError::EffectSurfaceMismatch);
     }
     let function = function_at(plan, function_index, ConstantBranchError::SourceMismatch)?;
+    if function.payloads.has_secret_registers() {
+        return Err(ConstantBranchError::UnsupportedInstruction);
+    }
     let block_index = function
         .blocks
         .iter()

@@ -65,6 +65,7 @@ pub fn function_with_body(
         blocks,
         place_facts: Default::default(),
         inlined_origins: Default::default(),
+        secret_values: Default::default(),
     }
 }
 
@@ -217,6 +218,7 @@ pub fn target_plan(
                 entry: function.entry,
                 blocks: blocks.into(),
             },
+            secret_values: function.secret_values.clone(),
         }],
         native_callback_arguments: Vec::new(),
         borrowed_storage_layouts: Default::default(),

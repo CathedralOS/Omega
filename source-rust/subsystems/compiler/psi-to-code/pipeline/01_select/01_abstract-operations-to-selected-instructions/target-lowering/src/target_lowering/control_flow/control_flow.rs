@@ -905,6 +905,7 @@ pub(crate) struct LoweredPendingFunction {
     pub(crate) entry: semantic_vocabulary::BlockId,
     pub(crate) provenance: TerminalPsiProvenance,
     pub(crate) blocks: Vec<PendingControlBlock>,
+    pub(crate) secret_values: std::sync::Arc<[ValueId]>,
 }
 
 impl LoweredPendingFunction {
@@ -966,6 +967,7 @@ impl LoweredPendingFunction {
                 entry: self.entry,
                 blocks: blocks.into(),
             },
+            secret_values: self.secret_values,
         })
     }
 }
@@ -1098,6 +1100,22 @@ pub(crate) fn lower_pending(
     if function.blocks.is_empty() {
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
+    let has_secret_ops = header.operations().any(|operation| {
+        matches!(
+            operation,
+            AbstractOperation::ScalarSelect { .. }
+                | AbstractOperation::ScalarClassify { .. }
+                | AbstractOperation::ScalarDeclassify { .. }
+        )
+    });
+    if (header.has_secret_values() || has_secret_ops)
+        && !target::supports_secret_data(target.architecture)
+    {
+        return Err(LoweringError::FunctionContract {
+            machine: function.machine,
+            reason: "target lacks an admitted data-independent timing (DIT/DOIT) hardware model for secret data",
+        });
+    }
     if !matches!(
         function.result,
         AbstractFunctionResult::Unit
@@ -1143,6 +1161,9 @@ pub(crate) fn lower_pending(
             | abstract_operations::integer_equal_less_pair_pattern!(result, ..)
             | AbstractOperation::IntegerLessOrEqual { result, .. }
             | abstract_operations::boolean_not_or_equal_pair_pattern!(result, ..) => Some(*result),
+            AbstractOperation::ScalarSelect { result, .. }
+            | AbstractOperation::ScalarClassify { result, .. }
+            | AbstractOperation::ScalarDeclassify { result, .. } => Some(result.value),
             AbstractOperation::IntegerArithmetic { result, .. }
             | AbstractOperation::TrappingInteger { result, .. }
             | AbstractOperation::IntegerBitwiseAnd { result, .. }
@@ -2036,6 +2057,7 @@ pub(crate) fn lower_pending(
         entry: function.entry,
         provenance,
         blocks,
+        secret_values: header.secret_values.clone(),
     })
 }
 

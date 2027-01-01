@@ -122,6 +122,9 @@ fn boolean_constant(operations: &[Operation], id: ValueId) -> Option<bool> {
         | Operation::IntegerWiden { .. }
         | Operation::IntegerExactCast { .. }
         | Operation::ScalarRepresentationView { .. }
+        | Operation::ScalarSelect { .. }
+        | Operation::ScalarClassify { .. }
+        | Operation::ScalarDeclassify { .. }
         | Operation::IntegerBitwiseAnd { .. }
         | Operation::IntegerBitwiseOr { .. }
         | Operation::IntegerBitwiseXor { .. }
@@ -297,6 +300,9 @@ fn resolve_comparison(operations: &[Operation], condition: ValueId) -> Option<(u
             | Operation::IntegerWiden { .. }
             | Operation::IntegerExactCast { .. }
             | Operation::ScalarRepresentationView { .. }
+            | Operation::ScalarSelect { .. }
+            | Operation::ScalarClassify { .. }
+            | Operation::ScalarDeclassify { .. }
             | Operation::IntegerBitwiseAnd { .. }
             | Operation::IntegerBitwiseOr { .. }
             | Operation::IntegerBitwiseXor { .. }
@@ -557,6 +563,9 @@ pub(super) fn match_diamond<'a>(
         | Operation::IntegerWiden { .. }
         | Operation::IntegerExactCast { .. }
         | Operation::ScalarRepresentationView { .. }
+        | Operation::ScalarSelect { .. }
+        | Operation::ScalarClassify { .. }
+        | Operation::ScalarDeclassify { .. }
         | Operation::IntegerBitwiseAnd { .. }
         | Operation::IntegerBitwiseOr { .. }
         | Operation::IntegerBitwiseXor { .. }
@@ -722,6 +731,7 @@ mod tests {
             blocks,
             place_facts: Default::default(),
             inlined_origins: Default::default(),
+            secret_values: Default::default(),
         }
     }
 

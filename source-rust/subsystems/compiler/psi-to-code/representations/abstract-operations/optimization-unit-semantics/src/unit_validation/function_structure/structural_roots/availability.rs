@@ -223,6 +223,9 @@ pub(crate) fn visit_operation_place_accesses(operation: &O, mut visit: impl FnMu
         | O::IntegerWiden { .. }
         | O::IntegerExactCast { .. }
         | O::ScalarRepresentationView { .. }
+        | O::ScalarSelect { .. }
+        | O::ScalarClassify { .. }
+        | O::ScalarDeclassify { .. }
         | O::IntegerBitwiseAnd { .. }
         | O::IntegerBitwiseOr { .. }
         | O::IntegerBitwiseXor { .. }

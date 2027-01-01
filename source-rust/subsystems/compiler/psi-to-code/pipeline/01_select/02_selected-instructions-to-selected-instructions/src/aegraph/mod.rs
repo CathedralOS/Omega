@@ -196,6 +196,9 @@ impl AeGraphBodyScratch {
         function: &mut SelectedFunction,
         target: AeGraphTarget<'_>,
     ) -> bool {
+        if function.payloads.has_secret_registers() {
+            return false;
+        }
         self.optimize_graph_body(function, target)
     }
 }

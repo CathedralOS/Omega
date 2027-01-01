@@ -265,6 +265,9 @@ pub(super) fn for_each_instruction_place(
         | Kind::BooleanNot { .. }
         | Kind::IntegerWiden { .. }
         | Kind::ScalarRepresentationView { .. }
+        | Kind::ScalarSelect { .. }
+        | Kind::ScalarClassify { .. }
+        | Kind::ScalarDeclassify { .. }
         | Kind::IntegerExactCast { .. }
         | Kind::SaturatingBinary { .. }
         | Kind::TrappingBinary { .. }

@@ -671,6 +671,23 @@ define_abstract_operations! {
         target_type: ScalarType,
         operand: ValueId,
     },
+    ScalarSelect {
+        psi_operation: OperationId,
+        result: AbstractResult,
+        condition: ValueId,
+        when_true: ValueId,
+        when_false: ValueId,
+    },
+    ScalarClassify {
+        psi_operation: OperationId,
+        result: AbstractResult,
+        value: ValueId,
+    },
+    ScalarDeclassify {
+        psi_operation: OperationId,
+        result: AbstractResult,
+        value: ValueId,
+    },
     IntegerBitwiseAnd {
         psi_operation: OperationId,
         result: ValueId,
@@ -1071,6 +1088,9 @@ macro_rules! visit_structural_paths {
             | AbstractOperation::IntegerWiden { .. }
             | AbstractOperation::IntegerExactCast { .. }
             | AbstractOperation::ScalarRepresentationView { .. }
+            | AbstractOperation::ScalarSelect { .. }
+            | AbstractOperation::ScalarClassify { .. }
+            | AbstractOperation::ScalarDeclassify { .. }
             | AbstractOperation::IntegerBitwiseAnd { .. }
             | AbstractOperation::IntegerBitwiseOr { .. }
             | AbstractOperation::IntegerBitwiseXor { .. }
@@ -1212,6 +1232,9 @@ impl AbstractOperation {
             | Self::IntegerWiden { .. }
             | Self::IntegerExactCast { .. }
             | Self::ScalarRepresentationView { .. }
+            | Self::ScalarSelect { .. }
+            | Self::ScalarClassify { .. }
+            | Self::ScalarDeclassify { .. }
             | Self::IntegerBitwiseAnd { .. }
             | Self::IntegerBitwiseOr { .. }
             | Self::IntegerBitwiseXor { .. }
@@ -1343,6 +1366,9 @@ impl AbstractOperation {
             | Self::IntegerWiden { .. }
             | Self::IntegerExactCast { .. }
             | Self::ScalarRepresentationView { .. }
+            | Self::ScalarSelect { .. }
+            | Self::ScalarClassify { .. }
+            | Self::ScalarDeclassify { .. }
             | Self::IntegerBitwiseAnd { .. }
             | Self::IntegerBitwiseOr { .. }
             | Self::IntegerBitwiseXor { .. }
@@ -1479,6 +1505,9 @@ impl AbstractOperation {
             | Self::IntegerWiden { .. }
             | Self::IntegerExactCast { .. }
             | Self::ScalarRepresentationView { .. }
+            | Self::ScalarSelect { .. }
+            | Self::ScalarClassify { .. }
+            | Self::ScalarDeclassify { .. }
             | Self::IntegerBitwiseAnd { .. }
             | Self::IntegerBitwiseOr { .. }
             | Self::IntegerBitwiseXor { .. }
@@ -1605,6 +1634,9 @@ impl AbstractOperation {
             | Self::IntegerWiden { .. }
             | Self::IntegerExactCast { .. }
             | Self::ScalarRepresentationView { .. }
+            | Self::ScalarSelect { .. }
+            | Self::ScalarClassify { .. }
+            | Self::ScalarDeclassify { .. }
             | Self::IntegerBitwiseAnd { .. }
             | Self::IntegerBitwiseOr { .. }
             | Self::IntegerBitwiseXor { .. }
@@ -1773,6 +1805,9 @@ impl AbstractOperation {
             | Self::IntegerWiden { .. }
             | Self::IntegerExactCast { .. }
             | Self::ScalarRepresentationView { .. }
+            | Self::ScalarSelect { .. }
+            | Self::ScalarClassify { .. }
+            | Self::ScalarDeclassify { .. }
             | Self::IntegerBitwiseAnd { .. }
             | Self::IntegerBitwiseOr { .. }
             | Self::IntegerBitwiseXor { .. }
@@ -1887,6 +1922,9 @@ impl AbstractOperation {
             | Self::IntegerWiden { .. }
             | Self::IntegerExactCast { .. }
             | Self::ScalarRepresentationView { .. }
+            | Self::ScalarSelect { .. }
+            | Self::ScalarClassify { .. }
+            | Self::ScalarDeclassify { .. }
             | Self::IntegerBitwiseAnd { .. }
             | Self::IntegerBitwiseOr { .. }
             | Self::IntegerBitwiseXor { .. }
@@ -2041,6 +2079,9 @@ impl AbstractOperation {
             | Self::IntegerWiden { psi_operation, .. }
             | Self::IntegerExactCast { psi_operation, .. }
             | Self::ScalarRepresentationView { psi_operation, .. }
+            | Self::ScalarSelect { psi_operation, .. }
+            | Self::ScalarClassify { psi_operation, .. }
+            | Self::ScalarDeclassify { psi_operation, .. }
             | Self::IntegerBitwiseAnd { psi_operation, .. }
             | Self::IntegerBitwiseOr { psi_operation, .. }
             | Self::IntegerBitwiseXor { psi_operation, .. }

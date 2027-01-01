@@ -301,6 +301,11 @@ pub(super) fn defined_scalar_value_and_type(
         AbstractOperation::IntegerShift {
             result, value_type, ..
         } => Some((*result, ScalarType::Integer(*value_type))),
+        AbstractOperation::ScalarSelect { result, .. }
+        | AbstractOperation::ScalarClassify { result, .. }
+        | AbstractOperation::ScalarDeclassify { result, .. } => {
+            Some((result.value, result.scalar_type))
+        }
         AbstractOperation::IntegerWiden {
             result,
             target_type,
@@ -435,6 +440,18 @@ pub(super) fn visit_used_scalar_values(
         | AbstractOperation::IntegerWiden { operand, .. }
         | AbstractOperation::IntegerExactCast { operand, .. }
         | AbstractOperation::ScalarRepresentationView { operand, .. } => visit(*operand),
+        AbstractOperation::ScalarClassify { value, .. }
+        | AbstractOperation::ScalarDeclassify { value, .. } => visit(*value),
+        AbstractOperation::ScalarSelect {
+            condition,
+            when_true,
+            when_false,
+            ..
+        } => {
+            visit(*condition);
+            visit(*when_true);
+            visit(*when_false);
+        }
         AbstractOperation::BooleanEqual { left, right, .. }
         | AbstractOperation::IntegerEqual { left, right, .. }
         | AbstractOperation::IntegerLessThan { left, right, .. }
@@ -836,6 +853,18 @@ pub(super) fn substitute_op(
         | AbstractOperation::IntegerWiden { operand, .. }
         | AbstractOperation::IntegerExactCast { operand, .. }
         | AbstractOperation::ScalarRepresentationView { operand, .. } => sub_val(operand, val_map),
+        AbstractOperation::ScalarClassify { value, .. }
+        | AbstractOperation::ScalarDeclassify { value, .. } => sub_val(value, val_map),
+        AbstractOperation::ScalarSelect {
+            condition,
+            when_true,
+            when_false,
+            ..
+        } => {
+            sub_val(condition, val_map);
+            sub_val(when_true, val_map);
+            sub_val(when_false, val_map);
+        }
         AbstractOperation::BooleanEqual { left, right, .. }
         | AbstractOperation::IntegerEqual { left, right, .. }
         | AbstractOperation::IntegerLessThan { left, right, .. }

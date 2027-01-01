@@ -2252,6 +2252,9 @@ fn prescan_one_legalized_function(
                 | Kind::BooleanNot { .. }
                 | Kind::IntegerWiden { .. }
                 | Kind::ScalarRepresentationView { .. }
+                | Kind::ScalarSelect { .. }
+                | Kind::ScalarClassify { .. }
+                | Kind::ScalarDeclassify { .. }
                 | Kind::IntegerExactCast { .. }
                 | Kind::BoundarySettlement(_)
                 | Kind::NormalizedForeignCall(_)

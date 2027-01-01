@@ -364,6 +364,22 @@ pub(crate) fn project_kind<'a>(
                 .scalar(operand.scalar_type())
                 .ok_or_else(Error::custody)?,
         },
+        Operation::ScalarSelect {
+            condition,
+            when_true,
+            when_false,
+            ..
+        } => Kind::ScalarSelect {
+            condition: condition.source_value(),
+            when_true: when_true.source_value(),
+            when_false: when_false.source_value(),
+        },
+        Operation::ScalarClassify { value, .. } => Kind::ScalarClassify {
+            value: value.source_value(),
+        },
+        Operation::ScalarDeclassify { value, .. } => Kind::ScalarDeclassify {
+            value: value.source_value(),
+        },
         Operation::IeeeFloatCompare {
             comparison,
             format,

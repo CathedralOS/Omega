@@ -51,7 +51,12 @@ pub(crate) fn emit(
                 left,
                 right,
             } => {
-                if let Some(folded) = immediate_constants.static_compare(operation) {
+                let is_secret_compare = state.is_secret_value(result.value)
+                    || state.is_secret_value(left)
+                    || state.is_secret_value(right);
+                if !is_secret_compare
+                    && let Some(folded) = immediate_constants.static_compare(operation)
+                {
                     let left_folded = folded.folded_constant.is_some()
                         && folded.folded_constant_value == Some(left);
                     let right_folded = folded.folded_constant.is_some()
@@ -250,6 +255,12 @@ pub(crate) fn emit_branch_comparison(
     else {
         return Err(invalid());
     };
+    if builder.is_secret_value(result.value)
+        || builder.is_secret_value(left)
+        || builder.is_secret_value(right)
+    {
+        return Err(invalid());
+    }
     let (predicate, left, right) = (&predicate, &left, &right);
     if operand_type != right_operand_type {
         return Err(invalid());

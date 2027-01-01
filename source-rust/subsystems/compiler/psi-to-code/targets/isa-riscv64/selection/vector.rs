@@ -625,6 +625,9 @@ fn try_analyze_header(
             | Kind::BooleanNot { .. }
             | Kind::IntegerWiden { .. }
             | Kind::ScalarRepresentationView { .. }
+            | Kind::ScalarSelect { .. }
+            | Kind::ScalarClassify { .. }
+            | Kind::ScalarDeclassify { .. }
             | Kind::IntegerExactCast { .. }
             | Kind::Call(_)
             | Kind::BoundarySettlement(_)
@@ -800,6 +803,9 @@ fn try_analyze_header(
                 | Kind::BooleanNot { .. }
                 | Kind::IntegerWiden { .. }
                 | Kind::ScalarRepresentationView { .. }
+                | Kind::ScalarSelect { .. }
+                | Kind::ScalarClassify { .. }
+                | Kind::ScalarDeclassify { .. }
                 | Kind::IntegerExactCast { .. }
                 | Kind::Call(_)
                 | Kind::BoundarySettlement(_)
@@ -911,6 +917,9 @@ fn try_analyze_header(
         | Kind::BooleanNot { .. }
         | Kind::IntegerWiden { .. }
         | Kind::ScalarRepresentationView { .. }
+        | Kind::ScalarSelect { .. }
+        | Kind::ScalarClassify { .. }
+        | Kind::ScalarDeclassify { .. }
         | Kind::IntegerExactCast { .. }
         | Kind::Call(_)
         | Kind::BoundarySettlement(_)
@@ -1134,6 +1143,9 @@ fn try_analyze_header(
             | Kind::BooleanNot { .. }
             | Kind::IntegerWiden { .. }
             | Kind::ScalarRepresentationView { .. }
+            | Kind::ScalarSelect { .. }
+            | Kind::ScalarClassify { .. }
+            | Kind::ScalarDeclassify { .. }
             | Kind::IntegerExactCast { .. }
             | Kind::Call(_)
             | Kind::BoundarySettlement(_)
@@ -1459,6 +1471,9 @@ fn try_analyze_header(
                     | Kind::BooleanNot { .. }
                     | Kind::IntegerWiden { .. }
                     | Kind::ScalarRepresentationView { .. }
+                    | Kind::ScalarSelect { .. }
+                    | Kind::ScalarClassify { .. }
+                    | Kind::ScalarDeclassify { .. }
                     | Kind::IntegerExactCast { .. }
                     | Kind::Call(_)
                     | Kind::BoundarySettlement(_)
@@ -1640,6 +1655,9 @@ fn try_analyze_header(
             | Kind::BooleanNot { .. }
             | Kind::IntegerWiden { .. }
             | Kind::ScalarRepresentationView { .. }
+            | Kind::ScalarSelect { .. }
+            | Kind::ScalarClassify { .. }
+            | Kind::ScalarDeclassify { .. }
             | Kind::IntegerExactCast { .. }
             | Kind::Call(_)
             | Kind::BoundarySettlement(_)

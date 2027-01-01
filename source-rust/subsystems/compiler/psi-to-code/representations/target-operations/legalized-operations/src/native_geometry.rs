@@ -793,6 +793,7 @@ impl std::ops::Deref for NativeBlock<'_> {
 
 pub struct NativeBody<'a> {
     header: &'a crate::LegalizedScalarFunction,
+    secret_values: &'a [semantic_vocabulary::ValueId],
     pub blocks: Box<[NativeBlock<'a>]>,
 }
 impl std::ops::Deref for NativeBody<'_> {
@@ -806,6 +807,7 @@ impl<'a> NativeBody<'a> {
         let header = slab.header();
         Self {
             header,
+            secret_values: &slab.secret_values,
             blocks: header
                 .blocks
                 .iter()
@@ -914,6 +916,10 @@ impl<'a> NativeFunction<'a> {
 
     pub fn declarations(&self) -> NativeDeclarations<'a> {
         self.geometry.indexed()
+    }
+
+    pub fn secret_values(&self) -> &'a [semantic_vocabulary::ValueId] {
+        self.source.secret_values
     }
 }
 
@@ -1370,6 +1376,9 @@ impl<'a> NativeFunction<'a> {
                         | crate::LegalizedScalarInstructionKind::BooleanNot { .. }
                         | crate::LegalizedScalarInstructionKind::IntegerWiden { .. }
                         | crate::LegalizedScalarInstructionKind::ScalarRepresentationView { .. }
+                        | crate::LegalizedScalarInstructionKind::ScalarSelect { .. }
+                        | crate::LegalizedScalarInstructionKind::ScalarClassify { .. }
+                        | crate::LegalizedScalarInstructionKind::ScalarDeclassify { .. }
                         | crate::LegalizedScalarInstructionKind::IntegerExactCast { .. }
                         | crate::LegalizedScalarInstructionKind::BoundarySettlement(_)
                         | crate::LegalizedScalarInstructionKind::SaturatingBinary { .. }

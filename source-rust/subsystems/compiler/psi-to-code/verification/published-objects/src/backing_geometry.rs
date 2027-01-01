@@ -171,6 +171,9 @@ mod incoming_calls {
                                 | AbstractOperation::IntegerWiden { .. }
                                 | AbstractOperation::IntegerExactCast { .. }
                                 | AbstractOperation::ScalarRepresentationView { .. }
+                                | AbstractOperation::ScalarSelect { .. }
+                                | AbstractOperation::ScalarClassify { .. }
+                                | AbstractOperation::ScalarDeclassify { .. }
                                 | AbstractOperation::IntegerBitwiseAnd { .. }
                                 | AbstractOperation::IntegerBitwiseOr { .. }
                                 | AbstractOperation::IntegerBitwiseXor { .. }
@@ -326,6 +329,7 @@ mod incoming_calls {
                         ],
                         place_facts: Default::default(),
                         inlined_origins: Default::default(),
+                        secret_values: Default::default(),
                     }],
                 }
             }
@@ -818,6 +822,9 @@ mod incoming_calls {
                         | TargetUnitOperation::AtomicAccess { .. }
                         | TargetUnitOperation::IeeeFloatCompare { .. }
                         | TargetUnitOperation::ScalarRepresentationView { .. }
+                        | TargetUnitOperation::ScalarSelect { .. }
+                        | TargetUnitOperation::ScalarClassify { .. }
+                        | TargetUnitOperation::ScalarDeclassify { .. }
                         | TargetUnitOperation::IeeeFloatClassify { .. }
                         | TargetUnitOperation::ProgramImageAddress { .. }
                         | TargetUnitOperation::MachineAddress { .. }

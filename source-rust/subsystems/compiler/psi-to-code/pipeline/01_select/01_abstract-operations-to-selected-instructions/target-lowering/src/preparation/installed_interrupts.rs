@@ -141,6 +141,9 @@ impl<'a> TargetInterruptAuthorization<'a> {
             | TargetUnitOperation::AtomicAccess { .. }
             | TargetUnitOperation::IeeeFloatCompare { .. }
             | TargetUnitOperation::ScalarRepresentationView { .. }
+            | TargetUnitOperation::ScalarSelect { .. }
+            | TargetUnitOperation::ScalarClassify { .. }
+            | TargetUnitOperation::ScalarDeclassify { .. }
             | TargetUnitOperation::IeeeFloatClassify { .. }
             | TargetUnitOperation::ProgramImageAddress { .. }
             | TargetUnitOperation::MachineAddress { .. }

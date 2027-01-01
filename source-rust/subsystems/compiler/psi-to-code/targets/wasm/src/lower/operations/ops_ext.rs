@@ -1568,6 +1568,9 @@ pub(in crate::wasm::lower) fn collect_sorted_worker_machines(
                     | AbstractOperation::IntegerWiden { .. }
                     | AbstractOperation::IntegerExactCast { .. }
                     | AbstractOperation::ScalarRepresentationView { .. }
+                    | AbstractOperation::ScalarSelect { .. }
+                    | AbstractOperation::ScalarClassify { .. }
+                    | AbstractOperation::ScalarDeclassify { .. }
                     | AbstractOperation::IntegerBitwiseAnd { .. }
                     | AbstractOperation::IntegerBitwiseOr { .. }
                     | AbstractOperation::IntegerBitwiseXor { .. }
@@ -1727,6 +1730,9 @@ pub(in crate::wasm::lower) fn collect_sorted_worker_machines(
                         | AbstractOperation::IntegerWiden { .. }
                         | AbstractOperation::IntegerExactCast { .. }
                         | AbstractOperation::ScalarRepresentationView { .. }
+                        | AbstractOperation::ScalarSelect { .. }
+                        | AbstractOperation::ScalarClassify { .. }
+                        | AbstractOperation::ScalarDeclassify { .. }
                         | AbstractOperation::IntegerBitwiseAnd { .. }
                         | AbstractOperation::IntegerBitwiseOr { .. }
                         | AbstractOperation::IntegerBitwiseXor { .. }

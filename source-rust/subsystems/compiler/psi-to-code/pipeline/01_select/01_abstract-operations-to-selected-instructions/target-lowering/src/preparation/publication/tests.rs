@@ -49,6 +49,7 @@ fn source() -> AbstractOperationPlan {
             }],
             place_facts: Default::default(),
             inlined_origins: Default::default(),
+            secret_values: Default::default(),
         }],
     }
 }
@@ -466,6 +467,7 @@ fn element_view_passed_to_non_escaping_callee_joins_literal_pool_despite_unrelat
         }],
         place_facts: Default::default(),
         inlined_origins: Default::default(),
+        secret_values: Default::default(),
     });
     plan.functions.push(AbstractFunction {
         machine: unrelated,
@@ -506,6 +508,7 @@ fn element_view_passed_to_non_escaping_callee_joins_literal_pool_despite_unrelat
         }],
         place_facts: Default::default(),
         inlined_origins: Default::default(),
+        secret_values: Default::default(),
     });
     let operations = &mut plan.functions[0].blocks[0].operations;
     let ret = operations.pop().unwrap();

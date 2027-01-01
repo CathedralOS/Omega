@@ -816,6 +816,7 @@ mod syscall_argument_contract_tests {
             blocks: vec![block],
             place_facts: Vec::new().into(),
             inlined_origins: Default::default(),
+            secret_values: Default::default(),
         };
         let plan = AbstractOperationPlan {
             psi: closed.identity(),

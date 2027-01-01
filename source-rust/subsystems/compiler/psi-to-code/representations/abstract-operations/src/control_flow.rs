@@ -28,6 +28,8 @@ pub struct AbstractFunction {
     pub blocks: Vec<AbstractBlock>,
     pub place_facts: std::sync::Arc<[crate::PlaceFact]>,
     pub inlined_origins: crate::InlinedProvenanceOrigins,
+    /// Sorted, deduplicated `ValueId`s whose Terminal Psi declaration carries `ScalarSecrecy::Secret`.
+    pub secret_values: std::sync::Arc<[ValueId]>,
 }
 
 macro_rules! structural_parameter_accessor {
@@ -43,6 +45,14 @@ macro_rules! structural_parameter_accessor {
 structural_parameter_accessor!(AbstractFunction);
 
 impl AbstractFunction {
+    pub fn has_secret_values(&self) -> bool {
+        !self.secret_values.is_empty()
+    }
+
+    pub fn is_secret_value(&self, value: ValueId) -> bool {
+        self.secret_values.binary_search(&value).is_ok()
+    }
+
     pub fn place_fact(&self, place: PlaceId) -> Option<&crate::PlaceFact> {
         self.place_facts
             .binary_search_by_key(&place, |entry| entry.place)
@@ -195,6 +205,7 @@ mod tests {
             ],
             place_facts: Default::default(),
             inlined_origins: Default::default(),
+            secret_values: Default::default(),
         };
         assert_eq!(
             function.arrival_parameter(place(10)),
