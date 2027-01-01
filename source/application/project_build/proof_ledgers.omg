@@ -46,6 +46,7 @@ public data VerifiedMachineSpan [copy] {
 }
 
 public data VerifiedSealRecord [copy] {
+    machine_slot: u32;
     obligation_id: u32;
     evidence_identity: u64;
     payload_offset: u64;
@@ -607,6 +608,129 @@ data ModeAColumnCursor [copy] {
     lit_off: u64;
 }
 
+// The publication can interleave machines. Restore dense machine spans by
+// sorting only the small descriptors; payload bytes never move.
+machine regroup_proofs(
+    records: @mutable [VerifiedSealRecord],
+    spans: @mutable [VerifiedMachineSpan]
+) -> bool8 {
+    let valid: bool8 = match records.length > 4294967295u64 {
+        true -> false,
+        false -> {
+            heapify(records, records.length / 2u64);
+            order(records);
+            reindex(@records[..], spans, 0u64, 0u64)
+        }
+    };
+    valid
+
+    machine earlier(
+        left: VerifiedSealRecord,
+        right: VerifiedSealRecord
+    ) -> bool8 {
+        left.machine_slot < right.machine_slot || (left.machine_slot == right.machine_slot && left.obligation_id < right.obligation_id)
+    }
+
+    machine sift(
+        records: @mutable [VerifiedSealRecord],
+        root: u64
+    )
+        requires root < records.length, records.length <= 4294967295u64
+        terminates by records.length - root
+    {
+        let left: u64 = root * 2u64 + 1u64;
+        let right: u64 = left + 1u64;
+        let child: u64 = match right < records.length && earlier(records[left], records[right]) {
+            true -> right,
+            false -> left
+        };
+        match child > root && child < records.length && earlier(records[root], records[child]) {
+            true -> {
+                let saved: VerifiedSealRecord = records[root];
+                records[root] = records[child];
+                records[child] = saved;
+                sift(records, child)
+            },
+            false -> {}
+        };
+    }
+
+    machine heapify(
+        records: @mutable [VerifiedSealRecord],
+        remaining: u64
+    )
+        requires remaining <= records.length, records.length <= 4294967295u64
+        terminates by remaining
+    {
+        match remaining > 0u64 {
+            true -> {
+                sift(records, remaining - 1u64);
+                heapify(records, remaining - 1u64)
+            },
+            false -> {}
+        };
+    }
+
+    machine order(
+        records: @mutable [VerifiedSealRecord]
+    )
+        requires records.length <= 4294967295u64
+        terminates by records.length
+    {
+        match records.length > 1u64 {
+            true -> {
+                let last: u64 = records.length - 1u64;
+                let saved: VerifiedSealRecord = records[0u64];
+                records[0u64] = records[last];
+                records[last] = saved;
+                sift(@mutable records[..last], 0u64);
+                order(@mutable records[..last])
+            },
+            false -> {}
+        };
+    }
+
+    machine reindex(
+        records: @[VerifiedSealRecord],
+        spans: @mutable [VerifiedMachineSpan],
+        slot: u64,
+        start: u64
+    ) -> bool8
+        requires slot <= spans.length, start <= records.length, records.length <= 4294967295u64
+        terminates by spans.length - slot
+    {
+        let result: bool8 = match slot == spans.length {
+            true -> start == records.length,
+            false -> {
+                let end: u64 = finish(records, slot, start);
+                match end < start || end > records.length {
+                    true -> false,
+                    false -> {
+                        spans[slot].seal_start = start as u32;
+                        spans[slot].seal_count = (end - start) as u32;
+                        reindex(records, spans, slot + 1u64, end)
+                    }
+                }
+            }
+        };
+        result
+    }
+
+    machine finish(
+        records: @[VerifiedSealRecord],
+        slot: u64,
+        row: u64
+    ) -> u64
+        requires row <= records.length
+        terminates by records.length - row
+    {
+        transition {
+            row == records.length || (records[row].machine_slot as u64) != slot -> row,
+            _ -> finish(records, slot, row + 1u64)
+        }
+    }
+}
+
 machine open_verified_mode_a_from_bytes(
     artifact: @[u8],
     inspect: @|envelope|::EnvelopeLedgerInspect,
@@ -748,12 +872,12 @@ machine open_verified_mode_a_from_bytes(
                                 mutable read_core_pages: |pages|::PageBuffer<|prop_pool|::EvidenceReadCore> = move read_core_in;
                                 mutable pool_spans: |dynamic_buffer|::DynamicBuffer<|oracle|::ByteSpan> = move pool_spans_in;
                                 mutable pool_handles: |dynamic_buffer|::DynamicBuffer<u32> = move pool_handles_in;
-                                let rows_view: @[u8] = |dynamic_buffer|::as_slice::<u8>(@rows_buf);
+                                let rows_view: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable rows_buf);
                                 let verified_ok: bool8 = match info.unpacked_len <= rows_view.length && read_core_pages.count == 1u64 {
                                     false -> false,
                                     true ->
                                         run_verify_in_pages(
-                                            @rows_view[..info.unpacked_len],
+                                            @mutable rows_view[..info.unpacked_len],
                                             info,
                                             @mutable read_core_pages,
                                             @mutable pool_handles,
@@ -777,7 +901,7 @@ machine open_verified_mode_a_from_bytes(
         move outcome
 
         machine run_verify_in_pages(
-            unpacked: @[u8],
+            unpacked: @mutable [u8],
             info: @|codec_ledger|::UnpackedModularLedger,
             read_core_pages: @mutable |pages|::PageBuffer<|prop_pool|::EvidenceReadCore>,
             pool_handles: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
@@ -989,7 +1113,7 @@ machine open_verified_mode_a_from_bytes(
         outcome
     }
 
-    machine extract_mode_a_seals_for_machine(
+    machine extract_column_seals(
         unpacked: @[u8],
         pool_spans: @[|oracle|::ByteSpan],
         pool_len: u64,
@@ -999,7 +1123,10 @@ machine open_verified_mode_a_from_bytes(
         prev_a_len: @mutable u64,
         prev_x_len: @mutable u64,
         remaining: u64,
-        has_prev_ob: bool8,
+        owner: u64,
+        machine_offset: u64,
+        selection: @[u8],
+        ordinal: u64,
         prev_ob: u64,
         out_seals: @mutable |dynamic_buffer|::DynamicBuffer<VerifiedSealRecord>,
         out_payloads: @mutable |dynamic_buffer|::DynamicBuffer<u8>
@@ -1041,51 +1168,66 @@ machine open_verified_mode_a_from_bytes(
                         ),
                     false -> a
                 };
-                let ob_id: u64 = match !has_prev_ob {
-                    true -> d_ob.value +| 1u64,
+                let machine_id: UlebReadU64 = match selection.length == 0u64 {
+                    true -> UlebReadU64 { ok: true, value: owner, next: 0u64 },
+                    false -> read_uleb128_u64(unpacked, machine_offset)
+                };
+                let ob_id: u64 = match selection.length != 0u64 {
+                    true -> d_ob.value,
                     false -> prev_ob +| 1u64 +| d_ob.value
                 };
-                let ev_id: u64 = id0.value +| 1u64;
-                let ok_step: bool8 = d_ob.ok && id0.ok && bl.ok && ll.ok && g.ok && a.ok && x.ok && g.pool_index < pool_spans.length && a.count <= read_core.cur_assumptions.length
-                    && x.count <= read_core.cur_axioms.length && cursor.bit_off <= unpacked.length && bl.value <= unpacked.length - cursor.bit_off
-                    && cursor.lit_off <= unpacked.length && ll.value <= unpacked.length - cursor.lit_off && ob_id > 0u64 && ob_id <= 4294967295u64;
+                let ev_id: u64 = match selection.length == 0u64 {
+                    true -> id0.value +| 1u64,
+                    false -> id0.value
+                };
+                let ok_step: bool8 = machine_id.ok && machine_id.value > 0u64 && machine_id.value <= 4294967295u64 && ordinal < 4294967295u64
+                    && (selection.length == 0u64 || ordinal / 8u64 < selection.length) && d_ob.ok && id0.ok && bl.ok && ll.ok && g.ok && a.ok
+                    && x.ok && g.pool_index < pool_spans.length && a.count <= read_core.cur_assumptions.length && x.count <= read_core.cur_axioms.length
+                    && cursor.bit_off <= unpacked.length && bl.value <= unpacked.length - cursor.bit_off && cursor.lit_off <= unpacked.length
+                    && ll.value <= unpacked.length - cursor.lit_off && ob_id > 0u64 && ob_id <= 4294967295u64;
                 match !ok_step {
                     true -> false,
                     false -> {
-                        let g_span: |oracle|::ByteSpan = pool_spans[g.pool_index];
-                        let g_start: u64 = g_span.start as u64;
-                        let g_end: u64 = g_span.end as u64;
-                        let payload_start: u64 = |dynamic_buffer|::len::<u8>(@$out_payloads);
-                        let g_ok: bool8 = g_start <= g_end && g_end <= unpacked.length && |dynamic_buffer|::extend_from_slice_in_place::<u8>(
-                            out_payloads,
-                            @unpacked[g_start..g_end]
-                        );
-                        let a_ok: bool8 = g_ok && append_hyp_spans_to_buf(unpacked, pool_spans, @read_core.cur_assumptions[..], a.count, out_payloads);
-                        let x_ok: bool8 = a_ok && append_hyp_spans_to_buf(unpacked, pool_spans, @read_core.cur_axioms[..], x.count, out_payloads);
-                        let id_ok: bool8 = x_ok && append_uleb_to_buf(out_payloads, ev_id);
-                        let mk_bytes: [u8; 2] = [
-                            (|oracle|::PROOF_SYSTEM_MARKER_CANONICAL & 255u16) as u8,
-                            (|oracle|::PROOF_SYSTEM_MARKER_CANONICAL >> 8u16) as u8
-                        ];
-                        let mk_ok: bool8 = id_ok && |dynamic_buffer|::extend_from_slice_in_place::<u8>(out_payloads, @mk_bytes[..]);
-                        let bl_ok: bool8 = mk_ok && append_uleb_to_buf(out_payloads, bl.value) && |dynamic_buffer|::extend_from_slice_in_place::<u8>(
-                            out_payloads,
-                            @unpacked[cursor.bit_off..cursor.bit_off + bl.value]
-                        );
-                        let ll_ok: bool8 = bl_ok && append_uleb_to_buf(out_payloads, ll.value) && |dynamic_buffer|::extend_from_slice_in_place::<u8>(
-                            out_payloads,
-                            @unpacked[cursor.lit_off..cursor.lit_off + ll.value]
-                        );
-                        let payload_end: u64 = |dynamic_buffer|::len::<u8>(@$out_payloads);
-                        let rec_ok: bool8 = ll_ok && payload_end > payload_start && |dynamic_buffer|::push_in_place::<VerifiedSealRecord>(
-                            out_seals,
-                            VerifiedSealRecord {
-                                obligation_id: ob_id as u32,
-                                evidence_identity: ev_id,
-                                payload_offset: payload_start,
-                                payload_len: payload_end - payload_start
+                        let rec_ok: bool8 = match ordinal / 8u64 < selection.length && !|codec_ledger|::selected(selection, ordinal) {
+                            true -> true,
+                            false -> {
+                                let g_span: |oracle|::ByteSpan = pool_spans[g.pool_index];
+                                let g_start: u64 = g_span.start as u64;
+                                let g_end: u64 = g_span.end as u64;
+                                let payload_start: u64 = |dynamic_buffer|::len::<u8>(@$out_payloads);
+                                let g_ok: bool8 = g_start <= g_end && g_end <= unpacked.length && |dynamic_buffer|::extend_from_slice_in_place::<u8>(
+                                    out_payloads,
+                                    @unpacked[g_start..g_end]
+                                );
+                                let a_ok: bool8 = g_ok && append_hyp_spans_to_buf(unpacked, pool_spans, @read_core.cur_assumptions[..], a.count, out_payloads);
+                                let x_ok: bool8 = a_ok && append_hyp_spans_to_buf(unpacked, pool_spans, @read_core.cur_axioms[..], x.count, out_payloads);
+                                let id_ok: bool8 = x_ok && append_uleb_to_buf(out_payloads, ev_id);
+                                let mk_bytes: [u8; 2] = [
+                                    (|oracle|::PROOF_SYSTEM_MARKER_CANONICAL & 255u16) as u8,
+                                    (|oracle|::PROOF_SYSTEM_MARKER_CANONICAL >> 8u16) as u8
+                                ];
+                                let mk_ok: bool8 = id_ok && |dynamic_buffer|::extend_from_slice_in_place::<u8>(out_payloads, @mk_bytes[..]);
+                                let bl_ok: bool8 = mk_ok && append_uleb_to_buf(out_payloads, bl.value) && |dynamic_buffer|::extend_from_slice_in_place::<u8>(
+                                    out_payloads,
+                                    @unpacked[cursor.bit_off..cursor.bit_off + bl.value]
+                                );
+                                let ll_ok: bool8 = bl_ok && append_uleb_to_buf(out_payloads, ll.value) && |dynamic_buffer|::extend_from_slice_in_place::<u8>(
+                                    out_payloads,
+                                    @unpacked[cursor.lit_off..cursor.lit_off + ll.value]
+                                );
+                                let payload_end: u64 = |dynamic_buffer|::len::<u8>(@$out_payloads);
+                                ll_ok && payload_end > payload_start && |dynamic_buffer|::push_in_place::<VerifiedSealRecord>(
+                                    out_seals,
+                                    VerifiedSealRecord {
+                                        machine_slot: (machine_id.value - 1u64) as u32,
+                                        obligation_id: ob_id as u32,
+                                        evidence_identity: ev_id,
+                                        payload_offset: payload_start,
+                                        payload_len: payload_end - payload_start
+                                    }
+                                )
                             }
-                        );
+                        };
                         match !rec_ok {
                             true -> false,
                             false -> {
@@ -1096,7 +1238,7 @@ machine open_verified_mode_a_from_bytes(
                                 cursor.pr_off = x.next;
                                 cursor.bit_off = cursor.bit_off + bl.value;
                                 cursor.lit_off = cursor.lit_off + ll.value;
-                                extract_mode_a_seals_for_machine(
+                                extract_column_seals(
                                     unpacked,
                                     pool_spans,
                                     pool_len,
@@ -1106,7 +1248,10 @@ machine open_verified_mode_a_from_bytes(
                                     prev_a_len,
                                     prev_x_len,
                                     remaining - 1u64,
-                                    true,
+                                    owner,
+                                    machine_id.next,
+                                    selection,
+                                    ordinal + 1u64,
                                     ob_id,
                                     out_seals,
                                     out_payloads
@@ -1130,7 +1275,7 @@ machine open_verified_mode_a_from_bytes(
         requires info.machine_count <= spans_slice.length
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: bool8 = match info.total_seals == 0u64 {
+        let outcome: bool8 = match info.total_seals == 0u64 && info.publication.seal_count == 0u64 {
             true -> true,
             false -> alloc_core_and_extract(unpacked, info, spans_slice, out_seals, out_payloads)
         };
@@ -1241,6 +1386,59 @@ machine open_verified_mode_a_from_bytes(
             requires info.machine_count <= spans_slice.length
             reaches |virtual_memory|::OsPageMemory
         {
+            let local: bool8 = extract_local(unpacked, info, core, phandles, pspans, spans_slice, out_seals, out_payloads);
+            let count: u64 = info.publication.seal_count;
+            let result: bool8 = match {
+                !local -> false,
+                count == 0u64 -> true,
+                count > 4294967295u64 || info.local_len > unpacked.length || info.publication.unpacked_end > unpacked.length - info.local_len || info.mask_start > info.local_len || (count + 7u64) / 8u64 > info.local_len - info.mask_start ->
+                    false,
+                _ -> {
+                    let publication: @[u8] = @unpacked[info.local_len..info.local_len + info.publication.unpacked_end];
+                    let mask: @[u8] = @unpacked[info.mask_start..info.mask_start + (count + 7u64) / 8u64];
+                    let pool: |prop_pool|::PropPoolDecodeResult = decode_pool_helper(publication, 0u64, core, phandles, pspans);
+                    let owners: UlebReadU64 = scan_col_uleb_count(publication, pool.next, count, 0u64);
+                    mutable columns: ModeAColumnCursor = locate_mode_a_columns(publication, owners.next, pool.count, count, core);
+                    mutable next: u64 = 0u64;
+                    mutable assumptions: u64 = 0u64;
+                    mutable axioms: u64 = 0u64;
+                    let extracted: bool8 = pool.ok && owners.ok && columns.ok && extract_column_seals(
+                        publication,
+                        |dynamic_buffer|::as_slice::<|oracle|::ByteSpan>(@$pspans),
+                        pool.count,
+                        core,
+                        @mutable columns,
+                        @mutable next,
+                        @mutable assumptions,
+                        @mutable axioms,
+                        count,
+                        0u64,
+                        pool.next,
+                        mask,
+                        0u64,
+                        0u64,
+                        out_seals,
+                        out_payloads
+                    );
+                    extracted && regroup_proofs(|dynamic_buffer|::as_mut_slice::<VerifiedSealRecord>(out_seals), spans_slice)
+                }
+            };
+            result
+        }
+
+        machine extract_local(
+            unpacked: @[u8],
+            info: @|codec_ledger|::UnpackedModularLedger,
+            core: @mutable |prop_pool|::EvidenceReadCore,
+            phandles: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+            pspans: @mutable |dynamic_buffer|::DynamicBuffer<|oracle|::ByteSpan>,
+            spans_slice: @mutable [VerifiedMachineSpan],
+            out_seals: @mutable |dynamic_buffer|::DynamicBuffer<VerifiedSealRecord>,
+            out_payloads: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+        ) -> bool8
+            requires info.machine_count <= spans_slice.length
+            reaches |virtual_memory|::OsPageMemory
+        {
             let pool_res: |prop_pool|::PropPoolDecodeResult = decode_pool_helper(unpacked, info.pool_offset, core, phandles, pspans);
             let pspans_view: @[|oracle|::ByteSpan] = |dynamic_buffer|::as_slice::<|oracle|::ByteSpan>(@$pspans);
             let outcome: bool8 = match !pool_res.ok || pool_res.count > pspans_view.length {
@@ -1320,7 +1518,7 @@ machine open_verified_mode_a_from_bytes(
                         true -> false,
                         false -> {
                             spans_slice[slot].seal_start = seal_start_u64 as u32;
-                            extract_mode_a_seals_for_machine(
+                            extract_column_seals(
                                 unpacked,
                                 pool_spans,
                                 pool_len,
@@ -1330,7 +1528,10 @@ machine open_verified_mode_a_from_bytes(
                                 prev_a_len,
                                 prev_x_len,
                                 seal_cnt,
-                                false,
+                                slot + 1u64,
+                                0u64,
+                                @unpacked[..0u64],
+                                0u64,
                                 0u64,
                                 out_seals,
                                 out_payloads
@@ -1459,7 +1660,7 @@ machine open_verified_mode_a_from_bytes(
                                 mode: ProofLedgerMode::ModeAModular,
                                 prefix_len: prefix_offset,
                                 machine_count: info.machine_count as u32,
-                                total_seals: info.total_seals,
+                                total_seals: seals.length,
                                 compiler_binary_identity: info.compiler_binary_identity,
                                 declarations_digest: info.declarations_digest,
                                 source_digest: zero_digest32(),
@@ -1737,6 +1938,7 @@ public machine append_verified_proof_ledger(
                 let ok: bool8 = |dynamic_buffer|::push_in_place::<VerifiedSealRecord>(
                     out_seals,
                     VerifiedSealRecord {
+                        machine_slot: s.machine_slot,
                         obligation_id: s.obligation_id,
                         evidence_identity: s.evidence_identity,
                         payload_offset: payload_base +| s.payload_offset,

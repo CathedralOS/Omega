@@ -32,7 +32,7 @@ The release compiler (PSIOEVD format marker 4, Section 6 rev 4) published semant
 | Input or receipt | Digest (BLAKE3) |
 | --- | --- |
 | Canonical artifact manifest | `97e72b85f30e343ab9206061b106e1fe45ca06799643017729c51fd975f7d9be` |
-| Saved file BLAKE3, 20008 bytes | `03fe83d6fb57a8926e6e3a82ef19becb58114fb82f30b6e2467d715ae2676f12` |
+| Saved file BLAKE3, 19727 bytes | `2cb1cd4797b29ae8afaa87d6ad6a01bc8f22bb86f502259d3087bcc7f7d4381a` |
 | main.omg BLAKE3 | `455b6c55a254c9e455e60e0c2f5ad041e886e034bf0d5d161f4fe4aa6b06c25f` |
 | build.omg BLAKE3 | `c6671a79100921271f350cf5f8ff886fc6a4f5d11b0bec872fdb7c2575fd5b1e` |
 | `source/library/system/entry/platforms/linux/x86_64/entry.omg` BLAKE3 | `e01966c79ba323c6528906d88f9bd81cee933ed96dee72505a88c176f43233a7` |

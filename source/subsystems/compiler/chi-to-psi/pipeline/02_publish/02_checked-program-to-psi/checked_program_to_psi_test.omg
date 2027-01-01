@@ -3188,6 +3188,68 @@ public machine test_stage07_section6_rev4_and_tier6a_psi_native_reuse()
                 @mutable ws_acct
             );
             require_ok(ws_reuse.valid && ws_reuse.reused_count == 2u64);
+            // Publish just one proof. The ledger still owns the other proof locally.
+            mutable evidence_bytes: [u8; 1024];
+            let published: u64 = |ledger_dyn|::encode_psioevd_v4_with_workspace(
+                @mutable ws,
+                mod_id,
+                @seals[..1u64],
+                @raw_payload[..wr.total_len],
+                true,
+                @mutable evidence_bytes[..]
+            );
+            require_ok(published > 0u64 && published <= 1024u64);
+            mutable publication_bytes: [u8; 2048];
+            let publication: |artifact_envelope|::EnvelopeEncodeResult = |artifact_envelope|::encode_publication_section(
+                "",
+                true,
+                @evidence_bytes[..published],
+                @mutable publication_bytes[..]
+            );
+            require_ok(publication.status == |artifact_envelope|::ENV_OK && publication.written <= 2048u64);
+            let envelope: |artifact_envelope|::EnvelopeEncodeResult = |artifact_envelope|::envelope_encode(
+                @semantic[..],
+                "",
+                false,
+                "",
+                true,
+                @publication_bytes[..publication.written],
+                @mutable ws_art[..]
+            );
+            let start: u64 = envelope.written;
+            require_ok(envelope.status == |artifact_envelope|::ENV_OK && start <= 12000u64);
+            let shared_enc: |proof_ledger|::LedgerEncodeResult = |ledger_dyn|::encode_modular_columnar_with_workspace(
+                @mutable ws,
+                @ws_art[..start],
+                mod_id,
+                compiler_id,
+                decl_digest,
+                @machines[..],
+                @abi_offsets[..],
+                @abi_callers[..],
+                @empty_offsets[..],
+                @empty_callers[..],
+                @empty_comp[..],
+                @seals[..],
+                @raw_payload[..wr.total_len],
+                @mutable ws_art[start..]
+            );
+            require_ok(shared_enc.ok && shared_enc.written >= 178u64 && shared_enc.written <= 16384u64 - start && ws_art[start + 146u64] == 2u8);
+            let shared_total: u64 = start + shared_enc.written;
+            let shared_env: |artifact_envelope|::EnvelopeDecodeResult = |ledger_dyn|::envelope_decode_within_with_workspace(
+                @mutable ws,
+                @ws_art[..shared_total],
+                |closed_module|::default_load_limits()
+            );
+            require_ok(shared_env.status == |artifact_envelope|::ENV_OK && shared_env.slices.proof_ledger_len == shared_enc.written);
+            ws_art[start + 146u64] = 0u8;
+            let tampered: |artifact_envelope|::EnvelopeDecodeResult = |ledger_dyn|::envelope_decode_within_with_workspace(
+                @mutable ws,
+                @ws_art[..shared_total],
+                |closed_module|::default_load_limits()
+            );
+            require_ok(tampered.status != |artifact_envelope|::ENV_OK);
+
             |ledger_dyn|::dynamic_ledger_workspace_release(move ws);
         }
     };

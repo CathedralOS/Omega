@@ -1007,7 +1007,7 @@ public machine read_psioevd_v4_with_workspace(
             match !ensure_packed_decode_buffers(ws, info.needed_rows, info.dictionary_slots, info.model_slots) {
                 true -> |oevd|::Receipt::ResourceLimit,
                 false -> {
-                    let unpacked: |oevd|::UnpackedPsioevd = run_unpack(ws, bytes, module, work);
+                    let unpacked: |oevd|::UnpackedPsioevd = unpack_publication(ws, bytes, module, work);
                     match unpacked.status {
                         |oevd|::UNPACK_INVALID -> |oevd|::Receipt::Invalid,
                         |oevd|::UNPACK_RESOURCE_LIMIT -> |oevd|::Receipt::ResourceLimit,
@@ -1023,26 +1023,6 @@ public machine read_psioevd_v4_with_workspace(
             }
     };
     outcome
-
-    machine run_unpack(
-        ws: @mutable DynamicLedgerWorkspace,
-        bytes: @[u8],
-        module: |wire_loading|::TerminalPsiIdentity,
-        work: @mutable |wire_loading|::LoadAccount
-    ) -> |oevd|::UnpackedPsioevd
-        reaches none
-    {
-        |oevd|::unpack_psioevd_v4(
-            bytes,
-            module,
-            work,
-            |dynamic_buffer|::as_mut_slice::<u8>(@mutable ws.rows),
-            |dynamic_buffer|::as_mut_slice::<u32>(@mutable ws.dictionary),
-            |dynamic_buffer|::as_mut_slice::<u32>(@mutable ws.model),
-            |dynamic_buffer|::as_mut_slice::<u8>(@mutable ws.stream),
-            @mutable ws.dict_epoch
-        )
-    }
 
     machine run_receive(
         ws: @mutable DynamicLedgerWorkspace,
@@ -1099,6 +1079,26 @@ public machine read_psioevd_v4_with_workspace(
 // Section 6 `PSIALN\0\0` Rev 4 Mode A Modular Columnar Dynamic Encode/Verify
 // =========================================================================
 
+machine unpack_publication(
+    ws: @mutable DynamicLedgerWorkspace,
+    bytes: @[u8],
+    module: |wire_loading|::TerminalPsiIdentity,
+    work: @mutable |wire_loading|::LoadAccount
+) -> |oevd|::UnpackedPsioevd
+    reaches none
+{
+    |oevd|::unpack_psioevd_v4(
+        bytes,
+        module,
+        work,
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable ws.rows),
+        |dynamic_buffer|::as_mut_slice::<u32>(@mutable ws.dictionary),
+        |dynamic_buffer|::as_mut_slice::<u32>(@mutable ws.model),
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable ws.stream),
+        @mutable ws.dict_epoch
+    )
+}
+
 public machine encode_modular_columnar_with_workspace(
     ws: @mutable DynamicLedgerWorkspace,
     preceding_bytes: @[u8],
@@ -1111,6 +1111,176 @@ public machine encode_modular_columnar_with_workspace(
     body_rev_offsets: @[u32],
     body_rev_callers: @[u32],
     build_companion: @[u8],
+    seals: @[|oevd|::RawSealRecord],
+    payload_bytes: @[u8],
+    out_suffix: @mutable [u8]
+) -> |proof_ledger|::LedgerEncodeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let fail: |proof_ledger|::LedgerEncodeResult = |proof_ledger|::LedgerEncodeResult { ok: false, written: 0u64 };
+    let section: |proof_ledger|::PublicationEvidenceSpan = |proof_ledger|::shared_publication(preceding_bytes);
+    let outcome: |proof_ledger|::LedgerEncodeResult = match {
+        !section.valid || section.start == section.end || seals.length == 0u64 ->
+            encode_retained_columns(
+                ws,
+                preceding_bytes,
+                module,
+                compiler_binary_identity,
+                declarations_digest,
+                machines,
+                abi_rev_offsets,
+                abi_rev_callers,
+                body_rev_offsets,
+                body_rev_callers,
+                build_companion,
+                @build_companion[..0u64],
+                seals,
+                payload_bytes,
+                out_suffix
+            ),
+        section.start > section.end || section.end > preceding_bytes.length || machines.length > MAX_U32_U64 || seals.length > MAX_U32_U64 -> fail,
+        _ -> {
+            mutable work: |wire_loading|::LoadAccount = |wire_loading|::LoadAccount { limit: MAX_U64, used: 0u64 };
+            let info: |oevd|::UnpackedPsioevd = prepare_publication(ws, @preceding_bytes[section.start..section.end], module, machines.length, @mutable work);
+            match info.status != |oevd|::UNPACK_OK || info.seal_count > MAX_U32_U64 || info.fp_end > MAX_U64 - info.seal_count * 40u64 {
+                true -> fail,
+                false -> {
+                    let capacity: u64 = (info.seal_count + 7u64) / 8u64 + 5u64 * machines.length;
+                    match |dynamic_buffer|::allocate_zeroed::<u8>(capacity) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> fail,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as mask_buffer } -> {
+                            mutable mask: |dynamic_buffer|::DynamicBuffer<u8> = move mask_buffer;
+                            let written: |proof_ledger|::LedgerEncodeResult = match |dynamic_buffer|::allocate_zeroed::<|oevd|::RawSealRecord>(seals.length) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> fail,
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as local_buffer } -> {
+                                    mutable local: |dynamic_buffer|::DynamicBuffer<|oevd|::RawSealRecord> = move local_buffer;
+                                    let kept: @mutable [|oevd|::RawSealRecord] = |dynamic_buffer|::as_mut_slice::<|oevd|::RawSealRecord>(@mutable local);
+                                    let projection: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable mask);
+                                    let plan: |proof_ledger|::ProjectionResult = partition(
+                                        ws,
+                                        seals,
+                                        payload_bytes,
+                                        machines.length,
+                                        info,
+                                        kept,
+                                        projection,
+                                        @mutable work
+                                    );
+                                    let emitted: |proof_ledger|::LedgerEncodeResult = match !plan.ok || plan.written > projection.length || plan.retained > kept.length {
+                                        true -> fail,
+                                        false ->
+                                            encode_retained_columns(
+                                                ws,
+                                                preceding_bytes,
+                                                module,
+                                                compiler_binary_identity,
+                                                declarations_digest,
+                                                machines,
+                                                abi_rev_offsets,
+                                                abi_rev_callers,
+                                                body_rev_offsets,
+                                                body_rev_callers,
+                                                build_companion,
+                                                @projection[..plan.written],
+                                                @kept[..plan.retained],
+                                                payload_bytes,
+                                                out_suffix
+                                            )
+                                    };
+                                    |dynamic_buffer|::release::<|oevd|::RawSealRecord>(move local);
+                                    emitted
+                                }
+                            };
+                            |dynamic_buffer|::release::<u8>(move mask);
+                            written
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine partition(
+        ws: @DynamicLedgerWorkspace,
+        seals: @[|oevd|::RawSealRecord],
+        payload: @[u8],
+        machines: u64,
+        info: |oevd|::UnpackedPsioevd,
+        kept: @mutable [|oevd|::RawSealRecord],
+        projection: @mutable [u8],
+        work: @mutable |wire_loading|::LoadAccount
+    ) -> |proof_ledger|::ProjectionResult {
+        let bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ws.rows);
+        let result: |proof_ledger|::ProjectionResult = match info.seal_count > MAX_U32_U64 || info.fp_end > bytes.length || info.seal_count * 40u64 > bytes.length - info.fp_end {
+            true -> |proof_ledger|::ProjectionResult { ok: false, .. },
+            false -> |proof_ledger|::project_seals(seals, payload, machines, @bytes[..info.fp_end + info.seal_count * 40u64], info, kept, projection, work)
+        };
+        result
+    }
+
+    machine prepare_publication(
+        ws: @mutable DynamicLedgerWorkspace,
+        bytes: @[u8],
+        module: |wire_loading|::TerminalPsiIdentity,
+        machines: u64,
+        work: @mutable |wire_loading|::LoadAccount
+    ) -> |oevd|::UnpackedPsioevd
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let failed: |oevd|::UnpackedPsioevd = |oevd|::UnpackedPsioevd { status: |oevd|::UNPACK_INVALID, .. };
+        let size: |oevd|::PsioevdSizeInfo = |oevd|::inspect_psioevd_v4_sizes(bytes);
+        let outcome: |oevd|::UnpackedPsioevd = match !size.ok || size.seal_count > MAX_U32_U64 || size.needed_rows > MAX_U64 - size.seal_count * 40u64
+                || !ensure_packed_decode_buffers(ws, size.needed_rows + size.seal_count * 40u64, size.dictionary_slots, size.model_slots) {
+            true -> failed,
+            false -> {
+                let info: |oevd|::UnpackedPsioevd = unpack_publication(ws, bytes, module, work);
+                match info.status != |oevd|::UNPACK_OK || info.seal_count != size.seal_count || !ensure_read_pool_buffers(ws, info.pool_count) {
+                    true -> failed,
+                    false -> {
+                        let rows: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable ws.rows);
+                        let core: @mutable [|prop_pool|::EvidenceReadCore] = |pages|::as_mut_slice::<|prop_pool|::EvidenceReadCore>(@mutable ws.read_core);
+                        let handles: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable ws.pool_handles);
+                        let spans: @mutable [|oracle|::ByteSpan] = |dynamic_buffer|::as_mut_slice::<|oracle|::ByteSpan>(@mutable ws.pool_spans);
+                        match info.fp_end > rows.length || size.seal_count * 40u64 > rows.length - info.fp_end || info.pool_count > spans.length
+                                || core.length == 0u64 {
+                            true -> failed,
+                            false ->
+                                match |proof_ledger|::receive_projection(
+                                        @mutable rows[..info.fp_end + size.seal_count * 40u64],
+                                        info,
+                                        machines,
+                                        @mutable core[0u64],
+                                        handles,
+                                        @mutable spans[..info.pool_count],
+                                        work
+                                    ) {
+                                    |proof_ledger|::Status::Valid -> info,
+                                    |proof_ledger|::Status::Invalid -> failed,
+                                    |proof_ledger|::Status::ResourceLimit -> failed
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine encode_retained_columns(
+    ws: @mutable DynamicLedgerWorkspace,
+    preceding_bytes: @[u8],
+    module: |wire_loading|::TerminalPsiIdentity,
+    compiler_binary_identity: [u8; 32],
+    declarations_digest: [u8; 32],
+    machines: @[|proof_ledger|::MachineKey],
+    abi_rev_offsets: @[u32],
+    abi_rev_callers: @[u32],
+    body_rev_offsets: @[u32],
+    body_rev_callers: @[u32],
+    build_companion: @[u8],
+    projection: @[u8],
     seals: @[|oevd|::RawSealRecord],
     payload_bytes: @[u8],
     out_suffix: @mutable [u8]
@@ -1148,7 +1318,7 @@ public machine encode_modular_columnar_with_workspace(
                                 build_companion.length,
                                 seals.length
                             );
-                            match !ensure_packed_encode_buffers(ws, rows_bound) {
+                            match projection.length > MAX_U64 - rows_bound || !ensure_packed_encode_buffers(ws, rows_bound + projection.length) {
                                 true -> fail,
                                 false ->
                                     emit_modular(
@@ -1160,6 +1330,7 @@ public machine encode_modular_columnar_with_workspace(
                                         body_rev_offsets,
                                         body_rev_callers,
                                         build_companion,
+                                        projection,
                                         seals,
                                         payload_bytes,
                                         out_suffix,
@@ -1264,6 +1435,7 @@ public machine encode_modular_columnar_with_workspace(
         body_rev_offsets: @[u32],
         body_rev_callers: @[u32],
         build_companion: @[u8],
+        projection: @[u8],
         seals: @[|oevd|::RawSealRecord],
         payload_bytes: @[u8],
         out_suffix: @mutable [u8],
@@ -1280,6 +1452,7 @@ public machine encode_modular_columnar_with_workspace(
             body_rev_offsets,
             body_rev_callers,
             build_companion,
+            projection,
             seals,
             payload_bytes,
             @mutable enc_sl[0u64],
@@ -1374,7 +1547,7 @@ public machine verify_proof_ledger_with_workspace(
     ) -> |proof_ledger|::Status
         reaches none
     {
-        let rows_sl: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ws.rows);
+        let rows_sl: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable ws.rows);
         let outcome: |proof_ledger|::Status = match info.unpacked_len > rows_sl.length {
             true -> |proof_ledger|::Status::ResourceLimit,
             false -> {
@@ -1389,7 +1562,7 @@ public machine verify_proof_ledger_with_workspace(
                     true -> |proof_ledger|::Status::ResourceLimit,
                     false ->
                         |proof_ledger|::verify_unpacked_modular_ledger(
-                            @rows_sl[..info.unpacked_len],
+                            @mutable rows_sl[..info.unpacked_len],
                             info,
                             @mutable read_sl[0u64],
                             @mutable handles_sl[..handles_len],
@@ -1810,7 +1983,7 @@ public machine plan_modular_proof_reuse_with_workspace(
     ) -> |proof_ledger|::Status
         reaches none
     {
-        let rows_sl: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ws.rows);
+        let rows_sl: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable ws.rows);
         let outcome: |proof_ledger|::Status = match info.unpacked_len > rows_sl.length {
             true -> |proof_ledger|::Status::ResourceLimit,
             false -> {
@@ -1825,7 +1998,7 @@ public machine plan_modular_proof_reuse_with_workspace(
                     true -> |proof_ledger|::Status::ResourceLimit,
                     false ->
                         |proof_ledger|::verify_unpacked_modular_ledger(
-                            @rows_sl[..info.unpacked_len],
+                            @mutable rows_sl[..info.unpacked_len],
                             info,
                             @mutable read_sl[0u64],
                             @mutable handles_sl[..handles_len],

@@ -116,6 +116,9 @@ public data UnpackedModularLedger [copy] {
     stride: u64;
     compiler_binary_identity: [u8; 32];
     declarations_digest: [u8; 32];
+    local_len: u64;
+    mask_start: u64;
+    publication: |evidence|::UnpackedPsioevd;
     counts_start: u64;
     abi_graph_start: u64;
     pool_offset: u64;
@@ -193,6 +196,99 @@ public machine extract_publication_evidence(
     publication: @[u8]
 ) -> PublicationEvidenceSpan {
     |fields|::extract_publication_evidence(publication)
+}
+
+// Only the envelope's declared Section 4 tail may supply shared rows.
+public machine shared_publication(
+    before: @[u8]
+) -> PublicationEvidenceSpan {
+    let invalid: PublicationEvidenceSpan = PublicationEvidenceSpan { valid: false, .. };
+    let field: u64 = match {
+        before.length < 43u64 -> 0u64,
+        !|slice|::bytes_equal(@before[..8u64], "PSIART\0\0") || before[8u64] != 5u8 || before[9u64] != 0u8 -> 0u64,
+        before[26u64] == 0u8 -> 27u64,
+        before[26u64] == 1u8 && before.length >= 51u64 -> 35u64,
+        _ -> 0u64
+    };
+    let outcome: PublicationEvidenceSpan = match field == 0u64 || field > before.length || before.length - field < 16u64 {
+        true -> invalid,
+        false -> {
+            let length: u64 = |bytes|::load_u64_le(before, field);
+            let exports: u64 = |bytes|::load_u64_le(before, field + 8u64);
+            match exports > before.length || length > before.length - exports {
+                true -> invalid,
+                false -> {
+                    let end: u64 = before.length - exports;
+                    let start: u64 = end - length;
+                    let semantic: u64 = |bytes|::load_u64_le(before, 10u64);
+                    let optimization: u64 = |bytes|::load_u64_le(before, 18u64);
+                    let debug: u64 = match field == 35u64 {
+                        true -> |bytes|::load_u64_le(before, 27u64),
+                        false -> 0u64
+                    };
+                    let span: PublicationEvidenceSpan = extract_publication_evidence(@before[start..end]);
+                    match start < field + 16u64 || semantic > start - field - 16u64 || optimization > start - field - 16u64 - semantic || debug != start - field - 16u64 - semantic - optimization
+                            || !span.valid || span.start > length {
+                        true -> invalid,
+                        false -> PublicationEvidenceSpan { valid: true, start: start + span.start, end: end }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine modular_sizes(
+    before: @[u8],
+    shared: bool8,
+    count: u64,
+    length: u64,
+    invalid: LedgerVerifySizes
+) -> LedgerVerifySizes {
+    let dict: u64 = |evidence|::packed_dictionary_slots(length);
+    let model: u64 = |evidence|::packed_model_slots(length);
+    let span: PublicationEvidenceSpan = shared_publication(before);
+    let outcome: LedgerVerifySizes = match {
+        !shared ->
+            LedgerVerifySizes {
+                status: LEDGER_INSPECT_OK,
+                is_stdlib: false,
+                machine_count: count,
+                rows_needed: length,
+                dictionary_slots: dict,
+                model_slots: model
+            },
+        !span.valid || span.start > span.end || span.end > before.length -> invalid,
+        _ -> {
+            let size: |evidence|::PsioevdSizeInfo = |evidence|::inspect_psioevd_v4_sizes(@before[span.start..span.end]);
+            let extra: u64 = match size.seal_count > MAX_U32_U64 || count > MAX_U32_U64 {
+                true -> MAX_U64,
+                false -> size.seal_count * 40u64 + count * 4u64
+            };
+            let dictionaries: u64 = match size.dictionary_slots > dict {
+                true -> size.dictionary_slots,
+                false -> dict
+            };
+            let models: u64 = match size.model_slots > model {
+                true -> size.model_slots,
+                false -> model
+            };
+            match extra == MAX_U64 || !size.ok || size.seal_count == 0u64 || extra > MAX_U64 - length || size.needed_rows > MAX_U64 - length - extra {
+                true -> invalid,
+                false ->
+                    LedgerVerifySizes {
+                        status: LEDGER_INSPECT_OK,
+                        is_stdlib: false,
+                        machine_count: count,
+                        rows_needed: length + size.needed_rows + extra,
+                        dictionary_slots: dictionaries,
+                        model_slots: models
+                    }
+            }
+        }
+    };
+    outcome
 }
 
 public machine verify_publication_evidence_in_slices(
@@ -395,10 +491,10 @@ public machine inspect_verify_sizes(
                                                 true -> invalid,
                                                 false -> {
                                                     let flag: u8 = after_header[0u64];
-                                                    match flag != 0u8 && flag != 1u8 {
+                                                    match flag > 3u8 {
                                                         true -> invalid,
                                                         false -> {
-                                                            let stride: u64 = match flag == 1u8 {
+                                                            let stride: u64 = match (flag & 1u8) == 1u8 {
                                                                 true -> MODULAR_BASE_KEY_BYTES + 32u64,
                                                                 false -> MODULAR_BASE_KEY_BYTES
                                                             };
@@ -415,14 +511,13 @@ public machine inspect_verify_sizes(
                                                                             match !unpacked_size.ok || unpacked_size.value == 0u64 {
                                                                                 true -> invalid,
                                                                                 false ->
-                                                                                    LedgerVerifySizes {
-                                                                                        status: LEDGER_INSPECT_OK,
-                                                                                        is_stdlib: false,
-                                                                                        machine_count: count,
-                                                                                        rows_needed: unpacked_size.value,
-                                                                                        dictionary_slots: |evidence|::packed_dictionary_slots(unpacked_size.value),
-                                                                                        model_slots: |evidence|::packed_model_slots(unpacked_size.value)
-                                                                                    }
+                                                                                    modular_sizes(
+                                                                                        @artifact[..prefix],
+                                                                                        flag >= 2u8,
+                                                                                        count,
+                                                                                        unpacked_size.value,
+                                                                                        invalid
+                                                                                    )
                                                                             }
                                                                         }
                                                                     }
@@ -883,6 +978,9 @@ machine empty_unpacked_modular(
         stride: 0u64,
         compiler_binary_identity: zero32,
         declarations_digest: zero32,
+        local_len: 0u64,
+        mask_start: 0u64,
+        publication: |evidence|::UnpackedPsioevd { .. },
         counts_start: 0u64,
         abi_graph_start: 0u64,
         pool_offset: 0u64,
@@ -937,10 +1035,10 @@ public machine unpack_modular_ledger(
                                 true -> invalid,
                                 false -> {
                                     let flag: u8 = after_header[0u64];
-                                    match flag != 0u8 && flag != 1u8 {
+                                    match flag > 3u8 {
                                         true -> invalid,
                                         false -> {
-                                            let has_ids: bool8 = flag == 1u8;
+                                            let has_ids: bool8 = (flag & 1u8) == 1u8;
                                             let stride: u64 = match has_ids {
                                                 true -> MODULAR_BASE_KEY_BYTES + 32u64,
                                                 false -> MODULAR_BASE_KEY_BYTES
@@ -980,12 +1078,19 @@ public machine unpack_modular_ledger(
                                                                             || decoded.length > rows.length {
                                                                         true -> invalid,
                                                                         false ->
-                                                                            scan_unpacked_modular_header(
-                                                                                @rows[..decoded.length],
+                                                                            read_imports(
+                                                                                artifact,
+                                                                                prefix,
+                                                                                flag,
+                                                                                rows,
+                                                                                decoded.length,
                                                                                 header,
                                                                                 keys_start,
                                                                                 keys_len,
-                                                                                stride
+                                                                                stride,
+                                                                                account,
+                                                                                dictionary,
+                                                                                model
                                                                             )
                                                                     }
                                                                 }
@@ -1006,13 +1111,66 @@ public machine unpack_modular_ledger(
     };
     outcome
 
+    machine read_imports(
+        artifact: @[u8],
+        prefix: u64,
+        flag: u8,
+        rows: @mutable [u8],
+        local_len: u64,
+        header: ParsedLedgerHeader,
+        keys_start: u64,
+        keys_len: u64,
+        stride: u64,
+        account: @mutable |closed|::LoadAccount,
+        dictionary: @mutable [u32],
+        model: @mutable [u32]
+    ) -> UnpackedModularLedger
+        requires prefix <= artifact.length, local_len <= rows.length, header.count <= MAX_U32_U64
+    {
+        mutable empty: |evidence|::UnpackedPsioevd;
+        let span: PublicationEvidenceSpan = shared_publication(@artifact[..prefix]);
+        let invalid: UnpackedModularLedger = empty_unpacked_modular(LEDGER_INSPECT_INVALID);
+        let outcome: UnpackedModularLedger = match {
+            flag < 2u8 -> scan_unpacked_modular_header(@rows[..local_len], empty, header, keys_start, keys_len, stride),
+            !span.valid || span.start > span.end || span.end > prefix -> invalid,
+            _ -> {
+                mutable work: |loading|::LoadAccount = |loading|::LoadAccount { limit: account.limit, used: account.used };
+                mutable stream: [u8; 0] = [];
+                mutable epoch: |packed|::DictEpoch;
+                let imported: |evidence|::UnpackedPsioevd = |evidence|::unpack_psioevd_v4(
+                    @artifact[span.start..span.end],
+                    header.module_identity,
+                    @mutable work,
+                    @mutable rows[local_len..],
+                    dictionary,
+                    model,
+                    @mutable stream[..],
+                    @mutable epoch
+                );
+                account.used = work.used;
+                match {
+                    imported.status == |evidence|::UNPACK_INVALID -> invalid,
+                    imported.status != |evidence|::UNPACK_OK -> empty_unpacked_modular(LEDGER_INSPECT_RESOURCE_LIMIT),
+                    imported.seal_count == 0u64 || imported.seal_count > MAX_U32_U64 || imported.fp_end > rows.length - local_len -> invalid,
+                    |closed|::load_account_charge(account, imported.seal_count * 40u64 + header.count * 4u64) != |closed|::LOAD_OK ->
+                        empty_unpacked_modular(LEDGER_INSPECT_RESOURCE_LIMIT),
+                    _ -> scan_unpacked_modular_header(@rows[..local_len], imported, header, keys_start, keys_len, stride)
+                }
+            }
+        };
+        outcome
+    }
+
     machine scan_unpacked_modular_header(
         unpacked: @[u8],
+        imported: |evidence|::UnpackedPsioevd,
         header: ParsedLedgerHeader,
         keys_start: u64,
         keys_len: u64,
         stride: u64
-    ) -> UnpackedModularLedger {
+    ) -> UnpackedModularLedger
+        requires imported.seal_count <= MAX_U32_U64, header.count <= MAX_U32_U64
+    {
         let invalid: UnpackedModularLedger = empty_unpacked_modular(LEDGER_INSPECT_INVALID);
         let comp_len: |varint|::Number = |bits|::read_bounded_count(unpacked, 0u64, 1u64);
         let outcome: UnpackedModularLedger = match !comp_len.ok || comp_len.next > MAX_U64 - comp_len.value {
@@ -1034,14 +1192,32 @@ public machine unpack_modular_ledger(
                         match !body_res.ok || body_res.next > unpacked.length {
                             true -> invalid,
                             false -> {
-                                let pool_count_num: |varint|::Number = |bits|::read_bounded_count(unpacked, body_res.next, 1u64);
-                                match !pool_count_num.ok {
+                                let mask_len: u64 = (imported.seal_count + 7u64) / 8u64;
+                                let shared: ScanU64Result = match {
+                                    mask_len == 0u64 -> ScanU64Result { ok: true, next: body_res.next, total: 0u64 },
+                                    mask_len > unpacked.length - body_res.next -> ScanU64Result { ok: false, .. },
+                                    _ -> scan_machine_seal_counts(unpacked, body_res.next + mask_len, header.count, 0u64)
+                                };
+                                let pool_count_num: |varint|::Number = |bits|::read_bounded_count(unpacked, shared.next, 1u64);
+                                let extra: u64 = match mask_len > 0u64 {
+                                    true -> imported.seal_count * 40u64 + header.count * 4u64,
+                                    false -> 0u64
+                                };
+                                let pool_bound: u64 = match imported.pool_count > pool_count_num.value {
+                                    true -> imported.pool_count,
+                                    false -> pool_count_num.value
+                                };
+                                match !pool_count_num.ok || !shared.ok || shared.total > imported.seal_count || (mask_len > 0u64 && shared.total == 0u64)
+                                        || extra > MAX_U64 - unpacked.length || imported.fp_end > MAX_U64 - unpacked.length - extra {
                                     true -> invalid,
                                     false ->
                                         UnpackedModularLedger {
                                             status: LEDGER_INSPECT_OK,
                                             machine_count: header.count,
-                                            unpacked_len: unpacked.length,
+                                            unpacked_len: unpacked.length + imported.fp_end + extra,
+                                            local_len: unpacked.length,
+                                            mask_start: body_res.next,
+                                            publication: imported,
                                             keys_start: keys_start,
                                             keys_len: keys_len,
                                             stride: stride,
@@ -1049,9 +1225,9 @@ public machine unpack_modular_ledger(
                                             declarations_digest: header.declarations_digest,
                                             counts_start: counts_start,
                                             abi_graph_start: counts_res.next,
-                                            pool_offset: body_res.next,
+                                            pool_offset: shared.next,
                                             total_seals: counts_res.total,
-                                            pool_count: pool_count_num.value,
+                                            pool_count: pool_bound,
                                             abi_edges: abi_res.total,
                                             body_edges: body_res.total
                                         }
@@ -1066,18 +1242,285 @@ public machine unpack_modular_ledger(
     }
 }
 
-// Phase 2 of Mode A modular verification: validates the proposition pool,
-// columnar layout, and every oracle proof stream using caller's exact-sized
-// `pool_handles` (may be empty for constant-RAM streaming) and `pool_spans`.
-public machine verify_unpacked_modular_ledger(
+// Selection uses publication ordinals, not ledger-local obligation numbers.
+
+public machine selected(
+    mask: @[u8],
+    row: u64
+) -> bool8
+    requires row / 8u64 < mask.length
+{
+    (mask[row / 8u64] & (1u8 << (row % 8u64))) != 0u8
+}
+
+machine count_selected(
+    bytes_in: @mutable [u8],
+    cursor: u64,
+    counters: u64,
+    mask_start: u64,
+    mask_end: u64,
+    rows: u64,
+    found: bool8
+) -> bool8
+    requires cursor <= counters, counters <= bytes_in.length, mask_start <= mask_end, mask_end <= cursor
+    terminates by counters - cursor
+{
+    let outcome: bool8 = match {
+        cursor == counters -> found,
+        counters - cursor < 20u64 -> false,
+        _ -> {
+            let owner: u64 = |bytes|::load_u64_le(@bytes_in[..], cursor);
+            let ordinal: u64 = |bytes|::load_u32_le(@bytes_in[..], cursor + 16u64) as u64;
+            let used: bool8 = ordinal != 0u64 && ordinal <= rows && (ordinal - 1u64) / 8u64 < mask_end - mask_start && selected(
+                @bytes_in[mask_start..mask_end],
+                ordinal - 1u64
+            );
+            let valid: bool8 = match {
+                !used -> true,
+                owner == 0u64 || owner > MAX_U32_U64 || owner * 4u64 > bytes_in.length - counters -> false,
+                _ -> {
+                    let offset: u64 = counters + (owner - 1u64) * 4u64;
+                    let value: u32 = |bytes|::load_u32_le(@bytes_in[..], offset);
+                    value != 4294967295u32 && |codec_bytes|::write_u32(bytes_in, offset, value + 1u32).ok
+                }
+            };
+            match valid {
+                true -> count_selected(bytes_in, cursor + 20u64, counters, mask_start, mask_end, rows, found || used),
+                false -> false
+            }
+        }
+    };
+    outcome
+}
+
+machine same_counts(
     unpacked: @[u8],
+    offset: u64,
+    counts: @[u8]
+) -> bool8
+    terminates by counts.length
+{
+    let result: bool8 = match {
+        counts.length == 0u64 -> true,
+        counts.length < 4u64 -> false,
+        _ -> {
+            let number: |varint|::Number = |bits|::read_uleb128(unpacked, offset);
+            match number.ok && number.value == (|bytes|::load_u32_le(counts, 0u64) as u64) {
+                true -> same_counts(unpacked, number.next, @counts[4u64..]),
+                false -> false
+            }
+        }
+    };
+    result
+}
+
+machine empty_counts(
+    counts: @mutable [u8]
+) -> bool8
+    terminates by counts.length
+{
+    let outcome: bool8 = match {
+        counts.length == 0u64 -> true,
+        counts.length < 4u64 -> false,
+        !|codec_bytes|::write_u32(counts, 0u64, 0u32).ok -> false,
+        _ -> empty_counts(@mutable counts[4u64..])
+    };
+    outcome
+}
+
+public machine receive_projection(
+    rows: @mutable [u8],
+    publication: |evidence|::UnpackedPsioevd,
+    count: u64,
+    read_core: @mutable |prop_pool|::EvidenceReadCore,
+    handles: @mutable [u32],
+    spans: @mutable [|oracle|::ByteSpan],
+    work: @mutable |loading|::LoadAccount
+) -> Status {
+    mutable slots: [|prefix|::IdentitySlot; 0] = [];
+    mutable goals: [|evidence|::GoalLink; 0] = [];
+    let result: Status = match publication.unpacked_end > rows.length {
+        true -> Status::Invalid,
+        false -> {
+            let receipt: |evidence|::Receipt = |evidence|::receive_unpacked_psioevd_v4(
+                rows,
+                publication.unpacked_end,
+                publication.commitment,
+                0u64,
+                read_core,
+                handles,
+                spans,
+                0u64,
+                false,
+                true,
+                count,
+                publication.seal_count,
+                @mutable slots[..],
+                @mutable goals[..],
+                work
+            );
+            match receipt {
+                |evidence|::Receipt::Intact { seal_count } ->
+                    match seal_count == publication.seal_count {
+                        true -> Status::Valid,
+                        false -> Status::Invalid
+                    },
+                |evidence|::Receipt::Invalid -> Status::Invalid,
+                |evidence|::Receipt::ResourceLimit -> Status::ResourceLimit
+            }
+        }
+    };
+    result
+}
+
+machine disjoint(
+    local: @[u8],
+    counts: u64,
+    deltas: u64,
+    slot: u64,
+    machines: u64,
+    table: @[u8],
+    mask: @[u8],
+    work: @mutable |loading|::LoadAccount
+) -> bool8
+    requires slot <= machines
+    terminates by machines - slot
+{
+    let outcome: bool8 = match slot == machines {
+        true -> true,
+        false -> {
+            let count: |varint|::Number = |bits|::read_uleb128(local, counts);
+            let next: ScanU64Result = match count.ok {
+                true -> check_machine(local, deltas, slot + 1u64, count.value, 0u64, table, mask, work),
+                false -> ScanU64Result { ok: false, .. }
+            };
+            match next.ok {
+                true -> disjoint(local, count.next, next.next, slot + 1u64, machines, table, mask, work),
+                false -> false
+            }
+        }
+    };
+    outcome
+
+    machine check_machine(
+        local: @[u8],
+        offset: u64,
+        owner: u64,
+        left: u64,
+        previous: u64,
+        table: @[u8],
+        mask: @[u8],
+        work: @mutable |loading|::LoadAccount
+    ) -> ScanU64Result
+        terminates by left
+    {
+        let fail: ScanU64Result = ScanU64Result { ok: false, .. };
+        let result: ScanU64Result = match left == 0u64 {
+            true -> ScanU64Result { ok: true, next: offset, total: 0u64 },
+            false -> {
+                let delta: |varint|::Number = |bits|::read_uleb128(local, offset);
+                match !delta.ok || delta.value >= MAX_U64 - previous {
+                    true -> fail,
+                    false -> {
+                        let obligation: u64 = previous + 1u64 + delta.value;
+                        let start: u64 = |evidence|::projection_bucket(table, owner, obligation, work);
+                        match start > table.length || table.length - start < 20u64 {
+                            true -> fail,
+                            false -> {
+                                let ordinal: u64 = |bytes|::load_u32_le(table, start + 16u64) as u64;
+                                match ordinal > 0u64 && ((ordinal - 1u64) / 8u64 >= mask.length || selected(mask, ordinal - 1u64)) {
+                                    true -> fail,
+                                    false -> check_machine(local, delta.next, owner, left - 1u64, obligation, table, mask, work)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        result
+    }
+}
+
+// Verify the published and local columns independently, then check the
+// projected machine counts and disjoint ownership of obligation numbers.
+public machine verify_unpacked_modular_ledger(
+    rows: @mutable [u8],
     info: @UnpackedModularLedger,
     read_core: @mutable |prop_pool|::EvidenceReadCore,
     pool_handles: @mutable [u32],
     pool_spans: @mutable [|oracle|::ByteSpan]
 ) -> Status {
+    let pub_rows: u64 = info.publication.seal_count;
+    // Bound collision probes to the size of the charged input and index scratch.
+    mutable work: |loading|::LoadAccount = |loading|::LoadAccount { used: 0u64, limit: rows.length };
     let outcome: Status = match {
-        info.status != LEDGER_INSPECT_OK || info.unpacked_len != unpacked.length || info.counts_start > unpacked.length || info.pool_offset > unpacked.length ->
+        info.unpacked_len != rows.length || info.local_len > rows.length || pub_rows > MAX_U32_U64 || info.machine_count > MAX_U32_U64 -> Status::Invalid,
+        pub_rows == 0u64 -> verify_local(@rows[..], info, read_core, pool_handles, pool_spans, @rows[..0u64], @rows[..0u64], @mutable work),
+        _ -> {
+            let mask_size: u64 = (pub_rows + 7u64) / 8u64;
+            let extra: u64 = pub_rows * 40u64 + info.machine_count * 4u64;
+            match extra > rows.length - info.local_len || info.publication.fp_end != rows.length - info.local_len - extra || info.mask_start > info.local_len
+                    || mask_size > info.local_len - info.mask_start {
+                true -> Status::Invalid,
+                false -> {
+                    let table: u64 = info.local_len + info.publication.fp_end;
+                    let counters: u64 = rows.length - info.machine_count * 4u64;
+                    let mask_end: u64 = info.mask_start + mask_size;
+                    let receipt: Status = receive_projection(
+                        @mutable rows[info.local_len..counters],
+                        info.publication,
+                        info.machine_count,
+                        read_core,
+                        pool_handles,
+                        pool_spans,
+                        @mutable work
+                    );
+                    match receipt {
+                        Status::Invalid -> Status::Invalid,
+                        Status::ResourceLimit -> Status::ResourceLimit,
+                        Status::Valid -> {
+                            let valid: bool8 = (pub_rows % 8u64 == 0u64 || (rows[mask_end - 1u64] >>(pub_rows % 8u64)) == 0u8) && empty_counts(@mutable rows[counters..])
+                                && count_selected(rows, table, counters, info.mask_start, mask_end, pub_rows, false) && same_counts(
+                                @rows[..info.local_len],
+                                mask_end,
+                                @rows[counters..]
+                            );
+                            match valid {
+                                true ->
+                                    verify_local(
+                                        @rows[..info.local_len],
+                                        info,
+                                        read_core,
+                                        pool_handles,
+                                        pool_spans,
+                                        @rows[table..counters],
+                                        @rows[info.mask_start..mask_end],
+                                        @mutable work
+                                    ),
+                                false -> Status::Invalid
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine verify_local(
+    unpacked: @[u8],
+    info: @UnpackedModularLedger,
+    read_core: @mutable |prop_pool|::EvidenceReadCore,
+    pool_handles: @mutable [u32],
+    pool_spans: @mutable [|oracle|::ByteSpan],
+    index: @[u8],
+    mask: @[u8],
+    work: @mutable |loading|::LoadAccount
+) -> Status {
+    let outcome: Status = match {
+        info.status != LEDGER_INSPECT_OK || info.local_len != unpacked.length || info.counts_start > unpacked.length || info.pool_offset > unpacked.length ->
             Status::Invalid,
         info.pool_count > pool_spans.length -> Status::ResourceLimit,
         _ -> {
@@ -1103,7 +1546,16 @@ public machine verify_unpacked_modular_ledger(
                         info.total_seals,
                         read_core
                     );
-                    match !layout.ok {
+                    match !layout.ok || (index.length > 0u64 && !disjoint(
+                            unpacked,
+                            info.counts_start,
+                            pool_res.next,
+                            0u64,
+                            info.machine_count,
+                            index,
+                            mask,
+                            work
+                        )) {
                         true -> Status::Invalid,
                         false -> {
                             mutable next_id: u64 = 0u64;
@@ -1873,7 +2325,7 @@ public machine verify_in_slices(
                     match {
                         info.status == LEDGER_INSPECT_INVALID -> Status::Invalid,
                         info.status != LEDGER_INSPECT_OK || info.unpacked_len > rows.length -> Status::ResourceLimit,
-                        _ -> verify_unpacked_modular_ledger(@rows[..info.unpacked_len], @info, read_core, pool_handles, pool_spans)
+                        _ -> verify_unpacked_modular_ledger(@mutable rows[..info.unpacked_len], @info, read_core, pool_handles, pool_spans)
                     }
                 },
                 false -> verify_stdlib_in_slices(artifact, prefix, semantic, account, rows, dictionary, model, read_core, pool_handles, pool_spans)
@@ -2448,6 +2900,156 @@ public machine estimate_modular_rows_bound(
 // Phase 3 of Mode A modular encoding: emits all columnar streams into `rows`,
 // compresses into `out_suffix[packed_start..out_suffix.length - 32]`, and
 // appends the 32-byte whole-file BLAKE3 commitment.
+
+public data ProjectionResult [copy] {
+    ok: bool8;
+    retained: u64;
+    written: u64;
+}
+
+public machine project_seals(
+    seals: @[|evidence|::RawSealRecord],
+    payload: @[u8],
+    machines: u64,
+    publication: @[u8],
+    info: |evidence|::UnpackedPsioevd,
+    kept: @mutable [|evidence|::RawSealRecord],
+    projection: @mutable [u8],
+    work: @mutable |loading|::LoadAccount
+) -> ProjectionResult {
+    let fail: ProjectionResult = ProjectionResult { ok: false, .. };
+    mutable encoder: |digest|::DomainDigestEncoder;
+    let result: ProjectionResult = match {
+        seals.length > MAX_U32_U64 || machines > MAX_U32_U64 || kept.length < seals.length || info.seal_count > MAX_U32_U64 -> fail,
+        !check_seals_machine_sorted(seals, machines, 0u64, 0u64, 0u64) -> fail,
+        info.fp_end > publication.length || info.unpacked_end > info.fp_end || info.fp_end - info.unpacked_end != 32u64 * info.seal_count || publication.length - info.fp_end != 40u64 * info.seal_count ->
+            fail,
+        _ ->
+            walk(
+                seals,
+                payload,
+                machines,
+                @publication[info.unpacked_end..info.fp_end],
+                @publication[info.fp_end..],
+                kept,
+                projection,
+                work,
+                @mutable encoder,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                (info.seal_count + 7u64) / 8u64
+            )
+    };
+    result
+
+    machine walk(
+        seals: @[|evidence|::RawSealRecord],
+        payload: @[u8],
+        machines: u64,
+        fingerprints: @[u8],
+        table: @[u8],
+        kept: @mutable [|evidence|::RawSealRecord],
+        projection: @mutable [u8],
+        work: @mutable |loading|::LoadAccount,
+        encoder: @mutable |digest|::DomainDigestEncoder,
+        slot: u64,
+        row: u64,
+        retained: u64,
+        shared: u64,
+        offset: u64
+    ) -> ProjectionResult
+        requires slot <= machines, machines <= MAX_U32_U64, row <= seals.length, seals.length <= MAX_U32_U64
+        terminates by ((machines - slot) + (seals.length - row))
+    {
+        let fail: ProjectionResult = ProjectionResult { ok: false, .. };
+        let outcome: ProjectionResult = match {
+            slot == machines ->
+                ProjectionResult {
+                    ok: row == seals.length,
+                    retained: retained,
+                    written: match retained == row {
+                        true -> 0u64,
+                        false -> offset
+                    }
+                },
+            row == seals.length || seals[row].machine_id != slot + 1u64 -> {
+                let item: |bits|::UlebWriteResult = |bits|::write_uleb128(projection, offset, shared);
+                match item.ok {
+                    false -> fail,
+                    true -> walk(seals, payload, machines, fingerprints, table, kept, projection, work, encoder, slot + 1u64, row, retained, 0u64, item.next)
+                }
+            },
+            _ -> {
+                let seal: |evidence|::RawSealRecord = seals[row];
+                let entry: u64 = |evidence|::projection_bucket(table, seal.machine_id, seal.obligation_id, work);
+                match entry > table.length || table.length - entry < 20u64 || seal.payload_offset > payload.length || seal.payload_len > payload.length - seal.payload_offset {
+                    true -> fail,
+                    false -> {
+                        let ordinal: u64 = |bytes|::load_u32_le(table, entry + 16u64) as u64;
+                        let hash: [u8; 32] = |oracle|::compute_raw_seal_fingerprint(
+                            encoder,
+                            seal.machine_id,
+                            seal.obligation_id,
+                            @payload[seal.payload_offset..seal.payload_offset + seal.payload_len]
+                        );
+                        match {
+                            ordinal > fingerprints.length / 32u64 -> fail,
+                            ordinal != 0u64 && |loading|::bytes32_eq(hash, read_digest32(fingerprints, (ordinal - 1u64) * 32u64)) -> {
+                                let bit: u64 = ordinal - 1u64;
+                                match bit / 8u64 >= projection.length || shared >= MAX_U32_U64 {
+                                    true -> fail,
+                                    false -> {
+                                        projection[bit / 8u64] = projection[bit / 8u64] | (1u8 << (bit % 8u64));
+                                        walk(
+                                            seals,
+                                            payload,
+                                            machines,
+                                            fingerprints,
+                                            table,
+                                            kept,
+                                            projection,
+                                            work,
+                                            encoder,
+                                            slot,
+                                            row + 1u64,
+                                            retained,
+                                            shared + 1u64,
+                                            offset
+                                        )
+                                    }
+                                }
+                            },
+                            retained >= kept.length -> fail,
+                            _ -> {
+                                kept[retained] = seal;
+                                walk(
+                                    seals,
+                                    payload,
+                                    machines,
+                                    fingerprints,
+                                    table,
+                                    kept,
+                                    projection,
+                                    work,
+                                    encoder,
+                                    slot,
+                                    row + 1u64,
+                                    retained + 1u64,
+                                    shared,
+                                    offset
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
 public machine encode_modular_emit_columns(
     preceding_bytes: @[u8],
     count: u64,
@@ -2456,6 +3058,7 @@ public machine encode_modular_emit_columns(
     body_rev_offsets: @[u32],
     body_rev_callers: @[u32],
     build_companion: @[u8],
+    projection: @[u8],
     seals: @[|evidence|::RawSealRecord],
     payload_bytes: @[u8],
     enc_core: @mutable |prop_pool|::EvidenceEncodeCore,
@@ -2473,10 +3076,16 @@ public machine encode_modular_emit_columns(
     packed_start: u64
 ) -> LedgerEncodeResult {
     let fail: LedgerEncodeResult = LedgerEncodeResult { ok: false, written: 0u64 };
-    let outcome: LedgerEncodeResult = match count > MAX_U32_U64 || packed_start > out_suffix.length || abi_rev_offsets.length != count + 1u64
-            || body_rev_offsets.length != count + 1u64 {
+    let outcome: LedgerEncodeResult = match count > MAX_U32_U64 || packed_start > out_suffix.length || packed_start <= PROOF_LEDGER_HEADER_BYTES
+            || abi_rev_offsets.length != count + 1u64 || body_rev_offsets.length != count + 1u64 {
         true -> fail,
         false -> {
+            match projection.length > 0u64 {
+                true -> {
+                    out_suffix[PROOF_LEDGER_HEADER_BYTES] = out_suffix[PROOF_LEDGER_HEADER_BYTES] | 2u8;
+                },
+                false -> {}
+            };
             let r_comp_len: |bits|::UlebWriteResult = |bits|::write_uleb128(rows, 0u64, build_companion.length);
             let r_comp: |bits|::UlebWriteResult = match r_comp_len.ok && r_comp_len.next <= rows.length && build_companion.length <= rows.length - r_comp_len.next {
                 true ->
@@ -2498,9 +3107,17 @@ public machine encode_modular_emit_columns(
                 true -> write_delta_graph_bytes(body_rev_offsets, body_rev_callers, count, rows, r_abi.next, 0u64),
                 false -> |bits|::UlebWriteResult { ok: false, next: 0u64 }
             };
-            let r_pool: |bits|::UlebWriteResult = match r_body.ok && r_body.next <= rows.length {
+            let r_pool: |bits|::UlebWriteResult = match r_body.ok && r_body.next <= rows.length && projection.length <= rows.length - r_body.next
+                    && |slice|::copy_bytes_range(projection, rows, 0u64, r_body.next, projection.length) {
                 true ->
-                    |prop_pool|::prop_pool_write_entries_slices(pool_header.count as u64, @pool_starts[..], @pool_lens[..], payload_bytes, rows, r_body.next),
+                    |prop_pool|::prop_pool_write_entries_slices(
+                        pool_header.count as u64,
+                        @pool_starts[..],
+                        @pool_lens[..],
+                        payload_bytes,
+                        rows,
+                        r_body.next + projection.length
+                    ),
                 false -> |bits|::UlebWriteResult { ok: false, next: 0u64 }
             };
             let r_ob: |bits|::UlebWriteResult = match r_pool.ok && r_pool.next <= rows.length {
@@ -3171,6 +3788,7 @@ public machine encode_modular_columnar_in_slices(
                                 body_rev_offsets,
                                 body_rev_callers,
                                 build_companion,
+                                @build_companion[..0u64],
                                 seals,
                                 payload_bytes,
                                 enc_core,
@@ -3877,8 +4495,8 @@ public machine plan_modular_proof_reuse_in_slices(
                     || info.keys_len > prior_artifact.length - info.keys_start || !|loading|::bytes32_eq(info.compiler_binary_identity, expected_compiler) {
                 true -> fail,
                 false -> {
+                    let verified: Status = verify_unpacked_modular_ledger(@mutable rows[..info.unpacked_len], @info, read_core, pool_handles, pool_spans);
                     let unpacked: @[u8] = @rows[..info.unpacked_len];
-                    let verified: Status = verify_unpacked_modular_ledger(unpacked, @info, read_core, pool_handles, pool_spans);
                     match verified {
                         Status::Valid -> {
                             let decl_equal: bool8 = |loading|::bytes32_eq(info.declarations_digest, next_declarations_digest);
