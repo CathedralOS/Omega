@@ -542,10 +542,11 @@ impl<'ctx> Plan<'ctx> {
     }
     // @Volatile: must stay byte-for-byte identical to the unnamed-slot record
     // case of `normalized_schema_report_fingerprint` (`omega.schema.v2`).
-    fn schema_fingerprint(&self, data: &DataDefinition) -> Option<u64> {
-        let syntax = self.0.syntax;
+    // Data requirements remain propositions on the frozen declaration. They
+    // neither describe field geometry nor grant access.
+    fn schema_fingerprint(syntax: &SyntaxTrees, data: &DataDefinition) -> Option<u64> {
         let members = syntax.items.data_members(data.members);
-        if !data.type_parameters.is_empty() || !data.requires_facts.is_empty() {
+        if !data.type_parameters.is_empty() {
             return None;
         }
         let mut hash = wire::fnv1a::Fnv1a::new();
@@ -853,7 +854,7 @@ impl<'ctx> Plan<'ctx> {
             });
         }
         Some(LayoutPlanReport {
-            schema_report_fingerprint: self.schema_fingerprint(data)?,
+            schema_report_fingerprint: Self::schema_fingerprint(syntax, data)?,
             entries,
             offsets: Some(offsets),
             size: Some(size),
@@ -864,18 +865,23 @@ impl<'ctx> Plan<'ctx> {
 
 #[cfg(test)]
 #[test]
-fn observations_keep_declaration_order_and_reject_ambiguous_placements() {
-    use syntax_trees::item::DataField;
+fn refined_schema_keeps_field_identity_and_rejects_invalid_placements() {
+    use syntax_trees::expression::ExpressionNode;
+    use syntax_trees::item::{DataField, ProofFact};
     let mut syntax = SyntaxTrees::new(source_text::SourceId(1));
+    let type_reference = syntax
+        .type_references
+        .insert_named(Identifier::generated("u32"));
     let [first, _] = ["zeta", "alpha"].map(|name| {
         syntax
             .items
             .append_data_member(DataMember::Field(DataField {
                 name: Identifier::generated(name),
+                type_reference,
                 ..Default::default()
             }))
     });
-    let data = DataDefinition {
+    let mut data = DataDefinition {
         name: Identifier::generated("Subject"),
         members: arena::HandleSpan::from_parts(first, 2),
         is_public: true,
@@ -888,6 +894,13 @@ fn observations_keep_declaration_order_and_reject_ambiguous_placements() {
         access_policy: None,
         requires_facts: Default::default(),
     };
+    let fingerprint = Plan::schema_fingerprint(&syntax, &data).unwrap();
+    let predicate = syntax.expressions.insert(ExpressionNode::Boolean(false));
+    let fact = syntax
+        .items
+        .append_proof_fact(ProofFact::Expression(predicate));
+    data.requires_facts = arena::HandleSpan::from_parts(fact, 1);
+    assert_eq!(Plan::schema_fingerprint(&syntax, &data), Some(fingerprint));
     let bind = |owner: u32, fields: &[&str]| {
         bind_fields(
             &syntax,
@@ -923,4 +936,18 @@ fn observations_keep_declaration_order_and_reject_ambiguous_placements() {
     assert!(bind(1, &["alpha", "alpha"]).is_none());
     assert!(bind(1, &["absent"]).is_none());
     assert!(bind(2, &["alpha"]).is_none());
+    assert!(
+        matches!(syntax.items.proof_facts(data.requires_facts), [ProofFact::Expression(value)] if *value == predicate)
+    );
+
+    let numbered = syntax
+        .items
+        .append_data_member(DataMember::Field(DataField {
+            identity: Some(1),
+            name: Identifier::generated("zeta"),
+            type_reference,
+            ..Default::default()
+        }));
+    data.members = arena::HandleSpan::from_parts(numbered, 1);
+    assert!(Plan::schema_fingerprint(&syntax, &data).is_none());
 }
