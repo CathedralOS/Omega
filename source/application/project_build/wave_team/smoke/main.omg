@@ -1,0 +1,469 @@
+use {stage06_discharge_knowledge_index}/discharge.omg;
+use {stage06_discharge_knowledge_index}/machine.omg as checking;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {system}/arguments/arguments.omg as argv;
+use {lowered_program_names}/control_flow/edges.omg;
+use {lowered_program_names}/proofs/symbolic_tables.omg as tables;
+use {wave_team}/wave_team.omg as team;
+use {lowered_program_names}/lowered_program_ir.omg as lowered;
+use {checked_program}/checked_program_verdict.omg as verdict;
+use {lowered_program_to_checked_program}/check_lowered.omg as stage;
+use {system}/virtual_memory/virtual_memory.omg as memory;
+use {system}/virtual_memory/dynamic_buffer.omg as buffer;
+use {omega}/language/core/concurrency/wait_wake.omg as wait;
+
+public trait WaveTests {
+    machine run()
+        terminates?
+        reaches |memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine compare_wave()
+    satisfies WaveTests::run
+    terminates?
+    reaches |memory|::OsPageMemory
+    crashes? Trap
+{
+    exercise_strips(8u32, true);
+}
+
+machine compare_refusals()
+    satisfies WaveTests::run
+    terminates?
+    reaches |memory|::OsPageMemory
+    crashes? Trap
+{
+    exercise_strips(8u32, false);
+}
+
+public machine main()
+    blocks?
+    terminates?
+    reaches |memory|::OsPageMemory + |wait|::WaitWake + |process|::ProcessArguments
+    crashes? Trap
+{
+    mutable argument: [u8; 8];
+    // No argument checks both paths on the same input. The timed runs
+    // select only one path, including allocation and release.
+    let mode: u8 = match |argv|::ProcessArgumentReader::read_argument(1, @mutable argument[..]) {
+        |argv|::ArgumentRead::Ok { length } ->
+            match length == 1u64 {
+                true -> argument[0],
+                false -> 0u8
+            },
+        |argv|::ArgumentRead::End -> 50u8,
+        |argv|::ArgumentRead::InsufficientStorage { .. } -> 0u8,
+        |argv|::ArgumentRead::InvalidEncoding { .. } -> 0u8,
+        |argv|::ArgumentRead::Error -> 0u8
+    };
+    match mode == 49u8 || mode == 50u8 || mode == 52u8 {
+        true -> blocks? exercise(2048u32, mode == 49u8, mode == 50u8),
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine exercise(
+    count: u32,
+    serial: bool8,
+    compare: bool8
+)
+    blocks?
+    terminates?
+    reaches |memory|::OsPageMemory + |wait|::WaitWake
+    crashes? Trap
+{
+    let ok: bool8 = match |lowered|::lowered_program_create() {
+        |lowered|::LoweredProgramCreateOutcome::Failed -> false,
+        |lowered|::LoweredProgramCreateOutcome::Ok { program as initial } -> {
+            mutable program: |lowered|::LoweredProgram = move initial;
+            let ready: bool8 = populate(@mutable program, 0u32, count, true);
+            let accepted: bool8 = match ready {
+                false -> false,
+                true ->
+                    match serial {
+                        true -> blocks? verify_serial(@program),
+                        false -> blocks? verify(@program, compare)
+                    }
+            };
+            |lowered|::lowered_program_release(move program);
+            accepted
+        }
+    };
+    match ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine populate(
+    program: @mutable |lowered|::LoweredProgram,
+    cursor: u32,
+    count: u32,
+    should_admit: bool8
+) -> bool8
+    requires cursor <= count
+    reaches |memory|::OsPageMemory
+    terminates by count - cursor
+{
+    let ok: bool8 = match cursor == count {
+        true -> {
+            program.machine_count = count;
+            program.block_count = count;
+            program.inst_count = count;
+            program.wave_start = 0u32;
+            program.wave_end = count;
+            |lowered|::rebuild_machine_spec_index(program)
+        },
+        false -> {
+            let symbol: u32 = cursor + 1u32;
+            // Two missing spans test that machine four wins even though
+            // the strip containing machine eight finishes first.
+            let span_id: u32 = match !should_admit && (symbol == 4u32 || symbol == 8u32) {
+                true -> cursor,
+                false -> symbol
+            };
+            let dispositions: [|edges|::Disposition; 0] = [];
+            let stored: bool8 = |edges|::edge_table_push(
+                @mutable program.wave_tables.edges,
+                symbol,
+                |edges|::Destination { kind: |edges|::DEST_RETURN, block_id: 0u64 },
+                @dispositions[..],
+                symbol
+            ) == symbol && |buffer|::push_in_place::<|tables|::MachineWaveSpan>(
+                @mutable program.wave_tables.machine_spans,
+                |tables|::MachineWaveSpan { machine_id: span_id, edge_start: cursor, edge_len: 1u32, .. }
+            ) && |buffer|::push_in_place::<|lowered|::LoweredMachine>(
+                @mutable program.machines,
+                |lowered|::LoweredMachine {
+                    sym_id: symbol,
+                    spec_id: symbol,
+                    entry_block: symbol,
+                    block_start: cursor,
+                    block_count: 1u32,
+                    return_type: 1u32,
+                    ..
+                }
+            ) && |buffer|::push_in_place::<|lowered|::LoweredBlock>(
+                @mutable program.blocks,
+                |lowered|::LoweredBlock {
+                    inst_start: cursor,
+                    inst_count: 1u32,
+                    terminator_kind: |lowered|::TERM_RETURN,
+                    term_val_a: symbol,
+                    ..
+                }
+            ) && |buffer|::push_in_place::<|lowered|::LoweredInst>(
+                @mutable program.insts,
+                |lowered|::LoweredInst {
+                    op: |lowered|::OP_CONST_UINT,
+                    type_id: 1u32,
+                    imm_u64: symbol as u64,
+                    ..
+                }
+            );
+            match stored {
+                true -> populate(program, cursor + 1u32, count, should_admit),
+                false -> false
+            }
+        }
+    };
+    ok
+}
+
+machine verify(
+    program: @|lowered|::LoweredProgram,
+    compare: bool8
+) -> bool8
+    blocks?
+    terminates?
+    reaches |memory|::OsPageMemory + |wait|::WaitWake
+{
+    let accepted: bool8 = match |stage|::machine_check_scratch_create() {
+        |stage|::MachineCheckScratchCreateOutcome::Failed -> false,
+        |stage|::MachineCheckScratchCreateOutcome::Ok { scratch } -> {
+            mutable checker: |stage|::MachineCheckScratch = move scratch;
+            let result: bool8 = match |verdict|::verdict_create() {
+                |verdict|::VerdictCreateOutcome::Failed -> false,
+                |verdict|::VerdictCreateOutcome::Ok { verdict as initial } -> {
+                    mutable checked: |verdict|::CheckedProgramVerdict = move initial;
+                    let success: bool8 = match |team|::create() {
+                        |team|::Allocation::Failed -> false,
+                        |team|::Allocation::Ready { team as allocated } -> {
+                            mutable workers: |team|::Team = move allocated;
+                            let checked_wave: bool8 = blocks? |team|::check(@mutable workers, program, @mutable checker, 4u64, @mutable checked);
+                            |team|::release(move workers);
+                            |stage|::finish_waves(program, @mutable checker, @mutable checked);
+                            checked_wave && |stage|::is_admitted(@checked) && checked.checked_machine_count == program.machine_count && (!compare
+                                || compare_serial(program, @checked, true))
+                        }
+                    };
+                    |verdict|::verdict_release(move checked);
+                    success
+                }
+            };
+            |stage|::machine_check_scratch_release(move checker);
+            result
+        }
+    };
+    accepted
+}
+
+machine compare_serial(
+    program: @|lowered|::LoweredProgram,
+    parallel: @|verdict|::CheckedProgramVerdict,
+    should_admit: bool8
+) -> bool8
+    reaches |memory|::OsPageMemory
+{
+    let matched: bool8 = match |stage|::machine_check_scratch_create() {
+        |stage|::MachineCheckScratchCreateOutcome::Failed -> false,
+        |stage|::MachineCheckScratchCreateOutcome::Ok { scratch } -> {
+            mutable checker: |stage|::MachineCheckScratch = move scratch;
+            let result: bool8 = match |verdict|::verdict_create() {
+                |verdict|::VerdictCreateOutcome::Failed -> false,
+                |verdict|::VerdictCreateOutcome::Ok { verdict as initial } -> {
+                    mutable serial: |verdict|::CheckedProgramVerdict = move initial;
+                    |stage|::check_wave(program, @mutable checker, 4u64, 0u64, program.machine_count as u64, @mutable serial);
+                    |stage|::finish_waves(program, @mutable checker, @mutable serial);
+                    let same: bool8 = match should_admit {
+                        true -> same_verdict(@serial, parallel, program.machine_count as u64),
+                        false ->
+                            !serial.admitted && !parallel.admitted && serial.refusal.kind == |verdict|::CHECK_REFUSAL_CAPACITY && serial.refusal.machine_index == 4u32
+                                && parallel.refusal.kind == serial.refusal.kind && parallel.refusal.machine_index == serial.refusal.machine_index
+                                && parallel.refusal.block_index == serial.refusal.block_index && parallel.refusal.inst_index == serial.refusal.inst_index
+                                && parallel.refusal.related_id == serial.refusal.related_id && parallel.checked_machine_count == serial.checked_machine_count
+                                && parallel.checked_inst_count == serial.checked_inst_count && parallel.checked_block_count == serial.checked_block_count
+                                && parallel.discharged_obligations == serial.discharged_obligations && parallel.unproved_obligations == serial.unproved_obligations
+                    };
+                    |verdict|::verdict_release(move serial);
+                    same
+                }
+            };
+            |stage|::machine_check_scratch_release(move checker);
+            result
+        }
+    };
+    matched
+}
+
+// Each machine has one return block and one constant. No calls, unsafe
+// operations, obligations or sparse facts are expected in this wave.
+machine same_verdict(
+    serial: @|verdict|::CheckedProgramVerdict,
+    parallel: @|verdict|::CheckedProgramVerdict,
+    count: u64
+) -> bool8 {
+    |stage|::is_admitted(serial) && |stage|::is_admitted(parallel) && (serial.checked_machine_count as u64) == count && (serial.checked_inst_count as u64) == count
+        && (serial.checked_block_count as u64) == count && parallel.initialized == serial.initialized && parallel.admitted == serial.admitted
+        && parallel.checked_machine_count == serial.checked_machine_count && parallel.checked_block_count == serial.checked_block_count && parallel.checked_inst_count == serial.checked_inst_count
+        && parallel.discharged_obligations == serial.discharged_obligations && parallel.unproved_obligations == serial.unproved_obligations && parallel.wave_instruction_base == serial.wave_instruction_base
+        && parallel.machine_unsafe_atoms_count == serial.machine_unsafe_atoms_count && parallel.refusal.kind == serial.refusal.kind && parallel.refusal.machine_index == serial.refusal.machine_index
+        && parallel.refusal.block_index == serial.refusal.block_index && parallel.refusal.inst_index == serial.refusal.inst_index && parallel.refusal.related_id == serial.refusal.related_id
+        && parallel.sparse_facts.count == serial.sparse_facts.count && parallel.wide_ranges.count == serial.wide_ranges.count && parallel.moved_into_argument.count == serial.moved_into_argument.count
+        && |verdict|::checked_calls_slice(serial).length == 0u64 && |verdict|::checked_semantic_facts_slice(serial).length == 0u64 && |verdict|::unresolved_semantic_facts_slice(serial).length == 0u64
+        && |verdict|::withheld_guarantee_facts_slice(serial).length == 0u64 && |verdict|::progress_calls_count(serial) == 0u64 && |verdict|::evidence_seal_count(serial) == 0u64
+        && |verdict|::checked_calls_slice(parallel).length == 0u64 && |verdict|::checked_semantic_facts_slice(parallel).length == 0u64 && |verdict|::unresolved_semantic_facts_slice(parallel).length == 0u64
+        && |verdict|::withheld_guarantee_facts_slice(parallel).length == 0u64 && |verdict|::progress_calls_count(parallel) == 0u64 && |verdict|::evidence_seal_count(parallel) == 0u64
+        && |verdict|::checked_semantic_facts_collected(serial) == |verdict|::checked_semantic_facts_collected(parallel) && same_rows(
+        serial,
+        parallel,
+        0u64,
+        count
+    )
+}
+
+machine same_rows(
+    serial: @|verdict|::CheckedProgramVerdict,
+    parallel: @|verdict|::CheckedProgramVerdict,
+    slot: u64,
+    count: u64
+) -> bool8
+    requires slot <= count
+    terminates by count - slot
+{
+    let same: bool8 = match slot == count {
+        true -> true,
+        false -> {
+            let expected: |verdict|::Interval = |verdict|::value_range_at(serial, slot);
+            let actual: |verdict|::Interval = |verdict|::value_range_at(parallel, slot);
+            let matches: bool8 = expected.known == actual.known && expected.minimum == actual.minimum && expected.maximum == actual.maximum && |verdict|::exact_arithmetic_proved_at(
+                serial,
+                slot
+            ) == |verdict|::exact_arithmetic_proved_at(parallel, slot) && |verdict|::machine_direct_unsafe_atoms_at(serial, slot) == |verdict|::machine_direct_unsafe_atoms_at(
+                parallel,
+                slot
+            ) && |verdict|::machine_unsafe_atoms_at(serial, slot) == |verdict|::machine_unsafe_atoms_at(parallel, slot);
+            match matches {
+                false -> false,
+                true -> same_rows(serial, parallel, slot + 1u64, count)
+            }
+        }
+    };
+    same
+}
+
+machine verify_serial(
+    program: @|lowered|::LoweredProgram
+) -> bool8
+    blocks?
+    terminates?
+    reaches |memory|::OsPageMemory + |wait|::WaitWake
+{
+    let accepted: bool8 = match |stage|::machine_check_scratch_create() {
+        |stage|::MachineCheckScratchCreateOutcome::Failed -> false,
+        |stage|::MachineCheckScratchCreateOutcome::Ok { scratch } -> {
+            mutable checker: |stage|::MachineCheckScratch = move scratch;
+            let result: bool8 = match |verdict|::verdict_create() {
+                |verdict|::VerdictCreateOutcome::Failed -> false,
+                |verdict|::VerdictCreateOutcome::Ok { verdict as initial } -> {
+                    mutable checked: |verdict|::CheckedProgramVerdict = move initial;
+                    |stage|::check_wave(program, @mutable checker, 4u64, 0u64, program.machine_count as u64, @mutable checked);
+                    |stage|::finish_waves(program, @mutable checker, @mutable checked);
+                    let success: bool8 = |stage|::is_admitted(@checked) && checked.checked_machine_count == program.machine_count;
+                    |verdict|::verdict_release(move checked);
+                    success
+                }
+            };
+            |stage|::machine_check_scratch_release(move checker);
+            result
+        }
+    };
+    accepted
+}
+
+machine exercise_strips(
+    count: u32,
+    should_admit: bool8
+)
+    terminates?
+    reaches |memory|::OsPageMemory
+    crashes? Trap
+{
+    let ok: bool8 = match |lowered|::lowered_program_create() {
+        |lowered|::LoweredProgramCreateOutcome::Failed -> false,
+        |lowered|::LoweredProgramCreateOutcome::Ok { program as initial } -> {
+            mutable program: |lowered|::LoweredProgram = move initial;
+            let ready: bool8 = populate(@mutable program, 0u32, count, should_admit);
+            let accepted: bool8 = match ready {
+                false -> false,
+                true -> verify_strips(@program, should_admit)
+            };
+            |lowered|::lowered_program_release(move program);
+            accepted
+        }
+    };
+    match ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine verify_strips(
+    program: @|lowered|::LoweredProgram,
+    should_admit: bool8
+) -> bool8
+    terminates?
+    reaches |memory|::OsPageMemory
+{
+    let accepted: bool8 = match |stage|::machine_check_scratch_create() {
+        |stage|::MachineCheckScratchCreateOutcome::Failed -> false,
+        |stage|::MachineCheckScratchCreateOutcome::Ok { scratch } -> {
+            mutable checker: |stage|::MachineCheckScratch = move scratch;
+            let result: bool8 = match |verdict|::verdict_create() {
+                |verdict|::VerdictCreateOutcome::Failed -> false,
+                |verdict|::VerdictCreateOutcome::Ok { verdict as initial } -> {
+                    mutable checked: |verdict|::CheckedProgramVerdict = move initial;
+                    let success: bool8 = match |team|::create() {
+                        |team|::Allocation::Failed -> false,
+                        |team|::Allocation::Ready { team as allocated } -> {
+                            mutable workers: |team|::Team = move allocated;
+                            let checked_wave: bool8 = inline_strips(@mutable workers, program, @mutable checker, 4u64, @mutable checked);
+                            |team|::release(move workers);
+                            |stage|::finish_waves(program, @mutable checker, @mutable checked);
+                            let same: bool8 = compare_serial(program, @checked, should_admit);
+                            checked_wave == should_admit && same
+                        }
+                    };
+                    |verdict|::verdict_release(move checked);
+                    success
+                }
+            };
+            |stage|::machine_check_scratch_release(move checker);
+            result
+        }
+    };
+    accepted
+}
+
+// Isolated Psi tests cannot grant Win32 thread handles. Execute the same
+// private sessions in reverse completion order and reduce in machine order.
+machine inline_strips(
+    workers: @mutable |team|::Team,
+    program: @|lowered|::LoweredProgram,
+    checker: @mutable |stage|::MachineCheckScratch,
+    terms: u64,
+    checked: @mutable |verdict|::CheckedProgramVerdict
+) -> bool8
+    reaches |memory|::OsPageMemory
+{
+    checker.session.dispatch = |discharge|::WaveDispatch::Prepare;
+    |stage|::check_wave(program, checker, terms, 0u64, 8u64, checked);
+    let dispatch: |discharge|::WaveDispatch = checker.session.dispatch;
+    checker.session.dispatch = |discharge|::WaveDispatch::Serial;
+    let result: bool8 = match dispatch {
+        |discharge|::WaveDispatch::Serial -> false,
+        |discharge|::WaveDispatch::Prepare -> false,
+        |discharge|::WaveDispatch::Ready { policy } ->
+            match program.machine_count == 8u32 {
+                false -> false,
+                true -> {
+                    let fourth: |discharge|::StripCheckOutcome = |discharge|::check_worker_strip(
+                        program,
+                        @mutable workers.fourth.session,
+                        @mutable workers.fourth.checked,
+                        policy,
+                        terms,
+                        6u64,
+                        8u64
+                    );
+                    let third: |discharge|::StripCheckOutcome = |discharge|::check_worker_strip(
+                        program,
+                        @mutable workers.third.session,
+                        @mutable workers.third.checked,
+                        policy,
+                        terms,
+                        4u64,
+                        6u64
+                    );
+                    let second: |discharge|::StripCheckOutcome = |discharge|::check_worker_strip(
+                        program,
+                        @mutable workers.second.session,
+                        @mutable workers.second.checked,
+                        policy,
+                        terms,
+                        2u64,
+                        4u64
+                    );
+                    mutable rows: [|checking|::MachineCheckOutcome; 0] = [];
+                    let first: |discharge|::StripCheckOutcome = |discharge|::check_strip_symbolic(
+                        program,
+                        @mutable checker.session,
+                        policy,
+                        checked,
+                        0u64,
+                        2u64,
+                        @mutable rows[..]
+                    );
+                    |team|::reduce(workers, program, checker, checked, first, 2u64, 4u64, second, 4u64, 6u64, third, 6u64, 8u64, fourth)
+                }
+            }
+    };
+    result
+}

@@ -196,107 +196,6 @@ public machine dispatch_strips(
         status: status
     }
 
-    machine join_workers(
-        handles: @[u64; 8],
-        index: u64,
-        joined: u64
-    ) -> u64
-        requires index <= 8u64, joined <= index
-        blocks?
-        reaches |core_wait|::WaitWake
-        terminates by 2 * (8 - index) + 1
-    {
-        transition index == 8u64 {
-            true -> joined,
-            false -> blocks? join_next(handles, index, joined)
-        }
-
-        machine join_next(
-            handles: @[u64; 8],
-            index: u64,
-            joined: u64
-        ) -> u64
-            requires index < 8u64, joined <= index
-            blocks?
-            reaches |core_wait|::WaitWake
-            terminates by 2 * (8 - index)
-        {
-            let handle: u64 = handles[index];
-            let count: u64 = match handle == 0u64 {
-                true -> joined,
-                false -> {
-                    blocks? |thread|::ThreadHost::join(handle);
-                    joined + 1u64
-                }
-            };
-            blocks? join_workers(handles, index + 1u64, count)
-        }
-    }
-
-    machine clamp_workers(
-        req: u64,
-        units: u64
-    ) -> u64
-        requires units > 0u64
-        ensures result >= 1u64 && result <= 8u64 && result <= units
-        reaches none
-    {
-        let lower_bound: u64 = match req == 0u64 {
-            true -> 1u64,
-            false -> req
-        };
-        let cap8: u64 = match lower_bound > 8u64 {
-            true -> 8u64,
-            false -> lower_bound
-        };
-        transition cap8 > units {
-            true -> units,
-            false -> cap8
-        }
-    }
-
-    machine fill_ranges(
-        starts: @mutable [u64; 8],
-        counts: @mutable [u64; 8],
-        workers: u64,
-        base_units: u64,
-        rem_units: u64,
-        index: u64,
-        position: u64
-    )
-        requires workers >= 1u64, workers <= 8u64, index <= workers
-        terminates by 2 * (workers - index) + 1
-        reaches none
-    {
-        transition index < workers {
-            true -> step(starts, counts, workers, base_units, rem_units, index, position),
-            false -> noop()
-        }
-
-        machine step(
-            starts: @mutable [u64; 8],
-            counts: @mutable [u64; 8],
-            workers: u64,
-            base_units: u64,
-            remaining_units: u64,
-            index: u64,
-            position: u64
-        )
-            requires workers >= 1u64, workers <= 8u64, index < workers
-            terminates by 2 * (workers - index)
-            reaches none
-        {
-            let extra: u64 = match index < remaining_units {
-                true -> 1u64,
-                false -> 0u64
-            };
-            let count: u64 = base_units +% extra;
-            starts[index] = position;
-            counts[index] = count;
-            fill_ranges(starts, counts, workers, base_units, remaining_units, index + 1u64, position +% count)
-        }
-    }
-
     machine copy_slice_words(
         destination: @mutable [u8],
         destination_offset: u64,
@@ -629,5 +528,109 @@ public machine dispatch_strips(
     machine noop()
         reaches none
     {
+    }
+}
+
+public machine join_workers(
+    handles: @[u64; 8],
+    index: u64,
+    joined: u64
+) -> u64
+    requires index <= 8u64, joined <= index
+    blocks?
+    reaches |core_wait|::WaitWake
+    terminates by 2 * (8 - index) + 1
+{
+    transition index == 8u64 {
+        true -> joined,
+        false -> blocks? join_next(handles, index, joined)
+    }
+
+    machine join_next(
+        handles: @[u64; 8],
+        index: u64,
+        joined: u64
+    ) -> u64
+        requires index < 8u64, joined <= index
+        blocks?
+        reaches |core_wait|::WaitWake
+        terminates by 2 * (8 - index)
+    {
+        let handle: u64 = handles[index];
+        let count: u64 = match handle == 0u64 {
+            true -> joined,
+            false -> {
+                blocks? |thread|::ThreadHost::join(handle);
+                joined + 1u64
+            }
+        };
+        blocks? join_workers(handles, index + 1u64, count)
+    }
+}
+
+public machine clamp_workers(
+    req: u64,
+    units: u64
+) -> u64
+    requires units > 0u64
+    ensures result >= 1u64 && result <= 8u64 && result <= units
+    reaches none
+{
+    let lower_bound: u64 = match req == 0u64 {
+        true -> 1u64,
+        false -> req
+    };
+    let cap8: u64 = match lower_bound > 8u64 {
+        true -> 8u64,
+        false -> lower_bound
+    };
+    transition cap8 > units {
+        true -> units,
+        false -> cap8
+    }
+}
+
+public machine fill_ranges(
+    starts: @mutable [u64; 8],
+    counts: @mutable [u64; 8],
+    workers: u64,
+    base_units: u64,
+    rem_units: u64,
+    index: u64,
+    position: u64
+)
+    requires workers >= 1u64, workers <= 8u64, index <= workers
+    terminates by 2 * (workers - index) + 1
+    reaches none
+{
+    transition index < workers {
+        true -> step(starts, counts, workers, base_units, rem_units, index, position),
+        false -> ranges_done()
+    }
+
+    machine ranges_done() {
+    }
+
+    machine step(
+        starts: @mutable [u64; 8],
+        counts: @mutable [u64; 8],
+        workers: u64,
+        base_units: u64,
+        remaining_units: u64,
+        index: u64,
+        position: u64
+    )
+        requires workers >= 1u64, workers <= 8u64, index < workers
+        terminates by 2 * (workers - index)
+        reaches none
+    {
+        let extra: u64 = match index < remaining_units {
+            true -> 1u64,
+            false -> 0u64
+        };
+        let count: u64 = base_units +% extra;
+        starts[index] = position;
+        counts[index] = count;
+        fill_ranges(starts, counts, workers, base_units, remaining_units, index + 1u64, position +% count)
     }
 }

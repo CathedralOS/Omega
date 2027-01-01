@@ -21,6 +21,7 @@
 // ZERO `Unsafe`, ZERO fail-open wildcards, strict tail-call `transition`, `0` warnings.
 
 use {checked_program}/checked_program_verdict.omg as cverdict;
+use {checked_program}/checked_facts.omg as cfacts;
 use {lowered_program_names}/lowered_program_ir.omg as lp_ir;
 use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
 use {stage06_effects_check}/fx_control.omg as fx_ctrl;
@@ -105,6 +106,7 @@ public data SymbolicDischargeSession [linear] {
     storage_context: |storage|::MachineStorageContext;
     result_loan_cache: |loan_phase|::ResultLoanMaskCache;
     // Cross-wave verdict accumulators.
+    dispatch: WaveDispatch;
     had_failure: bool8;
     primary_failure_machine: u64;
     primary_failure_reason: u8;
@@ -479,6 +481,7 @@ public machine symbolic_discharge_session_create(
                                                                                                             call_graph_stack_edge: move call_graph_stack_edge,
                                                                                                             storage_context: move storage_context,
                                                                                                             result_loan_cache: move result_loan_cache,
+                                                                                                            dispatch: WaveDispatch::Serial,
                                                                                                             had_failure: false,
                                                                                                             primary_failure_machine: 0u64,
                                                                                                             primary_failure_reason: |s6_verdict|::REASON_VIOLATION,
@@ -535,6 +538,7 @@ public machine symbolic_discharge_session_release(
         call_graph_stack_edge,
         storage_context,
         result_loan_cache,
+        dispatch as _,
         had_failure as _,
         primary_failure_machine as _,
         primary_failure_reason as _,
@@ -669,6 +673,14 @@ machine count_wave_instructions(
     }
 }
 
+// The checked driver requests preparation through the normal table-validation
+// entry. Only successful preparation returns a policy for the resident wave.
+public data WaveDispatch [copy] {
+    case Serial;
+    case Prepare;
+    case Ready(policy: |mach|::MachineCheckPolicy);
+}
+
 public machine check_wave_symbolic(
     program: @|lp_ir|::LoweredProgram,
     session: @mutable SymbolicDischargeSession,
@@ -676,6 +688,38 @@ public machine check_wave_symbolic(
     wave_start: u64,
     wave_limit: u64,
     policy: |mach|::MachineCheckPolicy,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) -> WaveCheckOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let prepared: WaveCheckOutcome = prepare_wave_symbolic(program, session, index_expansion_terms, wave_start, wave_limit, verdict);
+    let outcome: WaveCheckOutcome = match {
+        !prepared.ok -> prepared,
+        session.dispatch in WaveDispatch::Prepare -> {
+            session.dispatch = WaveDispatch::Ready { policy: policy };
+            prepared
+        },
+        wave_start <= wave_limit && wave_limit <= (program.machine_count as u64) -> {
+            mutable no_rows: [|mach|::MachineCheckOutcome; 0] = [];
+            let strip: StripCheckOutcome = check_strip_symbolic(program, session, policy, verdict, wave_start, wave_limit, @mutable no_rows[..]);
+            commit_wave_symbolic(program, session, verdict, wave_start, wave_limit, strip)
+        },
+        _ -> {
+            session.had_failure = true;
+            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32);
+            WaveCheckOutcome { ok: false, status: WAVE_CHECK_ERR_FRAMING, .. }
+        }
+    };
+    outcome
+}
+
+// Validate framing and initialize all wave-local state before any strip runs.
+public machine prepare_wave_symbolic(
+    program: @|lp_ir|::LoweredProgram,
+    session: @mutable SymbolicDischargeSession,
+    index_expansion_terms: u64,
+    wave_start: u64,
+    wave_limit: u64,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) -> WaveCheckOutcome
     reaches |virtual_memory|::OsPageMemory
@@ -759,49 +803,304 @@ public machine check_wave_symbolic(
         },
         _ -> {
             _ = |loan_phase|::precompute_wave_result_loan_masks(program, wave_start, wave_limit, @mutable session.result_loan_cache);
-            mutable no_rows: [|mach|::MachineCheckOutcome; 0] = [];
-            let strip: StripCheckOutcome = check_strip_symbolic(program, session, policy, verdict, wave_start, wave_limit, @mutable no_rows[..]);
-            let wave_blocks: u32 = strip.blocks;
-            let wave_insts: u32 = strip.instructions;
-            let wave_discharged: u32 = strip.summary.discharged_obligations;
-            let wave_trail: u64 = strip.summary.trail_proved_total;
-            let wave_escalated: u64 = strip.summary.escalated_proved_total;
-            let committed: bool8 = |bridge|::bridge_commit_wave_machines(
-                verdict,
-                |prep|::u64_to_u32_clamped(wave_start +| strip.summary.machines_checked),
-                wave_blocks,
-                wave_insts,
-                wave_discharged,
-                strip.unproved
-            );
-            match strip.summary.ok {
-                false -> strip.summary,
+            WaveCheckOutcome { ok: true, status: WAVE_CHECK_OK, .. }
+        }
+    };
+    outcome
+}
+
+// Private sessions have the same instruction base and callee effects as
+// the coordinator. Only the new wave's append-only rows belong to a strip.
+public machine check_worker_strip(
+    program: @|lp_ir|::LoweredProgram,
+    session: @mutable SymbolicDischargeSession,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict,
+    policy: |mach|::MachineCheckPolicy,
+    terms: u64,
+    first: u64,
+    limit: u64
+) -> StripCheckOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start: u64 = program.wave_start as u64;
+    let end: u64 = program.wave_end as u64;
+    |dynamic_buffer|::clear::<|cverdict|::CheckedCall>(@mutable session.symbolic_scratch.cross_wave.calls);
+    |dynamic_buffer|::clear::<|sym_scratch|::RankedProgressRecord>(@mutable session.symbolic_scratch.cross_wave.progress_edges);
+    |sem_facts|::semantic_facts_buffer_clear_all(@mutable session.semantic_facts);
+    let prepared: WaveCheckOutcome = prepare_wave_symbolic(program, session, terms, start, end, verdict);
+    let result: StripCheckOutcome = match {
+        !prepared.ok -> StripCheckOutcome { summary: prepared, .. },
+        start <= first && first <= limit && limit <= end && end <= (program.machine_count as u64) -> {
+            mutable rows: [|mach|::MachineCheckOutcome; 0] = [];
+            check_strip_symbolic(program, session, policy, verdict, first, limit, @mutable rows[..])
+        },
+        _ -> StripCheckOutcome {
+                summary: WaveCheckOutcome { ok: false, status: WAVE_CHECK_ERR_FRAMING, .. },
+                ..
+            }
+    };
+    result
+}
+
+public machine advance_worker_wave(
+    program: @|lp_ir|::LoweredProgram,
+    session: @mutable SymbolicDischargeSession,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict,
+    instructions: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start: u64 = program.wave_start as u64;
+    let end: u64 = program.wave_end as u64;
+    let advanced: bool8 = start <= end && end <= (program.machine_count as u64) && |sym_scratch|::symbolic_check_scratch_advance_wave(
+        @mutable session.symbolic_scratch,
+        end,
+        instructions as u64
+    ) && (end == (program.machine_count as u64) || |storage|::cache_wave_param_effects(program, @mutable session.storage_context.callee_effects, start, end));
+    verdict.checked_machine_count = program.wave_end;
+    advanced
+}
+
+// Each worker owns a verdict for the resident wave. Rebuild sparse entries
+// through the verdict API so bucket indices never escape the worker.
+machine merge_strip_values(
+    destination: @mutable |cverdict|::CheckedProgramVerdict,
+    source: @|cverdict|::CheckedProgramVerdict,
+    slot: u64,
+    limit: u64
+) -> bool8
+    requires slot <= limit
+    reaches |virtual_memory|::OsPageMemory
+    terminates by limit - slot
+{
+    let outcome: bool8 = match slot == limit {
+        true -> !|cverdict|::has_sparse_overflow(destination),
+        false -> {
+            let interval: |cverdict|::Interval = |cverdict|::value_range_at(source, slot);
+            match interval.known {
+                true -> |cverdict|::set_value_range_slot(destination, slot, interval),
+                false -> {}
+            };
+            let exact_arithmetic_proved: bool8 = |cverdict|::exact_arithmetic_proved_at(source, slot);
+            match exact_arithmetic_proved {
+                true -> |cverdict|::set_exact_arithmetic_proved(destination, slot, exact_arithmetic_proved),
+                false -> {}
+            };
+            let bounded_sum: |cverdict|::BoundedSum = |cverdict|::bounded_sum_at(source, slot);
+            match bounded_sum.left != 0u32 || bounded_sum.right != 0u32 {
+                true -> |cverdict|::set_bounded_sum(destination, slot, bounded_sum),
+                false -> {}
+            };
+            let operand_order: |cverdict|::ValueOrder = |cverdict|::operand_order_at(source, slot);
+            match operand_order.lower != 0u32 || operand_order.upper != 0u32 {
+                true -> |cverdict|::set_operand_order(destination, slot, operand_order),
+                false -> {}
+            };
+            let guarded_index: |cverdict|::GuardedIndex = |cverdict|::guarded_index_at(source, slot);
+            match guarded_index.collection != 0u32 || guarded_index.index != 0u32 {
+                true -> |cverdict|::set_guarded_index(destination, slot, guarded_index),
+                false -> {}
+            };
+            let index_minimum_length: u64 = |cverdict|::index_minimum_length_at(source, slot);
+            match index_minimum_length != 0u64 {
+                true -> |cverdict|::set_index_minimum_length(destination, slot, index_minimum_length),
+                false -> {}
+            };
+            let window_origin: |cverdict|::WindowOrigin = |cverdict|::window_origin_at(source, slot);
+            match window_origin.collection != 0u32 || window_origin.start != 0u32 {
+                true -> |cverdict|::set_window_origin(destination, slot, window_origin),
+                false -> {}
+            };
+            let window_end: u32 = |cverdict|::window_end_at(source, slot);
+            match window_end != 0u32 {
+                true -> |cverdict|::set_window_end(destination, slot, window_end),
+                false -> {}
+            };
+            let moved_into_argument: u32 = |cverdict|::moved_into_argument_at(source, slot);
+            match moved_into_argument != 0u32 {
+                true -> |cverdict|::set_moved_into_argument(destination, slot, moved_into_argument),
+                false -> {}
+            };
+            let moved_into_local: u32 = |cverdict|::moved_into_local_at(source, slot);
+            match moved_into_local != 0u32 {
+                true -> |cverdict|::set_moved_into_local(destination, slot, moved_into_local),
+                false -> {}
+            };
+            let progress: |cverdict|::ProgressCall = |cverdict|::progress_call_at(source, slot);
+            let stored: bool8 = progress.caller == 0u32 || |cverdict|::set_progress_call(destination, destination.wave_instruction_base +| slot, progress);
+            match stored && |cverdict|::is_ok(destination) {
+                true -> merge_strip_values(destination, source, slot + 1u64, limit),
+                false -> false
+            }
+        }
+    };
+    outcome
+}
+
+machine merge_strip_summaries(
+    session: @mutable SymbolicDischargeSession,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict,
+    summaries: @[|sym_scratch|::MachineCrossWaveSummary],
+    cursor: u64,
+    limit: u64
+) -> bool8
+    requires cursor <= limit
+    reaches |virtual_memory|::OsPageMemory
+    terminates by limit - cursor
+{
+    let outcome: bool8 = match {
+        cursor == limit -> true,
+        cursor >= summaries.length -> false,
+        _ -> {
+            let row: |sym_scratch|::MachineCrossWaveSummary = summaries[cursor];
+            let stored: bool8 = row.checked && |sym_scratch|::symbolic_check_scratch_record_machine_summary(@mutable session.symbolic_scratch, cursor, row)
+                && |bridge|::bridge_write_machine_unsafe_atoms(verdict, cursor, row.direct_unsafe_atoms, row.transitive_unsafe_atoms);
+            match stored {
+                false -> false,
+                true -> merge_strip_summaries(session, verdict, summaries, cursor + 1u64, limit)
+            }
+        }
+    };
+    outcome
+}
+
+// The caller joins workers before visiting their contiguous strips in order.
+// Stop at the first refusal. A later strip cannot contribute any proof state.
+public machine merge_strip_symbolic(
+    program: @|lp_ir|::LoweredProgram,
+    session: @mutable SymbolicDischargeSession,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict,
+    worker: @mutable SymbolicDischargeSession,
+    private_verdict: @mutable |cverdict|::CheckedProgramVerdict,
+    first: u64,
+    limit: u64,
+    prefix: StripCheckOutcome,
+    strip: StripCheckOutcome
+) -> StripCheckOutcome
+    requires first <= limit && limit <= (program.machine_count as u64)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let wave_start: u64 = program.wave_start as u64;
+    let completed: u64 = first +| strip.summary.machines_checked;
+    let start_slot: u64 = count_wave_instructions(program, wave_start, first);
+    let end_slot: u64 = count_wave_instructions(program, wave_start, limit);
+    let framed: bool8 = prefix.summary.ok && first == wave_start +| prefix.summary.machines_checked && private_verdict.wave_instruction_base == verdict.wave_instruction_base
+        && completed <= limit && (strip.summary.ok == (completed == limit)) && (!strip.summary.ok || |cverdict|::is_ok(@$private_verdict));
+    let stored: bool8 = framed && first <= completed && start_slot <= end_slot && merge_strip_summaries(
+        session,
+        verdict,
+        |dynamic_buffer|::as_slice::<|sym_scratch|::MachineCrossWaveSummary>(@worker.symbolic_scratch.cross_wave.machine_summaries),
+        first,
+        completed
+    ) && |dynamic_buffer|::extend_from_slice_in_place::<|cverdict|::CheckedCall>(
+        @mutable session.symbolic_scratch.cross_wave.calls,
+        |dynamic_buffer|::as_slice::<|cverdict|::CheckedCall>(@worker.symbolic_scratch.cross_wave.calls)
+    ) && |dynamic_buffer|::extend_from_slice_in_place::<|sym_scratch|::RankedProgressRecord>(
+        @mutable session.symbolic_scratch.cross_wave.progress_edges,
+        |dynamic_buffer|::as_slice::<|sym_scratch|::RankedProgressRecord>(@worker.symbolic_scratch.cross_wave.progress_edges)
+    ) && |dynamic_buffer|::extend_from_slice_in_place::<|cfacts|::CheckedFact>(
+        @mutable session.semantic_facts.facts,
+        |dynamic_buffer|::as_slice::<|cfacts|::CheckedFact>(@worker.semantic_facts.facts)
+    ) && |dynamic_buffer|::extend_from_slice_in_place::<|cfacts|::UnresolvedCheckedFact>(
+        @mutable session.semantic_facts.unresolved,
+        |dynamic_buffer|::as_slice::<|cfacts|::UnresolvedCheckedFact>(@worker.semantic_facts.unresolved)
+    ) && |cfacts|::evidence_seal_list_append_from(@mutable session.semantic_facts.evidence_seals, @worker.semantic_facts.evidence_seals) && merge_strip_values(
+        verdict,
+        @$private_verdict,
+        start_slot,
+        end_slot
+    );
+    mutable merged: StripCheckOutcome = prefix;
+    match {
+        !stored -> {
+            session.had_failure = true;
+            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32);
+            merged.summary.ok = false;
+            merged.summary.status = WAVE_CHECK_ERR_FRAMING;
+            merged.summary.refusal_kind = verdict.refusal.kind;
+        },
+        _ -> {
+            merged.blocks = prefix.blocks +| strip.blocks;
+            merged.instructions = prefix.instructions +| strip.instructions;
+            merged.unproved = strip.unproved;
+            merged.summary = strip.summary;
+            merged.summary.machines_checked = prefix.summary.machines_checked +| strip.summary.machines_checked;
+            merged.summary.discharged_obligations = prefix.summary.discharged_obligations +| strip.summary.discharged_obligations;
+            merged.summary.trail_proved_total = prefix.summary.trail_proved_total +| strip.summary.trail_proved_total;
+            merged.summary.escalated_proved_total = prefix.summary.escalated_proved_total +| strip.summary.escalated_proved_total;
+            match !strip.summary.ok {
                 true -> {
-                    let advanced: bool8 = |sym_scratch|::symbolic_check_scratch_advance_wave(@mutable session.symbolic_scratch, wave_limit, wave_insts as u64);
-                    session.total_trail_proved = session.total_trail_proved +| wave_trail;
-                    session.total_escalated_proved = session.total_escalated_proved +| wave_escalated;
-                    let cached: bool8 = committed && advanced && (wave_limit == (program.machine_count as u64) || |storage|::cache_wave_param_effects(
-                        program,
-                        @mutable session.storage_context.callee_effects,
-                        wave_start,
-                        wave_limit
-                    ));
-                    match cached {
-                        true -> strip.summary,
-                        false -> {
-                            session.had_failure = true;
-                            WaveCheckOutcome {
-                                ok: false,
-                                status: WAVE_CHECK_ERR_FRAMING,
-                                refusal_kind: verdict.refusal.kind,
-                                machines_checked: wave_limit - wave_start,
-                                discharged_obligations: wave_discharged,
-                                failed_machine_id: 0u32,
-                                failed_minted_status: 0u8,
-                                trail_proved_total: wave_trail,
-                                escalated_proved_total: wave_escalated
-                            }
-                        }
+                    session.had_failure = true;
+                    session.primary_failure_machine = worker.primary_failure_machine;
+                    session.primary_failure_reason = worker.primary_failure_reason;
+                    session.total_violations = session.total_violations +| worker.total_violations;
+                    session.total_unproved = session.total_unproved +| worker.total_unproved;
+                    session.total_unestablished = session.total_unestablished +| worker.total_unestablished;
+                    session.total_conflicts = session.total_conflicts +| worker.total_conflicts;
+                    session.total_exceeded = session.total_exceeded +| worker.total_exceeded;
+                    verdict.refusal = private_verdict.refusal;
+                    let model: |cverdict|::OrderModel = |cverdict|::exchange_model(@mutable private_verdict.order_model, |cverdict|::OrderModel::Absent);
+                    |cverdict|::release_model(|cverdict|::exchange_model(@mutable verdict.order_model, move model));
+                },
+                false -> {}
+            };
+        }
+    };
+    merged
+}
+
+// Commit once after the contiguous prefix has been checked. A refusal commits
+// only the successful machines preceding it and never advances the wave.
+public machine commit_wave_symbolic(
+    program: @|lp_ir|::LoweredProgram,
+    session: @mutable SymbolicDischargeSession,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict,
+    wave_start: u64,
+    wave_limit: u64,
+    strip: StripCheckOutcome
+) -> WaveCheckOutcome
+    requires wave_start <= wave_limit && wave_limit <= (program.machine_count as u64)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let wave_blocks: u32 = strip.blocks;
+    let wave_insts: u32 = strip.instructions;
+    let wave_discharged: u32 = strip.summary.discharged_obligations;
+    let wave_trail: u64 = strip.summary.trail_proved_total;
+    let wave_escalated: u64 = strip.summary.escalated_proved_total;
+    let committed: bool8 = |bridge|::bridge_commit_wave_machines(
+        verdict,
+        |prep|::u64_to_u32_clamped(wave_start +| strip.summary.machines_checked),
+        wave_blocks,
+        wave_insts,
+        wave_discharged,
+        strip.unproved
+    );
+    let outcome: WaveCheckOutcome = match strip.summary.ok {
+        false -> strip.summary,
+        true -> {
+            let advanced: bool8 = |sym_scratch|::symbolic_check_scratch_advance_wave(@mutable session.symbolic_scratch, wave_limit, wave_insts as u64);
+            session.total_trail_proved = session.total_trail_proved +| wave_trail;
+            session.total_escalated_proved = session.total_escalated_proved +| wave_escalated;
+            let cached: bool8 = committed && advanced && (wave_limit == (program.machine_count as u64) || |storage|::cache_wave_param_effects(
+                program,
+                @mutable session.storage_context.callee_effects,
+                wave_start,
+                wave_limit
+            ));
+            match cached {
+                true -> strip.summary,
+                false -> {
+                    session.had_failure = true;
+                    WaveCheckOutcome {
+                        ok: false,
+                        status: WAVE_CHECK_ERR_FRAMING,
+                        refusal_kind: verdict.refusal.kind,
+                        machines_checked: wave_limit - wave_start,
+                        discharged_obligations: wave_discharged,
+                        failed_machine_id: 0u32,
+                        failed_minted_status: 0u8,
+                        trail_proved_total: wave_trail,
+                        escalated_proved_total: wave_escalated
                     }
                 }
             }

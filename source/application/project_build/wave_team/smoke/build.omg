@@ -1,0 +1,51 @@
+use {omega}/build/dependency.omg;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+use {omega}/language/core/authority/process_authority.omg;
+
+use main.omg as app;
+use {system}/virtual_memory/virtual_memory.omg as memory;
+
+public machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "wave_bench" };
+    let services: [BoundaryServiceReference; 2] = [
+        Build::service::<|core_wait|::WaitWake>(builder),
+        Build::service::<|memory|::OsPageMemory>(builder)
+    ];
+    let host: [BoundaryServiceReference; 3] = [
+        Build::service::<|core_wait|::WaitWake>(builder),
+        Build::service::<|memory|::OsPageMemory>(builder),
+        Build::service::<|process_authority|::ProcessArguments>(builder)
+    ];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @host [..]);
+
+    let memory_services: [BoundaryServiceReference; 1] = [Build::service::<|memory|::OsPageMemory>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: ".." }), @services[..]);
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../../subsystems/compiler/chi-to-psi/representations/lowered-program" }),
+        @memory_services[..]
+    );
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../../subsystems/compiler/chi-to-psi/representations/checked-program" }),
+        @memory_services[..]
+    );
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "../../../../subsystems/compiler/chi-to-psi/pipeline/01_check/01_lowered-program-to-checked-program"
+        }),
+        @memory_services[..]
+    );
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "../../../../subsystems/compiler/chi-to-psi/pipeline/01_check/01_lowered-program-to-checked-program/discharge"
+        }),
+        @memory_services[..]
+    );
+    _ = builder.tests.group::<|app|::WaveTests::run>();
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+}

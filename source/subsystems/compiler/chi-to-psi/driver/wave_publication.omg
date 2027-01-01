@@ -29,6 +29,19 @@ public machine check_and_append(
     reaches |virtual_memory|::OsPageMemory
 {
     |checking|::check_wave(lowered, checker, terms, lowered.wave_start as u64, lowered.wave_end as u64, checked);
+    append_checked(lowered, checked, ownership, publication, stream, names)
+}
+
+public machine append_checked(
+    lowered: @|lowered_program|::LoweredProgram,
+    checked: @mutable |verdict|::CheckedProgramVerdict,
+    ownership: @|stage07|::CanonicalPublicationCustody,
+    publication: @mutable |stage07|::CanonicalPublishArena,
+    stream: @mutable |stage07|::WaveStream,
+    names: @mutable |build_requests|::CompanionNamePools
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
     let accepted: bool8 = |verdict|::is_ok(checked);
     transition accepted {
         false -> |stage07|::CANONICAL_PUB_NOT_ADMITTED,

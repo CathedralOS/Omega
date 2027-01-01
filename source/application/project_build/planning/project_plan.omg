@@ -1,3 +1,5 @@
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+use project_build/planning/proof_waves.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {build_entry}/activation/decode_storage.omg as decode;
 use {system}/virtual_memory/pages.omg as vm_pages;
@@ -495,7 +497,9 @@ public machine check_product_verdict(
     workspace: @mutable |frontend|::Stage06Workspace,
     terms: u64
 ) -> SourceCheck
-    reaches |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+    reaches |core_wait|::WaitWake + |virtual_memory|::OsPageMemory
 {
     let count: u64 = |build_sources|::additional_count(pages);
     let length: u64 = pages.source_length;
@@ -511,7 +515,7 @@ public machine check_product_verdict(
                 |frontend|::Stage06ScratchCreateOutcome::Failed -> SourceCheck::PageAllocationFailed { pages: 0u64 },
                 |frontend|::Stage06ScratchCreateOutcome::Ready { scratch as created } -> {
                     mutable checker: |frontend|::Stage06Scratch = move created;
-                    let admitted: bool8 = |frontend|::stage_product_waves(workspace, @mutable checker, terms);
+                    let admitted: bool8 = blocks? |proof_waves|::stage_product_waves(workspace, @mutable checker, terms);
                     |frontend|::stage06_scratch_release(move checker);
                     match admitted && workspace.product_ready {
                         true -> |wave_storage|::release_published_bodies(@mutable workspace.lowered.extracted_waves),
@@ -2163,11 +2167,12 @@ public machine check_snapshot(
     plan_buffers: @|planner|::DynamicPlanBuffers,
     checked: @mutable |frontend|::Stage06Workspace
 ) -> |bound|::Preparation
-    reaches |virtual_memory|::OsPageMemory
+    blocks?
+    reaches |core_wait|::WaitWake + |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
-    let prepared: |bound|::Preparation = prepare_snapshot(
+    let prepared: |bound|::Preparation = blocks? prepare_snapshot(
         inputs,
         inputs_pool,
         roots,
@@ -2237,7 +2242,8 @@ machine prepare_snapshot(
     bound_pool: @[u8],
     checked: @mutable |frontend|::Stage06Workspace
 ) -> |bound|::Preparation
-    reaches |virtual_memory|::OsPageMemory
+    blocks?
+    reaches |core_wait|::WaitWake + |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -2292,7 +2298,7 @@ machine prepare_snapshot(
                                     |bound|::Preparation::InvalidSources,
                                 _ -> {
                                     let loaded: SourceCheck = load_entry_from_slabs(@pages.entry_binding, @$typed_pages, @$prepared_pages, checked);
-                                    check_bound_member(
+                                    blocks? check_bound_member(
                                         loaded,
                                         inputs,
                                         inputs_pool,
@@ -2520,7 +2526,9 @@ machine check_bound_member(
     bound_pool: @[u8],
     checked: @mutable |frontend|::Stage06Workspace
 ) -> |bound|::Preparation
-    reaches |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+    reaches |core_wait|::WaitWake + |virtual_memory|::OsPageMemory
 {
     let outcome: |bound|::Preparation = match used > bound_pool.length || body.start >= used || body.len > used - body.start || path.len == 0
             || path.start > body.start || path.len != body.start - path.start {
@@ -2551,7 +2559,16 @@ machine check_bound_member(
                         checked
                     );
                     let terms: u64 = product_proof_terms(product);
-                    let result: SourceCheck = check_product_verdict(loaded, source, pages, additional, additional_bindings, product_pool, checked, terms);
+                    let result: SourceCheck = blocks? check_product_verdict(
+                        loaded,
+                        source,
+                        pages,
+                        additional,
+                        additional_bindings,
+                        product_pool,
+                        checked,
+                        terms
+                    );
                     checked_bound_member(result, product, @checked.verdict)
                 }
             }

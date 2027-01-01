@@ -34,6 +34,21 @@ machine build(
     ];
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "project_build/entry/host/program" }), @worker_reach[..]);
     let vm_reach: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
+    let wave_services: [BoundaryServiceReference; 2] = [
+        Build::service::<|virtual_memory|::OsPageMemory>(builder),
+        Build::service::<|core_wait|::WaitWake>(builder)
+    ];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "project_build/wave_team" }), @wave_services[..]);
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../subsystems/compiler/chi-to-psi/pipeline/01_check/01_lowered-program-to-checked-program" }),
+        @vm_reach[..]
+    );
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../subsystems/compiler/chi-to-psi/pipeline/02_publish/02_checked-program-to-psi" }),
+        @vm_reach[..]
+    );
     _ = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/inputs/declarations/build-declarations-and-library" })
