@@ -12,6 +12,11 @@ use check_lowered.omg as checker;
 use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {stage06_discharge_knowledge_index}/knowledge_index_symbolic.omg as kis;
+use {stage06_discharge_knowledge_index}/loan_phase.omg as lp;
+use {stage06_discharge_knowledge_index}/semantic_facts.omg as sem_facts;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public trait PostcondAndRestorationTwinsTests {
@@ -1115,4 +1120,209 @@ public machine test_r6_page_create_twins()
     crashes? Trap
 {
     check_page_create_equality_variant_ensures_twins();
+}
+
+// ============================================================================
+// P1-S06A-LOANS-PARITY Positive + Fail-Closed Negative Twins (6A.1..6A.5)
+// ============================================================================
+
+machine run_loan_phase_expect(
+    program: @|lpir|::LoweredProgram,
+    expect_ok: bool8,
+    expected_refusal: u8
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    let span: |sym_tables|::MachineWaveSpan = |sym_tables|::MachineWaveSpan { .. };
+    mutable graph: |kis|::SymbolicGraphDom = match |kis|::symbolic_graph_dom_create() {
+        |kis|::SymbolicGraphDomCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |kis|::SymbolicGraphDomCreateOutcome::Ok { graph as created } -> move created
+    };
+    mutable discharged: |dynamic_buffer|::DynamicBuffer<|sem_facts|::DischargedObligationRecord> = match |dynamic_buffer|::allocate::<|sem_facts|::DischargedObligationRecord>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |kis|::symbolic_graph_dom_release(move graph);
+            crash Trap;
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as created } -> move created
+    };
+    let out: |lp|::LoanPhaseOutcome = |lp|::run_loan_phase_symbolic(program, 0u64, span, @graph, @mutable discharged);
+    let refusal_kind: u8 = |lp|::loan_phase_status_to_refusal(out.status);
+    |dynamic_buffer|::release::<|sem_facts|::DischargedObligationRecord>(move discharged);
+    |kis|::symbolic_graph_dom_release(move graph);
+    match expect_ok {
+        true -> require_ok(out.ok),
+        false -> require_ok(!out.ok && refusal_kind == expected_refusal)
+    };
+}
+
+machine build_borrow_at_mutability_program(
+    program: @mutable |lpir|::LoweredProgram,
+    is_mutable_local: bool8
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    |lpir|::init_lowered_program(program);
+    |fixture_types|::seed(@mutable program.types);
+    let u64_ty: u32 = |types|::TYPE_U64;
+    let mut_ref_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, u64_ty);
+    let local_start: u32 = program.local_count;
+    let loc_id: u32 = |lpir|::append_local(program, 10u32, u64_ty, false, is_mutable_local);
+    let b_id: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, b_id);
+    let c0: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_CONST_UINT, u64_ty, 0u32, 0u32, 7u64);
+    _ = |lpir|::append_inst(program, b_id, |lpir|::OP_STORE_LOCAL, |types|::TYPE_UNIT, loc_id, c0, 0u64);
+    let load_x: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_LOAD_LOCAL, u64_ty, loc_id, 0u32, 0u64);
+    let addr_x: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_STORAGE_ADDRESS, u64_ty, load_x, 0u32, 0u64);
+    let ref_x: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_BORROW_AT, mut_ref_ty, addr_x, |lpir|::VALUE_NONE, 0u64);
+    let val_x: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_DEREF, u64_ty, ref_x, 0u32, 0u64);
+    |lpir|::set_block_terminator(program, b_id, |lpir|::TERM_RETURN, val_x, 0u32, 0u32, 0u32);
+    require_ok(|lpir|::append_machine(
+        program,
+        |fixture|::row(1u32, u64_ty, |fixture|::frame(local_start, 0u32, 1u32), |fixture|::block_range(0u32, b_id, 1u32))
+    ) != |lpir|::MACHINE_NONE);
+}
+
+machine build_atomic_vs_loan_program(
+    program: @mutable |lpir|::LoweredProgram,
+    exclusive_loan: bool8
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    |lpir|::init_lowered_program(program);
+    |fixture_types|::seed(@mutable program.types);
+    let u64_ty: u32 = |types|::TYPE_U64;
+    let loan_access: u32 = match exclusive_loan {
+        true -> |types|::REF_ACCESS_MUTABLE,
+        false -> |types|::REF_ACCESS_SHARED
+    };
+    let ref_ty: u32 = match exclusive_loan {
+        true -> |fixture_types|::intern_mutable_reference(@mutable program.types.pool, u64_ty),
+        false -> |fixture_types|::intern_shared_reference(@mutable program.types.pool, u64_ty)
+    };
+    let local_start: u32 = program.local_count;
+    let loc_id: u32 = |lpir|::append_local(program, 11u32, u64_ty, false, true);
+    let b_id: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, b_id);
+    let c0: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_CONST_UINT, u64_ty, 0u32, 0u32, 1u64);
+    _ = |lpir|::append_inst(program, b_id, |lpir|::OP_STORE_LOCAL, |types|::TYPE_UNIT, loc_id, c0, 0u64);
+    let load_a: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_LOAD_LOCAL, u64_ty, loc_id, 0u32, 0u64);
+    let active_ref: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_BORROW, ref_ty, load_a, loan_access, 0u64);
+    let load_b: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_LOAD_LOCAL, u64_ty, loc_id, 0u32, 0u64);
+    _ = |lpir|::append_inst(program, b_id, |lpir|::OP_ATOMIC_OP, u64_ty, load_b, c0, 0u64);
+    let use_ref: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_DEREF, u64_ty, active_ref, 0u32, 0u64);
+    |lpir|::set_block_terminator(program, b_id, |lpir|::TERM_RETURN, use_ref, 0u32, 0u32, 0u32);
+    require_ok(|lpir|::append_machine(
+        program,
+        |fixture|::row(2u32, u64_ty, |fixture|::frame(local_start, 0u32, 1u32), |fixture|::block_range(0u32, b_id, 1u32))
+    ) != |lpir|::MACHINE_NONE);
+}
+
+machine build_boundary_call_loan_conflict_program(
+    program: @mutable |lpir|::LoweredProgram,
+    keep_loan_live_across_call: bool8
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    |lpir|::init_lowered_program(program);
+    |fixture_types|::seed(@mutable program.types);
+    let u64_ty: u32 = |types|::TYPE_U64;
+    let mut_ref_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, u64_ty);
+    let local_start: u32 = program.local_count;
+    let loc_id: u32 = |lpir|::append_local(program, 12u32, u64_ty, false, true);
+    let b_id: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, b_id);
+    let c0: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_CONST_UINT, u64_ty, 0u32, 0u32, 5u64);
+    _ = |lpir|::append_inst(program, b_id, |lpir|::OP_STORE_LOCAL, |types|::TYPE_UNIT, loc_id, c0, 0u64);
+    let load_a: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_LOAD_LOCAL, u64_ty, loc_id, 0u32, 0u64);
+    let active_ref: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_BORROW, mut_ref_ty, load_a, |types|::REF_ACCESS_MUTABLE, 0u64);
+    let load_b: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_LOAD_LOCAL, u64_ty, loc_id, 0u32, 0u64);
+    let call_ref: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_BORROW, mut_ref_ty, load_b, |types|::REF_ACCESS_MUTABLE, 0u64);
+    let arg_start: u32 = program.arg_count;
+    require_ok(|lpir|::append_arg(program, call_ref));
+    let call_res: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_BOUNDARY_CALL, u64_ty, 99u32, arg_start, 1u64);
+    match keep_loan_live_across_call {
+        true -> {
+            let use_ref: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_DEREF, u64_ty, active_ref, 0u32, 0u64);
+            |lpir|::set_block_terminator(program, b_id, |lpir|::TERM_RETURN, use_ref, 0u32, 0u32, 0u32);
+        },
+        false -> |lpir|::set_block_terminator(program, b_id, |lpir|::TERM_RETURN, call_res, 0u32, 0u32, 0u32)
+    };
+    require_ok(|lpir|::append_machine(
+        program,
+        |fixture|::row(3u32, u64_ty, |fixture|::frame(local_start, 0u32, 1u32), |fixture|::block_range(0u32, b_id, 1u32))
+    ) != |lpir|::MACHINE_NONE);
+}
+
+machine build_tail_call_escape_program(
+    program: @mutable |lpir|::LoweredProgram,
+    escape_local_ref: bool8
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    |lpir|::init_lowered_program(program);
+    |fixture_types|::seed(@mutable program.types);
+    let u64_ty: u32 = |types|::TYPE_U64;
+    let shared_ref_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, u64_ty);
+    let local_start: u32 = program.local_count;
+    let param_id: u32 = |lpir|::append_local(program, 13u32, shared_ref_ty, true, false);
+    let loc_id: u32 = |lpir|::append_local(program, 14u32, u64_ty, false, true);
+    let b_id: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, b_id);
+    let p_val: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_PARAM, shared_ref_ty, param_id, 0u32, 0u64);
+    let c0: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_CONST_UINT, u64_ty, 0u32, 0u32, 9u64);
+    _ = |lpir|::append_inst(program, b_id, |lpir|::OP_STORE_LOCAL, |types|::TYPE_UNIT, loc_id, c0, 0u64);
+    let load_x: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_LOAD_LOCAL, u64_ty, loc_id, 0u32, 0u64);
+    let local_ref: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_BORROW, shared_ref_ty, load_x, |types|::REF_ACCESS_SHARED, 0u64);
+    let arg_start: u32 = program.arg_count;
+    let tail_arg: u32 = match escape_local_ref {
+        true -> local_ref,
+        false -> p_val
+    };
+    require_ok(|lpir|::append_arg(program, tail_arg));
+    |lpir|::set_block_terminator(program, b_id, |lpir|::TERM_TAIL_CALL, 1u32, arg_start, 1u32, 0u32);
+    require_ok(|lpir|::append_machine(
+        program,
+        |fixture|::row(4u32, u64_ty, |fixture|::frame(local_start, 1u32, 2u32), |fixture|::block_range(0u32, b_id, 1u32))
+    ) != |lpir|::MACHINE_NONE);
+}
+
+public machine test_p1_s06a_borrow_at_atomic_and_boundary_loan_twins()
+    satisfies PostcondAndRestorationTwinsTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lpir|::LoweredProgram = make_program();
+
+    // 6A.1: OP_BORROW_AT mutable over mutable local (PASS) vs immutable local (REFUSED).
+    build_borrow_at_mutability_program(@mutable program, true);
+    run_loan_phase_expect(@program, true, |cverdict|::CHECK_REFUSAL_NONE);
+    build_borrow_at_mutability_program(@mutable program, false);
+    run_loan_phase_expect(@program, false, |cverdict|::CHECK_REFUSAL_IMMUTABLE_STORE);
+
+    // 6A.2: OP_ATOMIC_OP concurrent with shared loan (PASS) vs exclusive loan (REFUSED).
+    build_atomic_vs_loan_program(@mutable program, false);
+    run_loan_phase_expect(@program, true, |cverdict|::CHECK_REFUSAL_NONE);
+    build_atomic_vs_loan_program(@mutable program, true);
+    run_loan_phase_expect(@program, false, |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
+
+    // 6A.3: OP_BOUNDARY_CALL conflicting @mutable arg while exclusive loan live (REFUSED) vs non-overlapping (PASS).
+    build_boundary_call_loan_conflict_program(@mutable program, false);
+    run_loan_phase_expect(@program, true, |cverdict|::CHECK_REFUSAL_NONE);
+    build_boundary_call_loan_conflict_program(@mutable program, true);
+    run_loan_phase_expect(@program, false, |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
+
+    // 6A.4: TERM_TAIL_CALL passing parameter ref (PASS) vs escaping local ref (REFUSED).
+    build_tail_call_escape_program(@mutable program, false);
+    run_loan_phase_expect(@program, true, |cverdict|::CHECK_REFUSAL_NONE);
+    build_tail_call_escape_program(@mutable program, true);
+    run_loan_phase_expect(@program, false, |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
+
+    |lpir|::lowered_program_release(move program);
 }
