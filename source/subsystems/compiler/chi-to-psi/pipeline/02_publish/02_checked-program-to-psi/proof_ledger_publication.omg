@@ -144,7 +144,7 @@ public machine append_mode_a_proof_ledger_with_reuse(
                     module_id,
                     prefix_written,
                     compiler_identity,
-                    @codec_keys_mut[..machine_count],
+                    @mutable codec_keys_mut[..machine_count],
                     reused_mask,
                     matched_seal_index,
                     external_seals,
@@ -184,7 +184,7 @@ public machine append_mode_a_proof_ledger_with_reuse(
         module_id: |loading|::TerminalPsiIdentity,
         prefix_written: u64,
         compiler_identity: @[u8; 32],
-        codec_keys: @[|codec_ledger|::MachineKey],
+        codec_keys: @mutable [|codec_ledger|::MachineKey],
         reused_mask: @[u8],
         matched_seal_index: @[u32],
         external_seals: @[PublishedExternalSeal],
@@ -227,7 +227,7 @@ public machine append_mode_a_proof_ledger_with_reuse(
         module_id: |loading|::TerminalPsiIdentity,
         prefix_written: u64,
         compiler_identity: @[u8; 32],
-        codec_keys: @[|codec_ledger|::MachineKey],
+        codec_keys: @mutable [|codec_ledger|::MachineKey],
         reused_mask: @[u8],
         matched_seal_index: @[u32],
         zero_offsets: @[u32],
@@ -249,7 +249,7 @@ public machine append_mode_a_proof_ledger_with_reuse(
             |dynamic_buffer|::CreateOutcome::<|oevd|::RawSealRecord>::Ok { buffer as seals_in } -> {
                 mutable seals_buf: |dynamic_buffer|::DynamicBuffer<|oevd|::RawSealRecord> = move seals_in;
                 let seals_mut: @mutable [|oevd|::RawSealRecord] = |dynamic_buffer|::as_mut_slice::<|oevd|::RawSealRecord>(@mutable seals_buf);
-                let decl_digest: [u8; 32] = compute_declarations_digest(codec_keys, machine_count);
+                let decl_digest: [u8; 32] = compute_declarations_digest(@codec_keys[..], machine_count);
                 let res: ModeALedgerAppendResult = emit_section6_suffix(
                     module_id,
                     compiler_identity,
@@ -1017,7 +1017,7 @@ public machine append_mode_a_proof_ledger_with_verdict_seals(
                     decl_digest,
                     machine_count,
                     prefix_written,
-                    |dynamic_buffer|::as_slice::<|codec_ledger|::MachineKey>(@codec_keys),
+                    |dynamic_buffer|::as_mut_slice::<|codec_ledger|::MachineKey>(@mutable codec_keys),
                     verdict,
                     reused_mask,
                     matched_seal_index,
@@ -1060,7 +1060,7 @@ public machine append_mode_a_proof_ledger_with_verdict_seals(
         decl_digest: [u8; 32],
         machine_count: u64,
         prefix_written: u64,
-        machine_keys: @[|codec_ledger|::MachineKey],
+        machine_keys: @mutable [|codec_ledger|::MachineKey],
         verdict: @|checked_verdict|::CheckedProgramVerdict,
         reused_mask: @[u8],
         matched_seal_index: @[u32],
@@ -1235,7 +1235,7 @@ machine emit_section6_with_verdict_seals(
     decl_digest: [u8; 32],
     machine_count: u64,
     prefix_written: u64,
-    machine_keys: @[|codec_ledger|::MachineKey],
+    machine_keys: @mutable [|codec_ledger|::MachineKey],
     verdict: @|checked_verdict|::CheckedProgramVerdict,
     reused_mask: @[u8],
     matched_seal_index: @[u32],
@@ -1277,7 +1277,7 @@ machine emit_section6_suffix(
     decl_digest: [u8; 32],
     machine_count: u64,
     prefix_written: u64,
-    machine_keys: @[|codec_ledger|::MachineKey],
+    machine_keys: @mutable [|codec_ledger|::MachineKey],
     reused_mask: @[u8],
     matched_seal_index: @[u32],
     zero_offsets: @[u32],
@@ -1319,7 +1319,7 @@ machine emit_section6_dynamic(
     decl_digest: [u8; 32],
     machine_count: u64,
     prefix_written: u64,
-    machine_keys: @[|codec_ledger|::MachineKey],
+    machine_keys: @mutable [|codec_ledger|::MachineKey],
     reused_mask: @[u8],
     matched_seal_index: @[u32],
     zero_offsets: @[u32],
@@ -1370,7 +1370,7 @@ machine emit_section6_dynamic(
         decl_digest: [u8; 32],
         machine_count: u64,
         prefix_written: u64,
-        machine_keys: @[|codec_ledger|::MachineKey],
+        machine_keys: @mutable [|codec_ledger|::MachineKey],
         reused_mask: @[u8],
         matched_seal_index: @[u32],
         zero_offsets: @[u32],
@@ -1432,7 +1432,7 @@ machine emit_section6_dynamic(
         decl_digest: [u8; 32],
         machine_count: u64,
         prefix_written: u64,
-        machine_keys: @[|codec_ledger|::MachineKey],
+        machine_keys: @mutable [|codec_ledger|::MachineKey],
         zero_offsets: @[u32],
         seals_view: @[|oevd|::RawSealRecord],
         payload_bytes: @[u8],
@@ -1472,6 +1472,47 @@ machine emit_section6_dynamic(
         outcome
     }
 
+    // The declaration digest is complete. Index only machines with proofs,
+    // before the encoder projects shared seals into the publication.
+    machine retain_candidate_keys(
+        keys: @mutable [|codec_ledger|::MachineKey],
+        seals: @[|oevd|::RawSealRecord],
+        slot: u64,
+        cursor: u64
+    )
+        requires slot <= keys.length, cursor <= seals.length, keys.length <= 4294967295u64
+        terminates by keys.length - slot
+    {
+        match slot < keys.length {
+            true -> {
+                let next: u64 = first_candidate(seals, cursor, slot + 1u64);
+                match next >= seals.length || seals[next].machine_id != slot + 1u64 {
+                    true -> {
+                        keys[slot].identity_hash = |loading|::bytes32_zero();
+                    },
+                    false -> {}
+                };
+                retain_candidate_keys(keys, seals, slot + 1u64, next)
+            },
+            false -> {}
+        };
+    }
+
+    machine first_candidate(
+        seals: @[|oevd|::RawSealRecord],
+        cursor: u64,
+        machine_id: u64
+    ) -> u64
+        requires cursor <= seals.length
+        ensures result <= seals.length
+        terminates by seals.length - cursor
+    {
+        transition cursor < seals.length && seals[cursor].machine_id < machine_id {
+            true -> first_candidate(seals, cursor + 1u64, machine_id),
+            false -> cursor
+        }
+    }
+
     machine finalize_section6_append(
         copied_prefix: bool8,
         prefix_bytes: @[u8],
@@ -1480,7 +1521,7 @@ machine emit_section6_dynamic(
         decl_digest: [u8; 32],
         machine_count: u64,
         prefix_written: u64,
-        machine_keys: @[|codec_ledger|::MachineKey],
+        machine_keys: @mutable [|codec_ledger|::MachineKey],
         zero_offsets: @[u32],
         seals_view: @[|oevd|::RawSealRecord],
         payload_bytes: @[u8],
@@ -1488,6 +1529,7 @@ machine emit_section6_dynamic(
     ) -> ModeALedgerAppendResult
         requires machine_count <= machine_keys.length && machine_count <= 4294967295u64 && prefix_written <= output.length
     {
+        retain_candidate_keys(@mutable machine_keys[..machine_count], seals_view, 0u64, 0u64);
         let empty_u32_1: [u32; 1] = [0u32];
         let enc_res: |codec_ledger|::LedgerEncodeResult = match copied_prefix && (machine_count + 1u64) <= zero_offsets.length {
             false -> |codec_ledger|::LedgerEncodeResult { ok: false, written: 0u64 },
@@ -1497,7 +1539,7 @@ machine emit_section6_dynamic(
                     module_id,
                     $compiler_identity,
                     decl_digest,
-                    machine_keys,
+                    @machine_keys[..],
                     @zero_offsets[..machine_count + 1u64],
                     @empty_u32_1[..0u64],
                     @zero_offsets[..machine_count + 1u64],

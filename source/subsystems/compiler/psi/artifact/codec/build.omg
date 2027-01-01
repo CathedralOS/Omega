@@ -2,6 +2,7 @@ use {system}/virtual_memory/virtual_memory.omg;
 use {omega}/build/dependency.omg;
 use integer_evidence_test.omg as itest;
 use machine_columns_test.omg as column_tests;
+use proof_ledger_test.omg as ledger_tests;
 use inspection/observation_operations_test.omg as observation_tests;
 use inspection/callable_inputs_test.omg as forwarded;
 use inspection/call_components_test.omg as chains;
@@ -48,6 +49,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../wire/foundation_validation/values/value_foundations" }));
     _ = builder.tests.group::<|itest|::IntegerEvidenceTests::run>();
     _ = builder.tests.group::<|column_tests|::MachineColumnsTests::run>();
+    _ = builder.tests.group::<|ledger_tests|::ProofLedgerColumnsTests::run>();
     _ = builder.tests.group::<|observation_tests|::ObservationOperationTests::run>();
     _ = builder.tests.group::<|forwarded|::CallableInputTests::run>();
     _ = builder.tests.group::<|chains|::CallComponentTests::run, |chains|::with_call_chain_bufs>();

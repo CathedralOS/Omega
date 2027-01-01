@@ -2033,7 +2033,6 @@ public machine plan_modular_proof_reuse_with_workspace(
             false ->
                 |proof_ledger|::plan_modular_proof_reuse_unpacked(
                     prev_key_bytes,
-                    info.stride,
                     @rows_sl[..info.unpacked_len],
                     info,
                     declarations_equal,

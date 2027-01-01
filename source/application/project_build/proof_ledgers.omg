@@ -1572,8 +1572,8 @@ machine open_verified_mode_a_from_bytes(
         requires info.machine_count <= 4294967295u64
         reaches |virtual_memory|::OsPageMemory
     {
-        let stride_ok: bool8 = info.stride == 64u64 || info.stride == 96u64;
-        let outcome: OpenProofLedgerOutcome = match !stride_ok {
+        let keys_ok: bool8 = info.keys_len == info.machine_count * 64u64;
+        let outcome: OpenProofLedgerOutcome = match !keys_ok {
             true -> {
                 |dynamic_buffer|::release::<u8>(move rows_in);
                 OpenProofLedgerOutcome::Refused
@@ -1636,7 +1636,7 @@ machine open_verified_mode_a_from_bytes(
                 mutable spans: |dynamic_buffer|::DynamicBuffer<VerifiedMachineSpan> = move spans_in;
                 mutable seals: |dynamic_buffer|::DynamicBuffer<VerifiedSealRecord> = move seals_in;
                 mutable payloads: |dynamic_buffer|::DynamicBuffer<u8> = move payloads_in;
-                let has_ids: bool8 = info.stride == 96u64;
+                let has_ids: bool8 = info.has_lookup;
                 let extracted: bool8 = fill_mode_a_buffers(
                     artifact,
                     |dynamic_buffer|::as_slice::<u8>(@rows_buf),
@@ -1689,15 +1689,20 @@ machine open_verified_mode_a_from_bytes(
         reaches |virtual_memory|::OsPageMemory
     {
         let spans_mut: @mutable [VerifiedMachineSpan] = |dynamic_buffer|::as_mut_slice::<VerifiedMachineSpan>(spans);
-        let ok: bool8 = match info.unpacked_len <= rows_view.length && info.counts_start <= info.unpacked_len && info.machine_count <= spans_mut.length {
+        let mask_bytes: u64 = match has_ids {
+            true -> (info.machine_count + 7u64) / 8u64,
+            false -> 0u64
+        };
+        let ok: bool8 = match info.keys_start <= artifact.length && info.keys_len <= artifact.length - info.keys_start && mask_bytes <= artifact.length - info.keys_start - info.keys_len
+                && info.unpacked_len <= rows_view.length && info.counts_start <= info.unpacked_len && info.machine_count <= spans_mut.length {
             false -> false,
             true ->
                 read_mode_a_machines(
                     artifact,
                     @rows_view[..info.unpacked_len],
                     info.keys_start,
-                    info.stride,
-                    has_ids,
+                    @artifact[info.keys_start + info.keys_len..info.keys_start + info.keys_len + mask_bytes],
+                    info.keys_start + info.keys_len + mask_bytes,
                     info.counts_start,
                     info.machine_count,
                     0u64,
@@ -1711,8 +1716,8 @@ machine open_verified_mode_a_from_bytes(
         artifact: @[u8],
         unpacked: @[u8],
         key_offset: u64,
-        stride: u64,
-        has_ids: bool8,
+        lookup: @[u8],
+        hash_offset: u64,
         counts_offset: u64,
         machine_count: u64,
         slot: u64,
@@ -1725,15 +1730,18 @@ machine open_verified_mode_a_from_bytes(
             true -> true,
             false -> {
                 let count_read: UlebReadU32 = read_uleb128_u32(unpacked, counts_offset);
-                let key_in_bounds: bool8 = artifact.length >= stride && key_offset <= artifact.length - stride && stride >= 64u64 && artifact.length >= 64u64
-                    && key_offset <= artifact.length - 64u64;
-                match !count_read.ok || !key_in_bounds {
+                let present: bool8 = slot / 8u64 < lookup.length && |codec_ledger|::selected(lookup, slot);
+                let width: u64 = match present {
+                    true -> 32u64,
+                    false -> 0u64
+                };
+                match !count_read.ok || artifact.length < 64u64 || key_offset > artifact.length - 64u64 || hash_offset > artifact.length || width > artifact.length - hash_offset {
                     true -> false,
                     false -> {
                         let abi_hash: [u8; 32] = copy_digest32(artifact, key_offset);
                         let content_sha256: [u8; 32] = copy_digest32(artifact, key_offset + 32u64);
-                        let identity_hash: [u8; 32] = match has_ids && stride >= 96u64 && artifact.length >= 96u64 && key_offset <= artifact.length - 96u64 {
-                            true -> copy_digest32(artifact, key_offset + 64u64),
+                        let identity_hash: [u8; 32] = match present && artifact.length >= 32u64 && hash_offset <= artifact.length - 32u64 {
+                            true -> copy_digest32(artifact, hash_offset),
                             false -> zero_digest32()
                         };
                         out_spans[slot] = VerifiedMachineSpan {
@@ -1749,9 +1757,9 @@ machine open_verified_mode_a_from_bytes(
                         read_mode_a_machines(
                             artifact,
                             unpacked,
-                            key_offset + stride,
-                            stride,
-                            has_ids,
+                            key_offset + 64u64,
+                            lookup,
+                            hash_offset + width,
                             count_read.next_offset,
                             machine_count,
                             slot + 1u64,

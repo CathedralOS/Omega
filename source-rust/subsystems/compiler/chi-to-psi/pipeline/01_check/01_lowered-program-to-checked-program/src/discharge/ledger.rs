@@ -811,9 +811,9 @@ impl<'a> Batch<'a> {
         let mut reused = 0;
         let mut hits = 0;
         match self.phase {
-            BatchPhase::PassOne { session, index } => {
+            BatchPhase::PassOne { session, mut index } => {
                 let mut blobs = Vec::with_capacity(self.machines.len());
-                for machine in self.machines {
+                for (slot, machine) in self.machines.into_iter().enumerate() {
                     let sealed = machine.take_sealed_output();
                     let Some(blob) = sealed else {
                         return (0, 0);
@@ -822,6 +822,12 @@ impl<'a> Batch<'a> {
                         reused += 1;
                     }
                     hits += machine.hits.load(Ordering::Relaxed);
+                    // External lookup skips machines with no candidates. Only
+                    // project this key after checking and before any seals are
+                    // shared with the publication. The dependency keys remain.
+                    if index.source_digest == [0; 32] && blob.0 == 0 {
+                        index.machines[slot].identity_hash = [0; 32];
+                    }
                     blobs.push(blob);
                 }
                 if let Some(ledger) = ProofLedger::from_compressed_blobs(index, blobs)

@@ -33,6 +33,7 @@ use publication/closed_module.omg as closed;
 public const PROOF_LEDGER_REVISION: u32 = 4u32;
 public const PROOF_LEDGER_HEADER_BYTES: u64 = 146u64;
 public const STDLIB_ROW_BYTES: u64 = 128u64;
+const NOMINAL_LOOKUP: u8 = 4u8;
 public const MODULAR_BASE_KEY_BYTES: u64 = 64u64;
 
 const MAX_U32_U64: u64 = 4294967295u64;
@@ -113,7 +114,7 @@ public data UnpackedModularLedger [copy] {
     unpacked_len: u64;
     keys_start: u64;
     keys_len: u64;
-    stride: u64;
+    has_lookup: bool8;
     compiler_binary_identity: [u8; 32];
     declarations_digest: [u8; 32];
     local_len: u64;
@@ -491,18 +492,14 @@ public machine inspect_verify_sizes(
                                                 true -> invalid,
                                                 false -> {
                                                     let flag: u8 = after_header[0u64];
-                                                    match flag > 3u8 {
+                                                    match (flag & 249u8) != 0u8 {
                                                         true -> invalid,
                                                         false -> {
-                                                            let stride: u64 = match (flag & 1u8) == 1u8 {
-                                                                true -> MODULAR_BASE_KEY_BYTES + 32u64,
-                                                                false -> MODULAR_BASE_KEY_BYTES
-                                                            };
                                                             let after_flag: @[u8] = @after_header[1u64..];
-                                                            match count > MAX_U32_U64 || count > after_flag.length / stride {
+                                                            match count > MAX_U32_U64 || count > after_flag.length / MODULAR_BASE_KEY_BYTES {
                                                                 true -> invalid,
                                                                 false -> {
-                                                                    let keys_len: u64 = count * stride;
+                                                                    let keys_len: u64 = modular_body_offset(after_flag, count, flag);
                                                                     match keys_len >= after_flag.length {
                                                                         true -> invalid,
                                                                         false -> {
@@ -513,7 +510,7 @@ public machine inspect_verify_sizes(
                                                                                 false ->
                                                                                     modular_sizes(
                                                                                         @artifact[..prefix],
-                                                                                        flag >= 2u8,
+                                                                                        (flag & 2u8) != 0u8,
                                                                                         count,
                                                                                         unpacked_size.value,
                                                                                         invalid
@@ -659,20 +656,47 @@ data ModularColumnLayout [copy] {
     lits_start: u64;
 }
 
-machine scan_nonzero_identity_hash(
-    keys: @[u8]
-) -> bool8
-    terminates by keys.length
-{
-    let outcome: bool8 = match keys.length < 96u64 {
-        true -> false,
-        false -> {
-            let id_hash: [u8; 32] = read_digest32(keys, 64u64);
-            match !digest32_is_zero(id_hash) {
-                true -> true,
-                false -> scan_nonzero_identity_hash(@keys[96u64..])
+// Return the packed body offset relative to the first ABI row. A lookup
+// column must have at least one entry and no bits outside the roster.
+machine modular_body_offset(
+    columns: @[u8],
+    count: u64,
+    flag: u8
+) -> u64 {
+    let offset: u64 = match {
+        count > MAX_U32_U64 || count > columns.length / MODULAR_BASE_KEY_BYTES -> MAX_U64,
+        (flag & NOMINAL_LOOKUP) == 0u8 -> count * MODULAR_BASE_KEY_BYTES,
+        _ -> {
+            let start: u64 = count * MODULAR_BASE_KEY_BYTES;
+            let hashes: u64 = start + (count + 7u64) / 8u64;
+            match {
+                count == 0u64 || hashes > columns.length -> MAX_U64,
+                count % 8u64 != 0u64 && hashes > 0u64 && (columns[hashes - 1u64] >>(count % 8u64)) != 0u8 -> MAX_U64,
+                _ -> scan_lookup(columns, start, hashes, count, 0u64, hashes)
             }
         }
+    };
+    offset
+}
+
+machine scan_lookup(
+    columns: @[u8],
+    start: u64,
+    hashes: u64,
+    count: u64,
+    slot: u64,
+    cursor: u64
+) -> u64
+    requires start <= hashes, hashes <= columns.length, slot <= count, cursor <= columns.length
+    terminates by count - slot
+{
+    let outcome: u64 = match {
+        slot == count && cursor == hashes -> MAX_U64,
+        slot == count -> cursor,
+        slot / 8u64 >= hashes - start -> MAX_U64,
+        !selected(@columns[start..hashes], slot) -> scan_lookup(columns, start, hashes, count, slot + 1u64, cursor),
+        columns.length - cursor < 32u64 || digest32_is_zero(read_digest32(columns, cursor)) -> MAX_U64,
+        _ -> scan_lookup(columns, start, hashes, count, slot + 1u64, cursor + 32u64)
     };
     outcome
 }
@@ -975,7 +999,7 @@ machine empty_unpacked_modular(
         unpacked_len: 0u64,
         keys_start: 0u64,
         keys_len: 0u64,
-        stride: 0u64,
+        has_lookup: false,
         compiler_binary_identity: zero32,
         declarations_digest: zero32,
         local_len: 0u64,
@@ -1035,31 +1059,24 @@ public machine unpack_modular_ledger(
                                 true -> invalid,
                                 false -> {
                                     let flag: u8 = after_header[0u64];
-                                    match flag > 3u8 {
+                                    match (flag & 249u8) != 0u8 {
                                         true -> invalid,
                                         false -> {
-                                            let has_ids: bool8 = (flag & 1u8) == 1u8;
-                                            let stride: u64 = match has_ids {
-                                                true -> MODULAR_BASE_KEY_BYTES + 32u64,
-                                                false -> MODULAR_BASE_KEY_BYTES
-                                            };
+                                            let has_lookup: bool8 = (flag & NOMINAL_LOOKUP) != 0u8;
                                             let keys_start: u64 = body_start + 1u64;
                                             let after_flag: @[u8] = @after_header[1u64..];
-                                            match header.count > MAX_U32_U64 || header.count > after_flag.length / stride {
+                                            match header.count > MAX_U32_U64 || header.count > after_flag.length / MODULAR_BASE_KEY_BYTES {
                                                 true -> invalid,
                                                 false -> {
-                                                    let keys_len: u64 = header.count * stride;
-                                                    match keys_len >= after_flag.length {
+                                                    let keys_len: u64 = header.count * MODULAR_BASE_KEY_BYTES;
+                                                    let packed_start: u64 = modular_body_offset(after_flag, header.count, flag);
+                                                    match packed_start >= after_flag.length {
                                                         true -> invalid,
                                                         false -> {
-                                                            let id_hash_ok: bool8 = match !has_ids {
-                                                                true -> true,
-                                                                false -> scan_nonzero_identity_hash(@after_flag[..keys_len])
-                                                            };
-                                                            let packed_slice: @[u8] = @after_flag[keys_len..];
+                                                            let packed_slice: @[u8] = @after_flag[packed_start..];
                                                             let unpacked_size: |varint|::Number = |varint|::get(packed_slice, 0u64);
                                                             match {
-                                                                !id_hash_ok || !unpacked_size.ok || unpacked_size.value == 0u64 -> invalid,
+                                                                !unpacked_size.ok || unpacked_size.value == 0u64 -> invalid,
                                                                 |closed|::load_account_charge(account, unpacked_size.value) != |closed|::LOAD_OK -> res_limit,
                                                                 unpacked_size.value > rows.length || |evidence|::packed_dictionary_slots(unpacked_size.value) > dictionary.length || |evidence|::packed_model_slots(unpacked_size.value) > model.length ->
                                                                     need_cap,
@@ -1087,7 +1104,7 @@ public machine unpack_modular_ledger(
                                                                                 header,
                                                                                 keys_start,
                                                                                 keys_len,
-                                                                                stride,
+                                                                                has_lookup,
                                                                                 account,
                                                                                 dictionary,
                                                                                 model
@@ -1120,7 +1137,7 @@ public machine unpack_modular_ledger(
         header: ParsedLedgerHeader,
         keys_start: u64,
         keys_len: u64,
-        stride: u64,
+        has_lookup: bool8,
         account: @mutable |closed|::LoadAccount,
         dictionary: @mutable [u32],
         model: @mutable [u32]
@@ -1131,7 +1148,7 @@ public machine unpack_modular_ledger(
         let span: PublicationEvidenceSpan = shared_publication(@artifact[..prefix]);
         let invalid: UnpackedModularLedger = empty_unpacked_modular(LEDGER_INSPECT_INVALID);
         let outcome: UnpackedModularLedger = match {
-            flag < 2u8 -> scan_unpacked_modular_header(@rows[..local_len], empty, header, keys_start, keys_len, stride),
+            (flag & 2u8) == 0u8 -> scan_unpacked_modular_header(@rows[..local_len], empty, header, keys_start, keys_len, has_lookup),
             !span.valid || span.start > span.end || span.end > prefix -> invalid,
             _ -> {
                 mutable work: |loading|::LoadAccount = |loading|::LoadAccount { limit: account.limit, used: account.used };
@@ -1154,7 +1171,7 @@ public machine unpack_modular_ledger(
                     imported.seal_count == 0u64 || imported.seal_count > MAX_U32_U64 || imported.fp_end > rows.length - local_len -> invalid,
                     |closed|::load_account_charge(account, imported.seal_count * 40u64 + header.count * 4u64) != |closed|::LOAD_OK ->
                         empty_unpacked_modular(LEDGER_INSPECT_RESOURCE_LIMIT),
-                    _ -> scan_unpacked_modular_header(@rows[..local_len], imported, header, keys_start, keys_len, stride)
+                    _ -> scan_unpacked_modular_header(@rows[..local_len], imported, header, keys_start, keys_len, has_lookup)
                 }
             }
         };
@@ -1167,7 +1184,7 @@ public machine unpack_modular_ledger(
         header: ParsedLedgerHeader,
         keys_start: u64,
         keys_len: u64,
-        stride: u64
+        has_lookup: bool8
     ) -> UnpackedModularLedger
         requires imported.seal_count <= MAX_U32_U64, header.count <= MAX_U32_U64
     {
@@ -1220,7 +1237,7 @@ public machine unpack_modular_ledger(
                                             publication: imported,
                                             keys_start: keys_start,
                                             keys_len: keys_len,
-                                            stride: stride,
+                                            has_lookup: has_lookup,
                                             compiler_binary_identity: header.compiler_binary_identity,
                                             declarations_digest: header.declarations_digest,
                                             counts_start: counts_start,
@@ -2707,7 +2724,7 @@ machine append_whole_file_commitment(
 }
 
 // Phase 1 of Mode A modular columnar encoding: validates inputs, writes the
-// 146-byte header, `has_ids` byte, and dense `MachineKey` table, returning the
+// 146-byte header, flags, dense ABI/content rows and sparse lookup keys, returning the
 // byte offset `packed_start` where the packed columnar body begins.
 public machine encode_modular_header_and_keys(
     module: |loading|::TerminalPsiIdentity,
@@ -2745,17 +2762,26 @@ public machine encode_modular_header_and_keys(
                 out_suffix,
                 PROOF_LEDGER_HEADER_BYTES,
                 match has_ids {
-                    true -> 1u8,
+                    true -> NOMINAL_LOOKUP,
                     false -> 0u8
                 }
             );
             let keys_wr: |codec_bytes|::WriteResult = match flag_wr.ok {
-                true -> write_modular_keys(machines, has_ids, out_suffix, flag_wr.next_pos, 0u64),
+                true -> write_modular_keys(machines, out_suffix, flag_wr.next_pos, 0u64),
                 false -> flag_wr
             };
-            match !keys_wr.ok || keys_wr.next_pos > out_suffix.length {
-                true -> fail,
-                false -> keys_wr
+            let mask_bytes: u64 = (count + 7u64) / 8u64;
+            match {
+                !keys_wr.ok || keys_wr.next_pos > out_suffix.length -> fail,
+                !has_ids -> keys_wr,
+                mask_bytes > out_suffix.length - keys_wr.next_pos -> fail,
+                _ -> {
+                    let written: |codec_bytes|::WriteResult = write_lookup(machines, out_suffix, keys_wr.next_pos, keys_wr.next_pos + mask_bytes, 0u64);
+                    match written.next_pos > out_suffix.length {
+                        true -> fail,
+                        false -> written
+                    }
+                }
             }
         }
     };
@@ -2779,9 +2805,47 @@ public machine encode_modular_header_and_keys(
         outcome
     }
 
+    machine write_lookup(
+        machines: @[MachineKey],
+        output: @mutable [u8],
+        start: u64,
+        cursor: u64,
+        slot: u64
+    ) -> |codec_bytes|::WriteResult
+        requires slot <= machines.length
+        terminates by machines.length - slot
+    {
+        let outcome: |codec_bytes|::WriteResult = match {
+            slot == machines.length -> |codec_bytes|::WriteResult { ok: true, next_pos: cursor },
+            cursor > output.length || start > cursor || slot / 8u64 >= cursor - start -> |codec_bytes|::WriteResult { ok: false, next_pos: 0u64 },
+            _ -> {
+                let offset: u64 = start + slot / 8u64;
+                let digest: [u8; 32] = machines[slot].identity_hash;
+                let prior: u8 = match slot % 8u64 == 0u64 {
+                    true -> 0u8,
+                    false -> output[offset]
+                };
+                match digest32_is_zero(digest) {
+                    true -> {
+                        output[offset] = prior;
+                        write_lookup(machines, output, start, cursor, slot + 1u64)
+                    },
+                    false -> {
+                        output[offset] = prior | (1u8 << (slot % 8u64));
+                        let written: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(output, cursor, @digest[..]);
+                        match written.ok {
+                            false -> written,
+                            true -> write_lookup(machines, output, start, written.next_pos, slot + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
     machine write_modular_keys(
         machines: @[MachineKey],
-        has_ids: bool8,
         out_suffix: @mutable [u8],
         cursor: u64,
         index: u64
@@ -2798,13 +2862,9 @@ public machine encode_modular_header_and_keys(
                     true -> |codec_bytes|::write_bytes(out_suffix, w0.next_pos, @key.content_sha256[..]),
                     false -> w0
                 };
-                let w2: |codec_bytes|::WriteResult = match w1.ok && has_ids {
-                    true -> |codec_bytes|::write_bytes(out_suffix, w1.next_pos, @key.identity_hash[..]),
-                    false -> w1
-                };
-                match !w2.ok {
-                    true -> w2,
-                    false -> write_modular_keys(machines, has_ids, out_suffix, w2.next_pos, index + 1u64)
+                match !w1.ok {
+                    true -> w1,
+                    false -> write_modular_keys(machines, out_suffix, w1.next_pos, index + 1u64)
                 }
             }
         };
@@ -4258,7 +4318,6 @@ public machine encode_stdlib_mapped_in_slices(
 // machines, `info.abi_edges` edges) and runs `delta_admission::delta_admit_compute`.
 public machine plan_modular_proof_reuse_unpacked(
     prev_key_bytes: @[u8],
-    stride: u64,
     unpacked: @[u8],
     info: @UnpackedModularLedger,
     declarations_equal: bool8,
@@ -4281,7 +4340,7 @@ public machine plan_modular_proof_reuse_unpacked(
     };
     let count: u64 = next_machines.length;
     let outcome: ModularReusePlanResult = match info.status == LEDGER_INSPECT_OK && count > 0u64 && count <= MAX_U32_U64 && count == info.machine_count
-            && count <= verdicts_out.length && (stride == 64u64 || stride == 96u64) && prev_key_bytes.length == count * stride && info.abi_graph_start <= unpacked.length
+            && count <= verdicts_out.length && prev_key_bytes.length == count * MODULAR_BASE_KEY_BYTES && info.abi_graph_start <= unpacked.length
             && rev_offsets.length > count && rev_callers.length >= info.abi_edges && prev_abi_tok.length >= count && next_abi_tok.length >= count
             && prev_content.length >= count && next_content.length >= count && dirty_marks.length >= count {
         false -> fail,
@@ -4291,7 +4350,7 @@ public machine plan_modular_proof_reuse_unpacked(
                 true -> fail,
                 false -> {
                     rev_offsets[count] = abi_graph.total as u32;
-                    populate_key_arrays(prev_key_bytes, stride, next_machines, count, prev_abi_tok, next_abi_tok, prev_content, next_content, 0u64);
+                    populate_key_arrays(prev_key_bytes, next_machines, count, prev_abi_tok, next_abi_tok, prev_content, next_content, 0u64);
                     let csr_hdr: |csr_table|::CsrHeader = |csr_table|::CsrHeader { row_count: count as u32, item_count: abi_graph.total as u32 };
                     mutable dirty_hdr: |epoch_marks|::EpochMarksHeader = |epoch_marks|::epoch_marks_new_zeroed(count);
                     let res: |delta|::DeltaAdmitResult = |delta|::delta_admit_compute(
@@ -4327,7 +4386,6 @@ public machine plan_modular_proof_reuse_unpacked(
 
     machine populate_key_arrays(
         prev_key_bytes: @[u8],
-        stride: u64,
         next_machines: @[MachineKey],
         count: u64,
         prev_abi_tok: @mutable [u64],
@@ -4343,14 +4401,13 @@ public machine plan_modular_proof_reuse_unpacked(
             && count <= next_abi_tok.length
             && count <= prev_content.length
             && count <= next_content.length
-            && (stride == 64u64 || stride == 96u64)
-            && prev_key_bytes.length == count * stride
+            && prev_key_bytes.length == count * MODULAR_BASE_KEY_BYTES
         terminates by count - index
     {
         match index < count {
             false -> {},
             true -> {
-                let off: u64 = index * stride;
+                let off: u64 = index * MODULAR_BASE_KEY_BYTES;
                 let p_abi: [u8; 32] = read_digest32(prev_key_bytes, off);
                 let p_cnt: [u8; 32] = read_digest32(prev_key_bytes, off + 32u64);
                 let n_key: MachineKey = next_machines[index];
@@ -4373,7 +4430,7 @@ public machine plan_modular_proof_reuse_unpacked(
                             }
                         }
                 };
-                populate_key_arrays(prev_key_bytes, stride, next_machines, count, prev_abi_tok, next_abi_tok, prev_content, next_content, index + 1u64)
+                populate_key_arrays(prev_key_bytes, next_machines, count, prev_abi_tok, next_abi_tok, prev_content, next_content, index + 1u64)
             }
         };
     }
@@ -4502,7 +4559,6 @@ public machine plan_modular_proof_reuse_in_slices(
                             let decl_equal: bool8 = |loading|::bytes32_eq(info.declarations_digest, next_declarations_digest);
                             plan_modular_proof_reuse_unpacked(
                                 @prior_artifact[info.keys_start..info.keys_start + info.keys_len],
-                                info.stride,
                                 unpacked,
                                 @info,
                                 decl_equal,
