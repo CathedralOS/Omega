@@ -6,6 +6,7 @@
 
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
+use publish_arena.omg;
 use publish_canonical_psiart.omg as publisher;
 use production/publication/translation_arenas.omg as arenas_mod;
 use production/build_requests.omg as requests;
@@ -2168,6 +2169,99 @@ public machine test_p1_s07_integer_evidence_refinement_twins()
                     |checked_verdict|::verdict_release(move verdict);
                 }
             };
+            |publisher|::release_arena(move arena);
+        }
+    };
+}
+
+public machine test_s07_verified_ensure_codec_gate_twins()
+    satisfies WcS07FloatAndGuardsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |publisher|::create_arena() {
+        |publisher|::CreateArenaOutcome::Failed -> {
+            crash Trap;
+        },
+        |publisher|::CreateArenaOutcome::Ok { arena as created_arena } -> {
+            mutable arena: |publisher|::CanonicalPublishArena = move created_arena;
+            require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<|codec|::PublishedParameter>(@mutable arena.input.core.params, 4u64));
+            require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<|scalar_body|::ScalarOperation>(@mutable arena.input.core.ops, 4u64));
+            require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<|scalar_body|::ScalarBlock>(@mutable arena.input.core.block_rows, 4u64));
+            require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<|codec|::PublishedMachineSpec>(@mutable arena.input.core.machines, 4u64));
+            let sc_sz: |publish_arena|::ScratchSizing = |publish_arena|::scratch_sizing_for_input(@arena.input.state, @arena.scratch, 0u64);
+            require_ok(|publish_arena|::ensure_scratch_arena(@mutable arena.scratch, @sc_sz));
+            mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable arena);
+            require_ok(workspace.input.params.length >= 1u64 && workspace.input.ops.length >= 1u64 && workspace.input.blocks.rows.length >= 1u64
+                && workspace.input.machines.length >= 1u64);
+            let u64_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+            workspace.input.params[0u64] = |codec|::PublishedParameter {
+                value: |scalar_body|::ScalarValue { id: 1u64, scalar_type: u64_ty },
+                ..
+            };
+            workspace.input.param_count = 1u64;
+            workspace.input.ops[0u64] = |scalar_body|::ScalarOperation {
+                id: 1u64,
+                result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_ty },
+                kind: |scalar_body|::INTEGER_CONSTANT,
+                constant: 42u64,
+                ..
+            };
+            workspace.input.op_count = 1u64;
+            workspace.input.blocks.rows[0u64] = |scalar_body|::ScalarBlock {
+                id: 1u64,
+                first_op: 0u64,
+                op_count: 1u64,
+                exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 2u64 },
+                ..
+            };
+            workspace.input.blocks.count = 1u64;
+            let spec: |codec|::PublishedMachineSpec = |codec|::PublishedMachineSpec {
+                id: 1u64,
+                first_param: 0u64,
+                param_count: 1u64,
+                result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_ty },
+                first_block: 0u64,
+                block_count: 1u64,
+                entry_block: 1u64,
+                ..
+            };
+            workspace.input.machines[0u64] = spec;
+            workspace.input.machine_count = 1u64;
+
+            // Positive twin: well-formed and codec-verifiable (`result == 42u64`) is admitted.
+            let provable_prop: |integer_facts|::ScalarContractProp = |integer_facts|::ScalarContractProp {
+                relation_tag: |integer_facts|::SCALAR_PROP_EQUAL,
+                left_value_id: 2u64,
+                right_literal: 42i128,
+                carrier: u64_ty,
+                ..
+            };
+            require_ok(|scalar_contracts|::should_publish_verified_ensure(@workspace.input, @mutable workspace.scratch, 0u64, spec, provable_prop, false));
+
+            // Negative twin 1: well-formed but NOT codec-verifiable (`result == 7u64`) MUST be
+            // withheld when `direct_body == false` so `flush_wave::validate_ensures_slice` does
+            // not fail with `CANONICAL_PUB_ENCODE_FAILED`.
+            let unprovable_prop: |integer_facts|::ScalarContractProp = |integer_facts|::ScalarContractProp {
+                relation_tag: |integer_facts|::SCALAR_PROP_EQUAL,
+                left_value_id: 2u64,
+                right_literal: 7i128,
+                carrier: u64_ty,
+                ..
+            };
+            require_ok(!|scalar_contracts|::should_publish_verified_ensure(@workspace.input, @mutable workspace.scratch, 0u64, spec, unprovable_prop, false));
+
+            // Negative twin 2: non-result parameter-to-parameter clause (`param1 == param1`)
+            // fails `ensure_prop_well_formed` and MUST be withheld even when `direct_body == true`.
+            let param_to_param: |integer_facts|::ScalarContractProp = |integer_facts|::ScalarContractProp {
+                relation_tag: |integer_facts|::SCALAR_PROP_EQUAL,
+                left_value_id: 1u64,
+                right_value_id: 1u64,
+                carrier: u64_ty,
+                ..
+            };
+            require_ok(!|scalar_contracts|::should_publish_verified_ensure(@workspace.input, @mutable workspace.scratch, 0u64, spec, param_to_param, true));
+
             |publisher|::release_arena(move arena);
         }
     };
