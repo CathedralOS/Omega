@@ -1,4 +1,0 @@
-# Audited `asm machine` leaf files reachable from `source/application/alpha_main.omg`.
-# Checked by `./target/release/xtask alpha-subset` (and `xtask check-rules`).
-# Ratcheted to 0 entries after Lean Pass-1 cutover (#30222, #30223, #30308).
-# Do not add `asm machine` files to `alpha_main.omg`'s transitive closure.

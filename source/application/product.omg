@@ -100,10 +100,8 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "arguments/options" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "execution" }));
     let alpha_entry_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "execution/alpha_entry" });
-    let alpha_entry_reach: [BoundaryServiceReference; 4] = [
+    let alpha_entry_reach: [BoundaryServiceReference; 2] = [
         Build::service::<|process_authority|::StandardInput>(builder),
-        Build::service::<|process_authority|::StandardOutput>(builder),
-        Build::service::<|process_exit|::ProcessExit>(builder),
         Build::service::<|virtual_memory|::OsPageMemory>(builder)
     ];
     _ = |dependency|::add(builder, alpha_entry_dependency, @alpha_entry_reach[..]);
