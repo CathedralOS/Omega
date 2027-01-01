@@ -1392,7 +1392,8 @@ machine cast_violates_restricted_domain_issuance(
                         true -> |resolved_syntax_side_table|::symbol_parent_get(resolved, (caller - 1u32) as u64),
                         false -> 0u32
                     };
-                    let route_ok: bool8 = issuer_route_matches(prepared, domain_sym, caller, caller_parent, 0u64, route_count);
+                    let caller_trait_method: u32 = conformance_implemented_trait_method(resolved, caller, caller_parent);
+                    let route_ok: bool8 = issuer_route_matches(prepared, domain_sym, caller, caller_parent, caller_trait_method, 0u64, route_count);
                     route_ok || operand_carries_domain(tables, resolved, typed, operand, domain_sym, 4u64)
                 }
             };
@@ -1407,11 +1408,41 @@ machine cast_violates_restricted_domain_issuance(
     };
     outcome
 
+    machine conformance_implemented_trait_method(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        caller: u32,
+        caller_parent: u32
+    ) -> u32 {
+        let parent_slot: u64 = (caller_parent as u64) -| 1u64;
+        let caller_slot: u64 = (caller as u64) -| 1u64;
+        let out: u32 = match caller != 0u32 && caller_parent != 0u32 && parent_slot < resolved.symbol_kind.length && caller_slot < resolved.symbol_name.length
+                && |resolved_syntax_side_table|::symbol_kind_get(resolved, parent_slot) == |resolved_syntax_side_table|::KIND_CONFORMANCE {
+            false -> 0u32,
+            true -> {
+                let satisfied_trait: u32 = |ps_body|::conformance_trait(resolved, caller_parent);
+                match satisfied_trait == 0u32 {
+                    true -> 0u32,
+                    false -> {
+                        let caller_name: u32 = |resolved_syntax_side_table|::symbol_name_get(resolved, caller_slot);
+                        |resolved_syntax_side_table|::find_child_by_name_and_kind(
+                            resolved,
+                            satisfied_trait,
+                            caller_name,
+                            |resolved_syntax_side_table|::KIND_MACHINE
+                        )
+                    }
+                }
+            }
+        };
+        out
+    }
+
     machine issuer_route_matches(
         prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
         dom_sym: u32,
         caller: u32,
         caller_parent: u32,
+        caller_trait_method: u32,
         cursor: u64,
         limit: u64
     ) -> bool8
@@ -1422,10 +1453,11 @@ machine cast_violates_restricted_domain_issuance(
             true -> false,
             false -> {
                 let row: |prepared_syntax_side_table|::DomainIssuerRoute = |prepared_syntax_side_table|::domain_issuer_route_get(prepared, cursor);
-                let hit: bool8 = row.owner_sym == dom_sym && (row.route_sym == caller || (caller_parent != 0u32 && row.route_sym == caller_parent));
+                let hit: bool8 = row.owner_sym == dom_sym && (row.route_sym == caller || (caller_parent != 0u32 && row.route_sym == caller_parent)
+                    || (caller_trait_method != 0u32 && row.route_sym == caller_trait_method));
                 match hit {
                     true -> true,
-                    false -> issuer_route_matches(prepared, dom_sym, caller, caller_parent, cursor + 1u64, limit)
+                    false -> issuer_route_matches(prepared, dom_sym, caller, caller_parent, caller_trait_method, cursor + 1u64, limit)
                 }
             }
         };
