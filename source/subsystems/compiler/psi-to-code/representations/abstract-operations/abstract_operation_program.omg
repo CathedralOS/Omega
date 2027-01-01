@@ -156,6 +156,151 @@ public const ADMIT_OP_ATOMIC_FENCE: u8 = 52;
 public const ADMIT_OP_CORE_RESIDENT_ZERO_BYTES: u8 = 53;
 public const ADMIT_OP_CORE_RESIDENT_COPY_BYTES: u8 = 54;
 
+// Kernel, checked-assembly, and privileged system operations (Matrix B.2).
+public const ADMIT_OP_CHECKED_ASSEMBLY: u8 = 55u8;
+public const ADMIT_OP_PRIVILEGE_EXIT: u8 = 56u8;
+public const ADMIT_OP_ACTIVATE_TASK_REGISTER: u8 = 57u8;
+public const ADMIT_OP_RELOAD_SEGMENT_DESCRIPTORS: u8 = 58u8;
+public const ADMIT_OP_READ_SEGMENT_SELECTOR: u8 = 59u8;
+public const ADMIT_OP_READ_TASK_REGISTER: u8 = 60u8;
+public const ADMIT_OP_GLOBAL_DESCRIPTOR_TABLE: u8 = 61u8;
+public const ADMIT_OP_FX_STATE: u8 = 62u8;
+public const ADMIT_OP_PORT_READ: u8 = 63u8;
+public const ADMIT_OP_PORT_WRITE: u8 = 64u8;
+public const ADMIT_OP_CONTROL_REGISTER_READ: u8 = 65u8;
+public const ADMIT_OP_CONTROL_REGISTER_WRITE: u8 = 66u8;
+
+// Secret-data-oblivious operations (Matrix B.1).
+public const ADMIT_OP_SCALAR_SELECT: u8 = 67u8;
+public const ADMIT_OP_SCALAR_CLASSIFY: u8 = 68u8;
+public const ADMIT_OP_SCALAR_DECLASSIFY: u8 = 69u8;
+public const ADMIT_OP_RECLASSIFY_STORAGE: u8 = 70u8;
+
+// Auxiliary sub-operation tags for system/privileged operations.
+public const PRIVILEGE_EXIT_SYSRET: u8 = 1u8;
+public const PRIVILEGE_EXIT_IRET: u8 = 2u8;
+public const PRIVILEGE_EXIT_ERET: u8 = 3u8;
+public const SEGMENT_RELOAD_DATA: u8 = 1u8;
+public const SEGMENT_RELOAD_CODE: u8 = 2u8;
+public const GDT_OP_LOAD: u8 = 1u8;
+public const GDT_OP_STORE: u8 = 2u8;
+public const FX_STATE_SAVE: u8 = 1u8;
+public const FX_STATE_RESTORE: u8 = 2u8;
+
+public machine is_system_privilege_op(
+    kind: u8
+) -> bool8 {
+    kind >= ADMIT_OP_CHECKED_ASSEMBLY && kind <= ADMIT_OP_CONTROL_REGISTER_WRITE
+}
+
+public machine valid_system_privilege_op(
+    target_arch: u8,
+    kind: u8,
+    register_class: u8,
+    result_scalar_type: u8,
+    result_value_id: u64,
+    left_value_id: u64,
+    right_value_id: u64,
+    third_value_id: u64,
+    auxiliary_kind: u8,
+    storage_access_bytes: u8,
+    immediate_magnitude: u64,
+    obligation: u64
+) -> bool8 {
+    let is_x86_64: bool8 = target_arch == TARGET_ARCH_X86_64;
+    let is_aarch64: bool8 = target_arch == TARGET_ARCH_AARCH64;
+    let is_native_hw: bool8 = is_x86_64 || is_aarch64;
+    let outcome: bool8 = match {
+        !is_native_hw || obligation != 0u64 || immediate_magnitude != 0u64 -> false,
+        kind == ADMIT_OP_CHECKED_ASSEMBLY -> {
+            let target_matches: bool8 = match {
+                auxiliary_kind == TARGET_REQ_ANY -> true,
+                auxiliary_kind == TARGET_REQ_X86_64 -> is_x86_64,
+                auxiliary_kind == TARGET_REQ_AARCH64 -> is_aarch64,
+                _ -> false
+            };
+            target_matches && storage_access_bytes == 0u8 && (result_value_id == 0u64 || result_scalar_type != SCALAR_TYPE_INVALID)
+        },
+        kind == ADMIT_OP_PRIVILEGE_EXIT -> {
+            let exit_matches: bool8 = match {
+                auxiliary_kind == PRIVILEGE_EXIT_SYSRET -> is_x86_64,
+                auxiliary_kind == PRIVILEGE_EXIT_IRET -> is_x86_64,
+                auxiliary_kind == PRIVILEGE_EXIT_ERET -> is_aarch64,
+                _ -> false
+            };
+            exit_matches && register_class == REG_CLASS_GPR64 && result_scalar_type == SCALAR_TYPE_UNIT && result_value_id == 0u64 && left_value_id != 0u64
+                && storage_access_bytes == 0u8
+        },
+        kind == ADMIT_OP_ACTIVATE_TASK_REGISTER ->
+            is_x86_64 && register_class == REG_CLASS_GPR64 && result_value_id != 0u64 && result_scalar_type != SCALAR_TYPE_UNIT && result_scalar_type != SCALAR_TYPE_INVALID
+                && left_value_id != 0u64 && right_value_id != 0u64 && third_value_id != 0u64 && auxiliary_kind == 0u8 && storage_access_bytes == 0u8,
+        kind == ADMIT_OP_RELOAD_SEGMENT_DESCRIPTORS ->
+            is_x86_64 && register_class == REG_CLASS_GPR64 && result_value_id != 0u64 && result_scalar_type != SCALAR_TYPE_UNIT && result_scalar_type != SCALAR_TYPE_INVALID
+                && left_value_id != 0u64 && right_value_id != 0u64 && third_value_id != 0u64 && (auxiliary_kind == SEGMENT_RELOAD_DATA || auxiliary_kind == SEGMENT_RELOAD_CODE)
+                && storage_access_bytes == 0u8,
+        kind == ADMIT_OP_READ_SEGMENT_SELECTOR ->
+            is_x86_64 && register_class == REG_CLASS_GPR64 && result_value_id != 0u64 && result_scalar_type == SCALAR_TYPE_U16 && left_value_id == 0u64
+                && right_value_id == 0u64 && third_value_id == 0u64 && auxiliary_kind <= 5u8 && storage_access_bytes == 0u8,
+        kind == ADMIT_OP_READ_TASK_REGISTER ->
+            is_x86_64 && register_class == REG_CLASS_GPR64 && result_value_id != 0u64 && result_scalar_type == SCALAR_TYPE_U16 && left_value_id == 0u64
+                && right_value_id == 0u64 && third_value_id == 0u64 && auxiliary_kind == 0u8 && storage_access_bytes == 0u8,
+        kind == ADMIT_OP_GLOBAL_DESCRIPTOR_TABLE ->
+            is_x86_64 && register_class == REG_CLASS_GPR64 && result_scalar_type == SCALAR_TYPE_UNIT && result_value_id == 0u64 && left_value_id != 0u64
+                && right_value_id == 0u64 && third_value_id == 0u64 && (auxiliary_kind == GDT_OP_LOAD || auxiliary_kind == GDT_OP_STORE) && storage_access_bytes == 0u8,
+        kind == ADMIT_OP_FX_STATE ->
+            is_x86_64 && register_class == REG_CLASS_GPR64 && result_scalar_type == SCALAR_TYPE_UNIT && result_value_id == 0u64 && left_value_id != 0u64
+                && right_value_id == 0u64 && third_value_id == 0u64 && (auxiliary_kind == FX_STATE_SAVE || auxiliary_kind == FX_STATE_RESTORE)
+                && storage_access_bytes == 0u8,
+        kind == ADMIT_OP_PORT_READ ->
+            is_x86_64 && register_class == REG_CLASS_GPR64 && result_value_id != 0u64 && is_integer(result_scalar_type) && left_value_id != 0u64
+                && right_value_id == 0u64 && third_value_id == 0u64 && auxiliary_kind == 0u8 && (storage_access_bytes == 1u8 || storage_access_bytes == 2u8
+                || storage_access_bytes == 4u8),
+        kind == ADMIT_OP_PORT_WRITE ->
+            is_x86_64 && register_class == REG_CLASS_GPR64 && result_scalar_type == SCALAR_TYPE_UNIT && result_value_id == 0u64 && left_value_id != 0u64
+                && right_value_id != 0u64 && third_value_id == 0u64 && auxiliary_kind == 0u8 && (storage_access_bytes == 1u8 || storage_access_bytes == 2u8
+                || storage_access_bytes == 4u8),
+        kind == ADMIT_OP_CONTROL_REGISTER_READ ->
+            is_native_hw && register_class == REG_CLASS_GPR64 && result_value_id != 0u64 && result_scalar_type == SCALAR_TYPE_U64 && left_value_id == 0u64
+                && right_value_id == 0u64 && third_value_id == 0u64 && auxiliary_kind <= 15u8 && storage_access_bytes == 0u8,
+        kind == ADMIT_OP_CONTROL_REGISTER_WRITE ->
+            is_native_hw && register_class == REG_CLASS_GPR64 && result_scalar_type == SCALAR_TYPE_UNIT && result_value_id == 0u64 && left_value_id != 0u64
+                && right_value_id == 0u64 && third_value_id == 0u64 && auxiliary_kind <= 15u8 && storage_access_bytes == 0u8,
+        _ -> false
+    };
+    outcome
+}
+
+public machine is_secret_oblivious_op(
+    kind: u8
+) -> bool8 {
+    kind >= ADMIT_OP_SCALAR_SELECT && kind <= ADMIT_OP_RECLASSIFY_STORAGE
+}
+
+public machine valid_secret_oblivious_op(
+    kind: u8,
+    register_class: u8,
+    result_scalar_type: u8,
+    result_value_id: u64,
+    left_value_id: u64,
+    right_value_id: u64,
+    third_value_id: u64,
+    auxiliary_kind: u8,
+    immediate_magnitude: u64,
+    obligation: u64
+) -> bool8 {
+    let common_ok: bool8 = (register_class == REG_CLASS_GPR64 || register_class == REG_CLASS_GPR32) && result_value_id != 0u64 && left_value_id != 0u64
+        && auxiliary_kind == 0u8 && immediate_magnitude == 0u64 && obligation == 0u64;
+    let scalar_result_ok: bool8 = result_scalar_type != SCALAR_TYPE_UNIT && result_scalar_type != SCALAR_TYPE_INVALID;
+    let outcome: bool8 = match {
+        !common_ok -> false,
+        kind == ADMIT_OP_SCALAR_SELECT -> scalar_result_ok && right_value_id != 0u64 && third_value_id != 0u64,
+        kind == ADMIT_OP_SCALAR_CLASSIFY || kind == ADMIT_OP_SCALAR_DECLASSIFY -> scalar_result_ok && right_value_id == 0u64 && third_value_id == 0u64,
+        kind == ADMIT_OP_RECLASSIFY_STORAGE -> right_value_id == 0u64 && third_value_id == 0u64,
+        _ -> false
+    };
+    outcome
+}
+
 public machine is_packed_simd_op(
     kind: u8
 ) -> bool8 {
@@ -715,6 +860,7 @@ public const ADMIT_TERM_RETURN_UNIT: u8 = 2u8;
 public const ADMIT_TERM_JUMP: u8 = 3u8;
 public const ADMIT_TERM_BRANCH: u8 = 4u8;
 public const ADMIT_TERM_CRASH: u8 = 5u8;
+public const ADMIT_TERM_TAIL: u8 = 6u8;
 
 // Stage 00 admission refusal codes (0 = admitted).
 public const ADMIT_OK: u32 = 0u32;
@@ -732,6 +878,7 @@ public const ADMIT_REFUSAL_TERMINATOR: u32 = 11u32;
 public const ADMIT_REFUSAL_CAPACITY: u32 = 12u32;
 public const ADMIT_REFUSAL_OBLIGATION: u32 = 14u32;
 public const ADMIT_REFUSAL_INVALID_SPAN: u32 = 13u32;
+public const ADMIT_REFUSAL_SECRET_LEAK: u32 = 15u32;
 
 // Zero denotes an absent value. Scalar bindings and terminators carry u32 IDs.
 // This exclusive end checks conversions independently of the backing slices.

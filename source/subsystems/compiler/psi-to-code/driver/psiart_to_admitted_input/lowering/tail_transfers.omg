@@ -1840,3 +1840,292 @@ public machine fold_into(
     };
     outcome
 }
+
+// Matrix B.3: General non-loop sibling/cross-machine tail call eligibility & lowering.
+// Recognizes a trailing `ADMIT_OP_CALL_MACHINE` whose callee has matching parameter count
+// and return signature and whose result is directly returned by `ADMIT_TERM_RETURN_UNIT`
+// or `ADMIT_TERM_RETURN_VALUE`, lowering it to `ADMIT_TERM_TAIL`.
+public machine is_sibling_tail_call_eligible(
+    source: @|abstract_operation_program|::AdmittedNativeInputProgram,
+    source_functions: @[|abstract_operation_program|::AdmittedFunctionInput],
+    source_blocks: @[|abstract_operation_program|::AdmittedBlockInput],
+    source_operations: @[|abstract_operation_program|::AdmittedOpInput],
+    source_arguments: @[u32],
+    source_bindings: @[|abstract_operation_program|::ScalarBinding],
+    source_evidence_indices: @[u32],
+    source_evidence_rows: @[|abstract_operation_program|::IntegerEvidence],
+    source_scalar_types: @[u8],
+    caller_index: u64,
+    block_row: |abstract_operation_program|::AdmittedBlockInput
+) -> bool8
+    requires source_functions.length <= 4294967295u64
+        && source_blocks.length <= 4294967295u64
+        && source_operations.length <= 4294967295u64
+        && source_arguments.length <= 4294967295u64
+        && source_bindings.length <= 4294967295u64
+        && source_evidence_indices.length <= 4294967295u64
+        && source_evidence_rows.length <= 4294967295u64
+        && caller_index < source_functions.length
+{
+    let ops_start: u64 = block_row.operations_start as u64;
+    let ops_len: u64 = block_row.operations_len as u64;
+    let outcome: bool8 = match ops_len == 0u64 || ops_start >= source_operations.length || ops_len > source_operations.length - ops_start {
+        true -> false,
+        false -> {
+            let last_op_index: u64 = ops_start + ops_len - 1u64;
+            let item: |abstract_operation_program|::AdmittedOpInput = source_operations[last_op_index];
+            match item.operation_kind != |abstract_operation_program|::ADMIT_OP_CALL_MACHINE {
+                true -> false,
+                false -> {
+                    let target: u64 = lookup(
+                        source,
+                        source_functions,
+                        source_blocks,
+                        source_operations,
+                        source_arguments,
+                        source_bindings,
+                        source_evidence_indices,
+                        source_evidence_rows,
+                        source_scalar_types,
+                        item.call_target_id,
+                        0u64
+                    );
+                    match target >= source_functions.length {
+                        true -> false,
+                        false -> {
+                            let caller_function: |abstract_operation_program|::AdmittedFunctionInput = source_functions[caller_index];
+                            let target_function: |abstract_operation_program|::AdmittedFunctionInput = source_functions[target];
+                            let same_result: bool8 = caller_function.result_kind == target_function.result_kind && caller_function.result_scalar_type == target_function.result_scalar_type
+                                && caller_function.result_structural_type == target_function.result_structural_type && same_result_field_types(
+                                @source.scalar_types,
+                                source_scalar_types,
+                                caller_function.result_fields,
+                                target_function.result_fields,
+                                caller_function.result_fields.count as u64,
+                                0u64
+                            );
+                            let tail_return_ok: bool8 = match block_row.terminator_kind {
+                                |abstract_operation_program|::ADMIT_TERM_RETURN_UNIT ->
+                                    block_row.returned_fields.count == 0u32 && item.result_field_count == 0u32,
+                                |abstract_operation_program|::ADMIT_TERM_RETURN_VALUE ->
+                                    match block_row.returned_fields.count == 0u32 {
+                                        true ->
+                                            caller_function.result_fields.count <= 1u32 && item.result_field_count <= 1u32 && item.result_value_id != 0u64
+                                                && (block_row.terminator_value_id as u64) == item.result_value_id,
+                                        false ->
+                                            block_row.terminator_value_id == 0u32 && item.result_value_id != 0u64 && item.result_field_count == block_row.returned_fields.count
+                                                && caller_function.result_fields.count == block_row.returned_fields.count && returned_fields_match_call_result(
+                                                @source.arguments,
+                                                source_arguments,
+                                                block_row.returned_fields,
+                                                item.result_value_id,
+                                                block_row.returned_fields.count as u64,
+                                                0u64
+                                            )
+                                    },
+                                _ -> false
+                            };
+                            item.arguments.count == target_function.parameter_types.count && same_result && tail_return_ok
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine lower_sibling_tail_blocks_loop(
+    source: @|abstract_operation_program|::AdmittedNativeInputProgram,
+    source_functions: @[|abstract_operation_program|::AdmittedFunctionInput],
+    blocks: @mutable [|abstract_operation_program|::AdmittedBlockInput],
+    source_operations: @[|abstract_operation_program|::AdmittedOpInput],
+    source_arguments: @[u32],
+    source_bindings: @[|abstract_operation_program|::ScalarBinding],
+    source_evidence_indices: @[u32],
+    source_evidence_rows: @[|abstract_operation_program|::IntegerEvidence],
+    source_scalar_types: @[u8],
+    caller_index: u64,
+    block_cursor: u64,
+    block_end: u64,
+    lowered_count: u64
+) -> u64
+    requires source_functions.length <= 4294967295u64 &&
+    blocks.length <= 4294967295u64
+        && source_operations.length <= 4294967295u64
+        && source_arguments.length <= 4294967295u64
+        && source_bindings.length <= 4294967295u64
+        && source_evidence_indices.length <= 4294967295u64
+        && source_evidence_rows.length <= 4294967295u64
+        && caller_index < source_functions.length
+        && block_cursor <= block_end
+        && block_end <=
+    blocks.length
+    terminates by block_end - block_cursor
+{
+    let outcome: u64 = match block_cursor >= block_end {
+        true -> lowered_count,
+        false -> {
+            let block_row: |abstract_operation_program|::AdmittedBlockInput = blocks[block_cursor];
+            let eligible: bool8 = is_sibling_tail_call_eligible(
+                source,
+                source_functions,
+                @blocks[..],
+                source_operations,
+                source_arguments,
+                source_bindings,
+                source_evidence_indices,
+                source_evidence_rows,
+                source_scalar_types,
+                caller_index,
+                block_row
+            );
+            let next_count: u64 = match eligible {
+                false -> lowered_count,
+                true -> {
+                    let ops_start: u64 = block_row.operations_start as u64;
+                    let ops_len: u64 = block_row.operations_len as u64;
+                    match ops_len > 0u64 && ops_start < source_operations.length && ops_len <= source_operations.length - ops_start {
+                        false -> lowered_count,
+                        true -> {
+                            let call_op: |abstract_operation_program|::AdmittedOpInput = source_operations[ops_start + ops_len - 1u64];
+                            mutable updated: |abstract_operation_program|::AdmittedBlockInput = block_row;
+                            updated.operations_len = block_row.operations_len -| 1u32;
+                            updated.terminator_kind = |abstract_operation_program|::ADMIT_TERM_TAIL;
+                            updated.true_target_block = call_op.call_target_id;
+                            updated.false_target_block = 0u64;
+                            updated.terminator_value_id = 0u32;
+                            updated.returned_fields = call_op.arguments;
+                            blocks[block_cursor] = updated;
+                            lowered_count +| 1u64
+                        }
+                    }
+                }
+            };
+            lower_sibling_tail_blocks_loop(
+                source,
+                source_functions,
+                blocks,
+                source_operations,
+                source_arguments,
+                source_bindings,
+                source_evidence_indices,
+                source_evidence_rows,
+                source_scalar_types,
+                caller_index,
+                block_cursor + 1u64,
+                block_end,
+                next_count
+            )
+        }
+    };
+    outcome
+}
+
+machine lower_sibling_tail_functions_loop(
+    source: @|abstract_operation_program|::AdmittedNativeInputProgram,
+    source_functions: @[|abstract_operation_program|::AdmittedFunctionInput],
+    blocks: @mutable [|abstract_operation_program|::AdmittedBlockInput],
+    source_operations: @[|abstract_operation_program|::AdmittedOpInput],
+    source_arguments: @[u32],
+    source_bindings: @[|abstract_operation_program|::ScalarBinding],
+    source_evidence_indices: @[u32],
+    source_evidence_rows: @[|abstract_operation_program|::IntegerEvidence],
+    source_scalar_types: @[u8],
+    function_cursor: u64,
+    function_end: u64,
+    lowered_count: u64
+) -> u64
+    requires source_functions.length <= 4294967295u64 &&
+    blocks.length <= 4294967295u64
+        && source_operations.length <= 4294967295u64
+        && source_arguments.length <= 4294967295u64
+        && source_bindings.length <= 4294967295u64
+        && source_evidence_indices.length <= 4294967295u64
+        && source_evidence_rows.length <= 4294967295u64
+        && function_cursor <= function_end
+        && function_end <= source_functions.length
+    terminates by function_end - function_cursor
+{
+    let outcome: u64 = match function_cursor >= function_end {
+        true -> lowered_count,
+        false -> {
+            let func_row: |abstract_operation_program|::AdmittedFunctionInput = source_functions[function_cursor];
+            let blocks_start: u64 = func_row.blocks_start as u64;
+            let blocks_len: u64 = func_row.blocks_len as u64;
+            let next_count: u64 = match blocks_start <= blocks.length && blocks_len <= blocks.length - blocks_start {
+                false -> lowered_count,
+                true ->
+                    lower_sibling_tail_blocks_loop(
+                        source,
+                        source_functions,
+                        blocks,
+                        source_operations,
+                        source_arguments,
+                        source_bindings,
+                        source_evidence_indices,
+                        source_evidence_rows,
+                        source_scalar_types,
+                        function_cursor,
+                        blocks_start,
+                        blocks_start + blocks_len,
+                        lowered_count
+                    )
+            };
+            lower_sibling_tail_functions_loop(
+                source,
+                source_functions,
+                blocks,
+                source_operations,
+                source_arguments,
+                source_bindings,
+                source_evidence_indices,
+                source_evidence_rows,
+                source_scalar_types,
+                function_cursor + 1u64,
+                function_end,
+                next_count
+            )
+        }
+    };
+    outcome
+}
+
+public machine lower_sibling_tail_calls_in_program(
+    source: @|abstract_operation_program|::AdmittedNativeInputProgram,
+    source_functions: @[|abstract_operation_program|::AdmittedFunctionInput],
+    blocks: @mutable [|abstract_operation_program|::AdmittedBlockInput],
+    source_operations: @[|abstract_operation_program|::AdmittedOpInput],
+    source_arguments: @[u32],
+    source_bindings: @[|abstract_operation_program|::ScalarBinding],
+    source_evidence_indices: @[u32],
+    source_evidence_rows: @[|abstract_operation_program|::IntegerEvidence],
+    source_scalar_types: @[u8]
+) -> u64 {
+    let outcome: u64 = match source_functions.length > 4294967295u64 || blocks.length > 4294967295u64 || source_operations.length > 4294967295u64
+            || source_arguments.length > 4294967295u64 || source_bindings.length > 4294967295u64 || source_evidence_indices.length > 4294967295u64
+            || source_evidence_rows.length > 4294967295u64 {
+        true -> 0u64,
+        false -> {
+            let fn_end: u64 = match source.function_count <= source_functions.length {
+                true -> source.function_count,
+                false -> source_functions.length
+            };
+            lower_sibling_tail_functions_loop(
+                source,
+                source_functions,
+                blocks,
+                source_operations,
+                source_arguments,
+                source_bindings,
+                source_evidence_indices,
+                source_evidence_rows,
+                source_scalar_types,
+                0u64,
+                fn_end,
+                0u64
+            )
+        }
+    };
+    outcome
+}

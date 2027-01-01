@@ -2071,3 +2071,208 @@ public machine test_admits_synthetic_wrapping_address_math_and_propagates_storag
     |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted);
     |test_support|::require_ok(bufs.ab_operations[1u64].storage_observable);
 }
+
+public machine test_admit_tail_terminator_positive_and_negative_twins(
+    bufs: @mutable AdmitTestBufs
+)
+    satisfies AdmitPipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.input_program.operation_count = 1u64;
+    bufs.ad_ops[0u64] = |test_support|::const_int_op(1u64, |abstract_ir|::SCALAR_TYPE_U64, 42u64);
+    bufs.ad_args[0u64] = 1u32;
+    bufs.input_program.arguments.count = 1u64;
+    bufs.ad_blks[0u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 1u64,
+        operations_start: 0u32,
+        operations_len: 1u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_TAIL,
+        terminator_return_kind: |machine_and_scalar_lowering|::MACHINE_RESULT_SCALAR,
+        true_target_block: 2u64,
+        false_target_block: 0u64,
+        terminator_value_id: 0u32,
+        returned_fields: |abstract_ir|::CallArgumentSpan { start: 0u32, count: 1u32 },
+        ..
+    };
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted);
+    |test_support|::require_ok(bufs.ab_terminators[0u64].terminator_kind == |abstract_ir|::ADMIT_TERM_TAIL);
+    |test_support|::require_ok(bufs.ab_terminators[0u64].true_target_block == 2u64);
+    |test_support|::require_ok(bufs.ab_terminators[0u64].returned_fields.count == 1u32);
+
+    // Negative twin 1: missing callee target (true_target_block == 0) fails closed.
+    bufs.ad_blks[0u64].true_target_block = 0u64;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
+    bufs.ad_blks[0u64].true_target_block = 2u64;
+
+    // Negative twin 2: non-zero false_target_block fails closed.
+    bufs.ad_blks[0u64].false_target_block = 3u64;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
+    bufs.ad_blks[0u64].false_target_block = 0u64;
+
+    // Negative twin 3: non-zero terminator_value_id fails closed.
+    bufs.ad_blks[0u64].terminator_value_id = 1u32;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
+}
+
+public machine test_system_privilege_and_checked_assembly_ops_twins(
+    bufs: @mutable AdmitTestBufs
+)
+    satisfies AdmitPipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.input_program.operation_count = 7u64;
+    bufs.ad_blks[0u64] = |test_support|::return_scalar_block(1u64, 1u64, 0u32, 7u32, 1u32);
+    bufs.ad_ops[0u64] = |test_support|::const_int_op(1u64, |abstract_ir|::SCALAR_TYPE_U64, 1024u64);
+    bufs.ad_ops[1u64] = |test_support|::const_int_op(2u64, |abstract_ir|::SCALAR_TYPE_U64, 64u64);
+    bufs.ad_ops[2u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CHECKED_ASSEMBLY,
+        psi_operation: 301u64,
+        auxiliary_kind: |abstract_ir|::TARGET_REQ_X86_64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ad_ops[3u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_READ_SEGMENT_SELECTOR,
+        psi_operation: 302u64,
+        result_value_id: 3u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U16,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        auxiliary_kind: 0u8,
+        ..
+    };
+    bufs.ad_ops[4u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_PORT_WRITE,
+        psi_operation: 303u64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        storage_access_bytes: 1u8,
+        ..
+    };
+    bufs.ad_ops[5u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONTROL_REGISTER_READ,
+        psi_operation: 304u64,
+        result_value_id: 4u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        auxiliary_kind: 3u8,
+        ..
+    };
+    bufs.ad_ops[6u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_PRIVILEGE_EXIT,
+        psi_operation: 305u64,
+        left_value_id: 1u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        auxiliary_kind: |abstract_ir|::PRIVILEGE_EXIT_SYSRET,
+        ..
+    };
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted);
+
+    // Negative twin 1: invalid port width (3 bytes) fails closed.
+    bufs.ad_ops[4u64].storage_access_bytes = 3u8;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+    bufs.ad_ops[4u64].storage_access_bytes = 1u8;
+
+    // Negative twin 2: x86_64-only system ops on AArch64 fail closed.
+    bufs.input_program.target_arch = |abstract_ir|::TARGET_ARCH_AARCH64;
+    bufs.input_program.entry = |abstract_ir|::EntryInput::Declared {
+        custody: |test_support|::default_entry_custody(),
+        policy: |test_support|::default_calling_policy(|abstract_ir|::TARGET_ARCH_AARCH64)
+    };
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+
+    // Negative twin 3: privileged ops on Wasm fail closed.
+    bufs.input_program.target_arch = |abstract_ir|::TARGET_ARCH_WASM;
+    bufs.input_program.entry = |abstract_ir|::EntryInput::Declared {
+        custody: |test_support|::default_entry_custody(),
+        policy: |test_support|::default_calling_policy(|abstract_ir|::TARGET_ARCH_WASM)
+    };
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+}
+
+public machine test_secret_data_oblivious_lowering_twins(
+    bufs: @mutable AdmitTestBufs
+)
+    satisfies AdmitPipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.input_program.operation_count = 5u64;
+    bufs.ad_blks[0u64] = |test_support|::return_scalar_block(1u64, 1u64, 0u32, 5u32, 5u32);
+    bufs.ad_ops[0u64] = |test_support|::const_int_op(1u64, |abstract_ir|::SCALAR_TYPE_U64, 7u64);
+    bufs.ad_ops[1u64] = |test_support|::const_int_op(2u64, |abstract_ir|::SCALAR_TYPE_U64, 9u64);
+    bufs.ad_ops[2u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_CLASSIFY,
+        psi_operation: 401u64,
+        result_value_id: 3u64,
+        left_value_id: 1u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ad_ops[3u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_SELECT,
+        psi_operation: 402u64,
+        result_value_id: 4u64,
+        left_value_id: 3u64,
+        right_value_id: 1u64,
+        third_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ad_ops[4u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_DECLASSIFY,
+        psi_operation: 403u64,
+        result_value_id: 5u64,
+        left_value_id: 4u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted);
+
+    // Negative twin 1: using a secret value in a memory op fails closed with ADMIT_REFUSAL_SECRET_LEAK.
+    bufs.ad_ops[4u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CORE_RESIDENT_ZERO_BYTES,
+        psi_operation: 404u64,
+        left_value_id: 4u64,
+        right_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_SECRET_LEAK);
+
+    // Negative twin 2: branching on a secret condition fails closed with ADMIT_REFUSAL_SECRET_LEAK.
+    bufs.input_program.operation_count = 4u64;
+    bufs.input_program.block_count = 2u64;
+    bufs.ad_fns[0u64].blocks_len = 2u64;
+    bufs.ad_blks[0u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 1u64,
+        operations_start: 0u32,
+        operations_len: 4u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_BRANCH,
+        terminator_value_id: 4u32,
+        true_target_block: 2u64,
+        false_target_block: 2u64,
+        ..
+    };
+    bufs.ad_blks[1u64] = |test_support|::return_scalar_block(2u64, 0u64, 4u32, 0u32, 1u32);
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_SECRET_LEAK);
+
+    // Negative twin 3: malformed SCALAR_SELECT with unit result fails closed.
+    bufs.input_program.block_count = 1u64;
+    bufs.ad_fns[0u64].blocks_len = 1u64;
+    bufs.ad_blks[0u64] = |test_support|::return_scalar_block(1u64, 1u64, 0u32, 4u32, 1u32);
+    bufs.ad_ops[3u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_UNIT;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+}
