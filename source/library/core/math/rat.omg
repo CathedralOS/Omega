@@ -1603,3 +1603,236 @@ machine regular_add_assoc_at(
         n
     );
 }
+
+machine rat_mul_assoc(
+    p: Rat,
+    q: Rat,
+    r: Rat
+)
+    ensures |proof|::Identity::<Rat>(rat_mul(rat_mul(p, q), r), rat_mul(p, rat_mul(q, r)))
+{
+    |int|::mul_int_assoc(p.num, q.num, r.num);
+    |nat|::mul_assoc(p.den, q.den, r.den);
+}
+
+machine rat_mul_add_left_scale_parts(
+    a: Rat,
+    b: Rat,
+    c: Rat
+)
+    ensures |proof|::Identity::<|nat|::Nat>((rat_add(rat_mul(a, b), rat_mul(a, c))).num.pos, |nat|::mul(a.den, (rat_mul(a, rat_add(b, c))).num.pos)), |proof|::Identity::<|nat|::Nat>((rat_add(rat_mul(a, b), rat_mul(a, c))).num.neg, |nat|::mul(a.den, (rat_mul(a, rat_add(b, c))).num.neg)), |proof|::Identity::<|nat|::Nat>((rat_add(rat_mul(a, b), rat_mul(a, c))).den, |nat|::mul(a.den, (rat_mul(a, rat_add(b, c))).den))
+{
+}
+
+machine rat_mul_add_left_cross_combine(
+    scale: |nat|::Nat,
+    left_pos: |nat|::Nat,
+    left_neg: |nat|::Nat,
+    left_den: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(|nat|::mul(left_pos, |nat|::mul(scale, left_den)), |nat|::mul(|nat|::mul(scale, left_neg), left_den)), |nat|::add(|nat|::mul(left_neg, |nat|::mul(scale, left_den)), |nat|::mul(|nat|::mul(scale, left_pos), left_den)))
+{
+}
+
+machine rat_mul_add_left_cross_eq(
+    a: Rat,
+    b: Rat,
+    c: Rat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(rat_cross_positive(rat_mul(a, rat_add(b, c)), rat_add(rat_mul(a, b), rat_mul(a, c))), rat_cross_negative(rat_mul(a, rat_add(b, c)), rat_add(rat_mul(a, b), rat_mul(a, c))))
+{
+    let lhs: Rat = rat_mul(a, rat_add(b, c));
+    rat_mul_add_left_scale_parts(a, b, c);
+    rat_mul_add_left_cross_combine(a.den, lhs.num.pos, lhs.num.neg, lhs.den);
+}
+
+machine rat_within_mul_add_left(
+    a: Rat,
+    b: Rat,
+    c: Rat,
+    precision: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(rat_within(rat_mul(a, rat_add(b, c)), rat_add(rat_mul(a, b), rat_mul(a, c)), |nat|::Nat::Zero, precision), |nat|::Nat::Zero)
+{
+    let lhs: Rat = rat_mul(a, rat_add(b, c));
+    let rhs: Rat = rat_add(rat_mul(a, b), rat_mul(a, c));
+    rat_mul_add_left_cross_eq(a, b, c);
+    _ = |nat|::sub_self(rat_cross_positive(lhs, rhs));
+    _ = |nat|::mul_zero_right(precision);
+    _ = |nat|::sub_zero_left(|nat|::mul(|nat|::Nat::Zero, |nat|::mul(lhs.den, rhs.den)));
+}
+
+machine rat_within_congr_right(
+    p: Rat,
+    q: Rat,
+    q2: Rat,
+    bound: |nat|::Nat,
+    precision: |nat|::Nat
+)
+    requires |proof|::Identity::<Rat>(q, q2), |proof|::Identity::<|nat|::Nat>(rat_within(p, q2, bound, precision), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(rat_within(p, q, bound, precision), |nat|::Nat::Zero)
+{
+}
+
+machine rat_within_of_zero_gap_right(
+    p: Rat,
+    mid: Rat,
+    q: Rat,
+    bound: |nat|::Nat,
+    precision: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::one(), mid.den), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(rat_within(p, mid, bound, precision), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(rat_within(mid, q, |nat|::Nat::Zero, precision), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(rat_within(p, q, bound, precision), |nat|::Nat::Zero)
+{
+    rat_within_triangle(p, mid, q, bound, |nat|::Nat::Zero, precision);
+    |nat|::add_zero_right(bound);
+}
+
+machine rat_within_two_plus_two(
+    p: Rat,
+    mid: Rat,
+    q: Rat,
+    precision: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::one(), mid.den), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(rat_within(p, mid, |nat|::two(), precision), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(rat_within(mid, q, |nat|::two(), precision), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(rat_within(p, q, |nat|::four(), precision), |nat|::Nat::Zero)
+{
+    rat_within_triangle(p, mid, q, |nat|::two(), |nat|::two(), precision);
+}
+
+machine rat_within_one_of_double_ge_factorization(
+    j: |nat|::Nat,
+    m: |nat|::Nat,
+    target: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::mul(|nat|::add(j, m), target), |nat|::two()), |nat|::add(|nat|::mul(|nat|::mul(|nat|::two(), target), j), |nat|::mul(|nat|::mul(|nat|::two(), target), m))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::mul(|nat|::one(), |nat|::mul(j, m)), |nat|::two()), |nat|::add(|nat|::mul(m, j), |nat|::mul(j, m)))
+{
+    _ = |nat|::mul_one_left(|nat|::mul(j, m));
+    |nat|::mul_comm(|nat|::mul(j, m), |nat|::two());
+    |nat|::add_zero_right(|nat|::mul(j, m));
+    |nat|::mul_comm(j, m);
+}
+
+// From regularity |p - q| <= 1/j + 1/m, whenever 2*target <= j and 2*target <= m
+// with 1 <= target, we have |p - q| <= 1/target.
+machine rat_within_one_of_double_ge(
+    p: Rat,
+    q: Rat,
+    j: |nat|::Nat,
+    m: |nat|::Nat,
+    target: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::one(), target), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::mul(|nat|::two(), target), j), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::mul(|nat|::two(), target), m), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(rat_within(p, q, |nat|::add(j, m), |nat|::mul(j, m)), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(rat_within(p, q, |nat|::one(), target), |nat|::Nat::Zero)
+{
+    let two_target: |nat|::Nat = |nat|::mul(|nat|::two(), target);
+    _ = |nat_metric|::le_add_right_self(target, |nat|::add(target, |nat|::Nat::Zero));
+    _ = |nat_metric|::le_trans(|nat|::one(), target, two_target);
+    _ = |nat_metric|::le_trans(|nat|::one(), two_target, j);
+    _ = |nat_metric|::le_trans(|nat|::one(), two_target, m);
+    |nat_metric|::one_le_mul(j, m);
+    _ = |nat_metric|::mul_le_mul_right(two_target, m, j);
+    _ = |nat_metric|::mul_le_mul_right(two_target, j, m);
+    |nat_metric|::add_le_add(|nat|::mul(two_target, j), |nat|::mul(m, j), |nat|::mul(two_target, m), |nat|::mul(j, m));
+    rat_within_one_of_double_ge_factorization(j, m, target);
+    _ = |nat|::le_one_succ(|nat|::one());
+    _ = |nat_metric|::mul_le_cancel_right(|nat|::mul(|nat|::add(j, m), target), |nat|::mul(|nat|::one(), |nat|::mul(j, m)), |nat|::two());
+    rat_within_compare(p, q, |nat|::add(j, m), |nat|::mul(j, m), |nat|::one(), target);
+}
+
+machine rat_within_mul_half_factorization(
+    bound: |nat|::Nat,
+    target: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(bound, |nat|::add(|nat|::one(), |nat|::one())), |nat|::mul(|nat|::one(), |nat|::mul(|nat|::two(), bound))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::two(), |nat|::mul(bound, target)), |nat|::mul(target, |nat|::mul(|nat|::two(), bound)))
+{
+    _ = |nat|::mul_one_left(|nat|::mul(|nat|::two(), bound));
+    |nat|::mul_comm(bound, |nat|::two());
+}
+
+// |p| <= K, |q2| <= K, |p - p2| <= 1/(2 K target), |q - q2| <= 1/(2 K target)
+// implies |p*q - p2*q2| <= 1/target.
+machine rat_within_mul_half(
+    p: Rat,
+    p2: Rat,
+    q: Rat,
+    q2: Rat,
+    bound: |nat|::Nat,
+    target: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::one(), bound), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(rat_bounded(p, bound), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(rat_bounded(q2, bound), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(rat_within(p, p2, |nat|::one(), |nat|::mul(|nat|::two(), |nat|::mul(bound, target))), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(rat_within(q, q2, |nat|::one(), |nat|::mul(|nat|::two(), |nat|::mul(bound, target))), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(rat_within(rat_mul(p, q), rat_mul(p2, q2), |nat|::one(), target), |nat|::Nat::Zero)
+{
+    let fine: |nat|::Nat = |nat|::mul(|nat|::two(), |nat|::mul(bound, target));
+    rat_within_mul(p, p2, q, q2, bound, |nat|::one(), |nat|::one(), fine);
+    rat_within_mul_half_factorization(bound, target);
+    _ = |nat|::le_one_succ(|nat|::one());
+    |nat_metric|::one_le_mul(|nat|::two(), bound);
+    rat_within_unscale(rat_mul(p, q), rat_mul(p2, q2), |nat|::one(), target, |nat|::mul(|nat|::two(), bound));
+}
+
+machine rat_within_mul_unit_factorization(
+    bound: |nat|::Nat,
+    target: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(bound, |nat|::add(|nat|::one(), |nat|::one())), |nat|::mul(|nat|::two(), bound)), |proof|::Identity::<|nat|::Nat>(|nat|::mul(bound, target), |nat|::mul(target, bound))
+{
+    |nat|::mul_comm(bound, |nat|::two());
+}
+
+// |p| <= K, |q2| <= K, |p - p2| <= 1/(K target), |q - q2| <= 1/(K target)
+// implies |p*q - p2*q2| <= 2/target.
+machine rat_within_mul_unit(
+    p: Rat,
+    p2: Rat,
+    q: Rat,
+    q2: Rat,
+    bound: |nat|::Nat,
+    target: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::one(), bound), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(rat_bounded(p, bound), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(rat_bounded(q2, bound), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(rat_within(p, p2, |nat|::one(), |nat|::mul(bound, target)), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(rat_within(q, q2, |nat|::one(), |nat|::mul(bound, target)), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(rat_within(rat_mul(p, q), rat_mul(p2, q2), |nat|::two(), target), |nat|::Nat::Zero)
+{
+    let fine: |nat|::Nat = |nat|::mul(bound, target);
+    rat_within_mul(p, p2, q, q2, bound, |nat|::one(), |nat|::one(), fine);
+    rat_within_mul_unit_factorization(bound, target);
+    rat_within_unscale(rat_mul(p, q), rat_mul(p2, q2), |nat|::two(), target, bound);
+}
+
+machine rat_within_add_halves_factorization(
+    target: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(|nat|::one(), |nat|::one()), |nat|::mul(|nat|::one(), |nat|::two())), |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::two(), target), |nat|::mul(target, |nat|::two()))
+{
+}
+
+// |p - p2| <= 1/(2*target) and |q - q2| <= 1/(2*target) give |(p+q)-(p2+q2)| <= 1/target.
+machine rat_within_add_halves(
+    p: Rat,
+    p2: Rat,
+    q: Rat,
+    q2: Rat,
+    target: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(rat_within(p, p2, |nat|::one(), |nat|::mul(|nat|::two(), target)), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(rat_within(q, q2, |nat|::one(), |nat|::mul(|nat|::two(), target)), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(rat_within(rat_add(p, q), rat_add(p2, q2), |nat|::one(), target), |nat|::Nat::Zero)
+{
+    rat_within_add(p, p2, q, q2, |nat|::one(), |nat|::one(), |nat|::mul(|nat|::two(), target));
+    rat_within_add_halves_factorization(target);
+    _ = |nat|::le_one_succ(|nat|::one());
+    rat_within_unscale(rat_add(p, q), rat_add(p2, q2), |nat|::one(), target, |nat|::two());
+}
+
+// |p - p2| <= 1/target and |q - q2| <= 1/target give |(p+q)-(p2+q2)| <= 2/target.
+machine rat_within_add_ones(
+    p: Rat,
+    p2: Rat,
+    q: Rat,
+    q2: Rat,
+    target: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(rat_within(p, p2, |nat|::one(), target), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(rat_within(q, q2, |nat|::one(), target), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(rat_within(rat_add(p, q), rat_add(p2, q2), |nat|::two(), target), |nat|::Nat::Zero)
+{
+    rat_within_add(p, p2, q, q2, |nat|::one(), |nat|::one(), target);
+}

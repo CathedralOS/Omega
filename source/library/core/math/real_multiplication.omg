@@ -55,6 +55,21 @@ machine bounded(
     widen(value, first_size(input), ceiling);
 }
 
+public machine bounded_from_witness(
+    input: |cauchy|::Samples,
+    ceiling: |nat|::Nat,
+    index: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::one(), |cauchy|::sample(input, |nat|::one()).den), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|rat|::rat_within(|cauchy|::sample(input, next(index)), |cauchy|::sample(input, |nat|::one()), |nat|::add(next(index), |nat|::one()), |nat|::mul(next(index), |nat|::one())), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(first_size(input), ceiling), |nat|::zero())
+    ensures |proof|::Identity::<|nat|::Nat>(|rat|::rat_bounded(|cauchy|::sample(input, next(index)), next(next(ceiling))), |nat|::zero())
+{
+    let first: |rat|::Rat = |cauchy|::sample(input, |nat|::one());
+    let value: |rat|::Rat = |cauchy|::sample(input, next(index));
+    _ = |nat|::le_one_succ(index);
+    |rat|::regular_bounded_at(value, first, next(index));
+    widen(value, first_size(input), ceiling);
+}
+
 machine widen(
     value: |rat|::Rat,
     size: |nat|::Nat,
