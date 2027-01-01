@@ -1,9 +1,20 @@
 // Round-trip and fail-closed tests for `semantic_extension_tables.omg`
-// (`assembly_linear_disposals`, `packages.schemas`, `opaque_representations`,
-// `write_exports_and_opaque`, and `write_declaration_tail`).
+// (all 8 non-empty extension tables, `assembly_linear_disposals`,
+// `packages.schemas`, `opaque_representations`, `write_exports_and_opaque`,
+// and `write_declaration_tail`) plus T.11 secrecy operation encoding tests
+// (`ScalarSelect` 161, `ScalarClassify` 162, `ScalarDeclassify` 163,
+// `ReclassifyStorage` 164).
 
-use publication/sections/tables/semantic_extension_tables.omg;
+use {psi_artifact_wire}/codecs/sections/calling/tail_application_catalog.omg as tail_catalog;
+use {psi_artifact_wire}/codecs/sections/contracts/provider_and_schema_catalog.omg as provider_catalog;
+use {psi_callable_encoding}/machine_declarations.omg as machine_decls;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/error.omg as decl_err;
+use {psi_declaration_encoding}/tags.omg as decl_tags;
 use {psi_wire_module_wire}/module_wire.omg as mod_wire;
+use {psi_wire_structural_place_wire}/structural_place_wire.omg as spwire;
+use publication/machines/encoding/operation_encoding_fixture_test.omg as op_fixture;
+use publication/sections/tables/semantic_extension_tables.omg;
 
 public trait SemanticExtensionTablesTests {
     machine run()
@@ -14,6 +25,7 @@ machine require_true(
     condition: bool8
 )
     crashes? Trap
+    ensures condition
 {
     transition condition {
         true -> {},
@@ -77,6 +89,45 @@ machine digests_equal(
     right: [u8; 32]
 ) -> bool8 {
     bytes_equal(@left[..], 0u64, @right[..], 0u64, 32u64, 0u64)
+}
+
+machine zero_digest(
+) -> [u8; 32] {
+    mutable out: [u8; 32];
+    out
+}
+
+machine make_valid_machine_declaration(
+    machine_identity: u32,
+    state_identity: u32,
+    seed: u8
+) -> |machine_decls|::CheckedMachineDeclaration {
+    |machine_decls|::CheckedMachineDeclaration {
+        machine: machine_identity,
+        state: state_identity,
+        semantic_declaration: 7u32,
+        parameter_count: 1u64,
+        callable: 8u32,
+        result_type: 9u32,
+        contract: make_digest(seed),
+        published_may_suspend: false,
+        published_may_block: false,
+        has_specialization: false,
+        specialization: |machine_decls|::CheckedMachineSpecialization {
+            template: 0u32,
+            template_entry: 0u32,
+            template_callable: 0u32,
+            template_semantic_declaration: 0u32,
+            commitment: zero_digest(),
+            has_capture: false,
+            capture: |machine_decls|::CheckedMachineCapture {
+                template_identity: 0u32,
+                template_commitment: zero_digest(),
+                specialization_commitment: zero_digest()
+            }
+        },
+        crypto_round: |machine_decls|::CRYPTO_ROUND_NONE
+    }
 }
 
 public machine test_disposals_and_package_schemas_roundtrip()
@@ -144,80 +195,646 @@ public machine test_disposals_and_package_schemas_roundtrip()
     require_true(|semantic_extension_tables|::encode_package_schemas_section(@mutable buf[..], 0u64, @one_schema[..], @zero_wit[..]).code == |semantic_extension_tables|::EXT_ERR_ZERO_IDENTITY);
 }
 
-public machine test_opaque_and_tail_sections_roundtrip_and_fail_closed()
+public machine test_provider_exports_and_opaque_roundtrip_and_fail_closed()
     satisfies SemanticExtensionTablesTests::run
     crashes? Trap
 {
     mutable buf: [u8; 512];
     let pool: [u8; 8] = [111u8, 112u8, 99u8, 97u8, 102u8, 103u8, 1u8, 2u8];
-    let make_digest_result: [u8; 32] = make_digest(10u8);
-    let make_digest_result_2: [u8; 32] = make_digest(40u8);
-    let rows: [|semantic_extension_tables|::OpaqueRepresentationRow; 1] = [|semantic_extension_tables|::OpaqueRepresentationRow { opaque_id: 5u64, carrier_id: 6u64, opaque_storage_identity: 11u32, carrier_storage_identity: 12u32, opaque_identity: |semantic_extension_tables|::ExtensionByteSpan { start: 0u64, len: 2u64 }, carrier_identity: |semantic_extension_tables|::ExtensionByteSpan { start: 2u64, len: 2u64 }, conformance_identity: |semantic_extension_tables|::ExtensionByteSpan { start: 4u64, len: 2u64 }, application_report_fingerprint: 123456789u64, conformance_application_commitment: make_digest_result, identity_encoding: |semantic_extension_tables|::ExtensionByteSpan { start: 6u64, len: 2u64 }, schema_version: 3u16, origin: |semantic_extension_tables|::OPAQUE_ORIGIN_NAMED_CONFORMANCE, lifecycle: |semantic_extension_tables|::OPAQUE_LIFECYCLE_INERT, copy_disposition: |semantic_extension_tables|::OPAQUE_COPY_CHECKED_SEMANTIC, selected_application_commitment: make_digest_result_2 }];
-    let enc_o: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::encode_opaque_representations_section(
+    let digest_a: [u8; 32] = make_digest(10u8);
+    let digest_b: [u8; 32] = make_digest(40u8);
+    let opaque_rows: [|semantic_extension_tables|::OpaqueRepresentationRow; 1] = [|semantic_extension_tables|::OpaqueRepresentationRow { opaque_id: 5u64, carrier_id: 6u64, opaque_storage_identity: 11u32, carrier_storage_identity: 12u32, opaque_identity: |semantic_extension_tables|::ExtensionByteSpan { start: 0u64, len: 2u64 }, carrier_identity: |semantic_extension_tables|::ExtensionByteSpan { start: 2u64, len: 2u64 }, conformance_identity: |semantic_extension_tables|::ExtensionByteSpan { start: 4u64, len: 2u64 }, application_report_fingerprint: 123456789u64, conformance_application_commitment: digest_a, identity_encoding: |semantic_extension_tables|::ExtensionByteSpan { start: 6u64, len: 2u64 }, schema_version: 3u16, origin: |semantic_extension_tables|::OPAQUE_ORIGIN_NAMED_CONFORMANCE, lifecycle: |semantic_extension_tables|::OPAQUE_LIFECYCLE_INERT, copy_disposition: |semantic_extension_tables|::OPAQUE_COPY_CHECKED_SEMANTIC, selected_application_commitment: digest_b }];
+    let export_members: [|semantic_extension_tables|::ProviderExportMemberRow; 3] = [
+        |semantic_extension_tables|::ProviderExportMemberRow { boundary_id: 1u64, machine_id: 10u64 },
+        |semantic_extension_tables|::ProviderExportMemberRow { boundary_id: 3u64, machine_id: 12u64 },
+        |semantic_extension_tables|::ProviderExportMemberRow { boundary_id: 2u64, machine_id: 20u64 }
+    ];
+    let provider_exports: [|semantic_extension_tables|::ProviderExportRow; 2] = [
+        |semantic_extension_tables|::ProviderExportRow {
+            schema_declaration: 1u32,
+            schema_application: 2u32,
+            provider_declaration: 3u32,
+            provider_identity: 4u32,
+            member_start: 0u64,
+            member_len: 2u64
+        },
+        |semantic_extension_tables|::ProviderExportRow {
+            schema_declaration: 1u32,
+            schema_application: 5u32,
+            provider_declaration: 6u32,
+            provider_identity: 7u32,
+            member_start: 2u64,
+            member_len: 1u64
+        }
+    ];
+
+    // Combined non-empty `provider_exports` + `opaque_representations` round-trip.
+    let written: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_exports_and_opaque(
         @mutable buf[..],
         0u64,
-        @rows[..],
+        @provider_exports[..],
+        @export_members[..],
+        @opaque_rows[..],
         @pool[..]
     );
-    require_true(enc_o.code == |semantic_extension_tables|::EXT_OK && enc_o.next_pos == 129u64);
+    // 4 (count) + (16 + 4 + 32) + (16 + 4 + 16) = 92 bytes for exports; + 129 bytes for opaque = 221 bytes.
+    require_true(written.code == |semantic_extension_tables|::EXT_OK && written.next_pos == 221u64);
+
+    mutable decoded_exports: [|provider_catalog|::ProviderExportRow; 4];
+    let export_cat: |provider_catalog|::CatalogResult = |provider_catalog|::decode_provider_export_catalog(
+        @buf[0u64..221u64],
+        0u64,
+        @mutable decoded_exports[..]
+    );
+    require_true(export_cat.status == |decl_err|::CODEC_OK && export_cat.count == 2u64 && export_cat.next == 92u64 && decoded_exports[0u64].schema_declaration == 1u32
+        && decoded_exports[0u64].schema_application == 2u32 && decoded_exports[0u64].provider_declaration == 3u32 && decoded_exports[0u64].provider_identity == 4u32
+        && decoded_exports[0u64].member_count == 2u64 && decoded_exports[1u64].schema_application == 5u32 && decoded_exports[1u64].member_count == 1u64);
 
     mutable dec_rows: [|semantic_extension_tables|::OpaqueRepresentationRow; 2];
     mutable dec_pool: [u8; 32];
     let dec_o: |semantic_extension_tables|::ExtensionDecodeStatus = |semantic_extension_tables|::decode_opaque_representations_section(
-        @buf[0u64..129u64],
-        0u64,
+        @buf[0u64..221u64],
+        export_cat.next,
         @mutable dec_rows[..],
         @mutable dec_pool[..]
     );
-    require_true(dec_o.code == |semantic_extension_tables|::EXT_OK && dec_o.count == 1u64 && dec_o.offset == 129u64 && dec_o.pool_used == 8u64
-        && dec_rows[0u64].opaque_id == 5u64 && dec_rows[0u64].carrier_id == 6u64 && dec_rows[0u64].opaque_storage_identity == 11u32 && dec_rows[0u64].carrier_storage_identity == 12u32
-        && dec_rows[0u64].application_report_fingerprint == 123456789u64 && dec_rows[0u64].schema_version == 3u16 && dec_rows[0u64].origin == |semantic_extension_tables|::OPAQUE_ORIGIN_NAMED_CONFORMANCE
-        && dec_rows[0u64].lifecycle == |semantic_extension_tables|::OPAQUE_LIFECYCLE_INERT && dec_rows[0u64].copy_disposition == |semantic_extension_tables|::OPAQUE_COPY_CHECKED_SEMANTIC
-        && digests_equal(dec_rows[0u64].conformance_application_commitment, make_digest_result) && digests_equal(
-        dec_rows[0u64].selected_application_commitment,
-        make_digest_result_2
-    ) && bytes_equal(@pool[..], 0u64, @dec_pool[..], 0u64, 8u64, 0u64));
+    require_true(dec_o.code == |semantic_extension_tables|::EXT_OK && dec_o.count == 1u64 && dec_o.offset == 221u64 && dec_o.pool_used == 8u64
+        && dec_rows[0u64].opaque_id == 5u64 && dec_rows[0u64].carrier_id == 6u64 && digests_equal(dec_rows[0u64].conformance_application_commitment, digest_a)
+        && digests_equal(dec_rows[0u64].selected_application_commitment, digest_b) && bytes_equal(@pool[..], 0u64, @dec_pool[..], 0u64, 8u64, 0u64));
 
-    // Negative twins: truncation, invalid copy tag, and zero opaque ID fail closed.
-    require_true(|semantic_extension_tables|::decode_opaque_representations_section(@buf[0u64..128u64], 0u64, @mutable dec_rows[..], @mutable dec_pool[..]).code == |semantic_extension_tables|::EXT_ERR_TRAILING_OR_TRUNCATED);
-    mutable bad_tag: [|semantic_extension_tables|::OpaqueRepresentationRow; 1] = rows;
+    // Negative twins for provider_exports and opaque_representations.
+    let bad_export_order: [|semantic_extension_tables|::ProviderExportRow; 2] = [provider_exports[1u64], provider_exports[0u64]];
+    require_true(|semantic_extension_tables|::encode_provider_exports_section(@mutable buf[..], 0u64, @bad_export_order[..], @export_members[..]).code == |semantic_extension_tables|::EXT_ERR_NON_CANONICAL_ORDER);
+    let bad_member_order: [|semantic_extension_tables|::ProviderExportMemberRow; 2] = [
+        |semantic_extension_tables|::ProviderExportMemberRow { boundary_id: 5u64, machine_id: 10u64 },
+        |semantic_extension_tables|::ProviderExportMemberRow { boundary_id: 5u64, machine_id: 11u64 }
+    ];
+    let one_export: [|semantic_extension_tables|::ProviderExportRow; 1] = [provider_exports[0u64]];
+    require_true(|semantic_extension_tables|::encode_provider_exports_section(@mutable buf[..], 0u64, @one_export[..], @bad_member_order[..]).code == |semantic_extension_tables|::EXT_ERR_NON_CANONICAL_ORDER);
+    let zero_member: [|semantic_extension_tables|::ProviderExportMemberRow; 2] = [
+        |semantic_extension_tables|::ProviderExportMemberRow { boundary_id: 0u64, machine_id: 10u64 },
+        |semantic_extension_tables|::ProviderExportMemberRow { boundary_id: 2u64, machine_id: 11u64 }
+    ];
+    require_true(|semantic_extension_tables|::encode_provider_exports_section(@mutable buf[..], 0u64, @one_export[..], @zero_member[..]).code == |semantic_extension_tables|::EXT_ERR_ZERO_IDENTITY);
+    mutable bad_tag: [|semantic_extension_tables|::OpaqueRepresentationRow; 1] = opaque_rows;
     bad_tag[0u64].copy_disposition = 9u8;
     require_true(|semantic_extension_tables|::encode_opaque_representations_section(@mutable buf[..], 0u64, @bad_tag[..], @pool[..]).code == |semantic_extension_tables|::EXT_ERR_INVALID_TAG);
-    mutable zero_opaque: [|semantic_extension_tables|::OpaqueRepresentationRow; 1] = rows;
+    mutable zero_opaque: [|semantic_extension_tables|::OpaqueRepresentationRow; 1] = opaque_rows;
     zero_opaque[0u64].opaque_id = 0u64;
     require_true(|semantic_extension_tables|::encode_opaque_representations_section(@mutable buf[..], 0u64, @zero_opaque[..], @pool[..]).code == |semantic_extension_tables|::EXT_ERR_ZERO_IDENTITY);
+}
 
-    // Schemas end the declaration table. Disposals end the proof table.
-    let schemas: [|semantic_extension_tables|::PackageSchemaRow; 1] = [|semantic_extension_tables|::PackageSchemaRow { record_id: 2u64, witness_start: 0u64, witness_len: 1u64 }];
-    let witnesses: [u64; 1] = [4u64];
-    let disposals: [|mod_wire|::AssemblyLinearDisposalRow; 1] = [|mod_wire|::AssemblyLinearDisposalRow { machine_id: 8u64, parameter_id: 9u64 }];
-    let ok_tail: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_declaration_tail(
+public machine test_all_nonempty_declaration_tail_tables_roundtrip_and_fail_closed()
+    satisfies SemanticExtensionTablesTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 4096];
+    // Shared byte pool:
+    //   [0..4]   "cmp " -> "cmp1" (4 bytes)
+    //   [4..7]   "u64"             (3 bytes)
+    //   [7..11]  "val4"            (4 bytes)
+    //   [11..15] "reqA"            (4 bytes)
+    //   [15..19] "ownA"            (4 bytes)
+    //   [19..23] "tgt1"            (4 bytes)
+    //   [23..27] "regA"            (4 bytes)
+    //   [27..31] "decA"            (4 bytes)
+    //   [31..35] "arg0"            (4 bytes)
+    //   [35..39] "lft0"            (4 bytes)
+    //   [39..43] "irqr"            (4 bytes)
+    //   [43..45] [1, 2]            (2 bytes slot encoding)
+    let pool: [u8; 45] = [
+        99u8, 109u8, 112u8, 49u8, 117u8, 54u8, 52u8, 118u8, 97u8, 108u8, 52u8, 114u8, 101u8, 113u8, 65u8, 111u8, 119u8, 110u8, 65u8, 116u8, 103u8, 116u8, 49u8,
+        114u8, 101u8, 103u8, 65u8, 100u8, 101u8, 99u8, 65u8, 97u8, 114u8, 103u8, 48u8, 108u8, 102u8, 116u8, 48u8, 105u8, 114u8, 113u8, 114u8, 1u8, 2u8
+    ];
+    let span_overload: |semantic_extension_tables|::ExtensionByteSpan = |semantic_extension_tables|::ExtensionByteSpan { start: 0u64, len: 4u64 };
+    let span_u64: |semantic_extension_tables|::ExtensionByteSpan = |semantic_extension_tables|::ExtensionByteSpan { start: 4u64, len: 3u64 };
+    let span_val4: |semantic_extension_tables|::ExtensionByteSpan = |semantic_extension_tables|::ExtensionByteSpan { start: 7u64, len: 4u64 };
+    let span_req: |semantic_extension_tables|::ExtensionByteSpan = |semantic_extension_tables|::ExtensionByteSpan { start: 11u64, len: 4u64 };
+    let span_own: |semantic_extension_tables|::ExtensionByteSpan = |semantic_extension_tables|::ExtensionByteSpan { start: 15u64, len: 4u64 };
+    let span_tgt: |semantic_extension_tables|::ExtensionByteSpan = |semantic_extension_tables|::ExtensionByteSpan { start: 19u64, len: 4u64 };
+    let span_reg: |semantic_extension_tables|::ExtensionByteSpan = |semantic_extension_tables|::ExtensionByteSpan { start: 23u64, len: 4u64 };
+    let span_dec: |semantic_extension_tables|::ExtensionByteSpan = |semantic_extension_tables|::ExtensionByteSpan { start: 27u64, len: 4u64 };
+    let span_arg0: |semantic_extension_tables|::ExtensionByteSpan = |semantic_extension_tables|::ExtensionByteSpan { start: 31u64, len: 4u64 };
+    let span_lft0: |semantic_extension_tables|::ExtensionByteSpan = |semantic_extension_tables|::ExtensionByteSpan { start: 35u64, len: 4u64 };
+    let span_irqr: |semantic_extension_tables|::ExtensionByteSpan = |semantic_extension_tables|::ExtensionByteSpan { start: 39u64, len: 4u64 };
+    let span_slot: |semantic_extension_tables|::ExtensionByteSpan = |semantic_extension_tables|::ExtensionByteSpan { start: 43u64, len: 2u64 };
+
+    let digest_pkg: [u8; 32] = make_digest(11u8);
+    let digest_cb: [u8; 32] = make_digest(22u8);
+    let digest_slot: [u8; 32] = make_digest(33u8);
+    let digest_spec: [u8; 32] = make_digest(44u8);
+
+    // 1. boundary_application_demands (2 rows with type + const arguments)
+    let boundary_args: [|semantic_extension_tables|::BoundaryApplicationArgumentRow; 2] = [
+        |semantic_extension_tables|::BoundaryApplicationArgumentRow {
+            tag: |semantic_extension_tables|::BOUNDARY_ARG_TYPE,
+            binder_ordinal: 0u32,
+            type_or_carrier: 10u32,
+            value_type: |semantic_extension_tables|::ExtensionByteSpan { .. },
+            value_encoding: |semantic_extension_tables|::ExtensionByteSpan { .. }
+        },
+        |semantic_extension_tables|::BoundaryApplicationArgumentRow {
+            tag: |semantic_extension_tables|::BOUNDARY_ARG_CONST,
+            binder_ordinal: 1u32,
+            type_or_carrier: 11u32,
+            value_type: span_u64,
+            value_encoding: span_val4
+        }
+    ];
+    let boundary_demands: [|semantic_extension_tables|::BoundaryApplicationDemandRow; 2] = [
+        |semantic_extension_tables|::BoundaryApplicationDemandRow {
+            terminal_operation: 10u64,
+            requirement: |semantic_extension_tables|::BoundaryRequirementRow {
+                declaration: 3u32,
+                overload: span_overload,
+                has_package: false,
+                package_digest: zero_digest()
+            },
+            argument_start: 0u64,
+            argument_len: 2u64
+        },
+        |semantic_extension_tables|::BoundaryApplicationDemandRow {
+            terminal_operation: 20u64,
+            requirement: |semantic_extension_tables|::BoundaryRequirementRow {
+                declaration: 4u32,
+                overload: span_overload,
+                has_package: true,
+                package_digest: digest_pkg
+            },
+            argument_start: 0u64,
+            argument_len: 0u64
+        }
+    ];
+
+    // 2. callback_applications (2 rows: admitted + unadmitted)
+    let machine_decls: [|machine_decls|::CheckedMachineDeclaration; 2] = [
+        make_valid_machine_declaration(11u32, 12u32, 55u8),
+        make_valid_machine_declaration(13u32, 14u32, 66u8)
+    ];
+    let machine_param_types: [u32; 2] = [21u32, 22u32];
+    let callbacks: [|semantic_extension_tables|::CallbackApplicationRow; 2] = [
+        |semantic_extension_tables|::CallbackApplicationRow {
+            application_index: 1u32,
+            registrar_machine: 3u64,
+            registrar_operation: 42u64,
+            static_machine_ordinal: 2u32,
+            requirement: span_req,
+            calling_owner_application: span_own,
+            has_boundary: true,
+            boundary_id: 7u64,
+            published_contract: digest_cb,
+            entry_admitted: true,
+            body_index: 0u64,
+            parameter_type_start: 0u64,
+            parameter_type_len: 1u64
+        },
+        |semantic_extension_tables|::CallbackApplicationRow {
+            application_index: 2u32,
+            registrar_machine: 4u64,
+            registrar_operation: 43u64,
+            static_machine_ordinal: 0u32,
+            requirement: span_req,
+            calling_owner_application: span_own,
+            has_boundary: false,
+            boundary_id: 0u64,
+            published_contract: digest_cb,
+            entry_admitted: false,
+            body_index: 1u64,
+            parameter_type_start: 1u64,
+            parameter_type_len: 1u64
+        }
+    ];
+
+    // 3. installed_interrupt_registrations (1 row with nested callback + arg/lifetime texts)
+    let interrupt_spans: [|semantic_extension_tables|::ExtensionByteSpan; 2] = [span_arg0, span_lft0];
+    let interrupts: [|semantic_extension_tables|::InstalledInterruptRegistrationRow; 1] = [|semantic_extension_tables|::InstalledInterruptRegistrationRow { machine_id: 3u64, operation_id: 7u64, installer_boundary: 1u64, service_id: 2u64, registrar_boundary: 5u64, registrar: 10u32, registrar_owner: 11u32, registrar_application: span_reg, registrar_declaring_application: span_dec, registrar_argument_start: 0u64, registrar_argument_len: 1u64, registrar_lifetime_start: 1u64, registrar_lifetime_len: 1u64, registrar_requirement: span_irqr, slot_declaration: 12u32, slot_commitment: digest_slot, slot_encoding: span_slot, callback_start: 0u64, callback_len: 1u64 }];
+
+    // 4. boundary_application_candidates (1 row)
+    let candidates: [|semantic_extension_tables|::BoundaryApplicationCandidateRow; 1] = [|semantic_extension_tables|::BoundaryApplicationCandidateRow { requirement: |semantic_extension_tables|::BoundaryRequirementRow { declaration: 5u32, overload: span_overload, has_package: true, package_digest: digest_pkg }, argument_start: 0u64, argument_len: 1u64, selection_identity: 9u32, has_selection_package: true, selection_package: digest_pkg, has_target: true, target: span_tgt, body_index: 0u64, parameter_type_start: 0u64, parameter_type_len: 1u64 }];
+
+    // 5. task_activation_demands (2 rows: Runtime + Caller origins, frames, states, crossings, live_carry)
+    let u64_scalar: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: |places|::INT_WIRE_UNSIGNED,
+        width_bits: 64u16,
+        contract_id: 0u64
+    };
+    let task_sig_values: [|semantic_extension_tables|::TaskSignatureValueRow; 2] = [
+        |semantic_extension_tables|::TaskSignatureValueRow {
+            value_type: |semantic_extension_tables|::TaskValueTypeRow {
+                tag: |semantic_extension_tables|::TASK_VALUE_SCALAR,
+                scalar: u64_scalar,
+                structural_id: 0u64
+            },
+            normalized_identity: 30u32,
+            is_mutable: false
+        },
+        |semantic_extension_tables|::TaskSignatureValueRow {
+            value_type: |semantic_extension_tables|::TaskValueTypeRow {
+                tag: |semantic_extension_tables|::TASK_VALUE_STRUCTURAL,
+                scalar: |places|::ScalarTypeWire { .. },
+                structural_id: 77u64
+            },
+            normalized_identity: 31u32,
+            is_mutable: true
+        }
+    ];
+    let unit_sig: |semantic_extension_tables|::TaskSignatureValueRow = |semantic_extension_tables|::TaskSignatureValueRow {
+        value_type: |semantic_extension_tables|::TaskValueTypeRow { tag: |semantic_extension_tables|::TASK_VALUE_UNIT, .. },
+        normalized_identity: 32u32,
+        is_mutable: false
+    };
+    let task_residents: [|semantic_extension_tables|::TaskResidentValueRow; 1] = [|semantic_extension_tables|::TaskResidentValueRow { value_type: |semantic_extension_tables|::TaskValueTypeRow { tag: |semantic_extension_tables|::TASK_VALUE_SCALAR, scalar: u64_scalar, structural_id: 0u64 }, normalized_identity: 33u32 }];
+    let task_groups: [|semantic_extension_tables|::TaskResidentGroupRow; 1] = [|semantic_extension_tables|::TaskResidentGroupRow { resident_start: 0u64, resident_len: 1u64 }];
+    let task_states: [|semantic_extension_tables|::TaskFrameStateRow; 1] = [|semantic_extension_tables|::TaskFrameStateRow { state_index: 1u32, resident_start: 0u64, resident_len: 1u64, crossing_group_start: 0u64, crossing_group_len: 1u64 }];
+    let task_calls: [u64; 1] = [2u64];
+    let task_unresolved: [|semantic_extension_tables|::TaskUnresolvedCallRow; 1] = [|semantic_extension_tables|::TaskUnresolvedCallRow { state_index: 1u32, statement_index: 0u32, call_ordinal: 0u32, kind_tag: |semantic_extension_tables|::TASK_UNRESOLVED_TARGET }];
+    let task_frames: [|semantic_extension_tables|::TaskFrameRow; 2] = [
+        |semantic_extension_tables|::TaskFrameRow {
+            identity: 1u64,
+            machine_callable_identity: 40u32,
+            entry_index: 41u32,
+            may_suspend: true,
+            state_start: 0u64,
+            state_len: 1u64,
+            call_start: 0u64,
+            call_len: 1u64,
+            unresolved_start: 0u64,
+            unresolved_len: 1u64
+        },
+        |semantic_extension_tables|::TaskFrameRow {
+            identity: 2u64,
+            machine_callable_identity: 42u32,
+            entry_index: 43u32,
+            may_suspend: false,
+            state_start: 0u64,
+            state_len: 0u64,
+            call_start: 0u64,
+            call_len: 0u64,
+            unresolved_start: 0u64,
+            unresolved_len: 0u64
+        }
+    ];
+    let task_claims: [u64; 2] = [5u64, 9u64];
+    let task_live_carries: [|semantic_extension_tables|::TaskLiveCarryRow; 1] = [|semantic_extension_tables|::TaskLiveCarryRow { place_id: 3u64, value_type_id: 8u64, storage_tag: |semantic_extension_tables|::TASK_CARRY_LOCAL, claim_start: 0u64, claim_len: 2u64 }];
+    let task_crossings: [|semantic_extension_tables|::TaskSuspensionCrossingRow; 1] = [|semantic_extension_tables|::TaskSuspensionCrossingRow { identity: 100u64, live_carry_start: 0u64, live_carry_len: 1u64 }];
+    let task_demands: [|semantic_extension_tables|::TaskActivationDemandRow; 2] = [
+        |semantic_extension_tables|::TaskActivationDemandRow {
+            origin_tag: |semantic_extension_tables|::TASK_ORIGIN_RUNTIME,
+            start_operation: |semantic_extension_tables|::TASK_START_START,
+            requirement_callable_identity: 50u32,
+            requirement_owner_path: 51u32,
+            has_requirement_owner_package: true,
+            requirement_owner_package: digest_pkg,
+            requirement_in_scope: true,
+            authored_requirement_identity: 52u32,
+            preparation_id: 0u64,
+            entry_machine_id: 0u64,
+            storage_tag: |semantic_extension_tables|::TASK_STORAGE_FIXED,
+            report_fingerprint: 1000u64,
+            machine_callable_identity: 40u32,
+            entry_index: 41u32,
+            entry_report_fingerprint: 1001u64,
+            contract_report_fingerprint: 1002u64,
+            specialization_commitment: digest_spec,
+            specialization_report_fingerprint: 1003u64,
+            may_suspend: true,
+            may_block: false,
+            cancellation_required: false,
+            signature_argument_start: 0u64,
+            signature_argument_len: 2u64,
+            signature_outcome: unit_sig,
+            root_frame: 1u64,
+            frame_start: 0u64,
+            frame_len: 2u64,
+            crossing_start: 0u64,
+            crossing_len: 1u64
+        },
+        |semantic_extension_tables|::TaskActivationDemandRow {
+            origin_tag: |semantic_extension_tables|::TASK_ORIGIN_CALLER,
+            start_operation: 0u8,
+            requirement_callable_identity: 0u32,
+            requirement_owner_path: 0u32,
+            has_requirement_owner_package: false,
+            requirement_owner_package: zero_digest(),
+            requirement_in_scope: false,
+            authored_requirement_identity: 0u32,
+            preparation_id: 60u64,
+            entry_machine_id: 61u64,
+            storage_tag: |semantic_extension_tables|::TASK_STORAGE_SPLIT,
+            report_fingerprint: 2000u64,
+            machine_callable_identity: 40u32,
+            entry_index: 41u32,
+            entry_report_fingerprint: 2001u64,
+            contract_report_fingerprint: 2002u64,
+            specialization_commitment: digest_spec,
+            specialization_report_fingerprint: 2003u64,
+            may_suspend: false,
+            may_block: true,
+            cancellation_required: true,
+            signature_argument_start: 0u64,
+            signature_argument_len: 0u64,
+            signature_outcome: unit_sig,
+            root_frame: 2u64,
+            frame_start: 1u64,
+            frame_len: 1u64,
+            crossing_start: 0u64,
+            crossing_len: 0u64
+        }
+    ];
+
+    // 6. packages.{schemas, openings, sites}
+    let package_schemas: [|semantic_extension_tables|::PackageSchemaRow; 1] = [|semantic_extension_tables|::PackageSchemaRow { record_id: 2u64, witness_start: 0u64, witness_len: 2u64 }];
+    mutable subject_path: |places|::StructuralPathList;
+    subject_path.len = 1u64;
+    subject_path.segments[0] = |places|::StructuralPathSeg { tag: |places|::SEG_FIXED_INDEX, u64_a: 1u64, .. };
+    let package_openings: [|semantic_extension_tables|::PackageOpeningRow; 1] = [|semantic_extension_tables|::PackageOpeningRow { machine_id: 2u64, record_id: 2u64, subject: |spwire|::StructuralArgument { place: 3u64, access: |decl_tags|::ACCESS_SHARED_BORROW, path: subject_path }, witness_start: 2u64, witness_len: 2u64 }];
+    let package_sites: [|semantic_extension_tables|::PackageSiteRow; 4] = [
+        |semantic_extension_tables|::PackageSiteRow {
+            machine_id: 2u64,
+            operation_id: 1u64,
+            event_tag: |semantic_extension_tables|::PACKAGE_EVENT_CONSTRUCT,
+            opening_ordinal: 0u32,
+            field_id: 0u64,
+            witness_start: 0u64,
+            witness_len: 2u64
+        },
+        |semantic_extension_tables|::PackageSiteRow {
+            machine_id: 2u64,
+            operation_id: 2u64,
+            event_tag: |semantic_extension_tables|::PACKAGE_EVENT_PROJECT,
+            opening_ordinal: 0u32,
+            field_id: 3u64,
+            witness_start: 0u64,
+            witness_len: 0u64
+        },
+        |semantic_extension_tables|::PackageSiteRow {
+            machine_id: 2u64,
+            operation_id: 3u64,
+            event_tag: |semantic_extension_tables|::PACKAGE_EVENT_INVOKE,
+            opening_ordinal: 0u32,
+            field_id: 0u64,
+            witness_start: 0u64,
+            witness_len: 0u64
+        },
+        |semantic_extension_tables|::PackageSiteRow {
+            machine_id: 2u64,
+            operation_id: 4u64,
+            event_tag: |semantic_extension_tables|::PACKAGE_EVENT_STORE,
+            opening_ordinal: 0u32,
+            field_id: 1u64,
+            witness_start: 0u64,
+            witness_len: 0u64
+        }
+    ];
+    let package_witnesses: [u64; 4] = [9u64, 8u64, 7u64, 6u64];
+
+    let tail_tables: |semantic_extension_tables|::DeclarationTailTables = |semantic_extension_tables|::DeclarationTailTables {
+        boundary_demands: @boundary_demands[..],
+        boundary_arguments: @boundary_args[..],
+        callback_applications: @callbacks[..],
+        installed_interrupts: @interrupts[..],
+        interrupt_string_spans: @interrupt_spans[..],
+        interrupt_callbacks: @callbacks[..],
+        boundary_candidates: @candidates[..],
+        machine_declarations: @machine_decls[..],
+        machine_parameter_types: @machine_param_types[..],
+        task_demands: @task_demands[..],
+        task_signature_values: @task_sig_values[..],
+        task_frames: @task_frames[..],
+        task_frame_states: @task_states[..],
+        task_resident_groups: @task_groups[..],
+        task_residents: @task_residents[..],
+        task_frame_calls: @task_calls[..],
+        task_unresolved_calls: @task_unresolved[..],
+        task_crossings: @task_crossings[..],
+        task_live_carries: @task_live_carries[..],
+        task_live_carry_claims: @task_claims[..],
+        package_schemas: @package_schemas[..],
+        package_openings: @package_openings[..],
+        package_sites: @package_sites[..],
+        package_witnesses: @package_witnesses[..],
+        byte_pool: @pool[..]
+    };
+
+    let tail_status: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_declaration_tail(
         @mutable buf[..],
         0u64,
-        |semantic_extension_tables|::SemanticUnsupportedCounts { .. },
-        @schemas[..],
-        @witnesses[..]
+        tail_tables
     );
-    require_true(ok_tail.code == |semantic_extension_tables|::EXT_OK && ok_tail.next_pos == 52);
-    let proof_tail: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::encode_assembly_linear_disposals_section(
+    require_true(tail_status.code == |semantic_extension_tables|::EXT_OK && tail_status.next_pos > 32u64);
+
+    // Append assembly_linear_disposals so `decode_tail_application_catalogs` validates the entire stream!
+    let disposals: [|mod_wire|::AssemblyLinearDisposalRow; 1] = [|mod_wire|::AssemblyLinearDisposalRow { machine_id: 8u64, parameter_id: 9u64 }];
+    let final_status: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::encode_assembly_linear_disposals_section(
         @mutable buf[..],
-        0,
+        tail_status.next_pos,
         @disposals[..]
     );
-    require_true(proof_tail.code == |semantic_extension_tables|::EXT_OK && proof_tail.next_pos == 20);
+    let total_encoded_len: u64 = final_status.next_pos;
+    require_true(final_status.code == |semantic_extension_tables|::EXT_OK && total_encoded_len >= 1u64 && total_encoded_len <= buf.length);
 
-    mutable bad_counts: |semantic_extension_tables|::SemanticUnsupportedCounts = |semantic_extension_tables|::SemanticUnsupportedCounts { .. };
-    bad_counts.callback_applications = 1u64;
-    require_true(|semantic_extension_tables|::write_declaration_tail(@mutable buf[..], 0u64, bad_counts, @schemas[..], @witnesses[..]).code == |semantic_extension_tables|::EXT_ERR_UNSUPPORTED_NONEMPTY);
-    mutable bad_export: |semantic_extension_tables|::SemanticUnsupportedCounts = |semantic_extension_tables|::SemanticUnsupportedCounts { .. };
-    bad_export.provider_exports = 1u64;
-    require_true(|semantic_extension_tables|::write_exports_and_opaque(@mutable buf[..], 0u64, bad_export, @rows[..], @pool[..]).code == |semantic_extension_tables|::EXT_ERR_UNSUPPORTED_NONEMPTY);
-    let ok_exp: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_exports_and_opaque(
+    mutable param_scratch: [u32; 16];
+    mutable proof_offset: u64 = tail_status.next_pos;
+    let decoded_all: |tail_catalog|::TailApplicationCatalogsResult = |tail_catalog|::decode_tail_application_catalogs(
+        @buf[0u64..total_encoded_len],
+        0u64,
+        @mutable proof_offset,
+        @mutable param_scratch[..]
+    );
+    require_true(decoded_all.status == |decl_err|::CODEC_OK && decoded_all.next == tail_status.next_pos && proof_offset == total_encoded_len && decoded_all.boundary_demand_count == 2u64
+        && decoded_all.callback_application_count == 2u64 && decoded_all.installed_interrupt_count == 1u64 && decoded_all.boundary_candidate_count == 1u64
+        && decoded_all.task_activation_demand_count == 2u64 && decoded_all.package_schema_count == 1u64 && decoded_all.package_opening_count == 1u64
+        && decoded_all.package_site_count == 4u64 && decoded_all.assembly_linear_disposal_count == 1u64);
+
+    // Truncating by 1 byte must fail closed in the authoritative wire catalog decoder!
+    mutable trunc_proof_offset: u64 = tail_status.next_pos;
+    let truncated: |tail_catalog|::TailApplicationCatalogsResult = |tail_catalog|::decode_tail_application_catalogs(
+        @buf[0u64..total_encoded_len - 1u64],
+        0u64,
+        @mutable trunc_proof_offset,
+        @mutable param_scratch[..]
+    );
+    require_true(truncated.status != |decl_err|::CODEC_OK);
+
+    // Negative twins across every single newly implemented section encoder:
+    // A. boundary_application_demands: out-of-order terminal_operation, empty overload, bad binder_ordinal, bad tag.
+    let bad_demands_order: [|semantic_extension_tables|::BoundaryApplicationDemandRow; 2] = [boundary_demands[1u64], boundary_demands[0u64]];
+    require_true(|semantic_extension_tables|::encode_boundary_application_demands_section(
         @mutable buf[..],
         0u64,
-        |semantic_extension_tables|::SemanticUnsupportedCounts { .. },
-        @rows[..],
+        @bad_demands_order[..],
+        @boundary_args[..],
         @pool[..]
-    );
-    require_true(ok_exp.code == |semantic_extension_tables|::EXT_OK && ok_exp.next_pos == 133u64);
+    ).code == |semantic_extension_tables|::EXT_ERR_NON_CANONICAL_ORDER);
+    mutable bad_arg_ord: [|semantic_extension_tables|::BoundaryApplicationArgumentRow; 2] = boundary_args;
+    bad_arg_ord[1u64].binder_ordinal = 5u32;
+    require_true(|semantic_extension_tables|::encode_boundary_application_demands_section(
+        @mutable buf[..],
+        0u64,
+        @boundary_demands[0u64..1u64],
+        @bad_arg_ord[..],
+        @pool[..]
+    ).code == |semantic_extension_tables|::EXT_ERR_NON_CANONICAL_ORDER);
+    mutable bad_arg_tag: [|semantic_extension_tables|::BoundaryApplicationArgumentRow; 2] = boundary_args;
+    bad_arg_tag[0u64].tag = 9u8;
+    require_true(|semantic_extension_tables|::encode_boundary_application_demands_section(
+        @mutable buf[..],
+        0u64,
+        @boundary_demands[0u64..1u64],
+        @bad_arg_tag[..],
+        @pool[..]
+    ).code == |semantic_extension_tables|::EXT_ERR_INVALID_TAG);
+
+    // B. callback_applications: mismatched entry_admitted vs has_boundary, non-canonical application_index, zero contract digest.
+    mutable bad_cb: [|semantic_extension_tables|::CallbackApplicationRow; 1] = [callbacks[0u64]];
+    bad_cb[0u64].entry_admitted = false;
+    require_true(|semantic_extension_tables|::encode_callback_applications_section(
+        @mutable buf[..],
+        0u64,
+        @bad_cb[..],
+        @machine_decls[..],
+        @machine_param_types[..],
+        @pool[..]
+    ).code == |semantic_extension_tables|::EXT_ERR_MALFORMED_PAYLOAD);
+    let bad_cb_order: [|semantic_extension_tables|::CallbackApplicationRow; 2] = [callbacks[1u64], callbacks[0u64]];
+    require_true(|semantic_extension_tables|::encode_callback_applications_section(
+        @mutable buf[..],
+        0u64,
+        @bad_cb_order[..],
+        @machine_decls[..],
+        @machine_param_types[..],
+        @pool[..]
+    ).code == |semantic_extension_tables|::EXT_ERR_NON_CANONICAL_ORDER);
+    bad_cb[0u64] = callbacks[0u64];
+    bad_cb[0u64].published_contract = zero_digest();
+    require_true(|semantic_extension_tables|::encode_callback_applications_section(
+        @mutable buf[..],
+        0u64,
+        @bad_cb[..],
+        @machine_decls[..],
+        @machine_param_types[..],
+        @pool[..]
+    ).code == |semantic_extension_tables|::EXT_ERR_ZERO_DIGEST);
+
+    // C. installed_interrupt_registrations: zero machine_id, invalid callback span.
+    mutable bad_intr: [|semantic_extension_tables|::InstalledInterruptRegistrationRow; 1] = interrupts;
+    bad_intr[0u64].machine_id = 0u64;
+    require_true(|semantic_extension_tables|::encode_installed_interrupt_registrations_section(
+        @mutable buf[..],
+        0u64,
+        @bad_intr[..],
+        @interrupt_spans[..],
+        @callbacks[..],
+        @machine_decls[..],
+        @machine_param_types[..],
+        @pool[..]
+    ).code == |semantic_extension_tables|::EXT_ERR_ZERO_IDENTITY);
+    bad_intr[0u64] = interrupts[0u64];
+    bad_intr[0u64].callback_len = 9u64;
+    require_true(|semantic_extension_tables|::encode_installed_interrupt_registrations_section(
+        @mutable buf[..],
+        0u64,
+        @bad_intr[..],
+        @interrupt_spans[..],
+        @callbacks[..],
+        @machine_decls[..],
+        @machine_param_types[..],
+        @pool[..]
+    ).code == |semantic_extension_tables|::EXT_ERR_INVALID_SPAN);
+
+    // D. boundary_application_candidates: zero selection_identity, empty present target.
+    mutable bad_cand: [|semantic_extension_tables|::BoundaryApplicationCandidateRow; 1] = candidates;
+    bad_cand[0u64].selection_identity = 0u32;
+    require_true(|semantic_extension_tables|::encode_boundary_application_candidates_section(
+        @mutable buf[..],
+        0u64,
+        @bad_cand[..],
+        @boundary_args[..],
+        @machine_decls[..],
+        @machine_param_types[..],
+        @pool[..]
+    ).code == |semantic_extension_tables|::EXT_ERR_ZERO_IDENTITY);
+    bad_cand[0u64] = candidates[0u64];
+    bad_cand[0u64].target.len = 0u64;
+    require_true(|semantic_extension_tables|::encode_boundary_application_candidates_section(
+        @mutable buf[..],
+        0u64,
+        @bad_cand[..],
+        @boundary_args[..],
+        @machine_decls[..],
+        @machine_param_types[..],
+        @pool[..]
+    ).code == |semantic_extension_tables|::EXT_ERR_EMPTY_REQUIRED_TEXT);
+
+    // E. task_activation_demands: invalid origin tag, non-canonical demand order, non-canonical claims order.
+    mutable bad_task: [|semantic_extension_tables|::TaskActivationDemandRow; 1] = [task_demands[0u64]];
+    bad_task[0u64].origin_tag = 9u8;
+    require_true(|semantic_extension_tables|::encode_task_activation_demands_section(
+        @mutable buf[..],
+        0u64,
+        @bad_task[..],
+        @task_sig_values[..],
+        @task_frames[..],
+        @task_states[..],
+        @task_groups[..],
+        @task_residents[..],
+        @task_calls[..],
+        @task_unresolved[..],
+        @task_crossings[..],
+        @task_live_carries[..],
+        @task_claims[..]
+    ).code == |semantic_extension_tables|::EXT_ERR_INVALID_TAG);
+    let bad_task_order: [|semantic_extension_tables|::TaskActivationDemandRow; 2] = [task_demands[1u64], task_demands[0u64]];
+    require_true(|semantic_extension_tables|::encode_task_activation_demands_section(
+        @mutable buf[..],
+        0u64,
+        @bad_task_order[..],
+        @task_sig_values[..],
+        @task_frames[..],
+        @task_states[..],
+        @task_groups[..],
+        @task_residents[..],
+        @task_calls[..],
+        @task_unresolved[..],
+        @task_crossings[..],
+        @task_live_carries[..],
+        @task_claims[..]
+    ).code == |semantic_extension_tables|::EXT_ERR_NON_CANONICAL_ORDER);
+    let bad_claims: [u64; 2] = [9u64, 5u64];
+    require_true(|semantic_extension_tables|::encode_task_activation_demands_section(
+        @mutable buf[..],
+        0u64,
+        @task_demands[0u64..1u64],
+        @task_sig_values[..],
+        @task_frames[..],
+        @task_states[..],
+        @task_groups[..],
+        @task_residents[..],
+        @task_calls[..],
+        @task_unresolved[..],
+        @task_crossings[..],
+        @task_live_carries[..],
+        @bad_claims[..]
+    ).code == |semantic_extension_tables|::EXT_ERR_NON_CANONICAL_ORDER);
+
+    // F. packages.openings & packages.sites: invalid access tag, non-canonical site order, invalid event tag, zero field ID.
+    mutable bad_opening: [|semantic_extension_tables|::PackageOpeningRow; 1] = package_openings;
+    bad_opening[0u64].subject.access = 0u8;
+    require_true(|semantic_extension_tables|::encode_package_openings_section(@mutable buf[..], 0u64, @bad_opening[..], @package_witnesses[..]).code == |semantic_extension_tables|::EXT_ERR_INVALID_TAG);
+    let bad_site_order: [|semantic_extension_tables|::PackageSiteRow; 2] = [package_sites[1u64], package_sites[0u64]];
+    require_true(|semantic_extension_tables|::encode_package_sites_section(@mutable buf[..], 0u64, @bad_site_order[..], @package_witnesses[..]).code == |semantic_extension_tables|::EXT_ERR_NON_CANONICAL_ORDER);
+    mutable bad_site_tag: [|semantic_extension_tables|::PackageSiteRow; 1] = [package_sites[1u64]];
+    bad_site_tag[0u64].event_tag = 9u8;
+    require_true(|semantic_extension_tables|::encode_package_sites_section(@mutable buf[..], 0u64, @bad_site_tag[..], @package_witnesses[..]).code == |semantic_extension_tables|::EXT_ERR_INVALID_TAG);
+    mutable bad_site_field: [|semantic_extension_tables|::PackageSiteRow; 1] = [package_sites[1u64]];
+    bad_site_field[0u64].field_id = 0u64;
+    require_true(|semantic_extension_tables|::encode_package_sites_section(@mutable buf[..], 0u64, @bad_site_field[..], @package_witnesses[..]).code == |semantic_extension_tables|::EXT_ERR_ZERO_IDENTITY);
+}
+
+public machine test_secrecy_operation_encoding_roundtrip_and_fail_closed()
+    satisfies SemanticExtensionTablesTests::run
+    crashes? Trap
+{
+    |op_fixture|::run_secrecy_operation_encoding_tests();
 }

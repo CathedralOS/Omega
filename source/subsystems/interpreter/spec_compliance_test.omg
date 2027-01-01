@@ -144,6 +144,7 @@ machine write_op_scalar_qual(
     _ = |wire|::write_id(writer, buffer, value_id);
     _ = |places|::encode_scalar_type_wire(writer, buffer, scalar_type);
     _ = |wire|::write_u64(writer, buffer, qualifications);
+    _ = |wire|::write_u8(writer, buffer, 0u8);
 }
 
 machine write_op_struct(
@@ -1079,6 +1080,7 @@ public machine test_aud3_03_wide_and_unbounded_integers_fail_closed(
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 2u64);
     _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], unbounded_signed_type());
     _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 0u64);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 0u8);
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
@@ -1149,6 +1151,7 @@ public machine test_aud3_03_wide_and_unbounded_integers_fail_closed(
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |places|::INT_WIRE_UNSIGNED);
     _ = |wire|::write_u16(@mutable writer, @mutable bufs.semantic[..], 0u16);
     _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 0u64);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 0u8);
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 1u8);
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 2u8);
     _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 0u64);
@@ -1311,6 +1314,7 @@ public machine test_aud3_04_ordered_cleanup_action_streams(
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 2u64);
     _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], u64_type());
     _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 0u64);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 0u8);
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
@@ -1618,6 +1622,7 @@ machine run_scalar_formal_case(
     _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 10u64);
     _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable buffers.semantic[..], formal_type);
     _ = |wire|::write_u64(@mutable writer, @mutable buffers.semantic[..], formal_qualification);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 0u8);
 
     // Machine 1 (entry): v1 = 55, Call(m2, [v1]) -> v2, Return(v2)
     let m1_blocks_offset: u64 = writer.offset;
@@ -4209,9 +4214,11 @@ machine run_wide_unbounded_jump_and_call_case(
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 10u64);
     _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], unb_s);
     _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 0u64);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 0u8);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 11u64);
     _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], unb_s);
     _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 0u64);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 0u8);
 
     // Machine 1: block 10 computes a = widen(1u512 << 300), b = 0i - widen(1u512 << 200), Jump to block 20(a, b)
     let m1_blocks_offset: u64 = writer.offset;
@@ -4243,9 +4250,11 @@ machine run_wide_unbounded_jump_and_call_case(
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 20u64);
     _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], unb_s);
     _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 0u64);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 0u8);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 21u64);
     _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], unb_s);
     _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 0u64);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 0u8);
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
@@ -4580,4 +4589,851 @@ public machine test_w3_wide_and_unbounded_integers_vm_twins(
     expect_true(run_wide_binary_simple(bufs, 24u8, true, addrt, false, 1u64, 0u64, u256_type(), false, 1u64, 0u64, u256_type(), 822u64) in |engine|::RunEvent::Malformed);
     expect_true(run_wide_unary_case(bufs, 155u8, u256_type(), false, 1u64, 0u64, u32_type(), 0u64) in |engine|::RunEvent::Malformed);
     expect_true(run_wide_unary_case(bufs, 101u8, u256_type(), false, 1u64, 0u64, u256_type(), 0u64) in |engine|::RunEvent::Malformed);
+}
+
+// ============================================================================
+// P1-T16: Format 341 Secrecy Operations (161..=164) — Positive & Negative Twins
+// ============================================================================
+
+machine u8_type(
+) -> |places|::ScalarTypeWire {
+    |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: |places|::INT_WIRE_UNSIGNED,
+        width_bits: 8u16,
+        contract_id: 0u64
+    }
+}
+
+machine write_op_scalar_secrecy(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    operation_id: u64,
+    value_id: u64,
+    scalar_type: |places|::ScalarTypeWire,
+    qualifications: u64,
+    is_secret: bool8
+) {
+    _ = |wire|::write_id(writer, buffer, operation_id);
+    _ = |wire|::write_bool(writer, buffer, false);
+    _ = |wire|::write_optional_id(writer, buffer, false, 0u64);
+    _ = |wire|::write_u8(writer, buffer, 1u8);
+    _ = |wire|::write_id(writer, buffer, value_id);
+    _ = |places|::encode_scalar_type_wire(writer, buffer, scalar_type);
+    _ = |wire|::write_u64(writer, buffer, qualifications);
+    _ = |wire|::write_u8(
+        writer,
+        buffer,
+        match is_secret {
+            true -> 1u8,
+            false -> 0u8
+        }
+    );
+}
+
+machine write_len_prefixed_bytes(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    text: @[u8]
+) {
+    _ = |wire|::write_len(writer, buffer, text.length);
+    _ = |wire|::write_bytes(writer, buffer, text);
+}
+
+machine run_program_with_summary(
+    buffers: @mutable |fixtures|::EngineTestBufs,
+    semantic_length: u64,
+    summary: |module_inspection|::ModuleSummary
+) -> |engine|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    let outcome: |engine|::RunEvent = match semantic_length <= 4096u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let status: u8 = |engine|::init(
+                @buffers.semantic[0u64..semantic_length],
+                @summary,
+                @buffers.tables,
+                @buffers.catalog_bufs,
+                10000u64,
+                @mutable buffers.vm
+            );
+            match {
+                status == |engine|::INIT_ERR_UNAVAILABLE -> |engine|::RunEvent::Unavailable,
+                status != |engine|::INIT_OK -> |engine|::RunEvent::Malformed { code: status },
+                _ -> step_loop(@buffers.semantic[0u64..semantic_length], @summary, @buffers.tables, @buffers.catalog_bufs, @mutable buffers.vm)
+            }
+        }
+    };
+    outcome
+}
+
+// Encodes authentic or intentionally tampered Core Declassification service metadata into `buffers`.
+// tamper_mode: 0 = authentic, 1 = bad declaration digest, 2 = non-zero parents, 3 = non-empty methods, 4 = bad trait name.
+machine setup_core_declassification_service(
+    writer: @mutable |wire|::WireWriter,
+    buffers: @mutable |fixtures|::EngineTestBufs,
+    summary: @mutable |module_inspection|::ModuleSummary,
+    service_id: u64,
+    tamper_mode: u8
+) {
+    let empty_id: [u8; 0] = [];
+    let app_str: [u8; 108] = "trait-application(declaration(nominal\\(toolchain-owner\\,path\\(Declassification\\)\\)),arguments(),lifetimes())";
+    let decl_str: [u8; 123] = "nominal(toolchain-source-owner(32:758d647ae633a0f1d7a0422bc583d892dd065b95d4e28010daf84a0f90ab46dd),path(Declassification))";
+    let fake_decl_str: [u8; 123] = "nominal(toolchain-source-owner(32:0000000000000000000000000000000000000000000000000000000000000000),path(Declassification))";
+    let trait_str: [u8; 16] = "Declassification";
+    let fake_trait_str: [u8; 20] = "FakeDeclassification";
+
+    let id_start: u64 = writer.offset;
+    // Identity 0: empty, Identity 1: application, Identity 2: declaration
+    write_len_prefixed_bytes(writer, @mutable buffers.semantic[..], @empty_id[..]);
+    write_len_prefixed_bytes(writer, @mutable buffers.semantic[..], @app_str[..]);
+    match tamper_mode == 1u8 {
+        true -> write_len_prefixed_bytes(writer, @mutable buffers.semantic[..], @fake_decl_str[..]),
+        false -> write_len_prefixed_bytes(writer, @mutable buffers.semantic[..], @decl_str[..])
+    };
+    summary.identity_start = id_start;
+    summary.identity_count = 3u64;
+
+    let schema_start: u64 = writer.offset;
+    _ = |wire|::write_u32(writer, @mutable buffers.semantic[..], 2u32);
+    _ = |wire|::write_u32(writer, @mutable buffers.semantic[..], 1u32);
+    _ = |wire|::write_u32(writer, @mutable buffers.semantic[..], 1u32);
+    _ = |wire|::write_u32(writer, @mutable buffers.semantic[..], 2u32);
+    write_len_prefixed_bytes(writer, @mutable buffers.semantic[..], @empty_id[..]);
+    match tamper_mode == 4u8 {
+        true -> write_len_prefixed_bytes(writer, @mutable buffers.semantic[..], @fake_trait_str[..]),
+        false -> write_len_prefixed_bytes(writer, @mutable buffers.semantic[..], @trait_str[..])
+    };
+    _ = |wire|::write_bool(writer, @mutable buffers.semantic[..], false);
+    _ = |wire|::write_u32(writer, @mutable buffers.semantic[..], 1u32);
+    // Receiver 0
+    _ = |wire|::write_u32(writer, @mutable buffers.semantic[..], 0u32);
+    _ = |wire|::write_u32(writer, @mutable buffers.semantic[..], 1u32);
+    _ = |wire|::write_bool(writer, @mutable buffers.semantic[..], false);
+    _ = |wire|::write_u32(writer, @mutable buffers.semantic[..], 0u32);
+    _ = |wire|::write_u32(writer, @mutable buffers.semantic[..], 0u32);
+    _ = |wire|::write_u32(writer, @mutable buffers.semantic[..], 0u32);
+    // Method count
+    _ = |wire|::write_u32(
+        writer,
+        @mutable buffers.semantic[..],
+        match tamper_mode == 3u8 {
+            true -> 1u32,
+            false -> 0u32
+        }
+    );
+    let schema_end: u64 = writer.offset;
+
+    buffers.tables.services[0u64].service_id = service_id;
+    buffers.tables.services[0u64].identity = 1u32;
+    buffers.tables.services[0u64].parents_start = 0u64;
+    buffers.tables.services[0u64].parents_count = match tamper_mode == 2u8 {
+        true -> 1u64,
+        false -> 0u64
+    };
+    summary.counts.service_count = 1u64;
+
+    buffers.tables.service_schemas[0u64].start = schema_start;
+    buffers.tables.service_schemas[0u64].end = schema_end;
+    buffers.tables.service_schemas[0u64].declaration = 2u32;
+    buffers.tables.service_schemas[0u64].application = 1u32;
+    buffers.tables.service_schemas[0u64].trait_name = 1u32;
+    buffers.tables.service_schemas[0u64].identity_count = 2u64;
+    buffers.tables.service_schemas[0u64].has_trait_package = false;
+    buffers.tables.service_schemas[0u64].receiver_count = 1u64;
+    buffers.tables.service_schemas[0u64].method_count = match tamper_mode == 3u8 {
+        true -> 1u64,
+        false -> 0u64
+    };
+    summary.counts.service_schema_count = 1u64;
+}
+
+machine register_primitive_scalar_type(
+    writer: @mutable |wire|::WireWriter,
+    buffers: @mutable |fixtures|::EngineTestBufs,
+    row_index: u64,
+    type_id: u64,
+    scalar_type: |places|::ScalarTypeWire
+)
+    requires row_index < 16u64
+    crashes? Trap
+{
+    let start: u64 = writer.offset;
+    _ = |places|::encode_scalar_type_wire(writer, @mutable buffers.semantic[..], scalar_type);
+    let rows_reset: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    rows_reset[row_index] = |storage|::CatalogStructuralRow { .. };
+    let rows_id: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    rows_id[row_index].header.type_id = type_id;
+    let rows_tag: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    rows_tag[row_index].header.shape.shape_tag = |structural_type_wire|::TAG_PRIMITIVE_SCALAR;
+    let rows_off: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    rows_off[row_index].header.shape.offset = start;
+    let rows_end: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    rows_end[row_index].payload_end = writer.offset;
+}
+
+machine register_element_view_type(
+    buffers: @mutable |fixtures|::EngineTestBufs,
+    row_index: u64,
+    type_id: u64,
+    element_type: u64,
+    access: u8
+)
+    requires row_index < 16u64
+    crashes? Trap
+{
+    let rows_reset: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    rows_reset[row_index] = |storage|::CatalogStructuralRow { .. };
+    let rows_id: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    rows_id[row_index].header.type_id = type_id;
+    let rows_tag: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    rows_tag[row_index].header.shape.shape_tag = |structural_type_wire|::TAG_ELEMENT_VIEW;
+    let rows_tgt: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    rows_tgt[row_index].target_type = element_type;
+    let rows_acc: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    rows_acc[row_index].target_access = access;
+}
+
+machine register_fixed_array_type(
+    writer: @mutable |wire|::WireWriter,
+    buffers: @mutable |fixtures|::EngineTestBufs,
+    row_index: u64,
+    type_id: u64,
+    element_type: u64,
+    extent: u64
+)
+    requires row_index < 16u64
+    crashes? Trap
+{
+    let start: u64 = writer.offset;
+    _ = |wire|::write_id(writer, @mutable buffers.semantic[..], element_type);
+    _ = |wire|::write_u8(writer, @mutable buffers.semantic[..], |structural_type_wire|::EXTENT_LITERAL);
+    _ = |wire|::write_u64(writer, @mutable buffers.semantic[..], extent);
+    let rows_reset: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    rows_reset[row_index] = |storage|::CatalogStructuralRow { .. };
+    let rows_id: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    rows_id[row_index].header.type_id = type_id;
+    let rows_tag: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    rows_tag[row_index].header.shape.shape_tag = |structural_type_wire|::TAG_FIXED_ARRAY;
+    let rows_off: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    rows_off[row_index].header.shape.offset = start;
+    let rows_tgt: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    rows_tgt[row_index].target_type = element_type;
+    let rows_end: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    rows_end[row_index].payload_end = writer.offset;
+}
+
+machine write_prim_qual_section_two(
+    writer: @mutable |wire|::WireWriter,
+    buffers: @mutable |fixtures|::EngineTestBufs,
+    key_a: u64,
+    type_a: |places|::ScalarTypeWire,
+    qset_a: u64,
+    secret_a: bool8,
+    key_b: u64,
+    type_b: |places|::ScalarTypeWire,
+    qset_b: u64,
+    secret_b: bool8
+) {
+    buffers.tables.qualifications.returns_end = writer.offset;
+    // sets = 0, fields = 0, primitives = 2
+    _ = |wire|::write_u32(writer, @mutable buffers.semantic[..], 0u32);
+    _ = |wire|::write_u32(writer, @mutable buffers.semantic[..], 0u32);
+    _ = |wire|::write_u32(writer, @mutable buffers.semantic[..], 2u32);
+    _ = |wire|::write_id(writer, @mutable buffers.semantic[..], key_a);
+    _ = |places|::encode_scalar_type_wire(writer, @mutable buffers.semantic[..], type_a);
+    _ = |wire|::write_u64(writer, @mutable buffers.semantic[..], qset_a);
+    _ = |wire|::write_u8(
+        writer,
+        @mutable buffers.semantic[..],
+        match secret_a {
+            true -> 1u8,
+            false -> 0u8
+        }
+    );
+    _ = |wire|::write_id(writer, @mutable buffers.semantic[..], key_b);
+    _ = |places|::encode_scalar_type_wire(writer, @mutable buffers.semantic[..], type_b);
+    _ = |wire|::write_u64(writer, @mutable buffers.semantic[..], qset_b);
+    _ = |wire|::write_u8(
+        writer,
+        @mutable buffers.semantic[..],
+        match secret_b {
+            true -> 1u8,
+            false -> 0u8
+        }
+    );
+}
+
+// Runs ScalarClassify (162) -> ScalarSelect (161) -> ScalarDeclassify (163) -> Return.
+// mode: 0 = secret cond true (returns 111), 1 = secret cond false (returns 222),
+//       2 = public cond + public branches + public result (returns 111),
+//       3 = NEG secret cond but public select result (Malformed),
+//       4 = NEG all-public select operands but secret result (Malformed),
+//       5 = NEG non-bool cond (Malformed),
+//       6 = NEG branch type mismatch u32 vs u64 (Malformed),
+//       7 = NEG unbound when_false with cond=true proving eager eval (Malformed),
+//       8 = NEG classify with public result (Malformed),
+//       9 = NEG classify type mismatch u32 -> secret u64 (Malformed),
+//      10 = NEG declassify missing service (Malformed),
+//      11 = NEG declassify tampered digest (Malformed),
+//      12 = NEG declassify non-zero parents (Malformed),
+//      13 = NEG declassify non-empty methods (Malformed),
+//      14 = NEG declassify tampered trait name (Malformed),
+//      15 = NEG declassify public input (Malformed),
+//      16 = NEG declassify secret result (Malformed),
+//      17 = POS declassify leaves source secret (declassifies same secret value twice -> 777).
+machine run_secrecy_scalar_case(
+    buffers: @mutable |fixtures|::EngineTestBufs,
+    mode: u8
+) -> |engine|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    buffers.tables.qualifications.returns_end = 0u64;
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    mutable summary: |module_inspection|::ModuleSummary = make_summary(1u64, 0u64, 0u64);
+    let tamper_mode: u8 = match {
+        mode == 11u8 -> 1u8,
+        mode == 12u8 -> 2u8,
+        mode == 13u8 -> 3u8,
+        mode == 14u8 -> 4u8,
+        _ -> 0u8
+    };
+    setup_core_declassification_service(@mutable writer, buffers, @mutable summary, 5u64, tamper_mode);
+    let empty_off: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    let blocks_off: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+
+    match {
+        // Modes 0..=7: ScalarSelect (161) cases
+        mode <= 7u8 -> {
+            let op_count: u32 = match {
+                mode == 2u8 || mode == 4u8 || mode == 5u8 -> 4u32,
+                mode == 7u8 -> 3u32,
+                _ -> 6u32
+            };
+            write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, op_count);
+            // v1: condition
+            match mode == 5u8 {
+                true -> write_int_const(@mutable writer, @mutable buffers.semantic[..], 1u64, 1u64, u64_type(), 0u64, 1u64, 0u64),
+                false -> write_bool_const(@mutable writer, @mutable buffers.semantic[..], 1u64, 1u64, mode != 1u8)
+            };
+            // v2: when_true = 111
+            write_int_const(@mutable writer, @mutable buffers.semantic[..], 2u64, 2u64, u64_type(), 0u64, 111u64, 0u64);
+            // v3: when_false = 222 (omitted in mode 7; u32 in mode 6)
+            match {
+                mode == 7u8 -> {},
+                mode == 6u8 -> write_int_const(@mutable writer, @mutable buffers.semantic[..], 3u64, 3u64, u32_type(), 0u64, 222u64, 0u64),
+                _ -> write_int_const(@mutable writer, @mutable buffers.semantic[..], 3u64, 3u64, u64_type(), 0u64, 222u64, 0u64)
+            };
+            let use_secret_cond: bool8 = mode == 0u8 || mode == 1u8 || mode == 3u8 || mode == 6u8;
+            match use_secret_cond {
+                true -> {
+                    // v4 = ScalarClassify(v1) -> Secret<bool8>
+                    write_op_scalar_secrecy(@mutable writer, @mutable buffers.semantic[..], 4u64, 4u64, bool_type(), 0u64, true);
+                    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 162u8);
+                    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 1u64);
+                    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+                },
+                false -> {}
+            };
+            // v5 = ScalarSelect(cond, v2, v3_or_99)
+            let select_is_secret: bool8 = match {
+                mode == 2u8 || mode == 3u8 || mode == 5u8 || mode == 7u8 -> false,
+                _ -> true
+            };
+            let cond_id: u64 = match use_secret_cond {
+                true -> 4u64,
+                false -> 1u64
+            };
+            let false_id: u64 = match mode == 7u8 {
+                true -> 99u64,
+                false -> 3u64
+            };
+            write_op_scalar_secrecy(@mutable writer, @mutable buffers.semantic[..], 5u64, 5u64, u64_type(), 0u64, select_is_secret);
+            _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 161u8);
+            _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], cond_id);
+            _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 2u64);
+            _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], false_id);
+            write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+            match use_secret_cond {
+                true -> {
+                    // v6 = ScalarDeclassify(v5, Some(5)) -> Public<u64>
+                    write_op_scalar_secrecy(@mutable writer, @mutable buffers.semantic[..], 6u64, 6u64, u64_type(), 0u64, false);
+                    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 163u8);
+                    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 5u64);
+                    _ = |wire|::write_optional_id(@mutable writer, @mutable buffers.semantic[..], true, 5u64);
+                    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+                    write_return_scalar(@mutable writer, @mutable buffers.semantic[..], 900u64, 6u64);
+                },
+                false -> write_return_scalar(@mutable writer, @mutable buffers.semantic[..], 900u64, 5u64)
+            };
+        },
+        // Modes 8..=9: ScalarClassify (162) negative twins
+        mode == 8u8 || mode == 9u8 -> {
+            write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, 2u32);
+            let src_ty: |places|::ScalarTypeWire = match mode == 9u8 {
+                true -> u32_type(),
+                false -> u64_type()
+            };
+            write_int_const(@mutable writer, @mutable buffers.semantic[..], 1u64, 1u64, src_ty, 0u64, 42u64, 0u64);
+            write_op_scalar_secrecy(@mutable writer, @mutable buffers.semantic[..], 2u64, 2u64, u64_type(), 0u64, mode == 9u8);
+            _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 162u8);
+            _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 1u64);
+            write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+            write_return_scalar(@mutable writer, @mutable buffers.semantic[..], 901u64, 2u64);
+        },
+        // Modes 10..=17: ScalarDeclassify (163) cases
+        _ -> {
+            let op_count: u32 = match {
+                mode == 15u8 -> 2u32,
+                mode == 17u8 -> 4u32,
+                _ -> 3u32
+            };
+            write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, op_count);
+            write_int_const(@mutable writer, @mutable buffers.semantic[..], 1u64, 1u64, u64_type(), 0u64, 777u64, 0u64);
+            match mode != 15u8 {
+                true -> {
+                    write_op_scalar_secrecy(@mutable writer, @mutable buffers.semantic[..], 2u64, 2u64, u64_type(), 0u64, true);
+                    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 162u8);
+                    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 1u64);
+                    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+                },
+                false -> {}
+            };
+            let declass_src: u64 = match mode == 15u8 {
+                true -> 1u64,
+                false -> 2u64
+            };
+            write_op_scalar_secrecy(@mutable writer, @mutable buffers.semantic[..], 3u64, 3u64, u64_type(), 7u64, mode == 16u8);
+            _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 163u8);
+            _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], declass_src);
+            _ = |wire|::write_optional_id(@mutable writer, @mutable buffers.semantic[..], mode != 10u8, 5u64);
+            write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+            match mode == 17u8 {
+                true -> {
+                    // Declassify the SAME secret v2 a second time to verify v2 remained Secret.
+                    write_op_scalar_secrecy(@mutable writer, @mutable buffers.semantic[..], 4u64, 4u64, u64_type(), 9u64, false);
+                    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 163u8);
+                    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 2u64);
+                    _ = |wire|::write_optional_id(@mutable writer, @mutable buffers.semantic[..], true, 5u64);
+                    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+                    write_return_scalar(@mutable writer, @mutable buffers.semantic[..], 902u64, 4u64);
+                },
+                false -> write_return_scalar(@mutable writer, @mutable buffers.semantic[..], 902u64, 3u64)
+            };
+        }
+    };
+
+    register_machine_row(buffers, 0u64, 1u64, 10u64, empty_off, 0u64, empty_off, 0u64, blocks_off, writer.offset);
+    run_program_with_summary(buffers, writer.offset, summary)
+}
+
+// Runs ReclassifyStorage (164) transitions:
+//   mode  0: POS shared ByteSequence("ABC") -> shared ElementView<Secret<u8>> -> ElementViewRead[1] -> Declassify -> 66u8
+//   mode  1: POS shared ElementView<u64> -> shared ElementView<Secret<u64>> -> ElementViewRead[0] -> Declassify -> 12345u64
+//   mode  2: POS owned FixedArray<u64, 2> -> owned FixedArray<Secret<u64>, 2> -> EstablishElementView(p2) -> ElementViewRead[0] -> Declassify -> 999u64
+//   mode  3: NEG ByteSequence -> ElementView<Secret<u64>> (non-u8 target -> Malformed)
+//   mode  4: NEG bounded owned ByteSequence -> ElementView<Secret<u8>> (not shared readable view -> Malformed)
+//   mode  5: NEG ElementView<u64> -> ElementView<Public<u64>> (target not secret -> Malformed)
+//   mode  6: NEG ElementView<u64> -> ElementView<Secret<u64>> with mismatched qual_set (Malformed)
+//   mode  7: NEG FixedArray<u64, 2> -> FixedArray<Secret<u64>, 3> (length mismatch -> Malformed)
+//   mode  8: NEG FixedArray<u64, 2> with ACCESS_SHARED_BORROW instead of ACCESS_OWNED (Malformed)
+//   mode  9: NEG ReclassifyStorage with secret SEG_RUNTIME_INDEX in path (Malformed)
+//   mode 10: NEG FixedArray<u64, 2> source place p1 accessed AFTER Owned ReclassifyStorage (consumed -> Malformed)
+machine run_reclassify_storage_case(
+    buffers: @mutable |fixtures|::EngineTestBufs,
+    mode: u8
+) -> |engine|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    buffers.tables.qualifications.returns_end = 0u64;
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    mutable summary: |module_inspection|::ModuleSummary = make_summary(1u64, 0u64, 0u64);
+    setup_core_declassification_service(@mutable writer, buffers, @mutable summary, 5u64, 0u8);
+
+    match {
+        mode == 0u8 || mode == 3u8 || mode == 4u8 -> {
+            // Type 1: ByteSequence (shared borrowed in 0/3; bounded owned in 4)
+            let row0_reset: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+            row0_reset[0u64] = |storage|::CatalogStructuralRow { .. };
+            match mode == 4u8 {
+                true -> write_bounded_bytes_type(@mutable writer, buffers, 0u64, 1u64, 16u64),
+                false -> write_borrowed_bytes_type(@mutable writer, buffers, 0u64, 1u64, |tags|::ACCESS_SHARED_BORROW)
+            };
+            // Type 2: primitive u8 (public)
+            register_primitive_scalar_type(@mutable writer, buffers, 1u64, 2u64, u8_type());
+            // Type 3: primitive Secret<u8> (or Secret<u64> in mode 3)
+            let dst_prim_ty: |places|::ScalarTypeWire = match mode == 3u8 {
+                true -> u64_type(),
+                false -> u8_type()
+            };
+            register_primitive_scalar_type(@mutable writer, buffers, 2u64, 3u64, dst_prim_ty);
+            // Type 4: ElementView<Type 3, SharedBorrow>
+            register_element_view_type(buffers, 3u64, 4u64, 3u64, |tags|::ACCESS_SHARED_BORROW);
+            summary.counts.structural_type_count = 4u64;
+            write_prim_qual_section_two(@mutable writer, buffers, 2u64, u8_type(), 0u64, false, 3u64, dst_prim_ty, 0u64, true);
+
+            let empty_off: u64 = writer.offset;
+            _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+            let lit_places_start: u64 = writer.offset;
+            match mode != 4u8 {
+                true -> write_literal_place_table(@mutable writer, buffers, 0u64, 1u64, 1u64, 0u64),
+                false -> {}
+            };
+            let lit_places_end: u64 = writer.offset;
+            let blocks_off: u64 = writer.offset;
+            _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+            let op_count: u32 = match mode == 4u8 {
+                true -> 2u32,
+                false -> 6u32
+            };
+            write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, op_count);
+            // p1: ByteSequence literal "ABC" (op 40) or trivial local bounded owned bytes (op 37 for mode 4)
+            match mode == 4u8 {
+                true -> {
+                    write_op_struct(@mutable writer, @mutable buffers.semantic[..], 1u64, 1u64, 1u64, |tags|::MULTIPLICITY_AFFINE);
+                    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 37u8);
+                    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 1u64);
+                    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+                },
+                false -> {
+                    let abc: [u8; 3] = "ABC";
+                    write_literal_op(@mutable writer, @mutable buffers.semantic[..], 1u64, 1u64, @abc[..]);
+                }
+            };
+            // p2 = ReclassifyStorage(p1, SharedBorrow, []) -> ElementView<Secret<u8>>
+            write_op_struct(@mutable writer, @mutable buffers.semantic[..], 2u64, 2u64, 4u64, |tags|::MULTIPLICITY_UNRESTRICTED);
+            _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 164u8);
+            write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 1u64, |tags|::ACCESS_SHARED_BORROW);
+            write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+            match mode == 4u8 {
+                true -> write_return_unit(@mutable writer, @mutable buffers.semantic[..], 910u64),
+                false -> {
+                    // v1 = 1u64 (index), v2 = 3u64 (length)
+                    write_int_const(@mutable writer, @mutable buffers.semantic[..], 3u64, 1u64, u64_type(), 0u64, 1u64, 0u64);
+                    write_int_const(@mutable writer, @mutable buffers.semantic[..], 4u64, 2u64, u64_type(), 0u64, 3u64, 0u64);
+                    // v3 = ElementViewRead(p2, idx=v1, len=v2, obl=700, path=[]) -> Secret<u8>
+                    write_op_scalar_secrecy(@mutable writer, @mutable buffers.semantic[..], 5u64, 3u64, u8_type(), 0u64, true);
+                    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 160u8);
+                    write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 2u64, |tags|::ACCESS_SHARED_BORROW);
+                    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 1u64);
+                    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 2u64);
+                    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 700u64);
+                    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+                    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+                    // v4 = ScalarDeclassify(v3, Some(5)) -> Public<u8>
+                    write_op_scalar_secrecy(@mutable writer, @mutable buffers.semantic[..], 6u64, 4u64, u8_type(), 0u64, false);
+                    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 163u8);
+                    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 3u64);
+                    _ = |wire|::write_optional_id(@mutable writer, @mutable buffers.semantic[..], true, 5u64);
+                    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+                    write_return_scalar(@mutable writer, @mutable buffers.semantic[..], 910u64, 4u64);
+                }
+            };
+            let blocks_end: u64 = writer.offset;
+            register_machine_row(buffers, 0u64, 1u64, 10u64, empty_off, 0u64, empty_off, 0u64, blocks_off, blocks_end);
+            match mode != 4u8 {
+                true -> {
+                    let m_s: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable buffers.catalog_bufs);
+                    m_s[0u64].body.structural_places_start = lit_places_start;
+                    let m_e: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable buffers.catalog_bufs);
+                    m_e[0u64].body.structural_places_end = lit_places_end;
+                    let m_c: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable buffers.catalog_bufs);
+                    m_c[0u64].body.structural_place_count = 1u64;
+                },
+                false -> {}
+            };
+        },
+        mode == 1u8 || mode == 5u8 || mode == 6u8 -> {
+            // Type 1: primitive u64 (public), Type 2: primitive u64 (secret in 1/6; public in 5; qual_set=9 in 6)
+            register_primitive_scalar_type(@mutable writer, buffers, 0u64, 1u64, u64_type());
+            register_primitive_scalar_type(@mutable writer, buffers, 1u64, 2u64, u64_type());
+            // Type 3: FixedArray<Type 1, 2>
+            register_fixed_array_type(@mutable writer, buffers, 2u64, 3u64, 1u64, 2u64);
+            // Type 4: ElementView<Type 1, SharedBorrow>, Type 5: ElementView<Type 2, SharedBorrow>
+            register_element_view_type(buffers, 3u64, 4u64, 1u64, |tags|::ACCESS_SHARED_BORROW);
+            register_element_view_type(buffers, 4u64, 5u64, 2u64, |tags|::ACCESS_SHARED_BORROW);
+            summary.counts.structural_type_count = 5u64;
+            let dst_qset: u64 = match mode == 6u8 {
+                true -> 9u64,
+                false -> 0u64
+            };
+            write_prim_qual_section_two(@mutable writer, buffers, 1u64, u64_type(), 0u64, false, 2u64, u64_type(), dst_qset, mode != 5u8);
+
+            let empty_off: u64 = writer.offset;
+            _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+            let blocks_off: u64 = writer.offset;
+            _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+            write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, 8u32);
+            // v1 = 12345u64, v2 = 0u64 (index & elem 1), v3 = 2u64 (len)
+            write_int_const(@mutable writer, @mutable buffers.semantic[..], 1u64, 1u64, u64_type(), 0u64, 12345u64, 0u64);
+            write_int_const(@mutable writer, @mutable buffers.semantic[..], 2u64, 2u64, u64_type(), 0u64, 0u64, 0u64);
+            write_int_const(@mutable writer, @mutable buffers.semantic[..], 3u64, 3u64, u64_type(), 0u64, 2u64, 0u64);
+            // p1 = EstablishScalarArray([v1, v2]) -> FixedArray<u64, 2> (op 64)
+            write_op_struct(@mutable writer, @mutable buffers.semantic[..], 4u64, 1u64, 3u64, |tags|::MULTIPLICITY_AFFINE);
+            _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 64u8);
+            _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 2u32);
+            _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 1u64);
+            _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 2u64);
+            write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+            // p2 = EstablishElementView(p1, elem=1, whole) (op 79)
+            write_op_struct(@mutable writer, @mutable buffers.semantic[..], 5u64, 2u64, 4u64, |tags|::MULTIPLICITY_UNRESTRICTED);
+            _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 79u8);
+            _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 2u64);
+            write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 1u64, |tags|::ACCESS_SHARED_BORROW);
+            _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 1u64);
+            _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 0u8);
+            write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+            // p3 = ReclassifyStorage(p2, SharedBorrow, []) -> ElementView<Secret<u64>>
+            write_op_struct(@mutable writer, @mutable buffers.semantic[..], 6u64, 3u64, 5u64, |tags|::MULTIPLICITY_UNRESTRICTED);
+            _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 164u8);
+            write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 2u64, |tags|::ACCESS_SHARED_BORROW);
+            write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+            // v4 = ElementViewRead(p3, idx=v2, len=v3, obl=701, path=[]) -> Secret<u64>
+            write_op_scalar_secrecy(@mutable writer, @mutable buffers.semantic[..], 7u64, 4u64, u64_type(), 0u64, true);
+            _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 160u8);
+            write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 3u64, |tags|::ACCESS_SHARED_BORROW);
+            _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 2u64);
+            _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 3u64);
+            _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 701u64);
+            _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+            write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+            // v5 = ScalarDeclassify(v4, Some(5)) -> Public<u64>
+            write_op_scalar_secrecy(@mutable writer, @mutable buffers.semantic[..], 8u64, 5u64, u64_type(), 0u64, false);
+            _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 163u8);
+            _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 4u64);
+            _ = |wire|::write_optional_id(@mutable writer, @mutable buffers.semantic[..], true, 5u64);
+            write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+            write_return_scalar(@mutable writer, @mutable buffers.semantic[..], 911u64, 5u64);
+            register_machine_row(buffers, 0u64, 1u64, 10u64, empty_off, 0u64, empty_off, 0u64, blocks_off, writer.offset);
+        },
+        // Modes 2, 7, 8, 9, 10: FixedArray + secret runtime index + consumed source place negative twin
+        _ -> {
+            // Type 1: primitive u64 (public), Type 2: primitive u64 (secret)
+            register_primitive_scalar_type(@mutable writer, buffers, 0u64, 1u64, u64_type());
+            register_primitive_scalar_type(@mutable writer, buffers, 1u64, 2u64, u64_type());
+            // Type 3: FixedArray<Type 1, 2>
+            register_fixed_array_type(@mutable writer, buffers, 2u64, 3u64, 1u64, 2u64);
+            // Type 4: FixedArray<Type 2, 2> (or extent 3 in mode 7)
+            let dst_extent: u64 = match mode == 7u8 {
+                true -> 3u64,
+                false -> 2u64
+            };
+            register_fixed_array_type(@mutable writer, buffers, 3u64, 4u64, 2u64, dst_extent);
+            // Type 5: ElementView<Type 2, SharedBorrow>
+            register_element_view_type(buffers, 4u64, 5u64, 2u64, |tags|::ACCESS_SHARED_BORROW);
+            summary.counts.structural_type_count = 5u64;
+            write_prim_qual_section_two(@mutable writer, buffers, 1u64, u64_type(), 0u64, false, 2u64, u64_type(), 0u64, true);
+
+            let empty_off: u64 = writer.offset;
+            _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+            let blocks_off: u64 = writer.offset;
+            _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+            match mode == 9u8 {
+                true -> {
+                    // Mode 9: secret runtime index inside ReclassifyStorage path -> Malformed!
+                    write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, 4u32);
+                    write_int_const(@mutable writer, @mutable buffers.semantic[..], 1u64, 1u64, u64_type(), 0u64, 0u64, 0u64);
+                    write_op_struct(@mutable writer, @mutable buffers.semantic[..], 2u64, 1u64, 3u64, |tags|::MULTIPLICITY_AFFINE);
+                    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 64u8);
+                    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 2u32);
+                    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 1u64);
+                    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 1u64);
+                    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+                    write_op_scalar_secrecy(@mutable writer, @mutable buffers.semantic[..], 3u64, 2u64, u64_type(), 0u64, true);
+                    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 162u8);
+                    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 1u64);
+                    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+                    write_op_struct(@mutable writer, @mutable buffers.semantic[..], 4u64, 2u64, 4u64, |tags|::MULTIPLICITY_AFFINE);
+                    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 164u8);
+                    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 1u64);
+                    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], |tags|::ACCESS_SHARED_BORROW);
+                    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+                    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], |places|::SEG_RUNTIME_INDEX);
+                    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 2u64);
+                    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 709u64);
+                    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+                    write_return_unit(@mutable writer, @mutable buffers.semantic[..], 912u64);
+                },
+                false -> {
+                    write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, 8u32);
+                    // v1 = 999u64, v2 = 0u64, v3 = 2u64
+                    write_int_const(@mutable writer, @mutable buffers.semantic[..], 1u64, 1u64, u64_type(), 0u64, 999u64, 0u64);
+                    write_int_const(@mutable writer, @mutable buffers.semantic[..], 2u64, 2u64, u64_type(), 0u64, 0u64, 0u64);
+                    write_int_const(@mutable writer, @mutable buffers.semantic[..], 3u64, 3u64, u64_type(), 0u64, 2u64, 0u64);
+                    // p1 = EstablishScalarArray([v1, v2]) -> FixedArray<u64, 2> (op 64)
+                    write_op_struct(@mutable writer, @mutable buffers.semantic[..], 4u64, 1u64, 3u64, |tags|::MULTIPLICITY_AFFINE);
+                    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 64u8);
+                    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 2u32);
+                    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 1u64);
+                    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 2u64);
+                    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+                    // p2 = ReclassifyStorage(p1, Owned (or SharedBorrow in mode 8), []) -> FixedArray<Secret<u64>, 2>
+                    let req_acc: u8 = match mode == 8u8 {
+                        true -> |tags|::ACCESS_SHARED_BORROW,
+                        false -> |tags|::ACCESS_OWNED
+                    };
+                    write_op_struct(@mutable writer, @mutable buffers.semantic[..], 5u64, 2u64, 4u64, |tags|::MULTIPLICITY_AFFINE);
+                    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 164u8);
+                    write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 1u64, req_acc);
+                    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+                    // p3 = EstablishElementView(p2 [or consumed p1 in mode 10!], elem=2, whole) (op 79)
+                    let view_src_place: u64 = match mode == 10u8 {
+                        true -> 1u64,
+                        false -> 2u64
+                    };
+                    write_op_struct(@mutable writer, @mutable buffers.semantic[..], 6u64, 3u64, 5u64, |tags|::MULTIPLICITY_UNRESTRICTED);
+                    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 79u8);
+                    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 3u64);
+                    write_whole_arg(@mutable writer, @mutable buffers.semantic[..], view_src_place, |tags|::ACCESS_SHARED_BORROW);
+                    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 2u64);
+                    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 0u8);
+                    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+                    // v4 = ElementViewRead(p3, idx=v2, len=v3, obl=702, path=[]) -> Secret<u64>
+                    write_op_scalar_secrecy(@mutable writer, @mutable buffers.semantic[..], 7u64, 4u64, u64_type(), 0u64, true);
+                    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 160u8);
+                    write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 3u64, |tags|::ACCESS_SHARED_BORROW);
+                    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 2u64);
+                    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 3u64);
+                    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 702u64);
+                    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+                    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+                    // v5 = ScalarDeclassify(v4, Some(5)) -> Public<u64>
+                    write_op_scalar_secrecy(@mutable writer, @mutable buffers.semantic[..], 8u64, 5u64, u64_type(), 0u64, false);
+                    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 163u8);
+                    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 4u64);
+                    _ = |wire|::write_optional_id(@mutable writer, @mutable buffers.semantic[..], true, 5u64);
+                    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+                    write_return_scalar(@mutable writer, @mutable buffers.semantic[..], 912u64, 5u64);
+                }
+            };
+            register_machine_row(buffers, 0u64, 1u64, 10u64, empty_off, 0u64, empty_off, 0u64, blocks_off, writer.offset);
+        }
+    };
+
+    let ev: |engine|::RunEvent = run_program_with_summary(buffers, writer.offset, summary);
+    buffers.tables.qualifications.returns_end = 0u64;
+    ev
+}
+
+public machine test_p1_t16_scalar_select_twins(
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies SpecComplianceTests::run
+    terminates?
+    crashes? Trap
+{
+    // ScalarSelect (161) positive twins: secret cond true (111), secret cond false (222), all-public (111).
+    expect_true(run_secrecy_scalar_case(bufs, 0u8) in |engine|::RunEvent::CompleteNonUnit);
+    expect_true(
+        match bufs.vm.entry_result {
+            |storage|::EntryResult::Scalar { value } -> value.tag == |scalar_values|::VAL_INT && value.lo == 111u64,
+            _ -> false
+        }
+    );
+    expect_true(run_secrecy_scalar_case(bufs, 1u8) in |engine|::RunEvent::CompleteNonUnit);
+    expect_true(
+        match bufs.vm.entry_result {
+            |storage|::EntryResult::Scalar { value } -> value.tag == |scalar_values|::VAL_INT && value.lo == 222u64,
+            _ -> false
+        }
+    );
+    expect_true(run_secrecy_scalar_case(bufs, 2u8) in |engine|::RunEvent::CompleteNonUnit);
+    expect_true(
+        match bufs.vm.entry_result {
+            |storage|::EntryResult::Scalar { value } -> value.tag == |scalar_values|::VAL_INT && value.lo == 111u64,
+            _ -> false
+        }
+    );
+
+    // ScalarSelect (161) fail-closed negative twins: wrong result secrecy, non-bool cond, type mismatch, eager eval.
+    expect_true(run_secrecy_scalar_case(bufs, 3u8) in |engine|::RunEvent::Malformed);
+    expect_true(run_secrecy_scalar_case(bufs, 4u8) in |engine|::RunEvent::Malformed);
+    expect_true(run_secrecy_scalar_case(bufs, 5u8) in |engine|::RunEvent::Malformed);
+    expect_true(run_secrecy_scalar_case(bufs, 6u8) in |engine|::RunEvent::Malformed);
+    expect_true(run_secrecy_scalar_case(bufs, 7u8) in |engine|::RunEvent::Malformed);
+}
+
+public machine test_p1_t16_classify_and_declassify_twins(
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies SpecComplianceTests::run
+    terminates?
+    crashes? Trap
+{
+    // ScalarClassify (162) fail-closed negative twins: public result, type mismatch.
+    expect_true(run_secrecy_scalar_case(bufs, 8u8) in |engine|::RunEvent::Malformed);
+    expect_true(run_secrecy_scalar_case(bufs, 9u8) in |engine|::RunEvent::Malformed);
+
+    // ScalarDeclassify (163) positive twin (non-mutating: source stays Secret for second declassify) + 7 negative twins.
+    expect_true(run_secrecy_scalar_case(bufs, 17u8) in |engine|::RunEvent::CompleteNonUnit);
+    expect_true(
+        match bufs.vm.entry_result {
+            |storage|::EntryResult::Scalar { value } -> value.tag == |scalar_values|::VAL_INT && value.lo == 777u64 && value.qualifications == 9u64,
+            _ -> false
+        }
+    );
+    expect_true(run_secrecy_scalar_case(bufs, 10u8) in |engine|::RunEvent::Malformed);
+    expect_true(run_secrecy_scalar_case(bufs, 11u8) in |engine|::RunEvent::Malformed);
+    expect_true(run_secrecy_scalar_case(bufs, 12u8) in |engine|::RunEvent::Malformed);
+    expect_true(run_secrecy_scalar_case(bufs, 13u8) in |engine|::RunEvent::Malformed);
+    expect_true(run_secrecy_scalar_case(bufs, 14u8) in |engine|::RunEvent::Malformed);
+    expect_true(run_secrecy_scalar_case(bufs, 15u8) in |engine|::RunEvent::Malformed);
+    expect_true(run_secrecy_scalar_case(bufs, 16u8) in |engine|::RunEvent::Malformed);
+}
+
+public machine test_p1_t16_reclassify_bytes_and_view_twins(
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies SpecComplianceTests::run
+    terminates?
+    crashes? Trap
+{
+    // ReclassifyStorage (164): ByteSequence -> ElementView<Secret<u8>> and ElementView<u64> -> ElementView<Secret<u64>>.
+    expect_true(run_reclassify_storage_case(bufs, 0u8) in |engine|::RunEvent::CompleteNonUnit);
+    expect_true(
+        match bufs.vm.entry_result {
+            |storage|::EntryResult::Scalar { value } -> value.tag == |scalar_values|::VAL_INT && value.width_bits == 8u16 && value.lo == 66u64,
+            _ -> false
+        }
+    );
+    expect_true(run_reclassify_storage_case(bufs, 1u8) in |engine|::RunEvent::CompleteNonUnit);
+    expect_true(
+        match bufs.vm.entry_result {
+            |storage|::EntryResult::Scalar { value } -> value.tag == |scalar_values|::VAL_INT && value.width_bits == 64u16 && value.lo == 12345u64,
+            _ -> false
+        }
+    );
+    expect_true(run_reclassify_storage_case(bufs, 3u8) in |engine|::RunEvent::Malformed);
+    expect_true(run_reclassify_storage_case(bufs, 4u8) in |engine|::RunEvent::Malformed);
+    expect_true(run_reclassify_storage_case(bufs, 5u8) in |engine|::RunEvent::Malformed);
+    expect_true(run_reclassify_storage_case(bufs, 6u8) in |engine|::RunEvent::Malformed);
+}
+
+public machine test_p1_t16_reclassify_fixed_array_twins(
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies SpecComplianceTests::run
+    terminates?
+    crashes? Trap
+{
+    // ReclassifyStorage (164): Owned FixedArray -> Owned FixedArray + fail-closed twins.
+    expect_true(run_reclassify_storage_case(bufs, 2u8) in |engine|::RunEvent::CompleteNonUnit);
+    expect_true(
+        match bufs.vm.entry_result {
+            |storage|::EntryResult::Scalar { value } -> value.tag == |scalar_values|::VAL_INT && value.width_bits == 64u16 && value.lo == 999u64,
+            _ -> false
+        }
+    );
+    expect_true(run_reclassify_storage_case(bufs, 7u8) in |engine|::RunEvent::Malformed);
+    expect_true(run_reclassify_storage_case(bufs, 8u8) in |engine|::RunEvent::Malformed);
+    expect_true(run_reclassify_storage_case(bufs, 9u8) in |engine|::RunEvent::Malformed);
+    expect_true(run_reclassify_storage_case(bufs, 10u8) in |engine|::RunEvent::Malformed);
 }
