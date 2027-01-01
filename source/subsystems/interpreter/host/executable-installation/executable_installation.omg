@@ -1,0 +1,416 @@
+// Host byte admission and entry pins for executable placement.
+// See wiki/spec/build/executable_installation.md.
+use {omega}/language/core/collections/byte_observation.omg;
+use {wire}/hashes/digest_encoder.omg;
+
+public const EI_OK: u8 = 0u8;
+public const EI_ERR_ZERO_EVIDENCE_DIGEST: u8 = 2u8;
+public const EI_ERR_ZERO_CAPACITY: u8 = 4u8;
+public const EI_ERR_INVALID_PHASE: u8 = 5u8;
+public const EI_ERR_ARTIFACT_MUTATED: u8 = 6u8;
+public const EI_ERR_PLACEMENT_MISMATCH: u8 = 7u8;
+public const EI_ERR_FOOTPRINT_EXCEEDS_CAPACITY: u8 = 8u8;
+public const EI_ERR_FINAL_BYTES_DIGEST_MISMATCH: u8 = 10u8;
+public const EI_ERR_WX_UNSUPPORTED: u8 = 11u8;
+public const EI_ERR_AUDIENCE_GATE_UNSATISFIED: u8 = 12u8;
+public const EI_ERR_QUARANTINED_INCOMPLETE_DRAIN: u8 = 13u8;
+public const EI_ERR_PLACEMENT_QUARANTINED: u8 = 14u8;
+
+// The first fourteen status values are reserved by the Psi placement contract.
+public const EMPTY_ARTIFACT_BYTES: u8 = 15u8;
+public const EMPTY_MATERIALIZED_BYTES: u8 = 16u8;
+public const NO_ACTIVE_ENTRY_PINS: u8 = 17u8;
+// Rust uses nonzero identity types. Reject zero at the Omega API boundary.
+public const INVALID_IDENTITY: u8 = 18u8;
+
+public const WX_HARDWARE_ENFORCED: u8 = 0u8;
+public const WX_CONVENTION_ONLY: u8 = 1u8;
+public const WX_UNSUPPORTED: u8 = 2u8;
+
+public const AUDIENCE_DORMANT_OR_LOCAL: u8 = 0u8;
+public const AUDIENCE_FUTURE_REMOTE_FETCHER: u8 = 1u8;
+public const AUDIENCE_ACTIVE_EXECUTOR_REPLACEMENT: u8 = 2u8;
+
+public const PHASE_WRITABLE: u8 = 0u8;
+public const PHASE_MATERIALIZED: u8 = 1u8;
+public const PHASE_FROZEN: u8 = 2u8;
+public const PHASE_VALIDATED: u8 = 3u8;
+public const PHASE_INSTALLED: u8 = 4u8;
+public const PHASE_QUARANTINED: u8 = 5u8;
+
+public data Digest256 [copy] {
+    word0: u64;
+    word1: u64;
+    word2: u64;
+    word3: u64;
+}
+
+public data AdmittedExecutableQualification [copy] {
+    status: u8;
+    identity: u64;
+    content_digest: Digest256;
+    evidence_digest: Digest256;
+    relocation_count: u32;
+    footprint_bytes: u64;
+    placement: u64;
+    mutated: bool8;
+}
+
+public data InstallationProviderReport [copy] {
+    wx_mode: u8;
+    audience: u8;
+    local_installation_complete: bool8;
+    visibility_complete: bool8;
+    replacement_quiescence_proved: bool8;
+}
+
+public data CodePlacement {
+    placement: u64;
+    capacity_bytes: u64;
+    phase: u8;
+    artifact_identity: u64;
+    artifact_content_digest: Digest256;
+    bytes_digest: Digest256;
+    relocation_count: u32;
+    validated_footprint_bytes: u64;
+    wx_mode: u8;
+    audience: u8;
+}
+
+public machine zero_digest(
+) -> Digest256 {
+    Digest256 { word0: 0u64, word1: 0u64, word2: 0u64, word3: 0u64 }
+}
+
+public machine digest_is_zero(
+    digest: Digest256
+) -> bool8 {
+    digest.word0 == 0u64 && digest.word1 == 0u64 && digest.word2 == 0u64 && digest.word3 == 0u64
+}
+
+public machine digest_equal(
+    left: Digest256,
+    right: Digest256
+) -> bool8 {
+    left.word0 == right.word0 && left.word1 == right.word1 && left.word2 == right.word2 && left.word3 == right.word3
+}
+
+public data HostExecutableInstallationRequest [copy] {
+    placement_id: u64;
+    capacity_bytes: u64;
+    provider_report: InstallationProviderReport;
+}
+
+public data HostExecutableReceiverGate {
+    placement: CodePlacement;
+    active_entry_pins: u64;
+}
+
+public data InstallationResult {
+    status: u8;
+    gate: HostExecutableReceiverGate;
+}
+
+public data RetirementCompletionFacts [copy] {
+    quiescent: bool8;
+    execute_removed: bool8;
+    write_restored: bool8;
+    provider_completed: bool8;
+}
+
+// Policy tags and Psi modes share their wire values in both directions.
+public machine wx_mode_from_policy_tag(
+    tag: u8
+) -> u8 {
+    let admitted: bool8 = tag == WX_HARDWARE_ENFORCED || tag == WX_CONVENTION_ONLY;
+    transition admitted {
+        true -> tag,
+        false -> WX_UNSUPPORTED
+    }
+}
+
+public machine wx_mode_to_policy_tag(
+    mode: u8
+) -> u8 {
+    wx_mode_from_policy_tag(mode)
+}
+
+// Same raw BLAKE3 input as DomainDigestEncoder::new(b"") followed by raw.
+machine provider_digest(
+    bytes: @[u8]
+) -> Digest256 {
+    let digest: [u8; 32] = |digest_encoder|::content_identity(bytes);
+    Digest256 {
+        word0: |byte_observation|::load_u64_le(@digest[..], 0u64),
+        word1: |byte_observation|::load_u64_le(@digest[..], 8u64),
+        word2: |byte_observation|::load_u64_le(@digest[..], 16u64),
+        word3: |byte_observation|::load_u64_le(@digest[..], 24u64)
+    }
+}
+
+public machine admit_host_executable_artifact(
+    identity: u64,
+    bytes: @[u8],
+    evidence: Digest256,
+    relocation_count: u32,
+    placement_id: u64
+) -> AdmittedExecutableQualification {
+    let empty: bool8 = bytes.length == 0u64;
+    let missing_evidence: bool8 = digest_is_zero(evidence);
+    let invalid_identity: bool8 = identity == 0u64 || placement_id == 0u64;
+    let content: Digest256 = match empty || missing_evidence || invalid_identity {
+        true -> zero_digest(),
+        false -> provider_digest(bytes)
+    };
+
+    let status: u8 = match {
+        empty -> EMPTY_ARTIFACT_BYTES,
+        missing_evidence -> EI_ERR_ZERO_EVIDENCE_DIGEST,
+        invalid_identity -> INVALID_IDENTITY,
+        _ ->
+            match digest_is_zero(content) {
+                true -> EMPTY_ARTIFACT_BYTES,
+                false -> EI_OK
+            }
+    };
+    AdmittedExecutableQualification {
+        status: status,
+        identity: identity,
+        content_digest: content,
+        evidence_digest: evidence,
+        relocation_count: relocation_count,
+        footprint_bytes: bytes.length,
+        placement: placement_id,
+        mutated: false
+    }
+}
+
+public machine invalidate_artifact_on_mutation(
+    artifact: @mutable AdmittedExecutableQualification
+) {
+    artifact.mutated = true;
+}
+
+machine writable_placement(
+    placement_id: u64,
+    capacity_bytes: u64
+) -> CodePlacement {
+    CodePlacement {
+        placement: placement_id,
+        capacity_bytes: capacity_bytes,
+        phase: PHASE_WRITABLE,
+        artifact_identity: 0u64,
+        artifact_content_digest: zero_digest(),
+        bytes_digest: zero_digest(),
+        relocation_count: 0u32,
+        validated_footprint_bytes: 0u64,
+        wx_mode: WX_UNSUPPORTED,
+        audience: AUDIENCE_DORMANT_OR_LOCAL
+    }
+}
+
+public machine new_writable(
+    placement_id: u64,
+    capacity_bytes: u64
+) -> InstallationResult {
+    let status: u8 = match {
+        capacity_bytes == 0u64 -> EI_ERR_ZERO_CAPACITY,
+        _ ->
+            match placement_id == 0u64 {
+                true -> INVALID_IDENTITY,
+                false -> EI_OK
+            }
+    };
+    InstallationResult {
+        status: status,
+        gate: HostExecutableReceiverGate {
+            placement: writable_placement(placement_id, capacity_bytes),
+            active_entry_pins: 0u64
+        }
+    }
+}
+
+machine check_phase(
+    actual: u8,
+    required: u8
+) -> u8 {
+    transition {
+        actual == PHASE_QUARANTINED -> EI_ERR_PLACEMENT_QUARANTINED,
+        actual == required -> EI_OK,
+        _ -> EI_ERR_INVALID_PHASE
+    }
+}
+
+public machine materialize(
+    gate: @mutable HostExecutableReceiverGate,
+    artifact: AdmittedExecutableQualification,
+    bytes: @[u8]
+) -> u8 {
+    let phase_status: u8 = check_phase(gate.placement.phase, PHASE_WRITABLE);
+    let outcome: u8 = match {
+        phase_status != EI_OK -> phase_status,
+        artifact.mutated || artifact.status != EI_OK || artifact.identity == 0u64 || artifact.footprint_bytes == 0u64 || digest_is_zero(artifact.content_digest) || digest_is_zero(artifact.evidence_digest) ->
+            EI_ERR_ARTIFACT_MUTATED,
+        artifact.placement != gate.placement.placement || artifact.placement == 0u64 -> EI_ERR_PLACEMENT_MISMATCH,
+        artifact.footprint_bytes > gate.placement.capacity_bytes -> EI_ERR_FOOTPRINT_EXCEEDS_CAPACITY,
+        bytes.length == 0u64 -> EMPTY_MATERIALIZED_BYTES,
+        _ -> {
+            let digest: Digest256 = provider_digest(bytes);
+            match digest_is_zero(digest) {
+                true -> EI_ERR_INVALID_PHASE,
+                false -> {
+                    gate.placement.artifact_identity = artifact.identity;
+                    gate.placement.artifact_content_digest = artifact.content_digest;
+                    gate.placement.relocation_count = artifact.relocation_count;
+                    gate.placement.bytes_digest = digest;
+                    gate.placement.phase = PHASE_MATERIALIZED;
+                    EI_OK
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine freeze(
+    gate: @mutable HostExecutableReceiverGate
+) -> u8 {
+    let status: u8 = check_phase(gate.placement.phase, PHASE_MATERIALIZED);
+    match status == EI_OK {
+        true -> {
+            gate.placement.phase = PHASE_FROZEN;
+        },
+        false -> {}
+    };
+    status
+}
+
+public machine validate_final_bytes(
+    gate: @mutable HostExecutableReceiverGate,
+    bytes: @[u8]
+) -> u8 {
+    let phase_status: u8 = check_phase(gate.placement.phase, PHASE_FROZEN);
+    let outcome: u8 = match {
+        phase_status != EI_OK -> phase_status,
+        !digest_equal(provider_digest(bytes), gate.placement.bytes_digest) -> EI_ERR_FINAL_BYTES_DIGEST_MISMATCH,
+        bytes.length == 0u64 || bytes.length > gate.placement.capacity_bytes -> EI_ERR_FOOTPRINT_EXCEEDS_CAPACITY,
+        _ -> {
+            gate.placement.validated_footprint_bytes = bytes.length;
+            gate.placement.phase = PHASE_VALIDATED;
+            EI_OK
+        }
+    };
+    outcome
+}
+
+machine audience_ready(
+    report: InstallationProviderReport
+) -> bool8 {
+    transition {
+        report.audience == AUDIENCE_DORMANT_OR_LOCAL -> report.local_installation_complete,
+        report.audience == AUDIENCE_FUTURE_REMOTE_FETCHER -> report.local_installation_complete && report.visibility_complete,
+        report.audience == AUDIENCE_ACTIVE_EXECUTOR_REPLACEMENT ->
+            report.local_installation_complete && report.visibility_complete && report.replacement_quiescence_proved,
+        _ -> false
+    }
+}
+
+public machine install(
+    gate: @mutable HostExecutableReceiverGate,
+    report: InstallationProviderReport
+) -> u8 {
+    let phase_status: u8 = check_phase(gate.placement.phase, PHASE_VALIDATED);
+    let outcome: u8 = match {
+        phase_status != EI_OK -> phase_status,
+        wx_mode_from_policy_tag(report.wx_mode) == WX_UNSUPPORTED -> EI_ERR_WX_UNSUPPORTED,
+        !audience_ready(report) -> EI_ERR_AUDIENCE_GATE_UNSATISFIED,
+        _ -> {
+            gate.placement.wx_mode = report.wx_mode;
+            gate.placement.audience = report.audience;
+            gate.placement.phase = PHASE_INSTALLED;
+            EI_OK
+        }
+    };
+    outcome
+}
+
+public machine install_from_admitted_bytes(
+    request: HostExecutableInstallationRequest,
+    artifact: AdmittedExecutableQualification,
+    materialized_bytes: @[u8],
+    final_bytes: @[u8]
+) -> InstallationResult {
+    mutable result: InstallationResult = new_writable(request.placement_id, request.capacity_bytes);
+    match result.status == EI_OK {
+        true -> {
+            result.status = materialize(@mutable result.gate, artifact, materialized_bytes);
+        },
+        false -> {}
+    };
+    match result.status == EI_OK {
+        true -> {
+            result.status = freeze(@mutable result.gate);
+        },
+        false -> {}
+    };
+    match result.status == EI_OK {
+        true -> {
+            result.status = validate_final_bytes(@mutable result.gate, final_bytes);
+        },
+        false -> {}
+    };
+    match result.status == EI_OK {
+        true -> {
+            result.status = install(@mutable result.gate, request.provider_report);
+        },
+        false -> {}
+    };
+    move result
+}
+
+public machine pin_entry(
+    gate: @mutable HostExecutableReceiverGate
+) -> u8 {
+    let status: u8 = check_phase(gate.placement.phase, PHASE_INSTALLED);
+    // Match the host's saturating pin count without ever wrapping to zero.
+    match status == EI_OK && gate.active_entry_pins < 18446744073709551615u64 {
+        true -> {
+            gate.active_entry_pins = gate.active_entry_pins + 1u64;
+        },
+        false -> {}
+    };
+    status
+}
+
+public machine unpin_entry(
+    gate: @mutable HostExecutableReceiverGate
+) -> u8 {
+    let outcome: u8 = match gate.active_entry_pins == 0u64 {
+        true -> NO_ACTIVE_ENTRY_PINS,
+        false -> {
+            gate.active_entry_pins = gate.active_entry_pins - 1u64;
+            EI_OK
+        }
+    };
+    outcome
+}
+
+public machine retire(
+    gate: @mutable HostExecutableReceiverGate,
+    facts: RetirementCompletionFacts
+) -> u8 {
+    let phase_status: u8 = check_phase(gate.placement.phase, PHASE_INSTALLED);
+    let outcome: u8 = match {
+        phase_status != EI_OK -> phase_status,
+        facts.quiescent && gate.active_entry_pins == 0u64 && facts.execute_removed && facts.write_restored && facts.provider_completed -> {
+            gate.placement = writable_placement(gate.placement.placement, gate.placement.capacity_bytes);
+            EI_OK
+        },
+        _ -> {
+            // Retain the exact realization and outstanding pins on failed drain.
+            gate.placement.phase = PHASE_QUARANTINED;
+            EI_ERR_QUARANTINED_INCOMPLETE_DRAIN
+        }
+    };
+    outcome
+}
