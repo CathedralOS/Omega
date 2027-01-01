@@ -732,16 +732,18 @@ pub(in super::super) fn compile_product_for_extent_target(
     };
     let inspection_start = extra_root_symbols.len();
     let mut user_product_sources = Vec::new();
-    if review_all || declaration_only || explicit_entry_machine.is_none() {
+    if review_all
+        || declaration_only
+        || explicit_entry_machine.is_none()
+        || !typed.resolved.mathematical_definitions.is_empty()
+    {
+        user_product_sources.resize(source.parsed.files.len(), false);
         for file in source
             .parsed
             .files
             .selected_files()
             .filter(|file| is_subject_root_file(file, source.product.subject, review_all))
         {
-            if user_product_sources.is_empty() {
-                user_product_sources.resize(source.parsed.files.len(), false);
-            }
             user_product_sources[file.source_id.0] = true;
         }
     }
@@ -1822,6 +1824,7 @@ pub(in super::super) fn compile_product_for_extent_target(
         calling_policy_specs: &calling_policy_specs,
         prepared_provider_selections: &prepared_provider_selections,
         closed_native_specializations: &closed_native_specializations,
+        mathematical_subject_sources: Some(&user_product_sources),
         selected_mathematical_exports: &selected_mathematical_exports,
         collect_mathematics: true,
         ..Default::default()

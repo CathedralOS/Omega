@@ -5446,7 +5446,10 @@ public machine type_mathematical_definition(
         _ -> {
             bind_const_parameters(tables, resolved, owner, definition.type_parameters, 0, typed);
             let arrow: bool8 = match definition.body {
-                |math|::Body::DependentArrow { .. } -> true,
+                |math|::Body::DependentArrow { term,.. } -> {
+                    check_arrow_references(tables, resolved, term, span, typed);
+                    true
+                },
                 _ -> false
             };
             match arrow {
@@ -5473,6 +5476,134 @@ public machine type_mathematical_definition(
             };
         }
     };
+
+    // A result sort alone cannot justify machine references inside an arrow.
+    // Inspect nested arguments before publishing the sort. The root and each
+    // argument handle enter the stack at most once on a well-formed page.
+    machine check_arrow_references(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        term: |relocation|::PageHandle,
+        span: |relocation|::SyntaxSpan,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+    ) {
+        let need: u64 = (tables.expressions.handle_count as u64) + 1u64;
+        match need <= 64u64 {
+            true -> {
+                mutable work: [u32; 64];
+                work[0] = term.arena_index;
+                check_arrow_work(tables, resolved, @mutable work[..], 1u64, need, span, typed);
+            },
+            false ->
+                match |dynamic_buffer|::allocate_zeroed::<u32>(need) {
+                    |dynamic_buffer|::CreateOutcome::Failed ->
+                        |typed_syntax_side_table|::record_refusal(
+                            typed,
+                            |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY,
+                            span.start as u64,
+                            span.end as u64,
+                            0,
+                            0
+                        ),
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as raw } -> {
+                        mutable buffer: |dynamic_buffer|::DynamicBuffer<u32> = move raw;
+                        let work: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffer);
+                        match work.length > 0 {
+                            true -> {
+                                work[0] = term.arena_index;
+                                check_arrow_work(tables, resolved, work, 1u64, need, span, typed);
+                            },
+                            false -> unsupported(typed, span)
+                        };
+                        |dynamic_buffer|::release::<u32>(move buffer);
+                    }
+                }
+        };
+    }
+
+    machine check_arrow_work(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        work: @mutable [u32],
+        top: u64,
+        remaining: u64,
+        span: |relocation|::SyntaxSpan,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+    )
+        terminates by remaining
+    {
+        mutable next: u64 = top -| 1u64;
+        match {
+            top == 0 || !|typed_syntax_side_table|::is_ok(typed) -> {},
+            remaining == 0 || top > work.length -> unsupported(typed, span),
+            _ -> {
+                let index: u64 = work[top - 1] as u64;
+                match {
+                    index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > tables.expressions.spans.length || index > resolved.expr_syms.length ->
+                        unsupported(typed, span),
+                    _ -> {
+                        let location: |relocation|::SyntaxSpan = |exprs|::expr_spans_get(@tables.expressions, index - 1).span;
+                        let symbol: u32 = |resolved_syntax_side_table|::expr_syms_get(resolved, index - 1);
+                        let kind: u8 = lookup_symbol_kind(resolved, symbol);
+                        match |exprs|::expr_nodes_get(@tables.expressions, index - 1) {
+                            |exprs|::ExpressionNode::Name { .. } ->
+                                match kind == |resolved_syntax_side_table|::KIND_PARAMETER || kind == |resolved_syntax_side_table|::KIND_GENERIC_PARAM
+                                        || kind == |resolved_syntax_side_table|::KIND_MATHEMATICAL_DEFINITION {
+                                    true -> {},
+                                    false -> unsupported(typed, location)
+                                },
+                            |exprs|::ExpressionNode::Call { slot } -> {
+                                let call: |exprs|::TableCallExpression = |exprs|::call_at(@tables.expressions, slot);
+                                match kind == |resolved_syntax_side_table|::KIND_MATHEMATICAL_DEFINITION && call.receiver.arena_index == 0 && call.evidence_arguments.count == 0
+                                        && call.lifetime_arguments.count == 0 {
+                                    false -> unsupported(typed, location),
+                                    true -> {
+                                        let count: u64 = call.arguments.count as u64;
+                                        push_arrow_arguments(tables, work, next, call.arguments.start.arena_index as u64, count, location, typed);
+                                        next = next +| count;
+                                    }
+                                };
+                            },
+                            _ -> unsupported(typed, location)
+                        };
+                    }
+                };
+            }
+        };
+        let ok: bool8 = |typed_syntax_side_table|::is_ok(typed);
+        transition {
+            next == 0 || remaining == 0 || !ok -> {},
+            _ -> check_arrow_work(tables, resolved, work, next, remaining - 1, span, typed)
+        }
+    }
+
+    machine push_arrow_arguments(
+        tables: @|trees|::SyntaxTreeTables,
+        work: @mutable [u32],
+        base: u64,
+        first: u64,
+        count: u64,
+        span: |relocation|::SyntaxSpan,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+    )
+        terminates by count
+    {
+        let destination: u64 = base +| (count -| 1);
+        let slot: u64 = (first -| 1) +| (count -| 1);
+        match {
+            count == 0 -> {},
+            first == 0 || destination >= work.length || slot >= tables.expressions.expression_handles.length || slot >= (tables.expressions.handle_count as u64) ->
+                unsupported(typed, span),
+            _ -> {
+                work[destination] = |exprs|::expr_expression_handles_get(@tables.expressions, slot).arena_index;
+            }
+        };
+        let ok: bool8 = |typed_syntax_side_table|::is_ok(typed);
+        transition {
+            count == 0 || !ok -> {},
+            _ -> push_arrow_arguments(tables, work, base, first, count - 1, span, typed)
+        }
+    }
 
     // `let All(P: Type<v>): Type<v> = (p: P) -> ...` names a dependent function
     // type. Calls need its parameter types and result sort. The arrow itself
@@ -6083,7 +6214,7 @@ public machine type_mathematical_definition(
         let index: u64 = term.arena_index as u64;
         match {
             !|typed_syntax_side_table|::is_ok(typed) -> {},
-            index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > resolved.expr_syms.length || index > typed.expr_types.length ->
+            index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > tables.expressions.spans.length || index > resolved.expr_syms.length || index > typed.expr_types.length ->
                 |typed_syntax_side_table|::record_refusal(
                     typed,
                     |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE,
@@ -6097,14 +6228,14 @@ public machine type_mathematical_definition(
                     |predicates|::is_strict_sort(resolved, typed, result) ->
                         match |predicates|::check_predicate(tables, resolved, owner, term, result, typed) {
                             true -> set_sym_type(typed, owner, result),
-                            false -> unsupported(typed, span)
+                            false -> unsupported(typed, |exprs|::expr_spans_get(@tables.expressions, index - 1).span)
                         },
                     |predicates|::is_type_sort(resolved, typed, result) ->
                         match |predicates|::check_identity_term(source, tables, resolved, owner, term, result, typed) {
                             true -> set_sym_type(typed, owner, result),
-                            false -> unsupported(typed, span)
+                            false -> unsupported(typed, |exprs|::expr_spans_get(@tables.expressions, index - 1).span)
                         },
-                    _ -> unsupported(typed, span)
+                    _ -> unsupported(typed, |exprs|::expr_spans_get(@tables.expressions, index - 1).span)
                 },
             _ -> {
                 let actual: u32 = match |exprs|::expr_nodes_get(@tables.expressions, index - 1) {
@@ -6132,7 +6263,7 @@ public machine type_mathematical_definition(
                 // Rigid type parameters must be identical, even when both
                 // would be eligible for inference in a runtime application.
                 match {
-                    actual == |typed_syntax_side_table|::TYPE_NONE -> unsupported(typed, span),
+                    actual == |typed_syntax_side_table|::TYPE_NONE -> unsupported(typed, |exprs|::expr_spans_get(@tables.expressions, index - 1).span),
                     actual != result ->
                         |typed_syntax_side_table|::record_refusal(
                             typed,

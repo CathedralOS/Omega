@@ -1155,7 +1155,7 @@ fn collect_refs_in_pattern(
     }
 }
 
-pub(super) fn collect_machine_refs_in_expr(
+pub(in crate::side_table_lowering) fn collect_machine_refs_in_expr(
     context: &SideTableContext<'_>,
     expression_handle: syntax_trees::expression::ExpressionHandle,
     symbols: &mut Vec<u32>,

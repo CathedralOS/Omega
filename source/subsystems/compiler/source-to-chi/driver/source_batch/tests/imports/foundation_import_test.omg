@@ -1412,6 +1412,36 @@ public machine test_dependent_arrow_mathematics_and_quotient_resolution_twins()
     }
 }
 
+public machine test_mathematical_machine_reference_twins()
+    satisfies DependentArrowMathTests::run
+    crashes? Trap
+{
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; machine flag() -> bool8 { true } let bad_arrow(): |proof|::Type<0> = (p: bool8) -> |proof|::Identity::<bool8>(flag(), p);",
+        |typed_side|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS
+    );
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; machine choose(value: bool8) -> bool8 { value } public let same(value: bool8): |proof|::Type<0> = |proof|::Identity::<bool8>(choose(value), value);",
+        |typed_side|::TYPE_REFUSAL_NONE
+    );
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; machine choose(value: bool8) -> bool8 { value } public let bad_eq(): |proof|::Identity::<bool8>(true, false) = choose(true);",
+        |typed_side|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS
+    );
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; machine flag() -> bool8 { true } let private_unused(): bool8 = flag();",
+        |typed_side|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS
+    );
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; machine flag() -> bool8 { true } public let unexported(): bool8 = flag(); public let dependent(): bool8 = unexported();",
+        |typed_side|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS
+    );
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; machine flag() -> bool8 { true } public let unexported(): bool8 = true;",
+        |typed_side|::TYPE_REFUSAL_NONE
+    );
+}
+
 public machine test_full_core_relation_module_types_cleanly()
     satisfies DependentArrowMathTests::run
     crashes? Trap

@@ -196,6 +196,7 @@ pub(crate) fn lower_side_table_compilation(
         calling_policy_specs: request.calling_policy_specs,
         prepared_provider_selections: request.prepared_provider_selections,
         closed_native_specializations: request.closed_native_specializations,
+        mathematical_subject_sources: None,
         selected_mathematical_exports: request.selected_mathematical_exports,
         publication: request.publication,
         collect_mathematics: request.collect_mathematics,

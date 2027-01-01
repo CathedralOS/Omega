@@ -13622,13 +13622,17 @@ public machine test_dependent_arrow_sorts_and_proposition_parameter_twins()
     tables.mathematics.used.types = 2u32;
     tables.mathematics.used.parameters = 1u32;
 
+    let runtime_symbol: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "runtime", false, 2u32, 0u64, 7u64);
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 0u64, |expressions|::ExpressionNode::Name { members: make_span(0u64, 1u64), extra: 0u32 });
+    tables.expressions.count = 1u64;
+    |resolved_table|::expr_syms_set(@mutable resolved, 0u64, param_p_sym);
     // Positive 1: DependentArrow `IsMere<v: Level>(P: Type<v>): Type<v>` binds level, parameter sort, and level-0 result sort.
     mutable typed: |typed_table|::TypedSyntaxSideTable = create_typed_page(@resolved);
     let mere_def: |math|::Definition = |math|::Definition {
         type_parameters: make_span(0u64, 1u64),
         parameters: make_span(0u64, 1u64),
         result: make_handle(0u64),
-        body: |math|::Body::DependentArrow { .. },
+        body: |math|::Body::DependentArrow { term: make_handle(0u64), .. },
         ..
     };
     |type_declarations|::type_mathematical_definition(@tables, @resolved, mere_def, is_mere_sym, @mutable typed);
@@ -13638,12 +13642,19 @@ public machine test_dependent_arrow_sorts_and_proposition_parameter_twins()
     let p_sort: u32 = |type_declarations|::get_sym_type(@typed, param_p_sym);
     require_ok(|typed_table|::type_kind(@typed.pool, p_sort) == |typed_table|::TY_KIND_MATHEMATICAL_SORT && |typed_table|::type_data_b(@typed.pool, p_sort) == level_v_sym);
 
+    // A machine in the same position cannot be accepted just by recording a sort.
+    |resolved_table|::expr_syms_set(@mutable resolved, 0u64, runtime_symbol);
+    |type_declarations|::type_mathematical_definition(@tables, @resolved, mere_def, is_mere_sym, @mutable typed);
+    require_ok(typed.refusal.kind == |typed_table|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS);
+    typed.refusal = |typed_table|::TypeRefusal { .. };
+    |resolved_table|::expr_syms_set(@mutable resolved, 0u64, param_p_sym);
+
     // Negative 1: DependentArrow with non-proof result fails closed with TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS.
     let bad_def: |math|::Definition = |math|::Definition {
         type_parameters: make_span(0u64, 1u64),
         parameters: make_span(0u64, 1u64),
         result: make_handle(1u64),
-        body: |math|::Body::DependentArrow { .. },
+        body: |math|::Body::DependentArrow { term: make_handle(0u64), .. },
         ..
     };
     |type_declarations|::type_mathematical_definition(@tables, @resolved, bad_def, is_mere_sym, @mutable typed);

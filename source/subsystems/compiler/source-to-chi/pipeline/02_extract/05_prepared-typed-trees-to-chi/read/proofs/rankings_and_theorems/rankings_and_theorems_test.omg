@@ -1268,7 +1268,7 @@ public machine test_mathematical_definition_eligibility_and_dependency_order()
     // 2: runtime/machine predicate (directly ineligible)
     // 3: wrapper over runtime predicate 2 (transitively ineligible)
     // 4: cross-module target (file_rank 0, independent)
-    let defs: [|mathematical_definitions|::MathDefinitionInfo; 5] = [
+    mutable defs: [|mathematical_definitions|::MathDefinitionInfo; 5] = [
         |mathematical_definitions|::MathDefinitionInfo {
             symbol: 10u32,
             file_rank: 1u32,
@@ -1318,11 +1318,19 @@ public machine test_mathematical_definition_eligibility_and_dependency_order()
         @mutable emitted[..],
         @mutable ordered[..]
     );
-    assert_true(outcome.status == |mathematical_definitions|::PLAN_OK);
-    // 2 and 3 excluded; 4 (file_rank 0), then 1 (dependency of 0), then 0 (wrapper).
-    assert_true(outcome.emitted_count == 3u64 && outcome.cyclic_count == 0u64);
-    assert_true(!eligible[2u64] && !eligible[3u64]);
-    assert_true(ordered[0u64] == 4u32 && ordered[1u64] == 1u32 && ordered[2u64] == 0u32);
+    assert_true(outcome.status == |mathematical_definitions|::PLAN_SELECTED_INELIGIBLE && outcome.emitted_count == 0u64);
+    // A checked mathematical meaning makes the same graph admissible.
+    defs[2].directly_eligible = true;
+    let checked: |mathematical_definitions|::MathDefinitionPlanOutcome = |mathematical_definitions|::plan_eligible_mathematical_definitions(
+        @defs[..],
+        @deps[..],
+        @mutable eligible[..],
+        @mutable in_degree[..],
+        @mutable emitted[..],
+        @mutable ordered[..]
+    );
+    assert_true(checked.status == |mathematical_definitions|::PLAN_OK && checked.emitted_count == 5u64 && checked.cyclic_count == 0u64);
+    assert_true(ordered[0] == 4u32 && ordered[1] == 1u32 && ordered[2] == 0u32 && ordered[3] == 2u32 && ordered[4] == 3u32);
 
     // Negative twin: mutual dependency cycle (0 <-> 1) is detected as cyclic_count == 2 and retained deterministically.
     let cyclic_defs: [|mathematical_definitions|::MathDefinitionInfo; 2] = [
@@ -1403,9 +1411,8 @@ public machine test_mathematical_definition_eligibility_and_dependency_order()
         @mutable emitted[..],
         @mutable ordered[..]
     );
-    assert_true(valid_export_outcome.status == |mathematical_definitions|::PLAN_OK);
-    assert_true(valid_export_outcome.emitted_count == 3u64 && valid_export_outcome.cyclic_count == 0u64);
-    assert_true(ordered[0u64] == 1u32 && ordered[1u64] == 0u32 && ordered[2u64] == 4u32);
+    // Selecting a good export cannot hide a bad unexported definition.
+    assert_true(valid_export_outcome.status == |mathematical_definitions|::PLAN_SELECTED_INELIGIBLE && valid_export_outcome.emitted_count == 0u64);
 
     mutable in_closure: [bool8; 5] = [false, false, false, false, false];
     let closure_outcome: |mathematical_definitions|::MathExportClosureOutcome = |mathematical_definitions|::plan_export_dependency_closure(
@@ -2079,7 +2086,7 @@ public machine test_generalized_mathematical_match_scc_and_admission()
 {
     // SCC grouping for a mutually recursive pair (`count_even` <-> `count_odd`)
     // plus a downstream consumer (`count_even_step`) and an ineligible helper.
-    let definitions: [|mathematical_definitions|::MathDefinitionInfo; 4] = [
+    mutable definitions: [|mathematical_definitions|::MathDefinitionInfo; 4] = [
         |mathematical_definitions|::MathDefinitionInfo {
             symbol: 10u32,
             file_rank: 0u32,
@@ -2119,6 +2126,20 @@ public machine test_generalized_mathematical_match_scc_and_admission()
     mutable ordered_indices: [u32; 4];
     mutable groups: [|mathematical_definitions|::MathDefinitionGroup; 4];
 
+    let rejected: |mathematical_definitions|::MathDefinitionGroupPlanOutcome = |rankings_and_theorems|::plan_eligible_mathematical_definition_groups(
+        @definitions[..],
+        @dependencies[..],
+        @mutable eligible[..],
+        @mutable reachable[..],
+        @mutable assigned[..],
+        @mutable component_id[..],
+        @mutable component_in_degree[..],
+        @mutable component_emitted[..],
+        @mutable ordered_indices[..],
+        @mutable groups[..]
+    );
+    assert_true(rejected.status == |mathematical_definitions|::PLAN_SELECTED_INELIGIBLE && rejected.emitted_count == 0u64 && rejected.group_count == 0u64);
+    definitions[3].directly_eligible = true;
     let plan: |mathematical_definitions|::MathDefinitionGroupPlanOutcome = |rankings_and_theorems|::plan_eligible_mathematical_definition_groups(
         @definitions[..],
         @dependencies[..],
@@ -2131,7 +2152,7 @@ public machine test_generalized_mathematical_match_scc_and_admission()
         @mutable ordered_indices[..],
         @mutable groups[..]
     );
-    assert_true(plan.status == |mathematical_definitions|::PLAN_OK && plan.emitted_count == 3u64 && plan.group_count == 2u64);
+    assert_true(plan.status == |mathematical_definitions|::PLAN_OK && plan.emitted_count == 4u64 && plan.group_count == 3u64);
     assert_true(groups[0u64].start_offset == 0u32 && groups[0u64].member_count == 2u32);
     assert_true(groups[1u64].start_offset == 2u32 && groups[1u64].member_count == 1u32);
     assert_true(ordered_indices[0u64] == 0u32 && ordered_indices[1u64] == 1u32 && ordered_indices[2u64] == 2u32);

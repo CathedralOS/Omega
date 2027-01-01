@@ -178,14 +178,20 @@ pub(super) struct Binder<'syntax> {
 
 pub(in crate::side_table_lowering) fn append(
     context: &SideTableContext<'_>,
+    subject_sources: Option<&[bool]>,
     selected_exports: &[MathematicalExportSelection],
     signature: &mut MathematicalSignature,
     entry: MachineId,
     collect_mathematics: bool,
 ) -> Checked<()> {
     let syntax = context.syntax;
-    let ordered_groups =
-        eligibility::ordered_eligible_definition_groups(context, selected_exports, entry)?;
+    let ordered_groups = eligibility::ordered_eligible_definition_groups(
+        context,
+        subject_sources,
+        collect_mathematics,
+        selected_exports,
+        entry,
+    )?;
     if ordered_groups.is_empty() {
         if !selected_exports.is_empty() {
             return Err(Unserved::Declaration(
@@ -274,6 +280,21 @@ pub(in crate::side_table_lowering) fn append(
                 active_mutual: Vec::new(),
                 allow_self_field_lookup: false,
             };
+            if let Some((body, result)) = eligibility::integer_predicate(context, definition) {
+                if reader.sort(result, IntrinsicDeclaration::Strict)
+                    != Some(Sort::Strict(Level::Constant(0)))
+                    || selected_exports
+                        .iter()
+                        .any(|selection| selection.symbol.arena_index() == symbol.raw())
+                {
+                    return Err(crate::reject(entry, crate::SourceOrigin::of(definition.name.source_span()),
+                        "integer predicate requires Strict<0> and cannot be exported as a kernel term".to_owned()));
+                }
+                crate::side_table_lowering::contracts::check_integer_predicate(
+                    context, entry, definition, body,
+                )?;
+                continue;
+            }
             let mut domains = Vec::new();
             let layout = reader
                 .parameters(&mut binders, &mut domains, generics_params)
@@ -1319,6 +1340,30 @@ impl<'syntax> Reader<'_, 'syntax> {
                     _ => (None, &call.machine_arguments),
                 };
                 if let Some(callee_symbol) = direct_callee {
+                    if let Some(operation) =
+                        crate::side_table_lowering::contracts::core_nat_binary_op(context, call)
+                    {
+                        let [left, right] = expressions.expression_handles(call.arguments) else {
+                            return Err(Unserved::Expression(
+                                "natural arithmetic needs two operands",
+                            )
+                            .at_machine(self.entry));
+                        };
+                        let function = static_arguments
+                            .is_empty()
+                            .then(|| self.natural_function(callee_symbol, operation))
+                            .flatten()
+                            .ok_or_else(|| {
+                                Unserved::Expression("natural arithmetic declaration")
+                                    .at_machine(self.entry)
+                            })?;
+                        let left = self.term(binders, *left, None, None)?;
+                        let right = self.term(binders, *right, None, None)?;
+                        return Ok(self
+                            .signature
+                            .arena
+                            .apply_arguments(function, &[left, right]));
+                    }
                     if let Some(intrinsic) = context.resolved.intrinsic(callee_symbol.raw()) {
                         if intrinsic == IntrinsicDeclaration::Identity {
                             let [type_argument] = static_arguments else {

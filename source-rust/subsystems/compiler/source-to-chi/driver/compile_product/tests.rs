@@ -1021,3 +1021,69 @@ public let wrapper(value: i32): bool = private_bad(value);
         "unexpected diagnostic: {transitive_err:?}"
     );
 }
+
+#[test]
+fn mathematical_machine_references_are_checked_without_export_selection() {
+    let package = PackageKeyIdentity::from_digest([0x61; 32]).unwrap();
+    let build = "use statements.omg as statements; machine build() {}";
+    let compile = |source: &str| {
+        compile_math_export_product(build, &[("statements.omg", source, package)], package, &[])
+    };
+    let prelude = "use {omega}/language/core/proof/foundation.omg as proof;
+        public machine flag() -> bool8 { true }";
+    for statement in [
+        "let private_unused(): bool8 = flag();",
+        "let bad_bound(value: u64): |proof|::Strict<0> = embed(value) <= embed(flag());",
+        "public let unexported(): bool8 = flag();",
+        "public let bad_eq(): |proof|::Identity::<bool8>(true, false) = |proof|::reflexivity(flag());",
+        "public let bad_eq(): |proof|::Identity::<bool>(true, false) = |proof|::reflexivity(flag());",
+        "public let bad_eq(): |proof|::Identity::<bool8>(true, false) = |proof|::reflexivity(flag());
+         public let dependent(): |proof|::Identity::<bool8>(true, false) = bad_eq();",
+    ] {
+        let errors = compile(&format!("{prelude}\n{statement}"))
+            .err()
+            .expect("an unsupported reference must refuse the product");
+        assert!(
+            errors.iter().any(|error| error.message.contains("machine `flag`")
+                && error.message.contains("checked mathematical meaning")),
+            "{statement}: {errors:?}"
+        );
+    }
+    compile(&format!("{prelude}\nlet bounded(base: address, length: u64): |proof|::Strict<0> = embed(base) + embed(length) <= address::Bound;"))
+        .expect("integer predicate formation uses the contract checker");
+    compile(&format!("{prelude}\npublic let good_eq(): |proof|::Identity::<bool>(true, true) = |proof|::reflexivity(true);"))
+        .expect("checked foundation calls remain available in unexported definitions");
+}
+
+#[test]
+fn mathematical_machine_references_follow_only_required_dependencies() {
+    let subject = PackageKeyIdentity::from_digest([0x62; 32]).unwrap();
+    let dependency = PackageKeyIdentity::from_digest([0x63; 32]).unwrap();
+    let helpers = "public machine flag() -> bool8 { true }
+        let unsupported(): bool8 = flag();
+        public let wrapper(): bool8 = unsupported();
+        public let valid(): bool8 = true;";
+    let compile = |source: &str| {
+        compile_math_export_product(
+            "use statements.omg as statements; machine build() {}",
+            &[
+                ("helpers.omg", helpers, dependency),
+                ("statements.omg", source, subject),
+            ],
+            subject,
+            &[],
+        )
+    };
+    compile("use helpers.omg as helpers; let unused(): bool8 = |helpers|::valid();")
+        .expect("unrelated dependency declarations are outside the subject");
+    let errors = compile("use helpers.omg as helpers; let unused(): bool8 = |helpers|::wrapper();")
+        .err()
+        .expect("even a private unused root requires its transitive dependencies");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("`unsupported`")
+                && error.message.contains("machine `flag`")),
+        "{errors:?}"
+    );
+}

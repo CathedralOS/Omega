@@ -1,10 +1,5 @@
-// Stage 05 mathematical definition eligibility and dependency-order topological planner.
-// Mirrors: `05_prepared-typed-trees-to-lowered-program/src/side_table_lowering/structural_laws/implications/eligibility.rs`
-//
-// Determines which named mathematical `let` definitions enter `MathematicalSignature`
-// strictly by resolved declaration identity and typed dependencies (no body-shape
-// heuristics), propagates ineligibility transitively, and emits eligible definitions
-// in exact dependency order with deterministic `(file_rank, decl_ordinal)` tie-breaking.
+// The input contains subject declarations and required dependencies. Validate
+// every row before ordering. Export roots only select the saved Psi closure.
 public const PLAN_OK: u8 = 0u8;
 public const PLAN_CAPACITY: u8 = 1u8;
 public const PLAN_SELECTED_MISSING: u8 = 2u8;
@@ -31,6 +26,20 @@ public data MathDefinitionPlanOutcome [copy] {
 public data MathExportClosureOutcome [copy] {
     status: u8;
     included_count: u64;
+}
+
+machine all_representable(
+    definitions: @[MathDefinitionInfo],
+    remaining: u64
+) -> bool8
+    requires remaining <= definitions.length
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> true,
+        !definitions[remaining - 1].directly_eligible -> false,
+        _ -> all_representable(definitions, remaining - 1)
+    }
 }
 
 public machine plan_eligible_mathematical_definitions(
@@ -76,8 +85,7 @@ public machine plan_eligible_mathematical_definitions_with_exports(
             },
         true -> {
             init_arrays(definitions, eligible, in_degree, emitted, count, 0u64);
-            propagate_ineligible(dependencies, eligible, count, count);
-            let all_eligible: bool8 = selected_exports_eligible(definitions, @eligible[..], selected_export_symbols, count, 0u64);
+            let all_eligible: bool8 = all_representable(definitions, count);
             match all_eligible {
                 false -> MathDefinitionPlanOutcome {
                         status: PLAN_SELECTED_INELIGIBLE,
@@ -141,32 +149,6 @@ public machine plan_eligible_mathematical_definitions_with_exports(
         ok
     }
 
-    machine selected_exports_eligible(
-        definitions: @[MathDefinitionInfo],
-        eligible: @[bool8],
-        selected_export_symbols: @[u32],
-        count: u64,
-        cursor: u64
-    ) -> bool8
-        requires count == definitions.length
-        requires count <= eligible.length
-        requires cursor <= selected_export_symbols.length
-        terminates by selected_export_symbols.length - cursor
-    {
-        let ok: bool8 = match cursor < selected_export_symbols.length {
-            false -> true,
-            true -> {
-                let target_symbol: u32 = selected_export_symbols[cursor];
-                let slot: u64 = find_definition_by_symbol(definitions, target_symbol, 0u64);
-                match slot < count && eligible[slot] {
-                    false -> false,
-                    true -> selected_exports_eligible(definitions, eligible, selected_export_symbols, count, cursor + 1u64)
-                }
-            }
-        };
-        ok
-    }
-
     machine init_arrays(
         definitions: @[MathDefinitionInfo],
         eligible: @mutable [bool8],
@@ -194,55 +176,6 @@ public machine plan_eligible_mathematical_definitions_with_exports(
             false -> {},
             true -> init_arrays(definitions, eligible, in_degree, emitted, count, index + 1u64)
         }
-    }
-
-    machine propagate_ineligible(
-        dependencies: @[MathDependencyEdge],
-        eligible: @mutable [bool8],
-        count: u64,
-        rounds_remaining: u64
-    )
-        requires count <= eligible.length
-        terminates by rounds_remaining
-    {
-        let changed: bool8 = match rounds_remaining > 0u64 {
-            false -> false,
-            true -> propagate_pass(dependencies, eligible, count, 0u64, false)
-        };
-        transition rounds_remaining > 0u64 && changed {
-            false -> {},
-            true -> propagate_ineligible(dependencies, eligible, count, rounds_remaining - 1u64)
-        }
-    }
-
-    machine propagate_pass(
-        dependencies: @[MathDependencyEdge],
-        eligible: @mutable [bool8],
-        count: u64,
-        edge_index: u64,
-        changed: bool8
-    ) -> bool8
-        requires count <= eligible.length
-        requires edge_index <= dependencies.length
-        terminates by dependencies.length - edge_index
-    {
-        let outcome: bool8 = match edge_index < dependencies.length {
-            false -> changed,
-            true -> {
-                let edge: MathDependencyEdge = dependencies[edge_index];
-                let owner: u64 = edge.owner_index as u64;
-                let dep: u64 = edge.dependency_index as u64;
-                let updated: bool8 = match owner != dep && owner < count && dep < count && eligible[owner] && !eligible[dep] {
-                    true -> {
-                        eligible[owner] = false;
-                        true
-                    },
-                    false -> changed
-                };
-                propagate_pass(dependencies, eligible, count, edge_index + 1u64, updated)
-            }
-        };
-        outcome
     }
 
     machine compute_in_degrees(
@@ -515,32 +448,42 @@ public machine plan_eligible_mathematical_definition_groups(
 {
     let count: u64 = definitions.length;
     init_group_state(definitions, eligible, assigned, component_id, component_in_degree, component_emitted, count, 0u64);
-    propagate_ineligible_groups(dependencies, eligible, count, count);
-    clear_reachability(reachable, count * count, 0u64);
-    seed_reachability(dependencies, @eligible[..], reachable, count, 0u64);
-    close_reachability(reachable, count, 0u64);
-    let total_components: u64 = assign_components(definitions, @eligible[..], @reachable[..], assigned, component_id, count, 0u64, 0u64);
-    compute_component_in_degrees(dependencies, @eligible[..], @component_id[..], component_in_degree, count, total_components, 0u64);
-    let result: GroupEmitCounts = emit_components(
-        definitions,
-        dependencies,
-        @eligible[..],
-        @component_id[..],
-        component_in_degree,
-        component_emitted,
-        ordered_indices,
-        groups,
-        count,
-        total_components,
-        0u64,
-        0u64,
-        total_components
-    );
-    MathDefinitionGroupPlanOutcome {
-        status: PLAN_OK,
-        emitted_count: result.emitted_count,
-        group_count: result.group_count
-    }
+    let ready: bool8 = all_representable(definitions, count);
+    let outcome: MathDefinitionGroupPlanOutcome = match ready {
+        false -> MathDefinitionGroupPlanOutcome {
+                status: PLAN_SELECTED_INELIGIBLE,
+                emitted_count: 0u64,
+                group_count: 0u64
+            },
+        true -> {
+            clear_reachability(reachable, count * count, 0u64);
+            seed_reachability(dependencies, @eligible[..], reachable, count, 0u64);
+            close_reachability(reachable, count, 0u64);
+            let total_components: u64 = assign_components(definitions, @eligible[..], @reachable[..], assigned, component_id, count, 0u64, 0u64);
+            compute_component_in_degrees(dependencies, @eligible[..], @component_id[..], component_in_degree, count, total_components, 0u64);
+            let result: GroupEmitCounts = emit_components(
+                definitions,
+                dependencies,
+                @eligible[..],
+                @component_id[..],
+                component_in_degree,
+                component_emitted,
+                ordered_indices,
+                groups,
+                count,
+                total_components,
+                0u64,
+                0u64,
+                total_components
+            );
+            MathDefinitionGroupPlanOutcome {
+                status: PLAN_OK,
+                emitted_count: result.emitted_count,
+                group_count: result.group_count
+            }
+        }
+    };
+    outcome
 
     machine init_group_state(
         definitions: @[MathDefinitionInfo],
@@ -575,55 +518,6 @@ public machine plan_eligible_mathematical_definition_groups(
             false -> {},
             true -> init_group_state(definitions, eligible, assigned, component_id, component_in_degree, component_emitted, count, index + 1u64)
         }
-    }
-
-    machine propagate_ineligible_groups(
-        dependencies: @[MathDependencyEdge],
-        eligible: @mutable [bool8],
-        count: u64,
-        rounds_remaining: u64
-    )
-        requires count <= eligible.length
-        terminates by rounds_remaining
-    {
-        let changed: bool8 = match rounds_remaining > 0u64 {
-            false -> false,
-            true -> propagate_group_pass(dependencies, eligible, count, 0u64, false)
-        };
-        transition rounds_remaining > 0u64 && changed {
-            false -> {},
-            true -> propagate_ineligible_groups(dependencies, eligible, count, rounds_remaining - 1u64)
-        }
-    }
-
-    machine propagate_group_pass(
-        dependencies: @[MathDependencyEdge],
-        eligible: @mutable [bool8],
-        count: u64,
-        edge_index: u64,
-        changed: bool8
-    ) -> bool8
-        requires count <= eligible.length
-        requires edge_index <= dependencies.length
-        terminates by dependencies.length - edge_index
-    {
-        let outcome: bool8 = match edge_index < dependencies.length {
-            false -> changed,
-            true -> {
-                let edge: MathDependencyEdge = dependencies[edge_index];
-                let owner: u64 = edge.owner_index as u64;
-                let dependency: u64 = edge.dependency_index as u64;
-                let updated: bool8 = match owner != dependency && owner < count && dependency < count && eligible[owner] && !eligible[dependency] {
-                    true -> {
-                        eligible[owner] = false;
-                        true
-                    },
-                    false -> changed
-                };
-                propagate_group_pass(dependencies, eligible, count, edge_index + 1u64, updated)
-            }
-        };
-        outcome
     }
 
     machine clear_reachability(
