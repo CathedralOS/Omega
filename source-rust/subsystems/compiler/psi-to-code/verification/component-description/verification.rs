@@ -5,8 +5,8 @@
 use terminal_psi::{TerminalModule, TerminalPsiIdentity};
 
 use crate::inventory::{
-    DerivedInventory, component_description_identity, derive_component_inventory, identity_text,
-    requirement_contract_identity, requirement_export_identity,
+    DerivedInventory, component_description_identity, derive_component_inventory_for_artifact,
+    identity_text, requirement_contract_identity, requirement_export_identity,
 };
 use crate::records::{
     ComponentDescription, ComponentEntry, CustodyConstraint, CustodyEvidence, CustodyKind,
@@ -504,7 +504,7 @@ pub fn verify_component(
         }
     }
 
-    let inventory = derive_component_inventory(module).map_err(|error| {
+    let inventory = derive_component_inventory_for_artifact(&artifact).map_err(|error| {
         ComponentVerificationRejection::ArtifactInvalid(
             format!("verified module did not admit a component inventory: {error}").into(),
         )
@@ -1475,7 +1475,7 @@ mod outgoing_premises {
         let (mut description, artifact) =
             decode_component_description_with_artifact(&crate::tests::provider_free_component())
                 .unwrap();
-        let mut inventory = derive_component_inventory(artifact.semantic_module()).unwrap();
+        let mut inventory = derive_component_inventory_for_artifact(&artifact).unwrap();
         let service = semantic_vocabulary::ServiceId::new(1).unwrap();
         inventory.port_writes.push((service, 7, 1));
         let exact = crate::inventory::port_mechanism_assumption(service, 7, 1);
@@ -1505,7 +1505,7 @@ mod outgoing_premises {
         let (mut description, artifact) =
             decode_component_description_with_artifact(&crate::tests::provider_free_component())
                 .unwrap();
-        let mut inventory = derive_component_inventory(artifact.semantic_module()).unwrap();
+        let mut inventory = derive_component_inventory_for_artifact(&artifact).unwrap();
         let req_a: std::sync::Arc<str> = std::sync::Arc::from("req::alpha");
         let req_b: std::sync::Arc<str> = std::sync::Arc::from("req::beta");
         let digest_first = [0x11; 32];

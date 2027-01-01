@@ -857,15 +857,33 @@ fn observe_leaf_with_root<'storage>(
             }
             Err(TerminalStorageObservationError::OpaqueContents)
         }
-        StorageLeafKind::Opaque { declaration, .. }
+        StorageLeafKind::Opaque {
+            destination,
+            declaration,
+        } if execution
+            .structural_declaration(*declaration)?
+            .shape
+            .is_borrowed_byte_carrier() =>
+        {
+            if let Some(bytes) = execution.structural_byte_storage.get(destination)
+                && matches!(
+                    execution.structural_byte_descriptors.get(destination),
+                    Some(ByteSequenceBinding::MutableOwner { .. })
+                )
+            {
+                return Ok(TerminalStorageObservationValue::Bytes(bytes.read_view()?));
+            }
             if execution
                 .structural_declaration(*declaration)?
                 .shape
-                .is_shared_readable_byte_view() =>
-        {
-            Ok(TerminalStorageObservationValue::Bytes(
-                leaf.read_byte_view(execution, path, Some(value))?,
-            ))
+                .is_shared_readable_byte_view()
+            {
+                Ok(TerminalStorageObservationValue::Bytes(
+                    leaf.read_byte_view(execution, path, Some(value))?,
+                ))
+            } else {
+                Err(TerminalStorageObservationError::OpaqueContents)
+            }
         }
         StorageLeafKind::Opaque { .. } => Err(TerminalStorageObservationError::OpaqueContents),
     }

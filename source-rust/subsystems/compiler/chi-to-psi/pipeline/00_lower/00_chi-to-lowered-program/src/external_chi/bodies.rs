@@ -307,6 +307,7 @@ pub(crate) fn lower_module(
     let mut local_formal_info: Vec<FormalContractInfo> = Vec::with_capacity(view.machines.len());
     let mut machine_names_list: Vec<(Box<str>, MachineId)> =
         Vec::with_capacity(view.machines.len());
+    let mut public_machines_list: Vec<MachineId> = Vec::with_capacity(view.machines.len());
 
     for (machine_index, machine) in view.machines.iter().enumerate() {
         let machine_origin = origins.intern(machine.origin, view);
@@ -476,6 +477,9 @@ pub(crate) fn lower_module(
         });
         local_formal_info.push(formal_info);
         machine_names_list.push((Box::from(machine_name), machine_id));
+        if machine.is_public {
+            public_machines_list.push(machine_id);
+        }
     }
 
     // 3. Lower each machine body into `chi_internal::body::Body`.
@@ -680,6 +684,7 @@ pub(crate) fn lower_module(
         origin_table: origins,
         entry: entry_machine_id,
         machine_names: machine_names_list.into_boxed_slice(),
+        public_machines: public_machines_list.into_boxed_slice(),
     })
 }
 

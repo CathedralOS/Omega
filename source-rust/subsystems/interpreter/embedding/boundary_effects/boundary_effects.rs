@@ -201,6 +201,7 @@ pub trait TerminalEffectHandler {
         _contract: semantic_vocabulary::CallableContractId,
         _descriptor: semantic_vocabulary::MachineDescriptorId,
         _arguments: &[TerminalScalarValue],
+        _byte_slices: &mut [crate::RuntimeCallableByteSliceArgument],
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
         Err(TerminalEffectRejection::new(
             "no runtime provider callable dispatcher is bound",

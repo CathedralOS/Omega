@@ -17,11 +17,21 @@ use compiler::chi_to_psi::chi::{
     ChiType, MachineSpec,
 };
 use compiler::chi_to_psi::wire::{ChiDecodeAndAdmitError, ChiDecodeLimits, decode_and_admit_chi};
-use compiler::chi_to_psi::{ChiCompileDiagnostic, compile_admitted_chi};
+use compiler::chi_to_psi::{ChiCompileDiagnostic, ChiCompiledProgram, compile_admitted_chi};
 use compiler::{
     Artifact, CompileOptions, CompileRequest, NativeTarget, Program, TargetProviderInstallation,
     authorize_chi_program,
 };
+use component_description::inventory::derive_component_inventory_for_artifact;
+use component_description::records::{
+    ComponentDescription, DescriptionFrontier, ExportSurface, InstallationObligation,
+    ObligationKind,
+};
+use component_description::{
+    AcceptedComponentAssumptions, COMPONENT_DESCRIPTION_SCHEMA, ComponentVerificationRequest,
+    encode_component_description_checked, verify_component,
+};
+use semantic_vocabulary::MachineId;
 use std::cell::RefCell;
 use target::{
     ForeignSharedLibraryExportRequest, ForeignSharedLibraryExportTarget,
@@ -31,8 +41,9 @@ use terminal_runtime::{
     CompilerChiInput, CompilerChiOrigin, CompilerDiagnosticRecord, CompilerDiagnosticSeverity,
     CompilerInMemoryChiExpr, CompilerInMemoryChiModule, CompilerInMemoryChiOverflowPolicy,
     CompilerInMemoryChiScalarType, CompilerInMemoryChiSecrecy, CompilerInMemoryChiStmt,
-    CompilerInMemoryChiType, CompilerInvocationHost, CompilerInvocationOutcome, CompilerStatusCode,
-    CompilerTargetArchitecture, CompilerTargetEnvironment, CompilerTargetOperatingSystem,
+    CompilerInMemoryChiType, CompilerInvocationHost, CompilerInvocationOutcome,
+    CompilerProviderOutcome, CompilerStatusCode, CompilerTargetArchitecture,
+    CompilerTargetEnvironment, CompilerTargetOperatingSystem, native_provider_realization_identity,
 };
 
 #[derive(Default)]
@@ -710,53 +721,157 @@ impl CompilerInvocationHost for ToolchainCompilerInvocationHost {
         input: CompilerChiInput<'_>,
         _require_deterministic_output: bool,
     ) -> CompilerInvocationOutcome {
-        let Some(profile) = self.lookup_session(session_token, target) else {
-            return single_error_outcome(
-                CompilerStatusCode::UnsupportedTarget,
-                1000,
-                "invalid or unknown CompilerSession token for target environment".to_owned(),
-            );
-        };
-        let environment = ReceivingEnvironment::new();
-        let admitted = match admit_chi_input(input, &environment) {
-            Ok(admitted) => admitted,
-            Err(refused) => return refused,
-        };
-        let compiled = match compile_admitted_chi(&admitted, &environment) {
-            Ok(compiled) => compiled,
-            Err(diagnostics) => {
-                return refused_outcome(
-                    CompilerStatusCode::CheckRefused,
-                    diagnostics
-                        .iter()
-                        .map(diagnostic_from_compile_diagnostic)
-                        .collect(),
-                );
-            }
-        };
-        let authorized = match authorize_chi_program(&compiled) {
-            Ok(authorized) => authorized,
-            Err(diagnostics) => {
-                let records = diagnostics
-                    .into_iter()
-                    .map(|diag| CompilerDiagnosticRecord {
+        match self.compile_chi_native_package(session_token, target, input) {
+            Ok((_profile, _compiled, image_bytes, digest)) => CompilerInvocationOutcome {
+                status: CompilerStatusCode::Succeeded,
+                output_bytes: image_bytes,
+                artifact_digest: digest,
+                diagnostics: Box::new([]),
+            },
+            Err((status, diagnostics)) => refused_outcome(status, diagnostics),
+        }
+    }
+
+    fn compile_chi_to_provider(
+        &self,
+        session_token: u64,
+        target: CompilerTargetEnvironment,
+        input: CompilerChiInput<'_>,
+        _require_deterministic_output: bool,
+    ) -> CompilerProviderOutcome {
+        let (profile, compiled, image_bytes, digest) =
+            match self.compile_chi_native_package(session_token, target, input) {
+                Ok(result) => result,
+                Err((status, diagnostics)) => {
+                    return CompilerProviderOutcome {
+                        status,
+                        native_bytes: Box::new([]),
+                        description_bytes: Box::new([]),
+                        artifact_digest: [0u8; 32],
+                        diagnostics: diagnostics.into_boxed_slice(),
+                    };
+                }
+            };
+
+        let description_bytes = match build_native_provider_component_description(
+            compiled.psi(),
+            profile,
+            &image_bytes,
+        ) {
+            Ok(bytes) => bytes,
+            Err(message) => {
+                return CompilerProviderOutcome {
+                    status: CompilerStatusCode::EmissionRefused,
+                    native_bytes: Box::new([]),
+                    description_bytes: Box::new([]),
+                    artifact_digest: [0u8; 32],
+                    diagnostics: Box::from([CompilerDiagnosticRecord {
                         severity: CompilerDiagnosticSeverity::Error,
-                        code: 3001,
+                        code: 3005,
                         origin: CompilerChiOrigin::None,
                         byte_offset: 0,
-                        message: diag.message.into_boxed_str(),
-                    })
-                    .collect();
-                return refused_outcome(CompilerStatusCode::EmissionRefused, records);
+                        message: message.into_boxed_str(),
+                    }]),
+                };
             }
         };
 
+        CompilerProviderOutcome {
+            status: CompilerStatusCode::Succeeded,
+            native_bytes: image_bytes,
+            description_bytes,
+            artifact_digest: digest,
+            diagnostics: Box::new([]),
+        }
+    }
+}
+
+impl ToolchainCompilerInvocationHost {
+    fn compile_chi_native_package(
+        &self,
+        session_token: u64,
+        target: CompilerTargetEnvironment,
+        input: CompilerChiInput<'_>,
+    ) -> Result<
+        (TargetProfile, ChiCompiledProgram, Box<[u8]>, [u8; 32]),
+        (CompilerStatusCode, Vec<CompilerDiagnosticRecord>),
+    > {
+        let Some(profile) = self.lookup_session(session_token, target) else {
+            return Err((
+                CompilerStatusCode::UnsupportedTarget,
+                vec![CompilerDiagnosticRecord {
+                    severity: CompilerDiagnosticSeverity::Error,
+                    code: 1000,
+                    origin: CompilerChiOrigin::None,
+                    byte_offset: 0,
+                    message: "invalid or unknown CompilerSession token for target environment"
+                        .into(),
+                }],
+            ));
+        };
+        let environment = ReceivingEnvironment::new();
+        let admitted = admit_chi_input(input, &environment)
+            .map_err(|refused| (refused.status, refused.diagnostics.into_vec()))?;
+        let compiled = compile_admitted_chi(&admitted, &environment).map_err(|diagnostics| {
+            (
+                CompilerStatusCode::CheckRefused,
+                diagnostics
+                    .iter()
+                    .map(diagnostic_from_compile_diagnostic)
+                    .collect(),
+            )
+        })?;
+        let authorized = authorize_chi_program(&compiled).map_err(|diagnostics| {
+            let records = diagnostics
+                .into_iter()
+                .map(|diag| CompilerDiagnosticRecord {
+                    severity: CompilerDiagnosticSeverity::Error,
+                    code: 3001,
+                    origin: CompilerChiOrigin::None,
+                    byte_offset: 0,
+                    message: diag.message.into_boxed_str(),
+                })
+                .collect();
+            (CompilerStatusCode::EmissionRefused, records)
+        })?;
+
+        let inventory =
+            derive_component_inventory_for_artifact(compiled.psi()).map_err(|error| {
+                (
+                    CompilerStatusCode::EmissionRefused,
+                    vec![CompilerDiagnosticRecord {
+                        severity: CompilerDiagnosticSeverity::Error,
+                        code: 3005,
+                        origin: CompilerChiOrigin::None,
+                        byte_offset: 0,
+                        message: format!("failed to derive component inventory: {error}").into(),
+                    }],
+                )
+            })?;
+
         let entry_id = compiled.entry();
-        let entry_name = compiled
-            .machines()
+        let mut exported_machine_ids: Vec<MachineId> = Vec::new();
+        for contract in &inventory.export_contracts {
+            if let Some(raw_machine_id) =
+                contract.identity.strip_prefix("export:canonical:machine:")
+                && let Ok(parsed_id) = raw_machine_id.parse::<u64>()
+                && let Some(machine_id) = MachineId::new(parsed_id)
+                && !exported_machine_ids.contains(&machine_id)
+            {
+                exported_machine_ids.push(machine_id);
+            }
+        }
+        if exported_machine_ids.is_empty() {
+            exported_machine_ids.push(entry_id);
+        } else if let Some(entry_position) = exported_machine_ids
             .iter()
-            .find_map(|(name, machine_id)| (*machine_id == entry_id).then_some(name.as_ref()))
-            .unwrap_or("main");
+            .position(|&machine_id| machine_id == entry_id)
+            && entry_position != 0
+        {
+            exported_machine_ids.remove(entry_position);
+            exported_machine_ids.insert(0, entry_id);
+        }
+
         let is_macos = matches!(profile, TargetProfile::MacosArm64 | TargetProfile::MacosX64);
         let is_windows = matches!(
             profile,
@@ -772,24 +887,37 @@ impl CompilerInvocationHost for ToolchainCompilerInvocationHost {
         } else {
             "libchi_module.so".to_owned()
         };
-        let export_name = if is_macos {
-            format!("_{entry_name}").into_bytes()
-        } else {
-            entry_name.as_bytes().to_vec()
-        };
+
+        let mut exports = Vec::with_capacity(exported_machine_ids.len());
+        for machine_id in exported_machine_ids {
+            let machine_name = compiled
+                .machines()
+                .iter()
+                .find_map(|(name, candidate_id)| {
+                    (*candidate_id == machine_id).then_some(name.as_ref())
+                })
+                .unwrap_or("main");
+            let export_name = if is_macos {
+                format!("_{machine_name}").into_bytes()
+            } else {
+                machine_name.as_bytes().to_vec()
+            };
+            exports.push(ForeignSharedLibraryExportRequest {
+                declaration_path: machine_name.to_owned(),
+                target: ForeignSharedLibraryExportTarget::Function {
+                    machine_id: machine_id.get(),
+                },
+                export_name,
+                ordinal: None,
+                section: Vec::new(),
+            });
+        }
+
         let application = NativeApplicationMetadata {
             foreign_shared_library: Some(ForeignSharedLibraryRequest {
                 library_name: b"chi_module".to_vec(),
                 file_name,
-                exports: vec![ForeignSharedLibraryExportRequest {
-                    declaration_path: entry_name.to_owned(),
-                    target: ForeignSharedLibraryExportTarget::Function {
-                        machine_id: entry_id.get(),
-                    },
-                    export_name,
-                    ordinal: None,
-                    section: Vec::new(),
-                }],
+                exports,
             }),
             ..Default::default()
         };
@@ -821,11 +949,17 @@ impl CompilerInvocationHost for ToolchainCompilerInvocationHost {
             Ok(output) => match output.artifact {
                 Artifact::Native(product) => product,
                 Artifact::Psi(_) | Artifact::Runtime(_) => {
-                    return single_error_outcome(
+                    return Err((
                         CompilerStatusCode::EmissionRefused,
-                        3002,
-                        "native compilation did not produce a native image artifact".to_owned(),
-                    );
+                        vec![CompilerDiagnosticRecord {
+                            severity: CompilerDiagnosticSeverity::Error,
+                            code: 3002,
+                            origin: CompilerChiOrigin::None,
+                            byte_offset: 0,
+                            message: "native compilation did not produce a native image artifact"
+                                .into(),
+                        }],
+                    ));
                 }
             },
             Err(error) => {
@@ -840,7 +974,7 @@ impl CompilerInvocationHost for ToolchainCompilerInvocationHost {
                         message: diag.message.into_boxed_str(),
                     })
                     .collect();
-                return refused_outcome(CompilerStatusCode::EmissionRefused, records);
+                return Err((CompilerStatusCode::EmissionRefused, records));
             }
         };
 
@@ -852,18 +986,71 @@ impl CompilerInvocationHost for ToolchainCompilerInvocationHost {
         } else if let Some(wasm) = native_product.retained_wasm_artifact() {
             Box::from(wasm.wasm_bytes())
         } else {
-            return single_error_outcome(
+            return Err((
                 CompilerStatusCode::EmissionRefused,
-                3004,
-                "native compilation produced an unsupported container kind".to_owned(),
-            );
+                vec![CompilerDiagnosticRecord {
+                    severity: CompilerDiagnosticSeverity::Error,
+                    code: 3004,
+                    origin: CompilerChiOrigin::None,
+                    byte_offset: 0,
+                    message: "native compilation produced an unsupported container kind".into(),
+                }],
+            ));
         };
         let digest: [u8; 32] = wire::crypto::blake3::hash(&image_bytes).into();
-        CompilerInvocationOutcome {
-            status: CompilerStatusCode::Succeeded,
-            output_bytes: image_bytes,
-            artifact_digest: digest,
-            diagnostics: Box::new([]),
-        }
+        Ok((profile, compiled, image_bytes, digest))
     }
+}
+
+fn build_native_provider_component_description(
+    artifact: &terminal_codec::CanonicalTerminalArtifact,
+    profile: TargetProfile,
+    image_bytes: &[u8],
+) -> Result<Box<[u8]>, String> {
+    let inventory = derive_component_inventory_for_artifact(artifact)
+        .map_err(|error| format!("failed to derive component inventory: {error}"))?;
+    let portable_bytes = encode_component_description_checked(&ComponentDescription {
+        schema: COMPONENT_DESCRIPTION_SCHEMA,
+        frontier: DescriptionFrontier::TerminalArtifactClosure,
+        artifact_bytes: artifact.to_bytes(),
+        imports: Vec::new(),
+        exports: inventory
+            .export_contracts
+            .iter()
+            .map(|contract| ExportSurface {
+                identity: contract.identity.clone(),
+            })
+            .collect(),
+        entries: inventory.entries,
+        outgoing: Vec::new(),
+        service_bounds: inventory.service_bounds,
+        custody: inventory.custody,
+        providers: Vec::new(),
+        provider_closure_digest: [0u8; 32],
+        obligations: Vec::new(),
+        assumptions: Vec::new(),
+        realization_identity: None,
+    })
+    .map_err(|error| format!("failed to encode portable component description: {error}"))?;
+    let verified = verify_component(
+        &portable_bytes,
+        &ComponentVerificationRequest {
+            expected_subject: artifact.view().identity(),
+            accepted_schemas: vec![COMPONENT_DESCRIPTION_SCHEMA],
+            accepted_assumptions: AcceptedComponentAssumptions::Exact(Vec::new()),
+        },
+    )
+    .map_err(|error| format!("failed to verify portable component description: {error}"))?;
+    let locator = native_provider_realization_identity(profile, image_bytes);
+    let realized_bytes = verified
+        .encode_native_realization(
+            locator,
+            InstallationObligation {
+                kind: ObligationKind::StackProvision,
+                identity: "chi_provider_stack_provision".into(),
+                detail: "measured_stack=4096".into(),
+            },
+        )
+        .map_err(|error| format!("failed to encode native realization description: {error}"))?;
+    Ok(realized_bytes.into_boxed_slice())
 }

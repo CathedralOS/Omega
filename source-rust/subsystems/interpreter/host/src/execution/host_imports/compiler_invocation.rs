@@ -27,8 +27,8 @@ use terminal_psi::{BoundaryMachineDeclaration, StructuralAccess};
 use terminal_semantics::{
     ChiArtifactShape, ChiExprNodeShape, ChiMachineShape, ChiModuleDataShape, ChiOriginShape,
     ChiOverflowPolicyShape, ChiScalarTypeShape, ChiSecrecyShape, ChiStmtNodeShape, ChiTypeShape,
-    CompileChiRequestShape, CompileDiagnosticShape, CompileResultShape, CompilerSessionShape,
-    HostedCompilerInvocationShape, TargetEnvironmentShape,
+    CompileChiRequestShape, CompileDiagnosticShape, CompileProviderResultShape, CompileResultShape,
+    CompilerSessionShape, HostedCompilerInvocationShape, TargetEnvironmentShape,
 };
 
 use super::TerminalRuntimeError;
@@ -101,6 +101,15 @@ pub enum CompilerStatusCode {
 pub struct CompilerInvocationOutcome {
     pub status: CompilerStatusCode,
     pub output_bytes: Box<[u8]>,
+    pub artifact_digest: [u8; 32],
+    pub diagnostics: Box<[CompilerDiagnosticRecord]>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompilerProviderOutcome {
+    pub status: CompilerStatusCode,
+    pub native_bytes: Box<[u8]>,
+    pub description_bytes: Box<[u8]>,
     pub artifact_digest: [u8; 32],
     pub diagnostics: Box<[CompilerDiagnosticRecord]>,
 }
@@ -270,6 +279,14 @@ pub trait CompilerInvocationHost {
         input: CompilerChiInput<'_>,
         require_deterministic_output: bool,
     ) -> CompilerInvocationOutcome;
+
+    fn compile_chi_to_provider(
+        &self,
+        session_token: u64,
+        target: CompilerTargetEnvironment,
+        input: CompilerChiInput<'_>,
+        require_deterministic_output: bool,
+    ) -> CompilerProviderOutcome;
 }
 
 /// Explicit delegation for `{omega}/compiler/compiler.omg::CompilerInvocation`.
@@ -1310,6 +1327,57 @@ fn encode_compile_result(
     }))
 }
 
+fn encode_compile_provider_result(
+    shape: CompileProviderResultShape,
+    status: CompilerStatusCode,
+    native_bytes_written: u64,
+    description_bytes_written: u64,
+    diagnostic_count: u64,
+    artifact_digest: [u8; 32],
+) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+    let status_case = match status {
+        CompilerStatusCode::Succeeded => shape.status_shape.succeeded,
+        CompilerStatusCode::AdmissionRefused => shape.status_shape.admission_refused,
+        CompilerStatusCode::CheckRefused => shape.status_shape.check_refused,
+        CompilerStatusCode::EmissionRefused => shape.status_shape.emission_refused,
+        CompilerStatusCode::OutputBufferTooSmall => shape.status_shape.output_buffer_too_small,
+        CompilerStatusCode::UnsupportedTarget => shape.status_shape.unsupported_target,
+    };
+    let mut fields = Vec::with_capacity(36);
+    fields.push(TerminalBoundaryStorageValue {
+        path: vec![PathSegment::Field(shape.status_field)],
+        contents: TerminalStorageContents::Case(status_case),
+    });
+    fields.push(scalar_storage(
+        vec![PathSegment::Field(shape.native_bytes_written_field)],
+        u64_scalar(native_bytes_written)?,
+    ));
+    fields.push(scalar_storage(
+        vec![PathSegment::Field(shape.description_bytes_written_field)],
+        u64_scalar(description_bytes_written)?,
+    ));
+    fields.push(scalar_storage(
+        vec![PathSegment::Field(shape.diagnostic_count_field)],
+        u64_scalar(diagnostic_count)?,
+    ));
+    for (byte_index, byte_value) in artifact_digest.into_iter().enumerate() {
+        fields.push(scalar_storage(
+            vec![
+                PathSegment::Field(shape.artifact_digest_field),
+                PathSegment::Field(shape.artifact_digest_shape.bytes_field),
+                PathSegment::FixedIndex(byte_index as u64),
+            ],
+            u8_scalar(byte_value)?,
+        ));
+    }
+    fields.sort_by(|left, right| left.path.cmp(&right.path));
+    Ok(TerminalEffectResult::Aggregate(TerminalAggregateValue {
+        structural_type: shape.structural_type,
+        result_case: None,
+        fields,
+    }))
+}
+
 fn push_diagnostic_fields(
     out: &mut Vec<TerminalBoundaryStorageValue>,
     element_index: u64,
@@ -1648,6 +1716,7 @@ impl TerminalEffectHandler for CompilerInvocationImport<'_> {
                 HostedCompilerInvocationShape::AdmitChiBytes { .. }
                 | HostedCompilerInvocationShape::CompileChiToPsi { .. }
                 | HostedCompilerInvocationShape::CompileChiToNative { .. } => &[0, 2],
+                HostedCompilerInvocationShape::CompileChiToProvider { .. } => &[0, 3],
             }
         };
         TerminalCallStorageRequirements {
@@ -1774,6 +1843,67 @@ impl TerminalEffectHandler for CompilerInvocationImport<'_> {
                     result,
                     final_status,
                     bytes_written,
+                    diagnostic_count,
+                    artifact_digest,
+                )
+            }
+            HostedCompilerInvocationShape::CompileChiToProvider {
+                request,
+                diagnostic,
+                result,
+            } => {
+                let outcome = {
+                    let request_buffer = find_structural_buffer(storage_buffers, 0)?;
+                    let (session_token, target_env, input, require_deterministic) =
+                        decode_compile_chi_request(request_buffer.values(), request)?;
+                    self.host.compile_chi_to_provider(
+                        session_token,
+                        target_env,
+                        input,
+                        require_deterministic,
+                    )
+                };
+
+                let mut final_status = outcome.status;
+                let mut native_bytes_written = 0u64;
+                let mut description_bytes_written = 0u64;
+                let mut artifact_digest = outcome.artifact_digest;
+                if outcome.status == CompilerStatusCode::Succeeded {
+                    let native_capacity = find_byte_buffer_mut(byte_buffers, 1)?.bytes().len();
+                    let description_capacity = find_byte_buffer_mut(byte_buffers, 2)?.bytes().len();
+                    if outcome.native_bytes.len() > native_capacity
+                        || outcome.description_bytes.len() > description_capacity
+                    {
+                        final_status = CompilerStatusCode::OutputBufferTooSmall;
+                        native_bytes_written = 0;
+                        description_bytes_written = 0;
+                        artifact_digest = [0u8; 32];
+                    } else {
+                        let native_count = outcome.native_bytes.len();
+                        let native_slice = find_byte_buffer_mut(byte_buffers, 1)?.bytes_mut();
+                        native_slice[..native_count].copy_from_slice(&outcome.native_bytes);
+                        native_bytes_written = native_count as u64;
+
+                        let description_count = outcome.description_bytes.len();
+                        let description_slice = find_byte_buffer_mut(byte_buffers, 2)?.bytes_mut();
+                        description_slice[..description_count]
+                            .copy_from_slice(&outcome.description_bytes);
+                        description_bytes_written = description_count as u64;
+                    }
+                }
+                let diagnostic_count = write_diagnostics_to_guest(
+                    &outcome.diagnostics,
+                    diagnostic,
+                    storage_buffers,
+                    3,
+                    byte_buffers,
+                    4,
+                )?;
+                encode_compile_provider_result(
+                    result,
+                    final_status,
+                    native_bytes_written,
+                    description_bytes_written,
                     diagnostic_count,
                     artifact_digest,
                 )

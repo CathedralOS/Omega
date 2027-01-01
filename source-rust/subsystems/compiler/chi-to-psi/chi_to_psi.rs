@@ -132,6 +132,7 @@ pub struct ChiCompiledProgram {
     psi: PublishedPsi,
     entry: MachineId,
     machines: Box<[(Box<str>, MachineId)]>,
+    public_machines: Box<[MachineId]>,
 }
 
 impl ChiCompiledProgram {
@@ -165,6 +166,11 @@ impl ChiCompiledProgram {
     pub fn machines(&self) -> &[(Box<str>, MachineId)] {
         &self.machines
     }
+
+    /// All public (`is_public == true`) `MachineId`s declared in this Chi module.
+    pub fn public_machines(&self) -> &[MachineId] {
+        &self.public_machines
+    }
 }
 
 /// Compile a sealed external [`AdmittedChi`] through:
@@ -178,6 +184,7 @@ pub struct CheckedChiProgram {
     origin_table: ChiOriginTable,
     entry: MachineId,
     machines: Box<[(Box<str>, MachineId)]>,
+    public_machines: Box<[MachineId]>,
 }
 
 impl fmt::Debug for CheckedChiProgram {
@@ -186,6 +193,7 @@ impl fmt::Debug for CheckedChiProgram {
             .debug_struct("CheckedChiProgram")
             .field("entry", &self.entry)
             .field("machines", &self.machines)
+            .field("public_machines", &self.public_machines)
             .finish()
     }
 }
@@ -222,9 +230,9 @@ impl CheckedChiProgram {
                 .collect::<Vec<_>>()
         })?;
 
-        // Publish machine export metadata for every hosted native target so
-        // `psi-to-code` can emit native shared libraries directly from the
-        // sealed `PublishedPsi` artifact without re-reading source files.
+        // Publish machine export metadata ONLY for public Chi machines across
+        // hosted native targets so `psi-to-code` and `component-description`
+        // can export multi-method Chi modules without exposing private helpers.
         const HOSTED_TARGETS: [&str; 6] = [
             "linux_x86_64",
             "linux_arm64",
@@ -234,6 +242,9 @@ impl CheckedChiProgram {
             "windows_arm64",
         ];
         for (machine_name, machine_id) in self.machines.iter() {
+            if !self.public_machines.contains(machine_id) {
+                continue;
+            }
             for target_name in HOSTED_TARGETS {
                 produced = produced.with_exported_machine(target_name, machine_name, *machine_id);
             }
@@ -251,6 +262,7 @@ impl CheckedChiProgram {
             psi: Arc::new(artifact),
             entry: self.entry,
             machines: self.machines,
+            public_machines: self.public_machines,
         })
     }
 }
@@ -276,6 +288,7 @@ pub fn check_admitted_chi_with_session(
     let origin_table = lowered.origin_table;
     let entry = lowered.entry;
     let machine_names = lowered.machine_names;
+    let public_machines = lowered.public_machines;
 
     let compilation = TerminalCompilation::Prepared(PreparedCompilation::new(
         RootPurpose::Execution,
@@ -304,6 +317,7 @@ pub fn check_admitted_chi_with_session(
         origin_table,
         entry,
         machines: machine_names,
+        public_machines,
     })
 }
 

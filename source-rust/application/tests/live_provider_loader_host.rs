@@ -463,11 +463,11 @@ public machine main()
     crashes? Trap
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
 {
-    mutable image_buffer: [u8; 65536];
+    mutable image_buffer: [u8; 262144];
     mutable desc_buffer: [u8; 65536];
 
     // Era 1: compute(41) == 42 via live host W^X Mach-O/ELF/PE native provider.
-    let v1_img_len: u64 = match blocks? |fs|::Filesystem::read_all("/provider/v1_image.bin" as + |paths|::Path, @mutable image_buffer[..], 65536u64) {
+    let v1_img_len: u64 = match blocks? |fs|::Filesystem::read_all("/provider/v1_image.bin" as + |paths|::Path, @mutable image_buffer[..], 262144u64) {
         |fs|::IoResult::Ok { count } -> count,
         |fs|::IoResult::Error { kind as _ } -> { crash Trap; }
     };
@@ -475,7 +475,7 @@ public machine main()
         |fs|::IoResult::Ok { count } -> count,
         |fs|::IoResult::Error { kind as _ } -> { crash Trap; }
     };
-    match v1_img_len <= 65536u64 && v1_desc_len <= 65536u64 {
+    match v1_img_len <= 262144u64 && v1_desc_len <= 65536u64 {
         true -> {
             let loaded_v1: |provider|::Provider<MathOps> = |provider|::ProviderLoader::<MathOps>::load_provider(
                 @image_buffer[0u64..v1_img_len],
@@ -491,7 +491,7 @@ public machine main()
     };
 
     // Era 2: sequential replacement provider returning compute(41) == 141.
-    let v2_img_len: u64 = match blocks? |fs|::Filesystem::read_all("/provider/v2_image.bin" as + |paths|::Path, @mutable image_buffer[..], 65536u64) {
+    let v2_img_len: u64 = match blocks? |fs|::Filesystem::read_all("/provider/v2_image.bin" as + |paths|::Path, @mutable image_buffer[..], 262144u64) {
         |fs|::IoResult::Ok { count } -> count,
         |fs|::IoResult::Error { kind as _ } -> { crash Trap; }
     };
@@ -499,7 +499,7 @@ public machine main()
         |fs|::IoResult::Ok { count } -> count,
         |fs|::IoResult::Error { kind as _ } -> { crash Trap; }
     };
-    match v2_img_len <= 65536u64 && v2_desc_len <= 65536u64 {
+    match v2_img_len <= 262144u64 && v2_desc_len <= 65536u64 {
         true -> {
             let loaded_v2: |provider|::Provider<MathOps> = |provider|::ProviderLoader::<MathOps>::load_provider(
                 @image_buffer[0u64..v2_img_len],

@@ -467,6 +467,16 @@ impl ByteSequenceBinding {
                                     capacity: *capacity,
                                 },
                             )
+                            || (matches!(home, ByteOwnerHome::Storage(_))
+                                && referent.path.is_empty()
+                                && matches!(
+                                    declaration.shape,
+                                    StructuralTypeShape::ByteSequence(
+                                        ByteSequenceCarrier::BorrowedView {
+                                            access: None | Some(StructuralAccess::MutableBorrow),
+                                        }
+                                    )
+                                ))
                     })
             {
                 Ok(())

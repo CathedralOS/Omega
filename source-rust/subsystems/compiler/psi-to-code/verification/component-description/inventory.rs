@@ -102,6 +102,34 @@ pub struct DerivedInventory {
     pub service_bounds: Vec<InstallationServiceBound>, // Strictly sorted and deduplicated.
 }
 
+/// Derive component inventory from a sealed `CanonicalTerminalArtifact`,
+/// incorporating its signed `publication_metadata().exported_machines()` into
+/// `export_contracts` when the module does not declare `provider_exports`
+/// (e.g., multi-export Chi modules).
+pub fn derive_component_inventory_for_artifact(
+    artifact: &terminal_codec::CanonicalTerminalArtifact,
+) -> Result<DerivedInventory, DescribeError> {
+    let module = artifact.semantic_module();
+    let mut inventory = derive_component_inventory(module)?;
+    if module.interfaces.provider_exports.is_empty()
+        && let Some(metadata) = artifact.publication_metadata()
+        && !metadata.exported_machines().is_empty()
+    {
+        for exported in metadata.exported_machines() {
+            let callable = terminal_psi::TargetMachineCallable::Machine(exported.machine);
+            inventory.export_contracts.push(ExportContract {
+                identity: format!("export:canonical:{}", canonical_entry_label(callable)).into(),
+                contract_identity: canonical_entry_contract_identity(callable),
+            });
+        }
+        if inventory.export_contracts.len() > 1 && !inventory.export_contracts.is_sorted() {
+            inventory.export_contracts.sort_unstable();
+        }
+        inventory.export_contracts.dedup();
+    }
+    Ok(inventory)
+}
+
 pub fn derive_component_inventory(
     module: &TerminalModule,
 ) -> Result<DerivedInventory, DescribeError> {

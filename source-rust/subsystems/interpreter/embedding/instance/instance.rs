@@ -1020,13 +1020,14 @@ impl TerminalEffectHandler for ImportDispatch<'_, '_> {
         contract: semantic_vocabulary::CallableContractId,
         descriptor: semantic_vocabulary::MachineDescriptorId,
         arguments: &[TerminalScalarValue],
+        byte_slices: &mut [crate::RuntimeCallableByteSliceArgument],
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
         let Some(dispatcher) = self.runtime_callable_dispatcher else {
             return Err(TerminalEffectRejection::new(
                 "no runtime provider callable dispatcher is bound",
             ));
         };
-        dispatcher.invoke_runtime_callable(contract, descriptor, arguments)
+        dispatcher.invoke_runtime_callable(contract, descriptor, arguments, byte_slices)
     }
     fn poll_host_computation(
         &mut self,

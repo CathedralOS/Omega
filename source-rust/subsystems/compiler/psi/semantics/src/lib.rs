@@ -112,10 +112,10 @@ pub use calls::compiler_invocation::{
     ChiArtifactShape, ChiExprNodeShape, ChiHandleShape, ChiMachineShape, ChiModuleDataShape,
     ChiOriginShape, ChiOverflowPolicyShape, ChiRankingShape, ChiScalarTypeShape, ChiSecrecyShape,
     ChiSpanRangeShape, ChiStmtNodeShape, ChiStrIdShape, ChiTypeShape, CompileChiRequestShape,
-    CompileDiagnosticSeverityShape, CompileDiagnosticShape, CompileResultShape, CompileStatusShape,
-    CompilerSessionShape, HostedCompilerInvocationShape, PsiCanonicalDigestShape,
-    TargetArchitectureShape, TargetEnvironmentShape, TargetOperatingSystemShape,
-    hosted_compiler_invocation,
+    CompileDiagnosticSeverityShape, CompileDiagnosticShape, CompileProviderResultShape,
+    CompileResultShape, CompileStatusShape, CompilerSessionShape, HostedCompilerInvocationShape,
+    PsiCanonicalDigestShape, TargetArchitectureShape, TargetEnvironmentShape,
+    TargetOperatingSystemShape, hosted_compiler_invocation,
 };
 pub use calls::program_launcher::{
     CapturedRunResultShape, HostedProgramLauncherShape, RunResultShape, hosted_program_launcher,

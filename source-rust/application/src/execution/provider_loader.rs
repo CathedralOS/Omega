@@ -31,14 +31,18 @@ use psi_authorization::{
     AuthorizedTerminalArtifact, HostProducerTrust, authorize_terminal_artifact,
 };
 use semantic_vocabulary::MachineId;
-use terminal_psi::{TerminalMachineResult, TerminalModule, TerminalProviderExport};
+use terminal_psi::{
+    BoundaryParameterKind, StructuralAccess, TerminalMachineResult, TerminalModule,
+    TerminalProviderExport,
+};
 use terminal_runtime::embedding::{
-    InstalledNativeImage, StagedPlacementAccounting, StagedPlacementLedger,
+    InstalledNativeImage, NativeExportArg, StagedPlacementAccounting, StagedPlacementLedger,
 };
 use terminal_runtime::{
     LoadedHostProvider, ProviderInvokeError, ProviderLoadHostError, ProviderLoadHostRequest,
     ProviderLoaderHost, ProviderOperationContract, ProviderRetirementReport,
-    invoke_verified_psi_scalar_export, native_provider_realization_identity,
+    ProviderStructuralParameter, RuntimeCallableByteSliceArgument, invoke_verified_psi_export,
+    native_provider_realization_identity,
 };
 
 const PSI_MAGIC: &[u8; 8] = b"PSITERM\0";
@@ -49,6 +53,7 @@ enum InstalledHostEraKind {
     Native {
         image: InstalledNativeImage,
         export_symbols: Box<[Box<str>]>,
+        export_parameter_orders: Box<[Box<[BoundaryParameterKind]>]>,
     },
     PortablePsi {
         artifact: AuthorizedTerminalArtifact,
@@ -213,10 +218,10 @@ fn machine_matches_operation_contract(
     let Some(machine) = module.machine(machine_id) else {
         return false;
     };
-    if !machine.structural_parameters.is_empty() {
+    if machine.parameters.len() != expected.parameter_types.len() {
         return false;
     }
-    if machine.parameters.len() != expected.parameter_types.len() {
+    if machine.structural_parameters.len() != expected.structural_parameters.len() {
         return false;
     }
     for (actual_param, &expected_scalar) in machine
@@ -226,6 +231,42 @@ fn machine_matches_operation_contract(
     {
         if actual_param.scalar_type != expected_scalar {
             return false;
+        }
+    }
+    for (actual_structural, &expected_structural) in machine
+        .structural_parameters
+        .iter()
+        .zip(expected.structural_parameters.iter())
+    {
+        let Ok(decl_index) = module
+            .types
+            .structural_types
+            .binary_search_by_key(&actual_structural.structural_type, |row| row.id)
+        else {
+            return false;
+        };
+        if !module.types.structural_types[decl_index]
+            .shape
+            .is_borrowed_byte_carrier()
+        {
+            return false;
+        }
+        match (actual_structural.access, expected_structural) {
+            (
+                StructuralAccess::SharedBorrow,
+                ProviderStructuralParameter::ByteSlice { mutable: false },
+            )
+            | (
+                StructuralAccess::MutableBorrow,
+                ProviderStructuralParameter::ByteSlice { mutable: true },
+            ) => {}
+            (
+                StructuralAccess::Owned
+                | StructuralAccess::SharedBorrow
+                | StructuralAccess::MutableBorrow
+                | StructuralAccess::WriteOnlyBorrow,
+                ProviderStructuralParameter::ByteSlice { .. },
+            ) => return false,
         }
     }
     match (&machine.result, expected.result_type) {
@@ -883,9 +924,40 @@ impl ProviderLoaderHost for ToolchainProviderLoaderHost {
                 }
             }
 
+            let mut export_parameter_orders = Vec::with_capacity(matched.member_machines.len());
+            for &machine_id in matched.member_machines.iter() {
+                let Some(machine) = verified.module().machine(machine_id) else {
+                    if let Ok(writable) = image.retire(true, true, true, true) {
+                        writable.reclaim();
+                    }
+                    return Err(ProviderLoadHostError::RequirementMismatch(
+                        format!(
+                            "verified module is missing exported machine {}",
+                            machine_id.get()
+                        )
+                        .into(),
+                    ));
+                };
+                let order = if !machine.parameter_order.is_empty() {
+                    machine.parameter_order.clone().into_boxed_slice()
+                } else {
+                    let mut fallback = Vec::with_capacity(
+                        machine.parameters.len() + machine.structural_parameters.len(),
+                    );
+                    fallback.resize(machine.parameters.len(), BoundaryParameterKind::Scalar);
+                    fallback.resize(
+                        machine.parameters.len() + machine.structural_parameters.len(),
+                        BoundaryParameterKind::Structural,
+                    );
+                    fallback.into_boxed_slice()
+                };
+                export_parameter_orders.push(order);
+            }
+
             InstalledHostEraKind::Native {
                 image,
                 export_symbols: export_symbols.into_boxed_slice(),
+                export_parameter_orders: export_parameter_orders.into_boxed_slice(),
             }
         };
 
@@ -915,6 +987,7 @@ impl ProviderLoaderHost for ToolchainProviderLoaderHost {
         era_pin: u64,
         operation_index: usize,
         arguments: &[u64],
+        byte_slices: &mut [RuntimeCallableByteSliceArgument],
     ) -> Result<u64, ProviderInvokeError> {
         let mut state = self.state.borrow_mut();
         let Some(era) = state.eras.iter_mut().find(|era| era.era_pin == era_pin) else {
@@ -924,6 +997,7 @@ impl ProviderLoaderHost for ToolchainProviderLoaderHost {
             InstalledHostEraKind::Native {
                 image,
                 export_symbols,
+                export_parameter_orders,
             } => {
                 let Some(symbol) = export_symbols.get(operation_index) else {
                     return Err(ProviderInvokeError::UnknownOperation {
@@ -931,9 +1005,86 @@ impl ProviderLoaderHost for ToolchainProviderLoaderHost {
                         operation_index,
                     });
                 };
-                image
-                    .invoke_export_ptr_args(symbol, arguments)
-                    .map_err(|error| ProviderInvokeError::ExecutionFailed(error.to_string().into()))
+                if byte_slices.is_empty() {
+                    image
+                        .invoke_export_ptr_args(symbol, arguments)
+                        .map_err(|error| {
+                            ProviderInvokeError::ExecutionFailed(error.to_string().into())
+                        })
+                } else {
+                    let Some(parameter_order) = export_parameter_orders.get(operation_index) else {
+                        return Err(ProviderInvokeError::UnknownOperation {
+                            era_pin,
+                            operation_index,
+                        });
+                    };
+                    let mut scalar_iter = arguments.iter();
+                    let mut slice_iter = byte_slices.iter_mut();
+                    let mut export_args = Vec::with_capacity(parameter_order.len());
+                    for &parameter_kind in parameter_order.iter() {
+                        match parameter_kind {
+                            BoundaryParameterKind::Scalar => {
+                                let Some(&raw_value) = scalar_iter.next() else {
+                                    return Err(ProviderInvokeError::ArgumentCountMismatch {
+                                        expected: parameter_order
+                                            .iter()
+                                            .filter(|kind| {
+                                                matches!(kind, BoundaryParameterKind::Scalar)
+                                            })
+                                            .count(),
+                                        actual: arguments.len(),
+                                    });
+                                };
+                                export_args.push(NativeExportArg::Scalar(raw_value));
+                            }
+                            BoundaryParameterKind::Structural => {
+                                let Some(slice_arg) = slice_iter.next() else {
+                                    return Err(ProviderInvokeError::ArgumentCountMismatch {
+                                        expected: parameter_order
+                                            .iter()
+                                            .filter(|kind| {
+                                                matches!(kind, BoundaryParameterKind::Structural)
+                                            })
+                                            .count(),
+                                        actual: byte_slices.len(),
+                                    });
+                                };
+                                if slice_arg.mutable {
+                                    export_args.push(NativeExportArg::MutableBytes(
+                                        slice_arg.bytes.as_mut_slice(),
+                                    ));
+                                } else {
+                                    export_args.push(NativeExportArg::SharedBytes(
+                                        slice_arg.bytes.as_slice(),
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                    if scalar_iter.next().is_some() {
+                        return Err(ProviderInvokeError::ArgumentCountMismatch {
+                            expected: parameter_order
+                                .iter()
+                                .filter(|kind| matches!(kind, BoundaryParameterKind::Scalar))
+                                .count(),
+                            actual: arguments.len(),
+                        });
+                    }
+                    if slice_iter.next().is_some() {
+                        return Err(ProviderInvokeError::ArgumentCountMismatch {
+                            expected: parameter_order
+                                .iter()
+                                .filter(|kind| matches!(kind, BoundaryParameterKind::Structural))
+                                .count(),
+                            actual: byte_slices.len(),
+                        });
+                    }
+                    image
+                        .invoke_export_args(symbol, &mut export_args)
+                        .map_err(|error| {
+                            ProviderInvokeError::ExecutionFailed(error.to_string().into())
+                        })
+                }
             }
             InstalledHostEraKind::PortablePsi {
                 artifact,
@@ -949,7 +1100,7 @@ impl ProviderLoaderHost for ToolchainProviderLoaderHost {
                         operation_index,
                     });
                 };
-                invoke_verified_psi_scalar_export(artifact, machine_id, arguments)
+                invoke_verified_psi_export(artifact, machine_id, arguments, byte_slices)
             }
             InstalledHostEraKind::Retired | InstalledHostEraKind::Quarantined(_) => {
                 Err(ProviderInvokeError::RetiredEra(era_pin))

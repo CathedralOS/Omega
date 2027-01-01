@@ -35,6 +35,14 @@ pub fn runtime_provider_descriptor_id(slot: u64) -> Option<MachineDescriptorId> 
     MachineDescriptorId::new(slot | RUNTIME_PROVIDER_DESCRIPTOR_BIT)
 }
 
+/// Borrowed byte-slice argument (`@[u8]` or `@mutable [u8]`) marshaled across
+/// `TerminalRuntimeCallableDispatcher::invoke_runtime_callable`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuntimeCallableByteSliceArgument {
+    pub mutable: bool,
+    pub bytes: Vec<u8>,
+}
+
 /// Host-supplied dispatcher invoked when `CallMachine` executes a live
 /// runtime-bound provider callable minted by `ProviderLoader::load_provider`.
 pub trait TerminalRuntimeCallableDispatcher {
@@ -47,11 +55,14 @@ pub trait TerminalRuntimeCallableDispatcher {
     ) -> bool;
 
     /// Executes the live runtime provider operation identified by
-    /// `(contract, descriptor)` with the evaluated scalar arguments.
+    /// `(contract, descriptor)` with the evaluated scalar and borrowed
+    /// byte-slice arguments. Mutable slices may be modified in place (preserving
+    /// slice length) and are written back to caller storage on normal return.
     fn invoke_runtime_callable(
         &self,
         contract: CallableContractId,
         descriptor: MachineDescriptorId,
         arguments: &[TerminalScalarValue],
+        byte_slices: &mut [RuntimeCallableByteSliceArgument],
     ) -> Result<TerminalEffectResult, TerminalEffectRejection>;
 }

@@ -247,6 +247,18 @@ pub fn decode_self_contained_native_image(
     }
 }
 
+/// Single argument marshaled across a verified self-contained native provider
+/// export in the export's exact declared parameter order.
+///
+/// Borrowed byte slices (`@[u8]` / `@mutable [u8]`) are passed by pointer to a
+/// 16-byte, 8-byte-aligned `{ pointer: u64, length: u64 }` view descriptor
+/// matching Omega's `ForeignExportInboundSpec::Plain` ABI.
+pub enum NativeExportArg<'bytes> {
+    Scalar(u64),
+    SharedBytes(&'bytes [u8]),
+    MutableBytes(&'bytes mut [u8]),
+}
+
 /// Decoded native provider container installed into a live W^X
 /// `OsCodePlacement`.
 #[derive(Debug)]
@@ -376,6 +388,67 @@ impl InstalledNativeImage {
         let entry_offset = self.export_offset(symbol)?;
         self.placement
             .invoke_ptr_args(entry_offset, arguments)
+            .map_err(NativeImageInstallError::Placement)
+    }
+
+    /// Invoke a verified native export with arguments in the export's exact
+    /// declared parameter order (`machine.parameter_order`).
+    ///
+    /// Matches Omega's `ForeignExportInboundSpec::Plain` native entry bridge
+    /// (`driver/image/object_emission.rs`), where each scalar occupies one
+    /// register slot and each borrowed byte slice (`@[u8]` / `@mutable [u8]`)
+    /// occupies one register slot carrying a pointer to a 16-byte,
+    /// 8-byte-aligned `{ pointer: u64, length: u64 }` view descriptor.
+    pub fn invoke_export_args(
+        &mut self,
+        symbol: &str,
+        arguments: &mut [NativeExportArg<'_>],
+    ) -> Result<u64, NativeImageInstallError> {
+        #[repr(C, align(8))]
+        #[derive(Clone, Copy)]
+        struct NativeByteSliceDescriptor {
+            pointer: u64,
+            length: u64,
+        }
+
+        if arguments.len() > 6 {
+            return Err(NativeImageInstallError::Placement(
+                OsCodePlacementError::UnsupportedArgumentCount(arguments.len()),
+            ));
+        }
+
+        let mut descriptors = [NativeByteSliceDescriptor {
+            pointer: 0,
+            length: 0,
+        }; 6];
+        let mut raw_arguments = [0u64; 6];
+        for (slot_index, argument) in arguments.iter_mut().enumerate() {
+            match argument {
+                NativeExportArg::Scalar(raw_value) => {
+                    raw_arguments[slot_index] = *raw_value;
+                }
+                NativeExportArg::SharedBytes(bytes) => {
+                    descriptors[slot_index] = NativeByteSliceDescriptor {
+                        pointer: bytes.as_ptr() as usize as u64,
+                        length: bytes.len() as u64,
+                    };
+                    raw_arguments[slot_index] =
+                        (&raw const descriptors[slot_index]) as usize as u64;
+                }
+                NativeExportArg::MutableBytes(bytes) => {
+                    descriptors[slot_index] = NativeByteSliceDescriptor {
+                        pointer: bytes.as_mut_ptr() as usize as u64,
+                        length: bytes.len() as u64,
+                    };
+                    raw_arguments[slot_index] =
+                        (&raw const descriptors[slot_index]) as usize as u64;
+                }
+            }
+        }
+
+        let entry_offset = self.export_offset(symbol)?;
+        self.placement
+            .invoke_ptr_args(entry_offset, &raw_arguments[..arguments.len()])
             .map_err(NativeImageInstallError::Placement)
     }
 

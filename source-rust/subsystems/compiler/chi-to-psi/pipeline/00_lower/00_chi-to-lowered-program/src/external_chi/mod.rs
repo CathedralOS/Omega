@@ -66,6 +66,7 @@ pub struct LoweredExternalChi {
     pub origin_table: ChiOriginTable,
     pub entry: MachineId,
     pub machine_names: Box<[(Box<str>, MachineId)]>,
+    pub public_machines: Box<[MachineId]>,
 }
 
 /// Lower a sealed external [`AdmittedChi`] against its matching
