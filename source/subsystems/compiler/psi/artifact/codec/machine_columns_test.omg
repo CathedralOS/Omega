@@ -159,13 +159,8 @@ public machine test_named_exports_in_artifact()
         0, 0, 0, 65, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
     ];
     let empty: @[u8] = "";
-    let statement: [u8; 1] = [10];
-    let verified: |envelope|::MathExportVerifyResult = |envelope|::verify_named_mathematical_exports_section(@section[..], empty, "A", 0, @statement[..], false);
-    check(verified.status == |envelope|::MATH_EXPORT_OK && verified.declaration_count == 1);
-    let mismatch: |envelope|::MathExportVerifyResult = |envelope|::verify_named_mathematical_exports_section(@section[..], empty, "A", 1, @statement[..], false);
-    check(mismatch.status == |envelope|::MATH_EXPORT_LEVEL_ARITY_MISMATCH);
-    let missing: |envelope|::MathExportVerifyResult = |envelope|::verify_named_mathematical_exports_section(@section[..], empty, "B", 0, @statement[..], false);
-    check(missing.status == |envelope|::MATH_EXPORT_MISSING_ROOT);
+    let layout: |envelope|::MathExportLayout = |envelope|::parse_and_validate_named_mathematical_exports(@section[..]);
+    check(layout.status == |envelope|::MATH_EXPORT_OK && layout.declaration_count == 1 && layout.root_count == 1);
     mutable out: [u8; 135];
     let encoded: |envelope|::EnvelopeEncodeResult = |envelope|::envelope_encode_with_math_exports(
         empty,

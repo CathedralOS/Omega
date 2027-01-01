@@ -50,6 +50,9 @@ machine build(
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../artifact/codec" }), @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../artifact/declaration-encoding" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../artifact/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../artifact/wire/codecs/named_mathematical_exports/signature" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/proofs/mathematical" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/proofs/mathematical/term/arena" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../artifact/wire/codecs/structural/type_wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../artifact/wire/codecs/structural/field_wire" }));
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../artifact/publication" }), @vm_services[..]);

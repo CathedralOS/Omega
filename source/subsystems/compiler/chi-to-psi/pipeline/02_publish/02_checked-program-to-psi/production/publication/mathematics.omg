@@ -1,0 +1,47 @@
+// The checked signature and identities borrow the producer's frozen tables.
+// Commit the byte range only after the canonical encoder accepts all roots.
+// The publication byte pool survives provider and target reseals.
+use {psi_wire_mathematical_signature}/io.omg;
+use {psi_wire_mathematical_signature}/core.omg;
+use {psi_artifact_wire}/codecs/named_mathematical_exports/named_mathematical_exports.omg as exports;
+use {psi_artifact_wire}/codecs/named_mathematical_exports/encode.omg;
+use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+
+public machine attach(
+    input: @mutable |codec|::CanonicalPublishInput,
+    pool: @[u8],
+    terms: @[|core|::Term],
+    slots: @mutable [|encode|::TermSlot],
+    declarations: @[|core|::Declaration],
+    assumptions: @[|exports|::NamedMathematicalAssumption],
+    roots: @[|exports|::NamedMathematicalExportRoot],
+    indices: @[u32]
+) -> bool8 {
+    let start: u64 = input.name_len;
+    let capacity: u64 = input.name_pool.length;
+    let accepted: bool8 = match {
+        input.mathematics_length != 0 || start > capacity || roots.length == 0 -> false,
+        _ -> {
+            let written: |io|::Cursor = |encode|::encode_named_mathematical_exports(
+                @mutable input.name_pool[start..capacity],
+                pool,
+                terms,
+                slots,
+                declarations,
+                assumptions,
+                roots,
+                indices
+            );
+            match written.ok && written.pos != 0 && written.pos <= capacity - start {
+                false -> false,
+                true -> {
+                    input.mathematics_start = start;
+                    input.mathematics_length = written.pos;
+                    input.name_len = start + written.pos;
+                    true
+                }
+            }
+        }
+    };
+    accepted
+}

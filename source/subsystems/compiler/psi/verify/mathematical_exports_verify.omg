@@ -1,0 +1,666 @@
+use {psi_mathematical_term_arena}/reduction/term_summaries.omg;
+use {psi_wire_mathematical_signature}/io.omg;
+use {psi_wire_mathematical_signature}/core.omg;
+use {psi_artifact_wire}/codecs/named_mathematical_exports/named_mathematical_exports.omg as exports;
+use {psi_artifact_codec}/envelope.omg;
+use {psi_mathematical_term_arena}/declarations/assumptions.omg;
+use {psi_mathematical_term_arena}/core/syntax.omg;
+use {psi_mathematical_term_arena}/declarations/inductive_rules.omg;
+use {psi_mathematical_term_arena}/core/levels.omg;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg;
+use {psi_mathematical_term_arena}/reduction/remap_memo.omg;
+use {psi_mathematical_term_arena}/reduction/structural_equality.omg;
+use {psi_mathematical_kernel}/typing/inferred_types.omg;
+use {psi_mathematical_kernel}/typing/delta_congruence.omg;
+use {psi_mathematical_kernel}/typing/typing_and_conversion.omg;
+use {psi_mathematical_kernel}/proof_evidence/signature_and_proof_evidence.omg;
+public const KERNEL_REJECTED: u8 = 14;
+public const STORAGE_EXHAUSTED: u8 = 15;
+
+// Caller-owned slices. Only the checked prefix is visible to conversion.
+public data Workspace<'arena> {
+    terms: @'arena mutable [|terms_and_whnf|::TermNode];
+    levels: @'arena mutable [|levels|::LevelNode];
+    decls: @'arena mutable [|terms_and_whnf|::Declaration];
+    entries: @'arena mutable [|terms_and_whnf|::SignatureEntry];
+    summaries: @'arena mutable [|terms_and_whnf|::TermSummary];
+    intern: @'arena mutable [|syntax|::Slot];
+    members: @'arena mutable [|inductive_rules|::Member];
+    constructors: @'arena mutable [|inductive_rules|::Constructor];
+    storage: @'arena mutable [u32];
+    recursive: @'arena mutable [|inductive_rules|::RecursiveField];
+    arguments: @'arena mutable [u32];
+    seen: @'arena mutable [bool8];
+    pending: @'arena mutable [u32];
+    context: @'arena mutable [u32];
+    types: @'arena mutable [|inferred_types|::Slot];
+    frames: @'arena mutable [|typing_and_conversion|::JudgmentFrame];
+    applications: @'arena mutable [|delta_congruence|::Application];
+    visits: @'arena mutable [|structural_equality|::PairVisit];
+    slots: @'arena mutable [|remap_memo|::RemapSlot];
+    work: @'arena mutable [|terms_and_whnf|::RemapFrame];
+    reduction: @'arena mutable [u32];
+    level_visits: @'arena mutable [|levels|::LevelVisit];
+    params: @'arena mutable [|levels|::NormalParameter];
+    seen_terms: @'arena mutable [u64];
+    seen_declarations: @'arena mutable [u64];
+    roots: @'arena mutable [|assumptions|::Root];
+    closure: @'arena mutable [u32];
+    stored: @'arena mutable [u32];
+    table: @'arena mutable [|exports|::NamedMathematicalAssumption];
+    stack: @'arena mutable [u32];
+}
+
+public data Expected<'input> {
+    package_identity: @'input [u8];
+    module_path: @'input [u8];
+    canonical_name: @'input [u8];
+    level_arity: u32;
+    // Independent postorder PSICORE rows, last row is the expected type.
+    statement: @'input [u8];
+    grant_pool: @'input [u8];
+    grants: @'input [|exports|::NamedMathematicalAssumption];
+}
+
+data Size [copy] {
+    terms: u32;
+    levels: u32;
+}
+
+// Prefix levels are traversed once. Pending child handles occupy stack
+// slots until both children have been linked.
+machine read_levels(
+    reader: @mutable |io|::Cursor,
+    bytes: @[u8],
+    nodes: @mutable [|levels|::LevelNode],
+    stack: @mutable [u32],
+    used: @mutable u32,
+    pending: u64,
+    fuel: u64
+) -> bool8
+    terminates by fuel
+{
+    let index: u64 = $used as u64;
+    let ok: bool8 = match {
+        pending == 0 -> reader.ok,
+        fuel == 0 || pending > stack.length || index > nodes.length -> false,
+        _ -> {
+            let tag: u8 = |io|::byte(reader, bytes);
+            let payload: u32 = match tag == 1 || tag == 2 {
+                true -> |io|::word(reader, bytes),
+                false -> 0u32
+            };
+            let target: u64 = stack[pending - 1] as u64;
+            match !reader.ok || target >= nodes.length || tag < 1 || tag > 4 || (tag >= 3 && (index >= nodes.length || $used == 4294967295u32))
+                    || (tag == 4 && (pending >= stack.length || index + 1 >= nodes.length || $used >= 4294967294u32)) {
+                true -> false,
+                false -> {
+                    mutable node: |levels|::LevelNode = |levels|::LevelNode { tag: tag - 1, payload: payload, .. };
+                    mutable next: u64 = pending - 1;
+                    match tag >= 3 && next < stack.length && $used < 4294967295u32 {
+                        true -> {
+                            node.left = $used;
+                            stack[next] = $used;
+                            $used = $used + 1;
+                            next = pending;
+                        },
+                        false -> {}
+                    };
+                    match tag == 4 && pending < stack.length && $used < 4294967295u32 {
+                        true -> {
+                            node.right = $used;
+                            stack[pending - 1] = node.right;
+                            stack[pending] = node.left;
+                            $used = $used + 1;
+                            next = pending + 1;
+                        },
+                        false -> {}
+                    };
+                    nodes[target] = node;
+                    read_levels(reader, bytes, nodes, stack, used, next, fuel - 1)
+                }
+            }
+        }
+    };
+    ok
+}
+
+machine seed(
+    stack: @mutable [u32],
+    start: u32,
+    count: u32
+)
+    requires (count as u64) <= stack.length
+    terminates by count
+{
+    match count > 0 {
+        true -> {
+            stack[(count as u64) - 1] = start;
+            seed(stack, start +| 1, count - 1)
+        },
+        false -> {}
+    };
+}
+
+machine terms(
+    bytes: @[u8],
+    reader: @mutable |io|::Cursor,
+    base: u32,
+    end: u64,
+    size: @mutable Size,
+    arena: @mutable Workspace,
+    fuel: u64
+) -> bool8
+    terminates by fuel
+{
+    let index: u64 = size.terms as u64;
+    let ok: bool8 = match {
+        !reader.ok || size.terms < base -> false,
+        reader.pos == end -> true,
+        reader.pos > end || fuel == 0 || index >= arena.terms.length || size.terms == 4294967295u32 -> false,
+        _ -> {
+            let row: |core|::Term = |core|::read_term(reader, bytes, (size.terms - base) as u64);
+            let start: u32 = size.levels;
+            mutable cursor: |io|::Cursor = |io|::at(row.levels.start);
+            let ready: bool8 = match !reader.ok || row.level_count > 4294967295u32 - start || (row.level_count as u64) > arena.stack.length {
+                true -> false,
+                false -> {
+                    seed(@mutable arena.stack[..], start, row.level_count);
+                    size.levels = start +| row.level_count;
+                    read_levels(
+                        @mutable cursor,
+                        bytes,
+                        @mutable arena.levels[..],
+                        @mutable arena.stack[..],
+                        @mutable size.levels,
+                        row.level_count as u64,
+                        row.levels.len
+                    )
+                }
+            };
+            match !ready || !cursor.ok || cursor.pos != reader.pos {
+                true -> false,
+                false -> {
+                    let node: |terms_and_whnf|::TermNode = match {
+                        row.tag == 20 -> |terms_and_whnf|::TermNode {
+                                tag: 25,
+                                payload: row.payload,
+                                c0: start,
+                                c1: row.level_count,
+                                ..
+                            },
+                        row.tag == 2 && row.payload > 0 -> |terms_and_whnf|::TermNode { tag: 2, payload: row.payload - 1, c0: start, .. },
+                        _ -> {
+                            let tag: u8 = match row.tag >= 21 {
+                                true -> row.tag - 4,
+                                false -> row.tag
+                            };
+                            |terms_and_whnf|::TermNode {
+                                tag: tag,
+                                payload: row.payload,
+                                c0: base +| row.children[0],
+                                c1: base +| row.children[1],
+                                c2: base +| row.children[2],
+                                c3: base +| row.children[3]
+                            }
+                        }
+                    };
+                    arena.terms[index] = node;
+                    size.terms = size.terms +| 1;
+                    terms(bytes, reader, base, end, size, arena, fuel - 1)
+                }
+            }
+        }
+    };
+    ok
+}
+
+machine declarations(
+    bytes: @[u8],
+    reader: @mutable |io|::Cursor,
+    rows: @mutable [|terms_and_whnf|::Declaration],
+    count: u64,
+    index: u64
+) -> bool8
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    let ok: bool8 = match {
+        !reader.ok -> false,
+        index == rows.length -> true,
+        _ -> {
+            let row: |core|::Declaration = |core|::read_declaration(reader, bytes, count);
+            let kind: |terms_and_whnf|::DeclarationKind = match row.kind {
+                1u8 ->
+                    |terms_and_whnf|::DeclarationKind::Inductive {
+                        block: |terms_and_whnf|::Inductive {
+                            num_mutual: row.fields[0],
+                            mutual_index: row.fields[1],
+                            num_params: row.fields[2],
+                            num_constructors: row.fields[3]
+                        }
+                    },
+                2u8 ->
+                    |terms_and_whnf|::DeclarationKind::Constructor {
+                        slot: |terms_and_whnf|::Constructor { inductive: row.fields[0], constructor_index: row.fields[1] }
+                    },
+                3u8 -> |terms_and_whnf|::DeclarationKind::Recursor { inductive: row.fields[0] },
+                _ -> |terms_and_whnf|::DeclarationKind::Ordinary
+            };
+            rows[index] = |terms_and_whnf|::Declaration {
+                level_arity: row.level_arity,
+                ty: row.statement,
+                has_body: row.has_body,
+                body: row.body,
+                kind: kind
+            };
+            reader.ok && row.kind <= 3 && declarations(bytes, reader, rows, count, index + 1)
+        }
+    };
+    ok
+}
+
+machine check(
+    arena: @mutable Workspace,
+    size: Size,
+    count: u64,
+    steps: u64,
+    budget: |terms_and_whnf|::Budget
+) -> |signature_and_proof_evidence|::SignatureCheckResult
+    requires count <= arena.decls.length
+{
+    |signature_and_proof_evidence|::check_signature(
+        @mutable arena.summaries[..],
+        @mutable arena.intern[..],
+        @mutable arena.terms[..],
+        size.terms,
+        @mutable arena.levels[..],
+        size.levels,
+        @arena.decls[..count],
+        @mutable arena.entries[..],
+        0,
+        budget,
+        @mutable arena.members[..],
+        @mutable arena.constructors[..],
+        @mutable arena.storage[..],
+        @mutable arena.recursive[..],
+        @mutable arena.arguments[..],
+        @mutable arena.seen[..],
+        @mutable arena.pending[..],
+        @mutable arena.context[..],
+        @mutable arena.types[..],
+        @mutable arena.frames[..],
+        @mutable arena.applications[..],
+        @mutable arena.visits[..],
+        @mutable arena.slots[..],
+        @mutable arena.work[..],
+        @mutable arena.reduction[..],
+        steps,
+        @mutable arena.level_visits[..],
+        @mutable arena.params[..]
+    )
+}
+
+machine statement(
+    arena: @mutable Workspace,
+    actual: u32,
+    expected: @Expected,
+    count: u64,
+    checked: |signature_and_proof_evidence|::SignatureCheckResult,
+    steps: u64
+) -> bool8
+    requires count <= arena.entries.length
+{
+    mutable size: Size = Size { terms: checked.term_len, levels: checked.level_len };
+    mutable reader: |io|::Cursor = |io|::at(0);
+    mutable empty: [u32; 0];
+    let loaded: bool8 = terms(expected.statement, @mutable reader, checked.term_len, expected.statement.length, @mutable size, arena, expected.statement.length);
+    let ok: bool8 = match !loaded || size.terms <= checked.term_len {
+        true -> false,
+        false -> {
+            let wanted: u32 = size.terms - 1;
+            let built: u64 = |term_summaries|::term_summaries_build(
+                @arena.terms[..],
+                size.terms,
+                @arena.levels[..],
+                size.levels,
+                @mutable arena.level_visits[..],
+                @mutable arena.summaries[..]
+            );
+            let left: |typing_and_conversion|::SortCheckResult = |typing_and_conversion|::infer_sort(
+                @arena.summaries[..],
+                @mutable arena.intern[..],
+                @mutable arena.terms[..],
+                size.terms,
+                @mutable arena.levels[..],
+                @mutable size.levels,
+                @arena.entries[..count],
+                @empty[..],
+                expected.level_arity,
+                actual,
+                checked.budget,
+                @mutable arena.context[..],
+                @mutable arena.types[..],
+                @mutable arena.frames[..],
+                @mutable arena.applications[..],
+                @mutable arena.visits[..],
+                @mutable arena.slots[..],
+                @mutable arena.work[..],
+                @mutable arena.reduction[..],
+                steps,
+                @mutable arena.level_visits[..],
+                @mutable arena.params[..]
+            );
+            size.terms = left.next_term_len;
+            let right: |typing_and_conversion|::SortCheckResult = |typing_and_conversion|::infer_sort(
+                @arena.summaries[..],
+                @mutable arena.intern[..],
+                @mutable arena.terms[..],
+                size.terms,
+                @mutable arena.levels[..],
+                @mutable size.levels,
+                @arena.entries[..count],
+                @empty[..],
+                expected.level_arity,
+                wanted,
+                left.budget,
+                @mutable arena.context[..],
+                @mutable arena.types[..],
+                @mutable arena.frames[..],
+                @mutable arena.applications[..],
+                @mutable arena.visits[..],
+                @mutable arena.slots[..],
+                @mutable arena.work[..],
+                @mutable arena.reduction[..],
+                steps,
+                @mutable arena.level_visits[..],
+                @mutable arena.params[..]
+            );
+            size.terms = right.next_term_len;
+            let same: |levels|::LevelCompareResult = |levels|::compare_sorts(
+                @arena.levels[..],
+                size.levels,
+                |levels|::Sort { kind: left.sort_kind, level: left.level },
+                |levels|::Sort { kind: right.sort_kind, level: right.level },
+                @mutable arena.level_visits[..],
+                @mutable arena.params[..]
+            );
+            match left.status != 0 || right.status != 0 || same.status != 0 || !same.holds {
+                true -> false,
+                false -> {
+                    let result: |typing_and_conversion|::JudgmentResult = |typing_and_conversion|::drive_judgment(
+                        @arena.summaries[..],
+                        @mutable arena.intern[..],
+                        @mutable arena.terms[..],
+                        size.terms,
+                        @mutable arena.levels[..],
+                        size.levels,
+                        @arena.entries[..count],
+                        @empty[..],
+                        expected.level_arity,
+                        |typing_and_conversion|::Judgment::Convert { left: actual, right: wanted, shared_type: left.handle },
+                        right.budget,
+                        @mutable arena.context[..],
+                        @mutable arena.types[..],
+                        @mutable arena.frames[..],
+                        @mutable arena.applications[..],
+                        @mutable arena.visits[..],
+                        @mutable arena.slots[..],
+                        @mutable arena.work[..],
+                        @mutable arena.reduction[..],
+                        steps,
+                        @mutable arena.level_visits[..],
+                        @mutable arena.params[..]
+                    );
+                    result.status == 0 && result.converted
+                }
+            }
+        }
+    };
+    ok
+}
+
+machine equal(
+    bytes: @[u8],
+    span: |io|::Span,
+    value: @[u8],
+    index: u64
+) -> bool8
+    requires index <= value.length
+    terminates by value.length - index
+{
+    transition {
+        span.start > bytes.length || value.length > bytes.length - span.start || span.len != value.length -> false,
+        index == value.length -> true,
+        bytes[span.start + index] != value[index] -> false,
+        _ -> equal(bytes, span, value, index + 1)
+    }
+}
+
+machine matches_span(
+    bytes: @[u8],
+    span: |io|::Span,
+    pool: @[u8],
+    other: |io|::Span
+) -> bool8 {
+    transition other.start <= pool.length && other.len <= pool.length - other.start {
+        true -> equal(bytes, span, @pool[other.start..other.start + other.len], 0),
+        false -> false
+    }
+}
+
+machine granted(
+    bytes: @[u8],
+    row: |exports|::NamedMathematicalAssumption,
+    expected: @Expected,
+    index: u64
+) -> bool8
+    requires index <= expected.grants.length
+    terminates by expected.grants.length - index
+{
+    let ok: bool8 = match index == expected.grants.length {
+        true -> false,
+        false -> {
+            let grant: |exports|::NamedMathematicalAssumption = expected.grants[index];
+            let accepted: bool8 = row.tag == grant.tag && ((row.tag == 2 && row.quotient_scheme == grant.quotient_scheme) || (row.tag == 1 && matches_span(
+                bytes,
+                row.declared.package,
+                expected.grant_pool,
+                grant.declared.package
+            ) && matches_span(bytes, row.declared.module_path, expected.grant_pool, grant.declared.module_path) && matches_span(
+                bytes,
+                row.declared.canonical_name,
+                expected.grant_pool,
+                grant.declared.canonical_name
+            ) && matches_span(bytes, row.declared.source_content_digest, expected.grant_pool, grant.declared.source_content_digest)));
+            accepted || granted(bytes, row, expected, index + 1)
+        }
+    };
+    ok
+}
+
+machine load_table(
+    bytes: @[u8],
+    reader: @mutable |io|::Cursor,
+    table: @mutable [|exports|::NamedMathematicalAssumption],
+    index: u64
+) -> bool8
+    requires index <= table.length
+    terminates by table.length - index
+{
+    let result: bool8 = match index == table.length {
+        true -> reader.ok,
+        false -> {
+            table[index] = |exports|::read_assumption(reader, bytes);
+            reader.ok && load_table(bytes, reader, table, index + 1)
+        }
+    };
+    result
+}
+
+machine load_indices(
+    bytes: @[u8],
+    reader: @mutable |io|::Cursor,
+    table: @[|exports|::NamedMathematicalAssumption],
+    rows: @mutable [u32],
+    index: u64,
+    expected: @Expected,
+    requested: bool8
+) -> bool8
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    let ok: bool8 = match index == rows.length {
+        true -> reader.ok,
+        false -> {
+            let slot: u64 = |io|::word(reader, bytes) as u64;
+            match !reader.ok || slot >= table.length {
+                true -> false,
+                false -> {
+                    rows[index] = table[slot].declaration_index;
+                    (!requested || granted(bytes, table[slot], expected, 0)) && load_indices(bytes, reader, table, rows, index + 1, expected, requested)
+                }
+            }
+        }
+    };
+    ok
+}
+
+machine roots(
+    bytes: @[u8],
+    arena: @mutable Workspace,
+    view: |exports|::NamedMathematicalExports,
+    expected: @Expected,
+    reader: @mutable |io|::Cursor,
+    remaining: u64,
+    answer: |envelope|::MathExportVerifyResult,
+    steps: u64
+) -> |envelope|::MathExportVerifyResult
+    terminates by remaining
+{
+    let count: u64 = view.declaration_count;
+    let outcome: |envelope|::MathExportVerifyResult = match remaining == 0 {
+        true -> answer,
+        false -> {
+            let root: |exports|::NamedMathematicalExportRoot = |exports|::read_root(reader, bytes, view.assumption_count);
+            let selected: bool8 = equal(bytes, root.identity.package, expected.package_identity, 0) && equal(
+                bytes,
+                root.identity.module_path,
+                expected.module_path,
+                0
+            ) && equal(bytes, root.identity.canonical_name, expected.canonical_name, 0);
+            let amount: u64 = root.assumption_count;
+            let slot: u64 = root.declaration_index as u64;
+            mutable indices: |io|::Cursor = |io|::at(root.assumption_start);
+            match {
+                !reader.ok || slot >= count || count > arena.decls.length || view.term_count > 4294967295u64 ->
+                    |envelope|::MathExportVerifyResult { status: |envelope|::MATH_EXPORT_MALFORMED_WIRE, .. },
+                amount > arena.stored.length || view.assumption_count > arena.table.length ->
+                    |envelope|::MathExportVerifyResult { status: STORAGE_EXHAUSTED, .. },
+                _ -> {
+                    let allowed: bool8 = load_indices(
+                        bytes,
+                        @mutable indices,
+                        @arena.table[..view.assumption_count],
+                        @mutable arena.stored[..amount],
+                        0,
+                        expected,
+                        selected
+                    );
+                    let closure: |signature_and_proof_evidence|::NamedExportVerificationResult = |signature_and_proof_evidence|::verify_named_export_root_assumptions(
+                        @arena.terms[..],
+                        view.term_count as u32,
+                        @arena.decls[..count],
+                        root.declaration_index,
+                        @arena.stored[..amount],
+                        @arena.stored[..amount],
+                        @mutable arena.seen_terms[..],
+                        @mutable arena.seen_declarations[..],
+                        @mutable arena.roots[..],
+                        @mutable arena.closure[..],
+                        steps
+                    );
+                    let next: |envelope|::MathExportVerifyResult = match selected && amount <= 4294967295u64 && count <= 4294967295u64 {
+                        true ->
+                            |envelope|::MathExportVerifyResult {
+                                status: 0,
+                                root_declaration_index: root.declaration_index,
+                                root_level_arity: arena.decls[slot].level_arity,
+                                root_assumption_count: amount as u32,
+                                declaration_count: count as u32
+                            },
+                        false -> answer
+                    };
+                    match {
+                        !allowed -> |envelope|::MathExportVerifyResult { status: |envelope|::MATH_EXPORT_UNGRANTED_ASSUMPTIONS, .. },
+                        closure.status != 0 -> |envelope|::MathExportVerifyResult {
+                                status: |envelope|::MATH_EXPORT_ASSUMPTION_CLOSURE_MISMATCH,
+                                ..
+                            },
+                        _ -> roots(bytes, arena, view, expected, reader, remaining - 1, next, steps)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine verify_section(
+    bytes: @[u8],
+    expected: @Expected,
+    arena: @mutable Workspace,
+    budget: |terms_and_whnf|::Budget
+) -> |envelope|::MathExportVerifyResult {
+    let view: |exports|::NamedMathematicalExports = |exports|::decode_named_mathematical_exports(bytes);
+    let count: u64 = view.declaration_count;
+    mutable size: Size = Size { .. };
+    mutable reader: |io|::Cursor = |io|::at(view.terms_start);
+    mutable rows: |io|::Cursor = |io|::at(view.declarations_start);
+    mutable table: |io|::Cursor = |io|::at(view.assumptions_start);
+    mutable cursor: |io|::Cursor = |io|::at(view.roots_start);
+    let steps: u64 = budget.remaining_steps as u64;
+    let outcome: |envelope|::MathExportVerifyResult = match {
+        !|exports|::valid_magic(bytes) -> |envelope|::MathExportVerifyResult { status: |envelope|::MATH_EXPORT_INVALID_MAGIC, .. },
+        !|exports|::valid_header(bytes) -> |envelope|::MathExportVerifyResult { status: |envelope|::MATH_EXPORT_UNSUPPORTED_VERSION, .. },
+        !view.ok && view.status != 0 -> |envelope|::MathExportVerifyResult { status: view.status, .. },
+        !view.ok || view.declarations_start < 4 -> |envelope|::MathExportVerifyResult { status: |envelope|::MATH_EXPORT_MALFORMED_WIRE, .. },
+        count > arena.decls.length || count > arena.entries.length || view.assumption_count > arena.table.length ->
+            |envelope|::MathExportVerifyResult { status: STORAGE_EXHAUSTED, .. },
+        !terms(bytes, @mutable reader, 0, view.declarations_start - 4, @mutable size, arena, bytes.length) || (size.terms as u64) != view.term_count || !declarations(bytes, @mutable rows, @mutable arena.decls[..count], view.term_count, 0) || !load_table(bytes, @mutable table, @mutable arena.table[..view.assumption_count], 0) ->
+            |envelope|::MathExportVerifyResult { status: |envelope|::MATH_EXPORT_MALFORMED_WIRE, .. },
+        _ -> {
+            let checked: |signature_and_proof_evidence|::SignatureCheckResult = check(arena, size, count, steps, budget);
+            match checked.status != 0 {
+                true -> |envelope|::MathExportVerifyResult { status: KERNEL_REJECTED, .. },
+                false -> {
+                    let found: |envelope|::MathExportVerifyResult = roots(
+                        bytes,
+                        arena,
+                        view,
+                        expected,
+                        @mutable cursor,
+                        view.root_count,
+                        |envelope|::MathExportVerifyResult { status: |envelope|::MATH_EXPORT_MISSING_ROOT, .. },
+                        steps
+                    );
+                    let index: u64 = found.root_declaration_index as u64;
+                    match {
+                        found.status != 0 -> found,
+                        found.root_level_arity != expected.level_arity ->
+                            |envelope|::MathExportVerifyResult { status: |envelope|::MATH_EXPORT_LEVEL_ARITY_MISMATCH, .. },
+                        index >= arena.decls.length -> |envelope|::MathExportVerifyResult { status: |envelope|::MATH_EXPORT_MALFORMED_WIRE, .. },
+                        _ -> {
+                            let actual: u32 = arena.decls[index].ty;
+                            match statement(arena, actual, expected, count, checked, steps) {
+                                true -> found,
+                                false -> |envelope|::MathExportVerifyResult { status: |envelope|::MATH_EXPORT_STATEMENT_MISMATCH, .. }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
