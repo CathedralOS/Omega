@@ -283,6 +283,7 @@ machine clear_selection(
     output_selected.slp_lane_matches = 0u64;
     output_selected.published_flag_units = 0u64;
     output_selected.entry_machine_id = 0;
+    output_selected.component = |publication|::Component { .. };
     |publication|::reset_external_imports(@mutable output_selected.external_imports);
 }
 
@@ -11230,6 +11231,7 @@ public machine select_slices(
     target_arch: u8,
     entry_machine_id: u64,
     entry: |publication|::AdmittedEntry,
+    component: |publication|::Component,
     external_imports: @|publication|::ExternalImportTable,
     literals: @|literals|::Pool,
     functions: @[|abstract_ir|::AbstractFunctionEntry],
@@ -11299,6 +11301,7 @@ public machine select_slices(
                 target_arch,
                 entry_machine_id,
                 entry,
+                component,
                 external_imports,
                 literals,
                 functions,
@@ -11356,6 +11359,7 @@ machine select_with_record_rows(
     target_arch: u8,
     entry_machine_id: u64,
     entry: |publication|::AdmittedEntry,
+    component: |publication|::Component,
     external_imports: @|publication|::ExternalImportTable,
     literals: @|literals|::Pool,
     functions: @[|abstract_ir|::AbstractFunctionEntry],
@@ -11531,6 +11535,7 @@ machine select_with_record_rows(
                                 true -> status,
                                 false -> {
                                     output_selected.entry = entry;
+                                    output_selected.component = component;
                                     |publication|::copy_external_imports(@mutable output_selected.external_imports, external_imports);
                                     output_selected.admitted = true;
                                     |selected_ir|::SELECT_OK
@@ -11551,6 +11556,7 @@ public machine select_slices_with_workspace(
     target_arch: u8,
     entry_machine_id: u64,
     entry: |publication|::AdmittedEntry,
+    component: |publication|::Component,
     external_imports: @|publication|::ExternalImportTable,
     literals: @|literals|::Pool,
     functions: @[|abstract_ir|::AbstractFunctionEntry],
@@ -11608,6 +11614,7 @@ public machine select_slices_with_workspace(
                 target_arch,
                 entry_machine_id,
                 entry,
+                component,
                 external_imports,
                 literals,
                 functions,
@@ -11682,6 +11689,7 @@ public machine select_batch_with_workspace(
         batch.target_arch,
         batch.entry_machine_id,
         batch.entry,
+        batch.component,
         @batch.external_imports,
         @batch.literals,
         bt_functions,

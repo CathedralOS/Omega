@@ -1,3 +1,6 @@
+use component.omg;
+use {backend_target}/image/shared_library.omg as shared;
+use {admit_published_application}/published_application.omg as published;
 use admit_pipeline.omg;
 use admit_pipeline_support_test.omg as test_support;
 use external_imports.omg;
@@ -287,17 +290,16 @@ public machine test_uses_only_live_calling_policy_rows(
         |abstract_ir|::EntryInput::Declared { custody as initial_custody, policy } -> {
             let custody: |abstract_ir|::AdmittedEntryCustodyInput = initial_custody;
             mutable updated_policy: |abstract_ir|::AdmittedCallingPolicyInput = policy;
-            updated_policy.settled_count = 0u64;
-            updated_policy.policy_declaring_app_0 = 100u64;
+            updated_policy = |test_support|::fixture_policy(policy.target_arch, 501, 0, 0);
             bufs.input_program.entry = |abstract_ir|::EntryInput::Declared { custody: custody, policy: updated_policy };
             |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted && |test_support|::declared_entry(bufs.abstract_program.entry).application == 0u64);
-            updated_policy.policy_instance_count = 1u64;
+            updated_policy = |test_support|::fixture_policy(policy.target_arch, 501, 0, 1);
             bufs.input_program.entry = |abstract_ir|::EntryInput::Declared { custody: custody, policy: updated_policy };
             |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY && !bufs.abstract_program.admitted);
-            updated_policy.settled_count = 1u64;
+            updated_policy = |test_support|::fixture_policy(policy.target_arch, 501, 1, 1);
             bufs.input_program.entry = |abstract_ir|::EntryInput::Declared { custody: custody, policy: updated_policy };
             |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK && |test_support|::declared_entry(bufs.abstract_program.entry).application == 501u64);
-            updated_policy.settled_count = 3u64;
+            updated_policy = |test_support|::fixture_policy(policy.target_arch, 501, 3, 1);
             bufs.input_program.entry = |abstract_ir|::EntryInput::Declared { custody: custody, policy: updated_policy };
             |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY && !bufs.abstract_program.admitted);
         },
@@ -703,7 +705,7 @@ public machine test_trapping_shift_preserves_the_independent_count_type(
     |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
 }
 
-public machine test_competing_applications_and_oversized_policy_instance_count(
+public machine test_competing_applications_and_unresolved_policy_instances(
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
@@ -716,18 +718,14 @@ public machine test_competing_applications_and_oversized_policy_instance_count(
         |abstract_ir|::EntryInput::Declared { custody as initial_custody, policy } -> {
             let custody: |abstract_ir|::AdmittedEntryCustodyInput = initial_custody;
             mutable updated_policy: |abstract_ir|::AdmittedCallingPolicyInput = policy;
-            updated_policy.settled_abi_1 = 7u64;
-            updated_policy.settled_target_1 = (|abstract_ir|::TARGET_ARCH_X86_64 as u64) + 1u64;
-            updated_policy.settled_owner_1 = 100u64;
-            updated_policy.settled_app_1 = 502u64;
+            updated_policy = |test_support|::fixture_policy(policy.target_arch, 501, 1, 2);
             bufs.input_program.entry = |abstract_ir|::EntryInput::Declared { custody: custody, policy: updated_policy };
             |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK && |test_support|::declared_entry(bufs.abstract_program.entry).application == 501u64);
-            updated_policy.settled_count = 2u64;
+            updated_policy = |test_support|::fixture_policy(policy.target_arch, 501, 2, 0);
             bufs.input_program.entry = |abstract_ir|::EntryInput::Declared { custody: custody, policy: updated_policy };
             |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY && !bufs.abstract_program.admitted);
 
-            updated_policy.settled_count = 1u64;
-            updated_policy.policy_instance_count = 2u64;
+            updated_policy = |test_support|::fixture_policy(policy.target_arch, 501, 0, 2);
             bufs.input_program.entry = |abstract_ir|::EntryInput::Declared { custody: custody, policy: updated_policy };
             |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY && !bufs.abstract_program.admitted);
         },
@@ -1301,7 +1299,7 @@ public machine test_admit_custody_kinds_and_bitwise_not_twins(
 
     // Negative twins 5 & 6: invalid custody boundary_kind and execution_kind fail closed.
     let base_custody: |abstract_ir|::AdmittedEntryCustodyInput = |test_support|::default_entry_custody();
-    let base_policy: |abstract_ir|::AdmittedCallingPolicyInput = |test_support|::default_calling_policy(|abstract_ir|::TARGET_ARCH_X86_64);
+    let base_policy: |abstract_ir|::AdmittedCallingPolicyInput = |test_support|::fixture_policy(|abstract_ir|::TARGET_ARCH_X86_64, 501, 1, 0);
     mutable invalid_custody: |abstract_ir|::AdmittedEntryCustodyInput = base_custody;
     invalid_custody.boundary_kind = 99u64;
     bufs.input_program.entry = |abstract_ir|::EntryInput::Declared { custody: invalid_custody, policy: base_policy };
@@ -1911,7 +1909,7 @@ public machine test_admits_packed_simd_cpu_supports_and_atomics_with_negative_tw
     bufs.input_program.target_arch = |abstract_ir|::TARGET_ARCH_AARCH64;
     bufs.input_program.entry = |abstract_ir|::EntryInput::Declared {
         custody: |test_support|::default_entry_custody(),
-        policy: |test_support|::default_calling_policy(|abstract_ir|::TARGET_ARCH_AARCH64)
+        policy: |test_support|::fixture_policy(|abstract_ir|::TARGET_ARCH_AARCH64, 501, 1, 0)
     };
     |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted);
 
@@ -1921,7 +1919,7 @@ public machine test_admits_packed_simd_cpu_supports_and_atomics_with_negative_tw
     bufs.input_program.target_arch = |abstract_ir|::TARGET_ARCH_WASM;
     bufs.input_program.entry = |abstract_ir|::EntryInput::Declared {
         custody: |test_support|::default_entry_custody(),
-        policy: |test_support|::default_calling_policy(|abstract_ir|::TARGET_ARCH_WASM)
+        policy: |test_support|::fixture_policy(|abstract_ir|::TARGET_ARCH_WASM, 501, 1, 0)
     };
     |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted);
 
@@ -1929,7 +1927,7 @@ public machine test_admits_packed_simd_cpu_supports_and_atomics_with_negative_tw
     bufs.input_program.target_arch = |abstract_ir|::TARGET_ARCH_ALPHA;
     bufs.input_program.entry = |abstract_ir|::EntryInput::Declared {
         custody: |test_support|::default_entry_custody(),
-        policy: |test_support|::default_calling_policy(|abstract_ir|::TARGET_ARCH_ALPHA)
+        policy: |test_support|::fixture_policy(|abstract_ir|::TARGET_ARCH_ALPHA, 501, 1, 0)
     };
     |test_support|::require_ok(admit_program(bufs) != |abstract_ir|::ADMIT_OK && !bufs.abstract_program.admitted);
 
@@ -1939,7 +1937,7 @@ public machine test_admits_packed_simd_cpu_supports_and_atomics_with_negative_tw
     bufs.input_program.target_arch = |abstract_ir|::TARGET_ARCH_X86_64;
     bufs.input_program.entry = |abstract_ir|::EntryInput::Declared {
         custody: |test_support|::default_entry_custody(),
-        policy: |test_support|::default_calling_policy(|abstract_ir|::TARGET_ARCH_X86_64)
+        policy: |test_support|::fixture_policy(|abstract_ir|::TARGET_ARCH_X86_64, 501, 1, 0)
     };
 
     // 4. Negative twin: wrong register class (GPR64) on packed SIMD op fails closed.
@@ -2012,13 +2010,13 @@ public machine test_core_resident_memory_ops_admit_and_fail_closed(
     bufs.input_program.target_arch = |abstract_ir|::TARGET_ARCH_X86_64;
     bufs.input_program.entry = |abstract_ir|::EntryInput::Declared {
         custody: |test_support|::default_entry_custody(),
-        policy: |test_support|::default_calling_policy(|abstract_ir|::TARGET_ARCH_X86_64)
+        policy: |test_support|::fixture_policy(|abstract_ir|::TARGET_ARCH_X86_64, 501, 1, 0)
     };
     |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted);
     bufs.input_program.target_arch = |abstract_ir|::TARGET_ARCH_AARCH64;
     bufs.input_program.entry = |abstract_ir|::EntryInput::Declared {
         custody: |test_support|::default_entry_custody(),
-        policy: |test_support|::default_calling_policy(|abstract_ir|::TARGET_ARCH_AARCH64)
+        policy: |test_support|::fixture_policy(|abstract_ir|::TARGET_ARCH_AARCH64, 501, 1, 0)
     };
     |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted);
 
@@ -2188,7 +2186,7 @@ public machine test_system_privilege_and_checked_assembly_ops_twins(
     bufs.input_program.target_arch = |abstract_ir|::TARGET_ARCH_AARCH64;
     bufs.input_program.entry = |abstract_ir|::EntryInput::Declared {
         custody: |test_support|::default_entry_custody(),
-        policy: |test_support|::default_calling_policy(|abstract_ir|::TARGET_ARCH_AARCH64)
+        policy: |test_support|::fixture_policy(|abstract_ir|::TARGET_ARCH_AARCH64, 501, 1, 0)
     };
     |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
 
@@ -2196,7 +2194,7 @@ public machine test_system_privilege_and_checked_assembly_ops_twins(
     bufs.input_program.target_arch = |abstract_ir|::TARGET_ARCH_WASM;
     bufs.input_program.entry = |abstract_ir|::EntryInput::Declared {
         custody: |test_support|::default_entry_custody(),
-        policy: |test_support|::default_calling_policy(|abstract_ir|::TARGET_ARCH_WASM)
+        policy: |test_support|::fixture_policy(|abstract_ir|::TARGET_ARCH_WASM, 501, 1, 0)
     };
     |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
 }
@@ -2326,4 +2324,94 @@ public machine test_wide_integer_admission(
         && bufs.ab_operations[0].arguments.count == 0);
     bufs.ad_ops[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_F64;
     |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_SCALAR_MATERIALIZE);
+}
+
+public machine test_component_roster_and_pointer_ownership(
+    bufs: @mutable AdmitTestBufs
+)
+    satisfies AdmitPipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
+    let machines: [u64; 1] = [1];
+    // A function and an object may have identical numeric IDs.
+    let data_ids: [u64; 2] = [1, 9];
+    let resolutions: [|published|::ExportResolution; 2] = [
+        |published|::ExportResolution { status: |published|::EXPORT_OK_DATA, resolved_id: 1 },
+        |published|::ExportResolution { status: |published|::EXPORT_OK_FUNCTION, resolved_id: 1 }
+    ];
+    mutable exports: [|shared|::Export; 2];
+    exports[0].length = 5;
+    exports[1].start = 5;
+    exports[1].length = 3;
+    let definitions: [|publication|::DataDefinition; 2] = [
+        |publication|::DataDefinition { size: 8, alignment: 8, pointer_count: 1, .. },
+        |publication|::DataDefinition { offset: 8, size: 8, alignment: 8, first_pointer: 1, .. }
+    ];
+    mutable pointers: [|shared|::Pointer; 1];
+    pointers[0].symbol = 2;
+    mutable symbols: [|shared|::Symbol; 3];
+    let header: |publication|::Component = |publication|::Component {
+        export_count: 2,
+        definition_count: 2,
+        function_count: 1,
+        pointer_count: 1,
+        initialized_size: 16,
+        identity_size: 6,
+        name_size: 8,
+        bss_alignment: 8,
+        stack_supply: 1048576,
+        ..
+    };
+    let bytes: @[u8] = "0123456789abcdef";
+    |test_support|::require_ok(|component|::admit(
+        header,
+        @resolutions[..],
+        @data_ids[..],
+        "plugin",
+        "tableadd",
+        @mutable exports[..],
+        @machines[..],
+        @definitions[..],
+        bytes,
+        @pointers[..],
+        0,
+        @mutable symbols[..]
+    ));
+    |test_support|::require_ok(exports[0].symbol == 1 && exports[1].symbol == 0 && symbols[2].offset == 8 && symbols[1].kind == |shared|::OBJECT);
+    bufs.input_program.component = header;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK && bufs.abstract_program.component.export_count == 2);
+    // Within the section but outside the definition that owns this pointer.
+    pointers[0].offset = 8;
+    |test_support|::require_ok(!|component|::admit(
+        header,
+        @resolutions[..],
+        @data_ids[..],
+        "plugin",
+        "tableadd",
+        @mutable exports[..],
+        @machines[..],
+        @definitions[..],
+        bytes,
+        @pointers[..],
+        0,
+        @mutable symbols[..]
+    ));
+    pointers[0].offset = 0;
+    exports[1].has_ordinal = true;
+    |test_support|::require_ok(!|component|::admit(
+        header,
+        @resolutions[..],
+        @data_ids[..],
+        "plugin",
+        "tableadd",
+        @mutable exports[..],
+        @machines[..],
+        @definitions[..],
+        bytes,
+        @pointers[..],
+        0,
+        @mutable symbols[..]
+    ));
 }

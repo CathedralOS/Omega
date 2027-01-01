@@ -4209,6 +4209,7 @@ public machine translate_input_with_buffers(
                             input_program.arguments.count = 0;
                             input_program.scalar_types.count = 0;
                             input_program.evidence_count = 0;
+                            input_program.component = |publication|::Component { .. };
                             input_program.external_imports = external_imports;
                             input_program.target_arch = target_arch;
                             input_program.entry_machine_id = id;

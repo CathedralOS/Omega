@@ -1,3 +1,5 @@
+use admit_pipeline.omg;
+use {admit_calling_policy_selection}/calling_policy_selection.omg as selection;
 use {admit_calling_policy_plans}/plans/calling_policies.omg;
 use {admit_machine_and_scalar_lowering}/machine_and_scalar_lowering.omg;
 use {admit_program_entry}/program_entry.omg;
@@ -37,26 +39,57 @@ machine default_entry_custody(
     }
 }
 
-machine default_calling_policy(
-    target_arch: u8
+public machine fixture_policy(
+    target_arch: u8,
+    application: u64,
+    settled_count: u64,
+    instance_count: u64
 ) -> |abstract_ir|::AdmittedCallingPolicyInput {
-    |abstract_ir|::AdmittedCallingPolicyInput {
+    mutable settled: [|selection|::SettledCallingApplicationRecord; 3];
+    settled[0] = |selection|::SettledCallingApplicationRecord {
+        abi_identifier: 7,
+        target_identifier: (target_arch as u64) + 1,
+        owner_application_identifier: 100,
+        application_identifier: application
+    };
+    settled[1] = settled[0];
+    settled[1].application_identifier = application +| 1;
+    settled[2] = settled[0];
+    settled[2].application_identifier = application +| 2;
+    mutable instances: [|selection|::CallingPolicyInstanceRecord; 2];
+    instances[0].declaring_application_identifier = 100;
+    instances[1].declaring_application_identifier = 101;
+    let request: |abstract_ir|::PolicyRequest = |abstract_ir|::PolicyRequest {
         has_declaration: true,
-        declaration_identifier: 42u64,
-        instance_count: 1u64,
+        declaration_identifier: 42,
+        instance_count: 1,
         declared_default_eligible: true,
-        abi_identifier: 7u64,
-        declaring_application_identifier: 100u64,
-        owner_application_identifier: 100u64,
+        abi_identifier: 7,
+        declaring_application_identifier: 100,
+        owner_application_identifier: 100,
         binding_kind: |calling_policies|::BINDING_IMPORT,
         entry_control: |calling_policies|::CTRL_CALL_RETURN,
-        settled_count: 1u64,
-        settled_abi_0: 7u64,
-        settled_target_0: (target_arch as u64) + 1u64,
-        settled_owner_0: 100u64,
-        settled_app_0: 501u64,
         ..
-    }
+    };
+    let formals: [|calling_policies|::FormalParamRow; 0] = [];
+    let operands: [|calling_policies|::OperandRow; 0] = [];
+    mutable result: |abstract_ir|::AdmittedCallingPolicyInput;
+    match settled_count <= 3 && instance_count <= 2 {
+        true -> {
+            result = |admit_pipeline|::select_policy(request, target_arch, @settled[..settled_count], @instances[..instance_count], @formals[..], @operands[..]);
+            result.architecture = match target_arch {
+                0 -> 1,
+                1 -> 0,
+                2 -> 2,
+                3 -> 4,
+                _ -> 255
+            };
+            result.closed = true;
+            result.planned = true;
+        },
+        false -> {}
+    };
+    result
 }
 
 machine const_int_op(
@@ -168,9 +201,10 @@ machine seed_valid_input(
 {
     input.target_arch = target_arch;
     input.entry_machine_id = 1u64;
+    input.component = |publication|::Component { .. };
     input.entry = |abstract_ir|::EntryInput::Declared {
         custody: default_entry_custody(),
-        policy: default_calling_policy(target_arch)
+        policy: fixture_policy(target_arch, 501, 1, 0)
     };
     input.bindings.count = 0u64;
     input.arguments.count = 0u64;

@@ -1,3 +1,4 @@
+use {admit_native_pipeline}/admit_pipeline_support_test.omg as fixtures;
 // End-to-end positive and negative twin tests for `PROFILE_LINUX_RISCV64`
 // static ELF64 emission, multi-block CFG, RV64FD scalar floats, and scalar field
 // load/store lowering in `canonical_native_pipeline`.
@@ -112,30 +113,7 @@ machine seed_constant_add_input(
             machine_identity_hash: 2002u64,
             callable_identity_hash: 3003u64
         },
-        policy: |abstract_ir|::AdmittedCallingPolicyInput {
-            has_declaration: true,
-            declaration_identifier: 42u64,
-            instance_count: 1u64,
-            declared_default_eligible: true,
-            abi_identifier: 7u64,
-            declaring_application_identifier: 100u64,
-            owner_application_identifier: 100u64,
-            has_owner_filter: false,
-            binding_kind: 0u8,
-            entry_control: 0u8,
-            syscall_immediate: 0u32,
-            settled_count: 1u64,
-            settled_abi_0: 7u64,
-            settled_target_0: (target_arch as u64) + 1u64,
-            settled_owner_0: 100u64,
-            settled_app_0: 700u64,
-            settled_abi_1: 0u64,
-            settled_target_1: 0u64,
-            settled_owner_1: 0u64,
-            settled_app_1: 0u64,
-            policy_instance_count: 0u64,
-            policy_declaring_app_0: 0u64
-        }
+        policy: |fixtures|::fixture_policy(target_arch, 700, 1, 0)
     };
     input.scalar_types.count = 0u64;
     input.arguments.count = 0u64;

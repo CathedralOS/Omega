@@ -1025,7 +1025,7 @@ public machine copy_scalar_type_span(
     outcome
 }
 
-public data AdmittedCallingPolicyInput [copy] {
+public data PolicyRequest [copy] {
     has_declaration: bool8;
     declaration_identifier: u64;
     instance_count: u64;
@@ -1037,17 +1037,40 @@ public data AdmittedCallingPolicyInput [copy] {
     binding_kind: u8;
     entry_control: u8;
     syscall_immediate: u32;
-    settled_count: u64;
-    settled_abi_0: u64;
-    settled_target_0: u64;
-    settled_owner_0: u64;
-    settled_app_0: u64;
-    settled_abi_1: u64;
-    settled_target_1: u64;
-    settled_owner_1: u64;
-    settled_app_1: u64;
-    policy_instance_count: u64;
-    policy_declaring_app_0: u64;
+}
+
+public data BorrowedFormal [copy] {
+    formal: u64;
+    root: u64;
+}
+
+// Recipe parent handles are relative to first.
+public data StorageSpan [copy] {
+    first: u64;
+    count: u64;
+    size: u32;
+    alignment: u16;
+}
+
+public data AdmittedCallingPolicyInput [copy] {
+    request: PolicyRequest;
+    target_arch: u8;
+    verdict: u64;
+    application: u64;
+    formal_count: u64;
+    operand_count: u64;
+    closed: bool8;
+    planned: bool8;
+    architecture: u8;
+    object_format: u8;
+    borrowed_count: u64;
+    recipe_count: u64;
+    passed: u64;
+    locations: u64;
+    clobbers: u64;
+    callbacks: u64;
+    slots: u64;
+    convention: u8;
 }
 
 public data AdmittedEntryCustodyInput [copy] {
@@ -1274,6 +1297,7 @@ public data AdmittedNativeInputProgram {
     target_arch: u8;
     entry_machine_id: u64;
     entry: EntryInput;
+    component: |publication|::Component;
     external_imports: |publication|::ExternalImportTable;
     function_count: u64;
     block_count: u64;
@@ -1470,6 +1494,7 @@ public data AbstractOperationProgram {
     target_arch: u8;
     entry_machine_id: u64;
     entry: |publication|::AdmittedEntry;
+    component: |publication|::Component;
     external_imports: |publication|::ExternalImportTable;
     function_count: u64;
     block_count: u64;
@@ -1488,6 +1513,7 @@ public data AbstractBatchProgram {
     target_arch: u8;
     entry_machine_id: u64;
     entry: |publication|::AdmittedEntry;
+    component: |publication|::Component;
     external_imports: |publication|::ExternalImportTable;
     function_count: u64;
     block_count: u64;

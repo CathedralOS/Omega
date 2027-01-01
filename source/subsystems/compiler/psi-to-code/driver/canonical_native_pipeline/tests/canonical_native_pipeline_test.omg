@@ -1,3 +1,12 @@
+use {admit_published_application}/published_application.omg as published;
+use components.omg;
+use {backend_target}/image/shared_library.omg as shared;
+use {native_image}/shared_text.omg;
+use {native_image}/relocations.omg;
+use {image_macho}/export_trie.omg;
+use {image_macho}/dyld_linking/rebases.omg;
+use {wire}/codec_bytes.omg as wire;
+use {admit_native_pipeline}/admit_pipeline_support_test.omg as fixtures;
 use {psi_artifact_codec}/publication/test_publish_storage.omg as pub_test_storage;
 // End-to-end positive and negative twin tests for the complete 5-stage
 // canonical Omega-written `psi-to-code` pipeline (Stages 00 -> 01 -> 02 -> 03 -> 04)
@@ -113,7 +122,7 @@ public data CanonicalNativeTestBufs<'storage>
     ad_blks: [|abstract_ir|::AdmittedBlockInput; TEST_ADMITTED_BLOCK_CAPACITY];
     ad_ops: [|abstract_ir|::AdmittedOpInput; TEST_ADMITTED_OPERATION_CAPACITY];
     wasm_workspace: |driver|::WasmCompileWorkspace;
-    image_output: [u8; 131072];
+    image_output: [u8; 196608];
 }
 
 public data CanonicalNativeTestFn = machine(bufs: @mutable CanonicalNativeTestBufs) reaches |virtual_memory|::OsPageMemory crashes? Trap;
@@ -224,30 +233,7 @@ machine seed_constant_add_input(
             machine_identity_hash: 2002u64,
             callable_identity_hash: 3003u64
         },
-        policy: |abstract_ir|::AdmittedCallingPolicyInput {
-            has_declaration: true,
-            declaration_identifier: 42u64,
-            instance_count: 1u64,
-            declared_default_eligible: true,
-            abi_identifier: 7u64,
-            declaring_application_identifier: 100u64,
-            owner_application_identifier: 100u64,
-            has_owner_filter: false,
-            binding_kind: 0u8,
-            entry_control: 0u8,
-            syscall_immediate: 0u32,
-            settled_count: 1u64,
-            settled_abi_0: 7u64,
-            settled_target_0: (target_arch as u64) + 1u64,
-            settled_owner_0: 100u64,
-            settled_app_0: 700u64,
-            settled_abi_1: 0u64,
-            settled_target_1: 0u64,
-            settled_owner_1: 0u64,
-            settled_app_1: 0u64,
-            policy_instance_count: 0u64,
-            policy_declaring_app_0: 0u64
-        }
+        policy: |fixtures|::fixture_policy(target_arch, 700, 1, 0)
     };
     input.function_count = 1u64;
     input.block_count = 1u64;
@@ -2884,4 +2870,139 @@ public machine test_canonical_wasm_v128_sroa_and_packed_simd_end_to_end(
         @mutable bufs.image_output[..]
     );
     require_ok(!wasm_bad.admitted);
+}
+
+public trait SharedLibraryTests {
+    machine run(
+        bufs: @mutable CanonicalNativeTestBufs
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine shared_fixture(
+    bufs: @mutable CanonicalNativeTestBufs,
+    profile: u8,
+    arch: u8,
+    target: u64,
+    pointer_offset: u64,
+    supply: u64
+) -> |driver|::CanonicalNativeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    seed_constant_add_input(
+        @mutable bufs.bridge_workspace.input_program,
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        @mutable bufs.ad_types[..],
+        arch
+    );
+    bufs.bridge_workspace.input_program.component = |publication|::Component {
+        export_count: 1,
+        function_count: 1,
+        definition_count: 1,
+        initialized_size: 16,
+        pointer_count: 1,
+        name_size: 5,
+        identity_size: 6,
+        bss_alignment: 8,
+        stack_supply: supply,
+        ..
+    };
+    let machines: [u64; 1] = [1];
+    let definitions: [|publication|::DataDefinition; 1] = [|publication|::DataDefinition { offset: 0, size: 16, alignment: 8, first_pointer: 0, pointer_count: 1 }];
+    let data_ids: [u64; 1] = [9];
+    let resolutions: [|published|::ExportResolution; 1] = [|published|::ExportResolution { status: |published|::EXPORT_OK_DATA, resolved_id: 9 }];
+    mutable exports: [|shared|::Export; 1] = [|shared|::Export { symbol: 0, length: 5,.. }];
+    let pointers: [|shared|::Pointer; 1] = [|shared|::Pointer { offset: pointer_offset, symbol: target,.. }];
+    let references: [|shared_text|::Fixup; 0] = [];
+    mutable initialized: [u8; 16];
+    initialized[0] = 173;
+    mutable symbols: [|shared|::Symbol; 2];
+    mutable slots: [|relocations|::SpanEntry; 1];
+    mutable nodes: [|export_trie|::Node; 8];
+    mutable inputs: [|rebases|::RelocationInput; 1];
+    mutable sites: [|rebases|::MachoRebaseSite; 1];
+    mutable stream: [u8; 64];
+    mutable signature: [u8; 2048];
+    let library: |components|::Library = |components|::Library {
+        identity: "plugin",
+        names: "table",
+        exports: @mutable exports[..],
+        machines: @machines[..],
+        definitions: @definitions[..],
+        initialized: @initialized[..],
+        pointers: @pointers[..],
+        references: @references[..],
+        symbols: @mutable symbols[..],
+        slots: @mutable slots[..],
+        nodes: @mutable nodes[..],
+        inputs: @mutable inputs[..],
+        sites: @mutable sites[..],
+        stream: @mutable stream[..],
+        signature: @mutable signature[..]
+    };
+    |driver|::compile_product(
+        |components|::Request::Shared {
+            library: move library,
+            component: bufs.bridge_workspace.input_program.component,
+            resolutions: @resolutions[..],
+            data_ids: @data_ids[..]
+        },
+        "",
+        @mutable bufs.bridge_workspace.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        profile,
+        all_opt_selections(),
+        @mutable bufs.bridge_workspace.pipeline_workspace,
+        @mutable bufs.image_output[..]
+    )
+}
+
+public machine shared_data_and_private_callback(
+    bufs: @mutable CanonicalNativeTestBufs
+)
+    satisfies SharedLibraryTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let elf: |driver|::CanonicalNativeResult = shared_fixture(bufs, |target_profile_mod|::PROFILE_LINUX_X64, |abstract_ir|::TARGET_ARCH_X86_64, 0, 8, 1048576);
+    require_ok(elf.admitted && elf.image_byte_length > 131080 && bufs.image_output[16] == 3 && bufs.image_output[131072] == 173);
+    require_ok(|wire|::u64_at(@bufs.image_output[..], 131080).value == elf.text_file_offset);
+    require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.component.pointer_count == 1);
+    let mac: |driver|::CanonicalNativeResult = shared_fixture(
+        bufs,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        |abstract_ir|::TARGET_ARCH_AARCH64,
+        0,
+        8,
+        1048576
+    );
+    require_ok(mac.admitted && mac.image_byte_length > 0 && bufs.image_output[12] == 6);
+    let payload: u64 = |wire|::u64_at(@bufs.image_output[..], 224).value;
+    require_ok(payload < mac.image_byte_length && payload < bufs.image_output.length && bufs.image_output[payload] == 173);
+    require_ok(|wire|::u64_at(@bufs.image_output[..], payload +| 8).value == 4294967296u64 +| mac.text_file_offset);
+}
+
+public machine shared_refusals(
+    bufs: @mutable CanonicalNativeTestBufs
+)
+    satisfies SharedLibraryTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let linux: u8 = |target_profile_mod|::PROFILE_LINUX_X64;
+    let arch: u8 = |abstract_ir|::TARGET_ARCH_X86_64;
+    require_ok(!shared_fixture(bufs, linux, arch, 2, 8, 1048576).admitted);
+    require_ok(!shared_fixture(bufs, linux, arch, 0, 9, 1048576).admitted);
+    require_ok(!shared_fixture(bufs, linux, arch, 0, 8, 1).admitted);
+    require_ok(!shared_fixture(bufs, |target_profile_mod|::PROFILE_WINDOWS_X64, arch, 0, 8, 1048576).admitted);
 }
