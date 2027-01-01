@@ -4381,3 +4381,260 @@ public machine test_structural_read_compound_index_congruence_twins()
         require_ok(!fp_bad_param.ok && fp_bad_param.status == |sj|::JOIN_ERR_UNPROVED_AUTHORED);
     }
 }
+
+public machine test_indexed_short_circuit_arrivals()
+    satisfies SymbolicJoinsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    check_indexed_guard_case(true, false, false);
+    check_indexed_guard_case(true, false, true);
+    check_indexed_guard_case(false, false, false);
+    check_indexed_guard_case(true, true, false);
+
+    machine check_indexed_guard_case(
+        has_guard: bool8,
+        is_or: bool8,
+        order_case: bool8
+    )
+        crashes? Trap
+        reaches |virtual_memory|::OsPageMemory
+    {
+        match |sa|::symbolic_arena_create() {
+            |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
+                mutable arena: |sa|::SymbolicPropArena = move arena_init;
+                match |sj|::dominance_row_index_create() {
+                    |sj|::DominanceRowIndexCreateOutcome::Failed -> {
+                        |sa|::symbolic_arena_release(move arena);
+                        crash Trap;
+                    },
+                    |sj|::DominanceRowIndexCreateOutcome::Ok { index as dom_init } -> {
+                        mutable dom_index: |sj|::DominanceRowIndex = move dom_init;
+                        match |sj|::join_plan_create() {
+                            |sj|::JoinPlanCreateOutcome::Failed -> {
+                                |sj|::dominance_row_index_release(move dom_index);
+                                |sa|::symbolic_arena_release(move arena);
+                                crash Trap;
+                            },
+                            |sj|::JoinPlanCreateOutcome::Ok { plan as plan_init } -> {
+                                mutable plan: |sj|::JoinPlan = move plan_init;
+                                check_indexed_guard_body(@mutable arena, @mutable dom_index, @mutable plan, has_guard, is_or, order_case);
+                                |sj|::join_plan_release(move plan);
+                                |sj|::dominance_row_index_release(move dom_index);
+                                |sa|::symbolic_arena_release(move arena);
+                            }
+                        }
+                    }
+                }
+            }
+        };
+    }
+
+    machine check_indexed_guard_body(
+        arena: @mutable |sa|::SymbolicPropArena,
+        dom_index: @mutable |sj|::DominanceRowIndex,
+        plan: @mutable |sj|::JoinPlan,
+        has_guard: bool8,
+        is_or: bool8,
+        order_case: bool8
+    )
+        crashes? Trap
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let int_u64: u32 = |sa|::symbolic_arena_intern_int_type(
+            arena,
+            |sa|::IntTypeRow {
+                carrier: |lp_val|::INT_CARRIER_FIXED,
+                sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                bits: 64u16
+            }
+        );
+        let int_u8: u32 = |sa|::symbolic_arena_intern_int_type(
+            arena,
+            |sa|::IntTypeRow {
+                carrier: |lp_val|::INT_CARRIER_FIXED,
+                sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                bits: 8u16
+            }
+        );
+        let st_u64: u32 = |sa|::symbolic_arena_intern_scalar_type(
+            arena,
+            |sa|::ScalarTypeRow {
+                kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                float_format: |lp_val|::IEEE_FMT_NONE,
+                int_bits: 64u16,
+                callable_contract_id: 0u64
+            }
+        );
+        let st_u8: u32 = |sa|::symbolic_arena_intern_scalar_type(
+            arena,
+            |sa|::ScalarTypeRow {
+                kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                float_format: |lp_val|::IEEE_FMT_NONE,
+                int_bits: 8u16,
+                callable_contract_id: 0u64
+            }
+        );
+
+        let boolean_type: u32 = |sa|::symbolic_arena_intern_scalar_type(
+            arena,
+            |sa|::ScalarTypeRow {
+                kind: |lp_val|::SCALAR_TYPE_BOOLEAN,
+                int_carrier: 0u8,
+                int_sign: 0u8,
+                float_format: |lp_val|::IEEE_FMT_NONE,
+                int_bits: 0u16,
+                callable_contract_id: 0u64
+            }
+        );
+        let position: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 1u32, st_u64);
+        let pc_path: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: 0u8, payload: 0u64 }];
+        let root_path: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: 0u8, payload: 1u64 }];
+        let limit: u32 = match order_case {
+            true ->
+                |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                    arena,
+                    |st|::SCALAR_KIND_INTEGER_FIELD,
+                    |st|::PLACE_VERSION_CURRENT,
+                    0u8,
+                    10u64,
+                    int_u64,
+                    @pc_path[..]
+                ),
+            false -> |sa|::symbolic_arena_intern_scalar_value(arena, 2u32, st_u64)
+        };
+        let length: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 3u32, st_u64);
+        let guard: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 4u32, boolean_type);
+        let result: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 5u32, boolean_type);
+        let index: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 6u32, st_u64);
+        let element: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 7u32, st_u8);
+        let comparison: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 8u32, boolean_type);
+        let expected: u32 = match order_case {
+            true ->
+                |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                    arena,
+                    |st|::SCALAR_KIND_INTEGER_FIELD,
+                    |st|::PLACE_VERSION_CURRENT,
+                    0u8,
+                    10u64,
+                    int_u8,
+                    @root_path[..]
+                ),
+            false -> |sa|::symbolic_arena_intern_scalar_int(arena, int_u8, 13u64, false)
+        };
+        let zero: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, int_u64, 0u64, false);
+        let one: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, int_u64, 1u64, false);
+        let previous: u32 = |sa|::symbolic_arena_intern_scalar_binary(arena, |st|::SCALAR_KIND_EXACT_SUBTRACT, limit, one, int_u64);
+        let in_range: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, limit, length);
+        let strict: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_THAN, position, limit);
+        let lower: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, position, previous);
+        let upper: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, previous, length);
+        let bounds: [u32; 2] = [lower, upper];
+        let goal: u32 = match {
+            order_case -> in_range,
+            !has_guard || is_or -> strict,
+            _ -> |sa|::symbolic_arena_intern_conjunction(arena, @bounds[..])
+        };
+        require_ok(|sj|::dominance_row_index_init(dom_index, 6u64));
+        let allowed: [u32; 5] = [1u32, 2u32, 3u32, 4u32, 5u32];
+        require_ok(|sj|::join_plan_add_block(plan, 3u32, false, |sa|::SYMBOLIC_NONE, @allowed[..]));
+        // Project the selected edge before checking its slice bounds. Neither
+        // the guard nor the boolean result is available to the next join.
+        let bounds_scope: [u32; 3] = [1u32, 2u32, 3u32];
+        require_ok(|sj|::join_plan_add_block(plan, 6u32, false, |sa|::SYMBOLIC_NONE, @bounds_scope[..]));
+        require_ok(|sj|::join_plan_add_block(plan, 4u32, true, goal, @bounds_scope[..]));
+        let stop: [|sj|::ParamSubstitutionRow; 1] = [|sj|::ParamSubstitutionRow { formal_value_id: 5u32, actual_term_id: guard }];
+        let yes: u32 = |sa|::symbolic_arena_intern_scalar_bool(arena, true);
+        let no: u32 = |sa|::symbolic_arena_intern_scalar_bool(arena, false);
+        match order_case {
+            false -> {
+                let ordered: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, position, limit);
+                require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 0u64, ordered));
+                require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 0u64, in_range));
+            },
+            true -> {
+                // The second stop edge is reached only after pc > 0.
+                let positive: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_THAN, zero, limit);
+                require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 4u64, positive));
+                let first_stop: [|sj|::ParamSubstitutionRow; 1] = [|sj|::ParamSubstitutionRow { formal_value_id: 5u32, actual_term_id: no }];
+                require_ok(|sj|::join_plan_add_arrival(plan, 4u32, 1u32, 3u32, 4u32, @first_stop[..]));
+            }
+        };
+        match has_guard {
+            false -> {},
+            true -> {
+                let decision: u32 = match order_case {
+                    false -> |sa|::symbolic_arena_intern_scalar_binary(arena, |st|::SCALAR_KIND_INTEGER_LESS_THAN, position, limit, int_u64),
+                    true -> |sa|::symbolic_arena_intern_scalar_binary(arena, |st|::SCALAR_KIND_INTEGER_LESS_OR_EQUAL, limit, length, int_u64)
+                };
+                let definition: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, guard, decision);
+                let stopped: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                    arena,
+                    |sa|::PROP_NODE_EQUAL,
+                    guard,
+                    match is_or {
+                        true -> yes,
+                        false -> no
+                    }
+                );
+                let continued: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                    arena,
+                    |sa|::PROP_NODE_EQUAL,
+                    guard,
+                    match is_or {
+                        true -> no,
+                        false -> yes
+                    }
+                );
+                let source: u32 = match order_case {
+                    true -> 5u32,
+                    false -> 1u32
+                };
+                require_ok(source > 0u32);
+                require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, (source - 1u32) as u64, definition));
+                require_ok(|sj|::dominance_row_index_push_edge_fact(dom_index, 1u32, stopped));
+                require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 1u64, continued));
+                require_ok(|sj|::join_plan_add_arrival(plan, 1u32, source, 3u32, 1u32, @stop[..]));
+            }
+        };
+        // Only the continuing edge evaluates the indexed comparison.
+        let steps: [|sa|::ReadStepRow; 1] = [|sa|::ReadStepRow { proj_kind: |st|::PROJ_INDEX, path_seg_kind: 0u8, payload: 0u64, index_term_id: index }];
+        let read: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(arena, |st|::PLACE_VERSION_CURRENT, 100u64, st_u8, @steps[..]);
+        let equals: u32 = |sa|::symbolic_arena_intern_scalar_binary(arena, |st|::SCALAR_KIND_INTEGER_EQUAL, element, expected, int_u8);
+        let index_def: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, index, previous);
+        let read_def: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, element, read);
+        let comparison_def: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, comparison, equals);
+        require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 1u64, index_def));
+        require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 1u64, read_def));
+        require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 1u64, comparison_def));
+        let evaluated: [|sj|::ParamSubstitutionRow; 1] = [|sj|::ParamSubstitutionRow { formal_value_id: 5u32, actual_term_id: comparison }];
+        require_ok(|sj|::join_plan_add_arrival(plan, 2u32, 2u32, 3u32, 2u32, @evaluated[..]));
+        let selected: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, result, yes);
+        require_ok(|sj|::dominance_row_index_push_edge_fact(dom_index, 3u32, selected));
+        let empty: [|sj|::ParamSubstitutionRow; 0] = [];
+        require_ok(|sj|::join_plan_add_arrival(plan, 3u32, 3u32, 6u32, 3u32, @empty[..]));
+        require_ok(|sj|::join_plan_add_arrival(plan, 5u32, 6u32, 4u32, 5u32, @empty[..]));
+        let parent: u32 = match order_case {
+            true -> 4u32,
+            false -> 0u32
+        };
+        let idom: [u32; 6] = [0u32, parent, 0u32, 5u32, 0u32, 2u32];
+        require_ok(|sj|::join_plan_prepare_and_infer(arena, plan, @$dom_index, @idom[..], |sj|::DEFAULT_INFERRED_ATOM_BUDGET) == |sj|::JOIN_OK);
+        let checked: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point(arena, plan, @$dom_index, @idom[..]);
+        match has_guard && !is_or {
+            true -> {
+                require_ok(checked.ok && checked.status == |sj|::JOIN_OK);
+            },
+            false -> {
+                require_ok(!checked.ok && checked.status == |sj|::JOIN_ERR_UNPROVED_AUTHORED);
+            }
+        };
+    }
+}
