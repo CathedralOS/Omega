@@ -7,9 +7,9 @@
 
 use publish_canonical_psiart.omg as stage07;
 use production/machines/machine_order.omg as order;
+use {checked_program}/checked_facts.omg as cfacts;
 use {checked_program}/checked_program_verdict.omg as checked_verdict;
 use {system}/virtual_memory/dynamic_buffer.omg;
-use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {wire}/hashes/digest_encoder.omg as digest_enc;
 use {psi_artifact_codec}/proof_ledger.omg as codec_ledger;
@@ -19,9 +19,6 @@ use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as sop_enc;
 use {psi_artifact_wire}/verification/operation_evidence.omg as oevd;
-use {psi_artifact_wire}/verification/oracle_bitstream/compact_terms.omg;
-use {psi_artifact_wire}/verification/oracle_bitstream/oracle_codec.omg;
-use {psi_artifact_wire}/verification/oracle_bitstream/synthesis.omg as oracle_synthesis;
 
 public data PublishedMachineKey [copy] {
     abi_hash: [u8; 32];
@@ -940,149 +937,338 @@ machine compute_declarations_digest(
     }
 }
 
-machine synthesize_canonical_truth_payload(
-    term_slice: @mutable [|compact_terms|::CompactTermArena],
-    proof_slice: @mutable [|oracle_codec|::OracleProofArena],
-    out_payload: @mutable [u8]
-) -> u64 {
-    let written: u64 = match term_slice.length >= 1u64 && proof_slice.length >= 1u64 {
-        false -> 0u64,
-        true -> {
-            |compact_terms|::arena_reset(@mutable term_slice[0u64]);
-            |oracle_codec|::proof_arena_reset(@mutable proof_slice[0u64]);
-            let truth_handle: u32 = |compact_terms|::make_prop_nullary(@mutable term_slice[0u64], |compact_terms|::PROP_TRUTH);
-            let root_handle: u32 = |oracle_codec|::proof_make_primitive(@mutable proof_slice[0u64], truth_handle, |oracle_synthesis|::PRIM_TRUTH);
-            let empty_u32_1: [u32; 1] = [0u32];
-            let wr: |oracle_codec|::SealPayloadWriteResult = |oracle_codec|::write_oracle_seal_payload(
-                @mutable term_slice[0u64],
-                @proof_slice[0u64],
-                truth_handle,
-                @empty_u32_1[..0u64],
-                @empty_u32_1[..0u64],
-                root_handle,
-                1u64,
-                |oracle_codec|::PROOF_SYSTEM_MARKER_CANONICAL,
-                out_payload,
-                0u64
-            );
-            match wr.ok && wr.total_len > 0u64 && wr.total_len <= out_payload.length {
-                true -> wr.total_len,
-                false -> 0u64
-            }
-        }
-    };
-    written
-}
-
-machine synth_fresh_truth_bytes(
-    out_payload: @mutable [u8]
-) -> u64
+// Appends a canonical Mode A Section 6 `PSIALN\0\0` rev 4 proof ledger to the
+// published `PSIART\0\0` v4 prefix in `output[..prefix_written]`, preserving
+// reused external seal payloads for `reused_mask[slot] == 1u8` and emitting
+// the real Stage 06 pre-encoded `verdict.evidence_seals` for every freshly
+// verified machine (zero dummy `PROP_TRUTH` synthesis; fails closed if the
+// verdict is not admitted or any seal payload is empty/out-of-bounds).
+public machine append_mode_a_proof_ledger_with_verdict_seals(
+    prefix_written: u64,
+    compiler_identity: @[u8; 32],
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    machine_keys: @[PublishedMachineKey],
+    reused_mask: @[u8],
+    matched_seal_index: @[u32],
+    external_seals: @[PublishedExternalSeal],
+    external_seal_payloads: @[u8],
+    output: @mutable [u8]
+) -> ModeALedgerAppendResult
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: u64 = match |pages|::allocate_zeroed::<|compact_terms|::CompactTermArena>(1u64) {
-        |pages|::ZeroedAllocation::<|compact_terms|::CompactTermArena>::Failed -> 0u64,
-        |pages|::ZeroedAllocation::<|compact_terms|::CompactTermArena>::Ready { storage as term_pages_in } -> {
-            mutable term_pages: |pages|::PageBuffer<|compact_terms|::CompactTermArena> = move term_pages_in;
-            let res: u64 = synth_with_proof_pages(|pages|::as_mut_slice::<|compact_terms|::CompactTermArena>(@mutable term_pages), out_payload);
-            |pages|::release_plain::<|compact_terms|::CompactTermArena>(move term_pages);
-            res
+    let fail: ModeALedgerAppendResult = ModeALedgerAppendResult { ok: false, written: 0u64 };
+    let machine_count: u64 = machine_keys.length;
+    let valid: bool8 = |checked_verdict|::is_admitted(verdict) && prefix_written >= 35u64 && prefix_written <= output.length && machine_count > 0u64
+        && machine_count <= 4294967295u64 && machine_count <= reused_mask.length && machine_count <= matched_seal_index.length;
+    let outcome: ModeALedgerAppendResult = match !valid {
+        true -> fail,
+        false -> {
+            let module_id: |loading|::TerminalPsiIdentity = derive_envelope_semantic_identity(@output[..prefix_written]);
+            match module_id.vocabulary_marker != 143u16 {
+                true -> fail,
+                false ->
+                    alloc_verdict_ledger_keys(
+                        module_id,
+                        prefix_written,
+                        compiler_identity,
+                        verdict,
+                        machine_keys,
+                        reused_mask,
+                        matched_seal_index,
+                        external_seals,
+                        external_seal_payloads,
+                        output
+                    )
+            }
         }
     };
     outcome
 
-    machine synth_with_proof_pages(
-        term_slice: @mutable [|compact_terms|::CompactTermArena],
-        out_payload: @mutable [u8]
-    ) -> u64
+    machine alloc_verdict_ledger_keys(
+        module_id: |loading|::TerminalPsiIdentity,
+        prefix_written: u64,
+        compiler_identity: @[u8; 32],
+        verdict: @|checked_verdict|::CheckedProgramVerdict,
+        machine_keys: @[PublishedMachineKey],
+        reused_mask: @[u8],
+        matched_seal_index: @[u32],
+        external_seals: @[PublishedExternalSeal],
+        external_seal_payloads: @[u8],
+        output: @mutable [u8]
+    ) -> ModeALedgerAppendResult
+        requires machine_keys.length > 0u64
+            && machine_keys.length <= 4294967295u64
+            && machine_keys.length <= reused_mask.length
+            && machine_keys.length <= matched_seal_index.length
+            && prefix_written <= output.length
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: u64 = match |pages|::allocate_zeroed::<|oracle_codec|::OracleProofArena>(1u64) {
-            |pages|::ZeroedAllocation::<|oracle_codec|::OracleProofArena>::Failed -> 0u64,
-            |pages|::ZeroedAllocation::<|oracle_codec|::OracleProofArena>::Ready { storage as proof_pages_in } -> {
-                mutable proof_pages: |pages|::PageBuffer<|oracle_codec|::OracleProofArena> = move proof_pages_in;
-                let len: u64 = synthesize_canonical_truth_payload(
-                    term_slice,
-                    |pages|::as_mut_slice::<|oracle_codec|::OracleProofArena>(@mutable proof_pages),
-                    out_payload
+        let fail: ModeALedgerAppendResult = ModeALedgerAppendResult { ok: false, written: 0u64 };
+        let machine_count: u64 = machine_keys.length;
+        let outcome: ModeALedgerAppendResult = match |dynamic_buffer|::allocate_zeroed::<|codec_ledger|::MachineKey>(machine_count) {
+            |dynamic_buffer|::CreateOutcome::<|codec_ledger|::MachineKey>::Failed -> fail,
+            |dynamic_buffer|::CreateOutcome::<|codec_ledger|::MachineKey>::Ok { buffer as keys_in } -> {
+                mutable codec_keys: |dynamic_buffer|::DynamicBuffer<|codec_ledger|::MachineKey> = move keys_in;
+                copy_verdict_keys_to_codec(machine_keys, |dynamic_buffer|::as_mut_slice::<|codec_ledger|::MachineKey>(@mutable codec_keys), 0u64);
+                let decl_digest: [u8; 32] = compute_declarations_digest(|dynamic_buffer|::as_slice::<|codec_ledger|::MachineKey>(@codec_keys), machine_count);
+                let res: ModeALedgerAppendResult = alloc_verdict_zero_offsets(
+                    module_id,
+                    compiler_identity,
+                    decl_digest,
+                    machine_count,
+                    prefix_written,
+                    |dynamic_buffer|::as_slice::<|codec_ledger|::MachineKey>(@codec_keys),
+                    verdict,
+                    reused_mask,
+                    matched_seal_index,
+                    external_seals,
+                    external_seal_payloads,
+                    output
                 );
-                |pages|::release_plain::<|oracle_codec|::OracleProofArena>(move proof_pages);
-                len
+                |dynamic_buffer|::release::<|codec_ledger|::MachineKey>(move codec_keys);
+                res
+            }
+        };
+        outcome
+    }
+
+    machine copy_verdict_keys_to_codec(
+        src: @[PublishedMachineKey],
+        dst: @mutable [|codec_ledger|::MachineKey],
+        slot: u64
+    )
+        requires src.length <= dst.length && slot <= src.length
+        terminates by src.length - slot
+    {
+        match slot == src.length {
+            true -> {},
+            false -> {
+                let k: PublishedMachineKey = src[slot];
+                dst[slot] = |codec_ledger|::MachineKey {
+                    abi_hash: k.abi_hash,
+                    content_sha256: k.content_sha256,
+                    identity_hash: k.identity_hash
+                };
+                copy_verdict_keys_to_codec(src, dst, slot + 1u64)
+            }
+        };
+    }
+
+    machine alloc_verdict_zero_offsets(
+        module_id: |loading|::TerminalPsiIdentity,
+        compiler_identity: @[u8; 32],
+        decl_digest: [u8; 32],
+        machine_count: u64,
+        prefix_written: u64,
+        machine_keys: @[|codec_ledger|::MachineKey],
+        verdict: @|checked_verdict|::CheckedProgramVerdict,
+        reused_mask: @[u8],
+        matched_seal_index: @[u32],
+        external_seals: @[PublishedExternalSeal],
+        external_seal_payloads: @[u8],
+        output: @mutable [u8]
+    ) -> ModeALedgerAppendResult
+        requires machine_count > 0u64
+            && machine_count <= machine_keys.length
+            && machine_count <= reused_mask.length
+            && machine_count <= matched_seal_index.length
+            && machine_count <= 4294967295u64
+            && prefix_written <= output.length
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let fail: ModeALedgerAppendResult = ModeALedgerAppendResult { ok: false, written: 0u64 };
+        let outcome: ModeALedgerAppendResult = match |dynamic_buffer|::allocate_zeroed::<u32>(machine_count + 1u64) {
+            |dynamic_buffer|::CreateOutcome::<u32>::Failed -> fail,
+            |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as offsets_in } -> {
+                mutable zero_offsets: |dynamic_buffer|::DynamicBuffer<u32> = move offsets_in;
+                let res: ModeALedgerAppendResult = emit_section6_with_verdict_seals(
+                    module_id,
+                    compiler_identity,
+                    decl_digest,
+                    machine_count,
+                    prefix_written,
+                    machine_keys,
+                    verdict,
+                    reused_mask,
+                    matched_seal_index,
+                    |dynamic_buffer|::as_slice::<u32>(@zero_offsets),
+                    external_seals,
+                    external_seal_payloads,
+                    output
+                );
+                |dynamic_buffer|::release::<u32>(move zero_offsets);
+                res
             }
         };
         outcome
     }
 }
 
-machine build_machine_seals_loop(
+machine append_verdict_seals_for_machine(
+    machine_id: u64,
+    verdict_rows: @[|cfacts|::EvidenceSealRow],
+    verdict_payloads: @[u8],
+    out_seals: @mutable |dynamic_buffer|::DynamicBuffer<|oevd|::RawSealRecord>,
+    out_payloads: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    cursor: u64
+) -> bool8
+    requires cursor <= verdict_rows.length
+    reaches |virtual_memory|::OsPageMemory
+    terminates by verdict_rows.length - cursor
+{
+    let outcome: bool8 = match cursor == verdict_rows.length {
+        true -> true,
+        false -> {
+            let row: |cfacts|::EvidenceSealRow = verdict_rows[cursor];
+            let step_ok: bool8 = match (row.machine_id as u64) != machine_id {
+                true -> true,
+                false -> {
+                    let start_off: u64 = |dynamic_buffer|::len::<u8>(@$out_payloads);
+                    let valid_row: bool8 = row.obligation_id != 0u32 && row.payload_len > 0u64 && row.payload_offset <= verdict_payloads.length
+                        && row.payload_len <= verdict_payloads.length - row.payload_offset;
+                    match !valid_row {
+                        true -> false,
+                        false ->
+                            match |dynamic_buffer|::extend_from_slice_in_place::<u8>(
+                                    out_payloads,
+                                    @verdict_payloads[row.payload_offset..row.payload_offset + row.payload_len]
+                                ) {
+                                false -> false,
+                                true ->
+                                    |dynamic_buffer|::push_in_place::<|oevd|::RawSealRecord>(
+                                        out_seals,
+                                        |oevd|::RawSealRecord {
+                                            machine_id: machine_id,
+                                            obligation_id: row.obligation_id as u64,
+                                            payload_offset: start_off,
+                                            payload_len: row.payload_len
+                                        }
+                                    )
+                            }
+                    }
+                }
+            };
+            match step_ok {
+                false -> false,
+                true -> append_verdict_seals_for_machine(machine_id, verdict_rows, verdict_payloads, out_seals, out_payloads, cursor + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine build_real_machine_seals_loop(
     machine_count: u64,
     reused_mask: @[u8],
     matched_seal_index: @[u32],
     external_seals: @[PublishedExternalSeal],
     external_seal_payloads: @[u8],
-    fresh_truth_payload: @[u8],
-    out_seals: @mutable [|oevd|::RawSealRecord],
+    verdict_rows: @[|cfacts|::EvidenceSealRow],
+    verdict_payloads: @[u8],
+    out_seals: @mutable |dynamic_buffer|::DynamicBuffer<|oevd|::RawSealRecord>,
     out_payloads: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     slot: u64
 ) -> bool8
-    requires machine_count <= reused_mask.length
-        && machine_count <= matched_seal_index.length
-        && machine_count <= out_seals.length
-        && machine_count <= 4294967295u64
-        && slot <= machine_count
+    requires machine_count <= reused_mask.length && machine_count <= matched_seal_index.length && machine_count <= 4294967295u64 && slot <= machine_count
     reaches |virtual_memory|::OsPageMemory
     terminates by machine_count - slot
 {
     let outcome: bool8 = match slot == machine_count {
         true -> true,
         false -> {
-            let start_off: u64 = |dynamic_buffer|::len::<u8>(@$out_payloads);
+            let machine_id: u64 = slot + 1u64;
             let reuse_hit: bool8 = reused_mask[slot] == 1u8 && (matched_seal_index[slot] as u64) < external_seals.length;
-            let appended_len: u64 = match reuse_hit {
+            let step_ok: bool8 = match reuse_hit {
                 true -> {
                     let s: PublishedExternalSeal = external_seals[matched_seal_index[slot] as u64];
+                    let start_off: u64 = |dynamic_buffer|::len::<u8>(@$out_payloads);
                     match s.payload_len > 0u64 && s.payload_offset <= external_seal_payloads.length && s.payload_len <= external_seal_payloads.length - s.payload_offset {
+                        false -> false,
                         true ->
                             match |dynamic_buffer|::extend_from_slice_in_place::<u8>(
                                     out_payloads,
                                     @external_seal_payloads[s.payload_offset..s.payload_offset + s.payload_len]
                                 ) {
-                                true -> s.payload_len,
-                                false -> 0u64
-                            },
-                        false -> 0u64
+                                false -> false,
+                                true ->
+                                    |dynamic_buffer|::push_in_place::<|oevd|::RawSealRecord>(
+                                        out_seals,
+                                        |oevd|::RawSealRecord {
+                                            machine_id: machine_id,
+                                            obligation_id: match (s.obligation_id as u64) != 0u64 {
+                                                true -> s.obligation_id as u64,
+                                                false -> 1u64
+                                            },
+                                            payload_offset: start_off,
+                                            payload_len: s.payload_len
+                                        }
+                                    )
+                            }
                     }
                 },
-                false ->
-                    match |dynamic_buffer|::extend_from_slice_in_place::<u8>(out_payloads, fresh_truth_payload) {
-                        true -> fresh_truth_payload.length,
-                        false -> 0u64
-                    }
+                false -> append_verdict_seals_for_machine(machine_id, verdict_rows, verdict_payloads, out_seals, out_payloads, 0u64)
             };
-            match appended_len == 0u64 {
-                true -> false,
-                false -> {
-                    out_seals[slot] = |oevd|::RawSealRecord {
-                        machine_id: slot + 1u64,
-                        obligation_id: 1u64,
-                        payload_offset: start_off,
-                        payload_len: appended_len
-                    };
-                    build_machine_seals_loop(
+            match step_ok {
+                false -> false,
+                true ->
+                    build_real_machine_seals_loop(
                         machine_count,
                         reused_mask,
                         matched_seal_index,
                         external_seals,
                         external_seal_payloads,
-                        fresh_truth_payload,
+                        verdict_rows,
+                        verdict_payloads,
                         out_seals,
                         out_payloads,
                         slot + 1u64
                     )
-                }
             }
         }
     };
     outcome
+}
+
+machine emit_section6_with_verdict_seals(
+    module_id: |loading|::TerminalPsiIdentity,
+    compiler_identity: @[u8; 32],
+    decl_digest: [u8; 32],
+    machine_count: u64,
+    prefix_written: u64,
+    machine_keys: @[|codec_ledger|::MachineKey],
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    reused_mask: @[u8],
+    matched_seal_index: @[u32],
+    zero_offsets: @[u32],
+    external_seals: @[PublishedExternalSeal],
+    external_seal_payloads: @[u8],
+    output: @mutable [u8]
+) -> ModeALedgerAppendResult
+    requires machine_count <= machine_keys.length
+        && machine_count <= reused_mask.length
+        && machine_count <= matched_seal_index.length
+        && machine_count <= 4294967295u64
+        && prefix_written <= output.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    let verdict_rows: @[|cfacts|::EvidenceSealRow] = |cfacts|::evidence_seal_list_rows(@verdict.evidence_seals);
+    let verdict_payloads: @[u8] = |cfacts|::evidence_seal_list_payload_bytes(@verdict.evidence_seals);
+    emit_section6_dynamic(
+        module_id,
+        compiler_identity,
+        decl_digest,
+        machine_count,
+        prefix_written,
+        machine_keys,
+        reused_mask,
+        matched_seal_index,
+        zero_offsets,
+        external_seals,
+        external_seal_payloads,
+        verdict_rows,
+        verdict_payloads,
+        output
+    )
 }
 
 machine emit_section6_suffix(
@@ -1097,24 +1283,65 @@ machine emit_section6_suffix(
     zero_offsets: @[u32],
     external_seals: @[PublishedExternalSeal],
     external_seal_payloads: @[u8],
-    seals_slice: @mutable [|oevd|::RawSealRecord],
+    _seals_slice: @mutable [|oevd|::RawSealRecord],
     output: @mutable [u8]
 ) -> ModeALedgerAppendResult
     requires machine_count <= machine_keys.length
         && machine_count <= reused_mask.length
         && machine_count <= matched_seal_index.length
-        && machine_count <= seals_slice.length
+        && machine_count <= _seals_slice.length
+        && machine_count <= 4294967295u64
+        && prefix_written <= output.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    let empty_rows: [|cfacts|::EvidenceSealRow; 0] = [];
+    emit_section6_dynamic(
+        module_id,
+        compiler_identity,
+        decl_digest,
+        machine_count,
+        prefix_written,
+        machine_keys,
+        reused_mask,
+        matched_seal_index,
+        zero_offsets,
+        external_seals,
+        external_seal_payloads,
+        @empty_rows[..],
+        "",
+        output
+    )
+}
+
+machine emit_section6_dynamic(
+    module_id: |loading|::TerminalPsiIdentity,
+    compiler_identity: @[u8; 32],
+    decl_digest: [u8; 32],
+    machine_count: u64,
+    prefix_written: u64,
+    machine_keys: @[|codec_ledger|::MachineKey],
+    reused_mask: @[u8],
+    matched_seal_index: @[u32],
+    zero_offsets: @[u32],
+    external_seals: @[PublishedExternalSeal],
+    external_seal_payloads: @[u8],
+    verdict_rows: @[|cfacts|::EvidenceSealRow],
+    verdict_payloads: @[u8],
+    output: @mutable [u8]
+) -> ModeALedgerAppendResult
+    requires machine_count <= machine_keys.length
+        && machine_count <= reused_mask.length
+        && machine_count <= matched_seal_index.length
         && machine_count <= 4294967295u64
         && prefix_written <= output.length
     reaches |virtual_memory|::OsPageMemory
 {
     let fail: ModeALedgerAppendResult = ModeALedgerAppendResult { ok: false, written: 0u64 };
-    mutable fresh_truth: [u8; 128];
-    let fresh_len: u64 = synth_fresh_truth_bytes(@mutable fresh_truth[..]);
-    let outcome: ModeALedgerAppendResult = match fresh_len == 0u64 || fresh_len > fresh_truth.length {
-        true -> fail,
-        false ->
-            emit_with_payload_buf(
+    let outcome: ModeALedgerAppendResult = match |dynamic_buffer|::allocate::<|oevd|::RawSealRecord>(0u64) {
+        |dynamic_buffer|::CreateOutcome::<|oevd|::RawSealRecord>::Failed -> fail,
+        |dynamic_buffer|::CreateOutcome::<|oevd|::RawSealRecord>::Ok { buffer as seals_in } -> {
+            mutable seals_buf: |dynamic_buffer|::DynamicBuffer<|oevd|::RawSealRecord> = move seals_in;
+            let res: ModeALedgerAppendResult = emit_with_payload_buf(
                 module_id,
                 compiler_identity,
                 decl_digest,
@@ -1126,10 +1353,14 @@ machine emit_section6_suffix(
                 zero_offsets,
                 external_seals,
                 external_seal_payloads,
-                @fresh_truth[..fresh_len],
-                seals_slice,
+                verdict_rows,
+                verdict_payloads,
+                @mutable seals_buf,
                 output
-            )
+            );
+            |dynamic_buffer|::release::<|oevd|::RawSealRecord>(move seals_buf);
+            res
+        }
     };
     outcome
 
@@ -1145,14 +1376,14 @@ machine emit_section6_suffix(
         zero_offsets: @[u32],
         external_seals: @[PublishedExternalSeal],
         external_seal_payloads: @[u8],
-        fresh_truth_slice: @[u8],
-        seals_slice: @mutable [|oevd|::RawSealRecord],
+        verdict_rows: @[|cfacts|::EvidenceSealRow],
+        verdict_payloads: @[u8],
+        seals_buf: @mutable |dynamic_buffer|::DynamicBuffer<|oevd|::RawSealRecord>,
         output: @mutable [u8]
     ) -> ModeALedgerAppendResult
         requires machine_count <= machine_keys.length
             && machine_count <= reused_mask.length
             && machine_count <= matched_seal_index.length
-            && machine_count <= seals_slice.length
             && machine_count <= 4294967295u64
             && prefix_written <= output.length
         reaches |virtual_memory|::OsPageMemory
@@ -1162,14 +1393,15 @@ machine emit_section6_suffix(
             |dynamic_buffer|::CreateOutcome::<u8>::Failed -> fail,
             |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as payload_in } -> {
                 mutable payload_buf: |dynamic_buffer|::DynamicBuffer<u8> = move payload_in;
-                let built_seals: bool8 = build_machine_seals_loop(
+                let built_seals: bool8 = build_real_machine_seals_loop(
                     machine_count,
                     reused_mask,
                     matched_seal_index,
                     external_seals,
                     external_seal_payloads,
-                    fresh_truth_slice,
-                    seals_slice,
+                    verdict_rows,
+                    verdict_payloads,
+                    seals_buf,
                     @mutable payload_buf,
                     0u64
                 );
@@ -1182,7 +1414,7 @@ machine emit_section6_suffix(
                     prefix_written,
                     machine_keys,
                     zero_offsets,
-                    @seals_slice[..machine_count],
+                    |dynamic_buffer|::as_slice::<|oevd|::RawSealRecord>(@$seals_buf),
                     |dynamic_buffer|::as_slice::<u8>(@payload_buf),
                     output
                 );

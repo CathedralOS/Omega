@@ -39,7 +39,9 @@ use {psi_artifact_wire}/verification/operation_evidence.omg as oevd;
 use {lowered_program_names}/publication_facts.omg as resolved_table;
 use {lowered_program_names}/lowered_types.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
+use {checked_program}/checked_facts.omg as cfacts;
 use {checked_program}/checked_program_verdict.omg as checked_verdict;
+use {wire}/hashes/sha256.omg;
 
 public data PublishedBlockExt = |canonical_publish|::PublishedBlockExt;
 public data PublishedBoundaryMachineSpec = |canonical_publish|::PublishedBoundaryMachineSpec;
@@ -3080,13 +3082,307 @@ machine publish_selected_with_names_arena(
             match staged.ok {
                 false -> failed_custody_result(staged.error_code, staged.entry_machine_id, staged.machine_count),
                 true -> {
-                    arena.application_target = 0;
-                    seal_publication(custody, purpose, staged.entry_machine_id, staged.machine_count, arena, output)
+                    let boundary_acct: |cfacts|::BoundaryAccountingSummary = account_publication_boundary_facts(verdict, staged.machine_count, arena);
+                    match boundary_acct.is_clean {
+                        false -> {
+                            arena.admission = Admission::Unbound;
+                            arena.application_target = 0;
+                            arena.diagnostic_step = 24u8;
+                            arena.diagnostic_code = CANONICAL_PUB_CUSTODY_REFUSED;
+                            failed_custody_result(CANONICAL_PUB_CUSTODY_REFUSED, staged.entry_machine_id, staged.machine_count)
+                        },
+                        true -> {
+                            arena.application_target = 0;
+                            seal_publication(custody, purpose, staged.entry_machine_id, staged.machine_count, arena, output)
+                        }
+                    }
                 }
             }
         }
     };
     outcome
+}
+
+// Accounts every Stage 06 `CheckedSemanticFacts` row in `verdict.semantic_facts`
+// across machines `1..=machine_count` against the published pre-encoded seals
+// in `verdict.evidence_seals` and the published `ensures` obligations in
+// `arena.input`, failing closed (`is_clean: false`) on any unexplained loss.
+public machine account_publication_boundary_facts(
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    machine_count: u64,
+    arena: @mutable CanonicalPublishArena
+) -> |cfacts|::BoundaryAccountingSummary
+    reaches |vmem|::OsPageMemory
+{
+    let fact_rows: @[|cfacts|::CheckedFact] = |cfacts|::checked_semantic_facts_slice(@verdict.semantic_facts);
+    let unresolved_rows: @[|cfacts|::UnresolvedCheckedFact] = |cfacts|::checked_semantic_facts_unresolved_slice(@verdict.semantic_facts);
+    let withheld_rows: @[|cfacts|::WithheldGuaranteeFact] = |cfacts|::checked_semantic_facts_withheld_slice(@verdict.semantic_facts);
+    let clean_empty: |cfacts|::BoundaryAccountingSummary = |cfacts|::BoundaryAccountingSummary {
+        preserved: 0u64,
+        discharged: 0u64,
+        other_accounted: 0u64,
+        unexplained_loss: 0u64,
+        unresolved: 0u64,
+        is_clean: true
+    };
+    let outcome: |cfacts|::BoundaryAccountingSummary = match fact_rows.length == 0u64 && unresolved_rows.length == 0u64 {
+        true -> clean_empty,
+        false -> {
+            let seal_rows: @[|cfacts|::EvidenceSealRow] = |cfacts|::evidence_seal_list_rows(@verdict.evidence_seals);
+            let seal_payloads: @[u8] = |cfacts|::evidence_seal_list_payload_bytes(@verdict.evidence_seals);
+            run_with_seals(machine_count, fact_rows, unresolved_rows, withheld_rows, seal_rows, seal_payloads, arena)
+        }
+    };
+    outcome
+
+    machine run_with_seals(
+        machine_count: u64,
+        fact_rows: @[|cfacts|::CheckedFact],
+        unresolved_rows: @[|cfacts|::UnresolvedCheckedFact],
+        withheld_rows: @[|cfacts|::WithheldGuaranteeFact],
+        seal_rows: @[|cfacts|::EvidenceSealRow],
+        seal_payloads: @[u8],
+        arena: @mutable CanonicalPublishArena
+    ) -> |cfacts|::BoundaryAccountingSummary
+        reaches |vmem|::OsPageMemory
+    {
+        let failed: |cfacts|::BoundaryAccountingSummary = |cfacts|::BoundaryAccountingSummary { unexplained_loss: 1u64, is_clean: false, .. };
+        let outcome: |cfacts|::BoundaryAccountingSummary = match |dynamic_buffer|::allocate::<|cfacts|::PublishedSealView>(seal_rows.length) {
+            |dynamic_buffer|::CreateOutcome::<|cfacts|::PublishedSealView>::Failed -> failed,
+            |dynamic_buffer|::CreateOutcome::<|cfacts|::PublishedSealView>::Ok { buffer as seals_in } -> {
+                mutable seal_views: |dynamic_buffer|::DynamicBuffer<|cfacts|::PublishedSealView> = move seals_in;
+                let filled_seals: bool8 = build_seal_views(seal_rows, seal_payloads, @mutable seal_views, 0u64);
+                let res: |cfacts|::BoundaryAccountingSummary = match filled_seals {
+                    false -> failed,
+                    true ->
+                        run_with_guarantees(
+                            machine_count,
+                            fact_rows,
+                            unresolved_rows,
+                            withheld_rows,
+                            |dynamic_buffer|::as_slice::<|cfacts|::PublishedSealView>(@seal_views),
+                            arena
+                        )
+                };
+                |dynamic_buffer|::release::<|cfacts|::PublishedSealView>(move seal_views);
+                res
+            }
+        };
+        outcome
+    }
+
+    machine build_seal_views(
+        seal_rows: @[|cfacts|::EvidenceSealRow],
+        seal_payloads: @[u8],
+        out: @mutable |dynamic_buffer|::DynamicBuffer<|cfacts|::PublishedSealView>,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= seal_rows.length
+        reaches |vmem|::OsPageMemory
+        terminates by seal_rows.length - cursor
+    {
+        let outcome: bool8 = match cursor == seal_rows.length {
+            true -> true,
+            false -> {
+                let row: |cfacts|::EvidenceSealRow = seal_rows[cursor];
+                let ok_row: bool8 = row.payload_len > 0u64 && row.payload_offset <= seal_payloads.length && row.payload_len <= seal_payloads.length - row.payload_offset;
+                match !ok_row {
+                    true -> false,
+                    false -> {
+                        mutable hasher: |sha256|::Sha256 = |sha256|::Sha256 { .. };
+                        let fp: [u8; 32] = |sha256|::sha256_digest(@mutable hasher, @seal_payloads[row.payload_offset..row.payload_offset + row.payload_len]);
+                        match |dynamic_buffer|::push_in_place::<|cfacts|::PublishedSealView>(
+                                out,
+                                |cfacts|::PublishedSealView {
+                                    machine_id: row.machine_id,
+                                    obligation_id: row.obligation_id as u64,
+                                    fingerprint: fp
+                                }
+                            ) {
+                            false -> false,
+                            true -> build_seal_views(seal_rows, seal_payloads, out, cursor + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine run_with_guarantees(
+        machine_count: u64,
+        fact_rows: @[|cfacts|::CheckedFact],
+        unresolved_rows: @[|cfacts|::UnresolvedCheckedFact],
+        withheld_rows: @[|cfacts|::WithheldGuaranteeFact],
+        seal_views: @[|cfacts|::PublishedSealView],
+        arena: @mutable CanonicalPublishArena
+    ) -> |cfacts|::BoundaryAccountingSummary
+        reaches |vmem|::OsPageMemory
+    {
+        let failed: |cfacts|::BoundaryAccountingSummary = |cfacts|::BoundaryAccountingSummary { unexplained_loss: 1u64, is_clean: false, .. };
+        let ws: CanonicalPsiPublishWorkspace = bind_workspace(arena);
+        let outcome: |cfacts|::BoundaryAccountingSummary = match |dynamic_buffer|::allocate::<|cfacts|::PublishedGuaranteeView>(ws.input.contract_ensure_count) {
+            |dynamic_buffer|::CreateOutcome::<|cfacts|::PublishedGuaranteeView>::Failed -> failed,
+            |dynamic_buffer|::CreateOutcome::<|cfacts|::PublishedGuaranteeView>::Ok { buffer as guar_in } -> {
+                mutable guar_views: |dynamic_buffer|::DynamicBuffer<|cfacts|::PublishedGuaranteeView> = move guar_in;
+                let filled_guar: bool8 = build_guarantee_views(@ws.input, machine_count, @mutable guar_views, 0u64);
+                let res: |cfacts|::BoundaryAccountingSummary = match filled_guar {
+                    false -> failed,
+                    true ->
+                        run_with_withheld(
+                            machine_count,
+                            fact_rows,
+                            unresolved_rows,
+                            withheld_rows,
+                            seal_views,
+                            |dynamic_buffer|::as_slice::<|cfacts|::PublishedGuaranteeView>(@guar_views)
+                        )
+                };
+                |dynamic_buffer|::release::<|cfacts|::PublishedGuaranteeView>(move guar_views);
+                res
+            }
+        };
+        outcome
+    }
+
+    machine build_guarantee_views(
+        input: @|canonical_publish|::CanonicalPublishInput,
+        machine_count: u64,
+        out: @mutable |dynamic_buffer|::DynamicBuffer<|cfacts|::PublishedGuaranteeView>,
+        slot: u64
+    ) -> bool8
+        requires slot <= machine_count
+        reaches |vmem|::OsPageMemory
+        terminates by machine_count - slot
+    {
+        let outcome: bool8 = match slot == machine_count || slot >= input.machines.length {
+            true -> true,
+            false -> {
+                let spec: |canonical_publish|::PublishedMachineSpec = input.machines[slot];
+                let first: u64 = spec.first_contract_ensure as u64;
+                let count: u64 = spec.contract_ensure_count as u64;
+                let mid: u32 = ((slot +| 1u64) & 4294967295u64) as u32;
+                let pushed_ok: bool8 = push_machine_guarantees(mid, first, count, 0u64, out);
+                match pushed_ok {
+                    false -> false,
+                    true -> build_guarantee_views(input, machine_count, out, slot + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine push_machine_guarantees(
+        machine_id: u32,
+        first: u64,
+        count: u64,
+        offset: u64,
+        out: @mutable |dynamic_buffer|::DynamicBuffer<|cfacts|::PublishedGuaranteeView>
+    ) -> bool8
+        requires offset <= count
+        reaches |vmem|::OsPageMemory
+        terminates by count - offset
+    {
+        let outcome: bool8 = match offset == count {
+            true -> true,
+            false ->
+                match |dynamic_buffer|::push_in_place::<|cfacts|::PublishedGuaranteeView>(
+                        out,
+                        |cfacts|::PublishedGuaranteeView {
+                            machine_id: machine_id,
+                            obligation_id: first +| offset +| 1u64
+                        }
+                    ) {
+                    false -> false,
+                    true -> push_machine_guarantees(machine_id, first, count, offset + 1u64, out)
+                }
+        };
+        outcome
+    }
+
+    machine run_with_withheld(
+        machine_count: u64,
+        fact_rows: @[|cfacts|::CheckedFact],
+        unresolved_rows: @[|cfacts|::UnresolvedCheckedFact],
+        withheld_rows: @[|cfacts|::WithheldGuaranteeFact],
+        seal_views: @[|cfacts|::PublishedSealView],
+        guar_views: @[|cfacts|::PublishedGuaranteeView]
+    ) -> |cfacts|::BoundaryAccountingSummary
+        reaches |vmem|::OsPageMemory
+    {
+        let failed: |cfacts|::BoundaryAccountingSummary = |cfacts|::BoundaryAccountingSummary { unexplained_loss: 1u64, is_clean: false, .. };
+        let outcome: |cfacts|::BoundaryAccountingSummary = match |dynamic_buffer|::allocate::<|cfacts|::WithheldGuaranteeFact>(withheld_rows.length) {
+            |dynamic_buffer|::CreateOutcome::<|cfacts|::WithheldGuaranteeFact>::Failed -> failed,
+            |dynamic_buffer|::CreateOutcome::<|cfacts|::WithheldGuaranteeFact>::Ok { buffer as wh_in } -> {
+                mutable wh_buf: |dynamic_buffer|::DynamicBuffer<|cfacts|::WithheldGuaranteeFact> = move wh_in;
+                let copied: bool8 = |dynamic_buffer|::extend_from_slice_in_place::<|cfacts|::WithheldGuaranteeFact>(@mutable wh_buf, withheld_rows);
+                let res: |cfacts|::BoundaryAccountingSummary = match !copied {
+                    true -> failed,
+                    false -> {
+                        let dedup_len: u64 = |cfacts|::sort_and_dedup_withheld_guarantees(|dynamic_buffer|::as_mut_slice::<|cfacts|::WithheldGuaranteeFact>(@mutable wh_buf));
+                        let sorted_wh: @[|cfacts|::WithheldGuaranteeFact] = |dynamic_buffer|::as_slice::<|cfacts|::WithheldGuaranteeFact>(@wh_buf);
+                        match dedup_len <= sorted_wh.length {
+                            false -> failed,
+                            true ->
+                                sum_machines(
+                                    machine_count,
+                                    0u64,
+                                    fact_rows,
+                                    unresolved_rows,
+                                    seal_views,
+                                    guar_views,
+                                    @sorted_wh[..dedup_len],
+                                    |cfacts|::BoundaryAccountingSummary { is_clean: true, .. }
+                                )
+                        }
+                    }
+                };
+                |dynamic_buffer|::release::<|cfacts|::WithheldGuaranteeFact>(move wh_buf);
+                res
+            }
+        };
+        outcome
+    }
+
+    machine sum_machines(
+        machine_count: u64,
+        slot: u64,
+        fact_rows: @[|cfacts|::CheckedFact],
+        unresolved_rows: @[|cfacts|::UnresolvedCheckedFact],
+        seal_views: @[|cfacts|::PublishedSealView],
+        guar_views: @[|cfacts|::PublishedGuaranteeView],
+        sorted_wh: @[|cfacts|::WithheldGuaranteeFact],
+        acc: |cfacts|::BoundaryAccountingSummary
+    ) -> |cfacts|::BoundaryAccountingSummary
+        requires slot <= machine_count
+        terminates by machine_count - slot
+    {
+        let outcome: |cfacts|::BoundaryAccountingSummary = match slot == machine_count {
+            true -> acc,
+            false -> {
+                let mid: u32 = ((slot +| 1u64) & 4294967295u64) as u32;
+                let one: |cfacts|::BoundaryAccountingSummary = |cfacts|::account_machine_publication_boundary(
+                    mid,
+                    fact_rows,
+                    unresolved_rows,
+                    seal_views,
+                    guar_views,
+                    sorted_wh
+                );
+                let next_loss: u64 = acc.unexplained_loss +| one.unexplained_loss;
+                let next_acc: |cfacts|::BoundaryAccountingSummary = |cfacts|::BoundaryAccountingSummary {
+                    preserved: acc.preserved +| one.preserved,
+                    discharged: acc.discharged +| one.discharged,
+                    other_accounted: acc.other_accounted +| one.other_accounted,
+                    unexplained_loss: next_loss,
+                    unresolved: acc.unresolved +| one.unresolved,
+                    is_clean: acc.is_clean && one.is_clean && next_loss == 0u64
+                };
+                sum_machines(machine_count, slot + 1u64, fact_rows, unresolved_rows, seal_views, guar_views, sorted_wh, next_acc)
+            }
+        };
+        outcome
+    }
 }
 
 public machine seal_publication(
