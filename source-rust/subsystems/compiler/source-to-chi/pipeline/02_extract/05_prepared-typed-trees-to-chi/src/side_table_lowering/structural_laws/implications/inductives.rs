@@ -2743,72 +2743,40 @@ impl<'syntax> Reader<'_, 'syntax> {
         })
     }
 
-    // Use the same resolved operations as integer contract lowering. Build closed
-    // kernel functions so the recursor branches cannot capture caller binders.
-    pub(super) fn natural_function(
-        &mut self,
-        symbol: SymbolId,
-        operation: crate::side_table_lowering::contracts::CoreNatBinaryOp,
-    ) -> Option<TermHandle> {
-        use crate::side_table_lowering::contracts::CoreNatBinaryOp;
+    // Reuse or declare the same named carrier function that `structural_laws`
+    // builds for `nat::add` / `nat::mul` so propositions defined in
+    // `implications::append` and proofs lowered in `structural_laws` share one
+    // kernel declaration and remain definitionally equal on free variables.
+    pub(super) fn natural_function(&mut self, symbol: SymbolId) -> Option<TermHandle> {
         let item = self.context.item_for_symbol(symbol.raw())?;
         let Item::Machine(machine) = self.context.syntax.items.item(item) else {
             return None;
         };
         let owner = SymbolId::new(super::super::recursive_result(self.context, machine)?)?;
-        let (domain, sum) = self.plain_sum(owner)?;
-        let block = &self.blocks[sum.block];
-        let [member] = block.members.as_slice() else {
-            return None;
-        };
-        let [zero, successor] = member.cases.as_slice() else {
-            return None;
-        };
-        if !zero.kernel_fields.is_empty()
-            || successor.kernel_fields.len() != 1
-            || successor.recursive_fields.len() != 1
+        let (_domain, _sum) = self.plain_sum(owner)?;
+        let declaration = if let Some(existing) =
+            super::super::find_existing_function(self.signature, symbol.raw())
         {
-            return None;
-        }
-        let arena = &mut self.signature.arena;
-        let successor = arena.insert(Term::Constant {
-            declaration: block.first + 1 + successor.global_ctor_index,
-            levels: Vec::new(),
-        });
-        let recursor = arena.insert(Term::Constant {
-            declaration: block.first + 1 + block.total_constructors,
-            levels: vec![Level::Constant(0)],
-        });
-        let motive = arena.insert(Term::Lambda {
-            domain,
-            body: domain,
-        });
-        let left = arena.insert(Term::Variable(1));
-        let right = arena.insert(Term::Variable(0));
-        // Under the predecessor and recursive result, variable 0 is the result.
-        let next = arena.apply_arguments(successor, &[right]);
-        let step = arena.insert(Term::Lambda { domain, body: next });
-        let step = arena.insert(Term::Lambda { domain, body: step });
-        let body = match operation {
-            CoreNatBinaryOp::Add => arena.apply_arguments(recursor, &[motive, right, step, left]),
-            CoreNatBinaryOp::Multiply => {
-                let zero = arena.insert(Term::Constant {
-                    declaration: block.first + 1 + zero.global_ctor_index,
-                    levels: Vec::new(),
-                });
-                // mul(Succ(prev), b) = add(b, mul(prev, b)).
-                let factor = arena.insert(Term::Variable(2));
-                let sum = arena.apply_arguments(recursor, &[motive, right, step, factor]);
-                let branch = arena.insert(Term::Lambda { domain, body: sum });
-                let branch = arena.insert(Term::Lambda {
-                    domain,
-                    body: branch,
-                });
-                arena.apply_arguments(recursor, &[motive, zero, branch, left])
-            }
+            existing
+        } else {
+            let carrier =
+                super::super::Inductive::declare(self.context, owner.raw(), self.signature)?;
+            let mut in_progress = Vec::new();
+            let declared = super::super::declare_carrier_function(
+                self.context,
+                &carrier,
+                self.signature,
+                symbol.raw(),
+                machine,
+                &mut in_progress,
+            )?;
+            self.checked_kernel_signature()?;
+            declared
         };
-        let body = arena.insert(Term::Lambda { domain, body });
-        Some(arena.insert(Term::Lambda { domain, body }))
+        Some(self.signature.arena.insert(Term::Constant {
+            declaration,
+            levels: Vec::new(),
+        }))
     }
 
     fn plain_sum(&mut self, owner: SymbolId) -> Option<(TermHandle, AppliedSum)> {

@@ -1386,8 +1386,8 @@ impl<'syntax> Reader<'_, 'syntax> {
                     _ => (None, &call.machine_arguments),
                 };
                 if let Some(callee_symbol) = direct_callee {
-                    if let Some(operation) =
-                        crate::side_table_lowering::contracts::core_nat_binary_op(context, call)
+                    if crate::side_table_lowering::contracts::core_nat_binary_op(context, call)
+                        .is_some()
                     {
                         let [left, right] = expressions.expression_handles(call.arguments) else {
                             return Err(Unserved::Expression(
@@ -1397,7 +1397,7 @@ impl<'syntax> Reader<'_, 'syntax> {
                         };
                         let function = static_arguments
                             .is_empty()
-                            .then(|| self.natural_function(callee_symbol, operation))
+                            .then(|| self.natural_function(callee_symbol))
                             .flatten()
                             .ok_or_else(|| {
                                 Unserved::Expression("natural arithmetic declaration")

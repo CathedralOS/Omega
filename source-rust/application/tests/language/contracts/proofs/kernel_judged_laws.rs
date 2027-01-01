@@ -930,3 +930,56 @@ public machine false_theorem<R, const S: Ring<R>>(a: Pair<R>, b: Pair<R>)
         "{report}"
     );
 }
+
+#[test]
+fn named_nat_arithmetic_relation_shares_carrier_declaration_with_structural_laws() {
+    const VALID: &str = "\
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg as nat;
+
+public let DividesWith(divisor: |nat|::Nat, quotient: |nat|::Nat, value: |nat|::Nat): |proof|::Type<0> =
+    |proof|::Identity::<|nat|::Nat>(|nat|::mul(divisor, quotient), value);
+
+public let SumEquals(left: |nat|::Nat, right: |nat|::Nat, total: |nat|::Nat): |proof|::Type<0> =
+    |proof|::Identity::<|nat|::Nat>(|nat|::add(left, right), total);
+
+public machine divides_self(value: |nat|::Nat)
+    ensures DividesWith(value, |nat|::Nat::Succ { prev: |nat|::Nat::Zero }, value)
+{
+    |nat|::mul_comm(value, |nat|::Nat::Succ { prev: |nat|::Nat::Zero });
+    |nat|::add_zero_right(value);
+}
+
+public machine sum_zero_right(value: |nat|::Nat)
+    ensures SumEquals(value, |nat|::Nat::Zero, value)
+{
+    |nat|::add_zero_right(value);
+}
+";
+    let (accepted, report) = project::check(
+        "named_nat_arithmetic_relation_valid",
+        &[("main.omg", VALID)],
+        &["--check", "--verify", "main.omg"],
+    );
+    assert!(accepted, "{report}");
+
+    const FALSE_CLAIM: &str = "\
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg as nat;
+
+public let DividesWith(divisor: |nat|::Nat, quotient: |nat|::Nat, value: |nat|::Nat): |proof|::Type<0> =
+    |proof|::Identity::<|nat|::Nat>(|nat|::mul(divisor, quotient), value);
+
+public machine bad_divides_self(value: |nat|::Nat)
+    ensures DividesWith(value, |nat|::Nat::Zero, value)
+{
+    |nat|::mul_comm(value, |nat|::Nat::Zero);
+}
+";
+    let (accepted, report) = project::check(
+        "named_nat_arithmetic_relation_refused",
+        &[("main.omg", FALSE_CLAIM)],
+        &["--check", "--verify", "main.omg"],
+    );
+    assert!(!accepted && report.contains(UNPROVED), "{report}");
+}
