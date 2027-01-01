@@ -259,10 +259,18 @@ machine leaf(
             match literal(tables, scope.generation, expression.index) {
                 |plan|::Row::Integer { value,.. } ->
                     match local > 0 {
-                        true -> |plan|::Row::Element { local: local, index: value },
+                        true -> |plan|::Row::Element { local: local, index: value, view: 0 },
                         false -> |plan|::Row::Invalid
                     },
-                _ -> |plan|::Row::Invalid
+                _ -> {
+                    let name: |names|::Identifier = identifier(tables, scope.generation, expression.index);
+                    let operand: |plan|::Row = register(spelling(tables, scope.generation, name), requirements);
+                    match operand {
+                        |plan|::Row::Register { view } if view >= 128 && local > 0 && formal(tables, resolved, program, scope, expression.index) == 0 ->
+                            |plan|::Row::Element { local: local, index: 0, view: view },
+                        _ -> |plan|::Row::Invalid
+                    }
+                }
             }
         },
         _ -> |plan|::Row::Invalid

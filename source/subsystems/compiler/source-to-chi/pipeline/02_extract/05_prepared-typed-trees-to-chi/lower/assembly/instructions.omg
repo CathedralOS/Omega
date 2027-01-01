@@ -112,6 +112,147 @@ machine writes_control(
     shape == |catalog|::ASM_SHAPE_CONTROL_REGISTER_WRITE || shape == |catalog|::ASM_SHAPE_SYSTEM_REGISTER_WRITE
 }
 
+// Only the architectural shift aliases accept immediates. Normalize the
+// one- and two-source forms to the same pre-write register inputs.
+machine transform(
+    program: @|ir|::LoweredProgram,
+    payload: u16,
+    writes_flags: bool8,
+    target: u8,
+    count: u32,
+    first: u32,
+    second: u32,
+    third: u32
+) -> |plan|::Row {
+    let layout: u16 = payload & 65280u16;
+    let opcode: u16 = payload & 255u16;
+    let destructive: bool8 = layout == |catalog|::TRANSFORM_IN_PLACE_SHIFT;
+    let remaining: u32 = match destructive {
+        true -> second,
+        false -> third
+    };
+    let input: u32 = match destructive || layout == |catalog|::TRANSFORM_IN_PLACE {
+        true -> first,
+        false -> second
+    };
+    let destination: |plan|::Row = |plan|::read(@program.types.assembly, first);
+    let source: |plan|::Row = |plan|::read(@program.types.assembly, input);
+    let other: |plan|::Row = |plan|::read(@program.types.assembly, remaining);
+    let width: u64 = match (destination in |plan|::Row::Register) && destination.view >= 128 {
+        true -> 64u64,
+        false -> 32u64
+    };
+    let valid: bool8 = match {
+        !(destination in |plan|::Row::Register) || !(source in |plan|::Row::Register) -> false,
+        !arithmetic_source(destination, source, target) -> false,
+        layout == |catalog|::TRANSFORM_IN_PLACE -> count == 1,
+        layout == |catalog|::TRANSFORM_UNARY -> count == 2,
+        destructive -> count == 2 && (other in |plan|::Row::Integer) && other.value <= 255 && arithmetic_source(destination, other, target),
+        count != 3 || !arithmetic_source(destination, other, target) -> false,
+        layout == |catalog|::TRANSFORM_IMMEDIATE_BYTE -> (other in |plan|::Row::Integer) && other.value <= 255,
+        layout == |catalog|::TRANSFORM_PAIR -> other in |plan|::Row::Register,
+        layout == |catalog|::TRANSFORM_SHIFT -> (other in |plan|::Row::Register) || ((other in |plan|::Row::Integer) && other.value < width),
+        _ -> false
+    };
+    transition valid {
+        true -> |plan|::Row::Transform {
+                operation: opcode,
+                writes_flags: writes_flags,
+                destination: first,
+                input: input,
+                other: remaining
+            },
+        false -> |plan|::Row::Invalid
+    }
+}
+
+machine narrow_transfer(
+    program: @|ir|::LoweredProgram,
+    payload: u16,
+    register: u32,
+    place: u32
+) -> |plan|::Row {
+    let destination: |plan|::Row = |plan|::read(@program.types.assembly, register);
+    let storage: |plan|::Row = |plan|::read(@program.types.assembly, place);
+    let access: u16 = payload & 65280u16;
+    let carrier: u32 = match payload & 255u16 {
+        8u16 -> |types|::TYPE_U8,
+        16u16 -> |types|::TYPE_U16,
+        32u16 -> |types|::TYPE_U32,
+        _ -> 0u32
+    };
+    let wide: bool8 = (destination in |plan|::Row::Register) && destination.view >= 128;
+    transition {
+        !(destination in |plan|::Row::Register) || !(storage in |plan|::Row::Dereference) && !(storage in |plan|::Row::Element) -> |plan|::Row::Invalid,
+        carrier == 0 || (wide && access != |catalog|::MEMORY_SIGN_EXTEND) || (!wide && carrier == |types|::TYPE_U32) -> |plan|::Row::Invalid,
+        _ -> |plan|::Row::NarrowTransfer {
+                access: access,
+                carrier: carrier,
+                register: register,
+                place: place
+            }
+    }
+}
+
+// One base, an optional index with a hardware scale, and an optional
+// signed displacement. No load or pointer conversion is implied by LEA.
+machine address(
+    program: @|ir|::LoweredProgram,
+    destination: u32,
+    expression: u32
+) -> |plan|::Row {
+    let output: |plan|::Row = |plan|::read(@program.types.assembly, destination);
+    mutable index: u32 = 0;
+    mutable scale: u32 = 0;
+    mutable displacement: u32 = 0;
+    mutable subtract: bool8 = false;
+    let outer: |plan|::Row = |plan|::read(@program.types.assembly, expression);
+    let remainder: u32 = match outer {
+        |plan|::Row::Binary { operation, left, right } if (operation == |ir|::OP_ADD || operation == |ir|::OP_SUB) && (|plan|::read(@program.types.assembly, right) in |plan|::Row::Integer) -> {
+            displacement = right;
+            subtract = operation == |ir|::OP_SUB;
+            left
+        },
+        _ -> expression
+    };
+    let base: u32 = match |plan|::read(@program.types.assembly, remainder) {
+        |plan|::Row::Binary { operation, left, right } if operation == |ir|::OP_ADD -> {
+            index = match |plan|::read(@program.types.assembly, right) {
+                |plan|::Row::Binary { operation as multiply, left as factor, right as amount } if multiply == |ir|::OP_MUL -> {
+                    scale = amount;
+                    factor
+                },
+                _ -> right
+            };
+            left
+        },
+        _ -> remainder
+    };
+    let scale_ok: bool8 = match |plan|::read(@program.types.assembly, scale) {
+        |plan|::Row::Integer { value,.. } -> value == 1 || value == 2 || value == 4 || value == 8,
+        _ -> scale == 0
+    };
+    let offset_ok: bool8 = match |plan|::read(@program.types.assembly, displacement) {
+        |plan|::Row::Integer { value,.. } -> value <= 2147483647u64 || (subtract && value == 2147483648u64),
+        _ -> displacement == 0
+    };
+    let root: |plan|::Row = |plan|::read(@program.types.assembly, base);
+    let scaled: |plan|::Row = |plan|::read(@program.types.assembly, index);
+    let valid: bool8 = (output in |plan|::Row::Register) && (root in |plan|::Row::Register) && (root.view >= 128) == (output.view >= 128) && (index == 0
+        || ((scaled in |plan|::Row::Register) && (scaled.view >= 128) == (output.view >= 128))) && scale_ok && offset_ok;
+    transition valid {
+        true -> |plan|::Row::Address {
+                destination: destination,
+                base: base,
+                index: index,
+                scale: scale,
+                displacement: displacement,
+                subtract: subtract
+            },
+        false -> |plan|::Row::Invalid
+    }
+}
+
 machine operation(
     program: @mutable |ir|::LoweredProgram,
     contract: |catalog|::AsmInstructionContract,
@@ -134,9 +275,34 @@ machine operation(
         true -> third,
         false -> second
     };
+    let logical: bool8 = form.operation == |catalog|::ASM_WORD_BIT_AND || form.operation == |catalog|::ASM_WORD_BIT_OR || form.operation == |catalog|::ASM_WORD_BIT_XOR;
     let read: bool8 = shape == |catalog|::ASM_SHAPE_REGISTER_MOVE || (shape == |catalog|::ASM_SHAPE_MEMORY_TRANSFER && contract.shape_payload == |catalog|::ASM_MEMORY_TRANSFER_LOAD as u16);
     let row: |plan|::Row = match {
         first == 0 || count > 3 || (count > 1 && second == 0) || (count > 2 && third == 0) -> |plan|::Row::Invalid,
+        shape == |catalog|::ASM_SHAPE_MEMORY_TRANSFER && count == 2 && contract.shape_payload == |catalog|::ASM_MEMORY_ADDRESS ->
+            address(program, first, second),
+        shape == |catalog|::ASM_SHAPE_MEMORY_TRANSFER && count == 3 && (contract.shape_payload == |catalog|::ASM_MEMORY_TRANSFER_LOAD_PAIR || contract.shape_payload == |catalog|::ASM_MEMORY_TRANSFER_STORE_PAIR) -> {
+            let low: |plan|::Row = |plan|::read(@program.types.assembly, first);
+            let high: |plan|::Row = |plan|::read(@program.types.assembly, second);
+            let store: bool8 = contract.shape_payload == |catalog|::ASM_MEMORY_TRANSFER_STORE_PAIR;
+            match (low in |plan|::Row::Register) && (high in |plan|::Row::Register) && (low.view >= 128) == (high.view >= 128) && (store || low.view != high.view)
+                    && (|plan|::read(@program.types.assembly, third) in |plan|::Row::Element) {
+                true -> |plan|::Row::PairTransfer { store: store, first: first, second: second, place: third },
+                false -> |plan|::Row::Invalid
+            }
+        },
+        shape == |catalog|::ASM_SHAPE_NARROW_TRANSFER && count == 2 -> narrow_transfer(program, contract.shape_payload, first, second),
+        shape == |catalog|::ASM_SHAPE_TRANSFORM ->
+            transform(
+                program,
+                contract.shape_payload,
+                contract.flags_data_flow == |catalog|::ASM_FLAGS_FLOW_ARITHMETIC_RESULT,
+                target,
+                count,
+                first,
+                second,
+                third
+            ),
         writes_control(shape) && count == 1 && contract.shape_payload <= 255u16 ->
             |plan|::Row::ControlWrite { source: first, register: contract.shape_payload as u8 },
         shape == |catalog|::ASM_SHAPE_FLAGS_SNAPSHOT && count == 1 -> |plan|::Row::Snapshot { destination: first },
@@ -145,12 +311,44 @@ machine operation(
         shape == |catalog|::ASM_SHAPE_MEMORY_TRANSFER && contract.shape_payload == |catalog|::ASM_MEMORY_TRANSFER_STORE as u16 && count == 2 ->
             |plan|::Row::Move { destination: second, source: first },
         !form.valid -> |plan|::Row::Invalid,
+        form.operation == |catalog|::ASM_WORD_PRODUCT_SIGNED || form.operation == |catalog|::ASM_WORD_PRODUCT_UNSIGNED -> {
+            let input: |plan|::Row = |plan|::read(@program.types.assembly, first);
+            match target == |registers|::ASM_TARGET_X86_64 && count == 1 && (input in |plan|::Row::Register) {
+                true -> {
+                    let wide: bool8 = input.view >= 128u32;
+                    let accumulator: u32 = |plan|::append(@mutable program.types.assembly, |plan|::Row::Register { view: |registers|::tag(0u64, wide) });
+                    let data: u32 = |plan|::append(@mutable program.types.assembly, |plan|::Row::Register { view: |registers|::tag(3u64, wide) });
+                    match accumulator != 0 && data != 0 {
+                        true -> |plan|::Row::Product {
+                                operation: form.operation,
+                                high: data,
+                                low: accumulator,
+                                left: accumulator,
+                                right: first
+                            },
+                        false -> |plan|::Row::Invalid
+                    }
+                },
+                false -> |plan|::Row::Invalid
+            }
+        },
         count != 2 && !three -> |plan|::Row::Invalid,
         three && count != 3 -> |plan|::Row::Invalid,
         !(|plan|::read(@program.types.assembly, first) in |plan|::Row::Register) || !(|plan|::read(@program.types.assembly, left) in |plan|::Row::Register) ->
             |plan|::Row::Invalid,
         !arithmetic_source(|plan|::read(@program.types.assembly, left), |plan|::read(@program.types.assembly, first), target) || !arithmetic_source(|plan|::read(@program.types.assembly, left), |plan|::read(@program.types.assembly, right), target) ->
             |plan|::Row::Invalid,
+        form.operation == |catalog|::ASM_WORD_PRODUCT_LOW ->
+            match target == |registers|::ASM_TARGET_X86_64 && (|plan|::read(@program.types.assembly, right) in |plan|::Row::Register) {
+                true -> |plan|::Row::Product {
+                        operation: form.operation,
+                        high: 0,
+                        low: first,
+                        left: first,
+                        right: second
+                    },
+                false -> |plan|::Row::Invalid
+            },
         form.operation == |catalog|::ASM_WORD_PRODUCT_HIGH || form.operation == |catalog|::ASM_WORD_PRODUCT_SPLIT -> {
             let high: |plan|::Row = |plan|::read(@program.types.assembly, first);
             let other: |plan|::Row = |plan|::read(@program.types.assembly, second);
@@ -163,68 +361,148 @@ machine operation(
                                 |plan|::Row::Register { view: |registers|::tag(3u64, view >= 128u32) }
                             );
                             match implicit != 0 {
-                                true -> |plan|::Row::Product { high: first, low: second, left: implicit, right: third },
+                                true -> |plan|::Row::Product {
+                                        operation: form.operation,
+                                        high: first,
+                                        low: second,
+                                        left: implicit,
+                                        right: third
+                                    },
                                 false -> |plan|::Row::Invalid
                             }
                         },
                         |plan|::Row::Register { .. } if target == |registers|::ASM_TARGET_AARCH64 && view >= 128u32 ->
-                            |plan|::Row::Product { high: first, low: 0, left: second, right: third },
+                            |plan|::Row::Product {
+                                operation: form.operation,
+                                high: first,
+                                low: 0,
+                                left: second,
+                                right: third
+                            },
                         _ -> |plan|::Row::Invalid
                     },
                 _ -> |plan|::Row::Invalid
             }
         },
-        form.operation == |catalog|::ASM_WORD_ADD_CARRY || form.operation == |catalog|::ASM_WORD_ADD_OVERFLOW -> {
-            let chain: u64 = match form.operation == |catalog|::ASM_WORD_ADD_CARRY {
-                true -> 1u64,
-                false -> 2048u64
+        _ -> {
+            let chain: u64 = match {
+                form.operation == |catalog|::ASM_WORD_ADD_CARRY -> 1u64,
+                form.operation == |catalog|::ASM_WORD_ADD_OVERFLOW -> 2048u64,
+                _ -> 0u64
             };
-            match |plan|::read(@program.types.assembly, right) in |plan|::Row::Register {
-                true -> |plan|::Row::Calculate {
+            let register_only: bool8 = chain != 0 || (logical && target == |registers|::ASM_TARGET_AARCH64);
+            let destination: u32 = match form.writes_destination {
+                true -> first,
+                false -> 0u32
+            };
+            match {
+                register_only && !(|plan|::read(@program.types.assembly, right) in |plan|::Row::Register) -> |plan|::Row::Invalid,
+                !form.writes_destination && form.operation != |catalog|::ASM_WORD_SUBTRACT && form.operation != |catalog|::ASM_WORD_BIT_AND ->
+                    |plan|::Row::Invalid,
+                !logical && chain == 0 && form.operation != |catalog|::ASM_WORD_ADD && form.operation != |catalog|::ASM_WORD_SUBTRACT -> |plan|::Row::Invalid,
+                _ -> {
+                    let kind: |plan|::Arithmetic = match {
+                        logical && !form.writes_destination -> |plan|::Arithmetic::Test,
+                        form.operation == |catalog|::ASM_WORD_BIT_AND -> |plan|::Arithmetic::Logical { operation: |ir|::OP_BIT_AND },
+                        form.operation == |catalog|::ASM_WORD_BIT_OR -> |plan|::Arithmetic::Logical { operation: |ir|::OP_BIT_OR },
+                        form.operation == |catalog|::ASM_WORD_BIT_XOR -> |plan|::Arithmetic::Logical { operation: |ir|::OP_BIT_XOR },
+                        !form.writes_destination -> |plan|::Arithmetic::Compare,
+                        form.operation == |catalog|::ASM_WORD_SUBTRACT -> |plan|::Arithmetic::Subtract,
+                        _ -> |plan|::Arithmetic::Add
+                    };
+                    |plan|::Row::Calculate {
+                        writes_flags: contract.flags_data_flow == |catalog|::ASM_FLAGS_FLOW_ARITHMETIC_RESULT,
                         chain: chain,
-                        kind: |plan|::Arithmetic::Add,
-                        destination: first,
+                        kind: kind,
+                        destination: destination,
                         left: left,
                         right: right
-                    },
-                false -> |plan|::Row::Invalid
+                    }
+                }
             }
-        },
-        form.operation == |catalog|::ASM_WORD_ADD && form.writes_destination ->
-            |plan|::Row::Calculate {
-                chain: 0,
-                kind: |plan|::Arithmetic::Add,
-                destination: first,
-                left: left,
-                right: right
-            },
-        form.operation == |catalog|::ASM_WORD_SUBTRACT && form.writes_destination ->
-            |plan|::Row::Calculate {
-                chain: 0,
-                kind: |plan|::Arithmetic::Subtract,
-                destination: first,
-                left: left,
-                right: right
-            },
-        form.operation == |catalog|::ASM_WORD_SUBTRACT ->
-            |plan|::Row::Calculate {
-                chain: 0,
-                kind: |plan|::Arithmetic::Compare,
-                destination: 0,
-                left: left,
-                right: right
-            },
-        form.operation == |catalog|::ASM_WORD_BIT_AND && !form.writes_destination ->
-            |plan|::Row::Calculate {
-                chain: 0,
-                kind: |plan|::Arithmetic::Test,
-                destination: 0,
-                left: left,
-                right: right
-            },
-        _ -> |plan|::Row::Invalid
+        }
     };
     row
+}
+
+// Normalize destructive CMOV, CSEL and CSET to an ordered pair of sources.
+// Even a known condition requires both operands to be readable.
+machine selection(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typing|::TypedSyntaxSideTable,
+    scope: |terms|::Scope,
+    contract: |catalog|::AsmInstructionContract,
+    handles: |spans|::PageHandleSpan,
+    requirements: @mutable |terms|::Requirements,
+    program: @mutable |ir|::LoweredProgram
+) -> |plan|::Row
+    reaches |memory|::OsPageMemory
+{
+    let destructive: bool8 = contract.shape == |catalog|::ASM_SHAPE_CONDITIONAL_MOVE;
+    let materialize: bool8 = contract.shape == |catalog|::ASM_SHAPE_CONDITIONAL_SET;
+    let byte: bool8 = materialize && contract.target == |registers|::ASM_TARGET_X86_64;
+    let expected: u32 = match {
+        byte -> 1u32,
+        destructive || materialize -> 2u32,
+        _ -> 4u32
+    };
+    let result: |plan|::Row = match handles.count == expected && handles.start.generation == scope.generation {
+        false -> |plan|::Row::Invalid,
+        true -> {
+            let payload: u16 = match destructive || byte {
+                true -> contract.shape_payload,
+                false -> {
+                    let suffix: |names|::Identifier = |terms|::identifier(tables, scope.generation, operand(tables, handles, expected -| 1u32));
+                    let predicate: |catalog|::AsmCatalogEntry = |catalog|::conditional_form("b", |terms|::spelling(tables, scope.generation, suffix));
+                    match predicate.entry_kind == |catalog|::ASM_CATALOG_CONTRACT {
+                        true -> predicate.contract.shape_payload,
+                        false -> 65535u16
+                    }
+                }
+            };
+            let destination: u32 = |terms|::lower(tables, resolved, typed, scope, operand(tables, handles, 0), requirements, program);
+            let target: |plan|::Row = |plan|::read(@program.types.assembly, destination);
+            let carrier: u32 = match {
+                byte -> |types|::TYPE_U8,
+                (target in |plan|::Row::Register) && target.view >= 128 -> |types|::TYPE_U64,
+                _ -> |types|::TYPE_U32
+            };
+            let first: u32 = match materialize {
+                true -> |plan|::append(@mutable program.types.assembly, |plan|::Row::Integer { value: 1, carrier: carrier }),
+                false -> |terms|::lower(tables, resolved, typed, scope, operand(tables, handles, 1), requirements, program)
+            };
+            let second: u32 = match {
+                materialize -> |plan|::append(@mutable program.types.assembly, |plan|::Row::Integer { value: 0, carrier: carrier }),
+                destructive -> destination,
+                _ -> |terms|::lower(tables, resolved, typed, scope, operand(tables, handles, 2), requirements, program)
+            };
+            let left: |plan|::Row = |plan|::read(@program.types.assembly, first);
+            let right: |plan|::Row = |plan|::read(@program.types.assembly, second);
+            let test: u16 = payload >> 1u16;
+            match {
+                byte && !(target in |plan|::Row::Dereference) && !(target in |plan|::Row::Element) -> |plan|::Row::Invalid,
+                !byte && !(target in |plan|::Row::Register) -> |plan|::Row::Invalid,
+                first == 0 || second == 0 || |catalog|::condition_inputs(test) == 0 -> |plan|::Row::Invalid,
+                !materialize && (!(left in |plan|::Row::Register) || !(right in |plan|::Row::Register)) -> |plan|::Row::Invalid,
+                !materialize && (!arithmetic_source(target, left, contract.target) || !arithmetic_source(target, right, contract.target)) ->
+                    |plan|::Row::Invalid,
+                (payload & 1u16) != 0 -> |plan|::Row::Select {
+                        test: test,
+                        destination: destination,
+                        on_set: first,
+                        on_clear: second
+                    },
+                _ -> |plan|::Row::Select {
+                        test: test,
+                        destination: destination,
+                        on_set: second,
+                        on_clear: first
+                    }
+            }
+        }
+    };
+    result
 }
 
 machine effect(
@@ -252,6 +530,8 @@ machine effect(
         },
         shape == |catalog|::ASM_SHAPE_MEMORY_FENCE && count == 0 -> |plan|::Row::Fence { kind: contract.memory_ordering_fence },
         shape == |catalog|::ASM_SHAPE_SCHEDULING_HINT && contract.shape_payload == |catalog|::ASM_HINT_NOP as u16 && count == 0 -> |plan|::Row::Nop,
+        shape == |catalog|::ASM_SHAPE_CONDITIONAL_MOVE || shape == |catalog|::ASM_SHAPE_CONDITIONAL_SELECT || shape == |catalog|::ASM_SHAPE_CONDITIONAL_SET ->
+            selection(tables, resolved, typed, scope, contract, handles, requirements, program),
         count == 0 || count > 3 || handles.start.generation != scope.generation -> |plan|::Row::Invalid,
         _ -> {
             let first: u32 = |terms|::lower(tables, resolved, typed, scope, operand(tables, handles, 0), requirements, program);
@@ -329,14 +609,15 @@ public machine lower(
                             },
                         |syntax|::AssemblyOperands::Transition { .. } -> |plan|::Exit::Missing
                     },
-                contract.shape == |catalog|::ASM_SHAPE_JUMP_STATE || contract.shape == |catalog|::ASM_SHAPE_JUMP_ZERO_FLAG -> {
+                contract.shape == |catalog|::ASM_SHAPE_JUMP_STATE || contract.shape == |catalog|::ASM_SHAPE_CONDITIONAL_JUMP -> {
                     let target: u32 = branch_label(tables, blocks, item.operands);
                     match {
                         !last || target == 0 -> |plan|::Exit::Missing,
                         contract.shape == |catalog|::ASM_SHAPE_JUMP_STATE && adjacent == 0 -> |plan|::Exit::Jump { target: target },
-                        contract.shape == |catalog|::ASM_SHAPE_JUMP_ZERO_FLAG && adjacent != 0 && contract.shape_payload <= 1u16 ->
+                        contract.shape == |catalog|::ASM_SHAPE_CONDITIONAL_JUMP && adjacent != 0 && |catalog|::condition_inputs(contract.shape_payload >> 1u16) != 0 ->
                             |plan|::Exit::Branch {
-                                when_zero: contract.shape_payload == 1u16,
+                                test: contract.shape_payload >> 1u16,
+                                when_set: (contract.shape_payload & 1u16) == 1u16,
                                 taken: target,
                                 adjacent: adjacent
                             },

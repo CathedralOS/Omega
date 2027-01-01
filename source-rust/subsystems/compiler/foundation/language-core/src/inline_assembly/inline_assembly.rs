@@ -134,6 +134,8 @@ pub enum WordOperation {
     AddWithCarry(CarryChain),
     Subtract,
     BitwiseAnd,
+    BitwiseOr,
+    BitwiseXor,
 }
 
 /// Chain instructions consume a single incoming bit. The two x86 chains
@@ -151,6 +153,10 @@ pub enum ProductForm {
     High,
     /// High and low destinations, implicit data register and explicit source.
     Split,
+    /// x86 one-operand product writes the data and accumulator pair.
+    Accumulator { signed: bool },
+    /// x86 two-operand IMUL keeps only the low word.
+    InPlaceSigned,
 }
 
 /// Logical status bits use their x86 image positions for snapshot packing.
@@ -164,6 +170,8 @@ pub struct FlagEffects {
 
 impl FlagEffects {
     pub const CARRY: u16 = 1;
+    pub const PARITY: u16 = 1 << 2;
+    pub const SIGN: u16 = 1 << 7;
     pub const ZERO: u16 = 1 << 6;
     pub const OVERFLOW: u16 = 1 << 11;
     pub const NZCV: u16 = Self::CARRY | Self::ZERO | Self::OVERFLOW | (1 << 7);
@@ -171,6 +179,79 @@ impl FlagEffects {
 
     pub const fn preserves(self, flag: u16) -> bool {
         (self.defines | self.undefined) & flag == 0
+    }
+}
+
+/// Each test consumes just its named bits. Branch direction is separate
+/// so complementary instructions share the same predicate computation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FlagTest {
+    Zero,
+    Carry,
+    Overflow,
+    Sign,
+    Parity,
+    SignedLess,
+    SignedLessEqual,
+    BelowOrEqual,
+    LowerOrSame,
+}
+
+impl FlagTest {
+    pub fn arm_condition(suffix: &str) -> Option<(Self, bool)> {
+        Some(match suffix {
+            "eq" => (Self::Zero, true),
+            "ne" => (Self::Zero, false),
+            "cs" | "hs" => (Self::Carry, true),
+            "cc" | "lo" => (Self::Carry, false),
+            "vs" => (Self::Overflow, true),
+            "vc" => (Self::Overflow, false),
+            "mi" => (Self::Sign, true),
+            "pl" => (Self::Sign, false),
+            "lt" => (Self::SignedLess, true),
+            "ge" => (Self::SignedLess, false),
+            "le" => (Self::SignedLessEqual, true),
+            "gt" => (Self::SignedLessEqual, false),
+            "ls" => (Self::LowerOrSame, true),
+            "hi" => (Self::LowerOrSame, false),
+            _ => return None,
+        })
+    }
+
+    fn x86_condition(suffix: &str) -> Option<(Self, bool)> {
+        Some(match suffix {
+            "z" | "e" => (Self::Zero, true),
+            "nz" | "ne" => (Self::Zero, false),
+            "b" | "c" | "nae" => (Self::Carry, true),
+            "ae" | "nb" | "nc" => (Self::Carry, false),
+            "o" => (Self::Overflow, true),
+            "no" => (Self::Overflow, false),
+            "s" => (Self::Sign, true),
+            "ns" => (Self::Sign, false),
+            "p" | "pe" => (Self::Parity, true),
+            "np" | "po" => (Self::Parity, false),
+            "l" | "nge" => (Self::SignedLess, true),
+            "ge" | "nl" => (Self::SignedLess, false),
+            "le" | "ng" => (Self::SignedLessEqual, true),
+            "g" | "nle" => (Self::SignedLessEqual, false),
+            "be" | "na" => (Self::BelowOrEqual, true),
+            "a" | "nbe" => (Self::BelowOrEqual, false),
+            _ => return None,
+        })
+    }
+
+    pub const fn inputs(self) -> u16 {
+        use FlagEffects as Flag;
+        match self {
+            Self::Zero => Flag::ZERO,
+            Self::Carry => Flag::CARRY,
+            Self::Overflow => Flag::OVERFLOW,
+            Self::Sign => Flag::SIGN,
+            Self::Parity => Flag::PARITY,
+            Self::SignedLess => Flag::SIGN | Flag::OVERFLOW,
+            Self::SignedLessEqual => Flag::SIGN | Flag::OVERFLOW | Flag::ZERO,
+            Self::BelowOrEqual | Self::LowerOrSame => Flag::CARRY | Flag::ZERO,
+        }
     }
 }
 
@@ -184,7 +265,7 @@ impl WordOperation {
         };
         let (reads, defines, undefined) = match self {
             Self::Add | Self::Subtract => (0, all, 0),
-            Self::BitwiseAnd => (0, all & !16, 16),
+            Self::BitwiseAnd | Self::BitwiseOr | Self::BitwiseXor => (0, all & !16, 16),
             Self::AddWithCarry(Carry) => (FlagEffects::CARRY, FlagEffects::CARRY, 0),
             Self::AddWithCarry(Overflow) => (FlagEffects::OVERFLOW, FlagEffects::OVERFLOW, 0),
             Self::AddWithCarry(Nzcv) => (FlagEffects::CARRY, FlagEffects::NZCV, 0),
@@ -228,12 +309,47 @@ impl ArithmeticForm {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WordTransform {
+    SwapBytes,
+    Invert,
+    LeadingZeros,
+    TrailingZeros,
+    CountOnes,
+    ReverseBits,
+    Multiply,
+    SignedDivide,
+    UnsignedDivide,
+    ShiftLeft,
+    ShiftRight,
+    SignedShiftRight,
+    RotateRight,
+    RotateLeft,
+}
+
+/// Operand layout is independent of how the resulting word is computed.
+/// Arm shift aliases accept a count below the view width. X86 immediate
+/// shifts take an encoded byte and mask it at the point of computation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransformInputs {
+    InPlace,
+    Unary,
+    Pair,
+    Shift,
+    ImmediateByte,
+    InPlaceShift,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AsmInstructionShape {
+    Transform(WordTransform, TransformInputs),
     CheckedReturn,
     JumpState,
     Arithmetic(ArithmeticForm),
-    UnsignedProduct(ProductForm),
-    JumpZeroFlag { when_set: bool },
+    Product(ProductForm),
+    ConditionalJump { test: FlagTest, when_set: bool },
+    ConditionalMove { test: FlagTest, when_set: bool },
+    ConditionalSelect { test: FlagTest, when_set: bool },
+    ConditionalSet { test: FlagTest, when_set: bool },
     Halt,
     SwapGsBase,
     SoftwareInterrupt,
@@ -245,6 +361,7 @@ pub enum AsmInstructionShape {
     PortIn32,
     RegisterMove, // Data move between writable Omega place and readable value.
     MemoryTransfer(AsmMemoryTransferKind),
+    NarrowTransfer { access: NarrowAccess, bits: u16 },
     MemoryFence(AsmFenceKind),
     InterruptControl(AsmInterruptControlKind),
     FlagsSnapshot,
@@ -654,9 +771,19 @@ pub const fn is_canonical_fxsave_control_state(bytes: &[u8; 512]) -> bool {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NarrowAccess {
+    ZeroExtend,
+    SignExtend,
+    StoreLow,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AsmMemoryTransferKind {
     Load,  // `ldr destination, place`
     Store, // `str value, place`
+    LoadPair,
+    StorePair,
+    Address,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -953,7 +1080,7 @@ pub enum AsmInterruptFlagEffect {
 pub enum AsmFlagsDataFlow {
     None,
     ArithmeticResult,
-    ZeroFlagBranch,
+    ConditionalBranch,
     SnapshotToOperand,
     RestoreFromOperand,
 }
@@ -1059,13 +1186,35 @@ impl AsmInstructionContract {
                 WordOperation::AddWithCarry(CarryChain::Nzcv)
                 | WordOperation::Add
                 | WordOperation::BitwiseAnd
+                | WordOperation::BitwiseOr
+                | WordOperation::BitwiseXor
                 | WordOperation::Subtract => None,
             };
         }
-        if let AsmInstructionShape::UnsignedProduct(form) = self.shape {
+        if self.target == AsmTargetApplicability::X86_64
+            && let AsmInstructionShape::Transform(operation, inputs) = self.shape
+        {
+            let feature = match (operation, inputs) {
+                (WordTransform::LeadingZeros, TransformInputs::Unary) => X86TargetFeature::Lzcnt,
+                (WordTransform::TrailingZeros, TransformInputs::Unary) => X86TargetFeature::Bmi1,
+                (WordTransform::CountOnes, TransformInputs::Unary) => X86TargetFeature::Popcnt,
+                (
+                    WordTransform::ShiftLeft
+                    | WordTransform::ShiftRight
+                    | WordTransform::SignedShiftRight
+                    | WordTransform::RotateRight,
+                    TransformInputs::Pair | TransformInputs::ImmediateByte,
+                ) => X86TargetFeature::Bmi2,
+                _ => return None,
+            };
+            return Some(CpuFeature::X86_64(feature));
+        }
+        if let AsmInstructionShape::Product(form) = self.shape {
             return match form {
                 ProductForm::Split => Some(CpuFeature::X86_64(X86TargetFeature::Bmi2)),
-                ProductForm::High => None,
+                ProductForm::High
+                | ProductForm::Accumulator { .. }
+                | ProductForm::InPlaceSigned => None,
             };
         }
         None
@@ -1308,6 +1457,16 @@ pub fn asm_intrinsic_mnemonic(intrinsic_name: &str) -> Option<&'static str> {
 }
 
 pub fn asm_catalog_entry(mnemonic: &str) -> Option<AsmCatalogEntry> {
+    resolve_asm_form(mnemonic, None, None)
+}
+
+/// Overloaded spellings use arity to distinguish destructive x86 forms
+/// from Arm's independent destination. Register checks still enforce the ISA.
+pub fn resolve_asm_form(
+    mnemonic: &str,
+    arity: Option<usize>,
+    condition: Option<&str>,
+) -> Option<AsmCatalogEntry> {
     use AsmAuthorityRequirement::{
         IdtControl as IdtControlAuthority, MachineAndInterruptControl, MachineOwner,
         None as NoAuthority, PortIo as PortIoAuthority,
@@ -1417,13 +1576,145 @@ pub fn asm_catalog_entry(mnemonic: &str) -> Option<AsmCatalogEntry> {
             )
         })
     };
+    let preserving = |operation| {
+        Contract(AsmInstructionContract::without_side_effects(
+            AsmInstructionShape::Arithmetic(ArithmeticForm {
+                operation,
+                operands: SeparateDestination,
+            }),
+            Aarch64,
+        ))
+    };
+    let branch = |target, test, when_set| {
+        Contract(AsmInstructionContract {
+            flags_data_flow: AsmFlagsDataFlow::ConditionalBranch,
+            ..AsmInstructionContract::without_side_effects(
+                AsmInstructionShape::ConditionalJump { test, when_set },
+                target,
+            )
+        })
+    };
+    if let Some((test, when_set)) = mnemonic.strip_prefix('j').and_then(FlagTest::x86_condition) {
+        return Some(branch(X86_64, test, when_set));
+    }
+    if let Some((test, when_set)) = mnemonic
+        .strip_prefix("b.")
+        .and_then(FlagTest::arm_condition)
+    {
+        return Some(branch(Aarch64, test, when_set));
+    }
+    if let Some((test, when_set)) = mnemonic
+        .strip_prefix("cmov")
+        .and_then(FlagTest::x86_condition)
+    {
+        return Some(Contract(AsmInstructionContract::without_side_effects(
+            AsmInstructionShape::ConditionalMove { test, when_set },
+            X86_64,
+        )));
+    }
+    if let Some((test, when_set)) = mnemonic
+        .strip_prefix("set")
+        .and_then(FlagTest::x86_condition)
+    {
+        return Some(Contract(AsmInstructionContract::without_side_effects(
+            AsmInstructionShape::ConditionalSet { test, when_set },
+            X86_64,
+        )));
+    }
+    let transform = |target, operation, inputs| {
+        Contract(AsmInstructionContract::without_side_effects(
+            AsmInstructionShape::Transform(operation, inputs),
+            target,
+        ))
+    };
+    let status_result = |shape| {
+        let mut form = AsmInstructionContract::without_side_effects(shape, X86_64);
+        form.flags_data_flow = AsmFlagsDataFlow::ArithmeticResult;
+        form.clobbers = &["rflags"];
+        Contract(form)
+    };
+    let status_transform =
+        |operation, inputs| status_result(AsmInstructionShape::Transform(operation, inputs));
     let entry = match mnemonic {
+        "mul" if arity == Some(1) => {
+            status_result(AsmInstructionShape::Product(ProductForm::Accumulator {
+                signed: false,
+            }))
+        }
+        "imul" if arity == Some(2) => {
+            status_result(AsmInstructionShape::Product(ProductForm::InPlaceSigned))
+        }
+        "imul" => status_result(AsmInstructionShape::Product(ProductForm::Accumulator {
+            signed: true,
+        })),
+        "shl" | "sal" => status_transform(WordTransform::ShiftLeft, TransformInputs::InPlaceShift),
+        "shr" => status_transform(WordTransform::ShiftRight, TransformInputs::InPlaceShift),
+        "sar" => status_transform(
+            WordTransform::SignedShiftRight,
+            TransformInputs::InPlaceShift,
+        ),
+        "rol" => status_transform(WordTransform::RotateLeft, TransformInputs::InPlaceShift),
+        "ror" if arity == Some(2) => {
+            status_transform(WordTransform::RotateRight, TransformInputs::InPlaceShift)
+        }
+        "lzcnt" => status_transform(WordTransform::LeadingZeros, TransformInputs::Unary),
+        "tzcnt" => status_transform(WordTransform::TrailingZeros, TransformInputs::Unary),
+        "popcnt" => status_transform(WordTransform::CountOnes, TransformInputs::Unary),
+        "shlx" => transform(X86_64, WordTransform::ShiftLeft, TransformInputs::Pair),
+        "shrx" => transform(X86_64, WordTransform::ShiftRight, TransformInputs::Pair),
+        "sarx" => transform(
+            X86_64,
+            WordTransform::SignedShiftRight,
+            TransformInputs::Pair,
+        ),
+        "rorx" => transform(
+            X86_64,
+            WordTransform::RotateRight,
+            TransformInputs::ImmediateByte,
+        ),
+        "bswap" => transform(X86_64, WordTransform::SwapBytes, TransformInputs::InPlace),
+        "not" => transform(X86_64, WordTransform::Invert, TransformInputs::InPlace),
+        "rev" => transform(Aarch64, WordTransform::SwapBytes, TransformInputs::Unary),
+        "mvn" => transform(Aarch64, WordTransform::Invert, TransformInputs::Unary),
+        "clz" => transform(Aarch64, WordTransform::LeadingZeros, TransformInputs::Unary),
+        "rbit" => transform(Aarch64, WordTransform::ReverseBits, TransformInputs::Unary),
+        "mul" => transform(Aarch64, WordTransform::Multiply, TransformInputs::Pair),
+        "udiv" => transform(
+            Aarch64,
+            WordTransform::UnsignedDivide,
+            TransformInputs::Pair,
+        ),
+        "sdiv" => transform(Aarch64, WordTransform::SignedDivide, TransformInputs::Pair),
+        "lslv" => transform(Aarch64, WordTransform::ShiftLeft, TransformInputs::Pair),
+        "lsrv" => transform(Aarch64, WordTransform::ShiftRight, TransformInputs::Pair),
+        "asrv" => transform(
+            Aarch64,
+            WordTransform::SignedShiftRight,
+            TransformInputs::Pair,
+        ),
+        "rorv" => transform(Aarch64, WordTransform::RotateRight, TransformInputs::Pair),
+        "lsl" => transform(Aarch64, WordTransform::ShiftLeft, TransformInputs::Shift),
+        "lsr" => transform(Aarch64, WordTransform::ShiftRight, TransformInputs::Shift),
+        "asr" => transform(
+            Aarch64,
+            WordTransform::SignedShiftRight,
+            TransformInputs::Shift,
+        ),
+        "ror" => transform(Aarch64, WordTransform::RotateRight, TransformInputs::Shift),
+        "and" if arity == Some(3) => preserving(BitwiseAnd),
+        "add" if arity == Some(3) => preserving(Add),
+        "sub" if arity == Some(3) => preserving(Subtract),
+        "orr" => preserving(WordOperation::BitwiseOr),
+        "eor" => preserving(WordOperation::BitwiseXor),
+        "and" => arithmetic(X86_64, BitwiseAnd, InPlace, &["rflags"]),
+        "or" => arithmetic(X86_64, WordOperation::BitwiseOr, InPlace, &["rflags"]),
+        "xor" => arithmetic(X86_64, WordOperation::BitwiseXor, InPlace, &["rflags"]),
         "mulx" => Contract(AsmInstructionContract::without_side_effects(
-            AsmInstructionShape::UnsignedProduct(ProductForm::Split),
+            AsmInstructionShape::Product(ProductForm::Split),
             X86_64,
         )),
         "umulh" => Contract(AsmInstructionContract::without_side_effects(
-            AsmInstructionShape::UnsignedProduct(ProductForm::High),
+            AsmInstructionShape::Product(ProductForm::High),
             Aarch64,
         )),
         "adcx" => arithmetic(
@@ -1454,24 +1745,15 @@ pub fn asm_catalog_entry(mnemonic: &str) -> Option<AsmCatalogEntry> {
             AsmInstructionShape::JumpState,
             Aarch64,
         )),
-        "b.eq" | "b.ne" => Contract(AsmInstructionContract {
-            flags_data_flow: AsmFlagsDataFlow::ZeroFlagBranch,
-            ..AsmInstructionContract::without_side_effects(
-                AsmInstructionShape::JumpZeroFlag {
-                    when_set: mnemonic == "b.eq",
-                },
-                Aarch64,
-            )
-        }),
-        "jnz" | "jz" => Contract(AsmInstructionContract {
-            flags_data_flow: AsmFlagsDataFlow::ZeroFlagBranch,
-            ..AsmInstructionContract::without_side_effects(
-                AsmInstructionShape::JumpZeroFlag {
-                    when_set: mnemonic == "jz",
-                },
-                X86_64,
-            )
-        }),
+        "csel" | "cset" => {
+            let (test, when_set) = FlagTest::arm_condition(condition?)?;
+            let shape = if mnemonic == "cset" {
+                AsmInstructionShape::ConditionalSet { test, when_set }
+            } else {
+                AsmInstructionShape::ConditionalSelect { test, when_set }
+            };
+            Contract(AsmInstructionContract::without_side_effects(shape, Aarch64))
+        }
         "jmp" => Contract(AsmInstructionContract::without_side_effects(JumpState, Any)),
         "hlt" => Contract(AsmInstructionContract::machine_authority(
             Halt,
@@ -1765,27 +2047,83 @@ pub fn asm_catalog_entry(mnemonic: &str) -> Option<AsmCatalogEntry> {
         | "ljmpl" | "br" | "blr" | "bl" | "bx" | "blx" | "bc" | "braa" | "brab" | "braaz"
         | "brabz" | "blraa" | "blrab" | "blraaz" | "blrabz" | "eretaa" | "eretab" | "drps"
         | "cbz" | "cbnz" | "tbz" | "tbnz" | "loop" | "loope" | "loopne" | "loopz" | "loopnz"
-        | "jcxz" | "jecxz" | "jrcxz" | "int1" | "int3" | "into" | "je" | "jne" | "ja" | "jae"
-        | "jb" | "jbe" | "jna" | "jnae" | "jnb" | "jnbe" | "jg" | "jge" | "jl" | "jle" | "jng"
-        | "jnge" | "jnl" | "jnle" | "jo" | "jno" | "js" | "jns" | "jp" | "jpe" | "jnp" | "jpo"
-        | "jc" | "jnc" => Refused(HiddenControlExit),
+        | "jcxz" | "jecxz" | "jrcxz" | "int1" | "int3" | "into" => Refused(HiddenControlExit),
         "mov" | "movq" => Contract(AsmInstructionContract::without_side_effects(
             RegisterMove,
             Any,
         )),
-        "ldr" => Contract(AsmInstructionContract::without_side_effects(
+        "ldrb" | "ldurb" => Contract(AsmInstructionContract::without_side_effects(
+            AsmInstructionShape::NarrowTransfer {
+                access: NarrowAccess::ZeroExtend,
+                bits: 8,
+            },
+            Aarch64,
+        )),
+        "ldrh" | "ldurh" => Contract(AsmInstructionContract::without_side_effects(
+            AsmInstructionShape::NarrowTransfer {
+                access: NarrowAccess::ZeroExtend,
+                bits: 16,
+            },
+            Aarch64,
+        )),
+        "ldrsb" | "ldursb" => Contract(AsmInstructionContract::without_side_effects(
+            AsmInstructionShape::NarrowTransfer {
+                access: NarrowAccess::SignExtend,
+                bits: 8,
+            },
+            Aarch64,
+        )),
+        "ldrsh" | "ldursh" => Contract(AsmInstructionContract::without_side_effects(
+            AsmInstructionShape::NarrowTransfer {
+                access: NarrowAccess::SignExtend,
+                bits: 16,
+            },
+            Aarch64,
+        )),
+        "ldrsw" | "ldursw" => Contract(AsmInstructionContract::without_side_effects(
+            AsmInstructionShape::NarrowTransfer {
+                access: NarrowAccess::SignExtend,
+                bits: 32,
+            },
+            Aarch64,
+        )),
+        "strb" | "sturb" => Contract(AsmInstructionContract::without_side_effects(
+            AsmInstructionShape::NarrowTransfer {
+                access: NarrowAccess::StoreLow,
+                bits: 8,
+            },
+            Aarch64,
+        )),
+        "strh" | "sturh" => Contract(AsmInstructionContract::without_side_effects(
+            AsmInstructionShape::NarrowTransfer {
+                access: NarrowAccess::StoreLow,
+                bits: 16,
+            },
+            Aarch64,
+        )),
+        "lea" => Contract(AsmInstructionContract::without_side_effects(
+            MemoryTransfer(AsmMemoryTransferKind::Address),
+            X86_64,
+        )),
+        "ldp" => Contract(AsmInstructionContract::without_side_effects(
+            MemoryTransfer(AsmMemoryTransferKind::LoadPair),
+            Aarch64,
+        )),
+        "stp" => Contract(AsmInstructionContract::without_side_effects(
+            MemoryTransfer(AsmMemoryTransferKind::StorePair),
+            Aarch64,
+        )),
+        "ldr" | "ldur" => Contract(AsmInstructionContract::without_side_effects(
             MemoryTransfer(AsmMemoryTransferKind::Load),
             Aarch64,
         )),
-        "str" => Contract(AsmInstructionContract::without_side_effects(
+        "str" | "stur" => Contract(AsmInstructionContract::without_side_effects(
             MemoryTransfer(AsmMemoryTransferKind::Store),
             Aarch64,
         )),
-        "ldp" | "stp" | "ldpsw" | "ldnp" | "stnp" | "push" | "pop" | "pushq" | "popq" | "pushw"
-        | "pushl" | "pushf" | "pushfd" | "pusha" | "pushal" | "pushad" | "popa" | "popal"
-        | "popad" | "popw" | "popl" | "popf" | "popfd" | "enter" | "leave" | "ldrb" | "ldrh"
-        | "ldrsb" | "ldrsh" | "ldrsw" | "strb" | "strh" | "ldur" | "stur" | "ldurb" | "ldurh"
-        | "ldursb" | "ldursh" | "ldursw" | "sturb" | "sturh" | "ldtr" | "ldtrb" | "ldtrh"
+        "ldpsw" | "ldnp" | "stnp" | "push" | "pop" | "pushq" | "popq" | "pushw" | "pushl"
+        | "pushf" | "pushfd" | "pusha" | "pushal" | "pushad" | "popa" | "popal" | "popad"
+        | "popw" | "popl" | "popf" | "popfd" | "enter" | "leave" | "ldtr" | "ldtrb" | "ldtrh"
         | "ldtrsb" | "ldtrsh" | "ldtrsw" | "sttr" | "sttrb" | "sttrh" | "ldapr" | "ldaprb"
         | "ldaprh" | "ldaprsb" | "ldaprsh" | "ldaprsw" | "ldapur" | "ldapurb" | "ldapurh"
         | "ldapursb" | "ldapursh" | "ldapursw" | "stlur" | "stlurb" | "stlurh" | "ldlar"

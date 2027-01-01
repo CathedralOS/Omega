@@ -10,7 +10,7 @@ public data Exit [copy] {
     case Return;
     case ReturnRegister(view: u32, local: u32);
     case Jump(target: u32);
-    case Branch(when_zero: bool8, taken: u32, adjacent: u32);
+    case Branch(test: u16, when_set: bool8, taken: u32, adjacent: u32);
 }
 
 public data Arithmetic [copy] {
@@ -18,6 +18,7 @@ public data Arithmetic [copy] {
     case Subtract;
     case Compare;
     case Test;
+    case Logical(operation: u8);
 }
 
 public data Row [copy] {
@@ -30,15 +31,22 @@ public data Row [copy] {
     case Parameter(local: u32);
     case Dereference(local: u32);
     case Field(local: u32, position: u32);
-    case Element(local: u32, index: u64);
+    // Zero view denotes a fixed subscript. A nonzero view is a checked
+    // 64-bit register index into the named collection, never a raw pointer.
+    case Element(local: u32, index: u64, view: u32);
     case Integer(value: u64, carrier: u32);
     case Truth(value: bool8);
     case Binary(operation: u8, left: u32, right: u32);
 
     case Initialize(destination: u32, source: u32);
     case Move(destination: u32, source: u32);
-    case Product(high: u32, low: u32, left: u32, right: u32);
-    case Calculate(kind: Arithmetic, chain: u64, destination: u32, left: u32, right: u32);
+    case Product(operation: u16, high: u32, low: u32, left: u32, right: u32);
+    case Address(destination: u32, base: u32, index: u32, scale: u32, displacement: u32, subtract: bool8);
+    case PairTransfer(store: bool8, first: u32, second: u32, place: u32);
+    case NarrowTransfer(access: u16, carrier: u32, register: u32, place: u32);
+    case Transform(operation: u16, writes_flags: bool8, destination: u32, input: u32, other: u32);
+    case Select(test: u16, destination: u32, on_set: u32, on_clear: u32);
+    case Calculate(kind: Arithmetic, writes_flags: bool8, chain: u64, destination: u32, left: u32, right: u32);
     case Fence(kind: u8);
     case Nop;
     case ControlWrite(source: u32, register: u8);

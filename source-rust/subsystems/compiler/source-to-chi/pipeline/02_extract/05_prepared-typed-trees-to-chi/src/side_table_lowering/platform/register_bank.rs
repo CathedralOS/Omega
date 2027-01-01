@@ -41,14 +41,10 @@ impl RegisterBank {
     pub fn allocate(
         lowerer: &mut BodyLowerer<'_, '_>,
         authored: &AuthoredAssembly,
-        implicit: Option<AsmRegisterView>,
+        mut views: Views,
         out: &mut Vec<Statement>,
         scratch: &mut Vec<usize>,
     ) -> Checked<Self> {
-        let mut views = [None; ASM_SCRATCH_SLOT_COUNT];
-        if let Some(view) = implicit {
-            record_view(&mut views, view);
-        }
         authored.visit_operands(lowerer.context.syntax, |handle| {
             collect_views(lowerer.context.syntax, handle, &mut views);
         });
@@ -155,9 +151,9 @@ impl RegisterBank {
     }
 }
 
-type Views = [Option<AsmRegisterView>; ASM_SCRATCH_SLOT_COUNT];
+pub(super) type Views = [Option<AsmRegisterView>; ASM_SCRATCH_SLOT_COUNT];
 
-fn record_view(views: &mut Views, view: AsmRegisterView) {
+pub(super) fn record_view(views: &mut Views, view: AsmRegisterView) {
     let parent = &mut views[usize::from(view.slot())];
     if parent.is_none() || view.bits() == 64 {
         *parent = Some(view);

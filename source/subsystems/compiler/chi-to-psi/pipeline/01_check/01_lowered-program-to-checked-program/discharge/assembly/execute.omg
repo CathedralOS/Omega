@@ -26,11 +26,286 @@ machine forget_zero_source(
     };
 }
 
+// The emitted instructions own exact computation. Unless the result follows
+// from an existing fact, a transformed word has no source identity or bounds
+// beyond its carrier. It does not replace the current status producer.
+machine transform(
+    program: @|ir|::LoweredProgram,
+    scope: |places|::Scope,
+    state: @mutable [|scalar|::Value],
+    operation: u16,
+    writes_flags: bool8,
+    destination: u32,
+    input: u32,
+    other: u32
+) -> u8 {
+    let first: |scalar|::Value = |places|::read(program, scope, state, input);
+    let second: |scalar|::Value = match other != 0 {
+        true -> |scalar|::convert(|places|::read(program, scope, state, other), first.carrier),
+        false -> |scalar|::Value { .. }
+    };
+    let population: bool8 = operation == |catalog|::TRANSFORM_COUNT_ONES;
+    let counts: bool8 = population || operation == |catalog|::TRANSFORM_LEADING_ZEROS || operation == |catalog|::TRANSFORM_TRAILING_ZEROS;
+    let unary: bool8 = counts || operation == |catalog|::TRANSFORM_INVERT || operation == |catalog|::TRANSFORM_SWAP_BYTES || operation == |catalog|::TRANSFORM_REVERSE_BITS;
+    let rotate: bool8 = operation == |catalog|::TRANSFORM_ROTATE_RIGHT || operation == |catalog|::TRANSFORM_ROTATE_LEFT;
+    let shifts: bool8 = rotate || operation == |catalog|::TRANSFORM_SHIFT_LEFT || operation == |catalog|::TRANSFORM_SHIFT_RIGHT || operation == |catalog|::TRANSFORM_SIGNED_SHIFT_RIGHT;
+    let arm: bool8 = scope.target == |registers|::ASM_TARGET_AARCH64;
+    let limit: u64 = |scalar|::width(first.carrier) as u64;
+    let valid: bool8 = match {
+        !(|plan|::read(@program.types.assembly, destination) in |plan|::Row::Register) || !(|plan|::read(@program.types.assembly, input) in |plan|::Row::Register) ->
+            false,
+        counts -> other == 0 && ((arm && !writes_flags && operation == |catalog|::TRANSFORM_LEADING_ZEROS) || (!arm && writes_flags)),
+        writes_flags ->
+            !arm && shifts && destination == input && (|plan|::read(@program.types.assembly, other) in |plan|::Row::Integer) && second.maximum <= 255,
+        operation == |catalog|::TRANSFORM_ROTATE_LEFT -> false,
+        !arm && shifts ->
+            match |plan|::read(@program.types.assembly, other) {
+                |plan|::Row::Register { .. } -> operation != |catalog|::TRANSFORM_ROTATE_RIGHT,
+                |plan|::Row::Integer { value,.. } -> operation == |catalog|::TRANSFORM_ROTATE_RIGHT && value <= 255,
+                _ -> false
+            },
+        !arm && (destination != input || (operation != |catalog|::TRANSFORM_INVERT && operation != |catalog|::TRANSFORM_SWAP_BYTES)) -> false,
+        unary -> other == 0,
+        operation == |catalog|::TRANSFORM_MULTIPLY || operation == |catalog|::TRANSFORM_UNSIGNED_DIVIDE || operation == |catalog|::TRANSFORM_SIGNED_DIVIDE ->
+            |plan|::read(@program.types.assembly, other) in |plan|::Row::Register,
+        shifts ->
+            match |plan|::read(@program.types.assembly, other) {
+                |plan|::Row::Register { .. } -> true,
+                |plan|::Row::Integer { value,.. } -> value < limit,
+                _ -> false
+            },
+        _ -> false
+    };
+    let slot: u64 = |registers|::ASM_ZERO_FLAG_SLOT;
+    let features: u32 = match {
+        arm -> 0u32,
+        population -> |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_POPCNT),
+        operation == |catalog|::TRANSFORM_TRAILING_ZEROS -> |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_BMI1),
+        operation == |catalog|::TRANSFORM_LEADING_ZEROS -> |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_LZCNT),
+        shifts && !writes_flags -> |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_BMI2),
+        _ -> 0u32
+    };
+    let distance: u64 = second.maximum & (limit -| 1u64);
+    let output: |scalar|::Value = match {
+        counts -> |scalar|::interval(first.carrier, 0, limit),
+        shifts && second.maximum == 0 -> first,
+        _ -> |places|::unknown(first.carrier)
+    };
+    let failure: u8 = match {
+        !valid -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+        (scope.guaranteed_x86 & features) != features -> |verdict|::CHECK_REFUSAL_PRECONDITION,
+        first.carrier == 0 || (!unary && second.carrier == 0) -> |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL,
+        writes_flags && slot >= state.length -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+        writes_flags && counts && |registers|::ASM_ZERO_FLAG_SLOT < state.length -> {
+            forget_zero_source(state, state.length);
+            mutable status: |scalar|::Value = |places|::unknown(|types|::TYPE_U64);
+            status.defined_status = match population {
+                true -> 2245u16,
+                false -> 65u16
+            };
+            state[|registers|::ASM_ZERO_FLAG_SLOT] = status;
+            |places|::write(program, scope, state, destination, output, false)
+        },
+        writes_flags && distance != 0 && |registers|::ASM_ZERO_FLAG_SLOT < state.length -> {
+            let previous: |scalar|::Value = state[|registers|::ASM_ZERO_FLAG_SLOT];
+            let status: |scalar|::Value = |scalar|::shift_status(previous, rotate, distance);
+            match rotate {
+                true -> {},
+                false -> forget_zero_source(state, state.length)
+            };
+            state[|registers|::ASM_ZERO_FLAG_SLOT] = status;
+            |places|::write(program, scope, state, destination, output, false)
+        },
+        _ -> |places|::write(program, scope, state, destination, output, false)
+    };
+    failure
+}
+
+machine address(
+    program: @|ir|::LoweredProgram,
+    scope: |places|::Scope,
+    state: @mutable [|scalar|::Value],
+    destination: u32,
+    base: u32,
+    index: u32,
+    scale: u32,
+    displacement: u32,
+    subtract: bool8
+) -> u8 {
+    let start: |scalar|::Value = |places|::read(program, scope, state, base);
+    let word: u32 = start.carrier;
+    let factor: |scalar|::Value = match index == 0 {
+        true -> |scalar|::exact(word, 0),
+        false -> |places|::read(program, scope, state, index)
+    };
+    let stride: |scalar|::Value = match scale == 0 {
+        true -> |scalar|::exact(word, 1),
+        false -> |scalar|::convert(|places|::read(program, scope, state, scale), word)
+    };
+    let offset: |scalar|::Value = match displacement == 0 {
+        true -> |scalar|::exact(word, 0),
+        false -> |scalar|::convert(|places|::read(program, scope, state, displacement), word)
+    };
+    let operation: |plan|::Arithmetic = match subtract {
+        true -> |plan|::Arithmetic::Subtract,
+        false -> |plan|::Arithmetic::Add
+    };
+    let valid: bool8 = scope.target == |registers|::ASM_TARGET_X86_64 && (word == |types|::TYPE_U32 || word == |types|::TYPE_U64) && factor.carrier == word
+        && stride.carrier == word && offset.carrier == word && (|plan|::read(@program.types.assembly, destination) in |plan|::Row::Register);
+    let failure: u8 = match valid {
+        false -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+        true -> {
+            let scaled: |scalar|::Value = |scalar|::product(factor, stride, false);
+            let sum: |scalar|::Value = |scalar|::calculate(|plan|::Arithmetic::Add, start, scaled, false);
+            mutable result: |scalar|::Value = |scalar|::calculate(operation, sum, offset, false);
+            result.zero_source = false;
+            |places|::write(program, scope, state, destination, result, false)
+        }
+    };
+    failure
+}
+
+machine transfer_pair(
+    program: @|ir|::LoweredProgram,
+    scope: |places|::Scope,
+    state: @mutable [|scalar|::Value],
+    store: bool8,
+    first: u32,
+    second: u32,
+    place: u32
+) -> u8 {
+    let memory: |plan|::Row = |plan|::read(@program.types.assembly, place);
+    let low: |plan|::Row = |plan|::read(@program.types.assembly, first);
+    let high: |plan|::Row = |plan|::read(@program.types.assembly, second);
+    let carrier: u32 = match memory {
+        |plan|::Row::Element { local, index, view } -> |places|::span_type(program, scope, state, local, index, view, 1, store),
+        _ -> 0u32
+    };
+    let valid: bool8 = scope.target == |registers|::ASM_TARGET_AARCH64 && first >= scope.first && first < scope.limit && second >= scope.first
+        && second < scope.limit && place >= scope.first && place < scope.limit && (low in |plan|::Row::Register) && (high in |plan|::Row::Register)
+        && |places|::view_valid(low.view, scope.target) && |places|::view_valid(high.view, scope.target) && |places|::view_carrier(low.view) == carrier
+        && |places|::view_carrier(high.view) == carrier && (store || low.view != high.view);
+    let failure: u8 = match {
+        carrier == 0 -> |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        !valid -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+        store ->
+            match |places|::read(program, scope, state, first).carrier == carrier && |places|::read(program, scope, state, second).carrier == carrier {
+                true -> |verdict|::CHECK_REFUSAL_NONE,
+                false -> |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL
+            },
+        _ -> {
+            let loaded: |scalar|::Value = |places|::unknown(carrier);
+            let status: u8 = |places|::write(program, scope, state, first, loaded, false);
+            match status == |verdict|::CHECK_REFUSAL_NONE {
+                true -> |places|::write(program, scope, state, second, loaded, false),
+                false -> status
+            }
+        }
+    };
+    failure
+}
+
+machine narrow_transfer(
+    program: @|ir|::LoweredProgram,
+    scope: |places|::Scope,
+    state: @mutable [|scalar|::Value],
+    access: u16,
+    carrier: u32,
+    register: u32,
+    place: u32
+) -> u8 {
+    let memory: |plan|::Row = |plan|::read(@program.types.assembly, place);
+    let word: u32 = match |plan|::read(@program.types.assembly, register) {
+        |plan|::Row::Register { view } -> |places|::view_carrier(view),
+        _ -> 0u32
+    };
+    let top: u64 = match carrier {
+        |types|::TYPE_U8 -> 128u64,
+        |types|::TYPE_U16 -> 32768u64,
+        |types|::TYPE_U32 -> 2147483648u64,
+        _ -> 0u64
+    };
+    let mask: u64 = (top +% top) -% 1u64;
+    let store: bool8 = access == |catalog|::MEMORY_STORE_LOW;
+    let source: u32 = match store {
+        true -> register,
+        false -> place
+    };
+    let destination: u32 = match store {
+        true -> place,
+        false -> register
+    };
+    let input: |scalar|::Value = |places|::read(program, scope, state, source);
+    let expected: u32 = match store {
+        true -> word,
+        false -> carrier
+    };
+    let output: u32 = match store {
+        true -> carrier,
+        false -> word
+    };
+    let signed: bool8 = access == |catalog|::MEMORY_SIGN_EXTEND;
+    let valid: bool8 = scope.target == |registers|::ASM_TARGET_AARCH64 && (signed || store || access == |catalog|::MEMORY_ZERO_EXTEND) && ((memory in |plan|::Row::Dereference)
+        || (memory in |plan|::Row::Element)) && top != 0 && ((word == |types|::TYPE_U32 && carrier != |types|::TYPE_U32) || (word == |types|::TYPE_U64
+        && signed));
+    let failure: u8 = match {
+        !valid -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+        input.carrier == 0 -> |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL,
+        input.carrier != expected -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+        _ -> {
+            let result: |scalar|::Value = match {
+                !signed && !store -> |scalar|::interval(output, input.minimum, input.maximum),
+                input.minimum != input.maximum -> |places|::unknown(output),
+                store -> |scalar|::exact(output, input.minimum & mask),
+                word == |types|::TYPE_U32 -> |scalar|::exact(output, ((input.minimum ^ top) -% top) & 4294967295u64),
+                _ -> |scalar|::exact(output, (input.minimum ^ top) -% top)
+            };
+            |places|::write(program, scope, state, destination, result, false)
+        }
+    };
+    failure
+}
+
+machine select_word(
+    program: @|ir|::LoweredProgram,
+    scope: |places|::Scope,
+    state: @mutable [|scalar|::Value],
+    test: u16,
+    destination: u32,
+    on_set: u32,
+    on_clear: u32
+) -> u8 {
+    let left: |scalar|::Value = |places|::read(program, scope, state, on_set);
+    let right: |scalar|::Value = |places|::read(program, scope, state, on_clear);
+    let inputs: u64 = |catalog|::condition_inputs(test);
+    let slot: u64 = |registers|::ASM_ZERO_FLAG_SLOT;
+    let target: |plan|::Row = |plan|::read(@program.types.assembly, destination);
+    let byte: bool8 = scope.target == |registers|::ASM_TARGET_X86_64 && ((target in |plan|::Row::Dereference) || (target in |plan|::Row::Element))
+        && left.carrier == |types|::TYPE_U8 && left.maximum <= 1 && right.maximum <= 1;
+    let failure: u8 = match {
+        inputs == 0 || (!byte && !(target in |plan|::Row::Register)) -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+        slot >= state.length || state[slot].carrier != |types|::TYPE_U64 || left.carrier == 0 || left.carrier != right.carrier ->
+            |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL,
+        ((state[slot].defined_status as u64) & inputs) != inputs -> |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL,
+        _ -> {
+            let status: |scalar|::Value = state[slot];
+            let result: |scalar|::Value = match {
+                (status.mask & inputs) != inputs -> |scalar|::join(left, right, false),
+                |catalog|::condition_value(test, status.bits) -> left,
+                _ -> right
+            };
+            |places|::write(program, scope, state, destination, result, false)
+        }
+    };
+    failure
+}
+
 machine arithmetic(
     program: @|ir|::LoweredProgram,
     scope: |places|::Scope,
     state: @mutable [|scalar|::Value],
     kind: |plan|::Arithmetic,
+    writes_flags: bool8,
     chain: u64,
     destination: u32,
     left: u32,
@@ -50,15 +325,21 @@ machine arithmetic(
     let partial: |scalar|::Value = |scalar|::calculate(kind, first, second, identical);
     mutable output: |scalar|::Value = |scalar|::accumulate(partial, previous, chain);
     let split: bool8 = !arm && chain != 0;
-    let writes: bool8 = (kind in |plan|::Arithmetic::Add) || (kind in |plan|::Arithmetic::Subtract);
+    let writes: bool8 = (kind in |plan|::Arithmetic::Logical) || (kind in |plan|::Arithmetic::Add) || (kind in |plan|::Arithmetic::Subtract);
     let failure: u8 = match {
         |registers|::ASM_ZERO_FLAG_SLOT >= state.length || !(lhs in |plan|::Row::Register) -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
         !(rhs in |plan|::Row::Register) && !(rhs in |plan|::Row::Integer) -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
         writes && !(|plan|::read(@program.types.assembly, destination) in |plan|::Row::Register) -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
         !writes && destination != 0 -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
         chain != 0 && (!(kind in |plan|::Arithmetic::Add) || !(rhs in |plan|::Row::Register) || (arm && chain != 1)) -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+        !writes_flags && (!arm || !writes || chain != 0) -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+        chain != 0 && ((previous.defined_status as u64) & chain) != chain -> |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL,
         split && (scope.guaranteed_x86 & |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_ADX)) == 0 -> |verdict|::CHECK_REFUSAL_PRECONDITION,
         output.carrier == 0 -> |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL,
+        !writes_flags -> {
+            output.zero_source = false;
+            |places|::write(program, scope, state, destination, output, false)
+        },
         _ -> {
             let flags: |scalar|::Value = |scalar|::flags(kind, first, second, output, identical);
             let subtraction: bool8 = (kind in |plan|::Arithmetic::Compare) || (kind in |plan|::Arithmetic::Subtract);
@@ -95,6 +376,7 @@ machine product(
     program: @|ir|::LoweredProgram,
     scope: |places|::Scope,
     state: @mutable [|scalar|::Value],
+    operation: u16,
     high: u32,
     low: u32,
     left: u32,
@@ -102,28 +384,42 @@ machine product(
 ) -> u8 {
     let first: |scalar|::Value = |places|::read(program, scope, state, left);
     let second: |scalar|::Value = |places|::read(program, scope, state, right);
-    let top: |scalar|::Value = |scalar|::product(first, second, true);
+    let split: bool8 = operation == |catalog|::ASM_WORD_PRODUCT_SPLIT;
+    let high_only: bool8 = operation == |catalog|::ASM_WORD_PRODUCT_HIGH;
+    let low_only: bool8 = operation == |catalog|::ASM_WORD_PRODUCT_LOW;
+    let signed: bool8 = operation == |catalog|::ASM_WORD_PRODUCT_SIGNED || low_only;
+    let status: bool8 = signed || operation == |catalog|::ASM_WORD_PRODUCT_UNSIGNED;
+    let top: |scalar|::Value = |scalar|::product_high(first, second, signed);
     let bottom: |scalar|::Value = |scalar|::product(first, second, false);
-    let valid: bool8 = match |plan|::read(@program.types.assembly, high) {
-        |plan|::Row::Register { view } ->
-            match {
-                low == 0 -> scope.target == |registers|::ASM_TARGET_AARCH64 && view >= 128u32,
-                scope.target != |registers|::ASM_TARGET_X86_64 -> false,
-                _ ->
-                    match |plan|::read(@program.types.assembly, low) {
-                        |plan|::Row::Register { view as other } -> |registers|::parent(view) != |registers|::parent(other),
-                        _ -> false
-                    }
-            },
+    let upper: |plan|::Row = |plan|::read(@program.types.assembly, high);
+    let lower: |plan|::Row = |plan|::read(@program.types.assembly, low);
+    let valid: bool8 = match {
+        high_only -> low == 0 && scope.target == |registers|::ASM_TARGET_AARCH64 && (upper in |plan|::Row::Register) && upper.view >= 128u32,
+        scope.target != |registers|::ASM_TARGET_X86_64 || !(lower in |plan|::Row::Register) -> false,
+        low_only -> high == 0 && low == left,
+        !(upper in |plan|::Row::Register) -> false,
+        split -> |registers|::parent(upper.view) != |registers|::parent(lower.view),
+        status -> low == left && |registers|::parent(upper.view) == 3 && |registers|::parent(lower.view) == 0,
         _ -> false
     };
     let refusal: u8 = match {
         !valid || !(|plan|::read(@program.types.assembly, left) in |plan|::Row::Register) || !(|plan|::read(@program.types.assembly, right) in |plan|::Row::Register) ->
             |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
-        low != 0 && (scope.guaranteed_x86 & |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_BMI2)) == 0 -> |verdict|::CHECK_REFUSAL_PRECONDITION,
+        split && (scope.guaranteed_x86 & |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_BMI2)) == 0 -> |verdict|::CHECK_REFUSAL_PRECONDITION,
         top.carrier == 0 -> |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL,
+        status && state.length <= |registers|::ASM_ZERO_FLAG_SLOT -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
         _ -> {
-            let saved: u8 = |places|::write(program, scope, state, high, top, false);
+            match status && |registers|::ASM_ZERO_FLAG_SLOT < state.length {
+                true -> {
+                    forget_zero_source(state, state.length);
+                    state[|registers|::ASM_ZERO_FLAG_SLOT] = |scalar|::product_status(top, bottom, signed);
+                },
+                false -> {}
+            };
+            let saved: u8 = match high == 0 {
+                true -> |verdict|::CHECK_REFUSAL_NONE,
+                false -> |places|::write(program, scope, state, high, top, false)
+            };
             match saved == |verdict|::CHECK_REFUSAL_NONE && low != 0 {
                 true -> |places|::write(program, scope, state, low, bottom, false),
                 false -> saved
@@ -205,6 +501,7 @@ machine restore(
             forget_zero_source(state, state.length);
             let mask: u64 = image.mask & |catalog|::X86_FLAGS_ARITHMETIC_MASK;
             state[slot] = |scalar|::with_bits(|places|::unknown(|types|::TYPE_U64), mask, image.bits & mask);
+            state[slot].defined_status = 2245u16;
             |verdict|::CHECK_REFUSAL_NONE
         }
     };
@@ -311,8 +608,16 @@ public machine block(
                 |plan|::Row::Ensure { predicate } -> check(before, terms, predicate, |verdict|::CHECK_REFUSAL_POSTCONDITION),
                 |plan|::Row::Initialize { destination, source } -> transfer(program, before, state, destination, source, true),
                 |plan|::Row::Move { destination, source } -> transfer(program, before, state, destination, source, false),
-                |plan|::Row::Product { high, low, left, right } -> product(program, before, state, high, low, left, right),
-                |plan|::Row::Calculate { kind, chain, destination, left, right } -> arithmetic(program, before, state, kind, chain, destination, left, right),
+                |plan|::Row::Product { operation, high, low, left, right } -> product(program, before, state, operation, high, low, left, right),
+                |plan|::Row::Address { destination, base, index, scale, displacement, subtract } ->
+                    address(program, before, state, destination, base, index, scale, displacement, subtract),
+                |plan|::Row::PairTransfer { store, first, second, place } -> transfer_pair(program, before, state, store, first, second, place),
+                |plan|::Row::NarrowTransfer { access, carrier, register, place } -> narrow_transfer(program, before, state, access, carrier, register, place),
+                |plan|::Row::Transform { operation, writes_flags, destination, input, other } ->
+                    transform(program, before, state, operation, writes_flags, destination, input, other),
+                |plan|::Row::Select { test, destination, on_set, on_clear } -> select_word(program, before, state, test, destination, on_set, on_clear),
+                |plan|::Row::Calculate { kind, writes_flags, chain, destination, left, right } ->
+                    arithmetic(program, before, state, kind, writes_flags, chain, destination, left, right),
                 |plan|::Row::ControlWrite { source, register } -> control_write(program, before, state, source, register),
                 |plan|::Row::Clobber { view } -> clobber(state, scope.target, view),
                 |plan|::Row::Snapshot { destination } -> snapshot(program, before, state, destination),

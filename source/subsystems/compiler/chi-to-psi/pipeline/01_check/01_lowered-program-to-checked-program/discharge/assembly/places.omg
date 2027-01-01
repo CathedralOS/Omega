@@ -58,7 +58,7 @@ public machine view_valid(
 public machine scalar_type(
     type_id: u32
 ) -> bool8 {
-    type_id == |types|::TYPE_U32 || type_id == |types|::TYPE_U64
+    type_id == |types|::TYPE_U8 || type_id == |types|::TYPE_U16 || type_id == |types|::TYPE_U32 || type_id == |types|::TYPE_U64
 }
 
 public machine unknown(
@@ -75,6 +75,28 @@ machine allowed_reference(
     let access: u32 = |types|::type_data_b(@program.types.pool, reference);
     |types|::type_kind(@program.types.pool, reference) == |types|::TY_KIND_REFERENCE && (access == |types|::REF_ACCESS_MUTABLE || (write && access == |types|::REF_ACCESS_WRITE_ONLY)
         || (!write && access == |types|::REF_ACCESS_SHARED))
+}
+
+// Use the greatest proved position for the whole span. Saturation cannot
+// make an out-of-range access fit, even at the largest representable extent.
+public machine span_type(
+    program: @|ir|::LoweredProgram,
+    scope: Scope,
+    state: @[|scalar|::Value],
+    local: u32,
+    index: u64,
+    view: u32,
+    trailing: u64,
+    write: bool8
+) -> u32 {
+    let slot: u64 = |registers|::parent(view);
+    let last: u64 = match {
+        view == 0 -> index +| trailing,
+        index == 0 && view >= 128 && view_valid(view, scope.target) && slot < state.length && state[slot].carrier == |types|::TYPE_U64 ->
+            state[slot].maximum +| trailing,
+        _ -> 18446744073709551615u64
+    };
+    element_type(program, parameter_type(program, scope.machine, local), last, write)
 }
 
 machine element_type(
@@ -193,7 +215,7 @@ public machine identical(
         |plan|::Row::Register { view } -> (right in |plan|::Row::Register) && view == right.view,
         |plan|::Row::Parameter { local } -> (right in |plan|::Row::Parameter) && local == right.local,
         |plan|::Row::Dereference { local } -> (right in |plan|::Row::Dereference) && local == right.local,
-        |plan|::Row::Element { local, index } -> (right in |plan|::Row::Element) && local == right.local && index == right.index,
+        |plan|::Row::Element { local, index, view } -> (right in |plan|::Row::Element) && local == right.local && index == right.index && view == right.view,
         |plan|::Row::Field { local, position } -> (right in |plan|::Row::Field) && local == right.local && position == right.position,
         _ -> false
     }
@@ -239,7 +261,7 @@ public machine read(
                     }
                 },
                 |plan|::Row::Field { local, position } -> field(program, scope.machine, local, position),
-                |plan|::Row::Element { local, index } -> unknown(element_type(program, parameter_type(program, scope.machine, local), index, false)),
+                |plan|::Row::Element { local, index, view } -> unknown(span_type(program, scope, state, local, index, view, 0, false)),
                 _ -> |scalar|::Value { .. }
             }
     };
@@ -292,14 +314,14 @@ public machine write(
                         false -> |verdict|::CHECK_REFUSAL_IMMUTABLE_STORE
                     }
                 },
-                |plan|::Row::Element { local, index } -> {
+                |plan|::Row::Element { local, index, view } -> {
                     let reference: u32 = parameter_type(program, scope.machine, local);
-                    let carrier: u32 = element_type(program, reference, index, true);
+                    let carrier: u32 = span_type(program, scope, state, local, index, view, 0, true);
                     match {
                         !allowed_reference(program, reference, true) -> |verdict|::CHECK_REFUSAL_IMMUTABLE_STORE,
                         carrier == 0 -> |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
                         |scalar|::convert(value, carrier).carrier != carrier -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
-                        carrier == |types|::TYPE_U32 || carrier == |types|::TYPE_U64 -> |verdict|::CHECK_REFUSAL_NONE,
+                        scalar_type(carrier) -> |verdict|::CHECK_REFUSAL_NONE,
                         _ -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE
                     }
                 },

@@ -26,6 +26,9 @@ public const ASM_AUTHORITY_IDT_CONTROL: u8 = 4u8;
 
 public const ASM_MEMORY_TRANSFER_LOAD: u8 = 0u8;
 public const ASM_MEMORY_TRANSFER_STORE: u8 = 1u8;
+public const ASM_MEMORY_TRANSFER_LOAD_PAIR: u16 = 2u16;
+public const ASM_MEMORY_TRANSFER_STORE_PAIR: u16 = 3u16;
+public const ASM_MEMORY_ADDRESS: u16 = 4u16;
 
 public const ASM_SERIALIZATION_SERIALIZE: u8 = 0u8;
 public const ASM_SERIALIZATION_ISB: u8 = 1u8;
@@ -67,7 +70,7 @@ public const ASM_IF_EFFECT_RESTORE_FROM_OPERAND: u8 = 3u8;
 
 public const ASM_FLAGS_FLOW_NONE: u8 = 0u8;
 public const ASM_FLAGS_FLOW_ARITHMETIC_RESULT: u8 = 1u8;
-public const ASM_FLAGS_FLOW_ZERO_FLAG_BRANCH: u8 = 2u8;
+public const ASM_FLAGS_FLOW_CONDITIONAL_BRANCH: u8 = 2u8;
 public const ASM_FLAGS_FLOW_SNAPSHOT_TO_OPERAND: u8 = 3u8;
 public const ASM_FLAGS_FLOW_RESTORE_FROM_OPERAND: u8 = 4u8;
 
@@ -88,6 +91,33 @@ public const ASM_SHAPE_CHECKED_RETURN: u8 = 0u8;
 public const ASM_SHAPE_JUMP_STATE: u8 = 1u8;
 // One arithmetic shape. Its payload pairs the operation (low byte) with
 // an independent operand layout (high byte).
+public const ASM_SHAPE_NARROW_TRANSFER: u8 = 43u8;
+public const MEMORY_ZERO_EXTEND: u16 = 256u16;
+public const MEMORY_SIGN_EXTEND: u16 = 512u16;
+public const MEMORY_STORE_LOW: u16 = 768u16;
+
+public const ASM_SHAPE_TRANSFORM: u8 = 42u8;
+public const TRANSFORM_SWAP_BYTES: u16 = 1u16;
+public const TRANSFORM_INVERT: u16 = 2u16;
+public const TRANSFORM_LEADING_ZEROS: u16 = 3u16;
+public const TRANSFORM_REVERSE_BITS: u16 = 4u16;
+public const TRANSFORM_MULTIPLY: u16 = 5u16;
+public const TRANSFORM_SHIFT_LEFT: u16 = 6u16;
+public const TRANSFORM_SHIFT_RIGHT: u16 = 7u16;
+public const TRANSFORM_SIGNED_SHIFT_RIGHT: u16 = 8u16;
+public const TRANSFORM_ROTATE_RIGHT: u16 = 9u16;
+public const TRANSFORM_ROTATE_LEFT: u16 = 10u16;
+public const TRANSFORM_TRAILING_ZEROS: u16 = 11u16;
+public const TRANSFORM_COUNT_ONES: u16 = 12u16;
+public const TRANSFORM_UNSIGNED_DIVIDE: u16 = 13u16;
+public const TRANSFORM_SIGNED_DIVIDE: u16 = 14u16;
+public const TRANSFORM_IN_PLACE_SHIFT: u16 = 1536u16;
+public const TRANSFORM_IN_PLACE: u16 = 256u16;
+public const TRANSFORM_UNARY: u16 = 512u16;
+public const TRANSFORM_PAIR: u16 = 768u16;
+public const TRANSFORM_SHIFT: u16 = 1024u16;
+public const TRANSFORM_IMMEDIATE_BYTE: u16 = 1280u16;
+
 public const ASM_SHAPE_ARITHMETIC: u8 = 2u8;
 public const ASM_WORD_ADD: u16 = 1u16;
 public const ASM_WORD_SUBTRACT: u16 = 2u16;
@@ -96,10 +126,15 @@ public const ASM_WORD_ADD_CARRY: u16 = 4u16;
 public const ASM_WORD_ADD_OVERFLOW: u16 = 5u16;
 public const ASM_WORD_PRODUCT_HIGH: u16 = 6u16;
 public const ASM_WORD_PRODUCT_SPLIT: u16 = 7u16;
+public const ASM_WORD_BIT_OR: u16 = 8u16;
+public const ASM_WORD_BIT_XOR: u16 = 9u16;
+public const ASM_WORD_PRODUCT_UNSIGNED: u16 = 10u16;
+public const ASM_WORD_PRODUCT_SIGNED: u16 = 11u16;
+public const ASM_WORD_PRODUCT_LOW: u16 = 12u16;
 public const ASM_WORD_IN_PLACE: u16 = 256u16;
 public const ASM_WORD_SEPARATE_DESTINATION: u16 = 512u16;
 public const ASM_WORD_FLAGS_ONLY: u16 = 768u16;
-public const ASM_SHAPE_JUMP_ZERO_FLAG: u8 = 7u8;
+public const ASM_SHAPE_CONDITIONAL_JUMP: u8 = 7u8;
 public const ASM_SHAPE_HALT: u8 = 8u8;
 public const ASM_SHAPE_SWAP_GS_BASE: u8 = 9u8;
 public const ASM_SHAPE_SOFTWARE_INTERRUPT: u8 = 10u8;
@@ -131,6 +166,9 @@ public const ASM_SHAPE_FX_STATE: u8 = 35u8;
 public const ASM_SHAPE_PRIVILEGE_EXIT: u8 = 36u8;
 public const ASM_SHAPE_PACKED_INTEGER: u8 = 37u8;
 public const ASM_SHAPE_DERIVED_EXIT: u8 = 38u8;
+public const ASM_SHAPE_CONDITIONAL_MOVE: u8 = 39u8;
+public const ASM_SHAPE_CONDITIONAL_SELECT: u8 = 40u8;
+public const ASM_SHAPE_CONDITIONAL_SET: u8 = 41u8;
 
 // --- Internal operand-table and clobber-table IDs ---------------------------
 
@@ -1960,36 +1998,7 @@ machine is_hidden_exit_len_2(
 {
     let outcome: bool8 = match {
         bytes_equal(mnemonic, "br") || bytes_equal(mnemonic, "bl") || bytes_equal(mnemonic, "bx") || bytes_equal(mnemonic, "bc") -> true,
-        bytes_equal(mnemonic, "je") || bytes_equal(mnemonic, "ja") || bytes_equal(mnemonic, "jb") || bytes_equal(mnemonic, "jg") -> true,
-        bytes_equal(mnemonic, "jl") || bytes_equal(mnemonic, "jo") || bytes_equal(mnemonic, "js") || bytes_equal(mnemonic, "jp") -> true,
-        bytes_equal(mnemonic, "jc") -> true,
-        _ -> false
-    };
-    outcome
-}
 
-machine is_hidden_exit_len_3_part_0(
-    mnemonic: @[u8]
-) -> bool8
-    reaches none
-{
-    let outcome: bool8 = match {
-        bytes_equal(mnemonic, "blr") || bytes_equal(mnemonic, "blx") || bytes_equal(mnemonic, "cbz") || bytes_equal(mnemonic, "tbz") -> true,
-        bytes_equal(mnemonic, "jne") || bytes_equal(mnemonic, "jae") || bytes_equal(mnemonic, "jbe") || bytes_equal(mnemonic, "jna") -> true,
-        bytes_equal(mnemonic, "jnb") || bytes_equal(mnemonic, "jge") || bytes_equal(mnemonic, "jle") || bytes_equal(mnemonic, "jng") -> true,
-        bytes_equal(mnemonic, "jnl") || bytes_equal(mnemonic, "jno") || bytes_equal(mnemonic, "jns") || bytes_equal(mnemonic, "jpe") -> true,
-        _ -> false
-    };
-    outcome
-}
-
-machine is_hidden_exit_len_3_part_1(
-    mnemonic: @[u8]
-) -> bool8
-    reaches none
-{
-    let outcome: bool8 = match {
-        bytes_equal(mnemonic, "jnp") || bytes_equal(mnemonic, "jpo") || bytes_equal(mnemonic, "jnc") -> true,
         _ -> false
     };
     outcome
@@ -2001,8 +2010,8 @@ machine is_hidden_exit_len_3(
     reaches none
 {
     let outcome: bool8 = match {
-        is_hidden_exit_len_3_part_0(mnemonic) -> true,
-        is_hidden_exit_len_3_part_1(mnemonic) -> true,
+        bytes_equal(mnemonic, "blr") || bytes_equal(mnemonic, "blx") || bytes_equal(mnemonic, "cbz") || bytes_equal(mnemonic, "tbz") -> true,
+
         _ -> false
     };
     outcome
@@ -2030,8 +2039,8 @@ machine is_hidden_exit_len_4_part_1(
 {
     let outcome: bool8 = match {
         bytes_equal(mnemonic, "loop") || bytes_equal(mnemonic, "jcxz") || bytes_equal(mnemonic, "int1") || bytes_equal(mnemonic, "int3") -> true,
-        bytes_equal(mnemonic, "into") || bytes_equal(mnemonic, "jnae") || bytes_equal(mnemonic, "jnbe") || bytes_equal(mnemonic, "jnge") -> true,
-        bytes_equal(mnemonic, "jnle") -> true,
+        bytes_equal(mnemonic, "into") -> true,
+
         _ -> false
     };
     outcome
@@ -2099,7 +2108,7 @@ machine is_unmodeled_mem_len_3_part_0(
     reaches none
 {
     let outcome: bool8 = match {
-        bytes_equal(mnemonic, "ldp") || bytes_equal(mnemonic, "stp") || bytes_equal(mnemonic, "pop") || bytes_equal(mnemonic, "ld1") -> true,
+        bytes_equal(mnemonic, "pop") || bytes_equal(mnemonic, "ld1") -> true,
         bytes_equal(mnemonic, "st1") || bytes_equal(mnemonic, "ld2") || bytes_equal(mnemonic, "st2") || bytes_equal(mnemonic, "ld3") -> true,
         bytes_equal(mnemonic, "st3") || bytes_equal(mnemonic, "ld4") || bytes_equal(mnemonic, "st4") || bytes_equal(mnemonic, "swp") -> true,
         bytes_equal(mnemonic, "cas") || bytes_equal(mnemonic, "lds") || bytes_equal(mnemonic, "les") || bytes_equal(mnemonic, "lss") -> true,
@@ -2141,8 +2150,8 @@ machine is_unmodeled_mem_len_4_part_0(
     let outcome: bool8 = match {
         bytes_equal(mnemonic, "ldnp") || bytes_equal(mnemonic, "stnp") || bytes_equal(mnemonic, "push") || bytes_equal(mnemonic, "popq") -> true,
         bytes_equal(mnemonic, "popa") || bytes_equal(mnemonic, "popw") || bytes_equal(mnemonic, "popl") || bytes_equal(mnemonic, "popf") -> true,
-        bytes_equal(mnemonic, "ldrb") || bytes_equal(mnemonic, "ldrh") || bytes_equal(mnemonic, "strb") || bytes_equal(mnemonic, "strh") -> true,
-        bytes_equal(mnemonic, "ldur") || bytes_equal(mnemonic, "stur") || bytes_equal(mnemonic, "ldtr") || bytes_equal(mnemonic, "sttr") -> true,
+
+        bytes_equal(mnemonic, "ldtr") || bytes_equal(mnemonic, "sttr") -> true,
         _ -> false
     };
     outcome
@@ -2213,8 +2222,8 @@ machine is_unmodeled_mem_len_5_part_0(
     let outcome: bool8 = match {
         bytes_equal(mnemonic, "ldpsw") || bytes_equal(mnemonic, "pushq") || bytes_equal(mnemonic, "pushw") || bytes_equal(mnemonic, "pushl") -> true,
         bytes_equal(mnemonic, "pushf") || bytes_equal(mnemonic, "pusha") || bytes_equal(mnemonic, "popal") || bytes_equal(mnemonic, "popad") -> true,
-        bytes_equal(mnemonic, "popfd") || bytes_equal(mnemonic, "enter") || bytes_equal(mnemonic, "leave") || bytes_equal(mnemonic, "ldrsb") -> true,
-        bytes_equal(mnemonic, "ldrsh") || bytes_equal(mnemonic, "ldrsw") || bytes_equal(mnemonic, "ldurb") || bytes_equal(mnemonic, "ldurh") -> true,
+        bytes_equal(mnemonic, "popfd") || bytes_equal(mnemonic, "enter") || bytes_equal(mnemonic, "leave") -> true,
+
         _ -> false
     };
     outcome
@@ -2226,7 +2235,7 @@ machine is_unmodeled_mem_len_5_part_1(
     reaches none
 {
     let outcome: bool8 = match {
-        bytes_equal(mnemonic, "sturb") || bytes_equal(mnemonic, "sturh") || bytes_equal(mnemonic, "ldtrb") || bytes_equal(mnemonic, "ldtrh") -> true,
+        bytes_equal(mnemonic, "ldtrb") || bytes_equal(mnemonic, "ldtrh") -> true,
         bytes_equal(mnemonic, "sttrb") || bytes_equal(mnemonic, "sttrh") || bytes_equal(mnemonic, "ldapr") || bytes_equal(mnemonic, "stlur") -> true,
         bytes_equal(mnemonic, "ldlar") || bytes_equal(mnemonic, "stllr") || bytes_equal(mnemonic, "ldxrb") || bytes_equal(mnemonic, "ldxrh") -> true,
         bytes_equal(mnemonic, "stxrb") || bytes_equal(mnemonic, "stxrh") || bytes_equal(mnemonic, "ldaxr") || bytes_equal(mnemonic, "stlxr") -> true,
@@ -2315,8 +2324,8 @@ machine is_unmodeled_mem_len_6_part_0(
     reaches none
 {
     let outcome: bool8 = match {
-        bytes_equal(mnemonic, "pushfd") || bytes_equal(mnemonic, "pushal") || bytes_equal(mnemonic, "pushad") || bytes_equal(mnemonic, "ldursb") -> true,
-        bytes_equal(mnemonic, "ldursh") || bytes_equal(mnemonic, "ldursw") || bytes_equal(mnemonic, "ldtrsb") || bytes_equal(mnemonic, "ldtrsh") -> true,
+        bytes_equal(mnemonic, "pushfd") || bytes_equal(mnemonic, "pushal") || bytes_equal(mnemonic, "pushad") -> true,
+        bytes_equal(mnemonic, "ldtrsb") || bytes_equal(mnemonic, "ldtrsh") -> true,
         bytes_equal(mnemonic, "ldtrsw") || bytes_equal(mnemonic, "ldaprb") || bytes_equal(mnemonic, "ldaprh") || bytes_equal(mnemonic, "ldapur") -> true,
         bytes_equal(mnemonic, "stlurb") || bytes_equal(mnemonic, "stlurh") || bytes_equal(mnemonic, "ldlarb") || bytes_equal(mnemonic, "ldlarh") -> true,
         _ -> false
@@ -2635,7 +2644,8 @@ public machine word_form(
         writes_destination: writes,
         valid: contract.shape == ASM_SHAPE_ARITHMETIC && (writes || layout == ASM_WORD_FLAGS_ONLY) && (operation == ASM_WORD_ADD || operation == ASM_WORD_SUBTRACT
             || operation == ASM_WORD_BIT_AND || operation == ASM_WORD_ADD_CARRY || operation == ASM_WORD_ADD_OVERFLOW || operation == ASM_WORD_PRODUCT_HIGH
-            || operation == ASM_WORD_PRODUCT_SPLIT)
+            || operation == ASM_WORD_PRODUCT_SPLIT || operation == ASM_WORD_PRODUCT_SIGNED || operation == ASM_WORD_PRODUCT_UNSIGNED || operation == ASM_WORD_PRODUCT_LOW
+            || operation == ASM_WORD_BIT_OR || operation == ASM_WORD_BIT_XOR)
     }
 }
 
@@ -2648,7 +2658,7 @@ machine arithmetic_form(
     reaches none
 {
     mutable contract: AsmInstructionContract = contract_without_side_effects(ASM_SHAPE_ARITHMETIC, operation | layout, target);
-    match operation != ASM_WORD_PRODUCT_HIGH && operation != ASM_WORD_PRODUCT_SPLIT {
+    match operation != ASM_WORD_PRODUCT_HIGH && operation != ASM_WORD_PRODUCT_SPLIT && !(target == |scratch_registers|::ASM_TARGET_AARCH64 && clobbers == CLOBBERS_NONE) {
         true -> {
             contract.flags_data_flow = ASM_FLAGS_FLOW_ARITHMETIC_RESULT;
         },
@@ -2658,12 +2668,162 @@ machine arithmetic_form(
     entry_contract(contract)
 }
 
+machine status_form(
+    operation: u16,
+    inputs: u16
+) -> AsmCatalogEntry {
+    mutable contract: AsmInstructionContract = contract_without_side_effects(ASM_SHAPE_TRANSFORM, operation | inputs, |scratch_registers|::ASM_TARGET_X86_64);
+    contract.flags_data_flow = ASM_FLAGS_FLOW_ARITHMETIC_RESULT;
+    contract.clobber_table = CLOBBERS_RFLAGS;
+    entry_contract(contract)
+}
+
+// Arity separates shared spellings before lowering binds any register.
+public machine resolve_asm_form(
+    mnemonic: @[u8],
+    count: u32
+) -> AsmCatalogEntry
+    reaches none
+{
+    let result: AsmCatalogEntry = match {
+        count == 1 && bytes_equal(mnemonic, "mul") ->
+            arithmetic_form(|scratch_registers|::ASM_TARGET_X86_64, ASM_WORD_PRODUCT_UNSIGNED, ASM_WORD_IN_PLACE, CLOBBERS_RFLAGS),
+        count == 2 && bytes_equal(mnemonic, "imul") ->
+            arithmetic_form(|scratch_registers|::ASM_TARGET_X86_64, ASM_WORD_PRODUCT_LOW, ASM_WORD_IN_PLACE, CLOBBERS_RFLAGS),
+        count == 2 && bytes_equal(mnemonic, "ror") -> status_form(TRANSFORM_ROTATE_RIGHT, TRANSFORM_IN_PLACE_SHIFT),
+        count == 3 && bytes_equal(mnemonic, "add") ->
+            arithmetic_form(|scratch_registers|::ASM_TARGET_AARCH64, ASM_WORD_ADD, ASM_WORD_SEPARATE_DESTINATION, CLOBBERS_NONE),
+        count == 3 && bytes_equal(mnemonic, "sub") ->
+            arithmetic_form(|scratch_registers|::ASM_TARGET_AARCH64, ASM_WORD_SUBTRACT, ASM_WORD_SEPARATE_DESTINATION, CLOBBERS_NONE),
+        count == 3 && bytes_equal(mnemonic, "and") ->
+            arithmetic_form(|scratch_registers|::ASM_TARGET_AARCH64, ASM_WORD_BIT_AND, ASM_WORD_SEPARATE_DESTINATION, CLOBBERS_NONE),
+        _ -> asm_catalog_entry(mnemonic)
+    };
+    result
+}
+
+machine x86_condition(
+    suffix: @[u8],
+    shape: u8
+) -> AsmCatalogEntry
+    reaches none
+{
+    mutable entry: AsmCatalogEntry = match {
+        bytes_equal(suffix, "z") || bytes_equal(suffix, "e") -> branch_form(|scratch_registers|::ASM_TARGET_X86_64, TEST_ZERO, true),
+        bytes_equal(suffix, "nz") || bytes_equal(suffix, "ne") -> branch_form(|scratch_registers|::ASM_TARGET_X86_64, TEST_ZERO, false),
+        bytes_equal(suffix, "b") || bytes_equal(suffix, "c") || bytes_equal(suffix, "nae") ->
+            branch_form(|scratch_registers|::ASM_TARGET_X86_64, TEST_CARRY, true),
+        bytes_equal(suffix, "ae") || bytes_equal(suffix, "nb") || bytes_equal(suffix, "nc") ->
+            branch_form(|scratch_registers|::ASM_TARGET_X86_64, TEST_CARRY, false),
+        bytes_equal(suffix, "o") -> branch_form(|scratch_registers|::ASM_TARGET_X86_64, TEST_OVERFLOW, true),
+        bytes_equal(suffix, "no") -> branch_form(|scratch_registers|::ASM_TARGET_X86_64, TEST_OVERFLOW, false),
+        bytes_equal(suffix, "s") -> branch_form(|scratch_registers|::ASM_TARGET_X86_64, TEST_SIGN, true),
+        bytes_equal(suffix, "ns") -> branch_form(|scratch_registers|::ASM_TARGET_X86_64, TEST_SIGN, false),
+        bytes_equal(suffix, "p") || bytes_equal(suffix, "pe") -> branch_form(|scratch_registers|::ASM_TARGET_X86_64, TEST_PARITY, true),
+        bytes_equal(suffix, "np") || bytes_equal(suffix, "po") -> branch_form(|scratch_registers|::ASM_TARGET_X86_64, TEST_PARITY, false),
+        bytes_equal(suffix, "l") || bytes_equal(suffix, "nge") -> branch_form(|scratch_registers|::ASM_TARGET_X86_64, TEST_SIGNED_LESS, true),
+        bytes_equal(suffix, "ge") || bytes_equal(suffix, "nl") -> branch_form(|scratch_registers|::ASM_TARGET_X86_64, TEST_SIGNED_LESS, false),
+        bytes_equal(suffix, "le") || bytes_equal(suffix, "ng") -> branch_form(|scratch_registers|::ASM_TARGET_X86_64, TEST_SIGNED_LESS_EQUAL, true),
+        bytes_equal(suffix, "g") || bytes_equal(suffix, "nle") -> branch_form(|scratch_registers|::ASM_TARGET_X86_64, TEST_SIGNED_LESS_EQUAL, false),
+        bytes_equal(suffix, "be") || bytes_equal(suffix, "na") -> branch_form(|scratch_registers|::ASM_TARGET_X86_64, TEST_BELOW_EQUAL, true),
+        bytes_equal(suffix, "a") || bytes_equal(suffix, "nbe") -> branch_form(|scratch_registers|::ASM_TARGET_X86_64, TEST_BELOW_EQUAL, false),
+        _ -> entry_none()
+    };
+    match shape != ASM_SHAPE_CONDITIONAL_JUMP && entry.entry_kind == ASM_CATALOG_CONTRACT {
+        true -> {
+            entry.contract.shape = shape;
+            entry.contract.flags_data_flow = ASM_FLAGS_FLOW_NONE;
+        },
+        false -> {}
+    };
+    entry
+}
+
 machine lookup_core_branch_and_arith(
     mnemonic: @[u8]
 ) -> AsmCatalogEntry
     reaches none
 {
     let outcome: AsmCatalogEntry = match {
+        bytes_equal(mnemonic, "shl") || bytes_equal(mnemonic, "sal") -> status_form(TRANSFORM_SHIFT_LEFT, TRANSFORM_IN_PLACE_SHIFT),
+        bytes_equal(mnemonic, "shr") -> status_form(TRANSFORM_SHIFT_RIGHT, TRANSFORM_IN_PLACE_SHIFT),
+        bytes_equal(mnemonic, "sar") -> status_form(TRANSFORM_SIGNED_SHIFT_RIGHT, TRANSFORM_IN_PLACE_SHIFT),
+        bytes_equal(mnemonic, "rol") -> status_form(TRANSFORM_ROTATE_LEFT, TRANSFORM_IN_PLACE_SHIFT),
+        bytes_equal(mnemonic, "lzcnt") -> status_form(TRANSFORM_LEADING_ZEROS, TRANSFORM_UNARY),
+        bytes_equal(mnemonic, "tzcnt") -> status_form(TRANSFORM_TRAILING_ZEROS, TRANSFORM_UNARY),
+        bytes_equal(mnemonic, "popcnt") -> status_form(TRANSFORM_COUNT_ONES, TRANSFORM_UNARY),
+        bytes_equal(mnemonic, "shlx") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_TRANSFORM, TRANSFORM_SHIFT_LEFT | TRANSFORM_PAIR, |scratch_registers|::ASM_TARGET_X86_64)),
+        bytes_equal(mnemonic, "shrx") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_TRANSFORM, TRANSFORM_SHIFT_RIGHT | TRANSFORM_PAIR, |scratch_registers|::ASM_TARGET_X86_64)),
+        bytes_equal(mnemonic, "sarx") ->
+            entry_contract(contract_without_side_effects(
+                ASM_SHAPE_TRANSFORM,
+                TRANSFORM_SIGNED_SHIFT_RIGHT | TRANSFORM_PAIR,
+                |scratch_registers|::ASM_TARGET_X86_64
+            )),
+        bytes_equal(mnemonic, "rorx") ->
+            entry_contract(contract_without_side_effects(
+                ASM_SHAPE_TRANSFORM,
+                TRANSFORM_ROTATE_RIGHT | TRANSFORM_IMMEDIATE_BYTE,
+                |scratch_registers|::ASM_TARGET_X86_64
+            )),
+        bytes_equal(mnemonic, "bswap") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_TRANSFORM, TRANSFORM_SWAP_BYTES | TRANSFORM_IN_PLACE, |scratch_registers|::ASM_TARGET_X86_64)),
+        bytes_equal(mnemonic, "not") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_TRANSFORM, TRANSFORM_INVERT | TRANSFORM_IN_PLACE, |scratch_registers|::ASM_TARGET_X86_64)),
+        bytes_equal(mnemonic, "rev") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_TRANSFORM, TRANSFORM_SWAP_BYTES | TRANSFORM_UNARY, |scratch_registers|::ASM_TARGET_AARCH64)),
+        bytes_equal(mnemonic, "mvn") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_TRANSFORM, TRANSFORM_INVERT | TRANSFORM_UNARY, |scratch_registers|::ASM_TARGET_AARCH64)),
+        bytes_equal(mnemonic, "clz") ->
+            entry_contract(contract_without_side_effects(
+                ASM_SHAPE_TRANSFORM,
+                TRANSFORM_LEADING_ZEROS | TRANSFORM_UNARY,
+                |scratch_registers|::ASM_TARGET_AARCH64
+            )),
+        bytes_equal(mnemonic, "rbit") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_TRANSFORM, TRANSFORM_REVERSE_BITS | TRANSFORM_UNARY, |scratch_registers|::ASM_TARGET_AARCH64)),
+        bytes_equal(mnemonic, "udiv") ->
+            entry_contract(contract_without_side_effects(
+                ASM_SHAPE_TRANSFORM,
+                TRANSFORM_UNSIGNED_DIVIDE | TRANSFORM_PAIR,
+                |scratch_registers|::ASM_TARGET_AARCH64
+            )),
+        bytes_equal(mnemonic, "sdiv") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_TRANSFORM, TRANSFORM_SIGNED_DIVIDE | TRANSFORM_PAIR, |scratch_registers|::ASM_TARGET_AARCH64)),
+        bytes_equal(mnemonic, "imul") -> arithmetic_form(|scratch_registers|::ASM_TARGET_X86_64, ASM_WORD_PRODUCT_SIGNED, ASM_WORD_IN_PLACE, CLOBBERS_RFLAGS),
+        bytes_equal(mnemonic, "mul") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_TRANSFORM, TRANSFORM_MULTIPLY | TRANSFORM_PAIR, |scratch_registers|::ASM_TARGET_AARCH64)),
+        bytes_equal(mnemonic, "lslv") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_TRANSFORM, TRANSFORM_SHIFT_LEFT | TRANSFORM_PAIR, |scratch_registers|::ASM_TARGET_AARCH64)),
+        bytes_equal(mnemonic, "lsrv") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_TRANSFORM, TRANSFORM_SHIFT_RIGHT | TRANSFORM_PAIR, |scratch_registers|::ASM_TARGET_AARCH64)),
+        bytes_equal(mnemonic, "asrv") ->
+            entry_contract(contract_without_side_effects(
+                ASM_SHAPE_TRANSFORM,
+                TRANSFORM_SIGNED_SHIFT_RIGHT | TRANSFORM_PAIR,
+                |scratch_registers|::ASM_TARGET_AARCH64
+            )),
+        bytes_equal(mnemonic, "rorv") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_TRANSFORM, TRANSFORM_ROTATE_RIGHT | TRANSFORM_PAIR, |scratch_registers|::ASM_TARGET_AARCH64)),
+        bytes_equal(mnemonic, "lsl") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_TRANSFORM, TRANSFORM_SHIFT_LEFT | TRANSFORM_SHIFT, |scratch_registers|::ASM_TARGET_AARCH64)),
+        bytes_equal(mnemonic, "lsr") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_TRANSFORM, TRANSFORM_SHIFT_RIGHT | TRANSFORM_SHIFT, |scratch_registers|::ASM_TARGET_AARCH64)),
+        bytes_equal(mnemonic, "asr") ->
+            entry_contract(contract_without_side_effects(
+                ASM_SHAPE_TRANSFORM,
+                TRANSFORM_SIGNED_SHIFT_RIGHT | TRANSFORM_SHIFT,
+                |scratch_registers|::ASM_TARGET_AARCH64
+            )),
+        bytes_equal(mnemonic, "ror") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_TRANSFORM, TRANSFORM_ROTATE_RIGHT | TRANSFORM_SHIFT, |scratch_registers|::ASM_TARGET_AARCH64)),
+        bytes_equal(mnemonic, "eor") -> arithmetic_form(|scratch_registers|::ASM_TARGET_AARCH64, ASM_WORD_BIT_XOR, ASM_WORD_SEPARATE_DESTINATION, CLOBBERS_NONE),
+        bytes_equal(mnemonic, "orr") -> arithmetic_form(|scratch_registers|::ASM_TARGET_AARCH64, ASM_WORD_BIT_OR, ASM_WORD_SEPARATE_DESTINATION, CLOBBERS_NONE),
+        bytes_equal(mnemonic, "and") -> arithmetic_form(|scratch_registers|::ASM_TARGET_X86_64, ASM_WORD_BIT_AND, ASM_WORD_IN_PLACE, CLOBBERS_RFLAGS),
+        bytes_equal(mnemonic, "or") -> arithmetic_form(|scratch_registers|::ASM_TARGET_X86_64, ASM_WORD_BIT_OR, ASM_WORD_IN_PLACE, CLOBBERS_RFLAGS),
+        bytes_equal(mnemonic, "xor") -> arithmetic_form(|scratch_registers|::ASM_TARGET_X86_64, ASM_WORD_BIT_XOR, ASM_WORD_IN_PLACE, CLOBBERS_RFLAGS),
         bytes_equal(mnemonic, "adcs") ->
             arithmetic_form(|scratch_registers|::ASM_TARGET_AARCH64, ASM_WORD_ADD_CARRY, ASM_WORD_SEPARATE_DESTINATION, CLOBBERS_NZCV),
         bytes_equal(mnemonic, "umulh") ->
@@ -2680,62 +2840,13 @@ machine lookup_core_branch_and_arith(
             arithmetic_form(|scratch_registers|::ASM_TARGET_AARCH64, ASM_WORD_SUBTRACT, ASM_WORD_SEPARATE_DESTINATION, CLOBBERS_NZCV),
         bytes_equal(mnemonic, "cmp") -> arithmetic_form(ASM_TARGET_ANY, ASM_WORD_SUBTRACT, ASM_WORD_FLAGS_ONLY, CLOBBERS_NONE),
         bytes_equal(mnemonic, "b") -> entry_contract(contract_without_side_effects(ASM_SHAPE_JUMP_STATE, 0u16, |scratch_registers|::ASM_TARGET_AARCH64)),
-        bytes_equal(mnemonic, "b.eq") ->
-            entry_contract(AsmInstructionContract {
-                availability: ASM_AVAIL_USER_CHECKED,
-                shape: ASM_SHAPE_JUMP_ZERO_FLAG,
-                shape_payload: 1u16,
-                target: |scratch_registers|::ASM_TARGET_AARCH64,
-                required_authority: ASM_AUTHORITY_NONE,
-                operand_table: OPERANDS_NONE,
-                memory_ordering_kind: ASM_MEM_ORDERING_NONE,
-                memory_ordering_fence: 0u8,
-                interrupt_flag_effect: ASM_IF_EFFECT_NONE,
-                flags_data_flow: ASM_FLAGS_FLOW_ZERO_FLAG_BRANCH,
-                clobber_table: CLOBBERS_NONE
-            }),
-        bytes_equal(mnemonic, "b.ne") ->
-            entry_contract(AsmInstructionContract {
-                availability: ASM_AVAIL_USER_CHECKED,
-                shape: ASM_SHAPE_JUMP_ZERO_FLAG,
-                shape_payload: 0u16,
-                target: |scratch_registers|::ASM_TARGET_AARCH64,
-                required_authority: ASM_AUTHORITY_NONE,
-                operand_table: OPERANDS_NONE,
-                memory_ordering_kind: ASM_MEM_ORDERING_NONE,
-                memory_ordering_fence: 0u8,
-                interrupt_flag_effect: ASM_IF_EFFECT_NONE,
-                flags_data_flow: ASM_FLAGS_FLOW_ZERO_FLAG_BRANCH,
-                clobber_table: CLOBBERS_NONE
-            }),
-        bytes_equal(mnemonic, "jz") ->
-            entry_contract(AsmInstructionContract {
-                availability: ASM_AVAIL_USER_CHECKED,
-                shape: ASM_SHAPE_JUMP_ZERO_FLAG,
-                shape_payload: 1u16,
-                target: |scratch_registers|::ASM_TARGET_X86_64,
-                required_authority: ASM_AUTHORITY_NONE,
-                operand_table: OPERANDS_NONE,
-                memory_ordering_kind: ASM_MEM_ORDERING_NONE,
-                memory_ordering_fence: 0u8,
-                interrupt_flag_effect: ASM_IF_EFFECT_NONE,
-                flags_data_flow: ASM_FLAGS_FLOW_ZERO_FLAG_BRANCH,
-                clobber_table: CLOBBERS_NONE
-            }),
-        bytes_equal(mnemonic, "jnz") ->
-            entry_contract(AsmInstructionContract {
-                availability: ASM_AVAIL_USER_CHECKED,
-                shape: ASM_SHAPE_JUMP_ZERO_FLAG,
-                shape_payload: 0u16,
-                target: |scratch_registers|::ASM_TARGET_X86_64,
-                required_authority: ASM_AUTHORITY_NONE,
-                operand_table: OPERANDS_NONE,
-                memory_ordering_kind: ASM_MEM_ORDERING_NONE,
-                memory_ordering_fence: 0u8,
-                interrupt_flag_effect: ASM_IF_EFFECT_NONE,
-                flags_data_flow: ASM_FLAGS_FLOW_ZERO_FLAG_BRANCH,
-                clobber_table: CLOBBERS_NONE
-            }),
+        mnemonic.length > 2 && mnemonic[0] == 98u8 && mnemonic[1] == 46u8 -> conditional_form("b", @mnemonic[2..mnemonic.length]),
+        bytes_equal(mnemonic, "csel") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_CONDITIONAL_SELECT, 0u16, |scratch_registers|::ASM_TARGET_AARCH64)),
+        bytes_equal(mnemonic, "cset") -> entry_contract(contract_without_side_effects(ASM_SHAPE_CONDITIONAL_SET, 0u16, |scratch_registers|::ASM_TARGET_AARCH64)),
+        mnemonic.length > 4 && bytes_equal(@mnemonic[0..4], "cmov") -> x86_condition(@mnemonic[4..mnemonic.length], ASM_SHAPE_CONDITIONAL_MOVE),
+        mnemonic.length > 3 && bytes_equal(@mnemonic[0..3], "set") -> x86_condition(@mnemonic[3..mnemonic.length], ASM_SHAPE_CONDITIONAL_SET),
+        mnemonic.length > 1 && mnemonic[0] == 106u8 && !bytes_equal(mnemonic, "jmp") -> x86_condition(@mnemonic[1..mnemonic.length], ASM_SHAPE_CONDITIONAL_JUMP),
         bytes_equal(mnemonic, "jmp") -> entry_contract(contract_without_side_effects(ASM_SHAPE_JUMP_STATE, 0u16, ASM_TARGET_ANY)),
         bytes_equal(mnemonic, "hlt") -> entry_contract(contract_machine_authority(ASM_SHAPE_HALT, 0u16, ASM_TARGET_ANY, OPERANDS_NONE, CLOBBERS_NONE)),
         bytes_equal(mnemonic, "swapgs") ->
@@ -3070,9 +3181,29 @@ machine lookup_core_system_and_memory(
         bytes_equal(mnemonic, "ret") -> entry_contract(contract_without_side_effects(ASM_SHAPE_CHECKED_RETURN, 0u16, ASM_TARGET_ANY)),
         bytes_equal(mnemonic, "mov") || bytes_equal(mnemonic, "movq") ->
             entry_contract(contract_without_side_effects(ASM_SHAPE_REGISTER_MOVE, 0u16, ASM_TARGET_ANY)),
-        bytes_equal(mnemonic, "ldr") ->
+        bytes_equal(mnemonic, "ldrb") || bytes_equal(mnemonic, "ldurb") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_NARROW_TRANSFER, MEMORY_ZERO_EXTEND | 8u16, |scratch_registers|::ASM_TARGET_AARCH64)),
+        bytes_equal(mnemonic, "ldrh") || bytes_equal(mnemonic, "ldurh") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_NARROW_TRANSFER, MEMORY_ZERO_EXTEND | 16u16, |scratch_registers|::ASM_TARGET_AARCH64)),
+        bytes_equal(mnemonic, "ldrsb") || bytes_equal(mnemonic, "ldursb") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_NARROW_TRANSFER, MEMORY_SIGN_EXTEND | 8u16, |scratch_registers|::ASM_TARGET_AARCH64)),
+        bytes_equal(mnemonic, "ldrsh") || bytes_equal(mnemonic, "ldursh") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_NARROW_TRANSFER, MEMORY_SIGN_EXTEND | 16u16, |scratch_registers|::ASM_TARGET_AARCH64)),
+        bytes_equal(mnemonic, "ldrsw") || bytes_equal(mnemonic, "ldursw") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_NARROW_TRANSFER, MEMORY_SIGN_EXTEND | 32u16, |scratch_registers|::ASM_TARGET_AARCH64)),
+        bytes_equal(mnemonic, "strb") || bytes_equal(mnemonic, "sturb") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_NARROW_TRANSFER, MEMORY_STORE_LOW | 8u16, |scratch_registers|::ASM_TARGET_AARCH64)),
+        bytes_equal(mnemonic, "strh") || bytes_equal(mnemonic, "sturh") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_NARROW_TRANSFER, MEMORY_STORE_LOW | 16u16, |scratch_registers|::ASM_TARGET_AARCH64)),
+        bytes_equal(mnemonic, "lea") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_MEMORY_TRANSFER, ASM_MEMORY_ADDRESS, |scratch_registers|::ASM_TARGET_X86_64)),
+        bytes_equal(mnemonic, "ldp") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_MEMORY_TRANSFER, ASM_MEMORY_TRANSFER_LOAD_PAIR, |scratch_registers|::ASM_TARGET_AARCH64)),
+        bytes_equal(mnemonic, "stp") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_MEMORY_TRANSFER, ASM_MEMORY_TRANSFER_STORE_PAIR, |scratch_registers|::ASM_TARGET_AARCH64)),
+        bytes_equal(mnemonic, "ldr") || bytes_equal(mnemonic, "ldur") ->
             entry_contract(contract_without_side_effects(ASM_SHAPE_MEMORY_TRANSFER, ASM_MEMORY_TRANSFER_LOAD as u16, |scratch_registers|::ASM_TARGET_AARCH64)),
-        bytes_equal(mnemonic, "str") ->
+        bytes_equal(mnemonic, "str") || bytes_equal(mnemonic, "stur") ->
             entry_contract(contract_without_side_effects(ASM_SHAPE_MEMORY_TRANSFER, ASM_MEMORY_TRANSFER_STORE as u16, |scratch_registers|::ASM_TARGET_AARCH64)),
         is_hidden_control_exit_mnemonic(mnemonic) -> entry_refused(ASM_REFUSAL_HIDDEN_CONTROL_EXIT),
         is_unmodeled_memory_access_mnemonic(mnemonic) -> entry_refused(ASM_REFUSAL_UNMODELED_MEMORY_ACCESS),
@@ -3102,6 +3233,67 @@ machine lookup_core_or_refusal(
 
 // --- asm_catalog_entry ------------------------------------------------------
 
+public const TEST_ZERO: u16 = 0u16;
+public const TEST_CARRY: u16 = 1u16;
+public const TEST_OVERFLOW: u16 = 2u16;
+public const TEST_SIGN: u16 = 3u16;
+public const TEST_PARITY: u16 = 4u16;
+public const TEST_SIGNED_LESS: u16 = 5u16;
+public const TEST_SIGNED_LESS_EQUAL: u16 = 6u16;
+public const TEST_BELOW_EQUAL: u16 = 7u16;
+public const TEST_LOWER_SAME: u16 = 8u16;
+
+public machine condition_inputs(
+    test: u16
+) -> u64
+    reaches none
+{
+    let inputs: u64 = match {
+        test == TEST_ZERO -> 64u64,
+        test == TEST_CARRY -> 1u64,
+        test == TEST_OVERFLOW -> 2048u64,
+        test == TEST_SIGN -> 128u64,
+        test == TEST_PARITY -> 4u64,
+        test == TEST_SIGNED_LESS -> 2176u64,
+        test == TEST_SIGNED_LESS_EQUAL -> 2240u64,
+        test == TEST_BELOW_EQUAL -> 65u64,
+        test == TEST_LOWER_SAME -> 65u64,
+        _ -> 0u64
+    };
+    inputs
+}
+
+public machine condition_value(
+    test: u16,
+    status: u64
+) -> bool8
+    reaches none
+{
+    let zero: bool8 = (status & 64u64) != 0;
+    let less: bool8 = ((status & 128u64) != 0) != ((status & 2048u64) != 0);
+    let result: bool8 = match {
+        test == TEST_SIGNED_LESS -> less,
+        test == TEST_SIGNED_LESS_EQUAL -> less || zero,
+        test == TEST_LOWER_SAME -> (status & 1u64) == 0 || zero,
+        _ -> (status & condition_inputs(test)) != 0
+    };
+    result
+}
+
+machine branch_form(
+    target: u8,
+    test: u16,
+    when_set: bool8
+) -> AsmCatalogEntry
+    reaches none
+    requires test <= TEST_LOWER_SAME
+{
+    let payload: u16 = (test << 1u16) | (when_set as u16);
+    mutable contract: AsmInstructionContract = contract_without_side_effects(ASM_SHAPE_CONDITIONAL_JUMP, payload, target);
+    contract.flags_data_flow = ASM_FLAGS_FLOW_CONDITIONAL_BRANCH;
+    entry_contract(contract)
+}
+
 public machine conditional_form(
     word: @[u8],
     suffix: @[u8]
@@ -3110,8 +3302,20 @@ public machine conditional_form(
 {
     let entry: AsmCatalogEntry = match {
         !bytes_equal(word, "b") -> AsmCatalogEntry { .. },
-        bytes_equal(suffix, "eq") -> asm_catalog_entry("b.eq"),
-        bytes_equal(suffix, "ne") -> asm_catalog_entry("b.ne"),
+        bytes_equal(suffix, "eq") -> branch_form(|scratch_registers|::ASM_TARGET_AARCH64, TEST_ZERO, true),
+        bytes_equal(suffix, "ne") -> branch_form(|scratch_registers|::ASM_TARGET_AARCH64, TEST_ZERO, false),
+        bytes_equal(suffix, "cs") || bytes_equal(suffix, "hs") -> branch_form(|scratch_registers|::ASM_TARGET_AARCH64, TEST_CARRY, true),
+        bytes_equal(suffix, "cc") || bytes_equal(suffix, "lo") -> branch_form(|scratch_registers|::ASM_TARGET_AARCH64, TEST_CARRY, false),
+        bytes_equal(suffix, "vs") -> branch_form(|scratch_registers|::ASM_TARGET_AARCH64, TEST_OVERFLOW, true),
+        bytes_equal(suffix, "vc") -> branch_form(|scratch_registers|::ASM_TARGET_AARCH64, TEST_OVERFLOW, false),
+        bytes_equal(suffix, "mi") -> branch_form(|scratch_registers|::ASM_TARGET_AARCH64, TEST_SIGN, true),
+        bytes_equal(suffix, "pl") -> branch_form(|scratch_registers|::ASM_TARGET_AARCH64, TEST_SIGN, false),
+        bytes_equal(suffix, "lt") -> branch_form(|scratch_registers|::ASM_TARGET_AARCH64, TEST_SIGNED_LESS, true),
+        bytes_equal(suffix, "ge") -> branch_form(|scratch_registers|::ASM_TARGET_AARCH64, TEST_SIGNED_LESS, false),
+        bytes_equal(suffix, "le") -> branch_form(|scratch_registers|::ASM_TARGET_AARCH64, TEST_SIGNED_LESS_EQUAL, true),
+        bytes_equal(suffix, "gt") -> branch_form(|scratch_registers|::ASM_TARGET_AARCH64, TEST_SIGNED_LESS_EQUAL, false),
+        bytes_equal(suffix, "ls") -> branch_form(|scratch_registers|::ASM_TARGET_AARCH64, TEST_LOWER_SAME, true),
+        bytes_equal(suffix, "hi") -> branch_form(|scratch_registers|::ASM_TARGET_AARCH64, TEST_LOWER_SAME, false),
         _ -> AsmCatalogEntry { .. }
     };
     entry
