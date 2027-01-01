@@ -20,7 +20,7 @@ pub fn encode(feature: Aarch64TargetFeature, destination: u8) -> Option<Vec<u8>>
     }
     let register = u32::from(destination);
     let mut words = Vec::with_capacity(9);
-    let vector = !matches!(feature, Lse | Crc32 | Cssc);
+    let vector = !matches!(feature, Lse | Crc32 | Cssc | Dit | Sb);
     if vector {
         words.push(CPACR_EL1 | register);
         // TBZ to the final MOVZ. Only SVE also needs ZEN.
@@ -47,6 +47,8 @@ pub fn encode(feature: Aarch64TargetFeature, destination: u8) -> Option<Vec<u8>>
         Sha2 => (ID_AA64ISAR0_EL1, 12, 1, 2),
         I8mm => (ID_AA64ISAR1_EL1, 52, 1, 2),
         Cssc => (ID_AA64ISAR2_EL1, 52, 1, 2),
+        Dit => (ID_AA64PFR0_EL1, 48, 1, 2),
+        Sb => (ID_AA64ISAR1_EL1, 36, 1, 2),
     };
     let last_bit = shift + if feature == Fp16 { 7 } else { 3 };
     words.extend([
@@ -82,6 +84,8 @@ mod tests {
             (Sha2, 0xc030, 12, 1, 3),
             (I8mm, 0xc031, 52, 1, 3),
             (Cssc, 0xc032, 52, 1, 3),
+            (Dit, 0xc020, 48, 1, 3),
+            (Sb, 0xc031, 36, 1, 3),
         ] {
             assert!(encode(feature, 31).is_none());
             for destination in 0..=30 {
@@ -93,7 +97,7 @@ mod tests {
                     .map(|word| u32::from_le_bytes(*word))
                     .collect();
                 let register = u32::from(destination);
-                let scalar = matches!(feature, Lse | Crc32 | Cssc);
+                let scalar = matches!(feature, Lse | Crc32 | Cssc | Dit | Sb);
                 let start = if scalar {
                     0
                 } else if feature == Sve {

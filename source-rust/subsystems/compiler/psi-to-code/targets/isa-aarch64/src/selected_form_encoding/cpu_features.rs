@@ -218,6 +218,8 @@ mod tests {
                 "hw.optional.arm.FEAT_I8MM",
             ),
             (Feature::Cssc, 26, 34, 34, None, "hw.optional.arm.FEAT_CSSC"),
+            (Feature::Dit, 16, 24, 24, None, "hw.optional.arm.FEAT_DIT"),
+            (Feature::Sb, 16, 29, 29, None, "hw.optional.arm.FEAT_SB"),
         ] {
             let kind = Kind::RegisterAccess {
                 operation: RegisterOperation::CpuFeatureProbe(CpuFeature::Aarch64(feature)),

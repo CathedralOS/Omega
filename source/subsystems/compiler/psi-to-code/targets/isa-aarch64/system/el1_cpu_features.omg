@@ -120,6 +120,18 @@ machine el1_feature_field(
                 threshold: 1u32,
                 condition: 2u32
             },
+        14u8 -> El1FeatureField {
+                identification: ID_AA64PFR0_EL1,
+                shift: 48u32,
+                threshold: 1u32,
+                condition: 2u32
+            },
+        15u8 -> El1FeatureField {
+                identification: ID_AA64ISAR1_EL1,
+                shift: 36u32,
+                threshold: 1u32,
+                condition: 2u32
+            },
         _ -> El1FeatureField {
                 identification: 0u32,
                 shift: 0u32,
@@ -140,7 +152,8 @@ public machine encode_el1_cpu_feature(
     ensures result.next_len <= output.length
 {
     let field: El1FeatureField = el1_feature_field(feature);
-    let scalar: bool8 = feature == |aarch64_features|::AARCH64_FEAT_LSE || feature == |aarch64_features|::AARCH64_FEAT_CRC32 || feature == |aarch64_features|::AARCH64_FEAT_CSSC;
+    let scalar: bool8 = feature == |aarch64_features|::AARCH64_FEAT_LSE || feature == |aarch64_features|::AARCH64_FEAT_CRC32 || feature == |aarch64_features|::AARCH64_FEAT_CSSC
+        || feature == |aarch64_features|::AARCH64_FEAT_DIT || feature == |aarch64_features|::AARCH64_FEAT_SB;
     let is_sve: bool8 = feature == |aarch64_features|::AARCH64_FEAT_SVE;
     let body_byte_offset: u64 = match {
         scalar -> 0u64,

@@ -111,7 +111,7 @@ public const X86_FEATURE_TAGS: [u8; X86_FEATURE_COUNT] = [
     X86_TAG_AVX512_BITALG
 ];
 
-// --- Aarch64TargetFeature (exact `Aarch64TargetFeature::ALL` order, 0..=12) --
+// --- Aarch64TargetFeature (exact `Aarch64TargetFeature::ALL` order, 0..=14) --
 
 public const AARCH64_FEATURE_COUNT: u64 = |feature_tags|::AARCH64_FEATURE_COUNT;
 public const AARCH64_ALL_BITS: u32 = (1u32 << (AARCH64_FEATURE_COUNT as u32)) - 1u32;
@@ -129,6 +129,8 @@ public const AARCH64_TAG_AES: u8 = 10u8;
 public const AARCH64_TAG_SHA2: u8 = 11u8;
 public const AARCH64_TAG_I8MM: u8 = 12u8;
 public const AARCH64_TAG_CSSC: u8 = 13u8;
+public const AARCH64_TAG_DIT: u8 = 14u8;
+public const AARCH64_TAG_SB: u8 = 15u8;
 
 public const AARCH64_FEATURE_TAGS: [u8; AARCH64_FEATURE_COUNT] = [
     AARCH64_TAG_NEON,
@@ -143,7 +145,9 @@ public const AARCH64_FEATURE_TAGS: [u8; AARCH64_FEATURE_COUNT] = [
     AARCH64_TAG_AES,
     AARCH64_TAG_SHA2,
     AARCH64_TAG_I8MM,
-    AARCH64_TAG_CSSC
+    AARCH64_TAG_CSSC,
+    AARCH64_TAG_DIT,
+    AARCH64_TAG_SB
 ];
 
 public const AARCH64_FEATURE_NEON: u8 = 0u8;
@@ -159,6 +163,8 @@ public const AARCH64_FEATURE_AES: u8 = 9u8;
 public const AARCH64_FEATURE_SHA2: u8 = 10u8;
 public const AARCH64_FEATURE_I8MM: u8 = 11u8;
 public const AARCH64_FEATURE_CSSC: u8 = 12u8;
+public const AARCH64_FEATURE_DIT: u8 = 13u8;
+public const AARCH64_FEATURE_SB: u8 = 14u8;
 
 // --- Records ----------------------------------------------------------------
 
@@ -623,6 +629,8 @@ public machine aarch64_feature_source_case(
         10u8 -> "Sha2",
         11u8 -> "I8mm",
         12u8 -> "Cssc",
+        13u8 -> "Dit",
+        14u8 -> "Sb",
         _ -> ""
     }
 }
@@ -646,6 +654,8 @@ public machine aarch64_feature_name(
         10u8 -> "sha2",
         11u8 -> "i8mm",
         12u8 -> "cssc",
+        13u8 -> "dit",
+        14u8 -> "sb",
         _ -> ""
     }
 }

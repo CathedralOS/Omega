@@ -13,6 +13,8 @@ public data Feature [copy] {
     case Sha2;
     case I8mm;
     case Cssc;
+    case Dit;
+    case Sb;
 }
 
 public machine cpu_supports(

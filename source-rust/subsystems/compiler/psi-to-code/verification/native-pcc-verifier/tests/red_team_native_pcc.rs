@@ -2302,7 +2302,7 @@ fn regression_aarch64_large_probe_prologue_above_64kib_and_cpu_probe_stub() {
             .expect("hosted AArch64 Mach-O CpuFeatureProbe stub must verify cleanly");
 
         for suffix in [
-            "LSE", "FP16", "RDM", "CRC32", "AES", "SHA256", "I8MM", "CSSC",
+            "LSE", "FP16", "RDM", "CRC32", "AES", "SHA256", "I8MM", "CSSC", "DIT", "SB",
         ] {
             let mut probe = text.clone();
             let mut proof = witness.clone();

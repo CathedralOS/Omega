@@ -16,6 +16,8 @@ pub enum Aarch64TargetFeature {
     Sha2,
     I8mm,
     Cssc,
+    Dit,
+    Sb,
 }
 
 impl Aarch64TargetFeature {
@@ -34,10 +36,12 @@ impl Aarch64TargetFeature {
             Self::Sha2 => "Sha2",
             Self::I8mm => "I8mm",
             Self::Cssc => "Cssc",
+            Self::Dit => "Dit",
+            Self::Sb => "Sb",
         }
     }
 
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 15] = [
         Self::Neon,
         Self::DotProd,
         Self::Pmull,
@@ -51,6 +55,8 @@ impl Aarch64TargetFeature {
         Self::Sha2,
         Self::I8mm,
         Self::Cssc,
+        Self::Dit,
+        Self::Sb,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -68,6 +74,8 @@ impl Aarch64TargetFeature {
             Self::Sha2 => "sha2",
             Self::I8mm => "i8mm",
             Self::Cssc => "cssc",
+            Self::Dit => "dit",
+            Self::Sb => "sb",
         }
     }
 
@@ -87,6 +95,8 @@ impl Aarch64TargetFeature {
             Self::Sha2 => 11,
             Self::I8mm => 12,
             Self::Cssc => 13,
+            Self::Dit => 14,
+            Self::Sb => 15,
         }
     }
 
@@ -203,6 +213,8 @@ mod tests {
             (Feature::Sha2, "Sha2", "sha2"),
             (Feature::I8mm, "I8mm", "i8mm"),
             (Feature::Cssc, "Cssc", "cssc"),
+            (Feature::Dit, "Dit", "dit"),
+            (Feature::Sb, "Sb", "sb"),
         ];
         for (index, (feature, case, name)) in cases.into_iter().enumerate() {
             let tag = (index + 1) as u8;
@@ -221,6 +233,6 @@ mod tests {
             assert_eq!(singleton.with_implied(), singleton.with(Feature::Neon));
         }
         assert_eq!(CpuFeature::from_tags(1, 0), None);
-        assert_eq!(CpuFeature::from_tags(1, 14), None);
+        assert_eq!(CpuFeature::from_tags(1, 16), None);
     }
 }

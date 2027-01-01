@@ -766,6 +766,8 @@ machine write_cpu_feature_debug(
                 11u8 -> |format_primitives|::write_slice(cursor, output_bytes, "Sha2"),
                 12u8 -> |format_primitives|::write_slice(cursor, output_bytes, "I8mm"),
                 13u8 -> |format_primitives|::write_slice(cursor, output_bytes, "Cssc"),
+                14u8 -> |format_primitives|::write_slice(cursor, output_bytes, "Dit"),
+                15u8 -> |format_primitives|::write_slice(cursor, output_bytes, "Sb"),
                 _ -> {
                     cursor.ok = false;
                 }

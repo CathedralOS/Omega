@@ -2870,7 +2870,7 @@ public machine test_installed_aarch64_cpu_query_retains_feature()
     satisfies LowerSourceBatchTests::run
     crashes? Trap
 {
-    let bytes: @[u8] = "use {omega}/language/core/hardware/aarch64.omg as ops; machine main() { let supported: bool8 = |ops|::cpu_supports(|ops|::Feature::Neon); }language/core/hardware/aarch64.omg// Closed CPU features for the aarch64 instruction catalog.\npublic data Feature [copy] {\n    case Neon;\n    case DotProd;\n    case Pmull;\n    case Sha3;\n    case Sve;\n    case Lse;\n    case Fp16;\n    case Rdm;\n    case Crc32;\n    case Aes;\n    case Sha2;\n    case I8mm;\n    case Cssc;\n}\n\npublic machine cpu_supports(\n    feature: Feature\n) -> bool8\n    reaches none;\n";
+    let bytes: @[u8] = "use {omega}/language/core/hardware/aarch64.omg as ops; machine main() { let supported: bool8 = |ops|::cpu_supports(|ops|::Feature::Neon); }language/core/hardware/aarch64.omg// Closed CPU features for the aarch64 instruction catalog.\npublic data Feature [copy] {\n    case Neon;\n    case DotProd;\n    case Pmull;\n    case Sha3;\n    case Sve;\n    case Lse;\n    case Fp16;\n    case Rdm;\n    case Crc32;\n    case Aes;\n    case Sha2;\n    case I8mm;\n    case Cssc;\n    case Dit;\n    case Sb;\n}\n\npublic machine cpu_supports(\n    feature: Feature\n) -> bool8\n    reaches none;\n";
     let expected: [u32; 1] = [|cpu|::CPU_ARCH_AARCH64 as u32];
     let arity: [u64; 1] = [0];
     check_installed_calls(bytes, 139, 34, 0, |lowered_program|::OP_CPU_SUPPORTS, @expected[..], @arity[..]);

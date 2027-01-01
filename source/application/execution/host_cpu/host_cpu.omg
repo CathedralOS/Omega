@@ -77,6 +77,8 @@ public Aarch64HostCpu satisfies HostCpu {
         bits = bits | observed(|arm|::cpu_supports(|arm|::Feature::Sha2) == true, |cpu|::aarch64_feature_bit(|cpu|::AARCH64_FEATURE_SHA2));
         bits = bits | observed(|arm|::cpu_supports(|arm|::Feature::I8mm) == true, |cpu|::aarch64_feature_bit(|cpu|::AARCH64_FEATURE_I8MM));
         bits = bits | observed(|arm|::cpu_supports(|arm|::Feature::Cssc) == true, |cpu|::aarch64_feature_bit(|cpu|::AARCH64_FEATURE_CSSC));
+        bits = bits | observed(|arm|::cpu_supports(|arm|::Feature::Dit) == true, |cpu|::aarch64_feature_bit(|cpu|::AARCH64_FEATURE_DIT));
+        bits = bits | observed(|arm|::cpu_supports(|arm|::Feature::Sb) == true, |cpu|::aarch64_feature_bit(|cpu|::AARCH64_FEATURE_SB));
         capture_aarch64(|arm|::cpu_supports(|arm|::Feature::Neon) == true, bits)
     }
 }

@@ -166,6 +166,8 @@ public machine macho_sysctl_name_for_feature(
         11u8 -> "hw.optional.arm.FEAT_SHA256",
         12u8 -> "hw.optional.arm.FEAT_I8MM",
         13u8 -> "hw.optional.arm.FEAT_CSSC",
+        14u8 -> "hw.optional.arm.FEAT_DIT",
+        15u8 -> "hw.optional.arm.FEAT_SB",
         _ -> ""
     }
 }
@@ -189,6 +191,8 @@ machine windows_processor_feature_id(
         11u8 -> 30u32,
         12u8 -> 66u32,
         13u8 -> 0u32,
+        14u8 -> 0u32,
+        15u8 -> 0u32,
         _ -> 0u32
     }
 }
@@ -212,6 +216,8 @@ machine elf_hwcap_bit(
         11u8 -> 6u32,
         12u8 -> 13u32,
         13u8 -> 34u32,
+        14u8 -> 24u32,
+        15u8 -> 29u32,
         _ -> 0u32
     }
 }
@@ -252,7 +258,7 @@ public machine encode_aarch64_cpu_probe(
                 next_len: 0u64
             },
         target.object_format == |target_profile|::FMT_COFF && processor_feature == 0u32 -> {
-            // RDM and CSSC have no Windows probe. Preserve the fixed BL relocation
+            // RDM, CSSC, DIT, and SB have no Windows probe. Preserve the fixed BL relocation
             // at +144 but return false and branch over it without making a call.
             write_word_at_index(output, 0u64, 0x52800000u32 | (destination as u32));
             write_word_at_index(output, 1u64, 0x14000000u32 | (PROBE_TOTAL_WORDS - 1u32));

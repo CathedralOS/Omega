@@ -2134,7 +2134,7 @@ const AARCH64_CPU_PROBE_NAME_OFFSET: usize = 320;
 const AARCH64_CPU_PROBE_SUB_SP_WORD: u32 = 0xd10a_c3ff; // sub sp, sp, #688
 const AARCH64_CPU_PROBE_LR_SAVE_WORD: u32 = 0xa909_27fe; // stp x30, x9, [sp, #144]
 const AARCH64_CPU_PROBE_LR_RESTORE_WORD: u32 = 0xa949_27fe; // ldp x30, x9, [sp, #144]
-const AARCH64_CPU_PROBE_DARWIN_KEYS: [&[u8]; 13] = [
+const AARCH64_CPU_PROBE_DARWIN_KEYS: [&[u8]; 15] = [
     b"hw.optional.neon",
     b"hw.optional.arm.FEAT_DotProd",
     b"hw.optional.arm.FEAT_PMULL",
@@ -2148,6 +2148,8 @@ const AARCH64_CPU_PROBE_DARWIN_KEYS: [&[u8]; 13] = [
     b"hw.optional.arm.FEAT_SHA256",
     b"hw.optional.arm.FEAT_I8MM",
     b"hw.optional.arm.FEAT_CSSC",
+    b"hw.optional.arm.FEAT_DIT",
+    b"hw.optional.arm.FEAT_SB",
 ];
 
 /// Validates the trailing inline literal pool of a hosted AArch64 CPU feature probe
