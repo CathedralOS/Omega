@@ -824,6 +824,369 @@ machine intersect_intervals(
     outcome
 }
 
+machine scalar_upper_bound_i128(
+    arena: @|sa|::SymbolicPropArena,
+    term_id: u32
+) -> OptI128
+    reaches none
+{
+    let lit: OptI128 = scalar_int_literal_i128(arena, term_id);
+    let outcome: OptI128 = match lit.present {
+        true -> lit,
+        false -> {
+            let ty_looked: |sa|::IntTypeLookup = scalar_int_type_row(arena, term_id);
+            match ty_looked.found {
+                false -> OptI128 { present: false, value: 0i128 },
+                true -> {
+                    let civ: CarrierInterval = int_type_carrier_interval(ty_looked.row);
+                    match civ.valid {
+                        true -> OptI128 { present: true, value: civ.upper },
+                        false -> OptI128 { present: false, value: 0i128 }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine scalar_lower_bound_i128(
+    arena: @|sa|::SymbolicPropArena,
+    term_id: u32
+) -> OptI128
+    reaches none
+{
+    let lit: OptI128 = scalar_int_literal_i128(arena, term_id);
+    let outcome: OptI128 = match lit.present {
+        true -> lit,
+        false -> {
+            let ty_looked: |sa|::IntTypeLookup = scalar_int_type_row(arena, term_id);
+            match ty_looked.found {
+                false -> OptI128 { present: false, value: 0i128 },
+                true -> {
+                    let civ: CarrierInterval = int_type_carrier_interval(ty_looked.row);
+                    match civ.valid {
+                        true -> OptI128 { present: true, value: civ.lower },
+                        false -> OptI128 { present: false, value: 0i128 }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine math_upper_bound_i128(
+    arena: @|sa|::SymbolicPropArena,
+    math_id: u32
+) -> OptI128
+    reaches none
+{
+    let lit: OptI128 = math_literal_i128(arena, math_id);
+    let outcome: OptI128 = match lit.present {
+        true -> lit,
+        false -> {
+            let ml: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, math_id);
+            match !ml.found {
+                true -> OptI128 { present: false, value: 0i128 },
+                false ->
+                    match {
+                        ml.node.kind == |st|::MATH_KIND_EMBED -> scalar_upper_bound_i128(arena, ml.node.a),
+                        ml.node.kind == |st|::MATH_KIND_VALUE -> {
+                            let ty_l: |sa|::IntTypeLookup = |sa|::symbolic_arena_get_int_type(arena, ml.node.a);
+                            match ty_l.found {
+                                false -> OptI128 { present: false, value: 0i128 },
+                                true -> {
+                                    let civ: CarrierInterval = int_type_carrier_interval(ty_l.row);
+                                    match civ.valid {
+                                        true -> OptI128 { present: true, value: civ.upper },
+                                        false -> OptI128 { present: false, value: 0i128 }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> OptI128 { present: false, value: 0i128 }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine math_lower_bound_i128(
+    arena: @|sa|::SymbolicPropArena,
+    math_id: u32
+) -> OptI128
+    reaches none
+{
+    let lit: OptI128 = math_literal_i128(arena, math_id);
+    let outcome: OptI128 = match lit.present {
+        true -> lit,
+        false -> {
+            let ml: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, math_id);
+            match !ml.found {
+                true -> OptI128 { present: false, value: 0i128 },
+                false ->
+                    match {
+                        ml.node.kind == |st|::MATH_KIND_EMBED -> scalar_lower_bound_i128(arena, ml.node.a),
+                        ml.node.kind == |st|::MATH_KIND_VALUE -> {
+                            let ty_l: |sa|::IntTypeLookup = |sa|::symbolic_arena_get_int_type(arena, ml.node.a);
+                            match ty_l.found {
+                                false -> OptI128 { present: false, value: 0i128 },
+                                true -> {
+                                    let civ: CarrierInterval = int_type_carrier_interval(ty_l.row);
+                                    match civ.valid {
+                                        true -> OptI128 { present: true, value: civ.lower },
+                                        false -> OptI128 { present: false, value: 0i128 }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> OptI128 { present: false, value: 0i128 }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine scalar_matches_target(
+    arena: @|sa|::SymbolicPropArena,
+    candidate_id: u32,
+    target_term_id: u32,
+    match_by_value_id: bool8,
+    target_value_id: u32
+) -> bool8
+    reaches none
+{
+    transition match_by_value_id {
+        true -> scalar_is_value_id(arena, candidate_id, target_value_id),
+        false -> candidate_id == target_term_id
+    }
+}
+
+machine scalar_exact_offset_direct(
+    arena: @|sa|::SymbolicPropArena,
+    expr_id: u32,
+    target_term_id: u32,
+    match_by_value_id: bool8,
+    target_value_id: u32
+) -> OptI128
+    reaches none
+{
+    let outcome: OptI128 = match scalar_matches_target(arena, expr_id, target_term_id, match_by_value_id, target_value_id) {
+        true -> OptI128 { present: true, value: 0i128 },
+        false -> {
+            let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, expr_id);
+            match !sl.found {
+                true -> OptI128 { present: false, value: 0i128 },
+                false ->
+                    match {
+                        sl.node.kind == |st|::SCALAR_KIND_EXACT_ADD -> {
+                            let a_hit: bool8 = scalar_matches_target(arena, sl.node.a, target_term_id, match_by_value_id, target_value_id);
+                            let b_hit: bool8 = scalar_matches_target(arena, sl.node.b, target_term_id, match_by_value_id, target_value_id);
+                            match {
+                                a_hit -> scalar_int_literal_i128(arena, sl.node.b),
+                                b_hit -> scalar_int_literal_i128(arena, sl.node.a),
+                                _ -> OptI128 { present: false, value: 0i128 }
+                            }
+                        },
+                        sl.node.kind == |st|::SCALAR_KIND_EXACT_SUBTRACT -> {
+                            let a_hit: bool8 = scalar_matches_target(arena, sl.node.a, target_term_id, match_by_value_id, target_value_id);
+                            match a_hit {
+                                false -> OptI128 { present: false, value: 0i128 },
+                                true -> {
+                                    let rhs_lit: OptI128 = scalar_int_literal_i128(arena, sl.node.b);
+                                    match rhs_lit.present {
+                                        true -> checked_sub_i128(0i128, rhs_lit.value),
+                                        false -> OptI128 { present: false, value: 0i128 }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> OptI128 { present: false, value: 0i128 }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine scalar_exact_offset_from(
+    arena: @|sa|::SymbolicPropArena,
+    facts: @[OrderFactRow],
+    expr_id: u32,
+    target_term_id: u32,
+    match_by_value_id: bool8,
+    target_value_id: u32
+) -> OptI128
+    reaches none
+{
+    let direct: OptI128 = scalar_exact_offset_direct(arena, expr_id, target_term_id, match_by_value_id, target_value_id);
+    let outcome: OptI128 = match direct.present {
+        true -> direct,
+        false -> {
+            let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, expr_id);
+            match sl.found && sl.node.kind == |st|::SCALAR_KIND_VALUE {
+                false -> OptI128 { present: false, value: 0i128 },
+                true -> {
+                    let def_lookup: TermDefLookup = find_value_definition(arena, facts, expr_id);
+                    match def_lookup.found && def_lookup.rhs_term_id != 0u32 && def_lookup.rhs_term_id != expr_id {
+                        true -> scalar_exact_offset_direct(arena, def_lookup.rhs_term_id, target_term_id, match_by_value_id, target_value_id),
+                        false -> OptI128 { present: false, value: 0i128 }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine math_term_value_id(
+    arena: @|sa|::SymbolicPropArena,
+    math_id: u32
+) -> u32
+    reaches none
+{
+    let ml: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, math_id);
+    let outcome: u32 = match !ml.found {
+        true -> 0u32,
+        false ->
+            match {
+                ml.node.kind == |st|::MATH_KIND_VALUE -> ml.node.b,
+                ml.node.kind == |st|::MATH_KIND_EMBED -> {
+                    let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, ml.node.a);
+                    match sl.found && sl.node.kind == |st|::SCALAR_KIND_VALUE {
+                        true -> sl.node.a,
+                        false -> 0u32
+                    }
+                },
+                _ -> 0u32
+            }
+    };
+    outcome
+}
+
+machine math_matches_target(
+    arena: @|sa|::SymbolicPropArena,
+    candidate_id: u32,
+    target_math_id: u32
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match candidate_id == target_math_id {
+        true -> true,
+        false -> {
+            let tv: u32 = math_term_value_id(arena, target_math_id);
+            tv != 0u32 && math_term_value_id(arena, candidate_id) == tv
+        }
+    };
+    outcome
+}
+
+machine math_offset_from(
+    arena: @|sa|::SymbolicPropArena,
+    expr_id: u32,
+    target_math_id: u32
+) -> OptI128
+    reaches none
+{
+    let outcome: OptI128 = match math_matches_target(arena, expr_id, target_math_id) {
+        true -> OptI128 { present: true, value: 0i128 },
+        false -> {
+            let ml: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, expr_id);
+            match !ml.found {
+                true -> OptI128 { present: false, value: 0i128 },
+                false ->
+                    match {
+                        ml.node.kind == |st|::MATH_KIND_ADD -> {
+                            let a_hit: bool8 = math_matches_target(arena, ml.node.a, target_math_id);
+                            let b_hit: bool8 = math_matches_target(arena, ml.node.b, target_math_id);
+                            match {
+                                a_hit -> math_literal_i128(arena, ml.node.b),
+                                b_hit -> math_literal_i128(arena, ml.node.a),
+                                _ -> OptI128 { present: false, value: 0i128 }
+                            }
+                        },
+                        ml.node.kind == |st|::MATH_KIND_SUBTRACT -> {
+                            let a_hit: bool8 = math_matches_target(arena, ml.node.a, target_math_id);
+                            match a_hit {
+                                false -> OptI128 { present: false, value: 0i128 },
+                                true -> {
+                                    let rhs_lit: OptI128 = math_literal_i128(arena, ml.node.b);
+                                    match rhs_lit.present {
+                                        true -> checked_sub_i128(0i128, rhs_lit.value),
+                                        false -> OptI128 { present: false, value: 0i128 }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> OptI128 { present: false, value: 0i128 }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine tighten_upper_shifted(
+    acc: ExactInterval,
+    bound: OptI128,
+    offset: i128,
+    strict: bool8,
+    src: u32
+) -> ExactInterval
+    reaches none
+{
+    let outcome: ExactInterval = match !bound.present {
+        true -> acc,
+        false -> {
+            let adj_strict: OptI128 = match strict {
+                true -> checked_sub_i128(bound.value, 1i128),
+                false -> bound
+            };
+            let shifted: OptI128 = match adj_strict.present {
+                true -> checked_sub_i128(adj_strict.value, offset),
+                false -> OptI128 { present: false, value: 0i128 }
+            };
+            match shifted.present {
+                true -> tighten_upper(acc, shifted.value, src),
+                false -> acc
+            }
+        }
+    };
+    outcome
+}
+
+machine tighten_lower_shifted(
+    acc: ExactInterval,
+    bound: OptI128,
+    offset: i128,
+    strict: bool8,
+    src: u32
+) -> ExactInterval
+    reaches none
+{
+    let outcome: ExactInterval = match !bound.present {
+        true -> acc,
+        false -> {
+            let adj_strict: OptI128 = match strict {
+                true -> checked_add_i128(bound.value, 1i128),
+                false -> bound
+            };
+            let shifted: OptI128 = match adj_strict.present {
+                true -> checked_sub_i128(adj_strict.value, offset),
+                false -> OptI128 { present: false, value: 0i128 }
+            };
+            match shifted.present {
+                true -> tighten_lower(acc, shifted.value, src),
+                false -> acc
+            }
+        }
+    };
+    outcome
+}
+
 machine refine_scalar_direct_facts(
     arena: @|sa|::SymbolicPropArena,
     facts: @[OrderFactRow],
@@ -856,54 +1219,54 @@ machine refine_scalar_direct_facts(
                     true -> {
                         let pnode: |sa|::PropositionNode = prop_looked.node;
                         match {
-                            pnode.kind == |sa|::PROP_NODE_EQUAL && pnode.a == term_id -> {
-                                let rhs_lit: OptI128 = scalar_int_literal_i128(arena, pnode.b);
-                                match rhs_lit.present {
-                                    true -> tighten_upper(tighten_lower(acc, rhs_lit.value, src), rhs_lit.value, src),
+                            pnode.kind == |sa|::PROP_NODE_EQUAL -> {
+                                let loff: OptI128 = scalar_exact_offset_from(arena, facts, pnode.a, term_id, false, 0u32);
+                                let roff: OptI128 = scalar_exact_offset_from(arena, facts, pnode.b, term_id, false, 0u32);
+                                let a1: ExactInterval = match loff.present {
+                                    true ->
+                                        tighten_upper_shifted(
+                                            tighten_lower_shifted(acc, scalar_lower_bound_i128(arena, pnode.b), loff.value, false, src),
+                                            scalar_upper_bound_i128(arena, pnode.b),
+                                            loff.value,
+                                            false,
+                                            src
+                                        ),
                                     false -> acc
-                                }
-                            },
-                            pnode.kind == |sa|::PROP_NODE_EQUAL && pnode.b == term_id -> {
-                                let lhs_lit: OptI128 = scalar_int_literal_i128(arena, pnode.a);
-                                match lhs_lit.present {
-                                    true -> tighten_upper(tighten_lower(acc, lhs_lit.value, src), lhs_lit.value, src),
-                                    false -> acc
-                                }
-                            },
-                            pnode.kind == |sa|::PROP_NODE_LESS_OR_EQUAL && pnode.a == term_id -> {
-                                let rhs_lit: OptI128 = scalar_int_literal_i128(arena, pnode.b);
-                                match rhs_lit.present {
-                                    true -> tighten_upper(acc, rhs_lit.value, src),
-                                    false -> acc
-                                }
-                            },
-                            pnode.kind == |sa|::PROP_NODE_LESS_OR_EQUAL && pnode.b == term_id -> {
-                                let lhs_lit: OptI128 = scalar_int_literal_i128(arena, pnode.a);
-                                match lhs_lit.present {
-                                    true -> tighten_lower(acc, lhs_lit.value, src),
-                                    false -> acc
-                                }
-                            },
-                            pnode.kind == |sa|::PROP_NODE_LESS_THAN && pnode.a == term_id -> {
-                                let rhs_lit: OptI128 = scalar_int_literal_i128(arena, pnode.b);
-                                let dec: OptI128 = match rhs_lit.present {
-                                    true -> checked_sub_i128(rhs_lit.value, 1i128),
-                                    false -> OptI128 { present: false, value: 0i128 }
                                 };
-                                match dec.present {
-                                    true -> tighten_upper(acc, dec.value, src),
-                                    false -> acc
+                                match roff.present {
+                                    true ->
+                                        tighten_upper_shifted(
+                                            tighten_lower_shifted(a1, scalar_lower_bound_i128(arena, pnode.a), roff.value, false, src),
+                                            scalar_upper_bound_i128(arena, pnode.a),
+                                            roff.value,
+                                            false,
+                                            src
+                                        ),
+                                    false -> a1
                                 }
                             },
-                            pnode.kind == |sa|::PROP_NODE_LESS_THAN && pnode.b == term_id -> {
-                                let lhs_lit: OptI128 = scalar_int_literal_i128(arena, pnode.a);
-                                let inc: OptI128 = match lhs_lit.present {
-                                    true -> checked_add_i128(lhs_lit.value, 1i128),
-                                    false -> OptI128 { present: false, value: 0i128 }
-                                };
-                                match inc.present {
-                                    true -> tighten_lower(acc, inc.value, src),
+                            pnode.kind == |sa|::PROP_NODE_LESS_OR_EQUAL -> {
+                                let loff: OptI128 = scalar_exact_offset_from(arena, facts, pnode.a, term_id, false, 0u32);
+                                let roff: OptI128 = scalar_exact_offset_from(arena, facts, pnode.b, term_id, false, 0u32);
+                                let a1: ExactInterval = match loff.present {
+                                    true -> tighten_upper_shifted(acc, scalar_upper_bound_i128(arena, pnode.b), loff.value, false, src),
                                     false -> acc
+                                };
+                                match roff.present {
+                                    true -> tighten_lower_shifted(a1, scalar_lower_bound_i128(arena, pnode.a), roff.value, false, src),
+                                    false -> a1
+                                }
+                            },
+                            pnode.kind == |sa|::PROP_NODE_LESS_THAN -> {
+                                let loff: OptI128 = scalar_exact_offset_from(arena, facts, pnode.a, term_id, false, 0u32);
+                                let roff: OptI128 = scalar_exact_offset_from(arena, facts, pnode.b, term_id, false, 0u32);
+                                let a1: ExactInterval = match loff.present {
+                                    true -> tighten_upper_shifted(acc, scalar_upper_bound_i128(arena, pnode.b), loff.value, true, src),
+                                    false -> acc
+                                };
+                                match roff.present {
+                                    true -> tighten_lower_shifted(a1, scalar_lower_bound_i128(arena, pnode.a), roff.value, true, src),
+                                    false -> a1
                                 }
                             },
                             _ -> acc
@@ -948,57 +1311,55 @@ machine refine_math_value_from_scalar_facts(
                     false -> acc,
                     true -> {
                         let pnode: |sa|::PropositionNode = prop_looked.node;
-                        let left_is_val: bool8 = scalar_is_value_id(arena, pnode.a, value_id);
-                        let right_is_val: bool8 = scalar_is_value_id(arena, pnode.b, value_id);
                         match {
-                            pnode.kind == |sa|::PROP_NODE_EQUAL && left_is_val -> {
-                                let lit: OptI128 = scalar_int_literal_i128(arena, pnode.b);
-                                match lit.present {
-                                    true -> tighten_upper(tighten_lower(acc, lit.value, src), lit.value, src),
+                            pnode.kind == |sa|::PROP_NODE_EQUAL -> {
+                                let loff: OptI128 = scalar_exact_offset_from(arena, facts, pnode.a, 0u32, true, value_id);
+                                let roff: OptI128 = scalar_exact_offset_from(arena, facts, pnode.b, 0u32, true, value_id);
+                                let a1: ExactInterval = match loff.present {
+                                    true ->
+                                        tighten_upper_shifted(
+                                            tighten_lower_shifted(acc, scalar_lower_bound_i128(arena, pnode.b), loff.value, false, src),
+                                            scalar_upper_bound_i128(arena, pnode.b),
+                                            loff.value,
+                                            false,
+                                            src
+                                        ),
                                     false -> acc
-                                }
-                            },
-                            pnode.kind == |sa|::PROP_NODE_EQUAL && right_is_val -> {
-                                let lit: OptI128 = scalar_int_literal_i128(arena, pnode.a);
-                                match lit.present {
-                                    true -> tighten_upper(tighten_lower(acc, lit.value, src), lit.value, src),
-                                    false -> acc
-                                }
-                            },
-                            pnode.kind == |sa|::PROP_NODE_LESS_OR_EQUAL && left_is_val -> {
-                                let lit: OptI128 = scalar_int_literal_i128(arena, pnode.b);
-                                match lit.present {
-                                    true -> tighten_upper(acc, lit.value, src),
-                                    false -> acc
-                                }
-                            },
-                            pnode.kind == |sa|::PROP_NODE_LESS_OR_EQUAL && right_is_val -> {
-                                let lit: OptI128 = scalar_int_literal_i128(arena, pnode.a);
-                                match lit.present {
-                                    true -> tighten_lower(acc, lit.value, src),
-                                    false -> acc
-                                }
-                            },
-                            pnode.kind == |sa|::PROP_NODE_LESS_THAN && left_is_val -> {
-                                let lit: OptI128 = scalar_int_literal_i128(arena, pnode.b);
-                                let dec: OptI128 = match lit.present {
-                                    true -> checked_sub_i128(lit.value, 1i128),
-                                    false -> OptI128 { present: false, value: 0i128 }
                                 };
-                                match dec.present {
-                                    true -> tighten_upper(acc, dec.value, src),
-                                    false -> acc
+                                match roff.present {
+                                    true ->
+                                        tighten_upper_shifted(
+                                            tighten_lower_shifted(a1, scalar_lower_bound_i128(arena, pnode.a), roff.value, false, src),
+                                            scalar_upper_bound_i128(arena, pnode.a),
+                                            roff.value,
+                                            false,
+                                            src
+                                        ),
+                                    false -> a1
                                 }
                             },
-                            pnode.kind == |sa|::PROP_NODE_LESS_THAN && right_is_val -> {
-                                let lit: OptI128 = scalar_int_literal_i128(arena, pnode.a);
-                                let inc: OptI128 = match lit.present {
-                                    true -> checked_add_i128(lit.value, 1i128),
-                                    false -> OptI128 { present: false, value: 0i128 }
-                                };
-                                match inc.present {
-                                    true -> tighten_lower(acc, inc.value, src),
+                            pnode.kind == |sa|::PROP_NODE_LESS_OR_EQUAL -> {
+                                let loff: OptI128 = scalar_exact_offset_from(arena, facts, pnode.a, 0u32, true, value_id);
+                                let roff: OptI128 = scalar_exact_offset_from(arena, facts, pnode.b, 0u32, true, value_id);
+                                let a1: ExactInterval = match loff.present {
+                                    true -> tighten_upper_shifted(acc, scalar_upper_bound_i128(arena, pnode.b), loff.value, false, src),
                                     false -> acc
+                                };
+                                match roff.present {
+                                    true -> tighten_lower_shifted(a1, scalar_lower_bound_i128(arena, pnode.a), roff.value, false, src),
+                                    false -> a1
+                                }
+                            },
+                            pnode.kind == |sa|::PROP_NODE_LESS_THAN -> {
+                                let loff: OptI128 = scalar_exact_offset_from(arena, facts, pnode.a, 0u32, true, value_id);
+                                let roff: OptI128 = scalar_exact_offset_from(arena, facts, pnode.b, 0u32, true, value_id);
+                                let a1: ExactInterval = match loff.present {
+                                    true -> tighten_upper_shifted(acc, scalar_upper_bound_i128(arena, pnode.b), loff.value, true, src),
+                                    false -> acc
+                                };
+                                match roff.present {
+                                    true -> tighten_lower_shifted(a1, scalar_lower_bound_i128(arena, pnode.a), roff.value, true, src),
+                                    false -> a1
                                 }
                             },
                             _ -> acc
@@ -1044,40 +1405,54 @@ machine refine_math_direct_facts(
                     true -> {
                         let pnode: |sa|::PropositionNode = prop_looked.node;
                         match {
-                            pnode.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL && pnode.a == math_id -> {
-                                let lit: OptI128 = math_literal_i128(arena, pnode.b);
-                                match lit.present {
-                                    true -> tighten_upper(acc, lit.value, src),
+                            pnode.kind == |sa|::PROP_NODE_MATH_EQUAL -> {
+                                let loff: OptI128 = math_offset_from(arena, pnode.a, math_id);
+                                let roff: OptI128 = math_offset_from(arena, pnode.b, math_id);
+                                let a1: ExactInterval = match loff.present {
+                                    true ->
+                                        tighten_upper_shifted(
+                                            tighten_lower_shifted(acc, math_lower_bound_i128(arena, pnode.b), loff.value, false, src),
+                                            math_upper_bound_i128(arena, pnode.b),
+                                            loff.value,
+                                            false,
+                                            src
+                                        ),
                                     false -> acc
-                                }
-                            },
-                            pnode.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL && pnode.b == math_id -> {
-                                let lit: OptI128 = math_literal_i128(arena, pnode.a);
-                                match lit.present {
-                                    true -> tighten_lower(acc, lit.value, src),
-                                    false -> acc
-                                }
-                            },
-                            pnode.kind == |sa|::PROP_NODE_MATH_LESS_THAN && pnode.a == math_id -> {
-                                let lit: OptI128 = math_literal_i128(arena, pnode.b);
-                                let dec: OptI128 = match lit.present {
-                                    true -> checked_sub_i128(lit.value, 1i128),
-                                    false -> OptI128 { present: false, value: 0i128 }
                                 };
-                                match dec.present {
-                                    true -> tighten_upper(acc, dec.value, src),
-                                    false -> acc
+                                match roff.present {
+                                    true ->
+                                        tighten_upper_shifted(
+                                            tighten_lower_shifted(a1, math_lower_bound_i128(arena, pnode.a), roff.value, false, src),
+                                            math_upper_bound_i128(arena, pnode.a),
+                                            roff.value,
+                                            false,
+                                            src
+                                        ),
+                                    false -> a1
                                 }
                             },
-                            pnode.kind == |sa|::PROP_NODE_MATH_LESS_THAN && pnode.b == math_id -> {
-                                let lit: OptI128 = math_literal_i128(arena, pnode.a);
-                                let inc: OptI128 = match lit.present {
-                                    true -> checked_add_i128(lit.value, 1i128),
-                                    false -> OptI128 { present: false, value: 0i128 }
-                                };
-                                match inc.present {
-                                    true -> tighten_lower(acc, inc.value, src),
+                            pnode.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL -> {
+                                let loff: OptI128 = math_offset_from(arena, pnode.a, math_id);
+                                let roff: OptI128 = math_offset_from(arena, pnode.b, math_id);
+                                let a1: ExactInterval = match loff.present {
+                                    true -> tighten_upper_shifted(acc, math_upper_bound_i128(arena, pnode.b), loff.value, false, src),
                                     false -> acc
+                                };
+                                match roff.present {
+                                    true -> tighten_lower_shifted(a1, math_lower_bound_i128(arena, pnode.a), roff.value, false, src),
+                                    false -> a1
+                                }
+                            },
+                            pnode.kind == |sa|::PROP_NODE_MATH_LESS_THAN -> {
+                                let loff: OptI128 = math_offset_from(arena, pnode.a, math_id);
+                                let roff: OptI128 = math_offset_from(arena, pnode.b, math_id);
+                                let a1: ExactInterval = match loff.present {
+                                    true -> tighten_upper_shifted(acc, math_upper_bound_i128(arena, pnode.b), loff.value, true, src),
+                                    false -> acc
+                                };
+                                match roff.present {
+                                    true -> tighten_lower_shifted(a1, math_lower_bound_i128(arena, pnode.a), roff.value, true, src),
+                                    false -> a1
                                 }
                             },
                             _ -> acc
