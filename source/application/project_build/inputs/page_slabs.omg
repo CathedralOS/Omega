@@ -238,20 +238,39 @@ machine release_prepared_in_place(
     };
 }
 
-// Release Stage 00..04 frontend tables (packed syntax, resolved pages, typed
-// batches, prepared batches, scratch syntax/batches, and decode scratch) while
-// preserving source byte pools and `scratch.sources` for reporting and emission.
+// Once the entry has been loaded, ordinary products check the extracted
+// program. Registered test adapters still need these batches for lowering.
+public machine release_lowering_batches(
+    slabs: @mutable PageStorage
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    release_typed_in_place(@mutable slabs.typed_pages);
+    release_prepared_in_place(@mutable slabs.prepared_pages);
+    release_typed_in_place(@mutable slabs.scratch.saved_types);
+    release_prepared_in_place(@mutable slabs.scratch.saved_facts);
+}
+
+// Entry selection, policy checks and import warnings still read the syntax
+// and bindings. Preserve source pools and scratch.sources for diagnostics.
+public machine release_selection_slabs(
+    slabs: @mutable PageStorage
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |views|::release_parsed_in_place(@mutable slabs.scratch.parsed);
+    release_additional_in_place(@mutable slabs.additional);
+    release_bindings_in_place(@mutable slabs.additional_bindings);
+    |decode|::release_in_place(@mutable slabs.dec_scratch);
+}
+
 public machine release_frontend_slabs(
     slabs: @mutable PageStorage
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    release_additional_in_place(@mutable slabs.additional);
-    release_bindings_in_place(@mutable slabs.additional_bindings);
-    release_typed_in_place(@mutable slabs.typed_pages);
-    release_prepared_in_place(@mutable slabs.prepared_pages);
-    |views|::release_scratch_frontend(@mutable slabs.scratch);
-    |decode|::release_in_place(@mutable slabs.dec_scratch);
+    release_lowering_batches(slabs);
+    release_selection_slabs(slabs);
 }
 
 public machine release_frontend_slabs_if(
