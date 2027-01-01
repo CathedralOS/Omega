@@ -1,0 +1,277 @@
+use workspace_and_validation.omg as pwv;
+
+public trait ProjectWorkspaceAndValidationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    transition (actual == expected) {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition (condition) {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_discover_check_root_positive_and_negative_twins()
+    satisfies ProjectWorkspaceAndValidationTests::run
+    crashes? Trap
+{
+    // Positive: single enclosing regular/symlink build.omg at ancestor index 1.
+    let single_ok: [|pwv|::AncestorBuildProbe; 3] = [
+        |pwv|::AncestorBuildProbe { probe_kind: |pwv|::PROBE_ABSENT },
+        |pwv|::AncestorBuildProbe { probe_kind: |pwv|::PROBE_REGULAR_OR_SYMLINK },
+        |pwv|::AncestorBuildProbe { probe_kind: |pwv|::PROBE_ABSENT }
+    ];
+    let ok_outcome: |pwv|::CheckRootOutcome = |pwv|::discover_enclosing_build_root(@single_ok[..]);
+    assert_eq_u64(ok_outcome.status, |pwv|::STATUS_OK);
+    assert_eq_u64(ok_outcome.selected_index, 1u64);
+    assert_eq_u64(ok_outcome.outer_conflict_index, |pwv|::NONE_INDEX);
+
+    // Negative twin 1: ambiguous nested enclosing build.omg fails closed.
+    let ambiguous: [|pwv|::AncestorBuildProbe; 3] = [
+        |pwv|::AncestorBuildProbe { probe_kind: |pwv|::PROBE_REGULAR_OR_SYMLINK },
+        |pwv|::AncestorBuildProbe { probe_kind: |pwv|::PROBE_ABSENT },
+        |pwv|::AncestorBuildProbe { probe_kind: |pwv|::PROBE_REGULAR_OR_SYMLINK }
+    ];
+    let amb_outcome: |pwv|::CheckRootOutcome = |pwv|::discover_enclosing_build_root(@ambiguous[..]);
+    assert_eq_u64(amb_outcome.status, |pwv|::ERR_AMBIGUOUS_ENCLOSING_ROOT);
+    assert_eq_u64(amb_outcome.selected_index, 0u64);
+    assert_eq_u64(amb_outcome.outer_conflict_index, 2u64);
+
+    // Negative twin 2: non-regular entry (e.g. directory named build.omg) fails closed.
+    let non_reg: [|pwv|::AncestorBuildProbe; 2] = [
+        |pwv|::AncestorBuildProbe { probe_kind: |pwv|::PROBE_NON_REGULAR },
+        |pwv|::AncestorBuildProbe { probe_kind: |pwv|::PROBE_REGULAR_OR_SYMLINK }
+    ];
+    assert_eq_u64(|pwv|::discover_enclosing_build_root(@non_reg[..]).status, |pwv|::ERR_NOT_REGULAR_ENTRY);
+
+    // Negative twin 3: no enclosing build.omg fails closed.
+    let none_found: [|pwv|::AncestorBuildProbe; 2] = [
+        |pwv|::AncestorBuildProbe { probe_kind: |pwv|::PROBE_ABSENT },
+        |pwv|::AncestorBuildProbe { probe_kind: |pwv|::PROBE_ABSENT }
+    ];
+    assert_eq_u64(|pwv|::discover_enclosing_build_root(@none_found[..]).status, |pwv|::ERR_NO_ENCLOSING_BUILD);
+}
+
+public machine test_validate_dependency_subjects_positive_and_negative_twins()
+    satisfies ProjectWorkspaceAndValidationTests::run
+    crashes? Trap
+{
+    let target_profile: u64 = 100u64;
+    let host_profile: u64 = 200u64;
+
+    let subjects: [|pwv|::DependencyValidationSubject; 2] = [
+        |pwv|::DependencyValidationSubject {
+            configuration_id: 10u64,
+            inputs_id: 11u64,
+            purpose: |pwv|::PURPOSE_PRODUCT
+        },
+        |pwv|::DependencyValidationSubject {
+            configuration_id: 20u64,
+            inputs_id: 21u64,
+            purpose: |pwv|::PURPOSE_BUILD
+        }
+    ];
+    mutable suppliers: [|pwv|::SettledBuildSupplier; 2] = [
+        |pwv|::SettledBuildSupplier {
+            configuration_id: 10u64,
+            inputs_id: 11u64,
+            deployment_target_id: target_profile,
+            full_package_ok: true,
+            recheck_settled_ok: true,
+            product_ok: true
+        },
+        |pwv|::SettledBuildSupplier {
+            configuration_id: 20u64,
+            inputs_id: 21u64,
+            deployment_target_id: host_profile,
+            full_package_ok: true,
+            recheck_settled_ok: true,
+            product_ok: true
+        }
+    ];
+
+    // Positive: Product uses target_profile, Build uses host_profile.
+    let ok_res: |pwv|::DependencyValidationOutcome = |pwv|::validate_dependency_subjects(@subjects[..], @suppliers[..], target_profile, host_profile);
+    assert_eq_u64(ok_res.status, |pwv|::STATUS_OK);
+    assert_eq_u64(ok_res.validated_count, 2u64);
+    assert_eq_u64(ok_res.last_deployment_target_id, host_profile);
+
+    // Negative twin 1: lost settled supplier fails closed with ERR_PROJECT_CONFIG_INVALID.
+    suppliers[1u64].inputs_id = 999u64;
+    let lost_res: |pwv|::DependencyValidationOutcome = |pwv|::validate_dependency_subjects(@subjects[..], @suppliers[..], target_profile, host_profile);
+    assert_eq_u64(lost_res.status, |pwv|::ERR_PROJECT_CONFIG_INVALID);
+    assert_eq_u64(lost_res.failed_subject_index, 1u64);
+    suppliers[1u64].inputs_id = 21u64;
+
+    // Negative twin 2: Build dependency checked against target instead of host fails closed.
+    suppliers[1u64].deployment_target_id = target_profile;
+    assert_eq_u64(|pwv|::validate_dependency_subjects(@subjects[..], @suppliers[..], target_profile, host_profile).status, |pwv|::ERR_DEPENDENCY_CHECK_FAILED);
+    suppliers[1u64].deployment_target_id = host_profile;
+
+    // Negative twin 3: settlement recheck failure fails closed.
+    suppliers[0u64].recheck_settled_ok = false;
+    assert_eq_u64(|pwv|::validate_dependency_subjects(@subjects[..], @suppliers[..], target_profile, host_profile).status, |pwv|::ERR_SETTLEMENT_RECHECK_FAILED);
+    suppliers[0u64].recheck_settled_ok = true;
+
+    // Negative twin 4: product check failure fails closed.
+    suppliers[0u64].product_ok = false;
+    assert_eq_u64(|pwv|::validate_dependency_subjects(@subjects[..], @suppliers[..], target_profile, host_profile).status, |pwv|::ERR_PRODUCT_CHECK_FAILED);
+}
+
+public machine test_registration_matching_and_program_grants()
+    satisfies ProjectWorkspaceAndValidationTests::run
+    crashes? Trap
+{
+    let reg: |pwv|::SettledRegistrationRecord = |pwv|::SettledRegistrationRecord {
+        has_network: true,
+        network_grant_id: 77u64,
+        granted_programs_mask: 0x0Fu64,
+        directories_digest: 555u64,
+        has_delegated_filesystem: true,
+        delegated_filesystem_id: 88u64
+    };
+    mutable backing: |pwv|::DependencyBackingRecord = |pwv|::DependencyBackingRecord {
+        has_network: true,
+        network_grant_id: 77u64,
+        programs_mask: 0x0Fu64,
+        directories_digest: 555u64,
+        has_delegated_filesystem: true,
+        delegated_filesystem_id: 88u64
+    };
+
+    assert_true(|pwv|::registration_matches_backing(reg, backing));
+
+    // Distinct live network grant handle fails closed.
+    backing.network_grant_id = 78u64;
+    assert_true(!|pwv|::registration_matches_backing(reg, backing));
+    backing.network_grant_id = 77u64;
+
+    // Missing delegated filesystem fails closed.
+    backing.has_delegated_filesystem = false;
+    assert_true(!|pwv|::registration_matches_backing(reg, backing));
+
+    // Program grants: subset passes, any ungranted program bit fails closed.
+    assert_eq_u64(|pwv|::require_program_grants(0x05u64, 0x0Fu64), |pwv|::STATUS_OK);
+    assert_eq_u64(|pwv|::require_program_grants(0x15u64, 0x0Fu64), |pwv|::ERR_MISSING_PROGRAM_GRANT);
+
+    // Settled source lookup rejects hash collisions when source_id differs.
+    let settled: [|pwv|::SettledSourceKey; 2] = [
+        |pwv|::SettledSourceKey { source_hash: 42u64, source_kind: 1u64, source_id: 100u64 },
+        |pwv|::SettledSourceKey { source_hash: 42u64, source_kind: 1u64, source_id: 200u64 }
+    ];
+    let hit: |pwv|::SettledLookupResult = |pwv|::find_settled_source(
+        @settled[..],
+        |pwv|::SettledSourceKey { source_hash: 42u64, source_kind: 1u64, source_id: 200u64 }
+    );
+    assert_true(hit.found);
+    assert_eq_u64(hit.settled_index, 1u64);
+
+    let miss: |pwv|::SettledLookupResult = |pwv|::find_settled_source(
+        @settled[..],
+        |pwv|::SettledSourceKey { source_hash: 42u64, source_kind: 1u64, source_id: 300u64 }
+    );
+    assert_true(!miss.found);
+}
+
+public machine test_captured_queries_and_sorted_prepared_lookup()
+    satisfies ProjectWorkspaceAndValidationTests::run
+    crashes? Trap
+{
+    assert_eq_u64(|pwv|::check_captured_query_isolation(0u64), |pwv|::STATUS_OK);
+    assert_eq_u64(|pwv|::check_captured_query_isolation(1u64), |pwv|::ERR_ISOLATED_QUERY_OUTSTANDING_REGISTRATIONS);
+
+    let keys: [|pwv|::PreparedRequestKey; 4] = [
+        |pwv|::PreparedRequestKey { purpose: 1u64, ordinal: 0u64 },
+        |pwv|::PreparedRequestKey { purpose: 1u64, ordinal: 3u64 },
+        |pwv|::PreparedRequestKey { purpose: 2u64, ordinal: 1u64 },
+        |pwv|::PreparedRequestKey { purpose: 2u64, ordinal: 5u64 }
+    ];
+
+    let hit_first: |pwv|::PreparedLookupResult = |pwv|::lookup_prepared_request_sorted(@keys[..], 1u64, 0u64);
+    assert_true(hit_first.found);
+    assert_eq_u64(hit_first.index, 0u64);
+
+    let hit_mid: |pwv|::PreparedLookupResult = |pwv|::lookup_prepared_request_sorted(@keys[..], 2u64, 1u64);
+    assert_true(hit_mid.found);
+    assert_eq_u64(hit_mid.index, 2u64);
+
+    let hit_last: |pwv|::PreparedLookupResult = |pwv|::lookup_prepared_request_sorted(@keys[..], 2u64, 5u64);
+    assert_true(hit_last.found);
+    assert_eq_u64(hit_last.index, 3u64);
+
+    let miss_mid: |pwv|::PreparedLookupResult = |pwv|::lookup_prepared_request_sorted(@keys[..], 2u64, 2u64);
+    assert_true(!miss_mid.found);
+    assert_eq_u64(miss_mid.index, 3u64);
+}
+
+public machine test_unique_dependency_aliases_positive_and_negative_twins()
+    satisfies ProjectWorkspaceAndValidationTests::run
+    crashes? Trap
+{
+    let settled_hashes: [u64; 2] = [1001u64, 2002u64];
+
+    // Positive: distinct explicit + settled aliases pass.
+    let distinct: [|pwv|::DependencyAliasEntry; 3] = [
+        |pwv|::DependencyAliasEntry {
+            alias_kind: |pwv|::ALIAS_EXPLICIT,
+            explicit_name_hash: 3003u64,
+            settled_index: 0u64
+        },
+        |pwv|::DependencyAliasEntry {
+            alias_kind: |pwv|::ALIAS_SETTLED,
+            explicit_name_hash: 0u64,
+            settled_index: 0u64
+        },
+        |pwv|::DependencyAliasEntry {
+            alias_kind: |pwv|::ALIAS_SETTLED,
+            explicit_name_hash: 0u64,
+            settled_index: 1u64
+        }
+    ];
+    let ok_res: |pwv|::AliasCheckOutcome = |pwv|::check_unique_dependency_aliases(@distinct[..], @settled_hashes[..]);
+    assert_eq_u64(ok_res.status, |pwv|::STATUS_OK);
+    assert_eq_u64(ok_res.checked_count, 3u64);
+
+    // Negative twin 1: explicit alias collides with settled package name hash.
+    let dup: [|pwv|::DependencyAliasEntry; 2] = [
+        |pwv|::DependencyAliasEntry {
+            alias_kind: |pwv|::ALIAS_SETTLED,
+            explicit_name_hash: 0u64,
+            settled_index: 0u64
+        },
+        |pwv|::DependencyAliasEntry {
+            alias_kind: |pwv|::ALIAS_EXPLICIT,
+            explicit_name_hash: 1001u64,
+            settled_index: 0u64
+        }
+    ];
+    let dup_res: |pwv|::AliasCheckOutcome = |pwv|::check_unique_dependency_aliases(@dup[..], @settled_hashes[..]);
+    assert_eq_u64(dup_res.status, |pwv|::ERR_DUPLICATE_DEPENDENCY_ALIAS);
+    assert_eq_u64(dup_res.first_index, 0u64);
+    assert_eq_u64(dup_res.duplicate_index, 1u64);
+
+    // Negative twin 2: out-of-bounds settled index fails closed.
+    let oob: [|pwv|::DependencyAliasEntry; 1] = [|pwv|::DependencyAliasEntry { alias_kind: |pwv|::ALIAS_SETTLED, explicit_name_hash: 0u64, settled_index: 5u64 }];
+    assert_eq_u64(|pwv|::check_unique_dependency_aliases(@oob[..], @settled_hashes[..]).status, |pwv|::ERR_SETTLED_INDEX_OOB);
+}

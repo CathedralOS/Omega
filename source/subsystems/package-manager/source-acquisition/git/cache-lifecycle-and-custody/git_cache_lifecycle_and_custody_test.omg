@@ -304,3 +304,66 @@ public machine test_quarantine_promotion_gate()
     bad.has_submodule_entries = true;
     assert_eq_u64(|gclc|::verify_quarantine_promotion(bad), |gclc|::QUARANTINE_ERR_FORBIDDEN_ENTRY);
 }
+
+public machine test_retained_snapshot_and_invalidation_custody()
+    satisfies GitCacheLifecycleAndCustodyTests::run
+    crashes? Trap
+{
+    let expected_dir: |gclc|::CapabilityFileIdentity = |gclc|::CapabilityFileIdentity {
+        is_dir: true,
+        is_symlink: false,
+        device_id: 7u64,
+        inode_id: 9001u64
+    };
+    let same_dir: |gclc|::CapabilityFileIdentity = expected_dir;
+    let swapped_dir: |gclc|::CapabilityFileIdentity = |gclc|::CapabilityFileIdentity {
+        is_dir: true,
+        is_symlink: false,
+        device_id: 7u64,
+        inode_id: 9002u64
+    };
+    let symlink_dir: |gclc|::CapabilityFileIdentity = |gclc|::CapabilityFileIdentity {
+        is_dir: true,
+        is_symlink: true,
+        device_id: 7u64,
+        inode_id: 9001u64
+    };
+
+    // Retained identity verification: match passes, inode swap & symlink fail closed.
+    assert_eq_u64(|gclc|::verify_retained_directory_identity(expected_dir, same_dir), |gclc|::STATUS_OK);
+    assert_eq_u64(|gclc|::verify_retained_directory_identity(expected_dir, swapped_dir), |gclc|::ERR_IDENTITY_CHANGED);
+    assert_eq_u64(|gclc|::verify_retained_directory_identity(expected_dir, symlink_dir), |gclc|::ERR_SYMLINK_FORBIDDEN);
+
+    // Snapshot publication: concrete dir -> exists=true, absent -> exists=false, symlink/file/invalid-name -> fail closed.
+    let pub_dir: |gclc|::SnapshotPublicationOutcome = |gclc|::evaluate_snapshot_publication(expected_dir, same_dir, true, |gclc|::NODE_DIR);
+    assert_eq_u64(pub_dir.status, |gclc|::STATUS_OK);
+    assert_eq_bool(pub_dir.exists, true);
+
+    let pub_absent: |gclc|::SnapshotPublicationOutcome = |gclc|::evaluate_snapshot_publication(expected_dir, same_dir, true, |gclc|::NODE_ABSENT);
+    assert_eq_u64(pub_absent.status, |gclc|::STATUS_OK);
+    assert_eq_bool(pub_absent.exists, false);
+
+    assert_eq_u64(|gclc|::evaluate_snapshot_publication(expected_dir, same_dir, true, |gclc|::NODE_SYMLINK).status, |gclc|::ERR_SYMLINK_FORBIDDEN);
+    assert_eq_u64(|gclc|::evaluate_snapshot_publication(expected_dir, same_dir, true, |gclc|::NODE_FILE).status, |gclc|::ERR_NOT_CONCRETE_DIR);
+    assert_eq_u64(|gclc|::evaluate_snapshot_publication(expected_dir, same_dir, false, |gclc|::NODE_DIR).status, |gclc|::ERR_INVALID_CHILD_NAME);
+
+    // Invalidation: OK and NotFound both succeed with parent sync; TOCTOU swap & IO error fail closed.
+    let inv_ok: |gclc|::InvalidationOutcome = |gclc|::plan_cache_entry_invalidation(expected_dir, same_dir, |gclc|::REMOVE_NOT_FOUND);
+    assert_eq_u64(inv_ok.status, |gclc|::STATUS_OK);
+    assert_eq_bool(inv_ok.sync_parent_required, true);
+    assert_eq_u64(|gclc|::plan_cache_entry_invalidation(expected_dir, swapped_dir, |gclc|::REMOVE_OK).status, |gclc|::ERR_IDENTITY_CHANGED);
+    assert_eq_u64(|gclc|::plan_cache_entry_invalidation(expected_dir, same_dir, |gclc|::REMOVE_IO_ERROR).status, |gclc|::ERR_METADATA_REMOVE_FAILED);
+
+    // Incomplete entry discard: present metadata leaves entry intact; absent + custody + identity discards.
+    let keep: |gclc|::DiscardIncompleteOutcome = |gclc|::evaluate_discard_incomplete_entry(true, |gclc|::META_PRESENT, true, true);
+    assert_eq_u64(keep.status, |gclc|::STATUS_OK);
+    assert_eq_bool(keep.discarded, false);
+
+    let discard: |gclc|::DiscardIncompleteOutcome = |gclc|::evaluate_discard_incomplete_entry(true, |gclc|::META_ABSENT, true, true);
+    assert_eq_u64(discard.status, |gclc|::STATUS_OK);
+    assert_eq_bool(discard.discarded, true);
+    assert_eq_bool(discard.sync_parent_required, true);
+
+    assert_eq_u64(|gclc|::evaluate_discard_incomplete_entry(true, |gclc|::META_ABSENT, false, true).status, |gclc|::ERR_CUSTODY_FAILED);
+    assert_eq_u64(|gclc|::evaluate_discard_incomplete_entry(true, |gclc|::META_ABSENT, true, false).status, |gclc|::ERR_IDENTITY_CHANGED);
+}
