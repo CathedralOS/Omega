@@ -33,7 +33,7 @@ use publication/closed_module.omg as closed;
 public const PROOF_LEDGER_REVISION: u32 = 4u32;
 public const PROOF_LEDGER_HEADER_BYTES: u64 = 146u64;
 public const STDLIB_ROW_BYTES: u64 = 128u64;
-const NOMINAL_LOOKUP: u8 = 4u8;
+const NOMINAL_LOOKUP: u8 = 8u8;
 public const MODULAR_BASE_KEY_BYTES: u64 = 64u64;
 
 const MAX_U32_U64: u64 = 4294967295u64;
@@ -492,7 +492,7 @@ public machine inspect_verify_sizes(
                                                 true -> invalid,
                                                 false -> {
                                                     let flag: u8 = after_header[0u64];
-                                                    match (flag & 249u8) != 0u8 {
+                                                    match (flag & 245u8) != 0u8 {
                                                         true -> invalid,
                                                         false -> {
                                                             let after_flag: @[u8] = @after_header[1u64..];
@@ -656,6 +656,97 @@ data ModularColumnLayout [copy] {
     lits_start: u64;
 }
 
+// Exactly one wire page of one-byte machine slots. Only literal digests
+// enter these chains. The first byte selects a bucket, not an identity.
+data LookupPage {
+    heads: [u16; 256];
+    previous: [u16; 256];
+    offsets: [u64; 256];
+}
+
+machine first_lookup(
+    page: @LookupPage,
+    bytes: @[u8],
+    digest: [u8; 32],
+    link: u64
+) -> u64
+    terminates by link
+{
+    let outcome: u64 = match {
+        link == 0u64 -> MAX_U64,
+        link > 256u64 -> 256u64,
+        _ -> {
+            let prior: u64 = link - 1u64;
+            let next: u64 = page.previous[prior] as u64;
+            match {
+                |loading|::bytes32_eq(digest, read_digest32(bytes, page.offsets[prior])) -> prior,
+                next >= link -> 256u64,
+                _ -> first_lookup(page, bytes, digest, next)
+            }
+        }
+    };
+    outcome
+}
+
+machine intern_lookup(
+    page: @mutable LookupPage,
+    bytes: @[u8],
+    digest: [u8; 32],
+    slot: u64,
+    offset: u64
+) -> u64 {
+    let bucket: u64 = digest[0u64] as u64;
+    let local: u64 = slot % 256u64;
+    let prior: u64 = first_lookup(page, bytes, digest, page.heads[bucket] as u64);
+    match prior == MAX_U64 {
+        true -> {
+            page.previous[local] = page.heads[bucket];
+            page.heads[bucket] = (local + 1u64) as u16;
+            page.offsets[local] = offset;
+        },
+        false -> {}
+    };
+    prior
+}
+
+machine begin_lookup_slot(
+    page: @mutable LookupPage,
+    slot: u64
+) {
+    match slot % 256u64 == 0u64 {
+        true -> {
+            mutable empty: [u16; 256];
+            page.heads = empty;
+        },
+        false -> {}
+    };
+}
+
+public machine lookup_kind(
+    tags: @[u8],
+    slot: u64
+) -> u8 {
+    let kind: u8 = match slot / 4u64 < tags.length {
+        true -> (tags[slot / 4u64] >>((slot % 4u64) * 2u64)) & 3u8,
+        false -> 3u8
+    };
+    kind
+}
+
+public machine lookup_target(
+    tags: @[u8],
+    slot: u64,
+    local: u8
+) -> u64 {
+    let base: u64 = slot & 0xffffffffffffff00u64;
+    let target: u64 = base | (local as u64);
+    let result_slot: u64 = match target < slot && lookup_kind(tags, target) == 1u8 {
+        true -> target,
+        false -> MAX_U64
+    };
+    result_slot
+}
+
 // Return the packed body offset relative to the first ABI row. A lookup
 // column must have at least one entry and no bits outside the roster.
 machine modular_body_offset(
@@ -668,11 +759,12 @@ machine modular_body_offset(
         (flag & NOMINAL_LOOKUP) == 0u8 -> count * MODULAR_BASE_KEY_BYTES,
         _ -> {
             let start: u64 = count * MODULAR_BASE_KEY_BYTES;
-            let hashes: u64 = start + (count + 7u64) / 8u64;
+            mutable page: LookupPage;
+            let hashes: u64 = start + (count + 3u64) / 4u64;
             match {
                 count == 0u64 || hashes > columns.length -> MAX_U64,
-                count % 8u64 != 0u64 && hashes > 0u64 && (columns[hashes - 1u64] >>(count % 8u64)) != 0u8 -> MAX_U64,
-                _ -> scan_lookup(columns, start, hashes, count, 0u64, hashes)
+                count % 4u64 != 0u64 && hashes > 0u64 && (columns[hashes - 1u64] >>((count % 4u64) * 2u64)) != 0u8 -> MAX_U64,
+                _ -> scan_lookup(columns, start, hashes, count, 0u64, hashes, @mutable page)
             }
         }
     };
@@ -685,18 +777,29 @@ machine scan_lookup(
     hashes: u64,
     count: u64,
     slot: u64,
-    cursor: u64
+    cursor: u64,
+    page: @mutable LookupPage
 ) -> u64
     requires start <= hashes, hashes <= columns.length, slot <= count, cursor <= columns.length
     terminates by count - slot
 {
+    begin_lookup_slot(page, slot);
+    let tags: @[u8] = @columns[start..hashes];
+    let kind: u8 = lookup_kind(tags, slot);
     let outcome: u64 = match {
         slot == count && cursor == hashes -> MAX_U64,
         slot == count -> cursor,
-        slot / 8u64 >= hashes - start -> MAX_U64,
-        !selected(@columns[start..hashes], slot) -> scan_lookup(columns, start, hashes, count, slot + 1u64, cursor),
-        columns.length - cursor < 32u64 || digest32_is_zero(read_digest32(columns, cursor)) -> MAX_U64,
-        _ -> scan_lookup(columns, start, hashes, count, slot + 1u64, cursor + 32u64)
+        kind == 0u8 -> scan_lookup(columns, start, hashes, count, slot + 1u64, cursor, page),
+        kind == 2u8 && cursor < columns.length && lookup_target(tags, slot, columns[cursor]) < slot ->
+            scan_lookup(columns, start, hashes, count, slot + 1u64, cursor + 1u64, page),
+        kind != 1u8 || columns.length - cursor < 32u64 -> MAX_U64,
+        _ -> {
+            let digest: [u8; 32] = read_digest32(columns, cursor);
+            match digest32_is_zero(digest) || intern_lookup(page, columns, digest, slot, cursor) != MAX_U64 {
+                true -> MAX_U64,
+                false -> scan_lookup(columns, start, hashes, count, slot + 1u64, cursor + 32u64, page)
+            }
+        }
     };
     outcome
 }
@@ -1059,7 +1162,7 @@ public machine unpack_modular_ledger(
                                 true -> invalid,
                                 false -> {
                                     let flag: u8 = after_header[0u64];
-                                    match (flag & 249u8) != 0u8 {
+                                    match (flag & 245u8) != 0u8 {
                                         true -> invalid,
                                         false -> {
                                             let has_lookup: bool8 = (flag & NOMINAL_LOOKUP) != 0u8;
@@ -2770,13 +2873,21 @@ public machine encode_modular_header_and_keys(
                 true -> write_modular_keys(machines, out_suffix, flag_wr.next_pos, 0u64),
                 false -> flag_wr
             };
-            let mask_bytes: u64 = (count + 7u64) / 8u64;
+            let mask_bytes: u64 = (count + 3u64) / 4u64;
             match {
                 !keys_wr.ok || keys_wr.next_pos > out_suffix.length -> fail,
                 !has_ids -> keys_wr,
                 mask_bytes > out_suffix.length - keys_wr.next_pos -> fail,
                 _ -> {
-                    let written: |codec_bytes|::WriteResult = write_lookup(machines, out_suffix, keys_wr.next_pos, keys_wr.next_pos + mask_bytes, 0u64);
+                    mutable page: LookupPage;
+                    let written: |codec_bytes|::WriteResult = write_lookup(
+                        machines,
+                        out_suffix,
+                        keys_wr.next_pos,
+                        keys_wr.next_pos + mask_bytes,
+                        0u64,
+                        @mutable page
+                    );
                     match written.next_pos > out_suffix.length {
                         true -> fail,
                         false -> written
@@ -2810,34 +2921,44 @@ public machine encode_modular_header_and_keys(
         output: @mutable [u8],
         start: u64,
         cursor: u64,
-        slot: u64
+        slot: u64,
+        page: @mutable LookupPage
     ) -> |codec_bytes|::WriteResult
         requires slot <= machines.length
         terminates by machines.length - slot
     {
+        let fail: |codec_bytes|::WriteResult = |codec_bytes|::WriteResult { ok: false, next_pos: 0u64 };
         let outcome: |codec_bytes|::WriteResult = match {
             slot == machines.length -> |codec_bytes|::WriteResult { ok: true, next_pos: cursor },
-            cursor > output.length || start > cursor || slot / 8u64 >= cursor - start -> |codec_bytes|::WriteResult { ok: false, next_pos: 0u64 },
+            cursor > output.length || start > cursor || slot / 4u64 >= cursor - start -> fail,
             _ -> {
-                let offset: u64 = start + slot / 8u64;
+                begin_lookup_slot(page, slot);
+                let offset: u64 = start + slot / 4u64;
                 let digest: [u8; 32] = machines[slot].identity_hash;
-                let prior: u8 = match slot % 8u64 == 0u64 {
+                let prior: u8 = match slot % 4u64 == 0u64 {
                     true -> 0u8,
                     false -> output[offset]
                 };
-                match digest32_is_zero(digest) {
-                    true -> {
-                        output[offset] = prior;
-                        write_lookup(machines, output, start, cursor, slot + 1u64)
-                    },
-                    false -> {
-                        output[offset] = prior | (1u8 << (slot % 8u64));
-                        let written: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(output, cursor, @digest[..]);
-                        match written.ok {
-                            false -> written,
-                            true -> write_lookup(machines, output, start, written.next_pos, slot + 1u64)
-                        }
-                    }
+                let empty: bool8 = digest32_is_zero(digest);
+                let target: u64 = match empty {
+                    true -> MAX_U64,
+                    false -> intern_lookup(page, @output[..], digest, slot, cursor)
+                };
+                let kind: u8 = match {
+                    empty -> 0u8,
+                    target == MAX_U64 -> 1u8,
+                    _ -> 2u8
+                };
+                output[offset] = prior | (kind << ((slot % 4u64) * 2u64));
+                let written: |codec_bytes|::WriteResult = match {
+                    empty -> |codec_bytes|::WriteResult { ok: true, next_pos: cursor },
+                    target == MAX_U64 -> |codec_bytes|::write_bytes(output, cursor, @digest[..]),
+                    target < 256u64 -> |codec_bytes|::write_byte(output, cursor, target as u8),
+                    _ -> fail
+                };
+                match written.ok {
+                    false -> written,
+                    true -> write_lookup(machines, output, start, written.next_pos, slot + 1u64, page)
                 }
             }
         };

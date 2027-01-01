@@ -32,8 +32,8 @@ const MAGIC: &[u8; 8] = b"PSIALN\0\0";
 const REVISION: u32 = 4;
 const STDLIB_ROW_BYTES: usize = 128;
 const MODULAR_BASE_KEY_BYTES: usize = 64;
-// Bit 0 formerly meant interleaved 96-byte rows. It is not a valid flag.
-const NOMINAL_LOOKUP: u8 = 4;
+// Bits 0 and 2 denoted obsolete interleaved and bitmap-only lookups.
+const NOMINAL_LOOKUP: u8 = 8;
 const HEADER_BYTES: usize = 146;
 type Digest = [u8; 32];
 
@@ -59,6 +59,7 @@ pub struct ProofIndex {
     pub body_rev: Vec<Vec<u32>>,
 }
 
+mod nominal;
 mod shared;
 use shared::{LazyPublicationEvidence, Projection, SharedRows, publication_rows};
 
@@ -1782,7 +1783,7 @@ impl ProofLedger {
         let mask_bytes = if identities == 0 {
             0
         } else {
-            count.div_ceil(8)
+            count.div_ceil(4)
         };
         let size = (HEADER_BYTES + 1)
             .checked_add(count.checked_mul(MODULAR_BASE_KEY_BYTES)?)?
@@ -1796,14 +1797,7 @@ impl ProofLedger {
             header.extend_from_slice(&key.content_sha256);
         }
         if identities != 0 {
-            let start = header.len();
-            header.resize(start + mask_bytes, 0);
-            for (slot, key) in self.index.machines.iter().enumerate() {
-                if key.identity_hash != [0; 32] {
-                    header[start + slot / 8] |= 1 << (slot % 8);
-                    header.extend_from_slice(&key.identity_hash);
-                }
-            }
+            nominal::write(&mut header, &self.index.machines);
         }
 
         if !self.blobs.is_valid() {
@@ -2216,20 +2210,7 @@ fn parse_modular_columnar(
         });
     }
     if flags & NOMINAL_LOOKUP != 0 {
-        let mask = cursor.take(count.div_ceil(8)).ok()?;
-        if !mask.iter().any(|byte| *byte != 0)
-            || (!count.is_multiple_of(8) && mask.last()? >> (count % 8) != 0)
-        {
-            return None;
-        }
-        for (slot, machine) in machines.iter_mut().enumerate() {
-            if mask[slot / 8] & (1 << (slot % 8)) != 0 {
-                machine.identity_hash = cursor.array().ok()?;
-                if machine.identity_hash == [0; 32] {
-                    return None;
-                }
-            }
-        }
+        nominal::read(cursor, &mut machines)?;
     }
     let packed_slice = cursor.take(cursor.remaining()).ok()?;
     let mut packed_reader = Reader::new_untracked(packed_slice);
@@ -2665,7 +2646,7 @@ mod tests {
         let flags = prefix.len() + HEADER_BYTES;
         let mask = flags + 1 + 2 * MODULAR_BASE_KEY_BYTES;
         assert_eq!(file[flags], NOMINAL_LOOKUP);
-        assert_eq!(file[mask], 2);
+        assert_eq!(file[mask], 4);
         assert_eq!(
             file[mask + 1..mask + 33],
             ledger.index.machines[1].identity_hash
@@ -2690,7 +2671,9 @@ mod tests {
         for (position, value, length) in [
             (flags, 1, 1),
             (mask, 0, 1),
-            (mask, 130, 1),
+            (flags, 4, 1),
+            (mask, 132, 1),
+            (mask, 12, 1),
             (mask + 1, 0, 32),
         ] {
             let mut damaged = file.clone();

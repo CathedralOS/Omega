@@ -1690,7 +1690,7 @@ machine open_verified_mode_a_from_bytes(
     {
         let spans_mut: @mutable [VerifiedMachineSpan] = |dynamic_buffer|::as_mut_slice::<VerifiedMachineSpan>(spans);
         let mask_bytes: u64 = match has_ids {
-            true -> (info.machine_count + 7u64) / 8u64,
+            true -> (info.machine_count + 3u64) / 4u64,
             false -> 0u64
         };
         let ok: bool8 = match info.keys_start <= artifact.length && info.keys_len <= artifact.length - info.keys_start && mask_bytes <= artifact.length - info.keys_start - info.keys_len
@@ -1730,19 +1730,30 @@ machine open_verified_mode_a_from_bytes(
             true -> true,
             false -> {
                 let count_read: UlebReadU32 = read_uleb128_u32(unpacked, counts_offset);
-                let present: bool8 = slot / 8u64 < lookup.length && |codec_ledger|::selected(lookup, slot);
-                let width: u64 = match present {
-                    true -> 32u64,
-                    false -> 0u64
+                let kind: u8 = match lookup.length == 0u64 {
+                    true -> 0u8,
+                    false -> |codec_ledger|::lookup_kind(lookup, slot)
                 };
-                match !count_read.ok || artifact.length < 64u64 || key_offset > artifact.length - 64u64 || hash_offset > artifact.length || width > artifact.length - hash_offset {
+                let width: u64 = match kind {
+                    0u8 -> 0u64,
+                    1u8 -> 32u64,
+                    2u8 -> 1u64,
+                    _ -> 0u64
+                };
+                let target: u64 = match kind == 2u8 && hash_offset < artifact.length {
+                    true -> |codec_ledger|::lookup_target(lookup, slot, artifact[hash_offset]),
+                    false -> slot
+                };
+                match !count_read.ok || kind > 2u8 || (kind == 2u8 && target >= slot) || artifact.length < 64u64 || key_offset > artifact.length - 64u64
+                        || hash_offset > artifact.length || width > artifact.length - hash_offset {
                     true -> false,
                     false -> {
                         let abi_hash: [u8; 32] = copy_digest32(artifact, key_offset);
                         let content_sha256: [u8; 32] = copy_digest32(artifact, key_offset + 32u64);
-                        let identity_hash: [u8; 32] = match present && artifact.length >= 32u64 && hash_offset <= artifact.length - 32u64 {
-                            true -> copy_digest32(artifact, hash_offset),
-                            false -> zero_digest32()
+                        let identity_hash: [u8; 32] = match {
+                            kind == 1u8 && artifact.length >= 32u64 && hash_offset <= artifact.length - 32u64 -> copy_digest32(artifact, hash_offset),
+                            kind == 2u8 && target < slot && target < out_spans.length -> out_spans[target].identity_hash,
+                            _ -> zero_digest32()
                         };
                         out_spans[slot] = VerifiedMachineSpan {
                             machine_slot: slot as u32,

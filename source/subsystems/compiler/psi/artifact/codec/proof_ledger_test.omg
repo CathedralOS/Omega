@@ -30,11 +30,12 @@ public machine test_sparse_lookup()
     mutable keys: [|ledger|::MachineKey; 9];
     keys[1u64].identity_hash[0u64] = 17u8;
     keys[8u64].identity_hash[0u64] = 23u8;
+    keys[2u64].identity_hash[0u64] = 17u8;
     keys[8u64].abi_hash[0u64] = 31u8;
     mutable offsets: [u32; 10];
     let edges: [u32; 0] = [];
     let seals: [|evidence|::RawSealRecord; 0] = [];
-    mutable output: [u8; 822];
+    mutable output: [u8; 824];
     let zero: [u8; 32] = |loading|::bytes32_zero();
     let module: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity { vocabulary_marker: 143u16, program_fingerprint: zero };
     let written: |bytes|::WriteResult = |ledger|::encode_modular_header_and_keys(
@@ -49,15 +50,20 @@ public machine test_sparse_lookup()
         @seals[..],
         @mutable output[..]
     );
-    check(written.ok && written.next_pos == 789u64);
-    check(output[146u64] == 4u8 && output[659u64] == 31u8);
-    check(output[723u64] == 2u8 && output[724u64] == 1u8);
-    check(output[725u64] == 17u8 && output[757u64] == 23u8);
-    output[789u64] = 1u8;
+    check(written.ok && written.next_pos == 791u64);
+    check(output[146u64] == 8u8 && output[659u64] == 31u8);
+    check(output[723u64] == 36u8 && output[724u64] == 0u8 && output[725u64] == 1u8);
+    check(output[726u64] == 17u8 && output[758u64] == 1u8 && output[759u64] == 23u8);
+    output[791u64] = 1u8;
     check(|ledger|::inspect_verify_sizes(@output[..], 0u64).status == |ledger|::LEDGER_INSPECT_OK);
-    output[724u64] = 3u8;
+    output[725u64] = 5u8;
     check(|ledger|::inspect_verify_sizes(@output[..], 0u64).status == |ledger|::LEDGER_INSPECT_INVALID);
-    output[724u64] = 1u8;
-    output[757u64] = 0u8;
+    output[725u64] = 1u8;
+    output[758u64] = 0u8;
+    check(|ledger|::inspect_verify_sizes(@output[..], 0u64).status == |ledger|::LEDGER_INSPECT_INVALID);
+    output[758u64] = 1u8;
+    output[759u64] = 17u8;
+    check(|ledger|::inspect_verify_sizes(@output[..], 0u64).status == |ledger|::LEDGER_INSPECT_INVALID);
+    output[759u64] = 0u8;
     check(|ledger|::inspect_verify_sizes(@output[..], 0u64).status == |ledger|::LEDGER_INSPECT_INVALID)
 }
