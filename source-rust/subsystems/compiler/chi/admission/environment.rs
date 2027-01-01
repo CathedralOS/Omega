@@ -226,6 +226,36 @@ impl ReceivingEnvironment {
     }
 
     #[inline]
+    pub fn host_type(&self, id: HostTypeId) -> Option<HostType> {
+        self.types.get(id.index()?).copied()
+    }
+
+    #[inline]
+    pub fn nominal_fields(&self, decl: &HostNominalDecl) -> Option<&[HostRecordField]> {
+        decl.fields.checked_slice(&self.nominal_fields)
+    }
+
+    #[inline]
+    pub fn nominal_cases(&self, decl: &HostNominalDecl) -> Option<&[HostSumCase]> {
+        decl.cases.checked_slice(&self.nominal_cases)
+    }
+
+    #[inline]
+    pub fn machine_parameters(&self, decl: &HostMachineDecl) -> Option<&[HostParameter]> {
+        decl.parameters.checked_slice(&self.parameters)
+    }
+
+    #[inline]
+    pub fn machine_reaches(&self, decl: &HostMachineDecl) -> Option<&[ChiStrId]> {
+        decl.reaches.checked_slice(&self.reach_names)
+    }
+
+    #[inline]
+    pub fn machine_crashes(&self, decl: &HostMachineDecl) -> Option<&[ChiCrashCause]> {
+        decl.crashes.checked_slice(&self.crash_causes)
+    }
+
+    #[inline]
     pub fn is_service_admitted(&self, service_name: &str) -> bool {
         self.admitted_services
             .iter()

@@ -63,6 +63,9 @@ build-time-evaluation = { path = "../subsystems/compiler/build/build-time" }
 calling-conventions = { path = "../subsystems/compiler/psi-to-code/targets/calling-conventions" }
 runtime-abi = { path = "../subsystems/compiler/psi-to-code/targets/runtime-abi" }
 mathematical-kernel = { path = "../subsystems/compiler/psi/semantics/proofs/mathematical" }
+chi = { path = "../subsystems/compiler/chi", default-features = false }
+chi-admission = { path = "../subsystems/compiler/chi/admission" }
+chi-wire = { path = "../subsystems/compiler/chi/wire" }
 
 # Preserve target names for test commands and nextest filters across these directories.
 
@@ -705,3 +708,7 @@ path = "tests/native/cross_target_emission_determinism.rs"
 [[test]]
 name = "packed_endian_torture"
 path = "tests/native/packed_endian_torture.rs"
+
+[[test]]
+name = "chi_end_to_end"
+path = "tests/chi_end_to_end.rs"
