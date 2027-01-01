@@ -1912,3 +1912,246 @@ public machine test_match_bool_scrutinee_narrowing_twins()
         }
     };
 }
+
+// Subjectless `match { ... }` negated prior-arm guard narrowing twins
+// (covers exact `discharge/assembly/execute.omg:396-403` pattern):
+// - P1 (mode 0): `match { flag || !(local_row in Row::Register) -> expected, !(local_other_row in Row::Register) -> expected, flag -> local_other_row.view, _ -> local_row.view }` -> ADMITTED.
+// - N1 (mode 1): `match { flag && !(local_row in Row::Register) -> expected, _ -> local_row.view }` -> REFUSED (De Morgan over `&&` is a disjunction, fails closed).
+// - N2 (mode 2): `match { flag -> local_row.view, !(local_row in Row::Register) -> expected, _ -> expected }` -> REFUSED (earlier arm cannot see later negated guard).
+// - N3 (mode 3): `{ _ = match { !(local_row in Row::Register) -> expected, _ -> local_row.view }; local_row.view }` -> REFUSED (negated narrowing does not leak past match exit).
+machine run_subjectless_negated_case(
+    mode: u8
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |resolved_syntax_side_table|::resolved_syntax_side_table_create() {
+        |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = move resolved_init;
+            match |trees|::syntax_tree_tables_create() {
+                |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+                    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+                    crash Trap;
+                },
+                |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+                    mutable tables: |trees|::SyntaxTreeTables = move tables_init;
+                    match |typed_syntax_side_table|::typed_syntax_side_table_create() {
+                        |typed_syntax_side_table|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                            |trees|::syntax_tree_tables_release(move tables);
+                            |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+                            crash Trap;
+                        },
+                        |typed_syntax_side_table|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+                            mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = move typed_init;
+                            match |spelling_pool|::string_pool_create() {
+                                |spelling_pool|::StringPoolCreateOutcome::Failed -> {
+                                    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+                                    |trees|::syntax_tree_tables_release(move tables);
+                                    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+                                    crash Trap;
+                                },
+                                |spelling_pool|::StringPoolCreateOutcome::Ok { pool as source_init } -> {
+                                    mutable source: |spelling_pool|::StringPool = move source_init;
+                                    let empty_pats: |relocation|::PageHandleSpan = |relocation|::PageHandleSpan { .. };
+                                    let no_guard: |relocation|::PageHandle = |relocation|::PageHandle { .. };
+                                    let fx: RowFixture = setup_fixture(@mutable source, @mutable resolved, @mutable typed);
+                                    mutable b: ExprBuilder = ExprBuilder { .. };
+                                    match mode {
+                                        0u8 -> {
+                                            let g0: |relocation|::PageHandle = add_binary(
+                                                @mutable tables,
+                                                @mutable b,
+                                                add_name(@mutable tables, @mutable resolved, @mutable b, fx.local_flag_bool),
+                                                |exprs|::BinaryOperator::Or,
+                                                add_not(
+                                                    @mutable tables,
+                                                    @mutable b,
+                                                    add_membership(
+                                                        @mutable tables,
+                                                        @mutable resolved,
+                                                        @mutable b,
+                                                        add_name(@mutable tables, @mutable resolved, @mutable b, fx.local_row),
+                                                        fx.variant_register
+                                                    )
+                                                )
+                                            );
+                                            let v0: |relocation|::PageHandle = add_name(@mutable tables, @mutable resolved, @mutable b, fx.local_expected_u32);
+                                            let g1: |relocation|::PageHandle = add_not(
+                                                @mutable tables,
+                                                @mutable b,
+                                                add_membership(
+                                                    @mutable tables,
+                                                    @mutable resolved,
+                                                    @mutable b,
+                                                    add_name(@mutable tables, @mutable resolved, @mutable b, fx.local_other_row),
+                                                    fx.variant_register
+                                                )
+                                            );
+                                            let v1: |relocation|::PageHandle = add_name(@mutable tables, @mutable resolved, @mutable b, fx.local_expected_u32);
+                                            let g2: |relocation|::PageHandle = add_name(@mutable tables, @mutable resolved, @mutable b, fx.local_flag_bool);
+                                            let v2: |relocation|::PageHandle = add_member(
+                                                @mutable tables,
+                                                @mutable b,
+                                                add_name(@mutable tables, @mutable resolved, @mutable b, fx.local_other_row),
+                                                31u32,
+                                                35u32
+                                            );
+                                            let v3: |relocation|::PageHandle = add_member(
+                                                @mutable tables,
+                                                @mutable b,
+                                                add_name(@mutable tables, @mutable resolved, @mutable b, fx.local_row),
+                                                31u32,
+                                                35u32
+                                            );
+                                            let a0: u32 = add_arm(@mutable tables, @mutable b, empty_pats, g0, v0);
+                                            _ = add_arm(@mutable tables, @mutable b, empty_pats, g1, v1);
+                                            _ = add_arm(@mutable tables, @mutable b, empty_pats, g2, v2);
+                                            _ = add_arm(@mutable tables, @mutable b, empty_pats, no_guard, v3);
+                                            let m: |relocation|::PageHandle = add_guard_match(@mutable tables, @mutable b, a0, 4u32);
+                                            run_expr(@source, @tables, @resolved, m, @mutable typed);
+                                            assert_ok(|typed_syntax_side_table|::is_ok(@typed));
+                                        },
+                                        1u8 -> {
+                                            let g0: |relocation|::PageHandle = add_binary(
+                                                @mutable tables,
+                                                @mutable b,
+                                                add_name(@mutable tables, @mutable resolved, @mutable b, fx.local_flag_bool),
+                                                |exprs|::BinaryOperator::And,
+                                                add_not(
+                                                    @mutable tables,
+                                                    @mutable b,
+                                                    add_membership(
+                                                        @mutable tables,
+                                                        @mutable resolved,
+                                                        @mutable b,
+                                                        add_name(@mutable tables, @mutable resolved, @mutable b, fx.local_row),
+                                                        fx.variant_register
+                                                    )
+                                                )
+                                            );
+                                            let v0: |relocation|::PageHandle = add_name(@mutable tables, @mutable resolved, @mutable b, fx.local_expected_u32);
+                                            let v1: |relocation|::PageHandle = add_member(
+                                                @mutable tables,
+                                                @mutable b,
+                                                add_name(@mutable tables, @mutable resolved, @mutable b, fx.local_row),
+                                                31u32,
+                                                35u32
+                                            );
+                                            let a0: u32 = add_arm(@mutable tables, @mutable b, empty_pats, g0, v0);
+                                            _ = add_arm(@mutable tables, @mutable b, empty_pats, no_guard, v1);
+                                            let m: |relocation|::PageHandle = add_guard_match(@mutable tables, @mutable b, a0, 2u32);
+                                            run_expr(@source, @tables, @resolved, m, @mutable typed);
+                                            assert_ok(!|typed_syntax_side_table|::is_ok(@typed) && typed.refusal.kind == |typed_syntax_side_table|::TYPE_REFUSAL_UNKNOWN_FIELD);
+                                        },
+                                        2u8 -> {
+                                            let g0: |relocation|::PageHandle = add_name(@mutable tables, @mutable resolved, @mutable b, fx.local_flag_bool);
+                                            let v0: |relocation|::PageHandle = add_member(
+                                                @mutable tables,
+                                                @mutable b,
+                                                add_name(@mutable tables, @mutable resolved, @mutable b, fx.local_row),
+                                                31u32,
+                                                35u32
+                                            );
+                                            let g1: |relocation|::PageHandle = add_not(
+                                                @mutable tables,
+                                                @mutable b,
+                                                add_membership(
+                                                    @mutable tables,
+                                                    @mutable resolved,
+                                                    @mutable b,
+                                                    add_name(@mutable tables, @mutable resolved, @mutable b, fx.local_row),
+                                                    fx.variant_register
+                                                )
+                                            );
+                                            let v1: |relocation|::PageHandle = add_name(@mutable tables, @mutable resolved, @mutable b, fx.local_expected_u32);
+                                            let v2: |relocation|::PageHandle = add_name(@mutable tables, @mutable resolved, @mutable b, fx.local_expected_u32);
+                                            let a0: u32 = add_arm(@mutable tables, @mutable b, empty_pats, g0, v0);
+                                            _ = add_arm(@mutable tables, @mutable b, empty_pats, g1, v1);
+                                            _ = add_arm(@mutable tables, @mutable b, empty_pats, no_guard, v2);
+                                            let m: |relocation|::PageHandle = add_guard_match(@mutable tables, @mutable b, a0, 3u32);
+                                            run_expr(@source, @tables, @resolved, m, @mutable typed);
+                                            assert_ok(!|typed_syntax_side_table|::is_ok(@typed) && typed.refusal.kind == |typed_syntax_side_table|::TYPE_REFUSAL_UNKNOWN_FIELD);
+                                        },
+                                        _ -> {
+                                            let g0: |relocation|::PageHandle = add_not(
+                                                @mutable tables,
+                                                @mutable b,
+                                                add_membership(
+                                                    @mutable tables,
+                                                    @mutable resolved,
+                                                    @mutable b,
+                                                    add_name(@mutable tables, @mutable resolved, @mutable b, fx.local_row),
+                                                    fx.variant_register
+                                                )
+                                            );
+                                            let v0: |relocation|::PageHandle = add_name(@mutable tables, @mutable resolved, @mutable b, fx.local_expected_u32);
+                                            let v1: |relocation|::PageHandle = add_member(
+                                                @mutable tables,
+                                                @mutable b,
+                                                add_name(@mutable tables, @mutable resolved, @mutable b, fx.local_row),
+                                                31u32,
+                                                35u32
+                                            );
+                                            let a0: u32 = add_arm(@mutable tables, @mutable b, empty_pats, g0, v0);
+                                            _ = add_arm(@mutable tables, @mutable b, empty_pats, no_guard, v1);
+                                            let m: |relocation|::PageHandle = add_guard_match(@mutable tables, @mutable b, a0, 2u32);
+                                            let after: |relocation|::PageHandle = add_member(
+                                                @mutable tables,
+                                                @mutable b,
+                                                add_name(@mutable tables, @mutable resolved, @mutable b, fx.local_row),
+                                                31u32,
+                                                35u32
+                                            );
+                                            let blk: |relocation|::PageHandle = add_expr_stmt_block(@mutable tables, @mutable b, m, after);
+                                            run_expr(@source, @tables, @resolved, blk, @mutable typed);
+                                            assert_ok(!|typed_syntax_side_table|::is_ok(@typed) && typed.refusal.kind == |typed_syntax_side_table|::TYPE_REFUSAL_UNKNOWN_FIELD);
+                                        }
+                                    };
+                                    |spelling_pool|::string_pool_release(move source);
+                                    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+                                    |trees|::syntax_tree_tables_release(move tables);
+                                    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+                                }
+                            };
+                        }
+                    };
+                }
+            };
+        }
+    };
+}
+
+public machine test_subjectless_match_negated_guard_positive()
+    satisfies WcS03GuardNarrowTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    run_subjectless_negated_case(0u8);
+}
+
+public machine test_subjectless_match_negated_guard_conjunction_negative()
+    satisfies WcS03GuardNarrowTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    run_subjectless_negated_case(1u8);
+}
+
+public machine test_subjectless_match_negated_guard_earlier_arm_negative()
+    satisfies WcS03GuardNarrowTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    run_subjectless_negated_case(2u8);
+}
+
+public machine test_subjectless_match_negated_guard_exit_leak_negative()
+    satisfies WcS03GuardNarrowTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    run_subjectless_negated_case(3u8);
+}

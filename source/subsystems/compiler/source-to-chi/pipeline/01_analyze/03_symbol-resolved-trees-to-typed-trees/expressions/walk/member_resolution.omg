@@ -695,6 +695,142 @@ public data VariantNarrowInline [copy] {
     frame_count: u64;
 }
 
+// Return true when `!(handle)` can establish at least one variant membership
+// narrowing via De Morgan over builtin `||` and builtin `!`.
+// Fails closed on conjunctions (`&&`), positive memberships, and all other forms.
+machine has_negated_variant_membership_candidate(
+    table: @|exprs|::ExpressionTable,
+    handle: |relocation|::PageHandle
+) -> bool8 {
+    let outcome: bool8 = match handle.arena_index == 0u32 {
+        true -> false,
+        false -> {
+            let fast_slot: u64 = (handle.arena_index - 1u32) as u64;
+            match fast_slot < table.count && fast_slot < table.nodes.length {
+                false -> false,
+                true ->
+                    match |exprs|::expr_nodes_get(table, fast_slot) {
+                        |exprs|::ExpressionNode::Unary { expression } ->
+                            match expression.operator {
+                                |exprs|::UnaryOperator::LogicalNot -> has_variant_membership_candidate(table, expression.operand),
+                                |exprs|::UnaryOperator::BitwiseNot -> false,
+                                |exprs|::UnaryOperator::Dereference -> false
+                            },
+                        |exprs|::ExpressionNode::Binary { expression } ->
+                            match expression.operator in |exprs|::BinaryOperator::Or && !expression.negation {
+                                false -> false,
+                                true ->
+                                    match |dynamic_buffer|::allocate_zeroed::<|relocation|::PageHandle>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as overflow_buf } -> {
+                                            mutable work_state: ConjunctionWorkInline = ConjunctionWorkInline { .. };
+                                            mutable overflow_items: |dynamic_buffer|::DynamicBuffer<|relocation|::PageHandle> = move overflow_buf;
+                                            _ = push_conjunction_handle(@mutable work_state, @mutable overflow_items, expression.right);
+                                            _ = push_conjunction_handle(@mutable work_state, @mutable overflow_items, expression.left);
+                                            let found: bool8 = scan_negated(table, @mutable work_state, @mutable overflow_items, table.count);
+                                            |dynamic_buffer|::release::<|relocation|::PageHandle>(move overflow_items);
+                                            found
+                                        }
+                                    }
+                            },
+                        |exprs|::ExpressionNode::Name { .. } -> false,
+                        |exprs|::ExpressionNode::Integer { .. } -> false,
+                        |exprs|::ExpressionNode::Float { .. } -> false,
+                        |exprs|::ExpressionNode::UndeterminedNaN { .. } -> false,
+                        |exprs|::ExpressionNode::String { .. } -> false,
+                        |exprs|::ExpressionNode::Boolean { .. } -> false,
+                        |exprs|::ExpressionNode::Borrow { .. } -> false,
+                        |exprs|::ExpressionNode::Cast { .. } -> false,
+                        |exprs|::ExpressionNode::Call { .. } -> false,
+                        |exprs|::ExpressionNode::Member { .. } -> false,
+                        |exprs|::ExpressionNode::StructLiteral { .. } -> false,
+                        |exprs|::ExpressionNode::Indexed { .. } -> false,
+                        |exprs|::ExpressionNode::ArrayLiteral { .. } -> false,
+                        |exprs|::ExpressionNode::Range { .. } -> false,
+                        |exprs|::ExpressionNode::Membership { .. } -> false,
+                        |exprs|::ExpressionNode::Block { .. } -> false,
+                        |exprs|::ExpressionNode::Match { .. } -> false,
+                        |exprs|::ExpressionNode::RequirementBinding { .. } -> false,
+                        |exprs|::ExpressionNode::ZeroValue { .. } -> false,
+                        |exprs|::ExpressionNode::TypeExpression { .. } -> false,
+                        |exprs|::ExpressionNode::SavedSubject { .. } -> false
+                    }
+            }
+        }
+    };
+    outcome
+
+    machine scan_negated(
+        table: @|exprs|::ExpressionTable,
+        work_state: @mutable ConjunctionWorkInline,
+        overflow_items: @mutable |dynamic_buffer|::DynamicBuffer<|relocation|::PageHandle>,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 || work_state.count == 0u64 {
+            true -> false,
+            false -> {
+                let current: |relocation|::PageHandle = pop_conjunction_handle(work_state, overflow_items);
+                let found: bool8 = match current.arena_index == 0u32 {
+                    true -> false,
+                    false -> {
+                        let slot: u64 = (current.arena_index - 1u32) as u64;
+                        match slot < table.count && slot < table.nodes.length {
+                            false -> false,
+                            true ->
+                                match |exprs|::expr_nodes_get(table, slot) {
+                                    |exprs|::ExpressionNode::Unary { expression } ->
+                                        match expression.operator {
+                                            |exprs|::UnaryOperator::LogicalNot -> has_variant_membership_candidate(table, expression.operand),
+                                            |exprs|::UnaryOperator::BitwiseNot -> false,
+                                            |exprs|::UnaryOperator::Dereference -> false
+                                        },
+                                    |exprs|::ExpressionNode::Binary { expression } -> {
+                                        match expression.operator in |exprs|::BinaryOperator::Or && !expression.negation {
+                                            true -> {
+                                                _ = push_conjunction_handle(work_state, overflow_items, expression.right);
+                                                _ = push_conjunction_handle(work_state, overflow_items, expression.left);
+                                            },
+                                            false -> {}
+                                        };
+                                        false
+                                    },
+                                    |exprs|::ExpressionNode::Name { .. } -> false,
+                                    |exprs|::ExpressionNode::Integer { .. } -> false,
+                                    |exprs|::ExpressionNode::Float { .. } -> false,
+                                    |exprs|::ExpressionNode::UndeterminedNaN { .. } -> false,
+                                    |exprs|::ExpressionNode::String { .. } -> false,
+                                    |exprs|::ExpressionNode::Boolean { .. } -> false,
+                                    |exprs|::ExpressionNode::Borrow { .. } -> false,
+                                    |exprs|::ExpressionNode::Cast { .. } -> false,
+                                    |exprs|::ExpressionNode::Call { .. } -> false,
+                                    |exprs|::ExpressionNode::Member { .. } -> false,
+                                    |exprs|::ExpressionNode::StructLiteral { .. } -> false,
+                                    |exprs|::ExpressionNode::Indexed { .. } -> false,
+                                    |exprs|::ExpressionNode::ArrayLiteral { .. } -> false,
+                                    |exprs|::ExpressionNode::Range { .. } -> false,
+                                    |exprs|::ExpressionNode::Membership { .. } -> false,
+                                    |exprs|::ExpressionNode::Block { .. } -> false,
+                                    |exprs|::ExpressionNode::Match { .. } -> false,
+                                    |exprs|::ExpressionNode::RequirementBinding { .. } -> false,
+                                    |exprs|::ExpressionNode::ZeroValue { .. } -> false,
+                                    |exprs|::ExpressionNode::TypeExpression { .. } -> false,
+                                    |exprs|::ExpressionNode::SavedSubject { .. } -> false
+                                }
+                        }
+                    }
+                };
+                match found {
+                    true -> true,
+                    false -> scan_negated(table, work_state, overflow_items, remaining - 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
 machine push_narrow_frame(
     state: @mutable VariantNarrowInline,
     overflow_frames: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
@@ -1275,6 +1411,156 @@ machine push_guard_narrowings(
     overflow_frames: @mutable |dynamic_buffer|::DynamicBuffer<u64>
 ) {
     push_narrow_frame(narrow_state, overflow_frames, typed);
+    collect_positive_guard_narrowings(tables, resolved, typed, guard_handle, narrow_state, overflow_entries);
+}
+
+// Always opens a narrowing frame so every WORK_NARROW_PUSH_NEGATED_GUARD pairs
+// 1:1 with WORK_NARROW_POP. Applies sound De Morgan rules for `!(guard_handle)`:
+// - `!(A || B)` => `!A` and `!B` (builtin `||` only)
+// - `!(!inner)` => positive `inner` (builtin `!` only)
+// Fails closed on conjunctions (`&&`), overloaded operators, and all other forms.
+machine push_negated_guard_narrowings(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    guard_handle: |relocation|::PageHandle,
+    narrow_state: @mutable VariantNarrowInline,
+    overflow_entries: @mutable |dynamic_buffer|::DynamicBuffer<VariantNarrowEntry>,
+    overflow_frames: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+) {
+    push_narrow_frame(narrow_state, overflow_frames, typed);
+    match guard_handle.arena_index != 0u32 && |typed_syntax_side_table|::is_ok(typed) {
+        false -> {},
+        true ->
+            match |dynamic_buffer|::allocate_zeroed::<|relocation|::PageHandle>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed ->
+                    |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as overflow_buf } -> {
+                    mutable work_state: ConjunctionWorkInline = ConjunctionWorkInline { .. };
+                    mutable overflow_items: |dynamic_buffer|::DynamicBuffer<|relocation|::PageHandle> = move overflow_buf;
+                    match push_conjunction_handle(@mutable work_state, @mutable overflow_items, guard_handle) {
+                        true ->
+                            collect_negated(
+                                tables,
+                                resolved,
+                                typed,
+                                @mutable work_state,
+                                @mutable overflow_items,
+                                tables.expressions.count,
+                                narrow_state,
+                                overflow_entries
+                            ),
+                        false -> |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32)
+                    };
+                    |dynamic_buffer|::release::<|relocation|::PageHandle>(move overflow_items);
+                }
+            }
+    };
+
+    machine collect_negated(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+        work_state: @mutable ConjunctionWorkInline,
+        overflow_items: @mutable |dynamic_buffer|::DynamicBuffer<|relocation|::PageHandle>,
+        remaining: u64,
+        narrow_state: @mutable VariantNarrowInline,
+        overflow_entries: @mutable |dynamic_buffer|::DynamicBuffer<VariantNarrowEntry>
+    )
+        terminates by remaining
+    {
+        match remaining == 0u64 || work_state.count == 0u64 || !|typed_syntax_side_table|::is_ok(typed) {
+            true -> {},
+            false -> {
+                let current: |relocation|::PageHandle = pop_conjunction_handle(work_state, overflow_items);
+                match current.arena_index > 0u32 {
+                    false -> {},
+                    true -> {
+                        let slot: u64 = (current.arena_index - 1u32) as u64;
+                        match slot < tables.expressions.count && slot < tables.expressions.nodes.length {
+                            false -> {},
+                            true ->
+                                match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                                    |exprs|::ExpressionNode::Unary { expression } ->
+                                        match expression.operator {
+                                            |exprs|::UnaryOperator::LogicalNot ->
+                                                match slot < resolved.expr_syms.length && |resolved_syntax_side_table|::expr_syms_get(resolved, slot) == |resolved_syntax_side_table|::SYMBOL_NONE {
+                                                    true ->
+                                                        collect_positive_guard_narrowings(
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            expression.operand,
+                                                            narrow_state,
+                                                            overflow_entries
+                                                        ),
+                                                    false -> {}
+                                                },
+                                            |exprs|::UnaryOperator::BitwiseNot -> {},
+                                            |exprs|::UnaryOperator::Dereference -> {}
+                                        },
+                                    |exprs|::ExpressionNode::Binary { expression } ->
+                                        match expression.operator in |exprs|::BinaryOperator::Or && !expression.negation && slot < resolved.expr_syms.length
+                                                && |resolved_syntax_side_table|::expr_syms_get(resolved, slot) == |resolved_syntax_side_table|::SYMBOL_NONE {
+                                            true -> {
+                                                match push_conjunction_handle(work_state, overflow_items, expression.right) && push_conjunction_handle(
+                                                        work_state,
+                                                        overflow_items,
+                                                        expression.left
+                                                    ) {
+                                                    true -> {},
+                                                    false ->
+                                                        |typed_syntax_side_table|::record_refusal(
+                                                            typed,
+                                                            |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY,
+                                                            0u64,
+                                                            0u64,
+                                                            0u32,
+                                                            0u32
+                                                        )
+                                                };
+                                            },
+                                            false -> {}
+                                        },
+                                    |exprs|::ExpressionNode::Name { .. } -> {},
+                                    |exprs|::ExpressionNode::Integer { .. } -> {},
+                                    |exprs|::ExpressionNode::Float { .. } -> {},
+                                    |exprs|::ExpressionNode::UndeterminedNaN { .. } -> {},
+                                    |exprs|::ExpressionNode::String { .. } -> {},
+                                    |exprs|::ExpressionNode::Boolean { .. } -> {},
+                                    |exprs|::ExpressionNode::Borrow { .. } -> {},
+                                    |exprs|::ExpressionNode::Cast { .. } -> {},
+                                    |exprs|::ExpressionNode::Call { .. } -> {},
+                                    |exprs|::ExpressionNode::Member { .. } -> {},
+                                    |exprs|::ExpressionNode::StructLiteral { .. } -> {},
+                                    |exprs|::ExpressionNode::Indexed { .. } -> {},
+                                    |exprs|::ExpressionNode::ArrayLiteral { .. } -> {},
+                                    |exprs|::ExpressionNode::Range { .. } -> {},
+                                    |exprs|::ExpressionNode::Membership { .. } -> {},
+                                    |exprs|::ExpressionNode::Block { .. } -> {},
+                                    |exprs|::ExpressionNode::Match { .. } -> {},
+                                    |exprs|::ExpressionNode::RequirementBinding { .. } -> {},
+                                    |exprs|::ExpressionNode::ZeroValue { .. } -> {},
+                                    |exprs|::ExpressionNode::TypeExpression { .. } -> {},
+                                    |exprs|::ExpressionNode::SavedSubject { .. } -> {}
+                                }
+                        };
+                    }
+                };
+                collect_negated(tables, resolved, typed, work_state, overflow_items, remaining - 1u64, narrow_state, overflow_entries)
+            }
+        };
+    }
+}
+
+machine collect_positive_guard_narrowings(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    guard_handle: |relocation|::PageHandle,
+    narrow_state: @mutable VariantNarrowInline,
+    overflow_entries: @mutable |dynamic_buffer|::DynamicBuffer<VariantNarrowEntry>
+) {
     match guard_handle.arena_index != 0u32 && |typed_syntax_side_table|::is_ok(typed) {
         false -> {},
         true ->

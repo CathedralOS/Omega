@@ -862,6 +862,7 @@ machine schedule_call(
 const WORK_NARROW_PUSH_GUARD: u8 = 19u8;
 const WORK_NARROW_PUSH_PATTERN: u8 = 20u8;
 const WORK_NARROW_POP: u8 = 21u8;
+const WORK_NARROW_PUSH_NEGATED_GUARD: u8 = 23u8;
 
 machine drain_expr_worklist(
     source: @|spelling_pool|::StringPool,
@@ -1517,6 +1518,16 @@ machine drain_expr_worklist_loop(
                                 TypeWorkKind::CheckBool -> check_bool_condition(tables, resolved, work.handle, typed),
                                 TypeWorkKind::NarrowPushGuard ->
                                     |members|::push_guard_narrowings(tables, resolved, typed, work.handle, narrow_state, overflow_entries, overflow_frames),
+                                TypeWorkKind::NarrowPushNegatedGuard ->
+                                    |members|::push_negated_guard_narrowings(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        work.handle,
+                                        narrow_state,
+                                        overflow_entries,
+                                        overflow_frames
+                                    ),
                                 TypeWorkKind::NarrowPushPattern ->
                                     |members|::push_pattern_narrowing(
                                         tables,
@@ -1753,6 +1764,7 @@ data TypeWorkKind [copy] {
     case CheckBool;
     case CheckSubject;
     case NarrowPushGuard;
+    case NarrowPushNegatedGuard;
     case NarrowPushPattern;
     case NarrowPop;
     case Other;
@@ -1778,6 +1790,7 @@ machine decode_type_work_kind(
         kind == |work|::WORK_CHECK_SUBJECT -> TypeWorkKind::CheckSubject,
         kind == |work|::WORK_CHECK_BOOL -> TypeWorkKind::CheckBool,
         kind == WORK_NARROW_PUSH_GUARD -> TypeWorkKind::NarrowPushGuard,
+        kind == WORK_NARROW_PUSH_NEGATED_GUARD -> TypeWorkKind::NarrowPushNegatedGuard,
         kind == WORK_NARROW_PUSH_PATTERN -> TypeWorkKind::NarrowPushPattern,
         kind == WORK_NARROW_POP -> TypeWorkKind::NarrowPop,
         _ -> TypeWorkKind::Other
@@ -2403,7 +2416,8 @@ machine match_arm_needs_narrowing(
     subjects: |relocation|::PageHandleSpan,
     arm: |exprs|::TableMatchArm
 ) -> bool8 {
-    let guard_needs: bool8 = arm.guard.arena_index != 0u32 && |members|::has_variant_membership_candidate(@tables.expressions, arm.guard);
+    let guard_needs: bool8 = arm.guard.arena_index != 0u32 && (|members|::has_variant_membership_candidate(@tables.expressions, arm.guard) || (subjects.count == 0u32
+        && arm.patterns.count == 0u32 && |members|::has_negated_variant_membership_candidate(@tables.expressions, arm.guard)));
     transition guard_needs {
         true -> true,
         false -> patterns_need_narrowing(tables, resolved, false, subjects, arm.patterns, arm.patterns.count)
@@ -2489,7 +2503,19 @@ machine push_match_children_narrowed(
     match valid_arms && any_match_arm_needs_narrowing(tables, resolved, match_expression.subjects, first_arm - 1u64, 0u64, arm_count) {
         false -> |work|::push_match_children(tables, match_expression, expected, stack, typed),
         true -> {
-            push_arms(tables, resolved, match_expression.subjects, first_arm - 1u64, 0u64, arm_count, expected, stack, typed);
+            let has_prior_negated: bool8 = match_expression.subjects.count == 0u32 && arm_count > 1u64 && any_arm_has_negated_guard(
+                tables,
+                first_arm - 1u64,
+                0u64,
+                arm_count - 1u64
+            );
+            match has_prior_negated {
+                true -> {
+                    push_negated_arm_pops(tables, first_arm - 1u64, 0u64, arm_count - 1u64, stack, typed);
+                    push_subjectless_arms_in_order(tables, first_arm - 1u64, arm_count, arm_count, expected, stack, typed);
+                },
+                false -> push_arms(tables, resolved, match_expression.subjects, first_arm - 1u64, 0u64, arm_count, expected, stack, typed)
+            };
             let subjects: |relocation|::PageHandleSpan = match_expression.subjects;
             let first_subject: u64 = subjects.start.arena_index as u64;
             let subject_count: u64 = subjects.count as u64;
@@ -2555,6 +2581,97 @@ machine push_match_children_narrowed(
                 };
                 push_patterns_narrowed(tables, resolved, false, subjects, arm.patterns, arm.patterns.count, stack, typed);
                 push_arms(tables, resolved, subjects, base, offset + 1u64, count, expected, stack, typed)
+            },
+            false -> {}
+        };
+    }
+
+    machine any_arm_has_negated_guard(
+        tables: @|trees|::SyntaxTreeTables,
+        base: u64,
+        offset: u64,
+        limit: u64
+    ) -> bool8
+        requires offset <= limit && base <= tables.expressions.arms.length && limit <= tables.expressions.arms.length - base
+        terminates by limit - offset
+    {
+        let outcome: bool8 = match offset < limit {
+            false -> false,
+            true -> {
+                let arm: |exprs|::TableMatchArm = |exprs|::expr_arms_get(@tables.expressions, base + offset);
+                match arm.patterns.count == 0u32 && arm.guard.arena_index != 0u32 && |members|::has_negated_variant_membership_candidate(
+                        @tables.expressions,
+                        arm.guard
+                    ) {
+                    true -> true,
+                    false -> any_arm_has_negated_guard(tables, base, offset + 1u64, limit)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine push_negated_arm_pops(
+        tables: @|trees|::SyntaxTreeTables,
+        base: u64,
+        offset: u64,
+        limit: u64,
+        stack: @mutable |work|::ExprWorkStack,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+    )
+        requires offset <= limit && base <= tables.expressions.arms.length && limit <= tables.expressions.arms.length - base
+        terminates by limit - offset
+    {
+        match offset < limit && |typed_syntax_side_table|::is_ok(typed) {
+            true -> {
+                let arm: |exprs|::TableMatchArm = |exprs|::expr_arms_get(@tables.expressions, base + offset);
+                match arm.patterns.count == 0u32 && arm.guard.arena_index != 0u32 && |members|::has_negated_variant_membership_candidate(
+                        @tables.expressions,
+                        arm.guard
+                    ) {
+                    true -> |work|::push_expr_work(stack, WORK_NARROW_POP, arm.guard, 0u32, 0u32, typed),
+                    false -> {}
+                };
+                push_negated_arm_pops(tables, base, offset + 1u64, limit, stack, typed)
+            },
+            false -> {}
+        };
+    }
+
+    machine push_subjectless_arms_in_order(
+        tables: @|trees|::SyntaxTreeTables,
+        base: u64,
+        remaining: u64,
+        count: u64,
+        expected: u32,
+        stack: @mutable |work|::ExprWorkStack,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+    )
+        requires remaining <= count && base <= tables.expressions.arms.length && count <= tables.expressions.arms.length - base
+        terminates by remaining
+    {
+        match remaining > 0u64 && |typed_syntax_side_table|::is_ok(typed) {
+            true -> {
+                let offset: u64 = remaining - 1u64;
+                let arm: |exprs|::TableMatchArm = |exprs|::expr_arms_get(@tables.expressions, base + offset);
+                let has_negated_after: bool8 = offset + 1u64 < count && arm.patterns.count == 0u32 && arm.guard.arena_index != 0u32 && |members|::has_negated_variant_membership_candidate(
+                    @tables.expressions,
+                    arm.guard
+                );
+                match has_negated_after {
+                    true -> |work|::push_expr_work(stack, WORK_NARROW_PUSH_NEGATED_GUARD, arm.guard, 0u32, 0u32, typed),
+                    false -> {}
+                };
+                let narrow_guard: bool8 = arm.guard.arena_index != 0u32 && |members|::has_variant_membership_candidate(@tables.expressions, arm.guard);
+                let frame_handle: |relocation|::PageHandle = match narrow_guard {
+                    true -> arm.guard,
+                    false -> |relocation|::PageHandle { .. }
+                };
+                |work|::push_expr_work(stack, WORK_NARROW_POP, frame_handle, 0u32, 0u32, typed);
+                |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, arm.value, expected, 0u32, typed);
+                |work|::push_expr_work(stack, WORK_NARROW_PUSH_GUARD, frame_handle, 0u32, 0u32, typed);
+                |work|::push_condition(arm.guard, stack, typed);
+                push_subjectless_arms_in_order(tables, base, offset, count, expected, stack, typed)
             },
             false -> {}
         };
