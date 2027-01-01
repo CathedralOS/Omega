@@ -919,7 +919,7 @@ public machine encode_wasm_op(
             let type_result: |leb128|::EncodeResult = encode_u32_after(out_bytes, tag_result, operation.imm_u32);
             encode_u32_after(out_bytes, type_result, (operation.imm_u64 & 0xFFFFFFFFu64) as u32)
         },
-        (operation.kind == |atomics_and_memory64|::OP_PREFIXED) || (operation.kind == |atomics_and_memory64|::OP_MEMORY_COPY) ->
+        (operation.kind == |atomics_and_memory64|::OP_PREFIXED) || (operation.kind == |atomics_and_memory64|::OP_MEMORY_COPY) || (operation.kind == |atomics_and_memory64|::OP_MEMORY_FILL) ->
             encode_prefixed_op(out_bytes, start_cursor, operation),
         _ -> |leb128|::EncodeResult {
                 status: CODEC_ERR_INVALID_ENCODING,
