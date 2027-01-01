@@ -6960,10 +6960,10 @@ public machine main() -> bool8 {
 
 #[test]
 fn synthetic_conformance_body_resolves_nested_generic_boundary_calls() {
-    use prepared_typed_trees_to_lowered_program::{
-        SideTableEntryScope, SideTableLoweringInput, SideTableLoweringRequest,
-        lower_side_table_compilation,
+    use crate::driver::frontend_pipeline::{
+        SideTableLoweringRequest, lower_side_table_compilation,
     };
+    use prepared_typed_trees_to_chi::{SideTableEntryScope, SideTableLoweringInput};
     use syntax_trees::item::Item;
 
     let run_with_provider_conformance = |source_text: &str| {
@@ -9863,8 +9863,8 @@ fn recursive_runtime_parameter_still_requires_finite_storage() {
         &typed.typed,
     );
     use terminal_check_tables::{Construct, RefusalReason, RefusalSite};
-    let Err(refusal) = prepared_typed_trees_to_lowered_program::lower_side_table_compilation(
-        prepared_typed_trees_to_lowered_program::SideTableLoweringInput {
+    let Err(refusal) = crate::driver::frontend_pipeline::lower_side_table_compilation(
+        prepared_typed_trees_to_chi::SideTableLoweringInput {
             syntax: &typed.ast,
             dense_index: &typed.dense_index,
             resolved: &typed.resolved,
@@ -9872,7 +9872,7 @@ fn recursive_runtime_parameter_still_requires_finite_storage() {
             prepared: &prepared,
             entry_specialization: None,
         },
-        prepared_typed_trees_to_lowered_program::SideTableLoweringRequest {
+        crate::driver::frontend_pipeline::SideTableLoweringRequest {
             collect_mathematics: true,
             ..Default::default()
         },

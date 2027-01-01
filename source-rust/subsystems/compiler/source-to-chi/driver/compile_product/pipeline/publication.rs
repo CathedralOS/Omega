@@ -136,7 +136,12 @@ impl DependencyAdmissionInputs<'_> {
         )> = self
             .lowered_requirements
             .iter()
-            .map(|row| (row.requirement.owner, row.boundary))
+            .filter_map(|row| {
+                Some((
+                    symbol_resolved_trees::side_table::SymbolId::new(row.requirement.owner_symbol)?,
+                    row.boundary,
+                ))
+            })
             .collect();
         req_by_owner.sort_unstable_by_key(|&(owner, _)| owner);
         let imported_calls = if self.reach_policy.edges.is_empty() {

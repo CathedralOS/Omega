@@ -19,7 +19,7 @@ pub(crate) struct BuildPrelude {
     node_count: u64,
     declarations: symbol_resolved_trees_to_typed_trees::BuildTypeDeclarations,
     prepared: typed_trees_to_prepared_typed_trees::PreparedBuildPrelude,
-    lowered_declarations: Option<prepared_typed_trees_to_lowered_program::BuildPreludeDeclarations>,
+    lowered_declarations: Option<prepared_typed_trees_to_chi::BuildPreludeDeclarations>,
 }
 
 // Count new slots at the stage that creates them. Lowering still sees the
@@ -45,7 +45,7 @@ fn type_counts(program: &TypedSyntaxProgram, base: Option<&BuildPrelude>) -> Bou
 impl BuildPrelude {
     pub(super) fn lowered_declarations(
         &self,
-    ) -> Option<&prepared_typed_trees_to_lowered_program::BuildPreludeDeclarations> {
+    ) -> Option<&prepared_typed_trees_to_chi::BuildPreludeDeclarations> {
         self.lowered_declarations.as_ref()
     }
 
@@ -124,13 +124,12 @@ impl BuildPrelude {
         if !prepared.is_ok() {
             return None;
         }
-        let lowered_declarations =
-            prepared_typed_trees_to_lowered_program::BuildPreludeDeclarations::prepare(
-                &program.ast,
-                &program.dense_index,
-                &program.resolved,
-                &program.typed,
-            );
+        let lowered_declarations = prepared_typed_trees_to_chi::BuildPreludeDeclarations::prepare(
+            &program.ast,
+            &program.dense_index,
+            &program.resolved,
+            &program.typed,
+        );
         Some(Self {
             fingerprint,
             files,

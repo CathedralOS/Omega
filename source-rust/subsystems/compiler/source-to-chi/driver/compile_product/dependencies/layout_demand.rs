@@ -324,7 +324,7 @@ pub(in super::super) fn collect_demanded_layout_storage_types_for_scope(
     prepared: &PreparedSideTable,
     roots: LayoutRoots<'_>,
     scope_providers: &[SideTableProviderSelection],
-    prepared_provider_selections: &[prepared_typed_trees_to_lowered_program::side_table_lowering::PreparedProviderSelection],
+    prepared_provider_selections: &[prepared_typed_trees_to_chi::side_table_lowering::PreparedProviderSelection],
     scope_target: Option<&str>,
 ) -> Vec<crate::compile_time_invocations::DemandedLayoutStorage> {
     if typed.resolved.layout_storage_symbols.is_empty() {
@@ -348,7 +348,7 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
     shared: &LayoutDemandShared<'_>,
     roots: LayoutRoots<'_>,
     scope_providers: &[SideTableProviderSelection],
-    prepared_provider_selections: &[prepared_typed_trees_to_lowered_program::side_table_lowering::PreparedProviderSelection],
+    prepared_provider_selections: &[prepared_typed_trees_to_chi::side_table_lowering::PreparedProviderSelection],
     scope_target: Option<&str>,
 ) -> Vec<crate::compile_time_invocations::DemandedLayoutStorage> {
     use crate::compile_time_invocations::DemandedLayoutStorage;

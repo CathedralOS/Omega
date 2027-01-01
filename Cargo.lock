@@ -340,6 +340,7 @@ dependencies = [
  "artifacts",
  "build-model",
  "checked-program",
+ "chi-to-lowered-program",
  "declaration-scope",
  "diagnostics",
  "language-core",
@@ -347,7 +348,7 @@ dependencies = [
  "lowered-source-publication",
  "numerics",
  "optimization",
- "prepared-typed-trees-to-lowered-program",
+ "prepared-typed-trees-to-chi",
  "psi-authorization",
  "psi-provider-selections",
  "psi-publication-records",
@@ -387,6 +388,74 @@ dependencies = [
 ]
 
 [[package]]
+name = "chi-internal"
+version = "0.1.0"
+dependencies = [
+ "access-admission",
+ "access-vocabulary",
+ "application-identity",
+ "arena",
+ "bignum",
+ "diagnostics",
+ "language-core",
+ "layout-plans",
+ "lowered-source-publication",
+ "mathematical-kernel",
+ "numeric-literals",
+ "numerics",
+ "proof-admission",
+ "proof-applications",
+ "schema-reflection",
+ "semantic-vocabulary",
+ "service-surface",
+ "source-declarations",
+ "source-provenance",
+ "source-text",
+ "symbols",
+ "terminal-check-tables",
+ "terminal-codec",
+ "terminal-psi",
+ "terminal-semantics",
+ "wire",
+ "worker-budget",
+]
+
+[[package]]
+name = "chi-to-lowered-program"
+version = "0.1.0"
+dependencies = [
+ "access-admission",
+ "access-vocabulary",
+ "application-identity",
+ "arena",
+ "bignum",
+ "chi-internal",
+ "diagnostics",
+ "language-core",
+ "layout-plans",
+ "lowered-source-publication",
+ "mathematical-kernel",
+ "numeric-literals",
+ "numerics",
+ "proof-admission",
+ "proof-applications",
+ "schema-reflection",
+ "semantic-vocabulary",
+ "service-surface",
+ "source-admission",
+ "source-declarations",
+ "source-provenance",
+ "source-text",
+ "symbols",
+ "terminal-check-tables",
+ "terminal-codec",
+ "terminal-psi",
+ "terminal-semantics",
+ "wire",
+ "worker-budget",
+]
+
+[[package]]
 name = "chi-to-psi"
 version = "0.1.0"
 dependencies = [
@@ -394,6 +463,8 @@ dependencies = [
  "checked-program-to-psi",
  "chi",
  "chi-admission",
+ "chi-internal",
+ "chi-to-lowered-program",
  "chi-wire",
  "lowered-program-to-checked-program",
  "lowered-source-publication",
@@ -938,6 +1009,7 @@ dependencies = [
  "build-model",
  "bundled-declarations",
  "checked-program",
+ "chi-to-lowered-program",
  "diagnostics",
  "language-core",
  "mathematical-kernel",
@@ -945,7 +1017,7 @@ dependencies = [
  "numerics",
  "optimization",
  "prepared-source",
- "prepared-typed-trees-to-lowered-program",
+ "prepared-typed-trees-to-chi",
  "proof-admission",
  "psi-authorization",
  "psi-provider-selections",
@@ -1661,7 +1733,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "prepared-typed-trees-to-lowered-program"
+name = "prepared-typed-trees-to-chi"
 version = "0.1.0"
 dependencies = [
  "access-admission",
@@ -1670,6 +1742,8 @@ dependencies = [
  "arena",
  "bignum",
  "bundled-declarations",
+ "chi-internal",
+ "chi-to-lowered-program",
  "diagnostics",
  "language-core",
  "layout-plans",
@@ -2541,6 +2615,8 @@ dependencies = [
  "build-time-evaluation",
  "bundled-declarations",
  "checked-program-to-psi",
+ "chi-internal",
+ "chi-to-lowered-program",
  "closed-predicates",
  "declaration-scope",
  "diagnostics",
@@ -2553,7 +2629,7 @@ dependencies = [
  "numerics",
  "optimization",
  "prepared-source",
- "prepared-typed-trees-to-lowered-program",
+ "prepared-typed-trees-to-chi",
  "proof-admission",
  "provider-choice-inputs",
  "psi-authorization",
@@ -3161,6 +3237,7 @@ dependencies = [
 name = "terminal-runtime"
 version = "0.1.0"
 dependencies = [
+ "access-admission",
  "access-vocabulary",
  "application-identity",
  "bounded-process",

@@ -38,7 +38,49 @@
 
 // Crate-wide aliases for sibling stages and the shared test fixtures.
 #[cfg(test)]
-use prepared_typed_trees_to_lowered_program as lowering;
+mod lowering {
+    pub use chi_internal::handoff::SideTableLoweredOutput;
+    pub use chi_to_lowered_program::{
+        SideTableFinishExtractedOptions, SideTableFinishRequest,
+        finish_extracted_side_table_bodies, finish_lowered_side_table_compilation,
+        lower_extracted_declaration_forms,
+    };
+    pub use prepared_typed_trees_to_chi::{
+        SideTableEntryScope, SideTableExtractRequest as SideTableLoweringRequest,
+        SideTableLoweringInput, SideTableTarget, build_source_origin_map,
+        extract_side_table_bodies, extract_side_table_declaration_forms,
+    };
+
+    pub fn lower_side_table_compilation(
+        input: SideTableLoweringInput<'_>,
+        request: SideTableLoweringRequest<'_>,
+    ) -> terminal_check_tables::Checked<SideTableLoweredOutput> {
+        let origin_map = request.sources.map(build_source_origin_map);
+        let extracted = extract_side_table_bodies(input, &request)?;
+        let bodies = finish_extracted_side_table_bodies(
+            extracted,
+            SideTableFinishExtractedOptions {
+                sources: origin_map.as_ref(),
+                finished_storage: None,
+            },
+        )?;
+        finish_lowered_side_table_compilation(
+            bodies,
+            SideTableFinishRequest {
+                sources: origin_map.as_ref(),
+                finished_storage: None,
+            },
+        )
+    }
+
+    pub fn lower_side_table_declaration_forms(
+        input: SideTableLoweringInput<'_>,
+        target: SideTableTarget<'_>,
+    ) -> terminal_check_tables::Checked<Vec<terminal_check_tables::compilation::GenericForms>> {
+        let forms = extract_side_table_declaration_forms(input, target)?;
+        lower_extracted_declaration_forms(forms)
+    }
+}
 #[cfg(test)]
 use source_lexer as lexing;
 #[cfg(test)]

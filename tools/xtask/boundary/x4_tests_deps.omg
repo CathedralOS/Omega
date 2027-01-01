@@ -87,7 +87,7 @@ public machine test_deps_native_driver_stages()
     check_forbidden_case(|native_stages|::driver(), |paths|::native_stage_at(3u64), false, false, true);
     check_forbidden_case(|native_stages|::image_emission(), |native_stages|::encoding_and_layout(), false, false, false);
     check_forbidden_case(|native_stages|::encoding_and_layout(), |paths|::native_stage_at(3u64), false, false, false);
-    check_forbidden_case(|paths|::psi_stage_at(7u64), |paths|::source_provider_publication(), false, false, true);
+    check_forbidden_case(|paths|::psi_stage_at(8u64), |paths|::source_provider_publication(), false, false, true);
     check_forbidden_case(|paths|::native_provider_demand(), |paths|::source_provider_publication(), false, false, true);
     check_forbidden_case(|paths|::package_manager(), |paths|::source_provider_publication(), false, false, false);
     check_forbidden_case(|paths|::native_stage_at(0u64), |paths|::source_provider_publication(), false, false, false);
@@ -98,7 +98,7 @@ public machine test_deps_native_driver_stages()
         false,
         false
     );
-    check_forbidden_case("source-rust/subsystems/compiler/build/inputs", |paths|::psi_stage_at(7u64), false, false, false);
+    check_forbidden_case("source-rust/subsystems/compiler/build/inputs", |paths|::psi_stage_at(8u64), false, false, false);
     check_forbidden_case("source-rust/subsystems/compiler/build/inputs", |paths|::native_stage_at(0u64), false, false, false);
     check_forbidden_case(|native_stages|::encoding_and_layout(), |paths|::native_stage_at(1u64), false, false, false);
     check_forbidden_case(|native_stages|::encoding_and_layout(), |paths|::native_stage_at(1u64), false, true, false);
@@ -195,7 +195,7 @@ public machine run_external_source_reader_test()
     let syntax_index: u64 = |x4_tests_helpers|::add_package_checked(@mutable metadata, "source-syntax", |paths|::text_reader());
     |x4_tests_helpers|::add_dependency_checked(@mutable metadata, syntax_index, "run-lexer", |paths|::psi_stage_at(0u64), false, false);
     |x4_tests_helpers|::add_dependency_checked(@mutable metadata, syntax_index, "run-parser", |paths|::psi_stage_at(1u64), false, false);
-    |x4_tests_helpers|::add_dependency_checked(@mutable metadata, syntax_index, "run-checker", |paths|::psi_stage_at(6u64), false, false);
+    |x4_tests_helpers|::add_dependency_checked(@mutable metadata, syntax_index, "run-checker", |paths|::psi_stage_at(7u64), false, false);
 
     |x4_tests_helpers|::insert_package_with_dependency(
         @mutable metadata,
@@ -237,7 +237,7 @@ public machine run_external_source_reader_test()
         @violations,
         "neighbor -> source-syntax"
     ) == 1u64 && |x4_tests_helpers|::violations_count_matching(@violations, "source-syntax -> 01_lowered-program-to-checked-program") == 1u64
-        && |x4_tests_helpers|::violations_count_matching(@violations, "source-record -> 05_prepared-typed-trees-to-lowered-program") == 1u64;
+        && |x4_tests_helpers|::violations_count_matching(@violations, "source-record -> 05_prepared-typed-trees-to-chi") == 1u64;
     |text_list|::text_list_release(move violations);
     |dependencies|::metadata_release(move metadata);
     |x4_tests_helpers|::require_true(has_all);

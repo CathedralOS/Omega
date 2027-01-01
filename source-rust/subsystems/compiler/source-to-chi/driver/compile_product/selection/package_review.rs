@@ -50,8 +50,7 @@ pub struct AmbiguousRootItem;
 pub struct PackageDeclarations {
     pub syntax: symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
     pub bodies: Vec<(u32, semantic_vocabulary::MachineId)>,
-    pub indexed_helpers:
-        Vec<prepared_typed_trees_to_lowered_program::side_table_lowering::IndexedHelper>,
+    pub indexed_helpers: Vec<prepared_typed_trees_to_chi::side_table_lowering::IndexedHelper>,
     pub erased_private_machines: Vec<u32>,
     pub service_owners: Vec<Option<u32>>,
     index: PackageDeclarationIndex,
@@ -61,9 +60,7 @@ impl PackageDeclarations {
     pub fn new(
         syntax: symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
         bodies: Vec<(u32, semantic_vocabulary::MachineId)>,
-        indexed_helpers: Vec<
-            prepared_typed_trees_to_lowered_program::side_table_lowering::IndexedHelper,
-        >,
+        indexed_helpers: Vec<prepared_typed_trees_to_chi::side_table_lowering::IndexedHelper>,
         erased_private_machines: Vec<u32>,
         service_owners: Vec<Option<u32>>,
     ) -> Self {

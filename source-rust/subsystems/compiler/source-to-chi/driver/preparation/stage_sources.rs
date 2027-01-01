@@ -382,8 +382,7 @@ impl SourcePreparation {
 #[derive(Clone)]
 pub struct SourceFrontends {
     build: Arc<std::sync::RwLock<Box<[Arc<super::compile_build::BuildPrelude>]>>>,
-    pub(super) finished_prelude_storage:
-        Arc<prepared_typed_trees_to_lowered_program::FinishedPreludeStorageLedger>,
+    pub(super) finished_prelude_storage: Arc<chi_to_lowered_program::FinishedPreludeStorageLedger>,
     pub(super) verified_preludes: Arc<lowered_program_to_checked_program::VerifiedBuildPreludes>,
 }
 
@@ -392,7 +391,7 @@ impl Default for SourceFrontends {
         Self {
             build: Arc::new(std::sync::RwLock::new(Box::new([]))),
             finished_prelude_storage: Arc::new(
-                prepared_typed_trees_to_lowered_program::FinishedPreludeStorageLedger::new(),
+                chi_to_lowered_program::FinishedPreludeStorageLedger::new(),
             ),
             verified_preludes: Arc::new(
                 lowered_program_to_checked_program::VerifiedBuildPreludes::default(),
@@ -444,7 +443,7 @@ impl SourceFrontends {
 
     pub(crate) fn finished_prelude_storage(
         &self,
-    ) -> &prepared_typed_trees_to_lowered_program::FinishedPreludeStorageLedger {
+    ) -> &chi_to_lowered_program::FinishedPreludeStorageLedger {
         &self.finished_prelude_storage
     }
 

@@ -228,8 +228,8 @@ public machine issuer_stage_at(
     reaches none
 {
     transition index {
-        0u64 -> 5u64,
-        1u64 -> 6u64,
+        0u64 -> 6u64,
+        1u64 -> 7u64,
         _ -> 0u64
     }
 }
@@ -325,13 +325,13 @@ public machine source_representation_stage(
             |support|::IndexLookup::Found { index: 2u64 },
         |support|::under(path, "source-rust/subsystems/compiler/source-to-chi/representations/typed-trees") -> |support|::IndexLookup::Found { index: 3u64 },
         |support|::under(path, "source-rust/subsystems/compiler/source-to-chi/representations/prepared-source") -> |support|::IndexLookup::Found { index: 4u64 },
-        |support|::under(path, "source-rust/subsystems/compiler/chi-to-psi/representations/lowered-program") || |support|::under(path, "source-rust/subsystems/compiler/chi-to-psi/representations/lowered-source-publication") ->
+        |support|::under(path, "source-rust/subsystems/compiler/chi/internal") || |support|::under(path, "source-rust/subsystems/compiler/chi-to-psi/representations/lowered-program") || |support|::under(path, "source-rust/subsystems/compiler/chi-to-psi/representations/lowered-source-publication") ->
             |support|::IndexLookup::Found { index: 5u64 },
-        |support|::under(path, "source-rust/subsystems/compiler/chi-to-psi/representations/checked-program") -> |support|::IndexLookup::Found { index: 6u64 },
+        |support|::under(path, "source-rust/subsystems/compiler/chi-to-psi/representations/checked-program") -> |support|::IndexLookup::Found { index: 7u64 },
         |support|::under(path, |paths|::source_provider_publication()) || |support|::under(path, "source-rust/subsystems/compiler/chi-to-psi/representations/provider-choice-inputs") ->
-            |support|::IndexLookup::Found { index: 7u64 },
-        |support|::under(path, "source-rust/subsystems/compiler/chi-to-psi/representations/evaluation-receipts") || |support|::under(path, "source-rust/subsystems/compiler/chi-to-psi/representations/retained-product-selections") ->
             |support|::IndexLookup::Found { index: 8u64 },
+        |support|::under(path, "source-rust/subsystems/compiler/chi-to-psi/representations/evaluation-receipts") || |support|::under(path, "source-rust/subsystems/compiler/chi-to-psi/representations/retained-product-selections") ->
+            |support|::IndexLookup::Found { index: 9u64 },
         _ -> |support|::IndexLookup::Missing
     };
     outcome
@@ -365,8 +365,23 @@ public machine forbidden_frontend(
         "source-rust/subsystems/compiler/chi-to-psi/representations/evaluation-receipts",
         "source-rust/subsystems/compiler/chi-to-psi/representations/retained-product-selections"
     ];
-    let late_source_owner: bool8 = |support|::under(start, |paths|::psi_stage_at(6u64)) || |support|::under(start, lowered) || |support|::under(start, checked)
+    let late_source_owner: bool8 = |support|::under(start, |paths|::psi_stage_at(7u64)) || |support|::under(start, lowered) || |support|::under(start, checked)
         || |support|::under(start, |paths|::source_provider_publication());
+    let chi_side_owner: bool8 = |support|::under(start, "source-rust/subsystems/compiler/chi") || |support|::under(start, |paths|::chi_to_psi_root());
+    let chi_stage_or_internal_owner: bool8 = |support|::under(start, "source-rust/subsystems/compiler/chi") || |support|::under(
+        start,
+        chi_to_psi_pipeline_root()
+    );
+    let chi_forbidden_frontend_dep: bool8 = |byte_buffer|::bytes_equal(dependency, tokens) || |support|::under(dependency, syntax) || |byte_buffer|::bytes_equal(
+        dependency,
+        resolved
+    ) || |support|::under(dependency, "source-rust/subsystems/compiler/source-to-chi/representations/typed-trees") || |support|::under(
+        dependency,
+        "source-rust/subsystems/compiler/source-to-chi/representations/prepared-source"
+    ) || (chi_stage_or_internal_owner && (|support|::under(dependency, symbol_table) || |support|::under(
+        dependency,
+        "source-rust/subsystems/compiler/source-to-chi/representations/source-files/bundled-declarations"
+    )));
     let outcome: bool8 = match {
         links_another_source_stage(start, dependency) -> true,
         |byte_buffer|::bytes_equal(start, |paths|::text_reader()) ->
@@ -376,6 +391,7 @@ public machine forbidden_frontend(
                 |support|::IndexLookup::Found { index as _ } -> true,
                 |support|::IndexLookup::Missing -> false
             },
+        chi_side_owner && chi_forbidden_frontend_dep -> true,
         late_source_owner && !|support|::under(dependency, start) && |support|::under_any(dependency, @source_level_reps[..]) -> true,
         _ -> check_representation_stage_order(start, dependency, tokens, syntax, resolved, declarations, symbol_table)
     };
@@ -1000,12 +1016,12 @@ public machine violations_in_memory(
         owner_index: u64,
         target_violations: @mutable |text_list|::TextList
     )
-        requires owner_index <= 13u64
-        terminates by 13u64 - owner_index
+        requires owner_index <= 14u64
+        terminates by 14u64 - owner_index
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
     {
-        let owners: [@[u8]; 13] = [
+        let owners: [@[u8]; 14] = [
             |paths|::native_stage_at(0u64),
             |paths|::native_stage_at(1u64),
             |paths|::native_stage_at(2u64),
@@ -1018,9 +1034,10 @@ public machine violations_in_memory(
             |paths|::psi_stage_at(4u64),
             |paths|::psi_stage_at(5u64),
             |paths|::psi_stage_at(6u64),
-            |paths|::psi_stage_at(7u64)
+            |paths|::psi_stage_at(7u64),
+            |paths|::psi_stage_at(8u64)
         ];
-        match owner_index < 13u64 {
+        match owner_index < 14u64 {
             false -> {},
             true -> {
                 let required_root: @[u8] = owners[owner_index];
@@ -1033,7 +1050,7 @@ public machine violations_in_memory(
                 };
             }
         };
-        transition owner_index < 13u64 {
+        transition owner_index < 14u64 {
             false -> {},
             true -> check_required_pipeline_owners(cargo_metadata, owner_index + 1u64, target_violations)
         }
@@ -1129,7 +1146,7 @@ public machine violations_in_memory(
                     |paths|::native_provider_runtime_root()
                 );
                 let is_representation: bool8 = |support|::under(start, representation_root_at(0u64)) || |support|::under(start, representation_root_at(1u64))
-                    || |support|::under(start, representation_root_at(2u64));
+                    || |support|::under(start, representation_root_at(2u64)) || |support|::under(start, "source-rust/subsystems/compiler/chi/internal");
                 let is_frontend: bool8 = |byte_buffer|::bytes_equal(start, |paths|::frontend_at(0u64)) || |byte_buffer|::bytes_equal(
                     start,
                     |paths|::frontend_at(1u64)

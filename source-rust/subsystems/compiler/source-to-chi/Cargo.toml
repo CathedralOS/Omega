@@ -9,8 +9,9 @@ path = "source_to_chi.rs"
 
 [features]
 test-support = [
+    "chi-to-lowered-program/test-support",
     "lowered-program-to-checked-program/test-support",
-    "prepared-typed-trees-to-lowered-program/test-support",
+    "prepared-typed-trees-to-chi/test-support",
 ]
 
 [dependencies]
@@ -32,8 +33,10 @@ declaration-scope = { path = "../foundation/declaration-scope" }
 source-files = { path = "representations/source-files" }
 bundled-declarations = { path = "representations/source-files/bundled-declarations" }
 checked-program-to-psi = { path = "../chi-to-psi/pipeline/02_publish/02_checked-program-to-psi", default-features = false }
+chi-internal = { path = "../chi/internal" }
+chi-to-lowered-program = { path = "../chi-to-psi/pipeline/00_lower/00_chi-to-lowered-program" }
 lowered-program-to-checked-program = { path = "../chi-to-psi/pipeline/01_check/01_lowered-program-to-checked-program" }
-prepared-typed-trees-to-lowered-program = { path = "pipeline/02_lower/05_prepared-typed-trees-to-lowered-program" }
+prepared-typed-trees-to-chi = { path = "pipeline/02_extract/05_prepared-typed-trees-to-chi" }
 typed-trees-to-prepared-typed-trees = { path = "pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees" }
 symbol-resolved-trees-to-typed-trees = { path = "pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees" }
 syntax-trees-to-symbol-resolved-trees = { path = "pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees" }
@@ -76,8 +79,9 @@ tokens = { path = "representations/tokens" }
 
 [dev-dependencies]
 proof-admission = { path = "../psi/semantics/proofs/bounded" }
+chi-to-lowered-program = { path = "../chi-to-psi/pipeline/00_lower/00_chi-to-lowered-program", features = ["test-support"] }
 lowered-program-to-checked-program = { path = "../chi-to-psi/pipeline/01_check/01_lowered-program-to-checked-program", features = ["test-support"] }
-prepared-typed-trees-to-lowered-program = { path = "pipeline/02_lower/05_prepared-typed-trees-to-lowered-program", features = ["test-support"] }
+prepared-typed-trees-to-chi = { path = "pipeline/02_extract/05_prepared-typed-trees-to-chi", features = ["test-support"] }
 
 [[bench]]
 name = "lexing_lexer_timing"

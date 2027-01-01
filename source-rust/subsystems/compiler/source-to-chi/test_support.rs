@@ -1,7 +1,8 @@
 // Re-exports raw stage crates and fixture helpers so tests can build and inspect
 // intermediate representations directly.
+pub use chi_to_lowered_program as lowering;
 pub use lowered_program_to_checked_program as checking;
-pub use prepared_typed_trees_to_lowered_program as lowering;
+pub use prepared_typed_trees_to_chi as extraction;
 pub use source_lexer as lexing;
 pub use source_parser as parsing;
 pub use symbol_resolved_trees_to_typed_trees as typing;

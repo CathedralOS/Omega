@@ -1093,7 +1093,7 @@ fn type_is_unrestricted_const_carrier(context: &SideTableContext<'_>, type_id: T
 
 type ConstantProviderPlan = (
     Vec<(u32, bool)>,
-    Vec<prepared_typed_trees_to_lowered_program::side_table_lowering::PreparedProviderSelection>,
+    Vec<prepared_typed_trees_to_chi::side_table_lowering::PreparedProviderSelection>,
 );
 
 struct BoundaryMemberLookup<'a> {
@@ -1115,8 +1115,8 @@ fn collect_constant_provider_plan(
     constant_symbol: u32,
     provider_inputs: ConstantProviderInputs<'_>,
 ) -> Result<Option<ConstantProviderPlan>, Vec<Diagnostic>> {
-    use prepared_typed_trees_to_lowered_program::side_table_lowering::{
-        DeclaredBoundaryMethod, PreparedProviderSelection,
+    use prepared_typed_trees_to_chi::side_table_lowering::{
+        DeclaredBoundaryMethod, DeclaredBoundaryMethodExt, PreparedProviderSelection,
     };
     use semantic_vocabulary::source_selections::CompositionMode;
     use syntax_trees::expression::ExpressionNode;

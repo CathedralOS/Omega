@@ -2,12 +2,17 @@
 // joins, loops, calls, reclassifications, release isolation, erased proofs,
 // post-check optimization preservation, and direct Stage 06 tamper rejection.
 
+use chi_to_lowered_program::{
+    SideTableFinishExtractedOptions, SideTableFinishRequest, finish_extracted_side_table_bodies,
+    finish_lowered_side_table_compilation,
+};
 use lowered_program_to_checked_program::{
     AdvisoryRequest, ProofWorkPolicy, PublicationJudgmentRequest, judge_publication,
 };
 use optimization::PsiOptimizationSelections;
-use prepared_typed_trees_to_lowered_program::{
-    SideTableLoweringInput, SideTableLoweringRequest, lower_side_table_compilation,
+use prepared_typed_trees_to_chi::{
+    SideTableExtractRequest as SideTableLoweringRequest, SideTableLoweringInput,
+    build_source_origin_map, extract_side_table_bodies,
 };
 use semantic_vocabulary::{PackageKeyIdentity, ScalarSecrecy};
 use source_admission::{SourceOrigin, SourceResolutionStratum};
@@ -25,6 +30,28 @@ use terminal_check_tables::compilation::{PreparedCompilation, TerminalCompilatio
 use terminal_check_tables::program::Elaboration;
 use terminal_psi::{OperationKind, TerminalModule, Terminator};
 use typed_trees_to_prepared_typed_trees::prepare_syntax_side_table;
+
+fn lower_side_table_compilation(
+    input: SideTableLoweringInput<'_>,
+    request: SideTableLoweringRequest<'_>,
+) -> terminal_check_tables::Checked<chi_internal::handoff::SideTableLoweredOutput> {
+    let origin_map = request.sources.map(build_source_origin_map);
+    let extracted = extract_side_table_bodies(input, &request)?;
+    let bodies = finish_extracted_side_table_bodies(
+        extracted,
+        SideTableFinishExtractedOptions {
+            sources: origin_map.as_ref(),
+            prelude_ledger: None,
+        },
+    )?;
+    finish_lowered_side_table_compilation(
+        bodies,
+        SideTableFinishRequest {
+            sources: origin_map.as_ref(),
+            prelude_ledger: None,
+        },
+    )
+}
 
 const SECRET_CORE: &str = include_str!("../../../../../source/library/core/secret.omg");
 const INDEXING_CORE: &str =

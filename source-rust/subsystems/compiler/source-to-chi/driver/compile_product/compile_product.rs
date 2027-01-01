@@ -185,7 +185,7 @@ pub use policy::product_policy::{
 pub use policy::retained_application::rejoin_retained_application_graph_from_side_tables;
 pub use preparation::SideTablePreparedProduct;
 pub use preparation::prepare_product_from_side_tables;
-use prepared_typed_trees_to_lowered_program::side_table_lowering::LoweredRequirement;
+use prepared_typed_trees_to_chi::side_table_lowering::LoweredRequirement;
 pub use product_members::{CheckedProductMember, RetainedProductMemberMount};
 pub(super) use provider_binding::collect_user_providers;
 pub use providers::provider_choices::{
@@ -779,11 +779,11 @@ pub fn interpreted_provider_selections_from_parts(
 #[cfg(test)]
 fn lowered_boundary(
     requirements: &[LoweredRequirement],
-    requirement: prepared_typed_trees_to_lowered_program::side_table_lowering::BoundaryRequirement,
+    requirement: prepared_typed_trees_to_chi::side_table_lowering::BoundaryRequirement,
 ) -> Result<Option<semantic_vocabulary::BoundaryMachineId>, String> {
     let mut matches = requirements
         .iter()
-        .filter(|row| row.requirement == requirement);
+        .filter(|row| row.requirement == requirement.key());
     let first = matches.next().map(|row| row.boundary);
     if matches.next().is_some() {
         return Err("Build native binding has competing exact boundary occurrences".into());
