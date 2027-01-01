@@ -85,55 +85,10 @@ public const ASM_CATALOG_NONE: u8 = 0u8;
 public const ASM_CATALOG_CONTRACT: u8 = 1u8;
 public const ASM_CATALOG_REFUSED: u8 = 2u8;
 
-// --- AsmInstructionShape tags (0..=38) --------------------------------------
-
+// Instruction shape tags share one namespace. Payloads are local to a shape.
 public const ASM_SHAPE_CHECKED_RETURN: u8 = 0u8;
 public const ASM_SHAPE_JUMP_STATE: u8 = 1u8;
-// One arithmetic shape. Its payload pairs the operation (low byte) with
-// an independent operand layout (high byte).
-public const ASM_SHAPE_NARROW_TRANSFER: u8 = 43u8;
-public const MEMORY_ZERO_EXTEND: u16 = 256u16;
-public const MEMORY_SIGN_EXTEND: u16 = 512u16;
-public const MEMORY_STORE_LOW: u16 = 768u16;
-
-public const ASM_SHAPE_TRANSFORM: u8 = 42u8;
-public const TRANSFORM_SWAP_BYTES: u16 = 1u16;
-public const TRANSFORM_INVERT: u16 = 2u16;
-public const TRANSFORM_LEADING_ZEROS: u16 = 3u16;
-public const TRANSFORM_REVERSE_BITS: u16 = 4u16;
-public const TRANSFORM_MULTIPLY: u16 = 5u16;
-public const TRANSFORM_SHIFT_LEFT: u16 = 6u16;
-public const TRANSFORM_SHIFT_RIGHT: u16 = 7u16;
-public const TRANSFORM_SIGNED_SHIFT_RIGHT: u16 = 8u16;
-public const TRANSFORM_ROTATE_RIGHT: u16 = 9u16;
-public const TRANSFORM_ROTATE_LEFT: u16 = 10u16;
-public const TRANSFORM_TRAILING_ZEROS: u16 = 11u16;
-public const TRANSFORM_COUNT_ONES: u16 = 12u16;
-public const TRANSFORM_UNSIGNED_DIVIDE: u16 = 13u16;
-public const TRANSFORM_SIGNED_DIVIDE: u16 = 14u16;
-public const TRANSFORM_IN_PLACE_SHIFT: u16 = 1536u16;
-public const TRANSFORM_IN_PLACE: u16 = 256u16;
-public const TRANSFORM_UNARY: u16 = 512u16;
-public const TRANSFORM_PAIR: u16 = 768u16;
-public const TRANSFORM_SHIFT: u16 = 1024u16;
-public const TRANSFORM_IMMEDIATE_BYTE: u16 = 1280u16;
-
 public const ASM_SHAPE_ARITHMETIC: u8 = 2u8;
-public const ASM_WORD_ADD: u16 = 1u16;
-public const ASM_WORD_SUBTRACT: u16 = 2u16;
-public const ASM_WORD_BIT_AND: u16 = 3u16;
-public const ASM_WORD_ADD_CARRY: u16 = 4u16;
-public const ASM_WORD_ADD_OVERFLOW: u16 = 5u16;
-public const ASM_WORD_PRODUCT_HIGH: u16 = 6u16;
-public const ASM_WORD_PRODUCT_SPLIT: u16 = 7u16;
-public const ASM_WORD_BIT_OR: u16 = 8u16;
-public const ASM_WORD_BIT_XOR: u16 = 9u16;
-public const ASM_WORD_PRODUCT_UNSIGNED: u16 = 10u16;
-public const ASM_WORD_PRODUCT_SIGNED: u16 = 11u16;
-public const ASM_WORD_PRODUCT_LOW: u16 = 12u16;
-public const ASM_WORD_IN_PLACE: u16 = 256u16;
-public const ASM_WORD_SEPARATE_DESTINATION: u16 = 512u16;
-public const ASM_WORD_FLAGS_ONLY: u16 = 768u16;
 public const ASM_SHAPE_CONDITIONAL_JUMP: u8 = 7u8;
 public const ASM_SHAPE_HALT: u8 = 8u8;
 public const ASM_SHAPE_SWAP_GS_BASE: u8 = 9u8;
@@ -169,7 +124,51 @@ public const ASM_SHAPE_DERIVED_EXIT: u8 = 38u8;
 public const ASM_SHAPE_CONDITIONAL_MOVE: u8 = 39u8;
 public const ASM_SHAPE_CONDITIONAL_SELECT: u8 = 40u8;
 public const ASM_SHAPE_CONDITIONAL_SET: u8 = 41u8;
-public const ASM_SHAPE_ATOMIC: u8 = 42u8;
+public const ASM_SHAPE_TRANSFORM: u8 = 42u8;
+public const ASM_SHAPE_NARROW_TRANSFER: u8 = 43u8;
+public const ASM_SHAPE_ATOMIC: u8 = 44u8;
+
+public const MEMORY_ZERO_EXTEND: u16 = 256u16;
+public const MEMORY_SIGN_EXTEND: u16 = 512u16;
+public const MEMORY_STORE_LOW: u16 = 768u16;
+
+public const TRANSFORM_SWAP_BYTES: u16 = 1u16;
+public const TRANSFORM_INVERT: u16 = 2u16;
+public const TRANSFORM_LEADING_ZEROS: u16 = 3u16;
+public const TRANSFORM_REVERSE_BITS: u16 = 4u16;
+public const TRANSFORM_MULTIPLY: u16 = 5u16;
+public const TRANSFORM_SHIFT_LEFT: u16 = 6u16;
+public const TRANSFORM_SHIFT_RIGHT: u16 = 7u16;
+public const TRANSFORM_SIGNED_SHIFT_RIGHT: u16 = 8u16;
+public const TRANSFORM_ROTATE_RIGHT: u16 = 9u16;
+public const TRANSFORM_ROTATE_LEFT: u16 = 10u16;
+public const TRANSFORM_TRAILING_ZEROS: u16 = 11u16;
+public const TRANSFORM_COUNT_ONES: u16 = 12u16;
+public const TRANSFORM_UNSIGNED_DIVIDE: u16 = 13u16;
+public const TRANSFORM_SIGNED_DIVIDE: u16 = 14u16;
+public const TRANSFORM_IN_PLACE_SHIFT: u16 = 1536u16;
+public const TRANSFORM_IN_PLACE: u16 = 256u16;
+public const TRANSFORM_UNARY: u16 = 512u16;
+public const TRANSFORM_PAIR: u16 = 768u16;
+public const TRANSFORM_SHIFT: u16 = 1024u16;
+public const TRANSFORM_IMMEDIATE_BYTE: u16 = 1280u16;
+
+// Arithmetic pairs the operation (low byte) with its operand layout (high byte).
+public const ASM_WORD_ADD: u16 = 1u16;
+public const ASM_WORD_SUBTRACT: u16 = 2u16;
+public const ASM_WORD_BIT_AND: u16 = 3u16;
+public const ASM_WORD_ADD_CARRY: u16 = 4u16;
+public const ASM_WORD_ADD_OVERFLOW: u16 = 5u16;
+public const ASM_WORD_PRODUCT_HIGH: u16 = 6u16;
+public const ASM_WORD_PRODUCT_SPLIT: u16 = 7u16;
+public const ASM_WORD_BIT_OR: u16 = 8u16;
+public const ASM_WORD_BIT_XOR: u16 = 9u16;
+public const ASM_WORD_PRODUCT_UNSIGNED: u16 = 10u16;
+public const ASM_WORD_PRODUCT_SIGNED: u16 = 11u16;
+public const ASM_WORD_PRODUCT_LOW: u16 = 12u16;
+public const ASM_WORD_IN_PLACE: u16 = 256u16;
+public const ASM_WORD_SEPARATE_DESTINATION: u16 = 512u16;
+public const ASM_WORD_FLAGS_ONLY: u16 = 768u16;
 
 public const UPDATE_SWAP: u16 = 1u16;
 public const UPDATE_ADD: u16 = 2u16;
