@@ -3411,6 +3411,7 @@ name = "verified-optimization-input"
 version = "0.1.0"
 dependencies = [
  "abstract-operations",
+ "access-vocabulary",
  "boundary-applications",
  "build-providers",
  "calling-conventions",

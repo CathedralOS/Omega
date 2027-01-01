@@ -979,6 +979,115 @@ fn registered_test_replays_an_inline_run_slice_with_a_distinct_specialization() 
 }
 
 #[test]
+fn registered_test_compares_pure_package_with_external_accessor_scalar_access() {
+    let Some(host) = target::TargetProfile::host_if_supported() else {
+        return;
+    };
+    let build = r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "external_accessor_compare" };
+    _ = builder.tests.group::<|app|::Checks::run>();
+}
+"#;
+    let main_source = r#"use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+
+public data ByteCell {
+    value: u8;
+}
+public domain ByteCell::Observable access ByteCellAccess;
+public data ByteCellStorage = |layout|::LayoutStorage<ByteCell, ByteCellLayout>;
+
+public ByteCellLayout satisfies |layout|::Layout<ByteCell> {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
+    reaches none {
+        mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry {
+            key: schema.fields[0].key,
+            representation: |layout|::FieldPlan::At { offset: 0 },
+        };
+        |layout|::LayoutPlan {
+            entries: entries,
+            entry_count: 1,
+            size_fixed: 1,
+            size_is_dynamic: false,
+            align: 1,
+        }
+    }
+}
+
+public ByteCellAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::observe(
+            @mutable plan,
+            |reflect|::field(ByteCell::value),
+            |layout|::FieldAccess::External {
+                read: |layout|::ExternalRead::Read,
+                write: true,
+                exposure: |layout|::Exposure::Exported,
+            },
+        );
+        plan
+    }
+}
+
+public trait Checks {
+    machine run() crashes? Trap;
+}
+
+machine wipe_cell(cell: @mutable ByteCell)
+reaches none {
+    let view: @mutable ByteCellStorage in ByteCell::Observable =
+        |access|::view_mut::<ByteCell, ByteCellStorage in ByteCell::Observable>(cell);
+    |layout|::write::<|layout|::Accessor<u8>, u8>(@mutable view.value, 0u8);
+}
+
+public machine test_external_accessor_wipe()
+satisfies Checks::run
+reaches none
+crashes? Trap {
+    mutable cell: ByteCell = ByteCell { value: 0xA5u8 };
+    wipe_cell(@mutable cell);
+    let view: @ByteCellStorage in ByteCell::Observable =
+        |access|::view::<ByteCell, ByteCellStorage in ByteCell::Observable>(@cell);
+    let observed: u8 = |layout|::read::<|layout|::Accessor<u8>, u8>(@view.value);
+    transition observed == 0u8 && cell.value == 0u8 {
+        true -> ok(),
+        false -> fail(),
+    }
+    machine ok() {}
+    machine fail() crashes Trap { crash Trap; }
+}
+"#;
+    let scratch = project::stage(
+        "external-accessor-compare",
+        &[("main.omg", main_source), ("build.omg", build)],
+    );
+    let result = project::omega(
+        scratch.path(),
+        &[
+            "build",
+            "--compare-tests",
+            "--target",
+            host.target_name(),
+            "build.omg",
+        ],
+    );
+    let report = String::from_utf8_lossy(&result.stderr);
+    assert!(result.status.success(), "{report}");
+    assert!(
+        report.lines().any(|line| line
+            .contains("test `test_external_accessor_wipe` in group `Checks::run`")
+            && line.contains("passed on Psi interpreter, native")
+            && line.contains("native/Psi comparison agrees")),
+        "{report}"
+    );
+}
+
+#[test]
 fn interleaved_engine_groups_keep_roster_order_across_psi_reload() {
     let Some(host) = target::TargetProfile::host_if_supported() else {
         return;
