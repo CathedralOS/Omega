@@ -1046,6 +1046,50 @@ public machine main() -> u64 {
 }
 
 #[test]
+fn same_file_call_keeps_its_contract_across_distinct_same_named_data() {
+    let directory = create_unique_temp_dir("omega_same_file_calls");
+    let library = repo_root().join("source/library");
+    std::fs::write(
+        directory.join("main.omg"),
+        "use helper.omg; public machine main() { _ = |helper|::read(); }",
+    )
+    .unwrap();
+    std::fs::write(
+        directory.join("storage.omg"),
+        "public data Span [copy] { count: u64; }
+         public data Row [copy] { span: Span; }",
+    )
+    .unwrap();
+    // helper.Span -> storage.Row -> storage.Span is finite.
+    let helper = "use storage.omg;
+        data Span [copy] { row: |storage|::Row; }
+        public machine read() -> u64 { measure(Span { .. }, 1u64) }
+        machine measure(value: Span, limit: u64) -> u64
+            requires limit > 0u64
+        { value.row.span.count }";
+    let publish = |source: &str| {
+        std::fs::write(directory.join("helper.omg"), source).unwrap();
+        publish_sample_entry_with_imports(&directory, "main.omg", &library)
+    };
+    let artifact = publish(helper).expect("a private machine with a finite parameter must publish");
+    assert_sealed_psi_artifact(&artifact);
+    for (source, expected) in [
+        (
+            helper.replace("measure(Span", "missing(Span"),
+            "UndeclaredIdentifier",
+        ),
+        (
+            helper.replace("1u64", "0u64"),
+            "cannot prove requires contract for call measure",
+        ),
+    ] {
+        let diagnostics = publish(&source).expect_err("invalid call must fail");
+        assert_diagnostics_contain(&diagnostics, expected);
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn named_issuer_and_raw_identity_contract_twins() {
     let root = repo_root();
     let library = root.join("source/library");

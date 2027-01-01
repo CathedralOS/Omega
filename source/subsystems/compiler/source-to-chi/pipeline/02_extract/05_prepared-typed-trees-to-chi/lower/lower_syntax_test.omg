@@ -17629,6 +17629,15 @@ public machine test_runtime_recursive_inductive_skips_erased_fields_and_catches_
     );
     |support|::require_ok(|syntax_lowerer|::is_runtime_recursive_inductive_type(@tables, @resolved, @typed, boxed_type));
 
+    // A nested field can refer to a distinct declaration with the root's name.
+    let other_tree: u32 = |support|::declare_data(@mutable resolved, "Tree", 2, 0u64, 0u64);
+    let other_tree_type: u32 = |support|::intern_data_type(@mutable typed, other_tree);
+    |support|::set_symbol_type(@mutable typed, left_payload, boxed_type);
+    |support|::set_symbol_type(@mutable typed, next_field, other_tree_type);
+    |support|::require_ok(!|syntax_lowerer|::is_runtime_recursive_inductive_type(@tables, @resolved, @typed, tree_type));
+    |support|::set_symbol_type(@mutable typed, next_field, tree_type);
+    |support|::require_ok(|syntax_lowerer|::is_runtime_recursive_inductive_type(@tables, @resolved, @typed, tree_type));
+
     |support|::release_resolved_typed(move resolved, move typed);
     |syntax_trees|::syntax_tree_tables_release(move tables);
 }
