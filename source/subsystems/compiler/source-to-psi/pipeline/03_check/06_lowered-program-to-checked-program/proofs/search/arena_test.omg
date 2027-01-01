@@ -3312,3 +3312,109 @@ public machine view_extent_definition_closure_splits_join_disjunction_twins()
     |splitting|::release_search_scratch(move scratch);
     |arena|::symbolic_arena_release(move storage);
 }
+
+// Positive + fail-closed negative twins for wide-literal strict-inequality step
+// (`embed(base) + embed(small) < address::Bound` => `<= u64::MAX`, as in
+// `source/library/system/virtual_memory/pages.omg::adopt_from_mapping`):
+// - Positive 1: `embed(base) + embed(small) < 2^64 |- embed(base) + embed(small) <= u64::MAX`.
+// - Positive 2: `embed(base) + embed(small) < 2^64 && base_u64 == ExactCast(base) |- embed(base_u64) + embed(small) <= u64::MAX`.
+// - Negative 1: non-strict `embed(base) + embed(small) <= 2^64` MUST refuse `<= u64::MAX`.
+// - Negative 2: strict `embed(base) + embed(small) < 2^64` MUST refuse strict `< u64::MAX`.
+// - Negative 3: strict `embed(base) + embed(small) < 2^64` MUST refuse `<= u64::MAX - 1`.
+public machine test_wide_address_bound_strict_lt_implies_u64_max_twins()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable scratch: |splitting|::SearchScratch = |splitting|::create_search_scratch();
+    let full_opts: |splitting|::SearchOptions = |splitting|::default_options();
+    let cases: [u64; 0] = [];
+    let none: [u32; 0] = [];
+
+    let u64_ty: u32 = |arena|::symbolic_arena_intern_int_type(
+        @mutable storage,
+        |arena|::IntTypeRow {
+            carrier: |terms|::FIXED,
+            sign: |terms|::UNSIGNED,
+            bits: 64u16
+        }
+    );
+    let addr_ty: u32 = |arena|::symbolic_arena_intern_int_type(
+        @mutable storage,
+        |arena|::IntTypeRow {
+            carrier: |terms|::ADDRESS,
+            sign: |terms|::UNSIGNED,
+            bits: 64u16
+        }
+    );
+    let u64_sc: u32 = |arena|::symbolic_arena_intern_scalar_type(
+        @mutable storage,
+        |arena|::ScalarTypeRow {
+            kind: |terms|::INTEGER,
+            int_carrier: |terms|::FIXED,
+            int_bits: 64u16,
+            ..
+        }
+    );
+    let addr_sc: u32 = |arena|::symbolic_arena_intern_scalar_type(
+        @mutable storage,
+        |arena|::ScalarTypeRow {
+            kind: |terms|::INTEGER,
+            int_carrier: |terms|::ADDRESS,
+            int_bits: 64u16,
+            ..
+        }
+    );
+
+    let v_base_addr: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 701u32, addr_sc);
+    let v_small: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 702u32, u64_sc);
+    let v_base_u64: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 703u32, u64_sc);
+    let cast_u64: u32 = |arena|::symbolic_arena_intern_scalar_unary(@mutable storage, |kinds|::SCALAR_KIND_INTEGER_EXACT_CAST, v_base_addr, addr_ty, u64_ty);
+    let p_cast_eq: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, v_base_u64, cast_u64);
+
+    let m_base_addr: u32 = |arena|::symbolic_arena_intern_math_embed(@mutable storage, v_base_addr);
+    let m_base_u64: u32 = |arena|::symbolic_arena_intern_math_embed(@mutable storage, v_base_u64);
+    let m_small: u32 = |arena|::symbolic_arena_intern_math_embed(@mutable storage, v_small);
+    let m_sum_addr: u32 = |arena|::symbolic_arena_intern_math_binary(@mutable storage, |kinds|::MATH_KIND_ADD, m_base_addr, m_small);
+    let m_sum_u64: u32 = |arena|::symbolic_arena_intern_math_binary(@mutable storage, |kinds|::MATH_KIND_ADD, m_base_u64, m_small);
+
+    let bound_limbs: [u64; 2] = [0u64, 1u64];
+    let m_addr_bound: u32 = |arena|::symbolic_arena_intern_math_literal_wide(@mutable storage, false, @bound_limbs[..]);
+    let m_u64_max: u32 = |arena|::symbolic_arena_intern_math_literal_inline(@mutable storage, 18446744073709551615u64, false);
+    let m_u64_max_minus_1: u32 = |arena|::symbolic_arena_intern_math_literal_inline(@mutable storage, 18446744073709551614u64, false);
+
+    let p_lt_bound: u32 = |arena|::symbolic_arena_intern_math_relation(@mutable storage, |arena|::PROP_NODE_MATH_LESS_THAN, m_sum_addr, m_addr_bound);
+    let p_le_bound: u32 = |arena|::symbolic_arena_intern_math_relation(@mutable storage, |arena|::PROP_NODE_MATH_LESS_OR_EQUAL, m_sum_addr, m_addr_bound);
+
+    let g_addr_le_max: u32 = |arena|::symbolic_arena_intern_math_relation(@mutable storage, |arena|::PROP_NODE_MATH_LESS_OR_EQUAL, m_sum_addr, m_u64_max);
+    let g_u64_le_max: u32 = |arena|::symbolic_arena_intern_math_relation(@mutable storage, |arena|::PROP_NODE_MATH_LESS_OR_EQUAL, m_sum_u64, m_u64_max);
+    let g_addr_lt_max: u32 = |arena|::symbolic_arena_intern_math_relation(@mutable storage, |arena|::PROP_NODE_MATH_LESS_THAN, m_sum_addr, m_u64_max);
+    let g_addr_le_max_m1: u32 = |arena|::symbolic_arena_intern_math_relation(
+        @mutable storage,
+        |arena|::PROP_NODE_MATH_LESS_OR_EQUAL,
+        m_sum_addr,
+        m_u64_max_minus_1
+    );
+
+    // Positive 1: strict `< 2^64` proves `<= u64::MAX`.
+    let pre_lt: [u32; 1] = [p_lt_bound];
+    expect(|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @pre_lt[..], @none[..], g_addr_le_max, full_opts, @cases[..]).proved);
+
+    // Positive 2: strict `< 2^64` + `ExactCast(base)` proves `embed(base as u64) + embed(small) <= u64::MAX`.
+    let pre_lt_cast: [u32; 2] = [p_lt_bound, p_cast_eq];
+    expect(|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @pre_lt_cast[..], @none[..], g_u64_le_max, full_opts, @cases[..]).proved);
+
+    // Negative 1: non-strict `<= 2^64` MUST refuse `<= u64::MAX`.
+    let pre_le: [u32; 1] = [p_le_bound];
+    expect(!|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @pre_le[..], @none[..], g_addr_le_max, full_opts, @cases[..]).proved);
+
+    // Negative 2: strict `< 2^64` MUST refuse strict `< u64::MAX`.
+    expect(!|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @pre_lt[..], @none[..], g_addr_lt_max, full_opts, @cases[..]).proved);
+
+    // Negative 3: strict `< 2^64` MUST refuse `<= u64::MAX - 1`.
+    expect(!|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @pre_lt[..], @none[..], g_addr_le_max_m1, full_opts, @cases[..]).proved);
+
+    |splitting|::release_search_scratch(move scratch);
+    |arena|::symbolic_arena_release(move storage);
+}

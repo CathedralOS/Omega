@@ -2874,6 +2874,111 @@ machine graph_reduced_bound(
     }
 }
 
+machine wide_form_literal_with_step(
+    storage: @|arena|::SymbolicPropArena,
+    forms: @|affine|::NormalForms,
+    form: |affine|::Form,
+    step: i64
+) -> |terms|::Literal {
+    let delta_opt: |linear|::OptionalI64 = |linear|::checked_add_i64(form.constant, step);
+    let outcome: |terms|::Literal = match !form.valid || form.length != 1u64 || !delta_opt.present {
+        true -> |terms|::Literal { .. },
+        false -> {
+            let entry: |affine|::Coefficient = |affine|::item(forms, form, 0u64);
+            let domain: u8 = ((entry.atom >> 32u64) & 255u64) as u8;
+            let handle: u32 = (entry.atom & 4294967295u64) as u32;
+            match (entry.amount != 1i64 && entry.amount != -1i64) || domain != |facts|::MATH {
+                true -> |terms|::Literal { .. },
+                false -> {
+                    let num: |limbs|::Number = |terms|::math_number(storage, handle);
+                    let delta: i64 = delta_opt.value;
+                    let neg: bool8 = num.negative != (entry.amount < 0i64);
+                    let pool: @[u64] = |db|::as_slice::<u64>(@storage.scalars.wide_limbs);
+                    match {
+                        !num.valid -> |terms|::Literal { .. },
+                        num.count == 0u64 -> shift_u64_literal(num.low, neg, delta),
+                        num.count == 2u64 && num.start < pool.length && num.start + 1u64 < pool.length && pool[num.start + 1u64] == 1u64 -> {
+                            let lo: u64 = pool[num.start];
+                            shift_two64_plus_lo_literal(lo, neg, delta)
+                        },
+                        _ -> |terms|::Literal { .. }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine abs_i64_u64(
+        v: i64
+    ) -> u64 {
+        transition {
+            v == |linear|::I64_MIN_VALUE -> 9223372036854775808u64,
+            v < 0i64 -> (0i64 - v) as u64,
+            _ -> v as u64
+        }
+    }
+
+    // Exact `(neg ? -mag : +mag) + delta`, failing closed if |result| > u64::MAX.
+    machine shift_u64_literal(
+        mag: u64,
+        neg: bool8,
+        delta: i64
+    ) -> |terms|::Literal {
+        let d_mag: u64 = abs_i64_u64(delta);
+        let d_neg: bool8 = delta < 0i64;
+        let same_sign: bool8 = neg == d_neg;
+        let out: |terms|::Literal = match same_sign {
+            true ->
+                match mag <= 18446744073709551615u64 - d_mag {
+                    true -> |terms|::Literal {
+                            valid: true,
+                            negative: neg && (mag + d_mag != 0u64),
+                            magnitude: mag + d_mag,
+                            ..
+                        },
+                    false -> |terms|::Literal { .. }
+                },
+            false ->
+                match mag >= d_mag {
+                    true -> |terms|::Literal {
+                            valid: true,
+                            negative: neg && (mag - d_mag != 0u64),
+                            magnitude: mag - d_mag,
+                            ..
+                        },
+                    false -> |terms|::Literal {
+                            valid: true,
+                            negative: d_neg && (d_mag - mag != 0u64),
+                            magnitude: d_mag - mag,
+                            ..
+                        }
+                }
+        };
+        out
+    }
+
+    // Exact `(neg ? -(2^64 + lo) : +(2^64 + lo)) + delta`, failing closed if |result| > u64::MAX.
+    machine shift_two64_plus_lo_literal(
+        lo: u64,
+        neg: bool8,
+        delta: i64
+    ) -> |terms|::Literal {
+        let d_mag: u64 = abs_i64_u64(delta);
+        let opposite: bool8 = (neg && delta > 0i64) || (!neg && delta < 0i64);
+        let out: |terms|::Literal = match opposite && d_mag > 0u64 && lo < d_mag {
+            false -> |terms|::Literal { .. },
+            true -> {
+                let drop: u64 = d_mag - 1u64;
+                let base_rem: u64 = 18446744073709551615u64 - drop;
+                let mag: u64 = base_rem + lo;
+                |terms|::Literal { valid: true, negative: neg && mag != 0u64, magnitude: mag, .. }
+            }
+        };
+        out
+    }
+}
+
 machine try_single_premise_bound(
     storage: @|arena|::SymbolicPropArena,
     cache: @mutable OrderScratch,
@@ -2897,9 +3002,19 @@ machine try_single_premise_bound(
         false -> |affine|::Form { .. }
     };
     let upper_raw: IntegerAffineBound = graph_reduced_bound(storage, cache, upper_form, true);
+    let upper_stepped: |terms|::Literal = match upper_raw.upper.valid {
+        true -> neighbor(upper_raw.upper, prem_strict, true),
+        false -> {
+            let step: i64 = match prem_strict {
+                true -> -1i64,
+                false -> 0i64
+            };
+            wide_form_literal_with_step(storage, @cache.forms, upper_form, step)
+        }
+    };
     let upper_b: IntegerAffineBound = IntegerAffineBound {
         lower: upper_raw.lower,
-        upper: neighbor(upper_raw.upper, prem_strict, true),
+        upper: upper_stepped,
         within_carrier: upper_raw.within_carrier,
         ..
     };
@@ -2918,8 +3033,18 @@ machine try_single_premise_bound(
                 false -> |affine|::Form { .. }
             };
             let lower_raw: IntegerAffineBound = graph_reduced_bound(storage, cache, lower_form, false);
+            let lower_stepped: |terms|::Literal = match lower_raw.lower.valid {
+                true -> neighbor(lower_raw.lower, prem_strict, false),
+                false -> {
+                    let step: i64 = match prem_strict {
+                        true -> 1i64,
+                        false -> 0i64
+                    };
+                    wide_form_literal_with_step(storage, @cache.forms, lower_form, step)
+                }
+            };
             let lower_b: IntegerAffineBound = IntegerAffineBound {
-                lower: neighbor(lower_raw.lower, prem_strict, false),
+                lower: lower_stepped,
                 upper: lower_raw.upper,
                 within_carrier: lower_raw.within_carrier,
                 ..
