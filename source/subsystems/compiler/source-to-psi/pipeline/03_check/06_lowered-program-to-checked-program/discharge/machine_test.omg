@@ -5956,3 +5956,67 @@ machine test_structure_projected_field_restoration_window_twins()
         run_single_wave_expect(@$program, expect_admitted, expected_refusal);
     }
 }
+
+// Positive + fail-closed wave-isolation twins for `find_decl_app_machine_in_live_wave`:
+// - Positive 1 (single-wave `wave_end == 0`): finds matching machine anywhere in `program.machines`.
+// - Positive 2 (wave-streaming `wave_start..wave_end`): finds in-wave machine (slot 1 in `[1..2)`).
+// - Fail-closed negative 1 (wave-streaming): out-of-wave machine (slot 0 < `wave_start = 1`) whose
+//   `program.insts` were cleared is NOT returned (prevents stale `inst_start` unfolding and O(N) scans).
+// - Fail-closed negative 2: non-existent `sym_id` misses the live-wave Bloom filter cleanly.
+public machine test_decl_app_live_wave_lookup_and_bloom_twins()
+    satisfies SymbolicMachineCoordinatorTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |lp_ir|::lowered_program_create() {
+        |lp_ir|::LoweredProgramCreateOutcome::Failed -> assert_coord(false),
+        |lp_ir|::LoweredProgramCreateOutcome::Ok { program as prog_init } -> {
+            mutable program: |lp_ir|::LoweredProgram = move prog_init;
+            assert_coord(|lp_ir|::append_machine(
+                @mutable program,
+                |lp_ir|::LoweredMachine {
+                    sym_id: 901u32,
+                    spec_id: 901u32,
+                    param_start: 0u32,
+                    param_count: 1u32,
+                    return_type: 1u32,
+                    entry_block: 0u32,
+                    block_start: 0u32,
+                    block_count: 0u32,
+                    local_start: 0u32,
+                    local_count: 1u32,
+                    assembly_verbatim: false
+                }
+            ) == 1u32);
+            assert_coord(|lp_ir|::append_machine(
+                @mutable program,
+                |lp_ir|::LoweredMachine {
+                    sym_id: 902u32,
+                    spec_id: 902u32,
+                    param_start: 0u32,
+                    param_count: 1u32,
+                    return_type: 1u32,
+                    entry_block: 0u32,
+                    block_start: 0u32,
+                    block_count: 0u32,
+                    local_start: 0u32,
+                    local_count: 1u32,
+                    assembly_verbatim: false
+                }
+            ) == 2u32);
+            let one_arg: [u32; 1] = [1u32];
+            // Single-wave mode (`wave_end == 0`): both slot 0 and slot 1 are live.
+            assert_coord(|mach|::find_decl_app_machine_in_live_wave(@program, @program.wave_tables.body_props, 901u64, @one_arg[..]) == 0u64);
+            assert_coord(|mach|::find_decl_app_machine_in_live_wave(@program, @program.wave_tables.body_props, 902u64, @one_arg[..]) == 1u64);
+            // Wave-streaming mode (`wave_start = 1, wave_end = 2`): only slot 1 is live; slot 0 is refused.
+            program.wave_start = 1u32;
+            program.wave_end = 2u32;
+            assert_coord(|mach|::find_decl_app_machine_in_live_wave(@program, @program.wave_tables.body_props, 902u64, @one_arg[..]) == 1u64);
+            assert_coord(|mach|::find_decl_app_machine_in_live_wave(@program, @program.wave_tables.body_props, 901u64, @one_arg[..]) == 2u64);
+            // Non-existent symbol misses cleanly.
+            assert_coord(|mach|::find_decl_app_machine_in_live_wave(@program, @program.wave_tables.body_props, 99999u64, @one_arg[..]) == 2u64);
+
+            |lp_ir|::lowered_program_release(move program);
+        }
+    };
+}
