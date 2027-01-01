@@ -122,6 +122,7 @@ const PATH_SEG_CASE: u8 = 4u8;
 const LOC_STATE_UNINIT: u8 = 0u8;
 const LOC_STATE_INIT: u8 = 1u8;
 const LOC_STATE_DECOMPOSED: u8 = 2u8;
+const LOC_STATE_MOVED_REF: u8 = 3u8;
 
 const EVAL_UNKNOWN: u8 = 0u8;
 const EVAL_TRUE: u8 = 1u8;
@@ -8575,7 +8576,7 @@ machine verify_ownership_and_restoration(
                                 match enforce_errors && cms_ref[root_slot] != LOC_STATE_INIT {
                                     true -> phase_fail(LOAN_PHASE_ERR_CONFLICT, site_block, site_inst, 0u32),
                                     false -> {
-                                        cms_ref[root_slot] = LOC_STATE_UNINIT;
+                                        cms_ref[root_slot] = LOC_STATE_MOVED_REF;
                                         phase_ok()
                                     }
                                 }
@@ -9007,7 +9008,8 @@ machine verify_ownership_and_restoration(
                     @program.types.pool,
                     loc.type_id
                 ) == |lowered_types|::REF_ACCESS_MUTABLE;
-                let unrestored: bool8 = is_mut_ref && (loc.is_param || csid[cursor] != 0u32) && cms[cursor] != LOC_STATE_INIT;
+                let unrestored: bool8 = is_mut_ref && ((loc.is_param && cms[cursor] != LOC_STATE_INIT) || (!loc.is_param && csid[cursor] != 0u32
+                    && cms[cursor] == LOC_STATE_MOVED_REF));
                 match unrestored {
                     true -> phase_fail(LOAN_PHASE_ERR_CONFLICT, block_id, 0u32, 0u32),
                     false -> check_mut_ref_restored_exit(program, locals, l_start, l_count, cms, csid, block_id, cursor + 1u64)
@@ -9103,7 +9105,7 @@ machine verify_ownership_and_restoration(
                                         let loc_ll: |lp_ir|::LoweredLocal = locals[l_start + lslot];
                                         let is_mut_ref_ll: bool8 = |lowered_types|::type_kind(@program.types.pool, loc_ll.type_id) == |lowered_types|::TY_KIND_REFERENCE
                                             && |lowered_types|::type_data_b(@program.types.pool, loc_ll.type_id) == |lowered_types|::REF_ACCESS_MUTABLE;
-                                        match enforce_errors && cur_st == LOC_STATE_UNINIT && (!is_mut_ref_ll || is_obs) {
+                                        match enforce_errors && (cur_st == LOC_STATE_UNINIT || cur_st == LOC_STATE_MOVED_REF) && (!is_mut_ref_ll || is_obs) {
                                             true -> phase_fail(LOAN_PHASE_ERR_STORAGE_PLAN, block_id, inst_id, 0u32),
                                             false -> phase_ok()
                                         }
@@ -9225,9 +9227,14 @@ machine verify_ownership_and_restoration(
                                                         let immut_bad: bool8 = enforce_errors && !loc.is_mutable && prev_sid != 0u32 && prev_sid != inst_id;
                                                         let lin_overwrite: bool8 = enforce_errors && type_multiplicity(program, loc.type_id) == |semantics|::MULTIPLICITY_LINEAR
                                                             && (cls[lslot] == LOC_STATE_INIT || (cls[lslot] == LOC_STATE_DECOMPOSED && clf[lslot] != 0u64));
+                                                        let mut_ref_overwrite: bool8 = enforce_errors && loc_is_ref && |lowered_types|::type_data_b(
+                                                            @program.types.pool,
+                                                            loc.type_id
+                                                        ) == |lowered_types|::REF_ACCESS_MUTABLE && cms[lslot] == LOC_STATE_MOVED_REF;
                                                         match {
                                                             immut_bad -> phase_fail(LOAN_PHASE_ERR_IMMUTABLE_STORE, block_id, inst_id, 0u32),
                                                             lin_overwrite -> phase_fail(LOAN_PHASE_ERR_UNUSED_RESULT, block_id, inst_id, 0u32),
+                                                            mut_ref_overwrite -> phase_fail(LOAN_PHASE_ERR_CONFLICT, block_id, inst_id, 0u32),
                                                             _ -> {
                                                                 let fmask: u64 = full_fields_mask(record_field_count(program, loc.type_id));
                                                                 cms[lslot] = LOC_STATE_INIT;
@@ -9552,6 +9559,7 @@ machine verify_ownership_and_restoration(
                                 false -> {
                                     let old_ms: u8 = ims[dst];
                                     let new_ms: u8 = match {
+                                        old_ms == LOC_STATE_MOVED_REF || cms[cursor] == LOC_STATE_MOVED_REF -> LOC_STATE_MOVED_REF,
                                         old_ms == LOC_STATE_UNINIT || cms[cursor] == LOC_STATE_UNINIT -> LOC_STATE_UNINIT,
                                         old_ms == LOC_STATE_DECOMPOSED || cms[cursor] == LOC_STATE_DECOMPOSED -> LOC_STATE_DECOMPOSED,
                                         _ -> LOC_STATE_INIT
