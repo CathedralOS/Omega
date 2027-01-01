@@ -4184,3 +4184,200 @@ public machine test_p2_atom_ht_and_math_rel_canon_index_twins()
         require_ok(|sj|::check_joins_fixed_point(arena, plan, @$dom_index, @idom[..]).ok);
     }
 }
+
+// Compound-index `StructuralRead` congruence twins (covers `next_line`,
+// `scan_sections`, `skip_trailing_quotes`, `activate_compile_borrowed`):
+// Premises bind `v_load == param_x`, `v_add == v_load + 1`, `v_sub == v_load - 1`,
+// `v_b1 == arr[v_add]`, `v_b1 == 10u8`, `v_b2 == arr[v_sub]`, `v_b2 == 13u8`.
+// Goals query `arr[param_x + 1]` and `arr[param_x - 1]` where `param_x + 1`
+// and `param_x - 1` are compound terms NOT present in `state.nodes`.
+public machine test_structural_read_compound_index_congruence_twins()
+    satisfies SymbolicJoinsTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
+            mutable arena: |sa|::SymbolicPropArena = move arena_init;
+            match |sj|::dominance_row_index_create() {
+                |sj|::DominanceRowIndexCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move arena);
+                    crash Trap;
+                },
+                |sj|::DominanceRowIndexCreateOutcome::Ok { index as dom_init } -> {
+                    mutable dom_index: |sj|::DominanceRowIndex = move dom_init;
+                    match |sj|::join_plan_create() {
+                        |sj|::JoinPlanCreateOutcome::Failed -> {
+                            |sj|::dominance_row_index_release(move dom_index);
+                            |sa|::symbolic_arena_release(move arena);
+                            crash Trap;
+                        },
+                        |sj|::JoinPlanCreateOutcome::Ok { plan as plan_init } -> {
+                            mutable plan: |sj|::JoinPlan = move plan_init;
+                            run_compound_index_cases(@mutable arena, @mutable dom_index, @mutable plan);
+                            |sj|::join_plan_release(move plan);
+                            |sj|::dominance_row_index_release(move dom_index);
+                            |sa|::symbolic_arena_release(move arena);
+                        }
+                    }
+                }
+            }
+        }
+    };
+
+    machine run_compound_index_cases(
+        arena: @mutable |sa|::SymbolicPropArena,
+        dom_index: @mutable |sj|::DominanceRowIndex,
+        plan: @mutable |sj|::JoinPlan
+    )
+        crashes? Trap
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let int_u64: u32 = |sa|::symbolic_arena_intern_int_type(
+            arena,
+            |sa|::IntTypeRow {
+                carrier: |lp_val|::INT_CARRIER_FIXED,
+                sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                bits: 64u16
+            }
+        );
+        let int_u8: u32 = |sa|::symbolic_arena_intern_int_type(
+            arena,
+            |sa|::IntTypeRow {
+                carrier: |lp_val|::INT_CARRIER_FIXED,
+                sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                bits: 8u16
+            }
+        );
+        let st_u64: u32 = |sa|::symbolic_arena_intern_scalar_type(
+            arena,
+            |sa|::ScalarTypeRow {
+                kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                float_format: |lp_val|::IEEE_FMT_NONE,
+                int_bits: 64u16,
+                callable_contract_id: 0u64
+            }
+        );
+        let st_u8: u32 = |sa|::symbolic_arena_intern_scalar_type(
+            arena,
+            |sa|::ScalarTypeRow {
+                kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                float_format: |lp_val|::IEEE_FMT_NONE,
+                int_bits: 8u16,
+                callable_contract_id: 0u64
+            }
+        );
+        require_ok(|sj|::dominance_row_index_init(dom_index, 3u64));
+        let param_x: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 1u32, st_u64);
+        let param_other: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 2u32, st_u64);
+        let v_load: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 3u32, st_u64);
+        let v_add: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 4u32, st_u64);
+        let v_sub: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 5u32, st_u64);
+        let v_b1: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 6u32, st_u8);
+        let v_b2: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 7u32, st_u8);
+        let c1_u64: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, int_u64, 1u64, false);
+        let c2_u64: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, int_u64, 2u64, false);
+        let c10_u8: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, int_u8, 10u64, false);
+        let c13_u8: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, int_u8, 13u64, false);
+
+        let load_plus_1: u32 = |sa|::symbolic_arena_intern_scalar_binary(arena, |st|::SCALAR_KIND_EXACT_ADD, v_load, c1_u64, int_u64);
+        let load_minus_1: u32 = |sa|::symbolic_arena_intern_scalar_binary(arena, |st|::SCALAR_KIND_EXACT_SUBTRACT, v_load, c1_u64, int_u64);
+        let param_plus_1: u32 = |sa|::symbolic_arena_intern_scalar_binary(arena, |st|::SCALAR_KIND_EXACT_ADD, param_x, c1_u64, int_u64);
+        let param_minus_1: u32 = |sa|::symbolic_arena_intern_scalar_binary(arena, |st|::SCALAR_KIND_EXACT_SUBTRACT, param_x, c1_u64, int_u64);
+        let param_plus_2: u32 = |sa|::symbolic_arena_intern_scalar_binary(arena, |st|::SCALAR_KIND_EXACT_ADD, param_x, c2_u64, int_u64);
+        let other_plus_1: u32 = |sa|::symbolic_arena_intern_scalar_binary(arena, |st|::SCALAR_KIND_EXACT_ADD, param_other, c1_u64, int_u64);
+
+        let step_v_add: [|sa|::ReadStepRow; 1] = [|sa|::ReadStepRow { proj_kind: |st|::PROJ_INDEX, path_seg_kind: 0u8, payload: 0u64, index_term_id: v_add }];
+        let step_v_sub: [|sa|::ReadStepRow; 1] = [|sa|::ReadStepRow { proj_kind: |st|::PROJ_INDEX, path_seg_kind: 0u8, payload: 0u64, index_term_id: v_sub }];
+        let step_p_add: [|sa|::ReadStepRow; 1] = [|sa|::ReadStepRow { proj_kind: |st|::PROJ_INDEX, path_seg_kind: 0u8, payload: 0u64, index_term_id: param_plus_1 }];
+        let step_p_sub: [|sa|::ReadStepRow; 1] = [|sa|::ReadStepRow { proj_kind: |st|::PROJ_INDEX, path_seg_kind: 0u8, payload: 0u64, index_term_id: param_minus_1 }];
+        let step_p_add2: [|sa|::ReadStepRow; 1] = [|sa|::ReadStepRow { proj_kind: |st|::PROJ_INDEX, path_seg_kind: 0u8, payload: 0u64, index_term_id: param_plus_2 }];
+        let step_o_add: [|sa|::ReadStepRow; 1] = [|sa|::ReadStepRow { proj_kind: |st|::PROJ_INDEX, path_seg_kind: 0u8, payload: 0u64, index_term_id: other_plus_1 }];
+
+        let rd_v_add: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(arena, |st|::PLACE_VERSION_CURRENT, 100u64, st_u8, @step_v_add[..]);
+        let rd_v_sub: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(arena, |st|::PLACE_VERSION_CURRENT, 100u64, st_u8, @step_v_sub[..]);
+        let rd_p_add: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(arena, |st|::PLACE_VERSION_CURRENT, 100u64, st_u8, @step_p_add[..]);
+        let rd_p_sub: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(arena, |st|::PLACE_VERSION_CURRENT, 100u64, st_u8, @step_p_sub[..]);
+        let rd_p_add2: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(arena, |st|::PLACE_VERSION_CURRENT, 100u64, st_u8, @step_p_add2[..]);
+        let rd_o_add: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(arena, |st|::PLACE_VERSION_CURRENT, 100u64, st_u8, @step_o_add[..]);
+
+        require_ok(|sj|::dominance_row_index_push_block_fact(
+            dom_index,
+            0u64,
+            |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, v_load, param_x)
+        ));
+        require_ok(|sj|::dominance_row_index_push_block_fact(
+            dom_index,
+            0u64,
+            |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, v_add, load_plus_1)
+        ));
+        require_ok(|sj|::dominance_row_index_push_block_fact(
+            dom_index,
+            0u64,
+            |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, v_sub, load_minus_1)
+        ));
+        require_ok(|sj|::dominance_row_index_push_block_fact(
+            dom_index,
+            0u64,
+            |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, v_b1, rd_v_add)
+        ));
+        require_ok(|sj|::dominance_row_index_push_block_fact(
+            dom_index,
+            0u64,
+            |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, v_b1, c10_u8)
+        ));
+        require_ok(|sj|::dominance_row_index_push_block_fact(
+            dom_index,
+            0u64,
+            |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, v_b2, rd_v_sub)
+        ));
+        require_ok(|sj|::dominance_row_index_push_block_fact(
+            dom_index,
+            0u64,
+            |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, v_b2, c13_u8)
+        ));
+
+        let g_add_10: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, rd_p_add, c10_u8);
+        let g_add_eq: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, rd_p_add, rd_v_add);
+        let g_sub_13: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, rd_p_sub, c13_u8);
+        let g_sub_eq: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, rd_p_sub, rd_v_sub);
+        let pos_parts: [u32; 4] = [g_add_10, g_add_eq, g_sub_13, g_sub_eq];
+        let g_pos: u32 = |sa|::symbolic_arena_intern_conjunction(arena, @pos_parts[..]);
+
+        let idom: [u32; 3] = [0u32, 0u32, 0u32];
+        let allowed_vals: [u32; 2] = [1u32, 2u32];
+        let empty_substs: [|sj|::ParamSubstitutionRow; 0] = [];
+        require_ok(|sj|::join_plan_add_block(plan, 3u32, true, g_pos, @allowed_vals[..]));
+        require_ok(|sj|::join_plan_add_arrival(plan, 1u32, 2u32, 3u32, 1u32, @empty_substs[..]));
+        require_ok(|sj|::join_plan_prepare_and_infer(arena, plan, @$dom_index, @idom[..], |sj|::DEFAULT_INFERRED_ATOM_BUDGET) == |sj|::JOIN_OK);
+
+        // Positive twins: compound add/sub indices not present in `state.nodes` resolve bottom-up!
+        let fp_pos: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point(arena, plan, @$dom_index, @idom[..]);
+        require_ok(fp_pos.ok && fp_pos.status == |sj|::JOIN_OK);
+
+        // Fail-closed negative twin 1: wrong offset (`param_x + 2` vs `param_x + 1`) MUST refuse.
+        let g_bad_off: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, rd_p_add2, c10_u8);
+        require_ok(|sj|::block_predicates_record_authored(@mutable plan.predicates, 3u32, g_bad_off, 0u32));
+        let fp_bad_off: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point(arena, plan, @$dom_index, @idom[..]);
+        require_ok(!fp_bad_off.ok && fp_bad_off.status == |sj|::JOIN_ERR_UNPROVED_AUTHORED);
+
+        // Fail-closed negative twin 2: wrong operator (`param_x - 1` == 10u8 when it is 13u8) MUST refuse.
+        let g_bad_op: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, rd_p_sub, c10_u8);
+        require_ok(|sj|::block_predicates_record_authored(@mutable plan.predicates, 3u32, g_bad_op, 0u32));
+        let fp_bad_op: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point(arena, plan, @$dom_index, @idom[..]);
+        require_ok(!fp_bad_op.ok && fp_bad_op.status == |sj|::JOIN_ERR_UNPROVED_AUTHORED);
+
+        // Fail-closed negative twin 3: unaliased parameter (`param_other + 1`) MUST refuse.
+        let g_bad_param: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, rd_o_add, c10_u8);
+        require_ok(|sj|::block_predicates_record_authored(@mutable plan.predicates, 3u32, g_bad_param, 0u32));
+        let fp_bad_param: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point(arena, plan, @$dom_index, @idom[..]);
+        require_ok(!fp_bad_param.ok && fp_bad_param.status == |sj|::JOIN_ERR_UNPROVED_AUTHORED);
+    }
+}
