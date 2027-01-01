@@ -1,0 +1,8 @@
+use {omega}/build/dependency.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_wire_mathematical_signature" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../declaration-encoding" }));
+}

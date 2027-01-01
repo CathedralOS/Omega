@@ -1,0 +1,172 @@
+// A failed field poisons the cursor. No subsequent field can mask a truncation.
+use {psi_declaration_encoding}/wire.omg;
+
+public data Span [copy] {
+    start: u64;
+    len: u64;
+}
+public data Cursor [copy] {
+    ok: bool8;
+    pos: u64;
+}
+
+public machine at(
+    pos: u64
+) -> Cursor {
+    Cursor { ok: true, pos: pos }
+}
+
+public machine empty(
+) -> Span {
+    Span { start: 0, len: 0 }
+}
+
+public machine byte(
+    cursor: @mutable Cursor,
+    bytes: @[u8]
+) -> u8 {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor.pos };
+    let field: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
+    cursor.ok = cursor.ok && field.status == 0;
+    cursor.pos = reader.offset;
+    field.value
+}
+
+public machine put_byte(
+    cursor: @mutable Cursor,
+    bytes: @mutable [u8],
+    value: u8
+) {
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: cursor.pos, role: 0 };
+    let status: u8 = |wire|::write_u8(@mutable writer, bytes, value);
+    cursor.ok = cursor.ok && status == 0;
+    cursor.pos = writer.offset;
+}
+
+public machine word(
+    cursor: @mutable Cursor,
+    bytes: @[u8]
+) -> u32 {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor.pos };
+    let field: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, bytes);
+    cursor.ok = cursor.ok && field.status == 0;
+    cursor.pos = reader.offset;
+    field.value
+}
+
+public machine put_word(
+    cursor: @mutable Cursor,
+    bytes: @mutable [u8],
+    value: u32
+) {
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: cursor.pos, role: 0 };
+    let status: u8 = |wire|::write_u32(@mutable writer, bytes, value);
+    cursor.ok = cursor.ok && status == 0;
+    cursor.pos = writer.offset;
+}
+
+public machine count(
+    cursor: @mutable Cursor,
+    bytes: @[u8],
+    width: u64
+) -> u64
+    requires width > 0
+{
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor.pos };
+    let field: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, width);
+    cursor.ok = cursor.ok && field.status == 0;
+    cursor.pos = reader.offset;
+    field.value
+}
+
+public machine put_count(
+    cursor: @mutable Cursor,
+    bytes: @mutable [u8],
+    length: u64
+) {
+    match length <= 4294967295u64 {
+        true -> {
+            put_word(cursor, bytes, length as u32);
+        },
+        false -> {
+            cursor.ok = false;
+        }
+    };
+}
+
+public machine text_span(
+    cursor: @mutable Cursor,
+    bytes: @[u8]
+) -> Span {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor.pos };
+    let field: |wire|::ReadSpanResult = |wire|::read_string_span(@mutable reader, bytes);
+    cursor.ok = cursor.ok && field.status == 0;
+    cursor.pos = reader.offset;
+    Span { start: field.start, len: field.len }
+}
+
+public machine take(
+    cursor: @mutable Cursor,
+    bytes: @[u8],
+    length: u64
+) -> Span {
+    let start: u64 = cursor.pos;
+    match start <= bytes.length && length <= bytes.length - start {
+        true -> {
+            cursor.pos = start + length;
+        },
+        false -> {
+            cursor.ok = false;
+        }
+    };
+    Span { start: start, len: length }
+}
+
+public machine put_span(
+    cursor: @mutable Cursor,
+    bytes: @mutable [u8],
+    pool: @[u8],
+    span: Span
+) {
+    match span.start <= pool.length && span.len <= pool.length - span.start {
+        true -> {
+            mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: cursor.pos, role: 0 };
+            let status: u8 = |wire|::write_bytes(@mutable writer, bytes, @pool[span.start..span.start + span.len]);
+            cursor.ok = cursor.ok && status == 0;
+            cursor.pos = writer.offset;
+        },
+        false -> {
+            cursor.ok = false;
+        }
+    };
+}
+
+// Lexicographic UTF-8 byte order agrees with Rust str order.
+public machine compare(
+    bytes: @[u8],
+    left: Span,
+    right: Span
+) -> u8 {
+    transition left.start <= bytes.length && left.len <= bytes.length - left.start && right.start <= bytes.length && right.len <= bytes.length - right.start {
+        true -> compare_bytes(@bytes[left.start..left.start + left.len], @bytes[right.start..right.start + right.len], 0),
+        false -> 3u8
+    }
+}
+
+machine compare_bytes(
+    left: @[u8],
+    right: @[u8],
+    index: u64
+) -> u8
+    requires index <= left.length
+    terminates by left.length - index
+{
+    transition {
+        index == left.length && index == right.length -> 1u8,
+        index == left.length -> 0u8,
+        index >= right.length -> 2u8,
+        left[index] < right[index] -> 0u8,
+        left[index] > right[index] -> 2u8,
+        _ -> compare_bytes(left, right, index + 1)
+    }
+}

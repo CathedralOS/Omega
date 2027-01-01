@@ -1,0 +1,535 @@
+// Producer handles need not be in wire order. Each slot holds traversal
+// state for one arena handle and an independent interned row for its index.
+use {psi_wire_mathematical_signature}/io.omg;
+use {psi_wire_mathematical_signature}/core.omg;
+use codecs/named_mathematical_exports/named_mathematical_exports.omg as exports;
+
+public data TermSlot [copy] {
+    visiting: bool8;
+    emitted: bool8;
+    parent: u64;
+    next_child: u64;
+    handle: u32;
+    row: |core|::Term;
+    bucket_head: u64;
+    previous: u64;
+}
+data Table [copy] {
+    count: u64;
+    writer: |io|::Cursor;
+}
+
+machine reset(
+    slots: @mutable [TermSlot],
+    index: u64
+)
+    requires index <= slots.length
+    terminates by slots.length - index
+{
+    match index < slots.length {
+        true -> {
+            slots[index].bucket_head = 0;
+            slots[index].visiting = false;
+            slots[index].emitted = false;
+            slots[index].next_child = 0;
+            reset(slots, index + 1)
+        },
+        false -> {}
+    };
+}
+
+machine put_fields(
+    writer: @mutable |io|::Cursor,
+    out: @mutable [u8],
+    fields: [u32; 4],
+    index: u64,
+    count: u64
+)
+    requires index <= 4
+    terminates by 4u64 - index
+{
+    match {
+        index == count -> {},
+        index < 4 -> {
+            |io|::put_word(writer, out, fields[index]);
+            put_fields(writer, out, fields, index + 1, count)
+        },
+        _ -> {
+            writer.ok = false;
+        }
+    };
+}
+
+machine write_term(
+    writer: @mutable |io|::Cursor,
+    out: @mutable [u8],
+    pool: @[u8],
+    term: |core|::Term
+) {
+    |io|::put_byte(writer, out, term.tag);
+    match term.tag {
+        1u8 -> {
+            |io|::put_word(writer, out, term.payload);
+        },
+        2u8 -> {
+            match (term.payload == 1 || term.payload == 2) && |core|::valid_levels(pool, term.levels, 1) {
+                true -> {
+                    |io|::put_byte(writer, out, term.payload as u8);
+                    |io|::put_span(writer, out, pool, term.levels);
+                },
+                false -> {
+                    writer.ok = false;
+                }
+            };
+        },
+        20u8 -> {
+            writer.ok = writer.ok && |core|::valid_levels(pool, term.levels, term.level_count);
+            |io|::put_word(writer, out, term.payload);
+            |io|::put_word(writer, out, term.level_count);
+            |io|::put_span(writer, out, pool, term.levels);
+        },
+        _ -> {
+            put_fields(writer, out, term.children, 0, |core|::arity(term.tag));
+        }
+    };
+}
+
+machine mapped(
+    writer: @mutable |io|::Cursor,
+    slots: @[TermSlot],
+    handle: u32
+) -> u32 {
+    let index: u64 = handle as u64;
+    let result_handle: u32 = match index < slots.length && slots[index].emitted {
+        true -> slots[index].handle,
+        false -> {
+            writer.ok = false;
+            0u32
+        }
+    };
+    result_handle
+}
+
+machine map_children(
+    writer: @mutable |io|::Cursor,
+    slots: @[TermSlot],
+    term: @mutable |core|::Term,
+    index: u64
+)
+    requires index <= 4
+    terminates by 4u64 - index
+{
+    match index < 4 {
+        true -> {
+            let child: u32 = term.children[index];
+            term.children[index] = match index < |core|::arity(term.tag) {
+                true -> mapped(writer, slots, child),
+                false -> 0u32
+            };
+            map_children(writer, slots, term, index + 1)
+        },
+        false -> {}
+    };
+}
+
+machine same_row(
+    pool: @[u8],
+    left: |core|::Term,
+    right: |core|::Term
+) -> bool8 {
+    let equal: bool8 = match {
+        left.tag != right.tag -> false,
+        left.tag == 1 -> left.payload == right.payload,
+        left.tag == 2 || left.tag == 20 ->
+            left.payload == right.payload && (left.tag == 2 || left.level_count == right.level_count) && |io|::compare(pool, left.levels, right.levels) == 1,
+        _ ->
+            left.children[0] == right.children[0] && left.children[1] == right.children[1] && left.children[2] == right.children[2] && left.children[3] == right.children[3]
+    };
+    equal
+}
+
+// Links are one-based. The bucket only selects candidates. Full equality
+// on remapped fields and inline levels decides whether two handles alias.
+machine bucket_for(
+    term: |core|::Term,
+    length: u64
+) -> u64
+    requires length > 0
+{
+    let seed: u64 = term.tag as u64;
+    let payload: u64 = match term.tag {
+        1u8 -> term.payload as u64,
+        2u8 -> term.payload as u64,
+        20u8 -> term.payload as u64,
+        _ -> 0u64
+    };
+    let first: u64 = (seed *% 16777619u64) ^ payload;
+    let second: u64 = (first *% 16777619u64) ^ (term.children[0] as u64);
+    let third: u64 = (second *% 16777619u64) ^ (term.children[1] as u64);
+    let fourth: u64 = (third *% 16777619u64) ^ (term.children[2] as u64);
+    let hash: u64 = (fourth *% 16777619u64) ^ (term.children[3] as u64);
+    hash % length
+}
+
+machine interned(
+    pool: @[u8],
+    slots: @[TermSlot],
+    term: |core|::Term,
+    link: u64,
+    remaining: u64
+) -> u64
+    terminates by remaining
+{
+    let found: u64 = match {
+        link == 0 || link > slots.length || remaining == 0 -> slots.length,
+        same_row(pool, slots[link - 1].row, term) -> link - 1,
+        _ -> interned(pool, slots, term, slots[link - 1].previous, remaining - 1)
+    };
+    found
+}
+
+machine emit(
+    table: @mutable Table,
+    out: @mutable [u8],
+    pool: @[u8],
+    slots: @mutable [TermSlot],
+    index: u64,
+    source: |core|::Term
+)
+    requires index < slots.length
+{
+    mutable term: |core|::Term = source;
+    map_children(@mutable table.writer, slots, @mutable term, 0);
+    let count: u64 = table.count;
+    let bucket: u64 = bucket_for(term, slots.length);
+    match bucket < slots.length && count < slots.length && count < 4294967295u64 {
+        true -> {
+            let head: u64 = slots[bucket].bucket_head;
+            let found: u64 = interned(pool, slots, term, head, count);
+            match found < count {
+                true -> {
+                    slots[index].handle = found as u32;
+                },
+                false -> {
+                    slots[count].previous = head;
+                    slots[bucket].bucket_head = count + 1;
+                    slots[count].row = term;
+                    slots[index].handle = count as u32;
+                    table.count = count + 1;
+                    write_term(@mutable table.writer, out, pool, term);
+                }
+            };
+            slots[index].emitted = true;
+            slots[index].visiting = false;
+        },
+        false -> {
+            table.writer.ok = false;
+        }
+    };
+}
+
+// One step per child edge and one emission per reachable handle. Parent
+// links replace the recursive call stack and visiting rejects back edges.
+machine walk(
+    table: @mutable Table,
+    out: @mutable [u8],
+    pool: @[u8],
+    terms: @[|core|::Term],
+    slots: @mutable [TermSlot],
+    index: u64,
+    remaining: u64
+)
+    terminates by remaining
+{
+    let next: u64 = match {
+        !table.writer.ok -> terms.length,
+        remaining == 0 || index >= terms.length || index >= slots.length -> {
+            table.writer.ok = false;
+            terms.length
+        },
+        _ -> {
+            let term: |core|::Term = terms[index];
+            let child_index: u64 = slots[index].next_child;
+            slots[index].visiting = true;
+            match child_index < 4 && child_index < |core|::arity(term.tag) {
+                true -> {
+                    let child: u64 = term.children[child_index] as u64;
+                    slots[index].next_child = child_index + 1;
+                    match {
+                        child >= terms.length || child >= slots.length || slots[child].visiting -> {
+                            table.writer.ok = false;
+                            terms.length
+                        },
+                        slots[child].emitted -> index,
+                        _ -> {
+                            slots[child].parent = index;
+                            child
+                        }
+                    }
+                },
+                false -> {
+                    let parent: u64 = slots[index].parent;
+                    emit(table, out, pool, slots, index, term);
+                    parent
+                }
+            }
+        }
+    };
+    transition remaining > 0 && next < terms.length {
+        true -> walk(table, out, pool, terms, slots, next, remaining - 1),
+        false -> {}
+    }
+}
+
+machine visit(
+    table: @mutable Table,
+    out: @mutable [u8],
+    pool: @[u8],
+    terms: @[|core|::Term],
+    slots: @mutable [TermSlot],
+    handle: u32
+) {
+    let index: u64 = handle as u64;
+    match {
+        index >= slots.length || terms.length > 4294967296u64 -> {
+            table.writer.ok = false;
+        },
+        slots[index].emitted -> {},
+        _ -> {
+            slots[index].parent = terms.length;
+            walk(table, out, pool, terms, slots, index, terms.length * 5u64);
+        }
+    };
+}
+
+machine visit_declarations(
+    table: @mutable Table,
+    out: @mutable [u8],
+    pool: @[u8],
+    terms: @[|core|::Term],
+    slots: @mutable [TermSlot],
+    rows: @[|core|::Declaration],
+    index: u64
+)
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    match table.writer.ok && index < rows.length {
+        true -> {
+            let row: |core|::Declaration = rows[index];
+            visit(table, out, pool, terms, slots, row.statement);
+            match row.has_body {
+                true -> {
+                    visit(table, out, pool, terms, slots, row.body);
+                },
+                false -> {}
+            };
+            visit_declarations(table, out, pool, terms, slots, rows, index + 1)
+        },
+        false -> {}
+    };
+}
+
+machine write_declarations(
+    writer: @mutable |io|::Cursor,
+    out: @mutable [u8],
+    slots: @[TermSlot],
+    rows: @[|core|::Declaration],
+    index: u64
+)
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    match writer.ok && index < rows.length {
+        true -> {
+            let row: |core|::Declaration = rows[index];
+            |io|::put_word(writer, out, row.level_arity);
+            let statement: u32 = mapped(writer, slots, row.statement);
+            |io|::put_word(writer, out, statement);
+            match row.has_body {
+                true -> {
+                    |io|::put_byte(writer, out, 1);
+                    let body: u32 = mapped(writer, slots, row.body);
+                    |io|::put_word(writer, out, body);
+                },
+                false -> {
+                    |io|::put_byte(writer, out, 0);
+                }
+            };
+            |io|::put_byte(writer, out, row.kind);
+            put_fields(writer, out, row.fields, 0, |core|::kind_fields(row.kind));
+            write_declarations(writer, out, slots, rows, index + 1)
+        },
+        false -> {}
+    };
+}
+
+public machine encode_shared_mathematical_signature(
+    writer: @mutable |io|::Cursor,
+    out: @mutable [u8],
+    pool: @[u8],
+    terms: @[|core|::Term],
+    slots: @mutable [TermSlot],
+    rows: @[|core|::Declaration]
+) -> |core|::SharedSignature {
+    let start: u64 = writer.pos;
+    |io|::put_word(writer, out, 0);
+    let terms_start: u64 = writer.pos;
+    mutable table: Table = Table {
+        count: 0,
+        writer: |io|::Cursor {
+            ok: writer.ok && slots.length >= terms.length,
+            pos: writer.pos
+        }
+    };
+    reset(slots, 0);
+    visit_declarations(@mutable table, out, pool, terms, slots, rows, 0);
+    mutable patch: |io|::Cursor = |io|::at(start);
+    |io|::put_count(@mutable patch, out, table.count);
+    writer.ok = table.writer.ok && patch.ok;
+    writer.pos = table.writer.pos;
+    |io|::put_count(writer, out, rows.length);
+    let declarations_start: u64 = writer.pos;
+    write_declarations(writer, out, slots, rows, 0);
+    |core|::SharedSignature {
+        terms_start: terms_start,
+        term_count: table.count,
+        declarations_start: declarations_start,
+        declaration_count: rows.length
+    }
+}
+
+machine write_identity(
+    writer: @mutable |io|::Cursor,
+    out: @mutable [u8],
+    pool: @[u8],
+    identity: |exports|::Identity
+) {
+    match identity.package.len {
+        0u64 -> {
+            |io|::put_byte(writer, out, 0);
+        },
+        32u64 -> {
+            |io|::put_byte(writer, out, 1);
+            |io|::put_span(writer, out, pool, identity.package);
+        },
+        _ -> {
+            writer.ok = false;
+        }
+    };
+    |io|::put_count(writer, out, identity.module_path.len);
+    |io|::put_span(writer, out, pool, identity.module_path);
+    |io|::put_count(writer, out, identity.canonical_name.len);
+    |io|::put_span(writer, out, pool, identity.canonical_name);
+    writer.ok = writer.ok && identity.source_content_digest.len == 32;
+    |io|::put_span(writer, out, pool, identity.source_content_digest);
+}
+
+machine write_assumptions(
+    writer: @mutable |io|::Cursor,
+    out: @mutable [u8],
+    pool: @[u8],
+    rows: @[|exports|::NamedMathematicalAssumption],
+    index: u64
+)
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    match writer.ok && index < rows.length {
+        true -> {
+            let row: |exports|::NamedMathematicalAssumption = rows[index];
+            |io|::put_word(writer, out, row.declaration_index);
+            |io|::put_byte(writer, out, row.tag);
+            match row.tag {
+                1u8 -> {
+                    write_identity(writer, out, pool, row.declared);
+                },
+                2u8 -> {
+                    |io|::put_byte(writer, out, row.quotient_scheme);
+                },
+                _ -> {
+                    writer.ok = false;
+                }
+            };
+            write_assumptions(writer, out, pool, rows, index + 1)
+        },
+        false -> {}
+    };
+}
+
+machine write_indices(
+    writer: @mutable |io|::Cursor,
+    out: @mutable [u8],
+    indices: @[u32],
+    index: u64
+)
+    requires index <= indices.length
+    terminates by indices.length - index
+{
+    match writer.ok && index < indices.length {
+        true -> {
+            |io|::put_word(writer, out, indices[index]);
+            write_indices(writer, out, indices, index + 1)
+        },
+        false -> {}
+    };
+}
+
+machine write_roots(
+    writer: @mutable |io|::Cursor,
+    out: @mutable [u8],
+    pool: @[u8],
+    rows: @[|exports|::NamedMathematicalExportRoot],
+    indices: @[u32],
+    index: u64
+)
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    match writer.ok && index < rows.length {
+        true -> {
+            let row: |exports|::NamedMathematicalExportRoot = rows[index];
+            write_identity(writer, out, pool, row.identity);
+            |io|::put_word(writer, out, row.declaration_index);
+            |io|::put_count(writer, out, row.assumption_count);
+            let start: u64 = row.assumption_start;
+            match start <= indices.length && row.assumption_count <= indices.length - start {
+                true -> {
+                    write_indices(writer, out, @indices[start..start + row.assumption_count], 0);
+                    write_roots(writer, out, pool, rows, indices, index + 1)
+                },
+                false -> {
+                    writer.ok = false;
+                }
+            }
+        },
+        false -> {}
+    };
+}
+
+// On input, assumption_start indexes the producer's flat u32 slice. Decoded
+// rows instead use a byte offset into the original section.
+public machine encode_named_mathematical_exports(
+    out: @mutable [u8],
+    pool: @[u8],
+    terms: @[|core|::Term],
+    slots: @mutable [TermSlot],
+    declarations: @[|core|::Declaration],
+    assumptions: @[|exports|::NamedMathematicalAssumption],
+    roots: @[|exports|::NamedMathematicalExportRoot],
+    indices: @[u32]
+) -> |io|::Cursor {
+    mutable writer: |io|::Cursor = |io|::at(0);
+    let magic: [u8; 10] = |exports|::MAGIC;
+    |io|::put_span(@mutable writer, out, @magic[..], |io|::Span { start: 0, len: 10 });
+    let signature: |core|::SharedSignature = encode_shared_mathematical_signature(@mutable writer, out, pool, terms, slots, declarations);
+    let metadata_start: u64 = writer.pos;
+    |io|::put_count(@mutable writer, out, assumptions.length);
+    write_assumptions(@mutable writer, out, pool, assumptions, 0);
+    |io|::put_count(@mutable writer, out, roots.length);
+    write_roots(@mutable writer, out, pool, roots, indices, 0);
+    let end: u64 = writer.pos;
+    // Apply the same identity, ordering and opacity checks in both directions.
+    writer.ok = writer.ok && end <= out.length && |exports|::read_export_tables(@out[..end], metadata_start, signature).ok;
+    writer
+}

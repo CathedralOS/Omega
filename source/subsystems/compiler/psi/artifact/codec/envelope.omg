@@ -6,6 +6,7 @@ use {psi_publication_records}/metadata_arena.omg;
 use {psi_artifact_wire}/verification/oracle_bitstream/oracle_codec.omg as oracle;
 use {psi_artifact_wire}/verification/oracle_bitstream/prop_pool.omg;
 use publication/closed_module.omg;
+use {psi_artifact_wire}/codecs/named_mathematical_exports/named_mathematical_exports.omg as exports;
 use proof_ledger.omg as ledger;
 
 public const ARTIFACT_FORMAT_MARKER: u16 = 5u16;
@@ -210,333 +211,15 @@ machine math_layout_err(
     }
 }
 
-machine math_read_u32_le(
-    section: @[u8],
-    pos: u64
-) -> u32
-    requires pos <= section.length && section.length - pos >= 4u64
-    reaches none
-{
-    (section[pos] as u32) | ((section[pos + 1u64] as u32) << 8u32) | ((section[pos + 2u64] as u32) << 16u32) | ((section[pos + 3u64] as u32) << 24u32)
-}
-
-machine math_skip_level(
-    section: @[u8],
-    pos: u64,
-    pending: u64
-) -> u64
-    requires pos <= section.length
-    terminates by section.length - pos
-    reaches none
-{
-    let can_step: bool8 = pending > 0u64 && pos < section.length;
-    let tag: u8 = match can_step {
-        true -> section[pos],
-        false -> 0u8
-    };
-    let next_pos: u64 = match can_step {
-        true -> pos + 1u64,
-        false -> pos
-    };
-    transition {
-        pending == 0u64 -> pos,
-        !can_step -> MATH_ERR_POS,
-        (tag == 1u8 || tag == 2u8) && section.length - next_pos >= 4u64 -> math_skip_level(section, next_pos + 4u64, pending - 1u64),
-        tag == 3u8 -> math_skip_level(section, next_pos, pending),
-        tag == 4u8 && pending < 18446744073709551615u64 -> math_skip_level(section, next_pos, pending + 1u64),
-        _ -> MATH_ERR_POS
-    }
-}
-
-machine math_skip_levels(
-    section: @[u8],
-    pos: u64,
-    remaining: u64
-) -> u64
-    requires pos <= section.length
-    terminates by remaining
-    reaches none
-{
-    let after: u64 = match remaining == 0u64 {
-        true -> pos,
-        false -> math_skip_level(section, pos, 1u64)
-    };
-    transition {
-        remaining == 0u64 -> pos,
-        after > section.length -> MATH_ERR_POS,
-        _ -> math_skip_levels(section, after, remaining - 1u64)
-    }
-}
-
-machine math_skip_handles(
-    section: @[u8],
-    pos: u64,
-    row_index: u32,
-    remaining: u64
-) -> u64
-    requires pos <= section.length
-    terminates by remaining
-    reaches none
-{
-    let can_read: bool8 = remaining > 0u64 && section.length - pos >= 4u64;
-    let child_ok: bool8 = match can_read {
-        true -> math_read_u32_le(section, pos) < row_index,
-        false -> false
-    };
-    transition {
-        remaining == 0u64 -> pos,
-        !can_read || !child_ok -> MATH_ERR_POS,
-        _ -> math_skip_handles(section, pos + 4u64, row_index, remaining - 1u64)
-    }
-}
-
 machine math_skip_one_term(
     section: @[u8],
     pos: u64,
-    row_index: u32
-) -> u64
-    requires pos <= section.length
-    reaches none
-{
-    let outcome: u64 = match pos == section.length {
-        true -> MATH_ERR_POS,
-        false -> {
-            let tag: u8 = section[pos];
-            let p1: u64 = pos + 1u64;
-            match {
-                tag == 1u8 && section.length - p1 >= 4u64 -> p1 + 4u64,
-                tag == 2u8 && p1 < section.length && (section[p1] == 1u8 || section[p1] == 2u8) -> math_skip_level(section, p1 + 1u64, 1u64),
-                tag == 20u8 && section.length - p1 >= 8u64 -> {
-                    let lvl_cnt: u32 = math_read_u32_le(section, p1 + 4u64);
-                    math_skip_levels(section, p1 + 8u64, lvl_cnt as u64)
-                },
-                tag == 10u8 || tag == 11u8 || tag == 12u8 || tag == 21u8 -> p1,
-                tag == 8u8 || tag == 9u8 || tag == 23u8 || tag == 26u8 -> math_skip_handles(section, p1, row_index, 1u64),
-                tag == 3u8 || tag == 4u8 || tag == 5u8 || tag == 6u8 || tag == 7u8 || tag == 15u8 || tag == 22u8 || tag == 24u8 || tag == 27u8 ->
-                    math_skip_handles(section, p1, row_index, 2u64),
-                tag == 14u8 || tag == 25u8 || tag == 28u8 -> math_skip_handles(section, p1, row_index, 3u64),
-                tag == 13u8 || tag == 16u8 -> math_skip_handles(section, p1, row_index, 4u64),
-                _ -> MATH_ERR_POS
-            }
-        }
-    };
-    outcome
-}
-
-machine math_skip_terms(
-    section: @[u8],
-    pos: u64,
-    row_index: u32,
-    node_count: u32
-) -> u64
-    requires pos <= section.length && row_index <= node_count
-    terminates by node_count - row_index
-    reaches none
-{
-    let after: u64 = match row_index == node_count {
-        true -> pos,
-        false -> math_skip_one_term(section, pos, row_index)
-    };
-    transition {
-        row_index == node_count -> pos,
-        after > section.length -> MATH_ERR_POS,
-        _ -> math_skip_terms(section, after, row_index + 1u32, node_count)
-    }
-}
-
-data MathDeclInfo [copy] {
-    ok: bool8;
-    next_pos: u64;
-    level_arity: u32;
-    ty_row: u32;
-    has_body: bool8;
-    body_row: u32;
-}
-
-machine math_read_decl(
-    section: @[u8],
-    pos: u64,
-    node_count: u32
-) -> MathDeclInfo
-    requires pos <= section.length
-    reaches none
-{
-    let fail: MathDeclInfo = MathDeclInfo {
-        ok: false,
-        next_pos: MATH_ERR_POS,
-        level_arity: 0u32,
-        ty_row: 0u32,
-        has_body: false,
-        body_row: 0u32
-    };
-    let outcome: MathDeclInfo = match section.length - pos < 10u64 {
-        true -> fail,
-        false -> {
-            let level_arity: u32 = math_read_u32_le(section, pos);
-            let ty_row: u32 = math_read_u32_le(section, pos + 4u64);
-            let has_body_tag: u8 = section[pos + 8u64];
-            match ty_row >= node_count || has_body_tag > 1u8 {
-                true -> fail,
-                false -> {
-                    let has_body: bool8 = has_body_tag == 1u8;
-                    let after_body_ok: bool8 = !has_body || (section.length - (pos + 9u64) >= 5u64);
-                    match !after_body_ok {
-                        true -> fail,
-                        false -> {
-                            let body_row: u32 = match has_body {
-                                true -> math_read_u32_le(section, pos + 9u64),
-                                false -> 0u32
-                            };
-                            let kind_pos: u64 = match has_body {
-                                true -> pos + 13u64,
-                                false -> pos + 9u64
-                            };
-                            match (has_body && body_row >= node_count) || kind_pos >= section.length {
-                                true -> fail,
-                                false -> {
-                                    let kind_tag: u8 = section[kind_pos];
-                                    let payload_bytes: u64 = match kind_tag {
-                                        0u8 -> 0u64,
-                                        1u8 -> 16u64,
-                                        2u8 -> 8u64,
-                                        3u8 -> 4u64,
-                                        _ -> 255u64
-                                    };
-                                    match payload_bytes == 255u64 || section.length - (kind_pos + 1u64) < payload_bytes {
-                                        true -> fail,
-                                        false ->
-                                            MathDeclInfo {
-                                                ok: true,
-                                                next_pos: kind_pos + 1u64 + payload_bytes,
-                                                level_arity: level_arity,
-                                                ty_row: ty_row,
-                                                has_body: has_body,
-                                                body_row: body_row
-                                            }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine math_skip_decls(
-    section: @[u8],
-    pos: u64,
-    remaining: u32,
-    node_count: u32
-) -> u64
-    requires pos <= section.length
-    terminates by remaining
-    reaches none
-{
-    let info: MathDeclInfo = match remaining == 0u32 {
-        true -> MathDeclInfo {
-                ok: true,
-                next_pos: pos,
-                level_arity: 0u32,
-                ty_row: 0u32,
-                has_body: false,
-                body_row: 0u32
-            },
-        false -> math_read_decl(section, pos, node_count)
-    };
-    transition {
-        remaining == 0u32 -> pos,
-        !info.ok || info.next_pos > section.length -> MATH_ERR_POS,
-        _ -> math_skip_decls(section, info.next_pos, remaining - 1u32, node_count)
-    }
-}
-
-machine math_lookup_decl(
-    section: @[u8],
-    decls_start: u64,
-    node_count: u32,
-    target_index: u32,
-    current_index: u32
-) -> MathDeclInfo
-    requires decls_start <= section.length && current_index <= target_index
-    terminates by target_index - current_index
-    reaches none
-{
-    let info: MathDeclInfo = math_read_decl(section, decls_start, node_count);
-    transition {
-        !info.ok || info.next_pos > section.length -> info,
-        current_index == target_index -> info,
-        _ -> math_lookup_decl(section, info.next_pos, node_count, target_index, current_index + 1u32)
-    }
-}
-
-machine math_skip_optional_pkg(
-    section: @[u8],
-    pos: u64
-) -> u64
-    requires pos <= section.length
-    reaches none
-{
-    let outcome: u64 = match pos == section.length {
-        true -> MATH_ERR_POS,
-        false -> {
-            let tag: u8 = section[pos];
-            match {
-                tag == 0u8 -> pos + 1u64,
-                tag == 1u8 && section.length - (pos + 1u64) >= 32u64 -> pos + 33u64,
-                _ -> MATH_ERR_POS
-            }
-        }
-    };
-    outcome
-}
-
-machine math_skip_str(
-    section: @[u8],
-    pos: u64
-) -> u64
-    requires pos <= section.length
-    reaches none
-{
-    let outcome: u64 = match section.length - pos < 4u64 {
-        true -> MATH_ERR_POS,
-        false -> {
-            let slen: u64 = math_read_u32_le(section, pos) as u64;
-            match section.length - (pos + 4u64) < slen {
-                true -> MATH_ERR_POS,
-                false -> pos + 4u64 + slen
-            }
-        }
-    };
-    outcome
-}
-
-machine math_bytes_cmp(
-    section: @[u8],
-    a_start: u64,
-    a_len: u64,
-    b_start: u64,
-    b_len: u64,
-    offset: u64
-) -> i8
-    requires a_start <= section.length
-        && a_len <= section.length - a_start
-        && b_start <= section.length
-        && b_len <= section.length - b_start
-        && offset <= a_len
-        && offset <= b_len
-    terminates by a_len - offset
-    reaches none
-{
-    transition {
-        offset == a_len && offset == b_len -> 0i8,
-        offset == a_len -> -1i8,
-        offset == b_len -> 1i8,
-        section[a_start + offset] < section[b_start + offset] -> -1i8,
-        section[a_start + offset] > section[b_start + offset] -> 1i8,
-        _ -> math_bytes_cmp(section, a_start, a_len, b_start, b_len, offset + 1u64)
+    index: u32
+) -> u64 {
+    let term: |exports|::TermView = |exports|::term_at(section, pos, index);
+    transition term.ok {
+        true -> term.next_pos,
+        false -> MATH_ERR_POS
     }
 }
 
@@ -559,333 +242,37 @@ machine math_slice_eq(
     }
 }
 
-// Validate `PSIMEX\0\0` assumptions table: strictly increasing declaration indices,
-// each targeting an opaque declaration (`has_body == false`), valid identity tag.
-machine math_scan_assumptions(
-    section: @[u8],
-    pos: u64,
-    decls_start: u64,
-    node_count: u32,
-    decl_count: u32,
-    remaining: u32,
-    has_prev: bool8,
-    prev_decl: u32
-) -> u64
-    requires pos <= section.length && decls_start <= section.length
-    terminates by remaining
-    reaches none
-{
-    let can_read: bool8 = remaining > 0u32 && section.length - pos >= 5u64;
-    let decl_idx: u32 = match can_read {
-        true -> math_read_u32_le(section, pos),
-        false -> 0u32
-    };
-    let id_tag: u8 = match can_read {
-        true -> section[pos + 4u64],
-        false -> 0u8
-    };
-    let dinfo: MathDeclInfo = match !can_read || decl_idx >= decl_count || (has_prev && decl_idx <= prev_decl) {
-        true -> MathDeclInfo {
-                ok: false,
-                next_pos: MATH_ERR_POS,
-                level_arity: 0u32,
-                ty_row: 0u32,
-                has_body: true,
-                body_row: 0u32
-            },
-        false -> math_lookup_decl(section, decls_start, node_count, decl_idx, 0u32)
-    };
-    let after_id: u64 = match !can_read || !dinfo.ok || dinfo.has_body {
-        true -> MATH_ERR_POS,
-        false ->
-            match id_tag {
-                1u8 -> {
-                    let p1: u64 = math_skip_optional_pkg(section, pos + 5u64);
-                    let p2: u64 = match p1 <= section.length {
-                        true -> math_skip_str(section, p1),
-                        false -> MATH_ERR_POS
-                    };
-                    let p3: u64 = match p2 <= section.length {
-                        true -> math_skip_str(section, p2),
-                        false -> MATH_ERR_POS
-                    };
-                    match p3 <= section.length && section.length - p3 >= 32u64 {
-                        true -> p3 + 32u64,
-                        false -> MATH_ERR_POS
-                    }
-                },
-                2u8 ->
-                    match pos + 5u64 < section.length && section[pos + 5u64] >= 1u8 && section[pos + 5u64] <= 7u8 {
-                        true -> pos + 6u64,
-                        false -> MATH_ERR_POS
-                    },
-                _ -> MATH_ERR_POS
-            }
-    };
-    transition {
-        remaining == 0u32 -> pos,
-        !can_read || after_id > section.length -> MATH_ERR_POS,
-        _ -> math_scan_assumptions(section, after_id, decls_start, node_count, decl_count, remaining - 1u32, true, decl_idx)
-    }
-}
-
-machine math_scan_u32_strict(
-    section: @[u8],
-    pos: u64,
-    remaining: u32,
-    bound: u32,
-    has_prev: bool8,
-    prev_val: u32
-) -> u64
-    requires pos <= section.length
-    terminates by remaining
-    reaches none
-{
-    let can_read: bool8 = remaining > 0u32 && section.length - pos >= 4u64;
-    let val: u32 = match can_read {
-        true -> math_read_u32_le(section, pos),
-        false -> 0u32
-    };
-    transition {
-        remaining == 0u32 -> pos,
-        !can_read || val >= bound || (has_prev && val <= prev_val) -> MATH_ERR_POS,
-        _ -> math_scan_u32_strict(section, pos + 4u64, remaining - 1u32, bound, true, val)
-    }
-}
-
-data MathRootKey [copy] {
-    has_pkg: bool8;
-    pkg_start: u64;
-    mod_start: u64;
-    mod_len: u64;
-    name_start: u64;
-    name_len: u64;
-}
-
-machine math_root_key_gt(
-    section: @[u8],
-    cur: @MathRootKey,
-    prev: @MathRootKey
-) -> bool8
-    requires cur.pkg_start <= section.length
-        && (!cur.has_pkg || section.length - cur.pkg_start >= 32u64)
-        && prev.pkg_start <= section.length
-        && (!prev.has_pkg || section.length - prev.pkg_start >= 32u64)
-        && cur.mod_start <= section.length
-        && cur.mod_len <= section.length - cur.mod_start
-        && prev.mod_start <= section.length
-        && prev.mod_len <= section.length - prev.mod_start
-        && cur.name_start <= section.length
-        && cur.name_len <= section.length - cur.name_start
-        && prev.name_start <= section.length
-        && prev.name_len <= section.length - prev.name_start
-    reaches none
-{
-    let pkg_cmp: i8 = match {
-        !cur.has_pkg && !prev.has_pkg -> 0i8,
-        !cur.has_pkg && prev.has_pkg -> -1i8,
-        cur.has_pkg && !prev.has_pkg -> 1i8,
-        _ -> math_bytes_cmp(section, cur.pkg_start, 32u64, prev.pkg_start, 32u64, 0u64)
-    };
-    let outcome: bool8 = match {
-        pkg_cmp > 0i8 -> true,
-        pkg_cmp < 0i8 -> false,
-        _ -> {
-            let mod_cmp: i8 = math_bytes_cmp(section, cur.mod_start, cur.mod_len, prev.mod_start, prev.mod_len, 0u64);
-            match {
-                mod_cmp > 0i8 -> true,
-                mod_cmp < 0i8 -> false,
-                _ -> math_bytes_cmp(section, cur.name_start, cur.name_len, prev.name_start, prev.name_len, 0u64) > 0i8
-            }
-        }
-    };
-    outcome
-}
-
-data MathRootStep [copy] {
-    ok: bool8;
-    next_pos: u64;
-    key: MathRootKey;
-}
-
-machine math_parse_one_root_step(
-    section: @[u8],
-    pos: u64,
-    decls_start: u64,
-    node_count: u32,
-    decl_count: u32,
-    assumption_count: u32,
-    has_prev: bool8,
-    prev_key: MathRootKey
-) -> MathRootStep
-    requires pos < section.length
-        && decls_start <= section.length
-        && prev_key.pkg_start <= section.length
-        && (!prev_key.has_pkg || section.length - prev_key.pkg_start >= 32u64)
-        && prev_key.mod_start <= section.length
-        && prev_key.mod_len <= section.length - prev_key.mod_start
-        && prev_key.name_start <= section.length
-        && prev_key.name_len <= section.length - prev_key.name_start
-    ensures !result.ok
-        || (result.next_pos <= section.length && result.key.pkg_start <= section.length && (!result.key.has_pkg || section.length - result.key.pkg_start >= 32u64) && result.key.mod_start <= section.length && result.key.mod_len <= section.length - result.key.mod_start && result.key.name_start <= section.length && result.key.name_len <= section.length - result.key.name_start)
-    reaches none
-{
-    let fail: MathRootStep = MathRootStep { ok: false, next_pos: MATH_ERR_POS, key: prev_key };
-    let pkg_tag: u8 = section[pos];
-    let has_pkg: bool8 = pkg_tag == 1u8;
-    let pkg_ok: bool8 = (pkg_tag == 0u8) || (pkg_tag == 1u8 && section.length - (pos + 1u64) >= 32u64);
-    let outcome: MathRootStep = match !pkg_ok {
-        true -> fail,
-        false -> {
-            let pkg_start: u64 = pos + 1u64;
-            let mod_pos: u64 = match has_pkg {
-                true -> pos + 33u64,
-                false -> pos + 1u64
-            };
-            match section.length - mod_pos < 4u64 {
-                true -> fail,
-                false -> {
-                    let mod_len: u64 = math_read_u32_le(section, mod_pos) as u64;
-                    let mod_start: u64 = mod_pos + 4u64;
-                    match section.length - mod_start < mod_len || section.length - (mod_start + mod_len) < 4u64 {
-                        true -> fail,
-                        false -> {
-                            let name_pos: u64 = mod_start + mod_len;
-                            let name_len: u64 = math_read_u32_le(section, name_pos) as u64;
-                            let name_start: u64 = name_pos + 4u64;
-                            match section.length - name_start < name_len || section.length - (name_start + name_len) < 40u64 {
-                                true -> fail,
-                                false -> {
-                                    let cur_key: MathRootKey = MathRootKey {
-                                        has_pkg: has_pkg,
-                                        pkg_start: pkg_start,
-                                        mod_start: mod_start,
-                                        mod_len: mod_len,
-                                        name_start: name_start,
-                                        name_len: name_len
-                                    };
-                                    let order_ok: bool8 = !has_prev || math_root_key_gt(section, @cur_key, @prev_key);
-                                    let decl_pos: u64 = name_start + name_len + 32u64;
-                                    let decl_idx: u32 = math_read_u32_le(section, decl_pos);
-                                    let asmp_cnt: u32 = math_read_u32_le(section, decl_pos + 4u64);
-                                    match !order_ok || decl_idx >= decl_count {
-                                        true -> fail,
-                                        false -> {
-                                            let dinfo: MathDeclInfo = math_lookup_decl(section, decls_start, node_count, decl_idx, 0u32);
-                                            match !dinfo.ok || !dinfo.has_body {
-                                                true -> fail,
-                                                false -> {
-                                                    let after_asmps: u64 = math_scan_u32_strict(
-                                                        section,
-                                                        decl_pos + 8u64,
-                                                        asmp_cnt,
-                                                        assumption_count,
-                                                        false,
-                                                        0u32
-                                                    );
-                                                    match after_asmps > section.length {
-                                                        true -> fail,
-                                                        false -> MathRootStep { ok: true, next_pos: after_asmps, key: cur_key }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine math_scan_roots(
-    section: @[u8],
-    pos: u64,
-    decls_start: u64,
-    node_count: u32,
-    decl_count: u32,
-    assumption_count: u32,
-    remaining: u32,
-    has_prev: bool8,
-    prev_key: MathRootKey
-) -> u64
-    requires pos <= section.length
-        && decls_start <= section.length
-        && prev_key.pkg_start <= section.length
-        && (!prev_key.has_pkg || section.length - prev_key.pkg_start >= 32u64)
-        && prev_key.mod_start <= section.length
-        && prev_key.mod_len <= section.length - prev_key.mod_start
-        && prev_key.name_start <= section.length
-        && prev_key.name_len <= section.length - prev_key.name_start
-    terminates by remaining
-    reaches none
-{
-    let can_step: bool8 = remaining > 0u32 && pos < section.length;
-    let parsed: MathRootStep = match can_step {
-        true -> math_parse_one_root_step(section, pos, decls_start, node_count, decl_count, assumption_count, has_prev, prev_key),
-        false -> MathRootStep { ok: false, next_pos: MATH_ERR_POS, key: prev_key }
-    };
-    transition {
-        remaining == 0u32 -> pos,
-        !can_step || !parsed.ok -> MATH_ERR_POS,
-        _ -> math_scan_roots(section, parsed.next_pos, decls_start, node_count, decl_count, assumption_count, remaining - 1u32, true, parsed.key)
-    }
-}
-
-// Verify every `Term::Constant { declaration, levels }` row in the shared term
-// table targets an in-bounds declaration with exact `level_arity`.
+// Constant targets and universe arity are receiver checks. Structural
+// receipt alone does not assert well-typedness or run a kernel.
 machine math_verify_term_constants(
     section: @[u8],
     pos: u64,
-    decls_start: u64,
-    node_count: u32,
-    decl_count: u32,
-    row_index: u32
+    layout: @MathExportLayout,
+    index: u32
 ) -> bool8
-    requires pos <= section.length && decls_start <= section.length && row_index <= node_count
-    terminates by node_count - row_index
-    reaches none
+    requires index <= layout.node_count
+    terminates by layout.node_count - index
 {
-    let can_step: bool8 = row_index < node_count && pos < section.length;
-    let tag: u8 = match can_step {
-        true -> section[pos],
-        false -> 0u8
-    };
-    let after: u64 = match can_step {
-        true -> math_skip_one_term(section, pos, row_index),
-        false -> MATH_ERR_POS
-    };
-    let const_ok: bool8 = match !can_step || after > section.length {
-        true -> false,
-        false ->
-            match tag == 20u8 {
-                false -> true,
-                true ->
-                    match section.length - (pos + 1u64) < 8u64 {
-                        true -> false,
-                        false -> {
-                            let target_decl: u32 = math_read_u32_le(section, pos + 1u64);
-                            let lvl_cnt: u32 = math_read_u32_le(section, pos + 5u64);
-                            match target_decl >= decl_count {
-                                true -> false,
-                                false -> {
-                                    let dinfo: MathDeclInfo = math_lookup_decl(section, decls_start, node_count, target_decl, 0u32);
-                                    dinfo.ok && dinfo.level_arity == lvl_cnt
-                                }
-                            }
-                        }
-                    }
+    let result_ok: bool8 = match index == layout.node_count {
+        true -> true,
+        false -> {
+            let term: |exports|::TermView = |exports|::term_at(section, pos, index);
+            let valid: bool8 = match {
+                !term.ok -> false,
+                term.tag != 20 -> true,
+                term.payload >= layout.declaration_count -> false,
+                _ -> {
+                    let decl: |exports|::DeclarationView = |exports|::declaration_at(section, layout.decls_start, layout.node_count, term.payload);
+                    decl.ok && decl.level_arity == term.level_count
+                }
+            };
+            match valid {
+                true -> math_verify_term_constants(section, term.next_pos, layout, index + 1),
+                false -> false
             }
+        }
     };
-    transition {
-        row_index == node_count -> true,
-        !can_step || !const_ok || after > section.length -> false,
-        _ -> math_verify_term_constants(section, after, decls_start, node_count, decl_count, row_index + 1u32)
-    }
+    result_ok
 }
 
 public machine parse_and_validate_named_mathematical_exports(
@@ -893,101 +280,31 @@ public machine parse_and_validate_named_mathematical_exports(
 ) -> MathExportLayout
     reaches none
 {
-    let outcome: MathExportLayout = match section.length < 14u64 {
-        true -> math_layout_err(MATH_EXPORT_INVALID_MAGIC),
-        false -> {
-            let magic_ok: bool8 = section[0u64] == 80u8 && section[1u64] == 83u8 && section[2u64] == 73u8 && section[3u64] == 77u8 && section[4u64] == 69u8
-                && section[5u64] == 88u8 && section[6u64] == 0u8 && section[7u64] == 0u8;
-            let version_ok: bool8 = section[8u64] == 1u8 && section[9u64] == 0u8;
-            match {
-                !magic_ok -> math_layout_err(MATH_EXPORT_INVALID_MAGIC),
-                !version_ok -> math_layout_err(MATH_EXPORT_UNSUPPORTED_VERSION),
-                _ -> {
-                    let node_count: u32 = math_read_u32_le(section, 10u64);
-                    let terms_start: u64 = 14u64;
-                    let after_terms: u64 = math_skip_terms(section, terms_start, 0u32, node_count);
-                    match after_terms > section.length || section.length - after_terms < 4u64 {
-                        true -> math_layout_err(MATH_EXPORT_MALFORMED_WIRE),
-                        false -> {
-                            let decl_count: u32 = math_read_u32_le(section, after_terms);
-                            let decls_start: u64 = after_terms + 4u64;
-                            let after_decls: u64 = math_skip_decls(section, decls_start, decl_count, node_count);
-                            match after_decls > section.length || section.length - after_decls < 4u64 {
-                                true -> math_layout_err(MATH_EXPORT_MALFORMED_WIRE),
-                                false -> {
-                                    let consts_ok: bool8 = math_verify_term_constants(section, terms_start, decls_start, node_count, decl_count, 0u32);
-                                    match !consts_ok {
-                                        true -> math_layout_err(MATH_EXPORT_MALFORMED_WIRE),
-                                        false -> {
-                                            let asmp_count: u32 = math_read_u32_le(section, after_decls);
-                                            let asmps_start: u64 = after_decls + 4u64;
-                                            let after_asmps: u64 = math_scan_assumptions(
-                                                section,
-                                                asmps_start,
-                                                decls_start,
-                                                node_count,
-                                                decl_count,
-                                                asmp_count,
-                                                false,
-                                                0u32
-                                            );
-                                            match after_asmps > section.length || section.length - after_asmps < 4u64 {
-                                                true -> math_layout_err(MATH_EXPORT_ASSUMPTION_NOT_OPAQUE),
-                                                false -> {
-                                                    let root_count: u32 = math_read_u32_le(section, after_asmps);
-                                                    let roots_start: u64 = after_asmps + 4u64;
-                                                    match root_count == 0u32 {
-                                                        true -> math_layout_err(MATH_EXPORT_EMPTY_ROOTS),
-                                                        false -> {
-                                                            let empty_key: MathRootKey = MathRootKey {
-                                                                has_pkg: false,
-                                                                pkg_start: 0u64,
-                                                                mod_start: 0u64,
-                                                                mod_len: 0u64,
-                                                                name_start: 0u64,
-                                                                name_len: 0u64
-                                                            };
-                                                            let after_roots: u64 = math_scan_roots(
-                                                                section,
-                                                                roots_start,
-                                                                decls_start,
-                                                                node_count,
-                                                                decl_count,
-                                                                asmp_count,
-                                                                root_count,
-                                                                false,
-                                                                empty_key
-                                                            );
-                                                            match after_roots != section.length {
-                                                                true -> math_layout_err(MATH_EXPORT_OPAQUE_OR_INVALID_ROOT),
-                                                                false ->
-                                                                    MathExportLayout {
-                                                                        status: MATH_EXPORT_OK,
-                                                                        node_count: node_count,
-                                                                        declaration_count: decl_count,
-                                                                        assumption_count: asmp_count,
-                                                                        root_count: root_count,
-                                                                        terms_start: terms_start,
-                                                                        decls_start: decls_start,
-                                                                        assumptions_start: asmps_start,
-                                                                        roots_start: roots_start
-                                                                    }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+    let view: |exports|::NamedMathematicalExports = |exports|::decode_named_mathematical_exports(section);
+    let layout: MathExportLayout = match {
+        section.length < 14 || !|exports|::valid_magic(section) -> math_layout_err(MATH_EXPORT_INVALID_MAGIC),
+        !|exports|::valid_header(section) -> math_layout_err(MATH_EXPORT_UNSUPPORTED_VERSION),
+        !view.ok -> math_layout_err(view.status),
+        view.term_count > 4294967295u64 || view.declaration_count > 4294967295u64 || view.assumption_count > 4294967295u64 || view.root_count > 4294967295u64 ->
+            math_layout_err(MATH_EXPORT_MALFORMED_WIRE),
+        _ ->
+            MathExportLayout {
+                status: MATH_EXPORT_OK,
+                node_count: view.term_count as u32,
+                declaration_count: view.declaration_count as u32,
+                assumption_count: view.assumption_count as u32,
+                root_count: view.root_count as u32,
+                terms_start: view.terms_start,
+                decls_start: view.declarations_start,
+                assumptions_start: view.assumptions_start,
+                roots_start: view.roots_start
             }
-        }
     };
-    outcome
+    let valid: bool8 = layout.status != MATH_EXPORT_OK || math_verify_term_constants(section, layout.terms_start, @layout, 0);
+    transition valid {
+        true -> layout,
+        false -> math_layout_err(MATH_EXPORT_MALFORMED_WIRE)
+    }
 }
 
 machine math_find_term_row_span(
@@ -1062,7 +379,7 @@ public machine verify_named_mathematical_exports_section(
         requires layout.terms_start <= section.length && layout.decls_start <= section.length
         reaches none
     {
-        let dinfo: MathDeclInfo = math_lookup_decl(section, layout.decls_start, layout.node_count, decl_idx, 0u32);
+        let dinfo: |exports|::DeclarationView = |exports|::declaration_at(section, layout.decls_start, layout.node_count, decl_idx);
         let outcome: MathExportVerifyResult = match {
             !dinfo.ok || !dinfo.has_body ->
                 MathExportVerifyResult {
@@ -1143,72 +460,29 @@ public machine verify_named_mathematical_exports_section(
             root_level_arity: 0u32,
             root_assumption_count: 0u32
         };
-        let can_step: bool8 = remaining > 0u32 && pos < section.length;
-        let has_pkg: bool8 = match can_step {
-            true -> section[pos] == 1u8,
-            false -> false
-        };
-        let mod_pos: u64 = match can_step {
-            false -> section.length,
-            true ->
-                match has_pkg {
-                    true ->
-                        match section.length - pos >= 33u64 {
-                            true -> pos + 33u64,
-                            false -> section.length
-                        },
-                    false -> pos + 1u64
-                }
-        };
-        let ok_mod_hdr: bool8 = can_step && mod_pos <= section.length && section.length - mod_pos >= 4u64;
-        let mod_len: u64 = match ok_mod_hdr {
-            true -> math_read_u32_le(section, mod_pos) as u64,
-            false -> 0u64
-        };
-        let mod_start: u64 = match ok_mod_hdr {
-            true -> mod_pos + 4u64,
-            false -> section.length
-        };
-        let ok_name_hdr: bool8 = ok_mod_hdr && section.length - mod_start >= mod_len && section.length - (mod_start + mod_len) >= 4u64;
-        let name_pos: u64 = match ok_name_hdr {
-            true -> mod_start + mod_len,
-            false -> section.length
-        };
-        let name_len: u64 = match ok_name_hdr {
-            true -> math_read_u32_le(section, name_pos) as u64,
-            false -> 0u64
-        };
-        let name_start: u64 = match ok_name_hdr {
-            true -> name_pos + 4u64,
-            false -> section.length
-        };
-        let ok_row: bool8 = ok_name_hdr && section.length - name_start >= name_len && section.length - (name_start + name_len) >= 40u64;
-        let decl_pos: u64 = match ok_row {
-            true -> name_start + name_len + 32u64,
-            false -> section.length
-        };
-        let decl_idx: u32 = match ok_row {
-            true -> math_read_u32_le(section, decl_pos),
+        let root: |exports|::RootView = |exports|::root_at(section, pos, layout.assumption_count);
+        let next_pos: u64 = root.next_pos;
+        let decl_idx: u32 = root.declaration_index;
+        let count: u64 = root.assumption_count;
+        let asmp_cnt: u32 = match count <= 4294967295u64 {
+            true -> count as u32,
             false -> 0u32
         };
-        let asmp_cnt: u32 = match ok_row {
-            true -> math_read_u32_le(section, decl_pos + 4u64),
-            false -> 0u32
-        };
-        let asmp_bytes: u64 = (asmp_cnt as u64) * 4u64;
-        let next_pos: u64 = match ok_row && decl_pos <= section.length && section.length - decl_pos >= 8u64 && asmp_bytes <= section.length - (decl_pos + 8u64) {
-            true -> (decl_pos + 8u64) + asmp_bytes,
-            false -> MATH_ERR_POS
-        };
-        let matched: bool8 = ok_row && !has_pkg && math_slice_eq(section, mod_start, mod_len, expected_module_path, 0u64) && math_slice_eq(
+        let path_start: u64 = root.path_start;
+        let path_len: u64 = root.path_len;
+        let name_start: u64 = root.name_start;
+        let name_len: u64 = root.name_len;
+        let ok_row: bool8 = root.ok && remaining > 0 && count <= 4294967295u64;
+        let matched: bool8 = ok_row && !root.has_package && path_start <= section.length && path_len <= section.length - path_start && name_start <= section.length
+            && name_len <= section.length - name_start && math_slice_eq(section, path_start, path_len, expected_module_path, 0) && math_slice_eq(
             section,
             name_start,
             name_len,
             expected_canonical_name,
-            0u64
+            0
         );
         transition {
-            !ok_row -> missing,
+            !ok_row || remaining == 0 -> missing,
             matched -> check_matched_root(section, layout, decl_idx, asmp_cnt, expected_level_arity, expected_type_row_bytes, allow_assumptions),
             next_pos > section.length -> missing,
             _ ->
@@ -1232,14 +506,10 @@ machine check_named_mathematical_exports_header(
     start: u64,
     length: u64
 ) -> bool8 {
-    let outcome: bool8 = match start > bytes.length || length > bytes.length - start {
-        true -> false,
-        false -> {
-            let layout: MathExportLayout = parse_and_validate_named_mathematical_exports(@bytes[start..start + length]);
-            layout.status == MATH_EXPORT_OK
-        }
-    };
-    outcome
+    transition start <= bytes.length && length <= bytes.length - start {
+        true -> |exports|::valid_header(@bytes[start..start + length]),
+        false -> false
+    }
 }
 
 // Select the retained prefix before target comparison and the output quota.
@@ -1393,8 +663,10 @@ public machine envelope_encode_with_math_exports(
 ) -> EnvelopeEncodeResult {
     let magic: [u8; 8] = [80u8, 83u8, 73u8, 65u8, 82u8, 84u8, 0u8, 0u8];
     let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(out, 0u64, @magic[..]);
-    let outcome: EnvelopeEncodeResult = match w0.ok {
-        false -> EnvelopeEncodeResult { status: ENV_BUFFER_TOO_SMALL, written: 0u64 },
+    let outcome: EnvelopeEncodeResult = match {
+        has_named_mathematical_exports && !|exports|::decode_named_mathematical_exports(named_mathematical_exports_bytes).ok ->
+            EnvelopeEncodeResult { status: ENV_NON_CANONICAL_SECTIONS, written: 0u64 },
+        !w0.ok -> EnvelopeEncodeResult { status: ENV_BUFFER_TOO_SMALL, written: 0u64 },
         _ -> {
             let w1: |codec_bytes|::WriteResult = |codec_bytes|::write_u16(out, w0.next_pos, ARTIFACT_FORMAT_MARKER);
             match w1.ok {
@@ -1561,8 +833,11 @@ public machine envelope_seal_no_debug_with_math_exports(
     named_mathematical_exports_bytes: @[u8],
     output_bytes: @mutable [u8]
 ) -> EnvelopeEncodeResult {
-    let outcome: EnvelopeEncodeResult = match output_bytes.length < ENVELOPE_HEADER_BYTES_NO_DEBUG || semantic_length > output_bytes.length - ENVELOPE_HEADER_BYTES_NO_DEBUG {
-        true -> EnvelopeEncodeResult { status: ENV_BUFFER_TOO_SMALL, written: 0u64 },
+    let outcome: EnvelopeEncodeResult = match {
+        named_mathematical_exports_bytes.length != 0 && !|exports|::decode_named_mathematical_exports(named_mathematical_exports_bytes).ok ->
+            EnvelopeEncodeResult { status: ENV_NON_CANONICAL_SECTIONS, written: 0u64 },
+        output_bytes.length < ENVELOPE_HEADER_BYTES_NO_DEBUG || semantic_length > output_bytes.length - ENVELOPE_HEADER_BYTES_NO_DEBUG ->
+            EnvelopeEncodeResult { status: ENV_BUFFER_TOO_SMALL, written: 0u64 },
         _ -> {
             let magic: [u8; 8] = [80u8, 83u8, 73u8, 65u8, 82u8, 84u8, 0u8, 0u8];
             let magic_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(output_bytes, 0u64, @magic[..]);
@@ -1928,8 +1203,13 @@ machine finish_decoded_envelope(
                 _ -> 18446744073709551615u64
             };
             let charge_st: u8 = |closed_module|::load_account_charge(acct, companion_cost);
-            match charge_st != |closed_module|::LOAD_OK {
-                true -> decode_err(ENV_LOAD_WORK_EXHAUSTED, snap_acct(acct)),
+            let start: u64 = hdr.math_exports_start;
+            let length: u64 = hdr.math_exports_len;
+            match {
+                charge_st != |closed_module|::LOAD_OK -> decode_err(ENV_LOAD_WORK_EXHAUSTED, snap_acct(acct)),
+                start > encoded.length || length > encoded.length - start -> decode_err(ENV_UNEXPECTED_END, snap_acct(acct)),
+                hdr.has_math_exports && !|exports|::decode_named_mathematical_exports(@encoded[start..start + length]).ok ->
+                    decode_err(ENV_NON_CANONICAL_SECTIONS, snap_acct(acct)),
                 _ -> parse_publication_subsections(encoded, hdr, acct)
             }
         }

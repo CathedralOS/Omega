@@ -1,0 +1,399 @@
+// PSIMEX v1 is a structural, untrusted view over the original section.
+// Table starts feed the row readers below. Strings, digests and prefix
+// levels borrow the input by span and indices refer to the shared tables.
+use {psi_wire_mathematical_signature}/io.omg;
+use {psi_wire_mathematical_signature}/core.omg;
+
+public const MAGIC: [u8; 10] = [80, 83, 73, 77, 69, 88, 0, 0, 1, 0];
+public data Identity [copy] {
+    package: |io|::Span;
+    module_path: |io|::Span;
+    canonical_name: |io|::Span;
+    source_content_digest: |io|::Span;
+}
+public data NamedMathematicalAssumption [copy] {
+    declaration_index: u32;
+    tag: u8;
+    declared: Identity;
+    quotient_scheme: u8;
+}
+public data NamedMathematicalExportRoot [copy] {
+    identity: Identity;
+    declaration_index: u32;
+    assumption_start: u64;
+    assumption_count: u64;
+}
+// Stable structural diagnostics shared with the artifact receiver.
+public const MALFORMED: u8 = 4;
+public const EMPTY_ROOTS: u8 = 5;
+public const INVALID_ROOT: u8 = 7;
+public const INVALID_ASSUMPTION: u8 = 8;
+public data NamedMathematicalExports [copy] {
+    status: u8;
+    ok: bool8;
+    term_count: u64;
+    terms_start: u64;
+    declaration_count: u64;
+    declarations_start: u64;
+    assumptions_start: u64;
+    assumption_count: u64;
+    roots_start: u64;
+    root_count: u64;
+}
+
+public machine empty_identity(
+) -> Identity {
+    Identity {
+        package: |io|::empty(),
+        module_path: |io|::empty(),
+        canonical_name: |io|::empty(),
+        source_content_digest: |io|::empty()
+    }
+}
+
+machine nonzero(
+    bytes: @[u8],
+    index: u64
+) -> bool8
+    requires index <= bytes.length
+    terminates by bytes.length - index
+{
+    transition {
+        index == bytes.length -> false,
+        bytes[index] != 0 -> true,
+        _ -> nonzero(bytes, index + 1)
+    }
+}
+
+machine read_identity(
+    reader: @mutable |io|::Cursor,
+    bytes: @[u8]
+) -> Identity {
+    let present: u8 = |io|::byte(reader, bytes);
+    mutable package: |io|::Span = |io|::empty();
+    match present {
+        0u8 -> {},
+        1u8 -> {
+            package = |io|::take(reader, bytes, 32);
+            let start: u64 = package.start;
+            match start <= bytes.length && 32u64 <= bytes.length - start {
+                true -> {
+                    reader.ok = reader.ok && nonzero(@bytes[start..start + 32], 0);
+                },
+                false -> {
+                    reader.ok = false;
+                }
+            };
+        },
+        _ -> {
+            reader.ok = false;
+        }
+    };
+    let path: |io|::Span = |io|::text_span(reader, bytes);
+    let name: |io|::Span = |io|::text_span(reader, bytes);
+    let digest: |io|::Span = |io|::take(reader, bytes, 32);
+    Identity {
+        package: package,
+        module_path: path,
+        canonical_name: name,
+        source_content_digest: digest
+    }
+}
+
+machine precedes(
+    bytes: @[u8],
+    left: Identity,
+    right: Identity
+) -> bool8 {
+    let packages: u8 = |io|::compare(bytes, left.package, right.package);
+    let modules: u8 = |io|::compare(bytes, left.module_path, right.module_path);
+    let ordered: bool8 = match {
+        packages != 1 -> packages == 0,
+        modules != 1 -> modules == 0,
+        _ -> |io|::compare(bytes, left.canonical_name, right.canonical_name) == 0
+    };
+    ordered
+}
+
+public machine read_assumption(
+    reader: @mutable |io|::Cursor,
+    bytes: @[u8]
+) -> NamedMathematicalAssumption {
+    let declaration: u32 = |io|::word(reader, bytes);
+    let tag: u8 = |io|::byte(reader, bytes);
+    mutable declared: Identity = empty_identity();
+    mutable scheme: u8 = 0;
+    match tag {
+        1u8 -> {
+            declared = read_identity(reader, bytes);
+        },
+        2u8 -> {
+            scheme = |io|::byte(reader, bytes);
+            reader.ok = reader.ok && scheme >= 1 && scheme <= 7;
+        },
+        _ -> {
+            reader.ok = false;
+        }
+    };
+    NamedMathematicalAssumption {
+        declaration_index: declaration,
+        tag: tag,
+        declared: declared,
+        quotient_scheme: scheme
+    }
+}
+
+machine check_indices(
+    reader: @mutable |io|::Cursor,
+    bytes: @[u8],
+    limit: u64,
+    remaining: u64,
+    minimum: u64
+)
+    terminates by remaining
+{
+    match reader.ok && remaining > 0 {
+        true -> {
+            let index: u64 = |io|::word(reader, bytes) as u64;
+            match index >= minimum && index < limit {
+                true -> check_indices(reader, bytes, limit, remaining - 1, index + 1),
+                false -> {
+                    reader.ok = false;
+                }
+            }
+        },
+        false -> {}
+    };
+}
+
+public machine read_root(
+    reader: @mutable |io|::Cursor,
+    bytes: @[u8],
+    assumption_count: u64
+) -> NamedMathematicalExportRoot {
+    let identity: Identity = read_identity(reader, bytes);
+    let declaration: u32 = |io|::word(reader, bytes);
+    let count: u64 = |io|::count(reader, bytes, 4);
+    let start: u64 = reader.pos;
+    check_indices(reader, bytes, assumption_count, count, 0);
+    NamedMathematicalExportRoot {
+        identity: identity,
+        declaration_index: declaration,
+        assumption_start: start,
+        assumption_count: count
+    }
+}
+
+// Assumptions are declaration-ordered. Advance a single signature cursor.
+machine assumptions(
+    reader: @mutable |io|::Cursor,
+    bytes: @[u8],
+    signature: |core|::SharedSignature,
+    declarations: @mutable |io|::Cursor,
+    minimum: u64,
+    remaining: u64
+)
+    terminates by remaining
+{
+    match reader.ok && remaining > 0 {
+        true -> {
+            let row: NamedMathematicalAssumption = read_assumption(reader, bytes);
+            let index: u64 = row.declaration_index as u64;
+            match reader.ok && index >= minimum && index < signature.declaration_count {
+                true -> {
+                    |core|::skip_declarations(declarations, bytes, signature.term_count, index - minimum);
+                    let declaration: |core|::Declaration = |core|::read_declaration(declarations, bytes, signature.term_count);
+                    reader.ok = declarations.ok && !declaration.has_body;
+                    assumptions(reader, bytes, signature, declarations, index + 1, remaining - 1)
+                },
+                false -> {
+                    reader.ok = false;
+                }
+            }
+        },
+        false -> {}
+    };
+}
+
+machine roots(
+    reader: @mutable |io|::Cursor,
+    bytes: @[u8],
+    signature: |core|::SharedSignature,
+    assumption_count: u64,
+    previous: Identity,
+    first: bool8,
+    remaining: u64
+)
+    terminates by remaining
+{
+    match reader.ok && remaining > 0 {
+        true -> {
+            let row: NamedMathematicalExportRoot = read_root(reader, bytes, assumption_count);
+            let index: u64 = row.declaration_index as u64;
+            match reader.ok && index < signature.declaration_count && (first || precedes(bytes, previous, row.identity)) {
+                true -> {
+                    mutable declarations: |io|::Cursor = |io|::at(signature.declarations_start);
+                    |core|::skip_declarations(@mutable declarations, bytes, signature.term_count, index);
+                    let declaration: |core|::Declaration = |core|::read_declaration(@mutable declarations, bytes, signature.term_count);
+                    reader.ok = declarations.ok && declaration.has_body;
+                    roots(reader, bytes, signature, assumption_count, row.identity, false, remaining - 1)
+                },
+                false -> {
+                    reader.ok = false;
+                }
+            }
+        },
+        false -> {}
+    };
+}
+
+public machine valid_magic(
+    bytes: @[u8]
+) -> bool8 {
+    let magic: [u8; 10] = MAGIC;
+    bytes.length >= 8 && bytes[0] == magic[0] && bytes[1] == magic[1] && bytes[2] == magic[2] && bytes[3] == magic[3] && bytes[4] == magic[4]
+        && bytes[5] == magic[5] && bytes[6] == 0 && bytes[7] == 0
+}
+
+public machine valid_header(
+    bytes: @[u8]
+) -> bool8 {
+    bytes.length >= 10 && valid_magic(bytes) && bytes[8] == 1 && bytes[9] == 0
+}
+
+public machine decode_named_mathematical_exports(
+    bytes: @[u8]
+) -> NamedMathematicalExports {
+    mutable reader: |io|::Cursor = |io|::at(10);
+    reader.ok = valid_header(bytes);
+    let signature: |core|::SharedSignature = |core|::decode_shared_mathematical_signature(@mutable reader, bytes);
+    mutable view: NamedMathematicalExports = read_export_tables(bytes, reader.pos, signature);
+    match !reader.ok || (view.ok && !|core|::canonical(bytes, signature)) {
+        true -> {
+            view.status = MALFORMED;
+            view.ok = false;
+        },
+        false -> {}
+    };
+    view
+}
+
+// Both directions validate the same metadata. The producer has already
+// interned terms in postorder, so only untrusted input needs the DAG check.
+public machine read_export_tables(
+    bytes: @[u8],
+    start: u64,
+    signature: |core|::SharedSignature
+) -> NamedMathematicalExports {
+    mutable reader: |io|::Cursor = |io|::at(start);
+    let assumption_count: u64 = |io|::count(@mutable reader, bytes, 6);
+    let assumptions_start: u64 = reader.pos;
+    mutable declarations: |io|::Cursor = |io|::at(signature.declarations_start);
+    assumptions(@mutable reader, bytes, signature, @mutable declarations, 0, assumption_count);
+    let assumptions_ok: bool8 = reader.ok;
+    let root_count: u64 = |io|::count(@mutable reader, bytes, 49);
+    let count_ok: bool8 = reader.ok;
+    let roots_start: u64 = reader.pos;
+    roots(@mutable reader, bytes, signature, assumption_count, empty_identity(), true, root_count);
+    let status: u8 = match {
+        !assumptions_ok -> INVALID_ASSUMPTION,
+        !count_ok -> MALFORMED,
+        root_count == 0 -> EMPTY_ROOTS,
+        reader.ok && reader.pos == bytes.length -> 0u8,
+        _ -> INVALID_ROOT
+    };
+    NamedMathematicalExports {
+        status: status,
+        ok: status == 0,
+        term_count: signature.term_count,
+        terms_start: signature.terms_start,
+        declaration_count: signature.declaration_count,
+        declarations_start: signature.declarations_start,
+        assumptions_start: assumptions_start,
+        assumption_count: assumption_count,
+        roots_start: roots_start,
+        root_count: root_count
+    }
+}
+
+// Cursor adapters for consumers of the wire package. Keep the signature
+// dependency and its row grammar private to the wire layer.
+public data TermView [copy] {
+    ok: bool8;
+    next_pos: u64;
+    tag: u8;
+    payload: u32;
+    level_count: u32;
+}
+
+public machine term_at(
+    bytes: @[u8],
+    pos: u64,
+    index: u32
+) -> TermView {
+    mutable reader: |io|::Cursor = |io|::at(pos);
+    let term: |core|::Term = |core|::read_term(@mutable reader, bytes, index as u64);
+    TermView {
+        ok: reader.ok,
+        next_pos: reader.pos,
+        tag: term.tag,
+        payload: term.payload,
+        level_count: term.level_count
+    }
+}
+
+public data DeclarationView [copy] {
+    ok: bool8;
+    level_arity: u32;
+    ty_row: u32;
+    has_body: bool8;
+}
+
+public machine declaration_at(
+    bytes: @[u8],
+    start: u64,
+    node_count: u32,
+    index: u32
+) -> DeclarationView {
+    mutable reader: |io|::Cursor = |io|::at(start);
+    |core|::skip_declarations(@mutable reader, bytes, node_count as u64, index as u64);
+    let row: |core|::Declaration = |core|::read_declaration(@mutable reader, bytes, node_count as u64);
+    DeclarationView {
+        ok: reader.ok,
+        level_arity: row.level_arity,
+        ty_row: row.statement,
+        has_body: row.has_body
+    }
+}
+
+public data RootView [copy] {
+    ok: bool8;
+    next_pos: u64;
+    declaration_index: u32;
+    assumption_count: u64;
+    has_package: bool8;
+    path_start: u64;
+    path_len: u64;
+    name_start: u64;
+    name_len: u64;
+}
+
+public machine root_at(
+    bytes: @[u8],
+    pos: u64,
+    assumptions_count: u32
+) -> RootView {
+    mutable reader: |io|::Cursor = |io|::at(pos);
+    let row: NamedMathematicalExportRoot = read_root(@mutable reader, bytes, assumptions_count as u64);
+    RootView {
+        ok: reader.ok,
+        next_pos: reader.pos,
+        declaration_index: row.declaration_index,
+        assumption_count: row.assumption_count,
+        has_package: row.identity.package.len != 0,
+        path_start: row.identity.module_path.start,
+        path_len: row.identity.module_path.len,
+        name_start: row.identity.canonical_name.start,
+        name_len: row.identity.canonical_name.len
+    }
+}

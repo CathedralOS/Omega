@@ -1,0 +1,430 @@
+// Shared PSICORE signature. Level trees stay in prefix order in the byte pool.
+// No type checking, reduction, or kernel calls belong at this boundary.
+use io.omg;
+
+public data Term [copy] {
+    tag: u8;
+    // Variable index, sort tag or declaration index for a constant.
+    payload: u32;
+    level_count: u32;
+    levels: |io|::Span;
+    children: [u32; 4];
+}
+public data Declaration [copy] {
+    level_arity: u32;
+    statement: u32;
+    has_body: bool8;
+    body: u32;
+    kind: u8;
+    fields: [u32; 4];
+}
+public data SharedSignature [copy] {
+    terms_start: u64;
+    term_count: u64;
+    declarations_start: u64;
+    declaration_count: u64;
+}
+
+public machine arity(
+    tag: u8
+) -> u64 {
+    transition {
+        tag == 1 || tag == 2 || tag == 10 || tag == 11 || tag == 12 || tag == 20 || tag == 21 -> 0u64,
+        tag == 8 || tag == 9 || tag == 23 || tag == 26 -> 1u64,
+        (tag >= 3 && tag <= 7) || tag == 15 || tag == 22 || tag == 24 || tag == 27 -> 2u64,
+        tag == 14 || tag == 25 || tag == 28 -> 3u64,
+        tag == 13 || tag == 16 -> 4u64,
+        _ -> 5u64
+    }
+}
+
+public machine kind_fields(
+    kind: u8
+) -> u64 {
+    transition kind {
+        0u8 -> 0u64,
+        1u8 -> 4u64,
+        2u8 -> 2u64,
+        3u8 -> 1u64,
+        _ -> 5u64
+    }
+}
+
+// A leaf consumes one pending operand, successor preserves it and maximum adds one.
+machine levels(
+    reader: @mutable |io|::Cursor,
+    bytes: @[u8],
+    pending: u64,
+    remaining: u64
+)
+    terminates by remaining
+{
+    let next: u64 = match {
+        !reader.ok || pending == 0 -> 0u64,
+        pending > remaining -> {
+            reader.ok = false;
+            0u64
+        },
+        _ -> {
+            let tag: u8 = |io|::byte(reader, bytes);
+            match {
+                (tag == 1 || tag == 2) && pending > 0 -> {
+                    _ = |io|::word(reader, bytes);
+                    pending - 1
+                },
+                tag == 3 -> pending,
+                tag == 4 && pending < remaining -> pending + 1,
+                _ -> {
+                    reader.ok = false;
+                    0u64
+                }
+            }
+        }
+    };
+    transition next > 0 && remaining > 0 {
+        true -> levels(reader, bytes, next, remaining - 1),
+        false -> {}
+    }
+}
+
+machine read_fields(
+    reader: @mutable |io|::Cursor,
+    bytes: @[u8],
+    fields: @mutable [u32; 4],
+    index: u64,
+    count: u64,
+    limit: u64
+)
+    requires index <= 4
+    terminates by 4u64 - index
+{
+    match {
+        index == count -> {},
+        index < 4 -> {
+            let value: u32 = |io|::word(reader, bytes);
+            fields[index] = value;
+            reader.ok = reader.ok && (value as u64) < limit;
+            read_fields(reader, bytes, fields, index + 1, count, limit)
+        },
+        _ -> {
+            reader.ok = false;
+        }
+    };
+}
+
+public machine read_term(
+    reader: @mutable |io|::Cursor,
+    bytes: @[u8],
+    index: u64
+) -> Term {
+    let tag: u8 = |io|::byte(reader, bytes);
+    mutable children: [u32; 4] = [0, 0, 0, 0];
+    mutable payload: u32 = 0;
+    mutable level_count: u32 = 0;
+    match tag {
+        1u8 -> {
+            payload = |io|::word(reader, bytes);
+        },
+        2u8 -> {
+            payload = |io|::byte(reader, bytes) as u32;
+            reader.ok = reader.ok && (payload == 1 || payload == 2);
+            level_count = 1;
+        },
+        20u8 -> {
+            payload = |io|::word(reader, bytes);
+            level_count = |io|::word(reader, bytes);
+        },
+        _ -> {
+            read_fields(reader, bytes, @mutable children, 0, arity(tag), index);
+        }
+    };
+    let start: u64 = reader.pos;
+    levels(reader, bytes, level_count as u64, bytes.length);
+    let length: u64 = match reader.pos >= start {
+        true -> reader.pos - start,
+        false -> 0u64
+    };
+    Term {
+        tag: tag,
+        payload: payload,
+        level_count: level_count,
+        levels: |io|::Span { start: start, len: length },
+        children: children
+    }
+}
+
+public machine read_declaration(
+    reader: @mutable |io|::Cursor,
+    bytes: @[u8],
+    term_count: u64
+) -> Declaration {
+    let level_arity: u32 = |io|::word(reader, bytes);
+    let statement: u32 = |io|::word(reader, bytes);
+    let present: u8 = |io|::byte(reader, bytes);
+    let body: u32 = match present == 1 {
+        true -> |io|::word(reader, bytes),
+        false -> 0u32
+    };
+    let kind: u8 = |io|::byte(reader, bytes);
+    mutable fields: [u32; 4] = [0, 0, 0, 0];
+    read_fields(reader, bytes, @mutable fields, 0, kind_fields(kind), 4294967296u64);
+    reader.ok = reader.ok && present <= 1 && (statement as u64) < term_count && (present == 0 || (body as u64) < term_count);
+    Declaration {
+        level_arity: level_arity,
+        statement: statement,
+        has_body: present == 1,
+        body: body,
+        kind: kind,
+        fields: fields
+    }
+}
+
+machine skip_terms(
+    reader: @mutable |io|::Cursor,
+    bytes: @[u8],
+    index: u64,
+    end: u64
+)
+    requires index <= end
+    terminates by end - index
+{
+    match reader.ok && index < end {
+        true -> {
+            _ = read_term(reader, bytes, index);
+            skip_terms(reader, bytes, index + 1, end)
+        },
+        false -> {}
+    };
+}
+
+public machine skip_declarations(
+    reader: @mutable |io|::Cursor,
+    bytes: @[u8],
+    term_count: u64,
+    remaining: u64
+)
+    terminates by remaining
+{
+    match reader.ok && remaining > 0 {
+        true -> {
+            _ = read_declaration(reader, bytes, term_count);
+            skip_declarations(reader, bytes, term_count, remaining - 1)
+        },
+        false -> {}
+    };
+}
+
+public machine decode_shared_mathematical_signature(
+    reader: @mutable |io|::Cursor,
+    bytes: @[u8]
+) -> SharedSignature {
+    let nodes: u64 = |io|::count(reader, bytes, 1);
+    let start: u64 = reader.pos;
+    skip_terms(reader, bytes, 0, nodes);
+    let declarations: u64 = |io|::count(reader, bytes, 10);
+    let rows: u64 = reader.pos;
+    skip_declarations(reader, bytes, nodes, declarations);
+    SharedSignature {
+        terms_start: start,
+        term_count: nodes,
+        declarations_start: rows,
+        declaration_count: declarations
+    }
+}
+
+// After rows [0, next) have been emitted, a postorder writer skips exactly
+// those handles. Follow the first remaining declaration root and then the
+// first remaining child at each fork. The leaf must be next. This checks
+// reachability and order even for shared descendants, without trusting a
+// producer's traversal or allocating a stack from an untrusted row count.
+machine first_root(
+    reader: @mutable |io|::Cursor,
+    bytes: @[u8],
+    signature: SharedSignature,
+    next: u64,
+    remaining: u64
+) -> u64
+    terminates by remaining
+{
+    let outcome: u64 = match !reader.ok || remaining == 0 {
+        true -> signature.term_count,
+        false -> {
+            let row: Declaration = read_declaration(reader, bytes, signature.term_count);
+            match {
+                (row.statement as u64) >= next -> row.statement as u64,
+                row.has_body && (row.body as u64) >= next -> row.body as u64,
+                _ -> first_root(reader, bytes, signature, next, remaining - 1)
+            }
+        }
+    };
+    outcome
+}
+
+machine first_child(
+    term: Term,
+    next: u64,
+    index: u64
+) -> u64
+    requires index <= 4
+    terminates by 4u64 - index
+{
+    let count: u64 = arity(term.tag);
+    transition {
+        index >= 4 || index >= count -> 4294967296u64,
+        (term.children[index] as u64) >= next -> term.children[index] as u64,
+        _ -> first_child(term, next, index + 1)
+    }
+}
+
+data Search [copy] {
+    next: u64;
+    target: u64;
+    row: |io|::Span;
+    ok: bool8;
+}
+
+// A u32 count admits at most 32 binary splits. Each pending left half
+// stores its byte position so reverse traversal never recurses on term depth.
+data Interval [copy] {
+    start: u64;
+    lower: u64;
+    upper: u64;
+}
+
+machine visit_suffix(
+    bytes: @[u8],
+    range: Interval,
+    stack: @mutable [Interval; 32],
+    depth: u64,
+    search: @mutable Search,
+    remaining: u64
+)
+    terminates by remaining
+{
+    let lower: u64 = range.lower;
+    let upper: u64 = range.upper;
+    mutable next: Interval = range;
+    mutable pending: u64 = depth;
+    mutable more: bool8 = false;
+    match {
+        remaining == 0 || lower > upper -> {
+            search.ok = false;
+        },
+        lower == upper -> {},
+        upper - lower == 1 -> {
+            mutable reader: |io|::Cursor = |io|::at(range.start);
+            let term: Term = read_term(@mutable reader, bytes, lower);
+            match reader.ok && reader.pos >= range.start {
+                true -> {
+                    let other: |io|::Span = |io|::Span { start: range.start, len: reader.pos - range.start };
+                    match other.len == search.row.len && |io|::compare(bytes, search.row, other) == 1 {
+                        true -> {
+                            search.ok = false;
+                        },
+                        false -> {}
+                    };
+                    match search.target == lower {
+                        true -> {
+                            search.target = first_child(term, search.next, 0);
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {
+                    search.ok = false;
+                }
+            };
+            match depth > 0 && depth <= 32 {
+                true -> {
+                    pending = depth - 1;
+                    next = stack[depth - 1];
+                    more = true;
+                },
+                false -> {}
+            };
+        },
+        depth < 32 -> {
+            let middle: u64 = lower + (upper - lower) / 2u64;
+            mutable reader: |io|::Cursor = |io|::at(range.start);
+            skip_terms(@mutable reader, bytes, lower, middle);
+            stack[depth] = Interval { start: range.start, lower: lower, upper: middle };
+            pending = depth + 1;
+            next = Interval { start: reader.pos, lower: middle, upper: upper };
+            more = true;
+        },
+        _ -> {
+            search.ok = false;
+        }
+    };
+    transition search.ok && more && remaining > 0 {
+        true -> visit_suffix(bytes, next, stack, pending, search, remaining - 1),
+        false -> {}
+    }
+}
+
+machine canonical_rows(
+    bytes: @[u8],
+    signature: SharedSignature,
+    start: u64,
+    next: u64
+) -> bool8
+    requires next <= signature.term_count
+    terminates by signature.term_count - next
+{
+    let outcome: bool8 = match next == signature.term_count {
+        true -> true,
+        false -> {
+            mutable declarations: |io|::Cursor = |io|::at(signature.declarations_start);
+            let target: u64 = first_root(@mutable declarations, bytes, signature, next, signature.declaration_count);
+            mutable reader: |io|::Cursor = |io|::at(start);
+            _ = read_term(@mutable reader, bytes, next);
+            match reader.ok && reader.pos >= start && target < signature.term_count && signature.term_count <= 4294967295u64 {
+                false -> false,
+                true -> {
+                    mutable search: Search = Search {
+                        next: next,
+                        target: target,
+                        row: |io|::Span { start: start, len: reader.pos - start },
+                        ok: true
+                    };
+                    mutable stack: [Interval; 32];
+                    let range: Interval = Interval {
+                        start: reader.pos,
+                        lower: next + 1,
+                        upper: signature.term_count
+                    };
+                    // At most one split and one leaf per term.
+                    visit_suffix(bytes, range, @mutable stack, 0, @mutable search, signature.term_count * 2u64);
+                    match search.ok && search.target == next {
+                        true -> canonical_rows(bytes, signature, reader.pos, next + 1),
+                        false -> false
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine canonical(
+    bytes: @[u8],
+    signature: SharedSignature
+) -> bool8 {
+    canonical_rows(bytes, signature, signature.terms_start, 0)
+}
+
+public machine valid_levels(
+    pool: @[u8],
+    span: |io|::Span,
+    count: u32
+) -> bool8 {
+    let ok: bool8 = match span.start <= pool.length && span.len <= pool.length - span.start {
+        false -> false,
+        true -> {
+            mutable reader: |io|::Cursor = |io|::at(0);
+            levels(@mutable reader, @pool[span.start..span.start + span.len], count as u64, span.len);
+            reader.ok && reader.pos == span.len
+        }
+    };
+    ok
+}

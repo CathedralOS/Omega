@@ -1,0 +1,437 @@
+use {psi_wire_mathematical_signature}/io.omg;
+use {psi_wire_mathematical_signature}/core.omg;
+use codecs/named_mathematical_exports/named_mathematical_exports.omg as exports;
+use codecs/named_mathematical_exports/encode.omg;
+
+public trait NamedMathematicalExportsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine unit(
+    tag: u8
+) -> |core|::Term {
+    |core|::Term {
+        tag: tag,
+        payload: 0,
+        level_count: 0,
+        levels: |io|::empty(),
+        children: [0, 0, 0, 0]
+    }
+}
+
+machine declaration(
+    statement: u32,
+    has_body: bool8,
+    body: u32
+) -> |core|::Declaration {
+    |core|::Declaration {
+        level_arity: 0,
+        statement: statement,
+        has_body: has_body,
+        body: body,
+        kind: 0,
+        fields: [0, 0, 0, 0]
+    }
+}
+
+machine identity(
+    name: u64
+) -> |exports|::Identity {
+    |exports|::Identity {
+        package: |io|::empty(),
+        module_path: |io|::empty(),
+        canonical_name: |io|::Span { start: name, len: 1 },
+        source_content_digest: |io|::Span { start: 0, len: 32 }
+    }
+}
+
+machine root(
+    name: u64,
+    index: u32,
+    count: u64
+) -> |exports|::NamedMathematicalExportRoot {
+    |exports|::NamedMathematicalExportRoot {
+        identity: identity(name),
+        declaration_index: index,
+        assumption_start: 0,
+        assumption_count: count
+    }
+}
+
+machine reject_change(
+    bytes: @mutable [u8],
+    index: u64,
+    value: u8
+)
+    requires index < bytes.length
+    crashes? Trap
+{
+    let saved: u8 = bytes[index];
+    bytes[index] = value;
+    require_true(!|exports|::decode_named_mathematical_exports(bytes).ok);
+    bytes[index] = saved;
+}
+
+public machine test_named_export_reference_bytes()
+    satisfies NamedMathematicalExportsTests::run
+    crashes? Trap
+{
+    // One ordinary transparent TwoZero : Two, with name A and no assumptions.
+    let expected: [u8; 92] = [
+        80, 83, 73, 77, 69, 88, 0, 0, 1, 0, 2, 0, 0, 0, 10, 11, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1,
+        0, 0, 0, 65, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    ];
+    let terms: [|core|::Term; 3] = [unit(11), unit(0), unit(10)];
+    let rows: [|core|::Declaration; 1] = [declaration(2, true, 0)];
+    let roots: [|exports|::NamedMathematicalExportRoot; 1] = [root(32, 0, 0)];
+    mutable assumptions: [|exports|::NamedMathematicalAssumption; 1];
+    let indices: [u32; 1] = [0];
+    let pool: [u8; 33] = [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 65
+    ];
+    mutable slots: [|encode|::TermSlot; 3];
+    mutable bytes: [u8; 93];
+    let encoded: |io|::Cursor = |encode|::encode_named_mathematical_exports(
+        @mutable bytes[..],
+        @pool[..],
+        @terms[..],
+        @mutable slots[..],
+        @rows[..],
+        @assumptions[..0],
+        @roots[..],
+        @indices[..0]
+    );
+    require_true(encoded.ok && encoded.pos == 92);
+    compare_bytes(@expected[..], @bytes[..92], 0);
+    require_true(!|exports|::decode_named_mathematical_exports(@bytes[..93]).ok);
+    require_true(!|exports|::decode_named_mathematical_exports(@bytes[..91]).ok);
+    reject_change(@mutable bytes[..92], 8, 2);
+    reject_change(@mutable bytes[..92], 15, 10);
+    reject_change(@mutable bytes[..92], 29, 0);
+    reject_change(@mutable bytes[..92], 24, 1);
+    reject_change(@mutable bytes[..92], 28, 2);
+    reject_change(@mutable bytes[..92], 33, 4);
+    reject_change(@mutable bytes[..92], 38, 0);
+    reject_change(@mutable bytes[..92], 42, 2);
+    reject_change(@mutable bytes[..92], 51, 255);
+    reject_change(@mutable bytes[..92], 84, 1);
+    reject_change(@mutable bytes[..92], 91, 255);
+    let short: |io|::Cursor = |encode|::encode_named_mathematical_exports(
+        @mutable bytes[..91],
+        @pool[..],
+        @terms[..],
+        @mutable slots[..],
+        @rows[..],
+        @assumptions[..0],
+        @roots[..],
+        @indices[..0]
+    );
+    require_true(!short.ok);
+}
+
+machine compare_bytes(
+    left: @[u8],
+    right: @[u8],
+    index: u64
+)
+    requires left.length == right.length && index <= left.length
+    terminates by left.length - index
+    crashes? Trap
+{
+    match index < left.length {
+        true -> {
+            require_true(left[index] == right[index]);
+            compare_bytes(left, right, index + 1)
+        },
+        false -> {}
+    };
+}
+
+public machine test_shared_signature_and_ordering()
+    satisfies NamedMathematicalExportsTests::run
+    crashes? Trap
+{
+    // The constant deliberately has no kernel declaration. Wire receipt
+    // enforces structure only. Its level is max(successor(0), parameter 1).
+    let pool: [u8; 46] = [
+        4, 3, 1, 0, 0, 0, 0, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 65, 66
+    ];
+    mutable constant: |core|::Term = unit(20);
+    constant.payload = 99;
+    constant.level_count = 1;
+    constant.levels = |io|::Span { start: 0, len: 12 };
+    mutable pair: |core|::Term = unit(7);
+    pair.children = [1, 2, 0, 0];
+    mutable terms: [|core|::Term; 4] = [pair, constant, constant, unit(11)];
+    mutable rows: [|core|::Declaration; 3] = [
+        declaration(0, false, 0),
+        declaration(2, false, 0),
+        declaration(0, true, 3)
+    ];
+    rows[0].kind = 1;
+    rows[0].fields = [1, 0, 0, 2];
+    rows[1].kind = 2;
+    rows[2].kind = 3;
+    mutable declared: |exports|::Identity = identity(44);
+    declared.package = |io|::Span { start: 0, len: 32 };
+    mutable assumptions: [|exports|::NamedMathematicalAssumption; 2] = [
+        |exports|::NamedMathematicalAssumption {
+            declaration_index: 0,
+            tag: 1,
+            declared: declared,
+            quotient_scheme: 0
+        },
+        |exports|::NamedMathematicalAssumption {
+            declaration_index: 1,
+            tag: 2,
+            declared: |exports|::empty_identity(),
+            quotient_scheme: 7
+        }
+    ];
+    mutable roots: [|exports|::NamedMathematicalExportRoot; 2] = [root(44, 2, 2), root(45, 2, 0)];
+    mutable indices: [u32; 2] = [0, 1];
+    mutable slots: [|encode|::TermSlot; 4];
+    mutable bytes: [u8; 512];
+    let encoded: |io|::Cursor = |encode|::encode_named_mathematical_exports(
+        @mutable bytes[..],
+        @pool[..],
+        @terms[..],
+        @mutable slots[..],
+        @rows[..],
+        @assumptions[..],
+        @roots[..],
+        @indices[..]
+    );
+    require_true(encoded.ok && encoded.pos <= bytes.length);
+    let end: u64 = encoded.pos;
+    require_true(end > 36);
+    check_tables(@bytes[..end]);
+    reject_change(@mutable bytes[..end], 23, 5);
+    reject_change(@mutable bytes[..end], 36, 1);
+    let view: |exports|::NamedMathematicalExports = |exports|::decode_named_mathematical_exports(@bytes[..end]);
+    let start: u64 = view.assumptions_start;
+    let first: u64 = view.roots_start;
+    require_true(start < end && first < end && first >= 10 && end - first == 108);
+    // Swap the two valid opaque targets, then repeat the second target.
+    bytes[start] = 1;
+    reject_change(@mutable bytes[..end], first - 10, 0);
+    bytes[start] = 0;
+    reject_change(@mutable bytes[..end], start, 1);
+    // A present package key cannot be all zero, unlike a source digest.
+    require_true(end - start >= 38);
+    zero_package(@mutable bytes[start + 6..start + 38], 0);
+    require_true(!|exports|::decode_named_mathematical_exports(@bytes[..end]).ok);
+    bytes[start + 6] = 1;
+    require_true(|exports|::decode_named_mathematical_exports(@bytes[..end]).ok);
+    reject_change(@mutable bytes[..end], first - 1, 255);
+    reject_change(@mutable bytes[..end], first - 5, 8);
+    reject_change(@mutable bytes[..end], first - 10, 2);
+    reject_change(@mutable bytes[..end], first + 42, 0);
+    bytes[first + 50] = 1;
+    reject_change(@mutable bytes[..end], first + 54, 0);
+    bytes[first + 50] = 0;
+    reject_change(@mutable bytes[..end], first + 54, 0);
+    reject_change(@mutable bytes[..end], first + 54, 2);
+    reject_change(@mutable bytes[..end], first + 58 + 9, 65);
+    reject_change(@mutable bytes[..end], first + 58 + 9, 64);
+    roots[1] = root(44, 2, 0);
+    let duplicate_root: |io|::Cursor = |encode|::encode_named_mathematical_exports(
+        @mutable bytes[..],
+        @pool[..],
+        @terms[..],
+        @mutable slots[..],
+        @rows[..],
+        @assumptions[..],
+        @roots[..],
+        @indices[..]
+    );
+    require_true(!duplicate_root.ok);
+    roots[1] = root(45, 2, 0);
+    roots[0].declaration_index = 99;
+    let bad_declaration: |io|::Cursor = |encode|::encode_named_mathematical_exports(
+        @mutable bytes[..],
+        @pool[..],
+        @terms[..],
+        @mutable slots[..],
+        @rows[..],
+        @assumptions[..],
+        @roots[..],
+        @indices[..]
+    );
+    require_true(!bad_declaration.ok);
+    roots[0].declaration_index = 2;
+    assumptions[1].declaration_index = 2;
+    let transparent_assumption: |io|::Cursor = |encode|::encode_named_mathematical_exports(
+        @mutable bytes[..],
+        @pool[..],
+        @terms[..],
+        @mutable slots[..],
+        @rows[..],
+        @assumptions[..],
+        @roots[..],
+        @indices[..]
+    );
+    require_true(!transparent_assumption.ok);
+    assumptions[1].declaration_index = 1;
+    indices[1] = 0;
+    let duplicate_index: |io|::Cursor = |encode|::encode_named_mathematical_exports(
+        @mutable bytes[..],
+        @pool[..],
+        @terms[..],
+        @mutable slots[..],
+        @rows[..],
+        @assumptions[..],
+        @roots[..],
+        @indices[..]
+    );
+    require_true(!duplicate_index.ok);
+    indices[1] = 1;
+    terms[0].children[0] = 0;
+    let cycle: |io|::Cursor = |encode|::encode_named_mathematical_exports(
+        @mutable bytes[..],
+        @pool[..],
+        @terms[..],
+        @mutable slots[..],
+        @rows[..],
+        @assumptions[..],
+        @roots[..],
+        @indices[..]
+    );
+    require_true(!cycle.ok);
+}
+
+machine zero_package(
+    bytes: @mutable [u8],
+    index: u64
+)
+    requires index <= bytes.length
+    terminates by bytes.length - index
+{
+    match index < bytes.length {
+        true -> {
+            bytes[index] = 0;
+            zero_package(bytes, index + 1)
+        },
+        false -> {}
+    };
+}
+
+machine check_tables(
+    bytes: @[u8]
+)
+    crashes? Trap
+{
+    let view: |exports|::NamedMathematicalExports = |exports|::decode_named_mathematical_exports(bytes);
+    require_true(view.ok && view.term_count == 3 && view.declaration_count == 3 && view.assumption_count == 2 && view.root_count == 2);
+    mutable reader: |io|::Cursor = |io|::at(view.terms_start);
+    let constant: |core|::Term = |core|::read_term(@mutable reader, bytes, 0);
+    let pair: |core|::Term = |core|::read_term(@mutable reader, bytes, 1);
+    let body: |core|::Term = |core|::read_term(@mutable reader, bytes, 2);
+    require_true(reader.ok && constant.payload == 99 && constant.levels.len == 12 && pair.tag == 7 && pair.children[0] == 0 && pair.children[1] == 0
+        && body.tag == 11);
+    reader.pos = view.declarations_start;
+    let inductive: |core|::Declaration = |core|::read_declaration(@mutable reader, bytes, 3);
+    let constructor: |core|::Declaration = |core|::read_declaration(@mutable reader, bytes, 3);
+    let recursor: |core|::Declaration = |core|::read_declaration(@mutable reader, bytes, 3);
+    require_true(reader.ok && inductive.fields[3] == 2 && constructor.kind == 2 && recursor.kind == 3 && recursor.body == 2);
+    reader.pos = view.assumptions_start;
+    let declared: |exports|::NamedMathematicalAssumption = |exports|::read_assumption(@mutable reader, bytes);
+    let scheme: |exports|::NamedMathematicalAssumption = |exports|::read_assumption(@mutable reader, bytes);
+    require_true(reader.ok && declared.declared.package.len == 32 && scheme.quotient_scheme == 7);
+    reader.pos = view.roots_start;
+    mutable first: |exports|::NamedMathematicalExportRoot = |exports|::read_root(@mutable reader, bytes, 2);
+    mutable second: |exports|::NamedMathematicalExportRoot = |exports|::read_root(@mutable reader, bytes, 2);
+    require_true(reader.ok && first.assumption_count == 2 && second.assumption_count == 0 && reader.pos == bytes.length);
+    reader.pos = first.assumption_start;
+    let left: u32 = |io|::word(@mutable reader, bytes);
+    let right: u32 = |io|::word(@mutable reader, bytes);
+    first.assumption_start = 0;
+    second.assumption_start = 2;
+    let terms: [|core|::Term; 3] = [constant, pair, body];
+    let rows: [|core|::Declaration; 3] = [inductive, constructor, recursor];
+    let assumptions: [|exports|::NamedMathematicalAssumption; 2] = [declared, scheme];
+    let roots: [|exports|::NamedMathematicalExportRoot; 2] = [first, second];
+    let indices: [u32; 2] = [left, right];
+    mutable slots: [|encode|::TermSlot; 3];
+    mutable out: [u8; 512];
+    let encoded: |io|::Cursor = |encode|::encode_named_mathematical_exports(
+        @mutable out[..],
+        bytes,
+        @terms[..],
+        @mutable slots[..],
+        @rows[..],
+        @assumptions[..],
+        @roots[..],
+        @indices[..]
+    );
+    require_true(encoded.ok && encoded.pos == bytes.length && encoded.pos <= out.length);
+    compare_bytes(bytes, @out[..encoded.pos], 0);
+}
+
+// Independent tag inventory from the PSICORE table. Keep every arity live,
+// including the two four-child eliminators and both non-trivial level forms.
+public machine test_signature_term_forms()
+    satisfies NamedMathematicalExportsTests::run
+    crashes? Trap
+{
+    let tags: [u8; 25] = [
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 20, 21, 22, 23, 24, 25, 26, 27, 28
+    ];
+    let counts: [u8; 25] = [
+        0, 0, 2, 2, 2, 2, 2, 1, 1, 0, 0, 0, 4, 3, 2, 4, 0, 0, 2, 1, 2, 3, 1, 2, 3
+    ];
+    mutable terms: [|core|::Term; 25];
+    mutable rows: [|core|::Declaration; 25];
+    fill(@tags[..], @counts[..], @mutable terms[..], @mutable rows[..], 0);
+    let pool: [u8; 6] = [3, 2, 1, 0, 0, 0];
+    terms[1].payload = 2;
+    terms[1].level_count = 1;
+    terms[1].levels = |io|::Span { start: 0, len: 6 };
+    mutable slots: [|encode|::TermSlot; 25];
+    mutable bytes: [u8; 512];
+    mutable writer: |io|::Cursor = |io|::at(0);
+    _ = |encode|::encode_shared_mathematical_signature(@mutable writer, @mutable bytes[..], @pool[..], @terms[..], @mutable slots[..], @rows[..]);
+    require_true(writer.ok && writer.pos <= bytes.length);
+    mutable reader: |io|::Cursor = |io|::at(0);
+    let signature: |core|::SharedSignature = |core|::decode_shared_mathematical_signature(@mutable reader, @bytes[..writer.pos]);
+    require_true(reader.ok && reader.pos == writer.pos && signature.term_count == 25 && signature.declaration_count == 25);
+    require_true(|core|::canonical(@bytes[..writer.pos], signature));
+
+    machine fill(
+        tags: @[u8],
+        counts: @[u8],
+        terms: @mutable [|core|::Term],
+        rows: @mutable [|core|::Declaration],
+        index: u64
+    )
+        requires tags.length == counts.length && tags.length == terms.length && terms.length == rows.length && index <= tags.length && tags.length <= 25
+        terminates by tags.length - index
+        crashes? Trap
+    {
+        match index < tags.length {
+            true -> {
+                let tag: u8 = tags[index];
+                require_true(|core|::arity(tag) == (counts[index] as u64));
+                terms[index] = unit(tag);
+                rows[index] = declaration(index as u32, false, 0);
+                fill(tags, counts, terms, rows, index + 1)
+            },
+            false -> {}
+        };
+    }
+}
