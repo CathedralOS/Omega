@@ -1,0 +1,238 @@
+use {psi_access_validated_placements}/device_access.omg as da;
+use device_access.omg as runtime;
+use authorization.omg as auth;
+public trait RuntimeDeviceTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine sample_grant(
+    direction: u8
+) -> |da|::ExternalLoanGrant {
+    |da|::ExternalLoanGrant {
+        loan: 10u64,
+        borrower: 20u64,
+        device: 30u64,
+        direction: direction,
+        space: 40u64,
+        provenance: 50u64,
+        mapping_era: 60u64,
+        lineage: 70u64,
+        offset: 4096u64,
+        length: 4096u64,
+        required_rights_mask: 3u64,
+        required_completion: 80u64,
+        atomic_protocol_admitted: false
+    }
+}
+
+machine sample_confinement(
+    direction: u8
+) -> |da|::ConfinementReceipt {
+    |da|::ConfinementReceipt {
+        receipt: 90u64,
+        borrower: 20u64,
+        device: 30u64,
+        direction: direction,
+        space: 40u64,
+        mapping_era: 60u64,
+        lineage: 70u64,
+        offset: 4096u64,
+        length: 4096u64,
+        attenuated_rights_mask: 3u64
+    }
+}
+
+machine sample_event(
+    role: u8
+) -> |da|::OrderingEvent {
+    |da|::OrderingEvent {
+        event: 1u64,
+        role: role,
+        loan: 10u64,
+        device: 30u64,
+        runtime_scope: 100u64,
+        mapping: 200u64,
+        space: 40u64,
+        offset: 4096u64,
+        length: 512u64
+    }
+}
+
+machine evidence(
+) -> |da|::ExternalLoanCompletion {
+    |da|::ExternalLoanCompletion {
+        loan: 10u64,
+        receipt: 90u64,
+        borrower: 20u64,
+        device: 30u64,
+        direction: |da|::DIR_DEVICE_WRITES,
+        space: 40u64,
+        provenance: 50u64,
+        mapping_era: 60u64,
+        lineage: 70u64,
+        completion_fact: 80u64,
+        device_succeeded: false,
+        borrower_released: true,
+        ordering_obligations_proved: true
+    }
+}
+
+machine empty_loan(
+) -> |runtime|::LoanSlot {
+    |runtime|::LoanSlot {
+        active: false,
+        grant: sample_grant(0u8),
+        receipt: sample_confinement(0u8)
+    }
+}
+
+machine empty_event(
+) -> |runtime|::EventSlot {
+    let source: |da|::OrderingEvent = sample_event(|da|::ROLE_PUBLICATION);
+    |runtime|::EventSlot {
+        recorded: false,
+        consumed: false,
+        invalidated: false,
+        source: source,
+        digest: |da|::ordering_event_canonical_digest(source)
+    }
+}
+
+machine access_at(
+    offset: u64
+) -> |da|::InterveningWrite {
+    |da|::InterveningWrite { space: 40u64, mapping: 200u64, offset: offset, length: 1u64 }
+}
+
+public machine test_transfer_and_recovery()
+    satisfies RuntimeDeviceTests::run
+    crashes? Trap
+{
+    mutable loans: [|runtime|::LoanSlot; 1] = [empty_loan()];
+    mutable events: [|runtime|::EventSlot; 1] = [empty_event()];
+    let grant: |da|::ExternalLoanGrant = sample_grant(|da|::DIR_DEVICE_WRITES);
+    mutable receipt: |da|::ConfinementReceipt = sample_confinement(grant.direction);
+    receipt.length = 4097u64;
+    assert_true(|runtime|::start_external_loan(@mutable loans[..], grant, receipt) == |da|::DA_ERR_RANGE_UNCONFINED);
+    receipt.length = grant.length;
+    receipt.mapping_era = 59u64;
+    assert_true(|runtime|::start_external_loan(@mutable loans[..], grant, receipt) == |da|::DA_ERR_STALE_CONFINEMENT);
+    receipt.mapping_era = grant.mapping_era;
+    receipt.attenuated_rights_mask = 1u64;
+    assert_true(|runtime|::start_external_loan(@mutable loans[..], grant, receipt) == |da|::DA_ERR_RIGHTS_INSUFFICIENT);
+    receipt.attenuated_rights_mask = 3u64;
+    assert_true(|runtime|::start_external_loan(@mutable loans[..], grant, receipt) == |da|::DA_OK);
+    assert_true(|runtime|::start_external_loan(@mutable loans[..], grant, receipt) == |runtime|::DUPLICATE);
+    mutable proof: |da|::ExternalLoanCompletion = evidence();
+    proof.device_succeeded = true;
+    proof.borrower_released = false;
+    assert_true(|runtime|::complete_external_loan(@mutable loans[..], proof).status == |da|::DA_ERR_BORROWER_NOT_RELEASED);
+    proof.borrower_released = true;
+    proof.ordering_obligations_proved = false;
+    assert_true(|runtime|::complete_external_loan(@mutable loans[..], proof).status == |da|::DA_ERR_ORDERING_NOT_PROVED);
+    proof = evidence();
+    proof.receipt = 99u64;
+    assert_true(|runtime|::complete_external_loan(@mutable loans[..], proof).status == |da|::DA_ERR_COMPLETION_MISMATCH);
+    assert_true(|runtime|::authorize_cpu_operation(@loans[..], @mutable events[..], access_at(8191u64), 60u64, 70u64, |auth|::OP_READ) == |da|::DA_ERR_CPU_ACCESS_EXCLUDED);
+    assert_true(|runtime|::authorize_cpu_operation(@loans[..], @mutable events[..], access_at(8191u64), 60u64, 70u64, |auth|::OP_WRITE) == |da|::DA_ERR_CPU_ACCESS_EXCLUDED);
+    assert_true(|runtime|::authorize_cpu_operation(@loans[..], @mutable events[..], access_at(8191u64), 60u64, 70u64, |auth|::OP_ATOMIC_LOAD) == |da|::DA_ERR_CPU_ACCESS_EXCLUDED);
+    assert_true(|runtime|::authorize_cpu_operation(@loans[..], @mutable events[..], access_at(8191u64), 60u64, 70u64, |auth|::OP_ATOMIC_CAS) == |da|::DA_ERR_CPU_ACCESS_EXCLUDED);
+    assert_true(|runtime|::authorize_cpu_operation(@loans[..], @mutable events[..], access_at(8192u64), 60u64, 70u64, |auth|::OP_WRITE) == |da|::DA_OK);
+    let custody: |da|::RestoredCpuCustody = |runtime|::complete_external_loan(@mutable loans[..], evidence());
+    assert_true(custody.status == |da|::DA_OK && custody.loan == grant.loan && !custody.device_succeeded);
+    assert_true(|runtime|::authorize_cpu_operation(@loans[..], @mutable events[..], access_at(8191u64), 60u64, 70u64, |auth|::OP_WRITE) == |da|::DA_OK);
+    assert_true(|runtime|::complete_external_loan(@mutable loans[..], evidence()).status == |da|::DA_ERR_COMPLETION_MISMATCH);
+}
+
+public machine test_overlap_and_atomic_protocol()
+    satisfies RuntimeDeviceTests::run
+    crashes? Trap
+{
+    mutable loans: [|runtime|::LoanSlot; 3] = [empty_loan(), empty_loan(), empty_loan()];
+    mutable events: [|runtime|::EventSlot; 1] = [empty_event()];
+    mutable grant: |da|::ExternalLoanGrant = sample_grant(|da|::DIR_DEVICE_READS);
+    let receipt: |da|::ConfinementReceipt = sample_confinement(grant.direction);
+    assert_true(|runtime|::start_external_loan(@mutable loans[..], grant, receipt) == |da|::DA_OK);
+    grant.loan = 11u64;
+    assert_true(|runtime|::start_external_loan(@mutable loans[..], grant, receipt) == |da|::DA_OK);
+    assert_true(|runtime|::authorize_cpu_operation(@loans[..], @mutable events[..], access_at(4096u64), 60u64, 70u64, |auth|::OP_READ) == |da|::DA_OK);
+    assert_true(|runtime|::authorize_cpu_operation(@loans[..], @mutable events[..], access_at(4096u64), 60u64, 70u64, |auth|::OP_TAKE) == |da|::DA_ERR_CPU_ACCESS_EXCLUDED);
+    grant.loan = 12u64;
+    grant.direction = |da|::DIR_BIDIRECTIONAL_SHARED;
+    mutable shared: |da|::ConfinementReceipt = sample_confinement(grant.direction);
+    assert_true(|runtime|::start_external_loan(@mutable loans[..], grant, shared) == |da|::DA_ERR_ATOMIC_PROTOCOL_REQUIRED);
+    grant.atomic_protocol_admitted = true;
+    assert_true(|runtime|::start_external_loan(@mutable loans[..], grant, shared) == |runtime|::CONFLICT);
+    grant.lineage = 71u64;
+    shared.lineage = grant.lineage;
+    assert_true(|runtime|::start_external_loan(@mutable loans[..], grant, shared) == |da|::DA_OK);
+    assert_true(|runtime|::authorize_cpu_operation(@loans[..], @mutable events[..], access_at(4096u64), 60u64, 71u64, |auth|::OP_READ) == |da|::DA_ERR_CPU_ACCESS_EXCLUDED);
+    assert_true(|runtime|::authorize_cpu_operation(@loans[..], @mutable events[..], access_at(4096u64), 60u64, 71u64, |auth|::OP_WRITE) == |da|::DA_ERR_CPU_ACCESS_EXCLUDED);
+    assert_true(|runtime|::authorize_cpu_operation(@loans[..], @mutable events[..], access_at(4096u64), 60u64, 71u64, |auth|::OP_ATOMIC_LOAD) == |da|::DA_OK);
+    assert_true(|runtime|::authorize_cpu_operation(@loans[..], @mutable events[..], access_at(4096u64), 60u64, 71u64, |auth|::OP_ATOMIC_CAS) == |da|::DA_OK);
+}
+
+public machine test_scoped_ordering_and_write_invalidation()
+    satisfies RuntimeDeviceTests::run
+    crashes? Trap
+{
+    mutable loans: [|runtime|::LoanSlot; 1] = [empty_loan()];
+    mutable events: [|runtime|::EventSlot; 3] = [empty_event(), empty_event(), empty_event()];
+    mutable publication: |da|::OrderingEvent = sample_event(|da|::ROLE_PUBLICATION);
+    let notification: |da|::OrderingEvent = sample_event(|da|::ROLE_NOTIFICATION);
+    let completion: |da|::OrderingEvent = sample_event(|da|::ROLE_COMPLETION);
+    mutable acquisition: |da|::OrderingEvent = sample_event(|da|::ROLE_ACQUISITION);
+    assert_true(|runtime|::record_ordering_event(@mutable events[..], notification, publication.role) == |da|::DA_ERR_WRONG_ORDERING_ROLE);
+    assert_true(|runtime|::record_ordering_event(@mutable events[..], publication, publication.role) == |da|::DA_OK);
+    assert_true(|runtime|::record_ordering_event(@mutable events[..], publication, publication.role) == |runtime|::DUPLICATE);
+    assert_true(|runtime|::authorize_cpu_operation(@loans[..], @mutable events[..], access_at(4607u64), 60u64, 70u64, |auth|::OP_ATOMIC_STORE) == |da|::DA_OK);
+    assert_true(|runtime|::consume_ordering_event(@mutable events[..], 1u64, notification, false) == |da|::DA_ERR_PUBLICATION_INVALIDATED);
+    publication.event = 2u64;
+    assert_true(|runtime|::record_ordering_event(@mutable events[..], publication, publication.role) == |da|::DA_OK);
+    assert_true(|runtime|::authorize_cpu_operation(@loans[..], @mutable events[..], access_at(4608u64), 60u64, 70u64, |auth|::OP_WRITE) == |da|::DA_OK);
+    assert_true(|runtime|::start_external_loan(@mutable loans[..], sample_grant(|da|::DIR_DEVICE_WRITES), sample_confinement(|da|::DIR_DEVICE_WRITES)) == |da|::DA_OK);
+    assert_true(|runtime|::authorize_cpu_operation(@loans[..], @mutable events[..], access_at(4607u64), 60u64, 70u64, |auth|::OP_WRITE) == |da|::DA_ERR_CPU_ACCESS_EXCLUDED);
+    assert_true(|runtime|::consume_ordering_event(@mutable events[..], 2u64, notification, false) == |da|::DA_OK);
+    assert_true(|runtime|::consume_ordering_event(@mutable events[..], 2u64, notification, false) == |runtime|::EVENT_UNAVAILABLE);
+    assert_true(|runtime|::record_ordering_event(@mutable events[..], completion, completion.role) == |da|::DA_OK);
+    assert_true(|runtime|::consume_ordering_event(@mutable events[..], 1u64, completion, true) == |da|::DA_ERR_WRONG_ORDERING_ROLE);
+    acquisition.runtime_scope = 99u64;
+    assert_true(|runtime|::consume_ordering_event(@mutable events[..], 1u64, acquisition, true) == |da|::DA_ERR_ORDERING_SCOPE_MISMATCH);
+    acquisition.runtime_scope = completion.runtime_scope;
+    assert_true(|runtime|::consume_ordering_event(@mutable events[..], 1u64, acquisition, false) == |da|::DA_ERR_BORROWER_NOT_RELEASED);
+    assert_true(|runtime|::consume_ordering_event(@mutable events[..], 1u64, acquisition, true) == |da|::DA_OK);
+    assert_true(|runtime|::consume_ordering_event(@mutable events[..], 1u64, acquisition, true) == |runtime|::EVENT_UNAVAILABLE);
+}
+
+public machine test_ranges_and_digest_commitment()
+    satisfies RuntimeDeviceTests::run
+    crashes? Trap
+{
+    let loans: [|runtime|::LoanSlot; 0] = [];
+    mutable events: [|runtime|::EventSlot; 1] = [empty_event()];
+    mutable access: |da|::InterveningWrite = access_at(18446744073709551615u64);
+    assert_true(|runtime|::authorize_cpu_operation(@loans[..], @mutable events[..], access, 60u64, 70u64, |auth|::OP_READ) == |da|::DA_ERR_RANGE_OVERFLOW);
+    access.length = 0u64;
+    assert_true(|runtime|::authorize_cpu_operation(@loans[..], @mutable events[..], access, 60u64, 70u64, |auth|::OP_WRITE) == |da|::DA_ERR_EMPTY_RANGE);
+    let publication: |da|::OrderingEvent = sample_event(|da|::ROLE_PUBLICATION);
+    let notification: |da|::OrderingEvent = sample_event(|da|::ROLE_NOTIFICATION);
+    assert_true(|runtime|::record_ordering_event(@mutable events[..], publication, publication.role) == |da|::DA_OK);
+    events[0].digest = |da|::ordering_event_canonical_digest(notification);
+    assert_true(|runtime|::consume_ordering_event(@mutable events[..], publication.event, notification, false) == |da|::DA_ERR_DIGEST_MISMATCH);
+    events[0].digest = |da|::ordering_event_canonical_digest(publication);
+    assert_true(|runtime|::consume_ordering_event(@mutable events[..], publication.event, notification, false) == |da|::DA_OK);
+}

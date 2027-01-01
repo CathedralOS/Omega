@@ -1,8 +1,12 @@
+use {omega}/build/dependency.omg;
+use borrowed_completion_test.omg as completion_tests;
 use boundary_effects_test.omg;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "interpreter_embedding_boundary_effects" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../instructions/structural/byte-sequences" }));
+    _ = builder.tests.group::<|completion_tests|::BorrowedCompletionTests::run>();
     _ = builder.tests.group::<|boundary_effects_test|::InterpreterEmbeddingBoundaryEffectsTests::run>();
 }

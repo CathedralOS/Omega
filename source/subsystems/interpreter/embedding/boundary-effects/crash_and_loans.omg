@@ -92,21 +92,21 @@ machine validate_bucket_alternatives_single_pass_loop(
             let kind_ok: bool8 = alternative.guard_outcome_kind <= CRASH_GUARD_PREDICATE_LIMIT_EXCEEDED;
             let order_ok: bool8 = !has_previous_key || previous_key < alternative.canonical_order_key;
             let truth_solo_ok: bool8 = alternative.guard_outcome_kind != CRASH_GUARD_TRUTH || alternative_count == 1u64;
-            match kind_ok && order_ok && truth_solo_ok && alternative.proposition_is_valid {
-                false -> false,
-                true ->
-                    validate_bucket_alternatives_single_pass_loop(
-                        alternatives,
-                        alternative_index + 1u64,
-                        alternative_end_index,
-                        alternative_count,
-                        true,
-                        alternative.canonical_order_key
-                    )
-            }
+            kind_ok && order_ok && truth_solo_ok && alternative.proposition_is_valid
         }
     };
-    outcome
+    transition outcome && alternative_index < alternative_end_index {
+        true ->
+            validate_bucket_alternatives_single_pass_loop(
+                alternatives,
+                alternative_index + 1u64,
+                alternative_end_index,
+                alternative_count,
+                true,
+                alternatives[alternative_index].canonical_order_key
+            ),
+        false -> outcome
+    }
 }
 
 machine validate_crash_route_buckets_loop(
@@ -134,24 +134,24 @@ machine validate_crash_route_buckets_loop(
                         true -> false,
                         false -> {
                             let end_index: u64 = bucket.alternative_start_index + bucket.alternative_count;
-                            match validate_bucket_alternatives_single_pass_loop(
-                                    alternatives,
-                                    bucket.alternative_start_index,
-                                    end_index,
-                                    bucket.alternative_count,
-                                    false,
-                                    0u64
-                                ) {
-                                false -> false,
-                                true -> validate_crash_route_buckets_loop(buckets, bucket_count, bucket_index + 1u64, alternatives, true, bucket.cause_id)
-                            }
+                            validate_bucket_alternatives_single_pass_loop(
+                                alternatives,
+                                bucket.alternative_start_index,
+                                end_index,
+                                bucket.alternative_count,
+                                false,
+                                0u64
+                            )
                         }
                     }
                 }
             }
         }
     };
-    outcome
+    transition outcome && bucket_index < bucket_count {
+        true -> validate_crash_route_buckets_loop(buckets, bucket_count, bucket_index + 1u64, alternatives, true, buckets[bucket_index].cause_id),
+        false -> outcome
+    }
 }
 
 data BucketLookup [copy] {
@@ -163,38 +163,28 @@ machine binary_search_crash_bucket_loop(
     sorted_buckets: @[CrashRouteBucket],
     count: u64,
     target_cause_id: u32,
-    low_index: u64,
-    span: u64
+    low_index: u64
 ) -> BucketLookup
     requires count <= sorted_buckets.length
     requires low_index <= count
-    requires span <= count - low_index
     ensures !result.found || result.bucket_index < count
-    terminates by span
+    terminates by count - low_index
 {
-    let outcome: BucketLookup = match span == 0u64 {
-        true -> BucketLookup { found: false, bucket_index: 0u64 },
-        false -> {
-            let span_minus_one: u64 = span - 1u64;
-            let half: u64 = span / 2u64;
-            match half <= span_minus_one && half < count - low_index {
-                false -> BucketLookup { found: false, bucket_index: 0u64 },
-                true -> {
-                    let middle_index: u64 = low_index + half;
-                    let middle_cause_id: u32 = sorted_buckets[middle_index].cause_id;
-                    match middle_cause_id == target_cause_id {
-                        true -> BucketLookup { found: true, bucket_index: middle_index },
-                        false ->
-                            match middle_cause_id < target_cause_id {
-                                true -> binary_search_crash_bucket_loop(sorted_buckets, count, target_cause_id, middle_index + 1u64, span_minus_one - half),
-                                false -> binary_search_crash_bucket_loop(sorted_buckets, count, target_cause_id, low_index, half)
-                            }
-                    }
-                }
-            }
-        }
+    let half: u64 = (count - low_index) / 2u64;
+    let middle: u64 = match half < count - low_index {
+        true -> low_index + half,
+        false -> count
     };
-    outcome
+    let cause: u32 = match middle < count {
+        true -> sorted_buckets[middle].cause_id,
+        false -> 0u32
+    };
+    transition {
+        middle < low_index || middle >= count -> BucketLookup { found: false, bucket_index: 0u64 },
+        cause == target_cause_id -> BucketLookup { found: true, bucket_index: middle },
+        cause < target_cause_id -> binary_search_crash_bucket_loop(sorted_buckets, count, target_cause_id, middle + 1u64),
+        _ -> binary_search_crash_bucket_loop(sorted_buckets, middle, target_cause_id, low_index)
+    }
 }
 
 machine probe_crash_bucket_at(
@@ -210,7 +200,7 @@ machine probe_crash_bucket_at(
 {
     transition sorted_buckets[probe_index].cause_id == target_cause_id {
         true -> BucketLookup { found: true, bucket_index: probe_index },
-        false -> binary_search_crash_bucket_loop(sorted_buckets, last_index, target_cause_id, 1u64, last_index - 1u64)
+        false -> binary_search_crash_bucket_loop(sorted_buckets, last_index, target_cause_id, 1u64)
     }
 }
 
@@ -247,14 +237,7 @@ machine lookup_crash_bucket(
                                                     let offset: u64 = (target_cause_id - first_id) as u64;
                                                     match offset < last_index {
                                                         true -> probe_crash_bucket_at(sorted_buckets, last_index, offset, target_cause_id),
-                                                        false ->
-                                                            binary_search_crash_bucket_loop(
-                                                                sorted_buckets,
-                                                                last_index,
-                                                                target_cause_id,
-                                                                1u64,
-                                                                last_index - 1u64
-                                                            )
+                                                        false -> binary_search_crash_bucket_loop(sorted_buckets, last_index, target_cause_id, 1u64)
                                                     }
                                                 }
                                             }
@@ -279,29 +262,24 @@ machine evaluate_bucket_alternatives_loop(
     requires alternative_index <= alternative_end_index
     terminates by alternative_end_index - alternative_index
 {
-    let outcome: u8 = match alternative_index < alternative_end_index {
-        false ->
-            match saw_limit_exceeded {
-                true -> CRASH_OUTCOME_LIMIT_EXCEEDED,
-                false ->
-                    match saw_unsupported {
-                        true -> CRASH_OUTCOME_UNSUPPORTED_GUARD,
-                        false -> CRASH_OUTCOME_GUARD_FALSE
-                    }
-            },
-        true -> {
-            let kind: u8 = alternatives[alternative_index].guard_outcome_kind;
-            match kind == CRASH_GUARD_TRUTH || kind == CRASH_GUARD_PREDICATE_TRUE {
-                true -> CRASH_OUTCOME_OK,
-                false -> {
-                    let next_unsupported: bool8 = saw_unsupported || kind == CRASH_GUARD_PREDICATE_UNSUPPORTED;
-                    let next_limit: bool8 = saw_limit_exceeded || kind == CRASH_GUARD_PREDICATE_LIMIT_EXCEEDED;
-                    evaluate_bucket_alternatives_loop(alternatives, alternative_index + 1u64, alternative_end_index, next_unsupported, next_limit)
-                }
-            }
-        }
+    let kind: u8 = match alternative_index < alternative_end_index {
+        true -> alternatives[alternative_index].guard_outcome_kind,
+        false -> CRASH_GUARD_PREDICATE_FALSE
     };
-    outcome
+    transition {
+        alternative_index >= alternative_end_index && saw_limit_exceeded -> CRASH_OUTCOME_LIMIT_EXCEEDED,
+        alternative_index >= alternative_end_index && saw_unsupported -> CRASH_OUTCOME_UNSUPPORTED_GUARD,
+        alternative_index >= alternative_end_index -> CRASH_OUTCOME_GUARD_FALSE,
+        kind == CRASH_GUARD_TRUTH || kind == CRASH_GUARD_PREDICATE_TRUE -> CRASH_OUTCOME_OK,
+        _ ->
+            evaluate_bucket_alternatives_loop(
+                alternatives,
+                alternative_index + 1u64,
+                alternative_end_index,
+                saw_unsupported || kind == CRASH_GUARD_PREDICATE_UNSUPPORTED,
+                saw_limit_exceeded || kind == CRASH_GUARD_PREDICATE_LIMIT_EXCEEDED
+            )
+    }
 }
 
 public machine validate_boundary_crash_outcome(
@@ -545,11 +523,14 @@ public machine validate_scalar_loan_writeback_batch(
                     && live_ok;
                 match pair_ok {
                     false -> SCALAR_LOAN_ERR_MALFORMED,
-                    true -> scan_pairs(buffers, bindings, index + 1u64)
+                    true -> SCALAR_LOAN_OK
                 }
             }
         };
-        outcome
+        transition outcome == SCALAR_LOAN_OK && index < buffers.length {
+            true -> scan_pairs(buffers, bindings, index + 1u64),
+            false -> outcome
+        }
     }
 }
 
@@ -603,16 +584,19 @@ public machine validate_storage_loan_restoration_targets(
                 let entry: LiveFrameValueQualificationEntry = entries[index];
                 let owns_target: bool8 = entry.opaque_identity == target_opaque_identity && entry.target_starts_with_value_path;
                 match owns_target {
-                    false -> scan_frame_values(target_opaque_identity, entries, index + 1u64),
+                    false -> SCALAR_LOAN_OK,
                     true ->
                         match entry.value_qualifications_covered && entry.parameter_qualifications_covered && entry.result_qualifications_covered {
                             false -> SCALAR_LOAN_ERR_UNCOVERED_QUALIFICATION,
-                            true -> scan_frame_values(target_opaque_identity, entries, index + 1u64)
+                            true -> SCALAR_LOAN_OK
                         }
                 }
             }
         };
-        outcome
+        transition outcome == SCALAR_LOAN_OK && index < entries.length {
+            true -> scan_frame_values(target_opaque_identity, entries, index + 1u64),
+            false -> outcome
+        }
     }
 
     machine scan_references(
@@ -630,11 +614,14 @@ public machine validate_storage_loan_restoration_targets(
                 let owns_target: bool8 = entry.opaque_identity == target_opaque_identity && entry.target_starts_with_view_path;
                 match owns_target && !entry.view_qualifications_covered {
                     true -> SCALAR_LOAN_ERR_UNCOVERED_QUALIFICATION,
-                    false -> scan_references(target_opaque_identity, entries, index + 1u64)
+                    false -> SCALAR_LOAN_OK
                 }
             }
         };
-        outcome
+        transition outcome == SCALAR_LOAN_OK && index < entries.length {
+            true -> scan_references(target_opaque_identity, entries, index + 1u64),
+            false -> outcome
+        }
     }
 }
 
@@ -666,13 +653,16 @@ public machine validate_projected_scalar_fragments_restrictions(
                         let unrestricted: bool8 = fragment.restriction_kind == FIELD_RESTRICTION_UNRESTRICTED_SCALAR || fragment.restriction_kind == FIELD_RESTRICTION_IEEE_FLOAT;
                         match fragment.has_restriction && access != ACCESS_SHARED_BORROW && !unrestricted {
                             true -> SCALAR_LOAN_ERR_PROJECTED_RESTRICTION_DENIED,
-                            false -> scan_fragments(fragments, access, index + 1u64)
+                            false -> SCALAR_LOAN_OK
                         }
                     }
                 }
             }
         };
-        outcome
+        transition outcome == SCALAR_LOAN_OK && index < fragments.length {
+            true -> scan_fragments(fragments, access, index + 1u64),
+            false -> outcome
+        }
     }
 }
 
@@ -736,13 +726,13 @@ public machine resolve_scalar_qualification_owner(
             false -> true,
             true -> {
                 let entry: QualificationOwnerEntry = fragment_owners[index];
-                match entry.has_owner && entry.opaque_identity == expected_identity && entry.path_hash == expected_path_hash {
-                    false -> false,
-                    true -> all_fragments_match(fragment_owners, expected_identity, expected_path_hash, index + 1u64)
-                }
+                entry.has_owner && entry.opaque_identity == expected_identity && entry.path_hash == expected_path_hash
             }
         };
-        outcome
+        transition outcome && index < fragment_owners.length {
+            true -> all_fragments_match(fragment_owners, expected_identity, expected_path_hash, index + 1u64),
+            false -> outcome
+        }
     }
 }
 
