@@ -1,0 +1,513 @@
+// Stage 03 reflection/visitor and inspector callback contract checks.
+// Mirrors source-rust/.../03_symbol-resolved-trees-to-typed-trees/src/side_table/queries/visitors.rs.
+
+public const VISITOR_PRIM_NONE: u8 = 0u8;
+public const VISITOR_PRIM_ACTIVE_FIELDS: u8 = 1u8;
+public const VISITOR_PRIM_RUNTIME_FIELDS: u8 = 2u8;
+public const VISITOR_PRIM_INSPECT_RECORD_FIELDS: u8 = 3u8;
+
+public const VISITOR_OK: u8 = 0u8;
+public const VISITOR_REFUSAL_NOT_CALLABLE: u8 = 4u8;
+public const VISITOR_REFUSAL_PRECONDITION: u8 = 30u8;
+public const VISITOR_REFUSAL_TYPE_REQUIREMENT: u8 = 31u8;
+public const VISITOR_REFUSAL_INSPECTOR_PRECONDITION: u8 = 32u8;
+
+public const REQ_NODE_EQ: u8 = 1u8;
+public const REQ_NODE_NE: u8 = 2u8;
+public const REQ_NODE_AND: u8 = 3u8;
+public const REQ_NODE_OR: u8 = 4u8;
+public const REQ_NODE_NOT: u8 = 5u8;
+
+public const ACCEPTS_FALSE: u8 = 0u8;
+public const ACCEPTS_TRUE: u8 = 1u8;
+public const ACCEPTS_UNKNOWN: u8 = 2u8;
+
+public const VISITOR_MAX_EXPR_DEPTH: u32 = 32u32;
+
+public data TypeReqNode [copy] {
+    kind: u8;
+    left: u32;
+    right: u32;
+    expected_is_param: bool8;
+}
+
+public data SubjectFieldDesc [copy] {
+    scalar_type_id: u32;
+    is_scalar: bool8;
+    is_erased: bool8;
+    is_variant_payload: bool8;
+    variant_has_requires: bool8;
+}
+
+public data CallbackFactDesc [copy] {
+    is_requires: bool8;
+    is_type_requirement: bool8;
+    expr_root: u32;
+}
+
+public data VisitorCheckOutcome [copy] {
+    status: u8;
+    conflicting_type_id: u32;
+    case_symbol: u32;
+    field_symbol: u32;
+}
+
+machine bytes_equal(
+    lhs: @[u8],
+    rhs: @[u8],
+    index: u64
+) -> bool8
+    requires index <= lhs.length, lhs.length == rhs.length
+    terminates by lhs.length - index
+{
+    transition {
+        index == lhs.length -> true,
+        lhs[index] != rhs[index] -> false,
+        _ -> bytes_equal(lhs, rhs, index + 1u64)
+    }
+}
+
+machine str_eq(
+    lhs: @[u8],
+    rhs: @[u8]
+) -> bool8 {
+    let outcome: bool8 = match lhs.length == rhs.length {
+        false -> false,
+        true -> bytes_equal(lhs, rhs, 0u64)
+    };
+    outcome
+}
+
+// Mirrors `visitors.rs:34-38` primitive classification.
+public machine classify_visitor_primitive(
+    name_bytes: @[u8]
+) -> u8 {
+    let outcome: u8 = match {
+        str_eq(name_bytes, "visit_active_fields") || str_eq(name_bytes, "visit_active_fields_mut") -> VISITOR_PRIM_ACTIVE_FIELDS,
+        str_eq(name_bytes, "visit_runtime_fields") || str_eq(name_bytes, "visit_runtime_fields_mut") -> VISITOR_PRIM_RUNTIME_FIELDS,
+        str_eq(name_bytes, "inspect_record_fields") -> VISITOR_PRIM_INSPECT_RECORD_FIELDS,
+        _ -> VISITOR_PRIM_NONE
+    };
+    outcome
+}
+
+public machine visitor_primitive_is_active(
+    primitive: u8
+) -> bool8 {
+    primitive == VISITOR_PRIM_ACTIVE_FIELDS
+}
+
+public machine visitor_primitive_field_position(
+    primitive: u8
+) -> u32 {
+    let outcome: u32 = match primitive == VISITOR_PRIM_ACTIVE_FIELDS {
+        true -> 2u32,
+        false -> 1u32
+    };
+    outcome
+}
+
+// Mirrors `visitors.rs::accepts_type` (lines 237-303) using a bounded 32-frame
+// iterative workstack (zero non-tail recursion, bounded physical stack).
+public machine accepts_scalar_type(
+    nodes: @[TypeReqNode],
+    root: u32,
+    actual_scalar_id: u32,
+    depth: u32
+) -> u8
+    requires depth <= VISITOR_MAX_EXPR_DEPTH
+{
+    let outcome: u8 = match depth >= VISITOR_MAX_EXPR_DEPTH {
+        true -> ACCEPTS_UNKNOWN,
+        false -> {
+            mutable node_stack: [u32; 32];
+            mutable phase_stack: [u8; 32];
+            mutable lhs_val_stack: [u8; 32];
+            node_stack[0u64] = root;
+            phase_stack[0u64] = 0u8;
+            lhs_val_stack[0u64] = ACCEPTS_UNKNOWN;
+            eval_loop(nodes, actual_scalar_id, @mutable node_stack, @mutable phase_stack, @mutable lhs_val_stack, 1u64, 0u8, 64u32)
+        }
+    };
+    outcome
+
+    machine eval_loop(
+        nodes: @[TypeReqNode],
+        actual_scalar_id: u32,
+        node_stack: @mutable [u32; 32],
+        phase_stack: @mutable [u8; 32],
+        lhs_val_stack: @mutable [u8; 32],
+        sp: u64,
+        last_val: u8,
+        fuel: u32
+    ) -> u8
+        requires sp <= 32u64
+        terminates by fuel
+    {
+        transition {
+            sp == 0u64 -> last_val,
+            fuel == 0u32 -> ACCEPTS_UNKNOWN,
+            _ -> eval_step(nodes, actual_scalar_id, node_stack, phase_stack, lhs_val_stack, sp, last_val, fuel)
+        }
+    }
+
+    machine eval_step(
+        nodes: @[TypeReqNode],
+        actual_scalar_id: u32,
+        node_stack: @mutable [u32; 32],
+        phase_stack: @mutable [u8; 32],
+        lhs_val_stack: @mutable [u8; 32],
+        sp: u64,
+        last_val: u8,
+        fuel: u32
+    ) -> u8
+        requires sp > 0u64, sp <= 32u64, fuel > 0u32
+    {
+        let top: u64 = sp - 1u64;
+        let idx: u64 = node_stack[top] as u64;
+        let phase: u8 = phase_stack[top];
+        transition idx >= nodes.length {
+            true -> ACCEPTS_UNKNOWN,
+            false -> eval_node(nodes, actual_scalar_id, node_stack, phase_stack, lhs_val_stack, sp, top, nodes[idx], phase, last_val, fuel)
+        }
+    }
+
+    machine eval_node(
+        nodes: @[TypeReqNode],
+        actual_scalar_id: u32,
+        node_stack: @mutable [u32; 32],
+        phase_stack: @mutable [u8; 32],
+        lhs_val_stack: @mutable [u8; 32],
+        sp: u64,
+        top: u64,
+        node: TypeReqNode,
+        phase: u8,
+        last_val: u8,
+        fuel: u32
+    ) -> u8
+        requires sp > 0u64, sp <= 32u64, top == sp - 1u64, fuel > 0u32
+    {
+        let eq_holds: bool8 = node.expected_is_param || node.right == actual_scalar_id;
+        let eq_val: u8 = match eq_holds {
+            true -> ACCEPTS_TRUE,
+            false -> ACCEPTS_FALSE
+        };
+        let ne_val: u8 = match !eq_holds {
+            true -> ACCEPTS_TRUE,
+            false -> ACCEPTS_FALSE
+        };
+        let not_val: u8 = match last_val {
+            0u8 -> ACCEPTS_TRUE,
+            1u8 -> ACCEPTS_FALSE,
+            _ -> ACCEPTS_UNKNOWN
+        };
+        let lhs_saved: u8 = lhs_val_stack[top];
+        let and_val: u8 = match {
+            lhs_saved == ACCEPTS_UNKNOWN || last_val == ACCEPTS_UNKNOWN -> ACCEPTS_UNKNOWN,
+            lhs_saved == ACCEPTS_TRUE && last_val == ACCEPTS_TRUE -> ACCEPTS_TRUE,
+            _ -> ACCEPTS_FALSE
+        };
+        let or_val: u8 = match {
+            lhs_saved == ACCEPTS_UNKNOWN || last_val == ACCEPTS_UNKNOWN -> ACCEPTS_UNKNOWN,
+            lhs_saved == ACCEPTS_TRUE || last_val == ACCEPTS_TRUE -> ACCEPTS_TRUE,
+            _ -> ACCEPTS_FALSE
+        };
+        transition {
+            node.kind == 1u8 -> eval_loop(nodes, actual_scalar_id, node_stack, phase_stack, lhs_val_stack, top, eq_val, fuel - 1u32),
+            node.kind == 2u8 -> eval_loop(nodes, actual_scalar_id, node_stack, phase_stack, lhs_val_stack, top, ne_val, fuel - 1u32),
+            node.kind == 5u8 && phase == 0u8 && sp < 32u64 ->
+                push_child(nodes, actual_scalar_id, node_stack, phase_stack, lhs_val_stack, sp, top, 1u8, node.left, last_val, fuel),
+            node.kind == 5u8 && phase == 1u8 -> eval_loop(nodes, actual_scalar_id, node_stack, phase_stack, lhs_val_stack, top, not_val, fuel - 1u32),
+            (node.kind == 3u8 || node.kind == 4u8) && phase == 0u8 && sp < 32u64 ->
+                push_child(nodes, actual_scalar_id, node_stack, phase_stack, lhs_val_stack, sp, top, 1u8, node.left, last_val, fuel),
+            (node.kind == 3u8 || node.kind == 4u8) && phase == 1u8 && sp < 32u64 ->
+                save_lhs_and_push_rhs(nodes, actual_scalar_id, node_stack, phase_stack, lhs_val_stack, sp, top, node.right, last_val, fuel),
+            node.kind == 3u8 && phase == 2u8 -> eval_loop(nodes, actual_scalar_id, node_stack, phase_stack, lhs_val_stack, top, and_val, fuel - 1u32),
+            node.kind == 4u8 && phase == 2u8 -> eval_loop(nodes, actual_scalar_id, node_stack, phase_stack, lhs_val_stack, top, or_val, fuel - 1u32),
+            _ -> ACCEPTS_UNKNOWN
+        }
+    }
+
+    machine push_child(
+        nodes: @[TypeReqNode],
+        actual_scalar_id: u32,
+        node_stack: @mutable [u32; 32],
+        phase_stack: @mutable [u8; 32],
+        lhs_val_stack: @mutable [u8; 32],
+        sp: u64,
+        top: u64,
+        next_phase: u8,
+        child: u32,
+        last_val: u8,
+        fuel: u32
+    ) -> u8
+        requires sp > 0u64, sp < 32u64, top == sp - 1u64, fuel > 0u32
+    {
+        phase_stack[top] = next_phase;
+        node_stack[sp] = child;
+        phase_stack[sp] = 0u8;
+        lhs_val_stack[sp] = ACCEPTS_UNKNOWN;
+        eval_loop(nodes, actual_scalar_id, node_stack, phase_stack, lhs_val_stack, sp + 1u64, last_val, fuel - 1u32)
+    }
+
+    machine save_lhs_and_push_rhs(
+        nodes: @[TypeReqNode],
+        actual_scalar_id: u32,
+        node_stack: @mutable [u32; 32],
+        phase_stack: @mutable [u8; 32],
+        lhs_val_stack: @mutable [u8; 32],
+        sp: u64,
+        top: u64,
+        rhs_child: u32,
+        last_val: u8,
+        fuel: u32
+    ) -> u8
+        requires sp > 0u64, sp < 32u64, top == sp - 1u64, fuel > 0u32
+    {
+        lhs_val_stack[top] = last_val;
+        phase_stack[top] = 2u8;
+        node_stack[sp] = rhs_child;
+        phase_stack[sp] = 0u8;
+        lhs_val_stack[sp] = ACCEPTS_UNKNOWN;
+        eval_loop(nodes, actual_scalar_id, node_stack, phase_stack, lhs_val_stack, sp + 1u64, last_val, fuel - 1u32)
+    }
+}
+
+machine all_applicable_fields_scalar(
+    fields: @[SubjectFieldDesc],
+    active: bool8,
+    index: u64
+) -> bool8
+    requires index <= fields.length
+    terminates by fields.length - index
+{
+    transition index == fields.length {
+        true -> true,
+        false -> check_scalar(fields, active, index)
+    }
+
+    machine check_scalar(
+        fields: @[SubjectFieldDesc],
+        active: bool8,
+        index: u64
+    ) -> bool8
+        requires index < fields.length
+    {
+        let field: SubjectFieldDesc = fields[index];
+        let applicable: bool8 = match active {
+            true -> field.is_variant_payload && !field.variant_has_requires,
+            false -> !field.is_variant_payload
+        };
+        transition applicable && !field.is_scalar {
+            true -> false,
+            false -> all_applicable_fields_scalar(fields, active, index + 1u64)
+        }
+    }
+}
+
+machine find_conflicting_field_loop(
+    fields: @[SubjectFieldDesc],
+    nodes: @[TypeReqNode],
+    expr_root: u32,
+    active: bool8,
+    index: u64
+) -> u32
+    requires index <= fields.length
+    terminates by fields.length - index
+{
+    transition index == fields.length {
+        true -> 0u32,
+        false -> step_field(fields, nodes, expr_root, active, index)
+    }
+
+    machine step_field(
+        fields: @[SubjectFieldDesc],
+        nodes: @[TypeReqNode],
+        expr_root: u32,
+        active: bool8,
+        index: u64
+    ) -> u32
+        requires index < fields.length
+    {
+        let field: SubjectFieldDesc = fields[index];
+        let applicable: bool8 = match active {
+            true -> field.is_variant_payload && !field.variant_has_requires,
+            false -> !field.is_variant_payload
+        };
+        let conflicts: bool8 = applicable && !field.is_erased && field.is_scalar && accepts_scalar_type(nodes, expr_root, field.scalar_type_id, 0u32) == ACCEPTS_FALSE;
+        transition conflicts {
+            true -> field.scalar_type_id,
+            false -> find_conflicting_field_loop(fields, nodes, expr_root, active, index + 1u64)
+        }
+    }
+}
+
+// Mirrors `visitors.rs::conflicting_field` (lines 167-235).
+public machine find_conflicting_subject_field(
+    subject_has_requires_or_generics: bool8,
+    fields: @[SubjectFieldDesc],
+    nodes: @[TypeReqNode],
+    expr_root: u32,
+    active: bool8
+) -> u32 {
+    let outcome: u32 = match subject_has_requires_or_generics {
+        true -> 0u32,
+        false ->
+            match all_applicable_fields_scalar(fields, active, 0u64) {
+                false -> 0u32,
+                true -> find_conflicting_field_loop(fields, nodes, expr_root, active, 0u64)
+            }
+    };
+    outcome
+}
+
+machine check_facts_loop(
+    primitive: u8,
+    callback_has_type_param: bool8,
+    subject_has_requires_or_generics: bool8,
+    fields: @[SubjectFieldDesc],
+    nodes: @[TypeReqNode],
+    facts: @[CallbackFactDesc],
+    case_symbol: u32,
+    field_symbol: u32,
+    index: u64
+) -> VisitorCheckOutcome
+    requires index <= facts.length
+    terminates by facts.length - index
+{
+    transition index == facts.length {
+        true -> VisitorCheckOutcome {
+                status: VISITOR_OK,
+                conflicting_type_id: 0u32,
+                case_symbol: case_symbol,
+                field_symbol: field_symbol
+            },
+        false -> step_fact(primitive, callback_has_type_param, subject_has_requires_or_generics, fields, nodes, facts, case_symbol, field_symbol, index)
+    }
+
+    machine step_fact(
+        primitive: u8,
+        callback_has_type_param: bool8,
+        subject_has_requires_or_generics: bool8,
+        fields: @[SubjectFieldDesc],
+        nodes: @[TypeReqNode],
+        facts: @[CallbackFactDesc],
+        case_symbol: u32,
+        field_symbol: u32,
+        index: u64
+    ) -> VisitorCheckOutcome
+        requires index < facts.length
+    {
+        let fact: CallbackFactDesc = facts[index];
+        transition !fact.is_requires {
+            true ->
+                check_facts_loop(
+                    primitive,
+                    callback_has_type_param,
+                    subject_has_requires_or_generics,
+                    fields,
+                    nodes,
+                    facts,
+                    case_symbol,
+                    field_symbol,
+                    index + 1u64
+                ),
+            false ->
+                check_requires_fact(
+                    primitive,
+                    callback_has_type_param,
+                    subject_has_requires_or_generics,
+                    fields,
+                    nodes,
+                    facts,
+                    case_symbol,
+                    field_symbol,
+                    index,
+                    fact
+                )
+        }
+    }
+
+    machine check_requires_fact(
+        primitive: u8,
+        callback_has_type_param: bool8,
+        subject_has_requires_or_generics: bool8,
+        fields: @[SubjectFieldDesc],
+        nodes: @[TypeReqNode],
+        facts: @[CallbackFactDesc],
+        case_symbol: u32,
+        field_symbol: u32,
+        index: u64,
+        fact: CallbackFactDesc
+    ) -> VisitorCheckOutcome
+        requires index < facts.length
+    {
+        let is_type_req: bool8 = callback_has_type_param && fact.is_type_requirement;
+        let conflicting: u32 = match is_type_req {
+            true -> find_conflicting_subject_field(subject_has_requires_or_generics, fields, nodes, fact.expr_root, visitor_primitive_is_active(primitive)),
+            false -> 0u32
+        };
+        let refusal: u8 = match primitive == VISITOR_PRIM_INSPECT_RECORD_FIELDS {
+            true -> VISITOR_REFUSAL_INSPECTOR_PRECONDITION,
+            false -> VISITOR_REFUSAL_PRECONDITION
+        };
+        transition {
+            !is_type_req -> VisitorCheckOutcome {
+                    status: refusal,
+                    conflicting_type_id: 0u32,
+                    case_symbol: case_symbol,
+                    field_symbol: field_symbol
+                },
+            conflicting != 0u32 ->
+                VisitorCheckOutcome {
+                    status: VISITOR_REFUSAL_TYPE_REQUIREMENT,
+                    conflicting_type_id: conflicting,
+                    case_symbol: case_symbol,
+                    field_symbol: field_symbol
+                },
+            _ ->
+                check_facts_loop(
+                    primitive,
+                    callback_has_type_param,
+                    subject_has_requires_or_generics,
+                    fields,
+                    nodes,
+                    facts,
+                    case_symbol,
+                    field_symbol,
+                    index + 1u64
+                )
+        }
+    }
+}
+
+// Mirrors `visitors.rs::check_visitor_binders` (lines 5-163).
+public machine check_visitor_callback_contracts(
+    primitive: u8,
+    callback_callable: bool8,
+    callback_has_type_param: bool8,
+    case_symbol: u32,
+    field_symbol: u32,
+    subject_has_requires_or_generics: bool8,
+    fields: @[SubjectFieldDesc],
+    nodes: @[TypeReqNode],
+    facts: @[CallbackFactDesc]
+) -> VisitorCheckOutcome {
+    let outcome: VisitorCheckOutcome = match {
+        primitive == VISITOR_PRIM_NONE -> VisitorCheckOutcome {
+                status: VISITOR_OK,
+                conflicting_type_id: 0u32,
+                case_symbol: 0u32,
+                field_symbol: 0u32
+            },
+        !callback_callable ->
+            VisitorCheckOutcome {
+                status: VISITOR_REFUSAL_NOT_CALLABLE,
+                conflicting_type_id: 0u32,
+                case_symbol: case_symbol,
+                field_symbol: field_symbol
+            },
+        _ -> check_facts_loop(primitive, callback_has_type_param, subject_has_requires_or_generics, fields, nodes, facts, case_symbol, field_symbol, 0u64)
+    };
+    outcome
+}

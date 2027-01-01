@@ -1,0 +1,397 @@
+// Stage 03 outbound boundary retained-custody checks.
+// Mirrors source-rust/.../03_symbol-resolved-trees-to-typed-trees/src/side_table/queries/retained_custody.rs.
+//
+// Rejects any boundary trait requirement whose result declares content-bearing
+// custody that no owned input carries and no result lifetime ties to the
+// borrowed input it can only come from.
+
+public const CUSTODY_OK: u8 = 0u8;
+public const CUSTODY_REFUSAL_CONTRACT_MISMATCH: u8 = 21u8;
+public const CUSTODY_MAX_FIELD_DEPTH: u32 = 8u32;
+
+public data CustodyInputSummary [copy] {
+    param_id: u32;
+    borrowed: bool8;
+    lifetime_start: u32;
+    lifetime_len: u32;
+    domain_start: u32;
+    domain_len: u32;
+}
+
+public data CustodyOutputDemand [copy] {
+    domain_symbol: u32;
+    carrier_is_reference: bool8;
+    carrier_lifetime_start: u32;
+    carrier_lifetime_len: u32;
+    through_field: bool8;
+}
+
+public data CustodyRequirementSpec [copy] {
+    trait_is_boundary: bool8;
+    input_start: u32;
+    input_len: u32;
+    output_start: u32;
+    output_len: u32;
+}
+
+public data CustodyCheckOutcome [copy] {
+    status: u8;
+    offending_domain: u32;
+    source_param_id: u32;
+    through_field: bool8;
+}
+
+public machine custody_ok(
+) -> CustodyCheckOutcome {
+    CustodyCheckOutcome {
+        status: CUSTODY_OK,
+        offending_domain: 0u32,
+        source_param_id: 0u32,
+        through_field: false
+    }
+}
+
+// Mirrors `retained_custody.rs::custody_input` borrow classification:
+// `@T` or any carrier carrying lifetime arguments holds a loan rather than owned content.
+public machine input_is_borrowed(
+    carrier_is_reference: bool8,
+    carrier_lifetime_count: u32
+) -> bool8 {
+    carrier_is_reference || carrier_lifetime_count > 0u32
+}
+
+machine slice_contains_u32(
+    values: @[u32],
+    start: u32,
+    len: u32,
+    target: u32,
+    offset: u32
+) -> bool8
+    requires offset <= len
+    terminates by len - offset
+{
+    let idx: u64 = (start as u64) + (offset as u64);
+    transition {
+        offset == len -> false,
+        idx >= values.length -> false,
+        values[idx] == target -> true,
+        _ -> slice_contains_u32(values, start, len, target, offset + 1u32)
+    }
+}
+
+machine slices_share_u32(
+    lhs_values: @[u32],
+    lhs_start: u32,
+    lhs_len: u32,
+    rhs_values: @[u32],
+    rhs_start: u32,
+    rhs_len: u32,
+    lhs_offset: u32
+) -> bool8
+    requires lhs_offset <= lhs_len
+    terminates by lhs_len - lhs_offset
+{
+    let idx: u64 = (lhs_start as u64) + (lhs_offset as u64);
+    transition {
+        lhs_offset == lhs_len -> false,
+        idx >= lhs_values.length -> false,
+        _ -> check_elem(lhs_values, lhs_start, lhs_len, rhs_values, rhs_start, rhs_len, lhs_offset, lhs_values[idx])
+    }
+
+    machine check_elem(
+        lhs_values: @[u32],
+        lhs_start: u32,
+        lhs_len: u32,
+        rhs_values: @[u32],
+        rhs_start: u32,
+        rhs_len: u32,
+        lhs_offset: u32,
+        elem: u32
+    ) -> bool8
+        requires lhs_offset < lhs_len
+    {
+        let found: bool8 = slice_contains_u32(rhs_values, rhs_start, rhs_len, elem, 0u32);
+        transition found {
+            true -> true,
+            false -> slices_share_u32(lhs_values, lhs_start, lhs_len, rhs_values, rhs_start, rhs_len, lhs_offset + 1u32)
+        }
+    }
+}
+
+machine find_first_borrowed_content_source(
+    inputs: @[CustodyInputSummary],
+    start: u32,
+    len: u32,
+    offset: u32
+) -> u32
+    requires offset <= len
+    terminates by len - offset
+{
+    let idx: u64 = (start as u64) + (offset as u64);
+    transition {
+        offset == len -> 0u32,
+        idx >= inputs.length -> 0u32,
+        inputs[idx].borrowed && inputs[idx].domain_len > 0u32 -> inputs[idx].param_id,
+        _ -> find_first_borrowed_content_source(inputs, start, len, offset + 1u32)
+    }
+}
+
+machine any_owned_input_carries_domain(
+    inputs: @[CustodyInputSummary],
+    input_domains: @[u32],
+    start: u32,
+    len: u32,
+    domain_symbol: u32,
+    offset: u32
+) -> bool8
+    requires offset <= len
+    terminates by len - offset
+{
+    let idx: u64 = (start as u64) + (offset as u64);
+    transition {
+        offset == len -> false,
+        idx >= inputs.length -> false,
+        _ -> check_owned(inputs, input_domains, start, len, domain_symbol, offset, inputs[idx])
+    }
+
+    machine check_owned(
+        inputs: @[CustodyInputSummary],
+        input_domains: @[u32],
+        start: u32,
+        len: u32,
+        domain_symbol: u32,
+        offset: u32,
+        item: CustodyInputSummary
+    ) -> bool8
+        requires offset < len
+    {
+        let carries: bool8 = !item.borrowed && slice_contains_u32(input_domains, item.domain_start, item.domain_len, domain_symbol, 0u32);
+        transition carries {
+            true -> true,
+            false -> any_owned_input_carries_domain(inputs, input_domains, start, len, domain_symbol, offset + 1u32)
+        }
+    }
+}
+
+machine any_borrowed_input_ties_lifetime(
+    inputs: @[CustodyInputSummary],
+    input_lifetimes: @[u32],
+    start: u32,
+    len: u32,
+    output_lifetimes: @[u32],
+    out_lt_start: u32,
+    out_lt_len: u32,
+    offset: u32
+) -> bool8
+    requires offset <= len
+    terminates by len - offset
+{
+    let idx: u64 = (start as u64) + (offset as u64);
+    transition {
+        offset == len -> false,
+        idx >= inputs.length -> false,
+        _ -> check_borrowed(inputs, input_lifetimes, start, len, output_lifetimes, out_lt_start, out_lt_len, offset, inputs[idx])
+    }
+
+    machine check_borrowed(
+        inputs: @[CustodyInputSummary],
+        input_lifetimes: @[u32],
+        start: u32,
+        len: u32,
+        output_lifetimes: @[u32],
+        out_lt_start: u32,
+        out_lt_len: u32,
+        offset: u32,
+        item: CustodyInputSummary
+    ) -> bool8
+        requires offset < len
+    {
+        let tied: bool8 = item.borrowed && slices_share_u32(
+            input_lifetimes,
+            item.lifetime_start,
+            item.lifetime_len,
+            output_lifetimes,
+            out_lt_start,
+            out_lt_len,
+            0u32
+        );
+        transition tied {
+            true -> true,
+            false -> any_borrowed_input_ties_lifetime(inputs, input_lifetimes, start, len, output_lifetimes, out_lt_start, out_lt_len, offset + 1u32)
+        }
+    }
+}
+
+machine check_outputs_loop(
+    inputs: @[CustodyInputSummary],
+    input_lifetimes: @[u32],
+    input_domains: @[u32],
+    in_start: u32,
+    in_len: u32,
+    outputs: @[CustodyOutputDemand],
+    output_lifetimes: @[u32],
+    out_start: u32,
+    out_len: u32,
+    source_param_id: u32,
+    offset: u32
+) -> CustodyCheckOutcome
+    requires offset <= out_len
+    terminates by out_len - offset
+{
+    let idx: u64 = (out_start as u64) + (offset as u64);
+    transition {
+        offset == out_len -> custody_ok(),
+        idx >= outputs.length -> custody_ok(),
+        _ ->
+            check_one_output(
+                inputs,
+                input_lifetimes,
+                input_domains,
+                in_start,
+                in_len,
+                outputs,
+                output_lifetimes,
+                out_start,
+                out_len,
+                source_param_id,
+                offset,
+                outputs[idx]
+            )
+    }
+
+    machine check_one_output(
+        inputs: @[CustodyInputSummary],
+        input_lifetimes: @[u32],
+        input_domains: @[u32],
+        in_start: u32,
+        in_len: u32,
+        outputs: @[CustodyOutputDemand],
+        output_lifetimes: @[u32],
+        out_start: u32,
+        out_len: u32,
+        source_param_id: u32,
+        offset: u32,
+        output: CustodyOutputDemand
+    ) -> CustodyCheckOutcome
+        requires offset < out_len
+    {
+        let owned_carries: bool8 = any_owned_input_carries_domain(inputs, input_domains, in_start, in_len, output.domain_symbol, 0u32);
+        let lifetime_tied: bool8 = output.carrier_is_reference || any_borrowed_input_ties_lifetime(
+            inputs,
+            input_lifetimes,
+            in_start,
+            in_len,
+            output_lifetimes,
+            output.carrier_lifetime_start,
+            output.carrier_lifetime_len,
+            0u32
+        );
+        transition owned_carries || lifetime_tied {
+            true ->
+                check_outputs_loop(
+                    inputs,
+                    input_lifetimes,
+                    input_domains,
+                    in_start,
+                    in_len,
+                    outputs,
+                    output_lifetimes,
+                    out_start,
+                    out_len,
+                    source_param_id,
+                    offset + 1u32
+                ),
+            false ->
+                CustodyCheckOutcome {
+                    status: CUSTODY_REFUSAL_CONTRACT_MISMATCH,
+                    offending_domain: output.domain_symbol,
+                    source_param_id: source_param_id,
+                    through_field: output.through_field
+                }
+        }
+    }
+}
+
+// Mirrors `retained_custody.rs::check_requirement_custody`.
+public machine check_requirement_custody(
+    inputs: @[CustodyInputSummary],
+    input_lifetimes: @[u32],
+    input_domains: @[u32],
+    in_start: u32,
+    in_len: u32,
+    outputs: @[CustodyOutputDemand],
+    output_lifetimes: @[u32],
+    out_start: u32,
+    out_len: u32
+) -> CustodyCheckOutcome {
+    let source_param_id: u32 = find_first_borrowed_content_source(inputs, in_start, in_len, 0u32);
+    let outcome: CustodyCheckOutcome = match source_param_id == 0u32 {
+        true -> custody_ok(),
+        false ->
+            check_outputs_loop(inputs, input_lifetimes, input_domains, in_start, in_len, outputs, output_lifetimes, out_start, out_len, source_param_id, 0u32)
+    };
+    outcome
+}
+
+machine check_boundary_loop(
+    requirements: @[CustodyRequirementSpec],
+    inputs: @[CustodyInputSummary],
+    input_lifetimes: @[u32],
+    input_domains: @[u32],
+    outputs: @[CustodyOutputDemand],
+    output_lifetimes: @[u32],
+    index: u64
+) -> CustodyCheckOutcome
+    requires index <= requirements.length
+    terminates by requirements.length - index
+{
+    transition index == requirements.length {
+        true -> custody_ok(),
+        false -> step_requirement(requirements, inputs, input_lifetimes, input_domains, outputs, output_lifetimes, index)
+    }
+
+    machine step_requirement(
+        requirements: @[CustodyRequirementSpec],
+        inputs: @[CustodyInputSummary],
+        input_lifetimes: @[u32],
+        input_domains: @[u32],
+        outputs: @[CustodyOutputDemand],
+        output_lifetimes: @[u32],
+        index: u64
+    ) -> CustodyCheckOutcome
+        requires index < requirements.length
+    {
+        let req: CustodyRequirementSpec = requirements[index];
+        let verdict: CustodyCheckOutcome = match req.trait_is_boundary {
+            false -> custody_ok(),
+            true ->
+                check_requirement_custody(
+                    inputs,
+                    input_lifetimes,
+                    input_domains,
+                    req.input_start,
+                    req.input_len,
+                    outputs,
+                    output_lifetimes,
+                    req.output_start,
+                    req.output_len
+                )
+        };
+        transition verdict.status != CUSTODY_OK {
+            true -> verdict,
+            false -> check_boundary_loop(requirements, inputs, input_lifetimes, input_domains, outputs, output_lifetimes, index + 1u64)
+        }
+    }
+}
+
+// Mirrors `retained_custody.rs::check_boundary_retained_custody`.
+public machine check_boundary_retained_custody(
+    requirements: @[CustodyRequirementSpec],
+    inputs: @[CustodyInputSummary],
+    input_lifetimes: @[u32],
+    input_domains: @[u32],
+    outputs: @[CustodyOutputDemand],
+    output_lifetimes: @[u32]
+) -> CustodyCheckOutcome {
+    check_boundary_loop(requirements, inputs, input_lifetimes, input_domains, outputs, output_lifetimes, 0u64)
+}
