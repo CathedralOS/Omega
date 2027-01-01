@@ -61,14 +61,14 @@ mod lowering {
             extracted,
             SideTableFinishExtractedOptions {
                 sources: origin_map.as_ref(),
-                finished_storage: None,
+                prelude_ledger: None,
             },
         )?;
         finish_lowered_side_table_compilation(
             bodies,
             SideTableFinishRequest {
                 sources: origin_map.as_ref(),
-                finished_storage: None,
+                prelude_ledger: None,
             },
         )
     }

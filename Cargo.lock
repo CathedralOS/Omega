@@ -1015,6 +1015,7 @@ dependencies = [
  "build-model",
  "bundled-declarations",
  "checked-program",
+ "chi-internal",
  "chi-to-lowered-program",
  "diagnostics",
  "language-core",

@@ -32,6 +32,7 @@ terminal-semantics = { path = "../../../../psi/semantics" }
 wire = { path = "../../../../../../foundation/wire" }
 
 [dev-dependencies]
+chi-internal = { path = "../../../../chi/internal" }
 prepared-source = { path = "../../../../source-to-chi/representations/prepared-source" }
 psi-provider-selections = { path = "../../../../psi/execution-inputs/providers" }
 service-surface = { path = "../../../../psi/interfaces/service-surface" }
