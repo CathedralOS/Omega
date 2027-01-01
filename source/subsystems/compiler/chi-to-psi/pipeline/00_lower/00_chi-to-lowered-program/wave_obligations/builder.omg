@@ -17571,7 +17571,6 @@ machine build_machine_with_scratch(
                     op == |lowered_program|::OP_CALL -> resolve_callee_machine_slot(@$program, raw_callee),
                     op == |lowered_program|::OP_INDIRECT_CALL && indirect_resolved_spec != |lowered_program|::MACHINE_NONE ->
                         resolve_callee_machine_slot(@$program, indirect_resolved_spec),
-                    op == |lowered_program|::OP_BOUNDARY_CALL -> resolve_callee_machine_slot(@$program, raw_callee),
                     _ -> program.machines.length
                 };
                 let has_resolved_callee: bool8 = callee_slot < program.machines.length;
@@ -17587,11 +17586,11 @@ machine build_machine_with_scratch(
                 let next_inv_id: u32 = ((|lp_edges|::invocation_table_len(@program.wave_tables.invocations) +| 1u64) & 4294967295u64) as u32;
                 let boundary_sym: u32 = match {
                     op == |lowered_program|::OP_BOUNDARY_CALL ->
-                        match inst.selection != 0u32 {
-                            true -> inst.selection,
+                        match inst.arg_a > 0u32 && (inst.arg_a as u64) <= program.types.boundary_applications.length {
+                            true -> |lowered_types|::boundary_application_at(@program.types, (inst.arg_a - 1u32) as u64).symbol,
                             false ->
-                                match inst.arg_a > 0u32 && (inst.arg_a as u64) <= program.types.boundary_applications.length {
-                                    true -> |lowered_types|::boundary_application_at(@program.types, (inst.arg_a - 1u32) as u64).symbol,
+                                match inst.selection != 0u32 {
+                                    true -> inst.selection,
                                     false -> inst.arg_a
                                 }
                         },
