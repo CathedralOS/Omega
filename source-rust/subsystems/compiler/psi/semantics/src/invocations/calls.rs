@@ -33,6 +33,7 @@
 pub(crate) mod call_composition;
 pub mod closed_conformances;
 pub mod closed_reach;
+pub mod compiler_invocation;
 pub(crate) mod erased_aggregates;
 #[path = "calls/evidence_calls/evidence_calls.rs"]
 pub mod evidence_calls;

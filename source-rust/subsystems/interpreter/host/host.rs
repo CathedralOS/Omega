@@ -63,9 +63,16 @@ pub mod embedding {
     };
 }
 pub use execution::{
-    CohortTestEntry, DEFAULT_RUNTIME_PROGRAM_TIMEOUT_MS, InitialFiles,
-    MAX_RUNTIME_PROGRAM_TIMEOUT_MS, ObservedFiles, RuntimeProgramGrant, RuntimeProgramLaunchTable,
-    TerminalClockEnvironment, TerminalClockSnapshot, TerminalDomainExitDelegation,
+    CohortTestEntry, CompilerChiInput, CompilerChiOrigin, CompilerDiagnosticRecord,
+    CompilerDiagnosticSeverity, CompilerInMemoryChiExpr, CompilerInMemoryChiExprNode,
+    CompilerInMemoryChiMachine, CompilerInMemoryChiModule, CompilerInMemoryChiOverflowPolicy,
+    CompilerInMemoryChiScalarType, CompilerInMemoryChiSecrecy, CompilerInMemoryChiStmt,
+    CompilerInMemoryChiStmtNode, CompilerInMemoryChiType, CompilerInvocationHost,
+    CompilerInvocationOutcome, CompilerStatusCode, CompilerTargetArchitecture,
+    CompilerTargetEnvironment, CompilerTargetOperatingSystem, DEFAULT_RUNTIME_PROGRAM_TIMEOUT_MS,
+    InitialFiles, MAX_RUNTIME_PROGRAM_TIMEOUT_MS, ObservedFiles, RuntimeProgramGrant,
+    RuntimeProgramLaunchTable, TerminalClockEnvironment, TerminalClockSnapshot,
+    TerminalCompilerInvocationDelegation, TerminalDomainExitDelegation,
     TerminalFilesystemDelegation, TerminalNativeServiceDelegation, TerminalOutputLimits,
     TerminalProgramLaunchDelegation, TerminalRuntimeContainment, TerminalRuntimeError,
     TerminalRuntimeObservation, TerminalRuntimeRequest, TerminalStandardInput,

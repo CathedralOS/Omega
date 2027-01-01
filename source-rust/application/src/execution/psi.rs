@@ -17,6 +17,7 @@ pub(super) fn execute(
     psi_work_budget: u64,
     directories: platform_custody::directory_mappings::DirectoryMappings,
     program_launch: terminal_runtime::TerminalProgramLaunchDelegation,
+    allow_compiler_invocation: bool,
     guest_arguments: Vec<String>,
     output: Output,
 ) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
@@ -45,6 +46,12 @@ pub(super) fn execute(
             guest_arguments,
         );
     }
+    let compiler_host = allow_compiler_invocation
+        .then(super::compiler_invocation::ToolchainCompilerInvocationHost::new);
+    let compiler_invocation = match compiler_host.as_ref() {
+        Some(host) => terminal_runtime::TerminalCompilerInvocationDelegation::Granted(host),
+        None => terminal_runtime::TerminalCompilerInvocationDelegation::Unprovided,
+    };
     let request = TerminalRuntimeRequest {
         entry: None,
         filesystem,
@@ -65,6 +72,7 @@ pub(super) fn execute(
         standard_input: input,
         clock: Some(terminal_runtime::TerminalClockEnvironment::Host),
         program_launch,
+        compiler_invocation,
         guest_arguments: guest_arguments.into_iter().map(Into::into).collect(),
         containment: None,
     };

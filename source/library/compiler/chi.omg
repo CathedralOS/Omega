@@ -561,13 +561,26 @@ machine copy_bytes_into(
     terminates by source.length - index
     reaches none
 {
-    match index < source.length {
-        true -> {
-            destination[destination_offset + index] = source[index];
-            copy_bytes_into(destination, destination_offset, source, index + 1u64);
-        },
+    transition index < source.length {
+        true -> copy_bytes_into_step(destination, destination_offset, source, index),
         false -> {}
-    };
+    }
+
+    machine copy_bytes_into_step(
+        destination: @mutable [u8],
+        destination_offset: u64,
+        source: @[u8],
+        index: u64
+    )
+        requires index < source.length
+        requires destination_offset <= destination.length
+        requires source.length <= destination.length - destination_offset
+        terminates by source.length - index
+        reaches none
+    {
+        destination[destination_offset + index] = source[index];
+        copy_bytes_into(destination, destination_offset, source, index + 1u64)
+    }
 }
 
 public machine intern_string<'storage>(
