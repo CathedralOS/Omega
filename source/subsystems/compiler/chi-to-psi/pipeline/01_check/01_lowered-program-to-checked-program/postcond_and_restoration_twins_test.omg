@@ -1274,12 +1274,59 @@ machine check_payload_argument(
     run_loan_phase_expect(program, !conflict, expected);
 }
 
+machine check_owned_payload_moves(
+    program: @mutable |lpir|::LoweredProgram,
+    second_offset: u32
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    |lpir|::init_lowered_program(program);
+    |fixture_types|::seed(@mutable program.types);
+    let outcome: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 1, 0, 0);
+    let buffer: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 2, 0, 0);
+    |lpir|::set_affine_record(program, 0, true);
+    |lpir|::set_affine_record(program, 1, true);
+    |lpir|::set_record_at(program, 0, |lpir|::SourceRecord::Cases { first: 0, count: 2 });
+    |lpir|::set_record_at(program, 1, |lpir|::SourceRecord::Fields { first: 2, count: 1 });
+    _ = |lpir|::set_cases_at(program, 0, |lpir|::SourceCase { symbol: 3, first: 0, count: 0,.. });
+    _ = |lpir|::set_cases_at(program, 1, |lpir|::SourceCase { symbol: 4, first: 0, count: 2,.. });
+    _ = |lpir|::set_fields_at(program, 0, |lpir|::SourceField { symbol: 5, type_id: buffer,.. });
+    _ = |lpir|::set_fields_at(program, 1, |lpir|::SourceField { symbol: 6, type_id: buffer,.. });
+    _ = |lpir|::set_fields_at(program, 2, |lpir|::SourceField { symbol: 7, type_id: |types|::TYPE_U64,.. });
+    program.field_count = 3;
+    program.case_count = 2;
+    let input: u32 = |lpir|::append_local(program, 8, outcome, true, false);
+    let path: u32 = |lpir|::append_local(program, 9, buffer, false, false);
+    let digest: u32 = |lpir|::append_local(program, 10, buffer, false, false);
+    let entry: u32 = |lpir|::append_block(program);
+    let ready: u32 = |lpir|::append_block(program);
+    let done: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, entry);
+    let subject: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_PARAM, outcome, input, 0, 0);
+    let matched: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_CASE_TEST, |types|::TYPE_BOOL, subject, 0, 4);
+    |lpir|::set_block_terminator(program, entry, |lpir|::TERM_BRANCH, matched, 0, ready, done);
+    |lpir|::begin_block_insts(program, ready);
+    let first: u32 = |lpir|::append_inst(program, ready, |lpir|::OP_FIELD_READ, buffer, subject, 0, 4);
+    _ = |lpir|::append_inst(program, ready, |lpir|::OP_STORE_LOCAL, buffer, path, first, 0);
+    let second: u32 = |lpir|::append_inst(program, ready, |lpir|::OP_FIELD_READ, buffer, subject, second_offset, 4);
+    _ = |lpir|::append_inst(program, ready, |lpir|::OP_STORE_LOCAL, buffer, digest, second, 0);
+    |lpir|::set_block_terminator(program, ready, |lpir|::TERM_JUMP, 0, 0, done, 0);
+    |lpir|::begin_block_insts(program, done);
+    let result: u32 = |lpir|::append_inst(program, done, |lpir|::OP_CONST_BOOL, |types|::TYPE_BOOL, 0, 0, 1);
+    |lpir|::set_block_terminator(program, done, |lpir|::TERM_RETURN, result, 0, 0, 0);
+    _ = |lpir|::append_machine(program, |fixture|::row(11, |types|::TYPE_BOOL, |fixture|::frame(0, 1, 3), |fixture|::block_range(0, entry, 3)));
+    run_loan_phase_expect(program, second_offset == 1, |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL);
+}
+
 public machine test_borrowed_variant_payload_calls()
     satisfies PayloadLoanTests::run
     crashes? Trap
     reaches |vm|::OsPageMemory
 {
     mutable program: |lpir|::LoweredProgram = make_program();
+    check_owned_payload_moves(@mutable program, 1);
+    check_owned_payload_moves(@mutable program, 0);
     check_payload_argument(@mutable program, false, false, |types|::REF_ACCESS_SHARED);
     check_payload_argument(@mutable program, true, false, |types|::REF_ACCESS_SHARED);
     check_payload_argument(@mutable program, false, true, |types|::REF_ACCESS_SHARED);
