@@ -11,6 +11,7 @@
 // then runs a reverse anti-forgery sweep refusing any unclaimed proof-question
 // obligation, invocation row, collection contract row, or undeclared value row.
 
+use formation/formation.omg;
 use {lowered_program_names}/control_flow/edges.omg as lp_edges;
 use {lowered_program_names}/lowered_program_ir.omg as lp_ir;
 use {lowered_program_names}/lowered_types.omg;
@@ -3003,18 +3004,24 @@ public machine verify_minted_program_machine(
         true -> {
             let m: |lp_ir|::LoweredMachine = machines[machine_slot];
             let mid: u32 = ((machine_slot +| 1u64) & 4294967295u64) as u32;
-            verify_minted_machine(
-                mid,
-                m,
-                |dynamic_buffer|::as_slice::<|lp_ir|::LoweredBlock>(@program.blocks),
-                |dynamic_buffer|::as_slice::<|lp_ir|::LoweredInst>(@program.insts),
-                contract_span,
-                wave_span,
-                @program.wave_tables,
-                invariant_blocks,
-                ranked_cycle_components,
-                ranked_cycle_edges
-            )
+            match |formation|::form_contract(@program.symbolic_catalog, mid, contract_span) {
+                false -> MintedOutcome::Refused {
+                        verdict: verdict_refused(MINTED_ERR_OBLIGATION_MISMATCH, mid, machine_slot, 0u64)
+                    },
+                true ->
+                    verify_minted_machine(
+                        mid,
+                        m,
+                        |dynamic_buffer|::as_slice::<|lp_ir|::LoweredBlock>(@program.blocks),
+                        |dynamic_buffer|::as_slice::<|lp_ir|::LoweredInst>(@program.insts),
+                        contract_span,
+                        wave_span,
+                        @program.wave_tables,
+                        invariant_blocks,
+                        ranked_cycle_components,
+                        ranked_cycle_edges
+                    )
+            }
         }
     };
     outcome

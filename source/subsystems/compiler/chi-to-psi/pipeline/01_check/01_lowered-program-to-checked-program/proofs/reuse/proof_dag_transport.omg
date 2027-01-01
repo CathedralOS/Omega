@@ -11,7 +11,7 @@ use term_transport.omg;
 machine proof_rule_is_unsupported(
     rule_kind: u8
 ) -> bool8 {
-    rule_kind == |model|::PROOF_RULE_INTEGER_CAST_BOUND || rule_kind == |model|::PROOF_RULE_INTEGER_CORRELATED_FORBIDDEN_ROOTS
+    rule_kind > |model|::PROOF_RULE_INTEGER_MATH_REMAINDER_ZERO || rule_kind == |model|::PROOF_RULE_INTEGER_CAST_BOUND || rule_kind == |model|::PROOF_RULE_INTEGER_CORRELATED_FORBIDDEN_ROOTS
 }
 
 machine proof_rule_has_first_child(
@@ -29,11 +29,13 @@ machine proof_rule_has_first_child(
 }
 
 machine proof_rule_has_second_child(
-    rule_kind: u8
+    rule_kind: u8,
+    has_optional_child: bool8
 ) -> bool8 {
-    rule_kind == |model|::PROOF_RULE_IMPLICATION_ELIMINATION || rule_kind == |model|::PROOF_RULE_EQUALITY_TRANSITIVITY || rule_kind == |model|::PROOF_RULE_INTEGER_MULTIPLY_ORDER
-        || rule_kind == |model|::PROOF_RULE_INTEGER_ORDER_ANTISYMMETRY || rule_kind == |model|::PROOF_RULE_INTEGER_SUBTRACT_ORDER || rule_kind == |model|::PROOF_RULE_INTEGER_ADD_ORDER
-        || rule_kind == |model|::PROOF_RULE_INTEGER_SUBTRACT_ANTITONE || rule_kind == |model|::PROOF_RULE_INTEGER_LESS_OR_EQUAL_TRANSITIVITY || rule_kind == |model|::PROOF_RULE_INTEGER_STRICT_ORDER_TRANSITIVITY
+    (rule_kind == |model|::PROOF_RULE_FLOAT_INTEGER_CONVERSION && has_optional_child) || rule_kind == |model|::PROOF_RULE_IMPLICATION_ELIMINATION
+        || rule_kind == |model|::PROOF_RULE_EQUALITY_TRANSITIVITY || rule_kind == |model|::PROOF_RULE_INTEGER_MULTIPLY_ORDER || rule_kind == |model|::PROOF_RULE_INTEGER_ORDER_ANTISYMMETRY
+        || rule_kind == |model|::PROOF_RULE_INTEGER_SUBTRACT_ORDER || rule_kind == |model|::PROOF_RULE_INTEGER_ADD_ORDER || rule_kind == |model|::PROOF_RULE_INTEGER_SUBTRACT_ANTITONE
+        || rule_kind == |model|::PROOF_RULE_INTEGER_LESS_OR_EQUAL_TRANSITIVITY || rule_kind == |model|::PROOF_RULE_INTEGER_STRICT_ORDER_TRANSITIVITY
         || rule_kind == |model|::PROOF_RULE_INTEGER_ORDER_SUBSTITUTION || rule_kind == |model|::PROOF_RULE_INTEGER_EXACT_ADD_DEFINITION_BOUND
         || rule_kind == |model|::PROOF_RULE_INTEGER_EXACT_SUBTRACT_DEFINITION_BOUND
 }
@@ -395,8 +397,7 @@ machine transport_resolve_proof_children(
         },
         false -> {}
     };
-    match built_status == |model|::STATUS_OK && (proof_rule_has_second_child(source_node.rule_kind) || (source_node.rule_kind == |model|::PROOF_RULE_FLOAT_INTEGER_CONVERSION
-            && source_node.has_optional_child)) {
+    match built_status == |model|::STATUS_OK && proof_rule_has_second_child(source_node.rule_kind, source_node.has_optional_child) {
         true -> {
             let second_child_lookup: |tables|::TransportedProofLookup = |tables|::transported_proof_index_get(
                 transport_entries,
@@ -1090,8 +1091,7 @@ machine transport_proof_dag_enter_children(
             },
         false -> {}
     };
-    let need_second: bool8 = proof_rule_has_second_child(source_node.rule_kind) || (source_node.rule_kind == |model|::PROOF_RULE_FLOAT_INTEGER_CONVERSION
-        && source_node.has_optional_child);
+    let need_second: bool8 = proof_rule_has_second_child(source_node.rule_kind, source_node.has_optional_child);
     match push_ok && need_second {
         true ->
             match next_depth < work_stack.length {
@@ -1860,7 +1860,7 @@ machine proof_dag_frame_bound(
                     false -> 0u64
                 }
             ) +| (
-                match proof_rule_has_second_child(rec.rule_kind) || (rec.rule_kind == |model|::PROOF_RULE_FLOAT_INTEGER_CONVERSION && rec.has_optional_child) {
+                match proof_rule_has_second_child(rec.rule_kind, rec.has_optional_child) {
                     true -> 1u64,
                     false -> 0u64
                 }

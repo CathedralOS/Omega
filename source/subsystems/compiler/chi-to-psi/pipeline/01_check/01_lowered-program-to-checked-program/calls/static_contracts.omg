@@ -643,43 +643,49 @@ public machine check_deferred_callback_crashes(
         routes,
         required.contract.machine_id,
         supplied.contract.machine_id,
-        routes.length
+        routes.length,
+        0u8,
+        0u8
     )))
 
+    // The lowered vocabulary has two causes. Accumulate both sets in one
+    // pass so coverage is independent of route order and repeated guards.
     machine covered_routes(
         routes: @[|lowered|::LoweredCrashRoute],
         owner: u32,
         selected: u32,
-        remaining: u64
+        remaining: u64,
+        covered: u8,
+        needed: u8
     ) -> bool8
         terminates by remaining
     {
         let outcome: bool8 = match {
-            remaining == 0 -> true,
+            remaining == 0 -> (needed & covered) == needed,
             remaining > routes.length -> false,
             _ -> {
                 let route: |lowered|::LoweredCrashRoute = routes[remaining - 1];
-                match (route.machine_id != selected || (route.cause != 0 && covers(routes, owner, route.cause, routes.length))) {
-                    false -> false,
-                    true -> covered_routes(routes, owner, selected, remaining - 1)
+                let cause: u8 = match {
+                    route.cause == |lowered|::CRASH_TRAP -> 1u8,
+                    route.cause == |lowered|::CRASH_ABORT -> 2u8,
+                    _ -> 0u8
+                };
+                let grants: bool8 = route.machine_id == owner && route.unconditional;
+                let demands: bool8 = route.machine_id == selected;
+                let next_covered: u8 = match grants {
+                    true -> covered | cause,
+                    false -> covered
+                };
+                let next_needed: u8 = match demands {
+                    true -> needed | cause,
+                    false -> needed
+                };
+                match cause == 0u8 && (demands || route.machine_id == owner) {
+                    true -> false,
+                    false -> covered_routes(routes, owner, selected, remaining - 1, next_covered, next_needed)
                 }
             }
         };
         outcome
-    }
-
-    machine covers(
-        routes: @[|lowered|::LoweredCrashRoute],
-        owner: u32,
-        cause: u32,
-        remaining: u64
-    ) -> bool8
-        terminates by remaining
-    {
-        transition {
-            remaining == 0 || remaining > routes.length -> false,
-            routes[remaining - 1].machine_id == owner && routes[remaining - 1].cause == cause && routes[remaining - 1].unconditional -> true,
-            _ -> covers(routes, owner, cause, remaining - 1)
-        }
     }
 }

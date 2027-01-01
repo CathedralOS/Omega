@@ -17,6 +17,7 @@ use {lowered_program_names}/values/bindings.omg as lp_bind;
 use {lowered_program_names}/values/values.omg as lp_val;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
+use formation/formation.omg;
 use minted.omg;
 
 public trait MintedTests {
@@ -1390,6 +1391,56 @@ public machine test_minted_width_questions_and_collection_view_contract_twins()
             );
 
             |sym_tables|::wave_check_tables_release(move tables);
+        }
+    };
+}
+
+public machine test_contract_formation_checks_both_namespaces()
+    satisfies MintedTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sym_tables|::symbolic_catalog_create() {
+        |sym_tables|::SymbolicCatalogCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sym_tables|::SymbolicCatalogCreateOutcome::Ok { catalog as initial } -> {
+            mutable catalog: |sym_tables|::SymbolicCatalog = move initial;
+            let truth: u32 = |sa|::symbolic_arena_intern_truth(@mutable catalog.contract_props);
+            let guard_flags: u32 = |sym_tables|::CATALOG_CLAUSE_FLAG_CRASH_GUARD | |sym_tables|::CATALOG_CLAUSE_FLAG_CRASH_ABORT;
+            let guard_row: |sym_tables|::ContractClauseRow = |sym_tables|::ContractClauseRow { machine_id: 1, prop_id: truth, flags: guard_flags, .. };
+            let guarantee: |sym_tables|::ContractClauseRow = |sym_tables|::ContractClauseRow {
+                machine_id: 1,
+                prop_id: truth,
+                flags: |sym_tables|::CATALOG_CLAUSE_FLAG_INHERITED,
+                ..
+            };
+            require_ok(|sym_tables|::symbolic_catalog_push_machine_requires(@mutable catalog, guard_row) == 1);
+            require_ok(|sym_tables|::symbolic_catalog_push_machine_ensures(@mutable catalog, guarantee) == 1);
+            mutable span: |sym_tables|::MachineContractSpan = |sym_tables|::MachineContractSpan { machine_id: 1, requires_len: 1, ensures_len: 1, .. };
+            require_ok(|formation|::form_contract(@catalog, 1, span));
+            require_ok(!|formation|::form_contract(@catalog, 2, span));
+            span.ensures_start = 1;
+            require_ok(!|formation|::form_contract(@catalog, 1, span));
+            require_ok(|sym_tables|::symbolic_catalog_push_machine_ensures(@mutable catalog, guard_row) == 2);
+            require_ok(!|formation|::form_contract(@catalog, 1, span));
+            span.ensures_start = 0;
+            mutable invalid: |sym_tables|::ContractClauseRow = guard_row;
+            invalid.flags = guard_flags | |sym_tables|::CATALOG_CLAUSE_FLAG_CRASH_TRAP;
+            require_ok(|sym_tables|::symbolic_catalog_push_machine_requires(@mutable catalog, invalid) == 2);
+            span.requires_start = 1;
+            require_ok(!|formation|::form_contract(@catalog, 1, span));
+            invalid = guarantee;
+            invalid.machine_id = 2;
+            require_ok(|sym_tables|::symbolic_catalog_push_machine_requires(@mutable catalog, invalid) == 3);
+            span.requires_start = 2;
+            require_ok(!|formation|::form_contract(@catalog, 1, span));
+            invalid = guarantee;
+            invalid.prop_id = 4294967295u32;
+            require_ok(|dynamic_buffer|::push_in_place::<|sym_tables|::ContractClauseRow>(@mutable catalog.machine_requires, invalid));
+            span.requires_start = 3;
+            require_ok(!|formation|::form_contract(@catalog, 1, span));
+            |sym_tables|::symbolic_catalog_release(move catalog);
         }
     };
 }
