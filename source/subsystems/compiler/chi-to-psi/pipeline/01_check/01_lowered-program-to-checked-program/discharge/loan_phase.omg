@@ -4254,6 +4254,11 @@ machine copy_links_within_same_buffer(
     ok
 }
 
+// Both marks observe the base for initialization, invariants and write-only
+// access. Only a direct read touches the entire place for loan conflicts.
+const READ_DIRECT: u8 = 1u8;
+const READ_PROJECTION_BASE: u8 = 2u8;
+
 machine compute_val_is_read(
     program: @|lp_ir|::LoweredProgram,
     blocks: @[|lp_ir|::LoweredBlock],
@@ -4284,7 +4289,7 @@ machine compute_val_is_read(
         let idx: u64 = map_inst_to_idx(val_id, inst_base, inst_span);
         match idx < inst_span && idx < val_is_read.length {
             true -> {
-                val_is_read[idx] = 1u8;
+                val_is_read[idx] = READ_DIRECT;
             },
             false -> {}
         };
@@ -4473,9 +4478,22 @@ machine compute_val_is_read(
                 let inst: |lp_ir|::LoweredInst = insts[abs_pos];
                 match idx < inst_span && idx < val_is_read.length && val_is_read[idx] != 0u8 {
                     true ->
-                        match inst.op == |lp_ir|::OP_DEREF || inst.op == |lp_ir|::OP_FIELD_READ || inst.op == |lp_ir|::OP_INDEX_READ || inst.op == |lp_ir|::OP_COLLECTION_WINDOW {
-                            true -> mark_val(inst.arg_a, inst_base, inst_span, val_is_read),
-                            false -> {}
+                        match inst.op == |lp_ir|::OP_FIELD_READ || inst.op == |lp_ir|::OP_INDEX_READ {
+                            true -> {
+                                // The child carries the selected path. Preserve any independent read of the parent.
+                                let parent: u64 = map_inst_to_idx(inst.arg_a, inst_base, inst_span);
+                                match parent < inst_span && parent < val_is_read.length && val_is_read[parent] == 0u8 {
+                                    true -> {
+                                        val_is_read[parent] = READ_PROJECTION_BASE;
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            false ->
+                                match inst.op == |lp_ir|::OP_DEREF || inst.op == |lp_ir|::OP_COLLECTION_WINDOW {
+                                    true -> mark_val(inst.arg_a, inst_base, inst_span, val_is_read),
+                                    false -> {}
+                                }
                         },
                     false -> {}
                 };
@@ -7988,7 +8006,7 @@ machine verify_live_range_loans(
                 );
                 let self_idx: u64 = map_inst_to_idx(inst_id, inst_base, inst_span);
                 let rd_ro: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffers.val_is_read);
-                let is_read_val: bool8 = self_idx < rd_ro.length && rd_ro[self_idx] != 0u8;
+                let is_read_val: bool8 = self_idx < rd_ro.length && rd_ro[self_idx] == READ_DIRECT;
                 let cur_rl: u32 = match self_idx < rl_ro.length {
                     true -> rl_ro[self_idx],
                     false -> 0u32
