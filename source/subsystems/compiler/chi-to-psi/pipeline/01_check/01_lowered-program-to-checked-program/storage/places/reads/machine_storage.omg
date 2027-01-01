@@ -1731,7 +1731,14 @@ machine derive_machine_stores_and_reads(
                             },
                             op == |lp_ir|::OP_DEREF -> {
                                 let base: TrackedPlace = lookup_inst_place(@$scratch, m_inst_start, m_inst_count, inst.arg_a);
-                                set_inst_place(scratch, m_slot, base);
+                                let deref_tp: TrackedPlace = TrackedPlace {
+                                    root: base.root,
+                                    seg_start: base.seg_start,
+                                    seg_len: base.seg_len,
+                                    is_mut_ref: is_mutable_ref_type(program, inst.type_id),
+                                    is_opaque: base.is_opaque
+                                };
+                                set_inst_place(scratch, m_slot, deref_tp);
                                 true
                             },
                             op == |lp_ir|::OP_FIELD_READ -> {
@@ -1984,7 +1991,10 @@ machine derive_machine_stores_and_reads(
                                     },
                                     false -> {
                                         // Binding a local reference alias (e.g. `let alias = @mutable a`).
-                                        match l_slot < scratch.local_aliases.length && (rhs_tracked.is_mut_ref || rhs_tracked.is_opaque || loc_mut_ref) {
+                                        // By-value locals (`!loc_mut_ref`, e.g. `let old_buf = move $slot`) own an
+                                        // independent value copy/move and never alias the source `@mutable` slot.
+                                        match l_slot < scratch.local_aliases.length && loc_mut_ref && (rhs_tracked.is_mut_ref || rhs_tracked.is_opaque
+                                                || rhs_tracked.root != 0u64) {
                                             true -> {
                                                 let al_mut: @mutable [TrackedPlace] = |db|::as_mut_slice::<TrackedPlace>(@mutable scratch.local_aliases);
                                                 al_mut[l_slot] = rhs_tracked;

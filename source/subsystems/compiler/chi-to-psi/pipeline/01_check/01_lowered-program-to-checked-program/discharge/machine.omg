@@ -855,6 +855,25 @@ machine find_invocation_result_place_for_op(
     }
 }
 
+machine find_collection_result_place_for_op(
+    coll_rows: @[|sym_tables|::CollectionContractRow],
+    coll_start: u64,
+    coll_len: u64,
+    site_op: u32,
+    cursor: u64
+) -> u64
+    requires coll_start <= coll_rows.length && coll_len <= coll_rows.length - coll_start && cursor <= coll_len
+    reaches none
+    terminates by coll_len - cursor
+{
+    transition {
+        cursor == coll_len -> 0u64,
+        coll_rows[coll_start + cursor].site_operation == site_op && coll_rows[coll_start + cursor].has_result_place ->
+            coll_rows[coll_start + cursor].result_place_id as u64,
+        _ -> find_collection_result_place_for_op(coll_rows, coll_start, coll_len, site_op, cursor + 1u64)
+    }
+}
+
 public machine resolve_return_place_id(
     program: @|lp_ir|::LoweredProgram,
     wave_span: |sym_tables|::MachineWaveSpan,
@@ -897,6 +916,19 @@ public machine resolve_return_place_id(
                             };
                             match from_inv != 0u64 {
                                 true -> from_inv,
+                                false -> find_root_place_id_in_table(places, program.locals.length +| op_id, p_s, p_end)
+                            }
+                        },
+                        inst.op == |lp_ir|::OP_COLLECTION_WINDOW || inst.op == |lp_ir|::OP_INDEX_READ -> {
+                            let coll_rows: @[|sym_tables|::CollectionContractRow] = |dynamic_buffer|::as_slice::<|sym_tables|::CollectionContractRow>(@program.wave_tables.collection_contracts);
+                            let coll_start: u64 = wave_span.collection_start as u64;
+                            let coll_len: u64 = wave_span.collection_len as u64;
+                            let from_coll: u64 = match coll_start <= coll_rows.length && coll_len <= coll_rows.length - coll_start {
+                                true -> find_collection_result_place_for_op(coll_rows, coll_start, coll_len, (op_id & 4294967295u64) as u32, 0u64),
+                                false -> 0u64
+                            };
+                            match from_coll != 0u64 {
+                                true -> from_coll,
                                 false -> find_root_place_id_in_table(places, program.locals.length +| op_id, p_s, p_end)
                             }
                         },
