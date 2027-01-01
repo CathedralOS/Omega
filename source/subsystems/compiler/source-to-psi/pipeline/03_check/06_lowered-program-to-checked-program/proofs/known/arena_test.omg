@@ -949,3 +949,48 @@ public machine field_terms_orient_as_definitions_in_known_assembly()
     |facts|::release_known(move context);
     |arena|::symbolic_arena_release(move storage);
 }
+
+public machine view_extent_terms_orient_as_definitions_in_known_assembly()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable context: |facts|::Known = |facts|::create_known();
+    mutable scratch: |facts|::KnownScratch = |facts|::create_scratch();
+    let u64_ty: u32 = |arena|::symbolic_arena_intern_int_type(@mutable storage, |arena|::IntTypeRow { carrier: |terms|::FIXED, bits: 64u16,.. });
+    let u64_sc: u32 = |arena|::symbolic_arena_intern_scalar_type(
+        @mutable storage,
+        |arena|::ScalarTypeRow {
+            kind: |terms|::INTEGER,
+            int_carrier: |terms|::FIXED,
+            int_bits: 64u16,
+            ..
+        }
+    );
+    let path: [|arena|::PathSegmentRow; 0] = [];
+    let slice_ext: u32 = |arena|::symbolic_arena_intern_scalar_field_or_extent(
+        @mutable storage,
+        |kinds|::SCALAR_KIND_VIEW_EXTENT,
+        0u8,
+        0u8,
+        7u64,
+        u64_ty,
+        @path[..]
+    );
+    let step_val: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 10u32, u64_sc);
+    let eq_ext: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, slice_ext, step_val);
+    let none: [u32; 0] = [];
+    let premises: [u32; 1] = [eq_ext];
+    expect(slice_ext != 0u32 && step_val != 0u32);
+    expect(|known|::prepare(@mutable storage, @premises[..], @none[..], @mutable context, @mutable scratch));
+    expect(|facts|::definition(@context, slice_ext).equation != 0u32);
+    // Negative twin: mismatched view-extent vs boolean equality fails closed.
+    let c_true: u32 = |arena|::symbolic_arena_intern_scalar_bool(@mutable storage, true);
+    let bad_eq: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, slice_ext, c_true);
+    let bad_premises: [u32; 1] = [bad_eq];
+    expect(!|known|::prepare(@mutable storage, @bad_premises[..], @none[..], @mutable context, @mutable scratch));
+    |facts|::release_scratch(move scratch);
+    |facts|::release_known(move context);
+    |arena|::symbolic_arena_release(move storage);
+}

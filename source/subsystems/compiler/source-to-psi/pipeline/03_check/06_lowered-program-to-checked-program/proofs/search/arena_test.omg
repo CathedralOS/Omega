@@ -3241,3 +3241,74 @@ public machine u64_max_overflow_guard_via_unit_diff_premise_twins()
     |splitting|::release_search_scratch(move scratch);
     |arena|::symbolic_arena_release(move storage);
 }
+
+public machine view_extent_definition_closure_splits_join_disjunction_twins()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable scratch: |splitting|::SearchScratch = |splitting|::create_search_scratch();
+    let full_opts: |splitting|::SearchOptions = |splitting|::default_options();
+    let cases: [u64; 0] = [];
+    let none: [u32; 0] = [];
+    let u64_ty: u32 = |arena|::symbolic_arena_intern_int_type(@mutable storage, |arena|::IntTypeRow { carrier: |terms|::FIXED, sign: 0u8, bits: 64u16 });
+    let u64_sc: u32 = |arena|::symbolic_arena_intern_scalar_type(
+        @mutable storage,
+        |arena|::ScalarTypeRow {
+            kind: |terms|::INTEGER,
+            int_carrier: |terms|::FIXED,
+            int_bits: 64u16,
+            ..
+        }
+    );
+    let bool_sc: u32 = |arena|::symbolic_arena_intern_scalar_type(@mutable storage, |arena|::ScalarTypeRow { kind: |terms|::BOOLEAN,.. });
+
+    let empty_path: [|arena|::PathSegmentRow; 0] = [];
+    let slice_ext: u32 = |arena|::symbolic_arena_intern_scalar_field_or_extent(
+        @mutable storage,
+        |kinds|::SCALAR_KIND_VIEW_EXTENT,
+        0u8,
+        0u8,
+        42u64,
+        u64_ty,
+        @empty_path[..]
+    );
+    let v_step: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 10u32, u64_sc);
+    let v_cond: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 11u32, bool_sc);
+    let s_100: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, u64_ty, 100u64, false);
+    let s_150: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, u64_ty, 150u64, false);
+    let s_200: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, u64_ty, 200u64, false);
+    let s_2048: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, u64_ty, 2048u64, false);
+    let s_true: u32 = |arena|::symbolic_arena_intern_scalar_bool(@mutable storage, true);
+    let s_false: u32 = |arena|::symbolic_arena_intern_scalar_bool(@mutable storage, false);
+
+    let p_ext_eq_step: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, slice_ext, v_step);
+    let p_step_100: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, v_step, s_100);
+    let p_step_200: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, v_step, s_200);
+    let p_cond_true: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, v_cond, s_true);
+    let p_cond_false: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, v_cond, s_false);
+    let arm1_items: [u32; 2] = [p_step_100, p_cond_true];
+    let arm1: u32 = |arena|::symbolic_arena_intern_conjunction(@mutable storage, @arm1_items[..]);
+    let arm2_items: [u32; 2] = [p_step_200, p_cond_false];
+    let arm2: u32 = |arena|::symbolic_arena_intern_conjunction(@mutable storage, @arm2_items[..]);
+    let join_arms: [u32; 2] = [arm1, arm2];
+    let join_disj: u32 = |arena|::symbolic_arena_intern_disjunction(@mutable storage, @join_arms[..]);
+
+    let g_ext_le_2048: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, slice_ext, s_2048);
+    let g_ext_le_150: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, slice_ext, s_150);
+
+    // Positive: `VIEW_EXTENT(slice) == step` + `(step == 100 /\ cond) \/ (step == 200 /\ !cond)` proves `VIEW_EXTENT(slice) <= 2048`.
+    let pre_pos: [u32; 2] = [p_ext_eq_step, join_disj];
+    expect(|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @pre_pos[..], @none[..], g_ext_le_2048, full_opts, @cases[..]).proved);
+
+    // Fail-closed negative twin 1: `VIEW_EXTENT(slice) <= 150` MUST refuse because arm 2 has `step == 200`.
+    expect(!|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @pre_pos[..], @none[..], g_ext_le_150, full_opts, @cases[..]).proved);
+
+    // Fail-closed negative twin 2: without `VIEW_EXTENT(slice) == step`, `VIEW_EXTENT(slice) <= 2048` MUST refuse.
+    let pre_missing_eq: [u32; 1] = [join_disj];
+    expect(!|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @pre_missing_eq[..], @none[..], g_ext_le_2048, full_opts, @cases[..]).proved);
+
+    |splitting|::release_search_scratch(move scratch);
+    |arena|::symbolic_arena_release(move storage);
+}
