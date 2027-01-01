@@ -1616,6 +1616,22 @@ machine ensure_prop_codec_verifiable(
     ))
 }
 
+// Gate emitted `ensures` clauses on the same well-formedness and codec
+// verification contract enforced by `contract_checks::validate_ensures_slice`
+// during `flush_wave`, so unverifiable or non-result clauses never poison wave
+// publication with `CANONICAL_PUB_ENCODE_FAILED`.
+public machine should_publish_verified_ensure(
+    input: @|codec|::CanonicalPublishInput,
+    scratch: @mutable |codec|::CanonicalPublishScratch,
+    destination: u64,
+    spec: |codec|::PublishedMachineSpec,
+    prop: |facts|::ScalarContractProp,
+    direct_body: bool8
+) -> bool8 {
+    prop.relation_tag != 0u8 && ensure_prop_well_formed(input, spec, prop) && (ensure_prop_codec_verifiable(input, scratch, destination, spec, prop)
+        || direct_body)
+}
+
 machine push_raw_place_bound_clauses(
     input: @mutable |codec|::CanonicalPublishInput,
     first_raw: u64,
@@ -2590,13 +2606,7 @@ public machine emit(
                     _ -> |facts|::ScalarContractProp { .. }
                 };
                 let direct_body: bool8 = spec.block_ext_count == 0u32 && body_is_direct_literal_or_param(@$input, spec.first_block, spec.block_count, 0u64);
-                let step_ok: bool8 = match built.relation_tag != 0u8 && (ensure_prop_well_formed(@$input, spec, built) || ensure_prop_codec_verifiable(
-                        @$input,
-                        scratch,
-                        destination,
-                        spec,
-                        built
-                    ) || direct_body) {
+                let step_ok: bool8 = match should_publish_verified_ensure(@$input, scratch, destination, spec, built, direct_body) {
                     false -> true,
                     true -> push_unique_ensure(input, first_ens, built)
                 };
