@@ -1,3 +1,4 @@
+use device_access_test.omg as device_tests;
 use {omega}/build/dependency.omg;
 use storage_access_test.omg as satest;
 
@@ -5,6 +6,8 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "interpreter_storage_access" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../compiler/psi/access/validated-placements" }));
+    _ = builder.tests.group::<|device_tests|::RuntimeDeviceTests::run>();
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../compiler/foundation" }));
     _ = builder.tests.group::<|satest|::InterpreterStorageAccessTests::run>();
 }

@@ -1,0 +1,349 @@
+use {psi_access_validated_placements}/device_access.omg as psi;
+use authorization.omg as auth;
+
+public const DUPLICATE: u8 = 18u8;
+public const CONFLICT: u8 = 19u8;
+public const NEED_SLOT: u8 = 20u8;
+public const UNKNOWN_OPERATION: u8 = 21u8;
+public const EVENT_UNAVAILABLE: u8 = 22u8;
+
+// Caller-owned growable tables. Inactive loan slots can be reused, while
+// consumed events stay recorded to prevent replay within the session.
+public data LoanSlot [copy] {
+    active: bool8;
+    grant: |psi|::ExternalLoanGrant;
+    receipt: |psi|::ConfinementReceipt;
+}
+
+public data EventSlot [copy] {
+    recorded: bool8;
+    consumed: bool8;
+    invalidated: bool8;
+    source: |psi|::OrderingEvent;
+    digest: |psi|::OrderingEventDigest;
+}
+
+machine range_status(
+    offset: u64,
+    length: u64
+) -> u8 {
+    transition {
+        length == 0u64 -> |psi|::DA_ERR_EMPTY_RANGE,
+        offset > 18446744073709551615u64 - length -> |psi|::DA_ERR_RANGE_OVERFLOW,
+        _ -> |psi|::DA_OK
+    }
+}
+
+machine intersects(
+    first: u64,
+    first_length: u64,
+    second: u64,
+    second_length: u64
+) -> bool8 {
+    transition first <= second {
+        true -> second - first < first_length,
+        false -> first - second < second_length
+    }
+}
+
+machine conflict(
+    existing: |psi|::ExternalLoanGrant,
+    incoming: |psi|::ExternalLoanGrant
+) -> bool8 {
+    let compatible: bool8 = existing.direction == incoming.direction && existing.direction != |psi|::DIR_DEVICE_WRITES;
+    // Compare distances to avoid forming an overflowing end address.
+    let overlaps: bool8 = intersects(existing.offset, existing.length, incoming.offset, incoming.length);
+    !compatible && overlaps && existing.space == incoming.space && existing.mapping_era == incoming.mapping_era && existing.lineage == incoming.lineage
+}
+
+public machine start_external_loan(
+    loans: @mutable [LoanSlot],
+    grant: |psi|::ExternalLoanGrant,
+    receipt: |psi|::ConfinementReceipt
+) -> u8 {
+    let status: u8 = |psi|::validate_external_loan_transfer(grant, receipt);
+    let capacity: u64 = loans.length;
+    transition status == |psi|::DA_OK {
+        false -> status,
+        true -> reserve(loans, grant, receipt, 0u64, capacity)
+    }
+
+    machine reserve(
+        loans: @mutable [LoanSlot],
+        grant: |psi|::ExternalLoanGrant,
+        receipt: |psi|::ConfinementReceipt,
+        index: u64,
+        free: u64
+    ) -> u8
+        requires index <= loans.length
+        terminates by loans.length - index
+    {
+        mutable available: u64 = free;
+        let result: u8 = match index < loans.length {
+            true -> {
+                let slot: LoanSlot = loans[index];
+                match {
+                    !slot.active -> {
+                        available = index;
+                        |psi|::DA_OK
+                    },
+                    slot.grant.loan == grant.loan -> DUPLICATE,
+                    conflict(slot.grant, grant) -> CONFLICT,
+                    _ -> |psi|::DA_OK
+                }
+            },
+            false ->
+                match free < loans.length {
+                    false -> NEED_SLOT,
+                    true -> {
+                        loans[free] = LoanSlot { active: true, grant: grant, receipt: receipt };
+                        |psi|::DA_OK
+                    }
+                }
+        };
+        transition index < loans.length && result == |psi|::DA_OK {
+            true -> reserve(loans, grant, receipt, index + 1u64, available),
+            false -> result
+        }
+    }
+}
+
+public machine complete_external_loan(
+    loans: @mutable [LoanSlot],
+    completion: |psi|::ExternalLoanCompletion
+) -> |psi|::RestoredCpuCustody {
+    finish(loans, completion, 0u64)
+
+    machine finish(
+        loans: @mutable [LoanSlot],
+        completion: |psi|::ExternalLoanCompletion,
+        index: u64
+    ) -> |psi|::RestoredCpuCustody
+        requires index <= loans.length
+        terminates by loans.length - index
+    {
+        let found: bool8 = index < loans.length && loans[index].active && loans[index].grant.loan == completion.loan;
+        let result: |psi|::RestoredCpuCustody = match found && index < loans.length {
+            false -> |psi|::RestoredCpuCustody {
+                    status: |psi|::DA_ERR_COMPLETION_MISMATCH,
+                    loan: 0u64,
+                    device_succeeded: false
+                },
+            true -> {
+                let slot: LoanSlot = loans[index];
+                let restored: |psi|::RestoredCpuCustody = |psi|::complete_external_loan(slot.grant, slot.receipt, completion);
+                loans[index].active = restored.status != |psi|::DA_OK;
+                restored
+            }
+        };
+        transition !found && index < loans.length {
+            true -> finish(loans, completion, index + 1u64),
+            false -> result
+        }
+    }
+}
+
+public machine record_ordering_event(
+    events: @mutable [EventSlot],
+    source: |psi|::OrderingEvent,
+    expected_role: u8
+) -> u8 {
+    let status: u8 = range_status(source.offset, source.length);
+    let digest: |psi|::OrderingEventDigest = |psi|::ordering_event_canonical_digest(source);
+    let capacity: u64 = events.length;
+    transition {
+        source.role != expected_role || (expected_role != |psi|::ROLE_PUBLICATION && expected_role != |psi|::ROLE_COMPLETION) ->
+            |psi|::DA_ERR_WRONG_ORDERING_ROLE,
+        status != |psi|::DA_OK -> status,
+        _ -> record(events, source, digest, 0u64, capacity)
+    }
+
+    machine record(
+        events: @mutable [EventSlot],
+        source: |psi|::OrderingEvent,
+        digest: |psi|::OrderingEventDigest,
+        index: u64,
+        free: u64
+    ) -> u8
+        requires index <= events.length
+        terminates by events.length - index
+    {
+        mutable available: u64 = free;
+        let result: u8 = match index < events.length {
+            true -> {
+                let slot: EventSlot = events[index];
+                match {
+                    !slot.recorded -> {
+                        available = index;
+                        |psi|::DA_OK
+                    },
+                    slot.source.role == source.role && (slot.source.event == source.event || |psi|::ordering_event_digest_equal(slot.digest, digest)) ->
+                        DUPLICATE,
+                    _ -> |psi|::DA_OK
+                }
+            },
+            false ->
+                match free < events.length {
+                    false -> NEED_SLOT,
+                    true -> {
+                        events[free] = EventSlot {
+                            recorded: true,
+                            consumed: false,
+                            invalidated: false,
+                            source: source,
+                            digest: digest
+                        };
+                        |psi|::DA_OK
+                    }
+                }
+        };
+        transition index < events.length && result == |psi|::DA_OK {
+            true -> record(events, source, digest, index + 1u64, available),
+            false -> result
+        }
+    }
+}
+
+machine validate_pair(
+    slot: EventSlot,
+    expected_role: u8,
+    target: |psi|::OrderingEvent,
+    released: bool8
+) -> u8 {
+    let verification: u8 = |psi|::verify_ordering_event_role_digest(slot.source, expected_role, slot.digest);
+    let same_digest: bool8 = |psi|::ordering_event_digest_equal(slot.digest, |psi|::ordering_event_canonical_digest(target));
+    // Writes have already invalidated pending publications. The paired
+    // events can address different coordinates in the same runtime scope.
+    let matches_scope: bool8 = slot.source.loan == target.loan && slot.source.device == target.device && slot.source.runtime_scope == target.runtime_scope;
+    transition {
+        slot.consumed -> EVENT_UNAVAILABLE,
+        verification != |psi|::DA_OK -> verification,
+        slot.invalidated -> |psi|::DA_ERR_PUBLICATION_INVALIDATED,
+        same_digest -> |psi|::DA_ERR_DIGEST_MISMATCH,
+        !matches_scope -> |psi|::DA_ERR_ORDERING_SCOPE_MISMATCH,
+        slot.source.role == |psi|::ROLE_PUBLICATION && target.role == |psi|::ROLE_NOTIFICATION -> |psi|::DA_OK,
+        slot.source.role == |psi|::ROLE_COMPLETION -> |psi|::validate_acquisition_consumes_completion(slot.source, target, released),
+        _ -> |psi|::DA_ERR_WRONG_ORDERING_ROLE
+    }
+}
+
+public machine consume_ordering_event(
+    events: @mutable [EventSlot],
+    source_id: u64,
+    target: |psi|::OrderingEvent,
+    borrower_released: bool8
+) -> u8 {
+    transition {
+        target.role == |psi|::ROLE_NOTIFICATION -> consume(events, source_id, |psi|::ROLE_PUBLICATION, target, borrower_released, 0u64),
+        target.role == |psi|::ROLE_ACQUISITION -> consume(events, source_id, |psi|::ROLE_COMPLETION, target, borrower_released, 0u64),
+        _ -> |psi|::DA_ERR_WRONG_ORDERING_ROLE
+    }
+
+    machine consume(
+        events: @mutable [EventSlot],
+        source_id: u64,
+        role: u8,
+        target: |psi|::OrderingEvent,
+        released: bool8,
+        index: u64
+    ) -> u8
+        requires index <= events.length
+        terminates by events.length - index
+    {
+        let found: bool8 = index < events.length && events[index].recorded && events[index].source.event == source_id && events[index].source.role == role;
+        let result: u8 = match found && index < events.length {
+            false -> EVENT_UNAVAILABLE,
+            true -> {
+                let slot: EventSlot = events[index];
+                let status: u8 = validate_pair(slot, role, target, released);
+                events[index].consumed = slot.consumed || status == |psi|::DA_OK;
+                status
+            }
+        };
+        transition !found && index < events.length {
+            true -> consume(events, source_id, role, target, released, index + 1u64),
+            false -> result
+        }
+    }
+}
+
+// Invalidate pending publications eagerly. This needs no write history and
+// naturally excludes writes before publication and rejected CPU operations.
+machine invalidate(
+    events: @mutable [EventSlot],
+    access: |psi|::InterveningWrite,
+    index: u64
+)
+    requires index <= events.length
+    terminates by events.length - index
+{
+    match index < events.length {
+        false -> {},
+        true -> {
+            let slot: EventSlot = events[index];
+            let source: |psi|::OrderingEvent = slot.source;
+            let pending: bool8 = slot.recorded && !slot.consumed && source.role == |psi|::ROLE_PUBLICATION;
+            let same_mapping: bool8 = source.mapping == access.mapping && source.space == access.space;
+            events[index].invalidated = slot.invalidated || (pending && same_mapping && intersects(source.offset, source.length, access.offset, access.length));
+        }
+    };
+    transition index < events.length {
+        true -> invalidate(events, access, index + 1u64),
+        false -> {}
+    }
+}
+
+machine check_loans(
+    loans: @[LoanSlot],
+    access: |psi|::InterveningWrite,
+    era: u64,
+    lineage: u64,
+    writing: bool8,
+    atomic: bool8,
+    index: u64
+) -> u8
+    requires index <= loans.length
+    terminates by loans.length - index
+{
+    let result: u8 = match index < loans.length {
+        false -> |psi|::DA_OK,
+        true -> {
+            let slot: LoanSlot = loans[index];
+            let status: u8 = match slot.active {
+                true -> |psi|::validate_cpu_access_against_active_loan(slot.grant, access.space, era, lineage, access.offset, access.length, writing, atomic),
+                false -> |psi|::DA_OK
+            };
+            status
+        }
+    };
+    transition result == |psi|::DA_OK && index < loans.length {
+        true -> check_loans(loans, access, era, lineage, writing, atomic, index + 1u64),
+        false -> result
+    }
+}
+
+// Call after descriptor and ordering authorization, at the access commit point.
+public machine authorize_cpu_operation(
+    loans: @[LoanSlot],
+    events: @mutable [EventSlot],
+    access: |psi|::InterveningWrite,
+    era: u64,
+    lineage: u64,
+    operation: u8
+) -> u8 {
+    let range: u8 = range_status(access.offset, access.length);
+    let writing: bool8 = operation != |auth|::OP_READ && operation != |auth|::OP_ATOMIC_LOAD;
+    let status: u8 = match {
+        operation > |auth|::OP_ATOMIC_TRY_EXCHANGE_ONCE -> UNKNOWN_OPERATION,
+        range != |psi|::DA_OK -> range,
+        _ -> check_loans(loans, access, era, lineage, writing, operation >= |auth|::OP_ATOMIC_LOAD, 0u64)
+    };
+    let result: u8 = match status == |psi|::DA_OK && writing {
+        true -> {
+            invalidate(events, access, 0u64);
+            status
+        },
+        false -> status
+    };
+    result
+}

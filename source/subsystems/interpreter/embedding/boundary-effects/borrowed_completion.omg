@@ -1,0 +1,314 @@
+// A case owns the live prefix of a flat child table. Paths are interned
+// canonical paths in sort order. Declaration facts and pin state come from
+// the interpreter, never from host contents. Byte offsets refer to the
+// interpreter's immutable byte arena, including captured host bytes.
+use {omega}/language/core/collections/byte_observation.omg as observe;
+use {interpreter_byte_sequences}/predicates/predicate.omg;
+use crash_and_loans.omg as loans;
+
+public const OPAQUE: u8 = 1u8;
+public const BYTE_FIELD: u8 = 2u8;
+public const BYTE_DESCRIPTOR: u8 = 3u8;
+public const OMITTED: u8 = 0u8;
+public const HOST_ADDRESS: u8 = 1u8;
+public const BYTES: u8 = 2u8;
+public const OWNED: u8 = 1u8;
+public const SHARED_VIEW: u8 = 2u8;
+
+public const OK: u8 = 0u8;
+public const MALFORMED: u8 = 1u8;
+public const PINNED: u8 = 2u8;
+public const NON_REMOVABLE: u8 = 3u8;
+public const UNAUTHORIZED: u8 = 4u8;
+public const CAPACITY: u8 = 5u8;
+public const PREDICATE_FAILED: u8 = 6u8;
+public const NO_UNIQUE_SOURCE: u8 = 7u8;
+public const QUALIFICATION_FAILED: u8 = 8u8;
+
+public data CaseBinding [copy] {
+    case_id: u64;
+    count: u64;
+    access: u8;
+}
+
+public data ChildDeclaration [copy] {
+    identity: u64;
+    kind: u8;
+    linear: bool8;
+    owns_linear_claim: bool8;
+    cleanup: bool8;
+    quotient_carrier: bool8;
+    byte_carrier: u8;
+    capacity: u64;
+    predicates: u8;
+}
+
+public data Child [copy] {
+    path: u64;
+    declaration: ChildDeclaration;
+    // Subtree identity, host address, or byte arena offset.
+    payload: u64;
+    length: u64;
+    claimed: bool8;
+    loaned: bool8;
+    activation: bool8;
+}
+
+public data Replacement [copy] {
+    path: u64;
+    declaration: ChildDeclaration;
+    contents: u8;
+    payload: u64;
+    length: u64;
+}
+
+machine removable(
+    child: Child
+) -> u8 {
+    let decl: ChildDeclaration = child.declaration;
+    transition {
+        child.claimed || child.loaned -> PINNED,
+        decl.kind == BYTE_FIELD && (decl.byte_carrier == OWNED || decl.byte_carrier == SHARED_VIEW) -> OK,
+        decl.kind != OPAQUE && decl.kind != BYTE_DESCRIPTOR -> NON_REMOVABLE,
+        decl.linear || decl.owns_linear_claim || decl.cleanup || child.activation -> NON_REMOVABLE,
+        _ -> OK
+    }
+}
+
+machine check_bytes(
+    item: Replacement,
+    arena: @[u8]
+) -> u8 {
+    let decl: ChildDeclaration = item.declaration;
+    let result: u8 = match {
+        item.contents != BYTES || (decl.byte_carrier != OWNED && decl.byte_carrier != SHARED_VIEW) -> UNAUTHORIZED,
+        decl.byte_carrier == OWNED && item.length > decl.capacity -> CAPACITY,
+        item.payload > arena.length -> MALFORMED,
+        item.length > arena.length - item.payload -> MALFORMED,
+        _ -> {
+            let bytes: @[u8] = @arena[item.payload..item.payload + item.length];
+            let mask: u8 = decl.predicates;
+            let valid: bool8 = (mask & 240u8) == 0u8 && ((mask & |predicate|::MASK_NO_NUL) == 0u8 || |observe|::no_nul(bytes)) && ((mask & |predicate|::MASK_ASCII_ONLY) == 0u8
+                || |observe|::ascii_only(bytes)) && ((mask & |predicate|::MASK_VALID_UTF8) == 0u8 || |observe|::valid_utf8(bytes)) && ((mask & |predicate|::MASK_NON_EMPTY) == 0u8
+                || |observe|::non_empty(bytes));
+            match valid {
+                true -> OK,
+                false -> PREDICATE_FAILED
+            }
+        }
+    };
+    result
+}
+
+machine establish(
+    item: Replacement,
+    arena: @[u8]
+) -> u8 {
+    let decl: ChildDeclaration = item.declaration;
+    transition {
+        decl.kind == BYTE_FIELD -> check_bytes(item, arena),
+        decl.owns_linear_claim || decl.cleanup -> UNAUTHORIZED,
+        decl.kind == BYTE_DESCRIPTOR && !decl.quotient_carrier -> check_bytes(item, arena),
+        decl.kind == OPAQUE && !decl.linear && decl.quotient_carrier && item.contents == HOST_ADDRESS && item.payload != 0u64 && item.length == 0u64 -> OK,
+        _ -> UNAUTHORIZED
+    }
+}
+
+// Reserve exact retentions before searching for cross-case transfers.
+// This also initializes the consumption bitmap for every live child.
+machine reserve(
+    old: @[Child],
+    items: @[Replacement],
+    used: @mutable [bool8],
+    index: u64,
+    next: u64
+) -> u8
+    requires old.length <= used.length
+    requires index <= old.length && next <= items.length
+    terminates by (old.length - index, items.length - next)
+{
+    let advance: bool8 = index < old.length && next < items.length && items[next].path < old[index].path;
+    let malformed: bool8 = index < old.length && index > 0u64 && old[index - 1u64].path >= old[index].path;
+    match index < old.length && !advance {
+        true -> {
+            let child: Child = old[index];
+            used[index] = next < items.length && items[next].path == child.path && items[next].contents == OMITTED && items[next].declaration.identity == child.declaration.identity
+                && items[next].declaration.kind == child.declaration.kind;
+        },
+        false -> {}
+    };
+    transition {
+        malformed -> MALFORMED,
+        index >= old.length -> OK,
+        advance && next < items.length -> reserve(old, items, used, index, next + 1u64),
+        _ -> reserve(old, items, used, index + 1u64, next)
+    }
+}
+
+machine select_source(
+    old: @[Child],
+    used: @[bool8],
+    item: Replacement,
+    index: u64,
+    found: u64,
+    ambiguous: bool8
+) -> u64
+    requires old.length <= used.length && index <= old.length
+    terminates by old.length - index
+{
+    let same: bool8 = index < old.length && old[index].declaration.identity == item.declaration.identity && old[index].declaration.kind == item.declaration.kind;
+    let exact: bool8 = index < old.length && same && old[index].path == item.path;
+    let candidate: bool8 = index < old.length && same && !used[index] && item.declaration.kind != BYTE_FIELD;
+    transition {
+        exact -> index,
+        index >= old.length && ambiguous -> old.length,
+        index >= old.length -> found,
+        candidate -> select_source(old, used, item, index + 1u64, index, found < old.length),
+        _ -> select_source(old, used, item, index + 1u64, found, ambiguous)
+    }
+}
+
+machine prepare(
+    old: @[Child],
+    items: @[Replacement],
+    arena: @[u8],
+    used: @mutable [bool8],
+    staged: @mutable [Child],
+    index: u64
+) -> u8
+    requires old.length <= used.length && items.length <= staged.length && index <= items.length
+    terminates by items.length - index
+{
+    let result: u8 = match index < items.length {
+        false -> OK,
+        true -> {
+            let item: Replacement = items[index];
+            let status: u8 = match {
+                index > 0u64 && items[index - 1u64].path >= item.path -> MALFORMED,
+                item.declaration.kind != OPAQUE && item.declaration.kind != BYTE_DESCRIPTOR && item.declaration.kind != BYTE_FIELD -> MALFORMED,
+                item.contents != OMITTED -> {
+                    let check: u8 = establish(item, arena);
+                    staged[index] = Child {
+                        path: item.path,
+                        declaration: item.declaration,
+                        payload: item.payload,
+                        length: item.length,
+                        claimed: false,
+                        loaned: false,
+                        activation: false
+                    };
+                    check
+                },
+                _ -> {
+                    let source: u64 = select_source(old, @used[..], item, 0u64, old.length, false);
+                    match source < old.length {
+                        false -> NO_UNIQUE_SOURCE,
+                        true -> {
+                            let child: Child = old[source];
+                            match child.path != item.path && child.loaned {
+                                true -> PINNED,
+                                false -> {
+                                    used[source] = true;
+                                    staged[index] = child;
+                                    staged[index].path = item.path;
+                                    OK
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            status
+        }
+    };
+    transition result == OK && index < items.length {
+        true -> prepare(old, items, arena, used, staged, index + 1u64),
+        false -> result
+    }
+}
+
+machine check_removals(
+    old: @[Child],
+    used: @[bool8],
+    index: u64
+) -> u8
+    requires old.length <= used.length && index <= old.length
+    terminates by old.length - index
+{
+    let result: u8 = match index < old.length {
+        false -> OK,
+        true -> {
+            let status: u8 = match used[index] {
+                true -> OK,
+                false -> removable(old[index])
+            };
+            status
+        }
+    };
+    transition result == OK && index < old.length {
+        true -> check_removals(old, used, index + 1u64),
+        false -> result
+    }
+}
+
+machine commit(
+    live: @mutable [Child],
+    staged: @[Child],
+    index: u64
+)
+    requires staged.length <= live.length && index <= staged.length
+    terminates by staged.length - index
+{
+    match index < staged.length {
+        false -> {},
+        true -> {
+            live[index] = staged[index];
+        }
+    };
+    transition index < staged.length {
+        true -> commit(live, staged, index + 1u64),
+        false -> {}
+    }
+}
+
+// Scratch tables may change on failure. Only the prefix named by binding
+// owns storage. Commit has no fallible operations or callbacks.
+public machine replace_case(
+    binding: @mutable CaseBinding,
+    live: @mutable [Child],
+    expected_case: u64,
+    new_case: u64,
+    normal_qualifications_hold: bool8,
+    items: @[Replacement],
+    arena: @[u8],
+    used: @mutable [bool8],
+    staged: @mutable [Child]
+) -> u8 {
+    let count: u64 = binding.count;
+    let result: u8 = match {
+        binding.access != |loans|::ACCESS_MUTABLE_BORROW || binding.case_id != expected_case || expected_case == new_case -> MALFORMED,
+        !normal_qualifications_hold -> QUALIFICATION_FAILED,
+        count > live.length || count > used.length || items.length > live.length || items.length > staged.length -> CAPACITY,
+        _ -> {
+            let reserved: u8 = reserve(@live[0u64..count], items, used, 0u64, 0u64);
+            let prepared: u8 = match reserved == OK {
+                true -> prepare(@live[0u64..count], items, arena, used, staged, 0u64),
+                false -> reserved
+            };
+            let status: u8 = match prepared == OK {
+                true -> check_removals(@live[0u64..count], @used[..], 0u64),
+                false -> prepared
+            };
+            match status == OK {
+                false -> status,
+                true -> {
+                    commit(live, @staged[0u64..items.length], 0u64);
+                    binding.count = items.length;
+                    binding.case_id = new_case;
+                    OK
+                }
+            }
+        }
+    };
+    result
+}

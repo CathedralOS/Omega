@@ -1,0 +1,225 @@
+use borrowed_completion.omg as bc;
+use crash_and_loans.omg as loans;
+use boundary_effects_support_test.omg as support;
+use {interpreter_byte_sequences}/predicates/predicate.omg;
+
+public trait BorrowedCompletionTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine declaration(
+    kind: u8
+) -> |bc|::ChildDeclaration {
+    |bc|::ChildDeclaration {
+        identity: 10u64,
+        kind: kind,
+        linear: false,
+        owns_linear_claim: false,
+        cleanup: false,
+        quotient_carrier: false,
+        byte_carrier: |bc|::OWNED,
+        capacity: 2u64,
+        predicates: |predicate|::MASK_NO_NUL
+    }
+}
+
+machine child(
+    path: u64,
+    kind: u8
+) -> |bc|::Child {
+    |bc|::Child {
+        path: path,
+        declaration: declaration(kind),
+        payload: 99u64,
+        length: 0u64,
+        claimed: false,
+        loaned: false,
+        activation: false
+    }
+}
+
+machine proposal(
+    path: u64,
+    kind: u8,
+    contents: u8
+) -> |bc|::Replacement {
+    |bc|::Replacement {
+        path: path,
+        declaration: declaration(kind),
+        contents: contents,
+        payload: 1u64,
+        length: 2u64
+    }
+}
+
+machine expect(
+    binding: @mutable |bc|::CaseBinding,
+    live: @mutable [|bc|::Child],
+    items: @[|bc|::Replacement],
+    arena: @[u8],
+    qualified: bool8,
+    expected: u8
+)
+    crashes? Trap
+    requires live.length == 2u64
+{
+    mutable staged: [|bc|::Child; 2] = [live[0], live[1]];
+    mutable used: [bool8; 2] = [true, true];
+    let status: u8 = |bc|::replace_case(binding, live, 1u64, 2u64, qualified, items, arena, @mutable used[..], @mutable staged[..]);
+    |support|::require_true(status == expected);
+    let unchanged: bool8 = binding.case_id == 1u64 && binding.count == 2u64 && live[0].path == 1u64 && live[0].payload == 99u64 && live[1].path == 2u64;
+    let committed: bool8 = binding.case_id == 2u64 && binding.count == items.length;
+    |support|::require_true((status == |bc|::OK && committed) || (status != |bc|::OK && unchanged));
+}
+
+public machine test_linear_transfer_and_late_byte_failure()
+    satisfies BorrowedCompletionTests::run
+    crashes? Trap
+{
+    mutable binding: |bc|::CaseBinding = |bc|::CaseBinding {
+        case_id: 1u64,
+        count: 2u64,
+        access: |loans|::ACCESS_MUTABLE_BORROW
+    };
+    mutable live: [|bc|::Child; 2] = [child(1u64, |bc|::OPAQUE), child(2u64, |bc|::BYTE_FIELD)];
+    mutable items: [|bc|::Replacement; 2] = [
+        proposal(3u64, |bc|::OPAQUE, |bc|::OMITTED),
+        proposal(4u64, |bc|::BYTE_FIELD, |bc|::BYTES)
+    ];
+    mutable arena: [u8; 3] = [0u8, 65u8, 66u8];
+    live[0].declaration.linear = true;
+    items[0].declaration.linear = true;
+    expect(@mutable binding, @mutable live[..], @items[0u64..2u64], @arena[..], false, |bc|::QUALIFICATION_FAILED);
+    binding.access = |loans|::ACCESS_SHARED_BORROW;
+    expect(@mutable binding, @mutable live[..], @items[0u64..2u64], @arena[..], true, |bc|::MALFORMED);
+    binding.access = |loans|::ACCESS_MUTABLE_BORROW;
+    live[0].loaned = true;
+    expect(@mutable binding, @mutable live[..], @items[0u64..2u64], @arena[..], true, |bc|::PINNED);
+    live[0].loaned = false;
+    items[1].length = 3u64;
+    expect(@mutable binding, @mutable live[..], @items[0u64..2u64], @arena[..], true, |bc|::CAPACITY);
+    items[1].length = 2u64;
+    arena[2] = 0u8;
+    expect(@mutable binding, @mutable live[..], @items[0u64..2u64], @arena[..], true, |bc|::PREDICATE_FAILED);
+    arena[2] = 255u8;
+    items[1].declaration.predicates = |predicate|::MASK_VALID_UTF8;
+    expect(@mutable binding, @mutable live[..], @items[..], @arena[..], true, |bc|::PREDICATE_FAILED);
+    arena[2] = 66u8;
+    items[1].declaration.byte_carrier = 3u8;
+    expect(@mutable binding, @mutable live[..], @items[0u64..2u64], @arena[..], true, |bc|::UNAUTHORIZED);
+    items[1].declaration.byte_carrier = |bc|::OWNED;
+    expect(@mutable binding, @mutable live[..], @items[0u64..2u64], @arena[..], true, |bc|::OK);
+    |support|::require_true(live[0].path == 3u64 && live[0].payload == 99u64 && live[0].declaration.linear);
+    |support|::require_true(live[1].path == 4u64 && live[1].payload == 1u64 && live[1].length == 2u64);
+}
+
+public machine test_removal_and_host_establishment()
+    satisfies BorrowedCompletionTests::run
+    crashes? Trap
+{
+    mutable binding: |bc|::CaseBinding = |bc|::CaseBinding {
+        case_id: 1u64,
+        count: 2u64,
+        access: |loans|::ACCESS_MUTABLE_BORROW
+    };
+    mutable live: [|bc|::Child; 2] = [child(1u64, |bc|::OPAQUE), child(2u64, |bc|::BYTE_FIELD)];
+    mutable items: [|bc|::Replacement; 2] = [
+        proposal(3u64, |bc|::OPAQUE, |bc|::OMITTED),
+        proposal(4u64, |bc|::BYTE_FIELD, |bc|::BYTES)
+    ];
+    mutable arena: [u8; 3] = [0u8, 65u8, 66u8];
+    items[0].contents = |bc|::BYTES;
+    expect(@mutable binding, @mutable live[..], @items[0u64..1u64], @arena[..], true, |bc|::UNAUTHORIZED);
+    items[0].contents = |bc|::HOST_ADDRESS;
+    items[0].length = 0u64;
+    expect(@mutable binding, @mutable live[..], @items[0u64..1u64], @arena[..], true, |bc|::UNAUTHORIZED);
+    items[0].declaration.quotient_carrier = true;
+    items[0].payload = 0u64;
+    expect(@mutable binding, @mutable live[..], @items[0u64..1u64], @arena[..], true, |bc|::UNAUTHORIZED);
+    items[0].payload = 42u64;
+    items[0].declaration.linear = true;
+    expect(@mutable binding, @mutable live[..], @items[0u64..1u64], @arena[..], true, |bc|::UNAUTHORIZED);
+    items[0].declaration.linear = false;
+    live[0].declaration.linear = true;
+    expect(@mutable binding, @mutable live[..], @items[0u64..1u64], @arena[..], true, |bc|::NON_REMOVABLE);
+    live[0].declaration.linear = false;
+    live[0].declaration.cleanup = true;
+    expect(@mutable binding, @mutable live[..], @items[0u64..1u64], @arena[..], true, |bc|::NON_REMOVABLE);
+    live[0].declaration.cleanup = false;
+    live[0].declaration.owns_linear_claim = true;
+    expect(@mutable binding, @mutable live[..], @items[0u64..1u64], @arena[..], true, |bc|::NON_REMOVABLE);
+    live[0].declaration.owns_linear_claim = false;
+    live[0].activation = true;
+    expect(@mutable binding, @mutable live[..], @items[0u64..1u64], @arena[..], true, |bc|::NON_REMOVABLE);
+    live[0].activation = false;
+    live[0].claimed = true;
+    expect(@mutable binding, @mutable live[..], @items[0u64..1u64], @arena[..], true, |bc|::PINNED);
+    live[0].claimed = false;
+    live[0].loaned = true;
+    expect(@mutable binding, @mutable live[..], @items[0u64..1u64], @arena[..], true, |bc|::PINNED);
+    live[0].loaned = false;
+    live[1].claimed = true;
+    expect(@mutable binding, @mutable live[..], @items[0u64..1u64], @arena[..], true, |bc|::PINNED);
+    live[1].claimed = false;
+    live[1].loaned = true;
+    expect(@mutable binding, @mutable live[..], @items[0u64..1u64], @arena[..], true, |bc|::PINNED);
+    live[1].loaned = false;
+    expect(@mutable binding, @mutable live[..], @items[0u64..1u64], @arena[..], true, |bc|::OK);
+    |support|::require_true(binding.count == 1u64 && live[0].payload == 42u64);
+}
+
+public machine test_unique_transfer_and_exact_retention()
+    satisfies BorrowedCompletionTests::run
+    crashes? Trap
+{
+    mutable binding: |bc|::CaseBinding = |bc|::CaseBinding {
+        case_id: 1u64,
+        count: 2u64,
+        access: |loans|::ACCESS_MUTABLE_BORROW
+    };
+    mutable live: [|bc|::Child; 2] = [child(1u64, |bc|::OPAQUE), child(2u64, |bc|::BYTE_FIELD)];
+    mutable items: [|bc|::Replacement; 2] = [
+        proposal(3u64, |bc|::OPAQUE, |bc|::OMITTED),
+        proposal(4u64, |bc|::BYTE_FIELD, |bc|::BYTES)
+    ];
+    mutable arena: [u8; 3] = [0u8, 65u8, 66u8];
+    items[1] = proposal(4u64, |bc|::OPAQUE, |bc|::OMITTED);
+    expect(@mutable binding, @mutable live[..], @items[0u64..2u64], @arena[..], true, |bc|::NO_UNIQUE_SOURCE);
+    live[1] = child(2u64, |bc|::OPAQUE);
+    live[1].payload = 77u64;
+    expect(@mutable binding, @mutable live[..], @items[0u64..1u64], @arena[..], true, |bc|::NO_UNIQUE_SOURCE);
+    items[0].path = 2u64;
+    items[1].path = 2u64;
+    expect(@mutable binding, @mutable live[..], @items[0u64..2u64], @arena[..], true, |bc|::MALFORMED);
+    items[0].path = 0u64;
+    live[1].loaned = true;
+    expect(@mutable binding, @mutable live[..], @items[0u64..2u64], @arena[..], true, |bc|::OK);
+    |support|::require_true(live[0].path == 0u64 && live[0].payload == 99u64 && live[1].payload == 77u64 && live[1].loaned);
+}
+
+public machine test_retained_byte_field_and_descriptor()
+    satisfies BorrowedCompletionTests::run
+    crashes? Trap
+{
+    mutable binding: |bc|::CaseBinding = |bc|::CaseBinding {
+        case_id: 1u64,
+        count: 2u64,
+        access: |loans|::ACCESS_MUTABLE_BORROW
+    };
+    mutable live: [|bc|::Child; 2] = [child(1u64, |bc|::OPAQUE), child(2u64, |bc|::BYTE_FIELD)];
+    mutable items: [|bc|::Replacement; 2] = [
+        proposal(3u64, |bc|::OPAQUE, |bc|::OMITTED),
+        proposal(4u64, |bc|::BYTE_FIELD, |bc|::BYTES)
+    ];
+    mutable arena: [u8; 3] = [0u8, 65u8, 66u8];
+    items[0] = proposal(2u64, |bc|::BYTE_FIELD, |bc|::OMITTED);
+    live[1].loaned = true;
+    items[1] = proposal(4u64, |bc|::BYTE_DESCRIPTOR, |bc|::BYTES);
+    items[1].declaration.quotient_carrier = true;
+    expect(@mutable binding, @mutable live[..], @items[0u64..2u64], @arena[..], true, |bc|::UNAUTHORIZED);
+    items[1].declaration.quotient_carrier = false;
+    items[1].declaration.byte_carrier = |bc|::SHARED_VIEW;
+    expect(@mutable binding, @mutable live[..], @items[0u64..2u64], @arena[..], true, |bc|::OK);
+    |support|::require_true(live[0].path == 2u64 && live[0].loaned && live[1].length == 2u64);
+}

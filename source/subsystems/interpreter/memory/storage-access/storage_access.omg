@@ -101,13 +101,16 @@ machine admit_regions_loop(
                 false -> {
                     match (!mask_contains_all(permitted_reach, register.reach_mask)) {
                         true -> SA_ERR_REACH_EXCEEDS_GRANT,
-                        false -> admit_regions_loop(grant_length, permitted_reach, regions, count, index + 1u64)
+                        false -> SA_OK
                     }
                 }
             }
         }
     };
-    outcome
+    transition outcome == SA_OK && index < count && index < regions.length {
+        true -> admit_regions_loop(grant_length, permitted_reach, regions, count, index + 1u64),
+        false -> outcome
+    }
 }
 
 public machine admit_resource_profile(
