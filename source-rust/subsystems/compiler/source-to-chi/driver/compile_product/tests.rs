@@ -1219,3 +1219,37 @@ fn structural_law_and_quotient_math_definitions_preserve_fail_closed_proofs() {
         );
     }
 }
+
+#[test]
+fn dependent_record_static_evidence_projection_math_definitions_admit_and_export() {
+    let package = PackageKeyIdentity::from_digest([0x65; 32]).unwrap();
+    let build = "use statements.omg as statements; machine build() {}";
+    let source = "\
+use {omega}/language/core/proof/foundation.omg as proof;
+public data ReflexiveWitness<carrier_level: |proof|::Level> {
+    Carrier: |proof|::Type<carrier_level>;
+    value: Carrier;
+    self_eq: |proof|::Identity::<Carrier>(value, value);
+}
+public let reflexive_witness_pack<carrier_level: |proof|::Level>(
+    Carrier: |proof|::Type<carrier_level>,
+    value: Carrier
+): ReflexiveWitness<carrier_level> =
+    ReflexiveWitness {
+        Carrier: Carrier,
+        value: value,
+        self_eq: |proof|::reflexivity(value)
+    };
+public let reflexive_witness_eq<carrier_level: |proof|::Level>(
+    bundle: ReflexiveWitness<carrier_level>
+): |proof|::Identity::<bundle.Carrier>(bundle.value, bundle.value) =
+    bundle.self_eq;
+";
+    compile_math_export_product(
+        build,
+        &[("statements.omg", source, package)],
+        package,
+        &["|statements|::reflexive_witness_eq"],
+    )
+    .expect("dependent record field projection in static type argument must lower and export");
+}

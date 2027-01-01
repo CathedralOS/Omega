@@ -1444,6 +1444,22 @@ fn check_static_argument(
     active_data: &mut Vec<SymbolId>,
     deps: &mut References<'_>,
 ) -> bool {
+    if argument.evidence_projection.is_some() {
+        // Matches `parameters::static_carrier_type` -> `project_static_evidence_argument`,
+        // which projects a dependent record field from a local parameter or pattern binder.
+        return match context
+            .resolved
+            .static_argument_symbol(context.dense_index, argument)
+        {
+            Some(symbol) => {
+                local_params.contains(&symbol)
+                    || (context.item_for_symbol(symbol.raw()).is_none()
+                        && context.resolved.intrinsic(symbol.raw()).is_none()
+                        && lookup_math_def(symbol_to_index, symbol).is_none())
+            }
+            None => true,
+        };
+    }
     if argument.const_literal.is_some() {
         return true;
     }
@@ -1499,7 +1515,7 @@ fn check_static_argument(
         );
     }
     // Unresolved static path (e.g. a local level or type parameter without an explicit symbol slot).
-    argument.evidence_projection.is_none()
+    true
 }
 
 fn check_expression(
