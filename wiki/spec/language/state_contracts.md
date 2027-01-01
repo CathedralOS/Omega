@@ -13,6 +13,11 @@ declarations, and machines, as well as structural or nominal static-callable
 requirements. Assembly blocks place their contract clauses directly after `asm`
 with no grouping keyword.
 
+Predicates follow the [expression grouping rules](expressions.md).
+The same [domain membership syntax](domains.md#membership-syntax) applies
+in a whole fact and within a larger condition. Express numeric bounds with
+comparisons, for example `requires index >= lower && index < upper`.
+
 Each declaration sets the subject, scope, and checking boundary:
 
 | Context | Requirement |

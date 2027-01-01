@@ -17,7 +17,7 @@ primitives:
 | | Unpositioned (`Quantity<Unit>`) | Positioned (`IntervalSet<Space>`) |
 | --- | --- | --- |
 | **Pure measure (fungible, no per-item obligations)** | `Quantity<Unit>` (capacity counts, budgets) | `IntervalSet<Space>` (vacant `Backed` regions in an address space, free physical frames) |
-| **Individual erased linear obligations (`Each`)** | Orderless bag: `Each<quantity, Obligation>` (where `quantity: Quantity<Unit>`) | Positional custody: `Each<occupied, Obligation(index)>` (dense `0..count`, ring buffers, sparse tables/slabs, interrupt handlers) |
+| **Individual erased linear obligations (`Each`)** | Orderless bag: `Each<quantity, Obligation>` (where `quantity: Quantity<Unit>`) | Positional custody: `Each<occupied, Obligation(index)>` (dense zero-based indices, ring buffers, sparse tables/slabs, interrupt handlers) |
 
 `Each<Domain, Obligation>` knows nothing about addresses, strides, RAM, backing
 authority, access permissions, or allocators. Any package managing runtime-sized

@@ -52,6 +52,38 @@ Domain and `data` declarations take no explicit subject parameter;
 `domain i32::Km;` carry no subject. Unqualified field names in data predicates
 refer to fields, while `self.field` names them explicitly.
 
+### Membership syntax
+
+In an expression, `in` tests membership in a domain or a combination of
+domains. Supply explicit arguments on each applied domain with `::<…>`.
+This includes a complete proof fact, a clause in `requires` or `ensures`,
+and each member of an `&` or `|` chain. In a type qualification, supply
+domain arguments with `<…>` under the [type rules](generics.md#source-spelling).
+
+```omega
+domain<const Limit: u64> u64::AtMost<Limit>
+    requires self <= Limit;
+
+machine accept(count: u64 in AtMost<8>) {}
+
+machine submit(enabled: bool, count: u64)
+    requires enabled && count in AtMost::<8>
+{
+    accept(count);
+}
+```
+
+`enabled && count in AtMost::<8>` groups as `enabled && (count in AtMost::<8>)`.
+Omitting the arguments on a domain that takes none leaves the grouping
+unchanged. Reject `count in AtMost<8>` as an applied membership test, even
+when it ends a proof fact. A failed parse cannot turn the entire preceding
+logical expression into the subject. Ordinary comparisons retain their grammar.
+
+Use comparisons for numeric bounds. Write `lower <= value && value < upper`
+for an exclusive upper bound and `lower <= value && value <= upper` for an
+inclusive one. A [slice range](expressions.md#range-endpoints) cannot follow
+`in`.
+
 ### Carrier-exact membership
 
 A domain over `u16` classifies `u16` values only, never values of another
@@ -113,8 +145,6 @@ body in `size as +AlignmentSize`); otherwise return plain `u64` with
 
 Data `requires` couplings, including case-conditional predicates, stay ordinary
 [default-domain obligations](dependent_values.md#default-domains-and-zero-initialization).
-Range expressions, range membership, slices, fixed arrays, and bracketed
-multiplicity annotations are unchanged.
 
 ```omega
 domain i32::Positive

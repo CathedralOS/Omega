@@ -8,6 +8,11 @@ when either operand is itself a comparison. Write `low < value && value < high` 
 test a range, or `(left < right) == expected` to compare the Boolean result. Explicit
 generic calls use [`identity::<Value>(value)`](generics.md#source-spelling).
 
+A [domain test](domains.md#membership-syntax) binds more tightly than
+`&&` and `||`. The same grouping applies in contracts and standalone proof
+facts. For example, `enabled && count in AtMost::<8>` tests `count`.
+Parenthesize the subject explicitly to test a compound logical result.
+
 ## Evaluation schedule
 
 | Form | Evaluation order |
@@ -522,7 +527,7 @@ set_first(@mutable bytes[..], 7); // A view of all 38 elements.
 set_first(@mutable bytes, 7);     // Rejected: a reference to the array, not a view.
 ```
 
-A full-array view covers `0..COUNT` with no copy or allocation and proves its
+A full-array view covers all `COUNT` elements with no copy or allocation and proves its
 length equals `COUNT`, discharging preconditions like `buffer.length > 0` above. It
 keeps the backing, access, lifetime, and custody of any borrowed range. Form
 mutable views directly under exclusive access, never by upgrading a shared
@@ -537,12 +542,20 @@ to an element view is written.
 
 ### Range endpoints
 
-`start..end` is exclusive; `start..=end` is inclusive. Open forms are `start..`, `..end`, and
-`..`, defaulting omitted endpoints to zero and collection length. Inclusive
-ranges normalize to `start..(end + 1)`, so exclusive end validity is `end <= length` and
+Numeric range syntax is confined to slicing. The separators `..` and `..=`
+belong inside a range subscript. Neither forms a standalone value, membership
+predicate or ranking clause. The `[..]` operator declaration still names the
+slicing operation. The standalone `..` markers for
+[field omission](data_and_literals.md#explicit-field-omission) and
+[partial patterns](patterns.md#pattern-subjects-and-bindings) have separate rules.
+
+`items[start..end]` excludes `end` and `items[start..=end]` includes it.
+`items[start..]`, `items[..end]` and `items[..]` default omitted endpoints
+to zero and collection length. Inclusive slices normalize to
+`items[start..(end + 1)]`, so exclusive end validity is `end <= length` and
 inclusive end validity is `end < length` (matching index `end`). A valid inclusive
 range is also proved nonempty. Invalid or overflowing endpoint math is a proof
-error, not a runtime panic: `..=length - 1` requires nonzero length, and an
+error, not a runtime panic: `items[..=length - 1]` requires nonzero length, and an
 inclusive maximum cannot silently wrap its exclusive successor.
 
 Range formation also proves start/end ordering and the lower bounds in
