@@ -175,6 +175,7 @@ public const UPDATE_ADD: u16 = 2u16;
 public const UPDATE_CLEAR: u16 = 3u16;
 public const UPDATE_TOGGLE: u16 = 4u16;
 public const UPDATE_SET: u16 = 5u16;
+public const UPDATE_COMPARE_EXCHANGE: u16 = 6u16;
 public const UPDATE_DISCARD: u16 = 128u16;
 
 // --- Internal operand-table and clobber-table IDs ---------------------------
@@ -2118,7 +2119,7 @@ machine is_unmodeled_mem_len_3_part_0(
         bytes_equal(mnemonic, "pop") || bytes_equal(mnemonic, "ld1") -> true,
         bytes_equal(mnemonic, "st1") || bytes_equal(mnemonic, "ld2") || bytes_equal(mnemonic, "st2") || bytes_equal(mnemonic, "ld3") -> true,
         bytes_equal(mnemonic, "st3") || bytes_equal(mnemonic, "ld4") || bytes_equal(mnemonic, "st4") -> true,
-        bytes_equal(mnemonic, "cas") || bytes_equal(mnemonic, "lds") || bytes_equal(mnemonic, "les") || bytes_equal(mnemonic, "lss") -> true,
+        bytes_equal(mnemonic, "lds") || bytes_equal(mnemonic, "les") || bytes_equal(mnemonic, "lss") -> true,
         _ -> false
     };
     outcome
@@ -2185,7 +2186,7 @@ machine is_unmodeled_mem_len_4_part_2(
     reaches none
 {
     let outcome: bool8 = match {
-        bytes_equal(mnemonic, "cash") || bytes_equal(mnemonic, "casa") || bytes_equal(mnemonic, "casl") || bytes_equal(mnemonic, "casp") -> true,
+        bytes_equal(mnemonic, "cash") || bytes_equal(mnemonic, "casp") -> true,
         bytes_equal(mnemonic, "xadd") || bytes_equal(mnemonic, "xlat") || bytes_equal(mnemonic, "sidt") -> true,
         bytes_equal(mnemonic, "movs") || bytes_equal(mnemonic, "lods") || bytes_equal(mnemonic, "stos") || bytes_equal(mnemonic, "scas") -> true,
         bytes_equal(mnemonic, "cmps") || bytes_equal(mnemonic, "outs") || bytes_equal(mnemonic, "insb") || bytes_equal(mnemonic, "insw") -> true,
@@ -2260,7 +2261,7 @@ machine is_unmodeled_mem_len_5_part_2(
         bytes_equal(mnemonic, "ldaxp") || bytes_equal(mnemonic, "stlxp") || bytes_equal(mnemonic, "ldarb") || bytes_equal(mnemonic, "ldarh") -> true,
         bytes_equal(mnemonic, "stlrb") || bytes_equal(mnemonic, "stlrh") || bytes_equal(mnemonic, "ld64b") || bytes_equal(mnemonic, "st64b") -> true,
         bytes_equal(mnemonic, "swpab") || bytes_equal(mnemonic, "swpah") || bytes_equal(mnemonic, "swplb") -> true,
-        bytes_equal(mnemonic, "swplh") || bytes_equal(mnemonic, "casal") || bytes_equal(mnemonic, "casab") || bytes_equal(mnemonic, "casah") -> true,
+        bytes_equal(mnemonic, "swplh") || bytes_equal(mnemonic, "casab") || bytes_equal(mnemonic, "casah") -> true,
         _ -> false
     };
     outcome
@@ -3037,19 +3038,22 @@ machine atomic_form(
     let result: u16 = match {
         bytes_equal(mnemonic, "xchg") -> UPDATE_SWAP | 1280u16,
         bytes_equal(mnemonic, "lock.xadd") -> UPDATE_ADD | 1280u16,
+        bytes_equal(mnemonic, "lock.cmpxchg") -> UPDATE_COMPARE_EXCHANGE | 1280u16,
         mnemonic.length >= 3 && mnemonic.length <= 7 -> {
             let swap: bool8 = bytes_equal(@mnemonic[0..3], "swp");
+            let compare: bool8 = bytes_equal(@mnemonic[0..3], "cas");
             let store: bool8 = bytes_equal(@mnemonic[0..2], "st");
             let load: bool8 = bytes_equal(@mnemonic[0..2], "ld");
-            let length: u64 = match swap {
+            let length: u64 = match swap || compare {
                 true -> 3u64,
                 false -> 5u64
             };
-            match (swap || store || load) && length <= mnemonic.length {
+            match (swap || compare || store || load) && length <= mnemonic.length {
                 false -> 0u16,
                 true -> {
                     let operation: u16 = match {
                         swap -> UPDATE_SWAP,
+                        compare -> UPDATE_COMPARE_EXCHANGE,
                         bytes_equal(@mnemonic[2..length], "add") -> UPDATE_ADD,
                         bytes_equal(@mnemonic[2..length], "clr") -> UPDATE_CLEAR,
                         bytes_equal(@mnemonic[2..length], "eor") -> UPDATE_TOGGLE,
@@ -3445,7 +3449,7 @@ public machine asm_catalog_entry(
                 false -> |scratch_registers|::ASM_TARGET_AARCH64
             };
             mutable contract: AsmInstructionContract = contract_without_side_effects(ASM_SHAPE_ATOMIC, atomic, target);
-            match target == |scratch_registers|::ASM_TARGET_X86_64 && (atomic & 127u16) == UPDATE_ADD {
+            match target == |scratch_registers|::ASM_TARGET_X86_64 && ((atomic & 127u16) == UPDATE_ADD || (atomic & 127u16) == UPDATE_COMPARE_EXCHANGE) {
                 true -> {
                     contract.flags_data_flow = ASM_FLAGS_FLOW_ARITHMETIC_RESULT;
                     contract.clobber_table = CLOBBERS_RFLAGS;

@@ -2,6 +2,7 @@
 // instruction discards the prior value. Arithmetic flags use that same read.
 use super::*;
 use crate::body::{AtomicAccess, AtomicOperation, StorageShape};
+use language_core::atomic::AtomicExpressionResultCustody;
 use language_core::inline_assembly::{AtomicForm, AtomicResult, AtomicUpdate};
 use terminal_psi::{AtomicAccessEvent, AtomicReadModifyWrite};
 
@@ -26,6 +27,15 @@ pub(super) fn lower(
         (AtomicResult::ReplaceInput, &[place, input]) => {
             (place, input, Some(input), AsmTargetApplicability::X86_64)
         }
+        (AtomicResult::ReplaceAccumulator, &[place, input]) => {
+            (place, input, None, AsmTargetApplicability::X86_64)
+        }
+        (AtomicResult::ReplaceExpected, &[expected, input, place]) => (
+            place,
+            input,
+            Some(expected),
+            AsmTargetApplicability::Aarch64,
+        ),
         (AtomicResult::Separate, &[input, output, place]) => {
             (place, input, Some(output), AsmTargetApplicability::Aarch64)
         }
@@ -40,7 +50,11 @@ pub(super) fn lower(
             .ok_or_else(invalid)
     };
     let input = read(input)?;
-    let output = output.map(read).transpose()?;
+    let output = if form.result == AtomicResult::ReplaceAccumulator {
+        Some(word_product::accumulator(input))
+    } else {
+        output.map(read).transpose()?
+    };
     let bits = input.bits();
     if output.is_some_and(|view| view.bits() != bits) {
         return Err(invalid());
@@ -85,19 +99,38 @@ pub(super) fn lower(
         operand: 0,
         ordering,
     };
+    let compare = form.update == AtomicUpdate::CompareExchange;
     let event = match form.update {
+        AtomicUpdate::CompareExchange => AtomicAccessEvent::CompareExchange {
+            expected: 0,
+            replacement: 1,
+            success: ordering,
+            failure: form.failure_ordering(),
+        },
         AtomicUpdate::Exchange => AtomicAccessEvent::Swap { value: 0, ordering },
         AtomicUpdate::Add => modify(AtomicReadModifyWrite::FetchAdd),
         AtomicUpdate::Clear => modify(AtomicReadModifyWrite::FetchAnd),
         AtomicUpdate::Toggle => modify(AtomicReadModifyWrite::FetchXor),
         AtomicUpdate::Set => modify(AtomicReadModifyWrite::FetchOr),
     };
+    let (operands, result) = if compare {
+        let expected = registers.read(output.ok_or_else(invalid)?, source);
+        (
+            std::sync::Arc::<[Expression]>::from([expected, update]),
+            AtomicExpressionResultCustody::ObservedWord,
+        )
+    } else {
+        (
+            std::sync::Arc::<[Expression]>::from([update]),
+            AtomicExpressionResultCustody::Scalar,
+        )
+    };
     let value = Expression::new(
         ExpressionKind::Atomic(AtomicOperation::Access(AtomicAccess {
             place: std::sync::Arc::new(place),
             event,
-            operands: std::sync::Arc::from([update]),
-            result: language_core::atomic::AtomicExpressionResultCustody::Scalar,
+            operands,
+            result,
             installs: None,
         })),
         Some(carrier),
@@ -107,29 +140,41 @@ pub(super) fn lower(
     out.push(Statement::Bind { slot, value });
     let prior = slot_expr(slot, carrier, source);
     if target == AsmTargetApplicability::X86_64
-        && form.update == AtomicUpdate::Add
+        && (compare || form.update == AtomicUpdate::Add)
         && (flags.snapshot.is_some() || flags.chains.live() || flags.zero.is_some())
     {
-        let sum = strict_bin(
-            Strict::Add,
+        // CMPXCHG sets flags as expected - observed. Read the accumulator
+        // before its write, including when it also supplies the replacement.
+        let (operation, strict, left, right) = if compare {
+            (
+                WordOperation::Subtract,
+                Strict::Subtract,
+                registers.read(output.ok_or_else(invalid)?, source),
+                prior.clone(),
+            )
+        } else {
+            (WordOperation::Add, Strict::Add, prior.clone(), incoming)
+        };
+        let status = strict_bin(
+            strict,
             Some(Policy::Wrapping),
-            prior.clone(),
-            incoming.clone(),
+            left.clone(),
+            right.clone(),
             carrier,
             source,
         );
-        let sum_slot = lowerer.scope.push_local(carrier, None, "asm#atomic_sum");
+        let status_slot = lowerer.scope.push_local(carrier, None, "asm#atomic_status");
         out.push(Statement::Bind {
-            slot: sum_slot,
-            value: sum,
+            slot: status_slot,
+            value: status,
         });
         ArithmeticResult {
-            operation: WordOperation::Add,
+            operation,
             target,
             bits,
-            left: prior.clone(),
-            right: incoming,
-            result: slot_expr(sum_slot, carrier, source),
+            left,
+            right,
+            result: slot_expr(status_slot, carrier, source),
             source,
         }
         .publish(flags, out);

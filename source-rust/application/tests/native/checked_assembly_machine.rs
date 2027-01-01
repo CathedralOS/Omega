@@ -1206,6 +1206,51 @@ machine main() crashes? Trap {
 }
 
 #[test]
+fn compare_exchange_observes_once_and_sets_x86_comparison_flags() {
+    let source = r#"
+data State { counter: AtomicU32; }
+asm machine attempt(state: @mutable State, expected: u32, proposed: u32) -> u32 {
+    mov eax, expected;
+    mov edx, proposed;
+    lock.cmpxchg state.counter, edx;
+    mov ecx, 111;
+    cmovz eax, ecx;
+    mov ecx, 222;
+    cmovb eax, ecx;
+    ret;
+}
+machine main() crashes? Trap {
+    mutable state: State;
+    state.counter.store(10u32, GlobalOrder);
+    let hit: u32 = attempt(@mutable state, 10u32, 42u32);
+    let less: u32 = attempt(@mutable state, 2u32, 3u32);
+    let greater: u32 = attempt(@mutable state, 64u32, 5u32);
+    let after: u32 = state.counter.load(GlobalOrder);
+    transition hit == 111u32 && less == 222u32 && greater == 42u32 && after == 42u32 { true -> ok(), false -> bad() }
+    machine ok() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    check_assembly_program(stage_source(source).path(), "linux_x86_64", "main.omg");
+    for invalid in [
+        source.replace("lock.cmpxchg", "cmpxchg"),
+        source.replace("mov eax, expected;", ""),
+        source.replace("state.counter, edx", "state.counter, rdx"),
+        source.replace("lock.cmpxchg state.counter", "lock.cmpxchg expected"),
+    ] {
+        let (output, report) = observations::run(
+            &stage_source(&invalid),
+            &["--check", "--target", "linux_x86_64"],
+            &["main.omg"],
+        );
+        assert!(
+            !output.status.success() && !report.contains("internal compiler error"),
+            "{report}"
+        );
+    }
+}
+
+#[test]
 fn arm_atomic_updates_require_lse_and_preserve_old_values() {
     let source = r#"
 data State { counter: AtomicU64; }
@@ -1237,22 +1282,43 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
 }
 "#;
-    let stage = |plan: &str| {
+    let compare = r#"
+data State { counter: AtomicU64; }
+asm machine attempt(state: @mutable State, expected: u64, proposed: u64) -> u64 {
+    mov x0, expected;
+    mov x1, proposed;
+    casal x0, x1, state.counter;
+    ret;
+}
+machine main() crashes? Trap {
+    mutable state: State;
+    state.counter.store(10u64, GlobalOrder);
+    let hit: u64 = attempt(@mutable state, 10u64, 42u64);
+    let miss: u64 = attempt(@mutable state, 11u64, 15u64);
+    let after: u64 = state.counter.load(GlobalOrder);
+    transition hit == 10u64 && miss == 42u64 && after == 42u64 { true -> ok(), false -> bad() }
+    machine ok() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    let stage = |source: &str, plan: &str| {
         project::stage(
             "checked-atomic",
             &[("main.omg", source), ("build.omg", plan)],
         )
     };
-    check_assembly_program(stage(build).path(), "linux_arm64", "build.omg");
-    let (output, report) = observations::run(
-        &stage(&build.replace("Guaranteed", "Disabled")),
-        &["--check", "--target", "linux_arm64"],
-        &["build.omg"],
-    );
-    assert!(
-        !output.status.success() && report.contains("disabled CPU feature"),
-        "{report}"
-    );
+    for program in [source, compare] {
+        check_assembly_program(stage(program, build).path(), "linux_arm64", "build.omg");
+        let (output, report) = observations::run(
+            &stage(program, &build.replace("Guaranteed", "Disabled")),
+            &["--check", "--target", "linux_arm64"],
+            &["build.omg"],
+        );
+        assert!(
+            !output.status.success() && report.contains("disabled CPU feature"),
+            "{report}"
+        );
+    }
 }
 
 #[test]
