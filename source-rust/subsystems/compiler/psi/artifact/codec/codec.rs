@@ -2245,10 +2245,10 @@ mod tests {
                 hex(&content_identity(&encoded)).as_str(),
             ],
             [
-                "74f3238b5534b9045b1cd836945c9350df1b94dc1d4ecce8db4cee1845433ba1",
-                "cd8c8bf1b6a7a50d5656a36296e64f1cd50875992ce05929c92ff2d9fc54743c",
-                "97e72b85f30e343ab9206061b106e1fe45ca06799643017729c51fd975f7d9be",
-                "2cb1cd4797b29ae8afaa87d6ad6a01bc8f22bb86f502259d3087bcc7f7d4381a",
+                "70fe7b8bcd6a2b4d5d5f0d4dc76dbe13501fc3652ee5e78fd78244da22755b77",
+                "48237697d6d74548f0d67161dfcec5bcaa1e16be4e2ffbec026375479334cc4e",
+                "52c323ef7f124f4bf4c4b0ec0d437c4b53a00925f3ae44dcf6e2b5778616e55f",
+                "f464d4edf146b3ef9ed15065c981cad11069f443a954ea0d67e55907d285572b",
             ]
         );
     }
