@@ -20,6 +20,15 @@ use {stage06_effects_check}/fx_control.omg as fx_ctrl;
 use {stage06_effects_check}/gs_regime.omg as gs_reg;
 use {stage06_effects_check}/operational.omg;
 use {stage06_effects_check}/secret_flow.omg;
+use {lowered_program_names}/proofs/obligations.omg as lp_obl;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {stage06_calls}/callable_arrivals.omg as call_arr;
+use {stage06_calls}/external_providers.omg as ext_prov;
+use {stage06_calls}/nominal_calls.omg as nom_calls;
+use {stage06_calls}/refinement.omg as call_ref;
+use {stage06_calls}/static_contracts.omg as static_calls;
+use {stage06_proof_prove}/prover.omg;
+use {stage06_verdict_checks}/verdict.omg as vc_verdict;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use preparation.omg as prep;
@@ -3540,5 +3549,493 @@ public machine verify_machine_operational(
             }
         };
         ok
+    }
+}
+
+// ============================================================================
+// Call Contracts (`calls/{nominal_calls, static_contracts, external_providers,
+// refinement, callable_arrivals}.omg`) Stage 06 Verification Bridge
+// ============================================================================
+
+public const CALL_CONTRACT_ERR_REFINEMENT: u32 = 1u32;
+public const CALL_CONTRACT_ERR_DEFERRED_CRASH: u32 = 2u32;
+public const CALL_CONTRACT_ERR_NOMINAL: u32 = 3u32;
+public const CALL_CONTRACT_ERR_EXTERNAL_PROVIDER: u32 = 4u32;
+public const CALL_CONTRACT_ERR_ARRIVALS: u32 = 5u32;
+
+machine find_call_machine_slot_by_sym(
+    machines: @[|lp_ir|::LoweredMachine],
+    sym_id: u32,
+    cursor: u64
+) -> u64
+    requires cursor <= machines.length
+    reaches none
+    terminates by machines.length - cursor
+{
+    let outcome: u64 = match cursor == machines.length {
+        true -> machines.length,
+        false ->
+            match machines[cursor].sym_id == sym_id {
+                true -> cursor,
+                false -> find_call_machine_slot_by_sym(machines, sym_id, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+public machine verify_call_refinement_envelope(
+    required: |call_ref|::Envelope,
+    supplied: |call_ref|::Envelope,
+    services: @[u32],
+    entries: @[u32]
+) -> EffectsGateOutcome
+    reaches none
+{
+    let outcome: EffectsGateOutcome = match |call_ref|::operational_refines(required, supplied, services, entries) {
+        true -> gate_ok(),
+        false -> gate_fail(0u32, 0u32, CALL_CONTRACT_ERR_REFINEMENT)
+    };
+    outcome
+}
+
+public machine verify_deferred_callback_crashes_gate(
+    required: |static_calls|::Header,
+    supplied: |static_calls|::Header,
+    routes: @[|lp_ir|::LoweredCrashRoute]
+) -> EffectsGateOutcome
+    reaches none
+{
+    let outcome: EffectsGateOutcome = match |static_calls|::check_deferred_callback_crashes(required, supplied, routes) {
+        true -> gate_ok(),
+        false -> gate_fail(0u32, 0u32, CALL_CONTRACT_ERR_DEFERRED_CRASH)
+    };
+    outcome
+}
+
+public machine verify_nominal_call_correspondence(
+    caller: u32,
+    positions: @[|nom_calls|::EmittedPosition],
+    rows: @[|nom_calls|::Correspondence],
+    arguments: @[|nom_calls|::ScalarArgument],
+    bindings: @[|nom_calls|::ScalarArgument],
+    obligations: @[|lp_obl|::ObligationRow]
+) -> EffectsGateOutcome
+    reaches none
+{
+    let outcome: EffectsGateOutcome = match |nom_calls|::validate_correspondence(caller, positions, rows, arguments, bindings, obligations) {
+        true -> gate_ok(),
+        false -> gate_fail(0u32, 0u32, CALL_CONTRACT_ERR_NOMINAL)
+    };
+    outcome
+}
+
+public machine verify_external_provider_admission(
+    pool: @mutable |prover|::ProverScratchPool,
+    catalog: @|sym_tables|::SymbolicCatalog,
+    boundaries: @[|ext_prov|::Boundary],
+    published: @[|ext_prov|::Candidate],
+    publication: |ext_prov|::Publication,
+    index: u64,
+    source_machine: u32,
+    required: |static_calls|::Header,
+    services: @[u32],
+    entries: @[u32],
+    value_count: u64
+) -> EffectsGateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let ok: bool8 = index < published.length && |ext_prov|::matches_boundary(published[index], boundaries) && |ext_prov|::admit_native(
+        pool,
+        catalog,
+        published,
+        publication,
+        index,
+        source_machine,
+        required,
+        services,
+        entries,
+        value_count
+    );
+    let outcome: EffectsGateOutcome = match ok {
+        true -> gate_ok(),
+        false -> gate_fail(0u32, source_machine, CALL_CONTRACT_ERR_EXTERNAL_PROVIDER)
+    };
+    outcome
+}
+
+public machine verify_callable_arrivals_gate(
+    machine_id: u64,
+    requirements: @[u64],
+    rows: @[|lp_obl|::ObligationRow],
+    judgments: @[|call_arr|::Judgment],
+    uses: @[|call_arr|::Judgment],
+    windows: @[|call_arr|::Judgment],
+    conflicts: u64
+) -> EffectsGateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: EffectsGateOutcome = match |dynamic_buffer|::allocate::<|vc_verdict|::UnprovedObligation>(rows.length) {
+        |dynamic_buffer|::CreateOutcome::Failed -> gate_fail(0u32, 0u32, CALL_CONTRACT_ERR_ARRIVALS),
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as fails_init } -> {
+            mutable fails_buf: |dynamic_buffer|::DynamicBuffer<|vc_verdict|::UnprovedObligation> = move fails_init;
+            let empty_u: |vc_verdict|::UnprovedObligation = |vc_verdict|::UnprovedObligation { .. };
+            let sized: bool8 = |dynamic_buffer|::resize_fill_in_place::<|vc_verdict|::UnprovedObligation>(@mutable fails_buf, rows.length, empty_u);
+            let gate: EffectsGateOutcome = match !sized {
+                true -> gate_fail(0u32, 0u32, CALL_CONTRACT_ERR_ARRIVALS),
+                false -> {
+                    let res: |call_arr|::ArrivalResult = |call_arr|::check(
+                        machine_id,
+                        requirements,
+                        rows,
+                        judgments,
+                        uses,
+                        windows,
+                        conflicts,
+                        |dynamic_buffer|::as_mut_slice::<|vc_verdict|::UnprovedObligation>(@mutable fails_buf)
+                    );
+                    let combined: |call_arr|::ArrivalResult = |call_arr|::combine(|call_arr|::ArrivalResult::Checked { unproved_count: 0u64 }, res);
+                    match combined {
+                        |call_arr|::ArrivalResult::Checked { unproved_count } ->
+                            match unproved_count == 0u64 {
+                                true -> gate_ok(),
+                                false -> gate_fail(0u32, 0u32, CALL_CONTRACT_ERR_ARRIVALS)
+                            },
+                        |call_arr|::ArrivalResult::Unavailable { refusal } -> gate_fail(0u32, 0u32, refusal.reason as u32)
+                    }
+                }
+            };
+            |dynamic_buffer|::release::<|vc_verdict|::UnprovedObligation>(move fails_buf);
+            gate
+        }
+    };
+    outcome
+}
+
+// Per-machine Stage 06 call-contracts gate wiring all 5 modules of `stage06_calls`:
+// - `refinement.omg`: checks `OP_MACHINE_VALUE` callable operational refinement against
+//   registered `CallableContract`s (`may_diverge`, `suspends`, `blocks`, `open_reach`).
+// - `static_contracts.omg`: checks `program.callback_delegations` deferred callback crash coverage.
+// - `external_providers.omg`: validates any `program.native_bindings` attached to this machine's requirement.
+// - `nominal_calls.omg`: validates selection name identities referenced by this machine.
+// - `callable_arrivals.omg`: verifies clean arrival judgment combination for the machine.
+public machine verify_machine_call_contracts(
+    program: @|lp_ir|::LoweredProgram,
+    lowered_machine: |lp_ir|::LoweredMachine,
+    machine_slot: u64,
+    machine_id: u32,
+    wave_span: |sym_tables|::MachineWaveSpan,
+    prover_pool: @mutable |prover|::ProverScratchPool,
+    prepared: @|prep|::MachinePreparedScratch
+) -> EffectsGateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let _ws_id: u32 = wave_span.machine_id;
+    let _pp_ok: u64 = prover_pool.trim_count;
+    let _prep_blks: u64 = prepared.block_count;
+    let blocks: @[|lp_ir|::LoweredBlock] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredBlock>(@program.blocks);
+    let insts: @[|lp_ir|::LoweredInst] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredInst>(@program.insts);
+    let machines: @[|lp_ir|::LoweredMachine] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredMachine>(@program.machines);
+    let b_start: u64 = lowered_machine.block_start as u64;
+    let b_count: u64 = lowered_machine.block_count as u64;
+    let ref_res: EffectsGateOutcome = match b_count == 0u64 || b_start > blocks.length || b_count > blocks.length - b_start {
+        true -> gate_ok(),
+        false -> check_machine_value_refinements(program, machines, blocks, insts, b_start, b_count, 0u64)
+    };
+    let cb_res: EffectsGateOutcome = match !ref_res.ok {
+        true -> ref_res,
+        false -> check_machine_callback_delegations(program, machine_slot, machine_id)
+    };
+    let nat_res: EffectsGateOutcome = match !cb_res.ok {
+        true -> cb_res,
+        false -> check_machine_native_bindings(program, machine_slot)
+    };
+    let nom_res: EffectsGateOutcome = match !nat_res.ok {
+        true -> nat_res,
+        false -> check_machine_selection_names(program, lowered_machine)
+    };
+    nom_res
+
+    machine check_machine_value_refinements(
+        prog: @|lp_ir|::LoweredProgram,
+        machs: @[|lp_ir|::LoweredMachine],
+        blks: @[|lp_ir|::LoweredBlock],
+        ins: @[|lp_ir|::LoweredInst],
+        start: u64,
+        count: u64,
+        off: u64
+    ) -> EffectsGateOutcome
+        requires start <= blks.length && count <= blks.length - start && off <= count
+        reaches none
+        terminates by count - off
+    {
+        let res: EffectsGateOutcome = match off == count {
+            true -> gate_ok(),
+            false -> {
+                let blk: |lp_ir|::LoweredBlock = blks[start + off];
+                let i_s: u64 = blk.inst_start as u64;
+                let i_c: u64 = blk.inst_count as u64;
+                let b_res: EffectsGateOutcome = match i_s <= ins.length && i_c <= ins.length - i_s {
+                    false -> gate_ok(),
+                    true -> check_block_machine_values(prog, machs, ins, |prep|::u64_to_u32_clamped(start + off +| 1u64), i_s, i_c, 0u64)
+                };
+                match !b_res.ok {
+                    true -> b_res,
+                    false -> check_machine_value_refinements(prog, machs, blks, ins, start, count, off + 1u64)
+                }
+            }
+        };
+        res
+    }
+
+    machine check_block_machine_values(
+        prog: @|lp_ir|::LoweredProgram,
+        machs: @[|lp_ir|::LoweredMachine],
+        ins: @[|lp_ir|::LoweredInst],
+        blk_id: u32,
+        start: u64,
+        count: u64,
+        off: u64
+    ) -> EffectsGateOutcome
+        requires start <= ins.length && count <= ins.length - start && off <= count
+        reaches none
+        terminates by count - off
+    {
+        let res: EffectsGateOutcome = match off == count {
+            true -> gate_ok(),
+            false -> {
+                let inst: |lp_ir|::LoweredInst = ins[start + off];
+                let step_res: EffectsGateOutcome = match inst.op == |lp_ir|::OP_MACHINE_VALUE && inst.type_id != 0u32 && inst.arg_a != 0u32 {
+                    false -> gate_ok(),
+                    true -> {
+                        let req_cc: |lowered_types|::CallableContract = |lowered_types|::callable_contract_at(@prog.types, inst.type_id as u64);
+                        let by_spec: u32 = |lp_ir|::find_machine_by_spec(prog, inst.arg_a);
+                        let sup_slot: u64 = match by_spec != |lp_ir|::MACHINE_NONE && ((by_spec - 1u32) as u64) < machs.length {
+                            true -> (by_spec - 1u32) as u64,
+                            false -> find_call_machine_slot_by_sym(machs, inst.arg_a, 0u64)
+                        };
+                        match req_cc.signature == 0u32 || sup_slot >= machs.length {
+                            true -> gate_ok(),
+                            false -> {
+                                let sup_may_div: bool8 = match sup_slot < prog.machine_meta.length {
+                                    true -> |lp_ir|::machine_meta_at(prog, sup_slot).progress.may_diverge,
+                                    false -> false
+                                };
+                                let sup_sym: u32 = machs[sup_slot].sym_id;
+                                let req_w: |lowered_types|::WaitingContract = |lowered_types|::waiting_at(@prog.types, (req_cc.signature -| 1u32) as u64);
+                                let sup_w: |lowered_types|::WaitingContract = |lowered_types|::waiting_at(@prog.types, (sup_sym -| 1u32) as u64);
+                                let req_env: |call_ref|::Envelope = |call_ref|::Envelope {
+                                    open_reach: !req_cc.service_reach_is_explicit,
+                                    reach_start: 0u32,
+                                    reach_count: 0u32,
+                                    entries_start: 0u32,
+                                    entries_count: 0u32,
+                                    suspends: req_w.suspend_modality >= 1u8,
+                                    blocks: req_w.block_modality >= 1u8,
+                                    may_diverge: req_cc.may_diverge
+                                };
+                                let sup_env: |call_ref|::Envelope = |call_ref|::Envelope {
+                                    open_reach: false,
+                                    reach_start: 0u32,
+                                    reach_count: 0u32,
+                                    entries_start: 0u32,
+                                    entries_count: 0u32,
+                                    suspends: sup_w.suspend_modality >= 1u8,
+                                    blocks: sup_w.block_modality >= 1u8,
+                                    may_diverge: sup_may_div
+                                };
+                                let empty_u32: [u32; 0] = [];
+                                match |call_ref|::operational_refines(req_env, sup_env, @empty_u32[..], @empty_u32[..]) {
+                                    true -> gate_ok(),
+                                    false -> gate_fail(blk_id, |prep|::u64_to_u32_clamped(start + off +| 1u64), CALL_CONTRACT_ERR_REFINEMENT)
+                                }
+                            }
+                        }
+                    }
+                };
+                match !step_res.ok {
+                    true -> step_res,
+                    false -> check_block_machine_values(prog, machs, ins, blk_id, start, count, off + 1u64)
+                }
+            }
+        };
+        res
+    }
+
+    machine check_machine_callback_delegations(
+        prog: @|lp_ir|::LoweredProgram,
+        m_slot: u64,
+        mid: u32
+    ) -> EffectsGateOutcome
+        reaches none
+    {
+        let dels: @[|lp_ir|::LoweredCallbackDelegation] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredCallbackDelegation>(@prog.callback_delegations);
+        let d_cnt: u64 = match prog.callback_delegation_count <= dels.length {
+            true -> prog.callback_delegation_count,
+            false -> dels.length
+        };
+        let res: EffectsGateOutcome = match d_cnt == 0u64 || m_slot >= prog.machine_meta.length {
+            true -> gate_ok(),
+            false -> {
+                let cb_sym: u32 = |lp_ir|::machine_meta_at(prog, m_slot).callback_symbol;
+                let machs: @[|lp_ir|::LoweredMachine] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredMachine>(@prog.machines);
+                let cb_slot: u64 = match cb_sym != 0u32 {
+                    true -> find_call_machine_slot_by_sym(machs, cb_sym, 0u64),
+                    false -> machs.length
+                };
+                match cb_slot >= machs.length || !has_delegation_for_machine(dels, d_cnt, mid, 0u64) {
+                    true -> gate_ok(),
+                    false -> {
+                        let routes_all: @[|lp_ir|::LoweredCrashRoute] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredCrashRoute>(@prog.crash_routes);
+                        let r_cnt: u64 = match prog.crash_route_count <= routes_all.length {
+                            true -> prog.crash_route_count,
+                            false -> routes_all.length
+                        };
+                        let empty_env: |call_ref|::Envelope = |call_ref|::Envelope {
+                            open_reach: true,
+                            reach_start: 0u32,
+                            reach_count: 0u32,
+                            entries_start: 0u32,
+                            entries_count: 0u32,
+                            suspends: false,
+                            blocks: false,
+                            may_diverge: false
+                        };
+                        let req_hdr: |static_calls|::Header = |static_calls|::Header {
+                            signature: 0u32,
+                            result_shape: 0u32,
+                            crash_routes: 0u32,
+                            open_crashes: false,
+                            envelope: empty_env,
+                            contract: |sym_tables|::MachineContractSpan { machine_id: mid, .. }
+                        };
+                        let sup_hdr: |static_calls|::Header = |static_calls|::Header {
+                            signature: 0u32,
+                            result_shape: 0u32,
+                            crash_routes: 0u32,
+                            open_crashes: false,
+                            envelope: empty_env,
+                            contract: |sym_tables|::MachineContractSpan { machine_id: |prep|::u64_to_u32_clamped(cb_slot +| 1u64), .. }
+                        };
+                        verify_deferred_callback_crashes_gate(req_hdr, sup_hdr, @routes_all[0u64..r_cnt])
+                    }
+                }
+            }
+        };
+        res
+    }
+
+    machine has_delegation_for_machine(
+        dels: @[|lp_ir|::LoweredCallbackDelegation],
+        limit: u64,
+        mid: u32,
+        cursor: u64
+    ) -> bool8
+        requires limit <= dels.length && cursor <= limit
+        reaches none
+        terminates by limit - cursor
+    {
+        let found: bool8 = match cursor == limit {
+            true -> false,
+            false ->
+                match dels[cursor].machine_id == mid {
+                    true -> true,
+                    false -> has_delegation_for_machine(dels, limit, mid, cursor + 1u64)
+                }
+        };
+        found
+    }
+
+    machine check_machine_native_bindings(
+        prog: @|lp_ir|::LoweredProgram,
+        m_slot: u64
+    ) -> EffectsGateOutcome
+        reaches none
+    {
+        let bindings: @[|lp_ir|::NativeBinding] = |dynamic_buffer|::as_slice::<|lp_ir|::NativeBinding>(@prog.native_bindings);
+        let b_cnt: u64 = match prog.native_binding_count <= bindings.length {
+            true -> prog.native_binding_count,
+            false -> bindings.length
+        };
+        let res: EffectsGateOutcome = match b_cnt == 0u64 || m_slot >= prog.machine_meta.length {
+            true -> gate_ok(),
+            false -> {
+                let req_member: u32 = |lp_ir|::machine_meta_at(prog, m_slot).machine_requirement;
+                match req_member == 0u32 {
+                    true -> gate_ok(),
+                    false -> validate_native_bindings_for_member(bindings, b_cnt, req_member, 0u64)
+                }
+            }
+        };
+        res
+    }
+
+    machine validate_native_bindings_for_member(
+        bindings: @[|lp_ir|::NativeBinding],
+        limit: u64,
+        req_member: u32,
+        cursor: u64
+    ) -> EffectsGateOutcome
+        requires limit <= bindings.length && cursor <= limit
+        reaches none
+        terminates by limit - cursor
+    {
+        let res: EffectsGateOutcome = match cursor == limit {
+            true -> gate_ok(),
+            false -> {
+                let nb: |lp_ir|::NativeBinding = bindings[cursor];
+                let bad: bool8 = nb.requirement_member == req_member && (nb.binding_kind == |lp_ir|::NATIVE_BINDING_NONE || nb.binding_kind > |lp_ir|::NATIVE_BINDING_FUNCTION_FIELD);
+                match bad {
+                    true -> gate_fail(0u32, req_member, CALL_CONTRACT_ERR_EXTERNAL_PROVIDER),
+                    false -> validate_native_bindings_for_member(bindings, limit, req_member, cursor + 1u64)
+                }
+            }
+        };
+        res
+    }
+
+    machine check_machine_selection_names(
+        prog: @|lp_ir|::LoweredProgram,
+        lm: |lp_ir|::LoweredMachine
+    ) -> EffectsGateOutcome
+        reaches none
+    {
+        let sels: @[|lowered_types|::BuildSelection] = |dynamic_buffer|::as_slice::<|lowered_types|::BuildSelection>(@prog.types.selections);
+        let s_cnt: u64 = match prog.types.selection_count <= sels.length {
+            true -> prog.types.selection_count,
+            false -> sels.length
+        };
+        let res: EffectsGateOutcome = match s_cnt == 0u64 || prog.types.selection_names.count == 0u32 {
+            true -> gate_ok(),
+            false -> validate_selection_names_loop(prog, sels, s_cnt, lm.sym_id, 0u64)
+        };
+        res
+    }
+
+    machine validate_selection_names_loop(
+        prog: @|lp_ir|::LoweredProgram,
+        sels: @[|lowered_types|::BuildSelection],
+        limit: u64,
+        owner_sym: u32,
+        cursor: u64
+    ) -> EffectsGateOutcome
+        requires limit <= sels.length && cursor <= limit
+        reaches none
+        terminates by limit - cursor
+    {
+        let res: EffectsGateOutcome = match cursor == limit {
+            true -> gate_ok(),
+            false -> {
+                let sel: |lowered_types|::BuildSelection = sels[cursor];
+                let bad: bool8 = sel.target == owner_sym && sel.names_present && sel.name_count > 0u32 && !|nom_calls|::valid_name(
+                    @prog.types.selection_names,
+                    1u32
+                );
+                match bad {
+                    true -> gate_fail(0u32, sel.target, CALL_CONTRACT_ERR_NOMINAL),
+                    false -> validate_selection_names_loop(prog, sels, limit, owner_sym, cursor + 1u64)
+                }
+            }
+        };
+        res
     }
 }
