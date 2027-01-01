@@ -14,9 +14,20 @@ impl<'shared, 'types> Flow<'shared, 'types> {
         settled: bool,
     ) -> Result<(), Error> {
         let index = crate::descriptor_lifetimes::StructuralTypeIndex::new(types);
-        self.operation_with_indices(state, operation, &index, roots, window, settled, |_| None)
+        self.operation_with_indices(
+            state,
+            operation,
+            &index,
+            roots,
+            window,
+            false,
+            settled,
+            |_| None,
+            |_| None,
+        )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn operation_with_indices(
         &mut self,
         state: &mut ClaimsState,
@@ -24,8 +35,12 @@ impl<'shared, 'types> Flow<'shared, 'types> {
         types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
         roots: &[Option<super::super::Root>],
         window: Option<&(PlaceId, Vec<Path>)>,
+        is_partial_initializer: bool,
         settled: bool,
         mut fixed_index: impl FnMut(semantic_vocabulary::ValueId) -> Option<u64>,
+        mut value_active_case: impl FnMut(
+            &StructuralArgument,
+        ) -> Option<semantic_vocabulary::StructuralCaseId>,
     ) -> Result<(), Error> {
         fn resolve_argument_cow<'arg>(
             argument: &'arg StructuralArgument,
@@ -321,18 +336,19 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                 }
                 Op::StoreStructuralField {
                     destination,
-                    path,
+                    path: original_path,
                     field,
                     value,
                     ..
                 } => {
+                    let path_crossed_referent = original_path.contains(&Path::Referent);
                     let carried = state.has_claims_at(value.place);
                     let value = if carried || !state.windows.is_empty() {
                         resolve_argument_cow(value, &mut fixed_index)
                     } else {
                         std::borrow::Cow::Borrowed(value)
                     };
-                    let (destination, path) = match backing(*destination, path, window) {
+                    let (destination, path) = match backing(*destination, original_path, window) {
                         Some(found) => found,
                         None if carried => {
                             return Err(Error::unsupported(
@@ -341,24 +357,123 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                         }
                         None => return self.finish_operation(operation, state, settled),
                     };
-                    if lent_input(destination)? {
-                        // The checked store restores the caller's storage. Its
-                        // replacement claims leave this activation with it.
-                        state.take(&value)?;
+                    let Some(destination_root) = root(destination)? else {
+                        if carried {
+                            return Err(Error::malformed("claim field has no exact owned carrier"));
+                        }
+                        return Ok(());
+                    };
+                    let destination_root_type = destination_root.structural_type;
+                    let destination_has_claims = state.has_claims_at(destination);
+                    let root_catalogue_non_empty =
+                        !self.catalogues.paths(destination_root_type)?.is_empty();
+                    if !carried && !destination_has_claims && !root_catalogue_non_empty {
                         return Ok(());
                     }
-                    if carried {
-                        let selected = resolve_path_slice(
-                            &super::super::field_path(
-                                types,
-                                root_type(destination)?,
-                                path,
-                                *field,
-                            )?,
-                            &mut fixed_index,
-                        );
-                        Self::relocate(state, &value, destination, &selected)?;
+                    let selected = resolve_path_slice(
+                        &super::super::field_path(types, destination_root_type, path, *field)?,
+                        &mut fixed_index,
+                    );
+                    let destination_type =
+                        crate::runtime_structural_path_tip(types, destination_root_type, &selected)
+                            .ok_or_else(|| {
+                                Error::malformed("claim store has no exact destination carrier")
+                            })?;
+                    let expected_paths = self.catalogues.paths(destination_type.id)?;
+                    if lent_input(destination)? {
+                        if !expected_paths.is_empty() && value.access != StructuralAccess::Owned {
+                            return Err(Error::Violation {
+                                detail: "a structural store into claimed storage requires owned value custody",
+                                site: None,
+                            });
+                        }
+                        let active_case = (!is_partial_initializer
+                            && expected_paths.iter().any(|expected| {
+                                expected.iter().any(|part| matches!(part, Path::Case(_)))
+                            }))
+                        .then(|| value_active_case(value.as_ref()))
+                        .flatten();
+                        // The checked store restores the caller's storage. Its
+                        // replacement claims leave this activation with it.
+                        let taken = state.take(&value)?;
+                        let actual_paths: Vec<&[Path]> =
+                            taken.iter().map(|claim| claim.path.as_slice()).collect();
+                        validate_store_claim_frontier(
+                            destination_type,
+                            expected_paths,
+                            &actual_paths,
+                            is_partial_initializer,
+                            path_crossed_referent,
+                            active_case,
+                        )?;
+                        return Ok(());
                     }
+                    if !carried {
+                        if destination_has_claims
+                            && state.at(destination).any(|held| {
+                                held.path.starts_with(&selected) || selected.starts_with(&held.path)
+                            })
+                        {
+                            return Err(Error::Violation {
+                                detail: "a structural store cannot overwrite storage holding a live logical claim",
+                                site: None,
+                            });
+                        }
+                        if !expected_paths.is_empty() {
+                            if !is_partial_initializer && value.access != StructuralAccess::Owned {
+                                return Err(Error::Violation {
+                                    detail: "a structural store into claimed storage requires owned value custody",
+                                    site: None,
+                                });
+                            }
+                            let active_case = (!is_partial_initializer
+                                && expected_paths.iter().any(|expected| {
+                                    expected.iter().any(|part| matches!(part, Path::Case(_)))
+                                }))
+                            .then(|| value_active_case(value.as_ref()))
+                            .flatten();
+                            validate_store_claim_frontier(
+                                destination_type,
+                                expected_paths,
+                                &[],
+                                is_partial_initializer,
+                                path_crossed_referent,
+                                active_case,
+                            )?;
+                        }
+                        return Ok(());
+                    }
+                    if value.access != StructuralAccess::Owned
+                        && (!expected_paths.is_empty()
+                            || state
+                                .at(value.place)
+                                .any(|claim| claim.path.starts_with(&value.path)))
+                    {
+                        return Err(Error::Violation {
+                            detail: "a structural store into claimed storage requires owned value custody",
+                            site: None,
+                        });
+                    }
+                    let actual_paths: Vec<&[Path]> = state
+                        .at(value.place)
+                        .filter(|claim| claim.path.starts_with(&value.path))
+                        .map(|claim| &claim.path[value.path.len()..])
+                        .collect();
+                    let active_case = (!is_partial_initializer
+                        && expected_paths.iter().any(|expected| {
+                            expected.iter().any(|part| matches!(part, Path::Case(_)))
+                        }))
+                    .then(|| value_active_case(value.as_ref()))
+                    .flatten();
+                    validate_store_claim_frontier(
+                        destination_type,
+                        expected_paths,
+                        &actual_paths,
+                        is_partial_initializer,
+                        path_crossed_referent,
+                        active_case,
+                    )?;
+                    Self::relocate(state, &value, destination, &selected)?;
                 }
                 Op::EstablishRecord { fields } | Op::EstablishStructuralCase { fields, .. } => {
                     if let Some(result) = operation.result.as_structural() {
@@ -956,4 +1071,116 @@ impl<'shared, 'types> Flow<'shared, 'types> {
         }
         Ok(())
     }
+}
+
+fn validate_store_claim_frontier(
+    destination_type: &StructuralTypeDeclaration,
+    expected_paths: &[Arc<[Path]>],
+    actual_paths: &[&[Path]],
+    is_partial_initializer: bool,
+    path_crossed_referent: bool,
+    active_case: Option<semantic_vocabulary::StructuralCaseId>,
+) -> Result<(), Error> {
+    if expected_paths.is_empty() {
+        if !actual_paths.is_empty() {
+            return Err(Error::Violation {
+                detail: "a structural store transfers claims into claim-free storage",
+                site: None,
+            });
+        }
+        return Ok(());
+    }
+    if path_crossed_referent && is_partial_initializer {
+        return Err(Error::Violation {
+            detail: "a borrowed restoration cannot install an incomplete value into claimed storage",
+            site: None,
+        });
+    }
+    for actual in actual_paths {
+        let recognized = expected_paths
+            .iter()
+            .any(|expected| expected.as_ref() == *actual);
+        if !recognized {
+            return Err(Error::Violation {
+                detail: "a structural store carries claims that do not match the destination claim frontier",
+                site: None,
+            });
+        }
+    }
+    if is_partial_initializer {
+        return Ok(());
+    }
+    for expected in expected_paths {
+        let is_unconditional = !expected
+            .iter()
+            .any(|segment| matches!(segment, Path::Case(_)));
+        if is_unconditional
+            && !actual_paths
+                .iter()
+                .any(|actual| *actual == expected.as_ref())
+        {
+            return Err(Error::Violation {
+                detail: "a structural store does not restore the destination's required logical claims",
+                site: None,
+            });
+        }
+    }
+    let Some(cases) = destination_type.shape.sum_cases() else {
+        return Ok(());
+    };
+    let mut inferred_case: Option<semantic_vocabulary::StructuralCaseId> = None;
+    for actual in actual_paths {
+        if let Some(Path::Case(case_id)) = actual.first() {
+            match inferred_case {
+                Some(existing) if existing != *case_id => {
+                    return Err(Error::Violation {
+                        detail: "a structural store mixes logical claims from incompatible sum cases",
+                        site: None,
+                    });
+                }
+                None => inferred_case = Some(*case_id),
+                Some(_) => {}
+            }
+        }
+    }
+    if let (Some(known), Some(inferred)) = (active_case, inferred_case)
+        && known != inferred
+    {
+        return Err(Error::Violation {
+            detail: "a structural store carries logical claims for an inactive sum case",
+            site: None,
+        });
+    }
+    let selected_case = inferred_case.or(active_case);
+    if let Some(case_id) = selected_case {
+        for expected in expected_paths {
+            if let Some((Path::Case(expected_case), tail)) = expected.split_first()
+                && *expected_case == case_id
+                && !tail.iter().any(|segment| matches!(segment, Path::Case(_)))
+                && !actual_paths
+                    .iter()
+                    .any(|actual| *actual == expected.as_ref())
+            {
+                return Err(Error::Violation {
+                    detail: "a structural store does not restore the active case's required logical claims",
+                    site: None,
+                });
+            }
+        }
+    } else {
+        let has_claim_free_case = cases.iter().any(|case| {
+            !expected_paths.iter().any(|expected| {
+                matches!(expected.split_first(), Some((Path::Case(expected_case), tail))
+                    if *expected_case == case.id
+                        && !tail.iter().any(|segment| matches!(segment, Path::Case(_))))
+            })
+        });
+        if !has_claim_free_case {
+            return Err(Error::Violation {
+                detail: "a structural store does not restore the destination's required logical claims",
+                site: None,
+            });
+        }
+    }
+    Ok(())
 }

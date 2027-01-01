@@ -66,14 +66,28 @@ impl<'m, 'g> Permissions<'_, 'm, 'g> {
                         "the compiler cannot match this access to its declared field",
                     )
                 })?;
+        let (extra_whole, extra_projected) = extra_place_qualifications(body, query.root);
         self.policy_requirements(
             machine,
             &selected,
             &contract.qualifications,
-            contract.projected_qualifications.iter(),
+            contract
+                .projected_qualifications
+                .iter()
+                .chain(extra_projected.iter()),
             include_contents,
             requirements,
         )?;
+        if !extra_whole.is_empty() {
+            self.policy_requirements(
+                machine,
+                &selected,
+                &extra_whole,
+                std::iter::empty(),
+                include_contents,
+                requirements,
+            )?;
+        }
         self.scalar_policy_requirements(
             contract.carrier,
             &selected,
@@ -163,9 +177,6 @@ impl<'m, 'g> Permissions<'_, 'm, 'g> {
         let mut add = |id, prefix: &[StructuralPathSegment]| -> Judged<()> {
             let row = domain(self.module, id)
                 .ok_or_else(|| failure(machine, "memory access names an absent domain"))?;
-            if row.access_policy.is_none() {
-                return Ok(());
-            }
             let relative = if prefix.len() <= selected.len()
                 && (StructuralPathQualification::selected_suffix(prefix, &selected[..prefix.len()])
                     .is_some()
@@ -190,20 +201,42 @@ impl<'m, 'g> Permissions<'_, 'm, 'g> {
             } else {
                 return Ok(());
             };
-            if relative
-                .iter()
-                .any(|segment| matches!(segment, StructuralPathSegment::Referent))
+            let mut push_policy_domain = |member: &StructuralDomainDeclaration| -> Judged<()> {
+                if member.access_policy.is_none() {
+                    return Ok(());
+                }
+                if relative
+                    .iter()
+                    .any(|segment| matches!(segment, StructuralPathSegment::Referent))
+                {
+                    return Err(failure(
+                        machine,
+                        "access through a reference stored inside this value has not been checked yet",
+                    ));
+                }
+                requirements.push(PolicyRequirement::Structural(
+                    member.id,
+                    relative.clone(),
+                    include_contents,
+                ));
+                Ok(())
+            };
+            if row.has_no_required_memberships() {
+                push_policy_domain(row)?;
+            } else if let Some(closure) =
+                row.required_domain_closure(&self.module.types.structural_domains)
             {
+                for member in closure {
+                    push_policy_domain(member)?;
+                }
+            } else if row.required_memberships.is_some() {
                 return Err(failure(
                     machine,
-                    "access through a reference stored inside this value has not been checked yet",
+                    "memory access domain has incomplete required memberships",
                 ));
+            } else {
+                push_policy_domain(row)?;
             }
-            requirements.push(PolicyRequirement::Structural(
-                id,
-                relative,
-                include_contents,
-            ));
             Ok(())
         };
         for id in whole {
@@ -1064,13 +1097,17 @@ impl<'m, 'g> Permissions<'_, 'm, 'g> {
                 .get(original.position.1 as usize)
                 .is_some_and(|instruction| {
                     matches!(
-                        instruction.kind,
+                        &instruction.kind,
                         OperationKind::MoveStructuralValue { .. }
-                            | OperationKind::MoveStructuralField { .. }
                             | OperationKind::StoreStructuralField { .. }
                             | OperationKind::EstablishRecord { .. }
                             | OperationKind::EstablishStructuralCase { .. }
                             | OperationKind::EstablishStructuralArray { .. }
+                    ) || matches!(
+                        &instruction.kind,
+                        OperationKind::MoveStructuralField { path, field, .. }
+                            if !path.contains(&StructuralPathSegment::Referent)
+                                || crate::structural_window_selects_child(path, *field)
                     ) || matches!(
                         &instruction.kind,
                         terminal_psi::call_structural_argument_variants!(_arguments)
@@ -1375,4 +1412,41 @@ impl<'m, 'g> Permissions<'_, 'm, 'g> {
                 .iter()
                 .any(|segment| matches!(segment, StructuralPathSegment::Referent))
     }
+}
+
+fn extra_place_qualifications(
+    body: &TerminalMachine,
+    root: PlaceId,
+) -> (Vec<StructuralDomainId>, &[StructuralPathQualification]) {
+    if let Some(parameter) = body
+        .structural_parameters
+        .iter()
+        .find(|parameter| parameter.place == root)
+    {
+        return (Vec::new(), &parameter.additional_input_qualifications);
+    }
+    for block in &body.blocks {
+        if let Some(parameter) = block
+            .structural_parameters
+            .iter()
+            .find(|parameter| parameter.place == root)
+        {
+            return (Vec::new(), &parameter.additional_input_qualifications);
+        }
+        for operation in &block.operations {
+            if let Some(result) = operation
+                .result
+                .structural()
+                .filter(|result| result.place == root)
+            {
+                let established = result
+                    .qualification_establishments
+                    .iter()
+                    .map(|establishment| establishment.domain)
+                    .collect();
+                return (established, &result.additional_input_qualifications);
+            }
+        }
+    }
+    (Vec::new(), &[])
 }

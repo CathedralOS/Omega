@@ -405,7 +405,7 @@ mod target_sum_region_tests {
             owned: true,
             affine: multiplicity != StructuralMultiplicity::Unrestricted,
             multiplicity,
-            whole_restoration: false,
+            whole_restoration: super::WholeRestorationContract::PLAIN,
             decomposition: Decomposition::Plain,
             parameter: false,
             exclusive: false,

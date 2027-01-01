@@ -408,6 +408,70 @@ enum Mode {
     Value,
     Initializing,
     Components,
+    /// Whole-referent extraction opened a restoration window on an owned home.
+    /// Distinct from an untouched `EstablishStructuralLocal` vacancy so retiring,
+    /// returning, or joining before restoration fails closed.
+    WindowVacant,
+}
+
+pub(crate) const DOMAIN_RESTORATION_CONTENT_PROJECTION: u8 = 1 << 0;
+pub(crate) const DOMAIN_RESTORATION_ACCESS_POLICY: u8 = 1 << 1;
+pub(crate) const DOMAIN_RESTORATION_INCOMPLETE_CLOSURE: u8 = 1 << 2;
+
+/// Compact 1-byte summary of the qualification, content-projection, and
+/// access-policy obligations an owned home owes on whole-referent extraction
+/// and restoration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) struct WholeRestorationContract(u8);
+
+impl WholeRestorationContract {
+    pub(super) const PLAIN: Self = Self(0);
+    pub(super) const HAS_WHOLE_QUALIFICATIONS: u8 = 1 << 0;
+    pub(super) const HAS_PROJECTED_QUALIFICATIONS: u8 = 1 << 1;
+    pub(super) const HAS_ADDITIONAL_QUALIFICATIONS: u8 = 1 << 2;
+    pub(super) const HAS_ESTABLISHED_QUALIFICATIONS: u8 = 1 << 3;
+    pub(super) const HAS_CONTENT_PROJECTION: u8 = 1 << 4;
+    pub(super) const HAS_ACCESS_POLICY_RULES: u8 = 1 << 5;
+    pub(super) const HAS_INCOMPLETE_DOMAIN_CLOSURE: u8 = 1 << 6;
+    pub(super) const IS_BYTE_LITERAL: u8 = 1 << 7;
+
+    #[inline]
+    pub(super) fn mark(&mut self, bits: u8) {
+        self.0 |= bits;
+    }
+
+    #[inline]
+    pub(super) fn record_domain_flags(&mut self, domain_flags: u8) {
+        if (domain_flags & DOMAIN_RESTORATION_CONTENT_PROJECTION) != 0 {
+            self.0 |= Self::HAS_CONTENT_PROJECTION;
+        }
+        if (domain_flags & DOMAIN_RESTORATION_ACCESS_POLICY) != 0 {
+            self.0 |= Self::HAS_ACCESS_POLICY_RULES;
+        }
+        if (domain_flags & DOMAIN_RESTORATION_INCOMPLETE_CLOSURE) != 0 {
+            self.0 |= Self::HAS_INCOMPLETE_DOMAIN_CLOSURE;
+        }
+    }
+
+    #[inline]
+    pub(super) const fn needs_qualification_replay(self) -> bool {
+        self.0 != 0
+    }
+
+    #[inline]
+    pub(super) const fn has_content_projection(self) -> bool {
+        (self.0 & Self::HAS_CONTENT_PROJECTION) != 0
+    }
+
+    #[inline]
+    pub(super) const fn has_incomplete_domain_closure(self) -> bool {
+        (self.0 & Self::HAS_INCOMPLETE_DOMAIN_CLOSURE) != 0
+    }
+
+    #[inline]
+    pub(super) const fn is_byte_literal(self) -> bool {
+        (self.0 & Self::IS_BYTE_LITERAL) != 0
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -519,8 +583,9 @@ struct Root {
     /// Tracked in availability walks (even for copyable reference-bearing types).
     affine: bool,
     multiplicity: terminal_psi::StructuralMultiplicity,
-    /// True when a whole replacement can restore this owned root without a separate custody or access obligation.
-    whole_restoration: bool,
+    /// Qualification, content-projection, and access-policy contract replayed
+    /// when a whole-referent window extracts or restores this owned root.
+    whole_restoration: WholeRestorationContract,
     /// Tracks whether decomposition can end a wrapper or must keep qualifications/claims.
     decomposition: Decomposition,
     parameter: bool,
@@ -632,6 +697,8 @@ mod region_arena;
 mod regions;
 #[path = "regions/resident.rs"]
 mod resident;
+#[path = "walk/restoration.rs"]
+mod restoration;
 #[path = "walk/walk.rs"]
 mod walk;
 

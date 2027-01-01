@@ -406,6 +406,7 @@ impl BareInputRows {
             let root = formal.place;
             if formal.qualifications.is_empty()
                 && formal.projected_qualifications.is_empty()
+                && formal.additional_input_qualifications.is_empty()
                 && descriptor.place_types.get(&root) == Some(&formal.structural_type)
                 && descriptor.unique_place(root).is_some_and(|row| {
                     row.producer.is_none()
@@ -1262,10 +1263,30 @@ impl<'module> PermissionRoots<'module> {
             row.whole.iter().any(|id| has_rules(*id))
                 || row.projected.iter().any(|row| has_rules(row.domain))
                 || (self.any_scalar_rules && self.governed_scalars.contains(*ty))
-        }) || machine.operations().any(|operation| {
-            matches!(&operation.kind, OperationKind::EstablishByteSequenceLiteral { qualifications, .. }
-                if qualifications.iter().any(|id| has_rules(*id)))
-        });
+        }) || machine
+            .structural_parameters
+            .iter()
+            .chain(machine.block_structural_parameters())
+            .any(|parameter| {
+                parameter
+                    .additional_input_qualifications
+                    .iter()
+                    .any(|qualification| has_rules(qualification.domain))
+            })
+            || machine.operations().any(|operation| {
+                matches!(&operation.kind, OperationKind::EstablishByteSequenceLiteral { qualifications, .. }
+                    if qualifications.iter().any(|id| has_rules(*id)))
+                    || operation.result.structural().is_some_and(|result| {
+                        result
+                            .additional_input_qualifications
+                            .iter()
+                            .any(|qualification| has_rules(qualification.domain))
+                            || result
+                                .qualification_establishments
+                                .iter()
+                                .any(|establishment| has_rules(establishment.domain))
+                    })
+            });
         (governed
             || (!self.governed_public_inputs.is_empty()
                 && machine.module_invocations().any(|call| {

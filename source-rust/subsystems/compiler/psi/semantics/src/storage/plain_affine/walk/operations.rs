@@ -173,18 +173,52 @@ impl<'a> Analysis<'a> {
             }
             _ => None,
         };
+        // Detect direct partial constructor-to-place stores before claim transport so
+        // claim frontier verification distinguishes partial initialization from complete
+        // restoration without mutating region availability early.
+        let is_partial_initializer = if let Op::StoreStructuralField {
+            value, destination, ..
+        } = &operation.kind
+            && value.place != *destination
+            && state
+                .regions
+                .get(index(value.place.get())?)
+                .copied()
+                .is_some_and(|region| {
+                    region.is_some() && self.regions.mode(region) == Mode::Initializing
+                })
+            && let Some((block, position)) = self.position
+        {
+            self.body
+                .and_then(|_| {
+                    self.body_view.direct_partial_initializer(
+                        block,
+                        usize::try_from(position).ok()?,
+                        value,
+                    )
+                })
+                .is_some()
+        } else {
+            false
+        };
         if let Some(flow) = &mut self.claim_flow {
             let body = self.body;
             let body_view = self.body_view;
             let module = self.module;
-            let block = self.position.map(|(block, _)| block);
+            let position = self.position;
+            let successor = self.successor;
+            let block = position.map(|(block, _)| block);
             let index_relations = &mut self.index_relations;
+            let references = &mut self.references;
+            let type_index = self.type_index;
+            let roots = &self.roots;
             flow.operation_with_indices(
                 &mut state.claims,
                 operation,
-                self.type_index,
-                &self.roots,
+                type_index,
+                roots,
                 window.as_ref(),
+                is_partial_initializer,
                 settled,
                 |selector| {
                     let (Some(body), Some(block)) = (body, block) else {
@@ -194,6 +228,21 @@ impl<'a> Analysis<'a> {
                         IndexRelations::with_module_body(body, body_view, module)
                     });
                     relations.fixed_value(block, selector)
+                },
+                |argument| {
+                    let (Some(body), Some(at), Some(references)) =
+                        (body, position, references.as_mut())
+                    else {
+                        return None;
+                    };
+                    let root_type = body.structural_place_type(argument.place)?;
+                    let subject = type_index.descriptor_location(
+                        argument.place,
+                        root_type,
+                        &argument.path,
+                        None,
+                    )?;
+                    references.established_case(body.id, at, successor, &subject)
                 },
             )?;
         }
@@ -211,28 +260,8 @@ impl<'a> Analysis<'a> {
         }
         // A direct constructor-to-place store moves the partial initialization
         // into that destination. Every other transfer consumes an established value.
-        let partial_source = if let Op::StoreStructuralField {
-            value, destination, ..
-        } = &operation.kind
-            && value.place != *destination
-            && state
-                .regions
-                .get(index(value.place.get())?)
-                .copied()
-                .is_some_and(|region| {
-                    region.is_some() && self.regions.mode(region) == Mode::Initializing
-                })
-            && let Some((block, position)) = self.position
-            && self
-                .body
-                .and_then(|_| {
-                    self.body_view.direct_partial_initializer(
-                        block,
-                        usize::try_from(position).ok()?,
-                        value,
-                    )
-                })
-                .is_some()
+        let partial_source = if is_partial_initializer
+            && let Op::StoreStructuralField { value, .. } = &operation.kind
         {
             let raw = index(value.place.get())?;
             state.take_region(raw)
@@ -295,7 +324,9 @@ impl<'a> Analysis<'a> {
                         site: None,
                     });
                 }
-                if root.owned {
+                let root_owned = root.owned;
+                let declared = root.structural_type;
+                if root_owned {
                     let terminal_psi::OperationKind::MoveStructuralField {
                         path: carrier_path,
                         field,
@@ -309,15 +340,14 @@ impl<'a> Analysis<'a> {
                             "an owned storage window requires an exclusive reference crossing",
                         ));
                     }
-                    if !crate::structural_window_selects_child(carrier_path, *field)
-                        && !root.whole_restoration
-                    {
-                        return Err(Error::unsupported(
-                            "whole-referent restoration cannot yet replay this owned home's custody or qualification obligations",
-                        ));
+                    if !crate::structural_window_selects_child(carrier_path, *field) {
+                        self.verify_whole_referent_extraction(
+                            source,
+                            &path,
+                            operation.result.as_structural(),
+                        )?;
                     }
                 }
-                let declared = root.structural_type;
                 let mut selected = self.affine_path(source, &path)?;
                 if let Some(field) = field {
                     selected.push(AffineSegment::Static(Segment::Field(*field)));
@@ -343,7 +373,23 @@ impl<'a> Analysis<'a> {
                 self.read(state, source, &selected, site)?;
                 // The value leaves, but the authenticated reference still
                 // owns access to this allocated home until repair and release.
-                self.vacate_contents(state, source, &selected)?;
+                // Mark whole-owner extraction with `WHOLE_WINDOW_VACANT` so
+                // retiring, returning, or joining before repair fails closed.
+                if root_owned && selected.is_empty() {
+                    let raw = index(source.get())?;
+                    let region = state.regions[raw];
+                    if region.is_some() {
+                        if self.regions.contains_partition_static(region, &[]) {
+                            return Err(Error::Violation {
+                                detail: "a storage extraction cannot vacate an ended nominal wrapper",
+                                site: None,
+                            });
+                        }
+                        state.set_region(raw, RegionHandle::WHOLE_WINDOW_VACANT);
+                    }
+                } else {
+                    self.vacate_contents(state, source, &selected)?;
+                }
             }
             Op::ScalarStructuralField {
                 source,
@@ -570,19 +616,49 @@ impl<'a> Analysis<'a> {
                         "an incomplete literal requires an exact mutable destination",
                     ));
                 }
+                let whole_referent_store = matches!(
+                    &operation.kind,
+                    Op::StoreStructuralField { path, field, .. }
+                        if path.contains(&StructuralPathSegment::Referent)
+                            && !crate::structural_window_selects_child(path, *field)
+                );
+                let store_value = if let Op::StoreStructuralField { value, .. } = &operation.kind {
+                    Some(value)
+                } else {
+                    None
+                };
                 let mut required_disposition =
                     (!unique).then_some(StructuralStoreDisposition::ReplaceDiscardable);
-                for (destination, path) in backings.targets() {
+                for (destination, backing_path) in backings.targets() {
                     let Some(root) = self.root(*destination)? else {
                         continue;
                     };
+                    let root_owned = root.owned;
+                    let root_multiplicity = root.multiplicity;
+                    let root_restoration = root.whole_restoration;
+                    let root_type = root.structural_type;
+                    let destination_raw = index(destination.get())?;
+                    if root_owned
+                        && let Some(value) = store_value
+                        && (whole_referent_store
+                            || self
+                                .regions
+                                .is_window_vacant(state.regions[destination_raw]))
+                    {
+                        self.verify_whole_referent_restoration(
+                            *destination,
+                            backing_path,
+                            value,
+                            partial_source.is_some(),
+                        )?;
+                    }
                     // The incoming value transfers from its exact source
                     // above. The receiving region may be an indexed element
                     // only when the entire reached array is already intact:
                     // replacing one discardable value then preserves that
                     // availability without identifying or filling a hole.
                     let (mut receiving, observation) =
-                        self.observed_field(*destination, path, *field)?;
+                        self.observed_field(*destination, backing_path, *field)?;
                     let exact = observation == super::analysis_access::Observation::Exact;
                     if partial_source.is_some() && !exact {
                         return Err(Error::unsupported(
@@ -604,7 +680,7 @@ impl<'a> Analysis<'a> {
                         observation,
                         super::analysis_access::Observation::ThroughDescriptor
                             | super::analysis_access::Observation::RepresentationView
-                    ) || (!exact && path.contains(&StructuralPathSegment::Referent))
+                    ) || (!exact && backing_path.contains(&StructuralPathSegment::Referent))
                     {
                         self.read(state, *destination, &receiving, site)?;
                         required_disposition = Some(StructuralStoreDisposition::ReplaceDiscardable);
@@ -615,8 +691,8 @@ impl<'a> Analysis<'a> {
                     if !exact
                         && !crate::projection_stays_in_inline_storage(
                             self.type_index,
-                            root.structural_type,
-                            path,
+                            root_type,
+                            backing_path,
                         )
                     {
                         return Err(Error::unsupported(
@@ -630,11 +706,10 @@ impl<'a> Analysis<'a> {
                     // local's `EstablishStructuralLocal` and vacant store do
                     // (structural_access.md: "Root, field, and indexed
                     // destinations do not change construction semantics").
-                    let destination_raw = index(destination.get())?;
                     if unique
                         && exact
                         && path.is_empty()
-                        && root.owned
+                        && root_owned
                         && state.regions[destination_raw].is_none()
                     {
                         self.establish(state, *destination, false, site)?;
@@ -642,7 +717,6 @@ impl<'a> Analysis<'a> {
                     if state.regions[destination_raw].is_none() {
                         self.read(state, *destination, path, site)?;
                     } else {
-                        let root_type = root.structural_type;
                         let resolved = self.resolve_affine_indices(path);
                         let path = resolved.as_ref();
                         let block = self.position.map(|(block, _)| block);
@@ -687,6 +761,19 @@ impl<'a> Analysis<'a> {
                             match target {
                                 StoreTarget::Occupied => {
                                     if settled {
+                                        if root_owned && path.is_empty() {
+                                            if root_multiplicity
+                                                == terminal_psi::StructuralMultiplicity::Linear
+                                            {
+                                                return Err(Error::LinearReplacement(operation.id));
+                                            }
+                                            if root_restoration.has_content_projection() {
+                                                return Err(Error::Violation {
+                                                    detail: "whole-value replacement cannot discard storage carrying a conserved content projection",
+                                                    site: Some(site),
+                                                });
+                                            }
+                                        }
                                         required_disposition =
                                             Some(StructuralStoreDisposition::ReplaceDiscardable);
                                     }
@@ -1042,6 +1129,9 @@ impl<'a> Analysis<'a> {
         place: PlaceId,
         region: RegionHandle,
     ) -> Result<bool, Error> {
+        if self.regions.is_window_vacant(region) {
+            return Ok(true);
+        }
         let info = self
             .root(place)?
             .cloned()
@@ -1328,6 +1418,12 @@ impl<'a> Analysis<'a> {
         known_need: Option<bool>,
         actions: &mut Vec<TerminalAffineCleanupAction>,
     ) -> Result<(), Error> {
+        if self.regions.is_window_vacant(region) {
+            return Err(Error::Violation {
+                detail: "cannot dispose or retire owned storage while a whole-referent restoration window is open",
+                site: None,
+            });
+        }
         let info = self
             .root(place)?
             .cloned()
@@ -1584,6 +1680,12 @@ impl<'a> Analysis<'a> {
         }
         if self.regions.eq_handles(held, joined) {
             return Ok(());
+        }
+        if self.regions.is_window_vacant(held) || self.regions.is_window_vacant(joined) {
+            return Err(Error::Violation {
+                detail: "arrivals that disagree on a window open in owned storage",
+                site: None,
+            });
         }
         let mut vacancy_segments: Vec<AffineSegment> = Vec::new();
         let mut vacancy_ranges: Vec<(u32, u32)> = Vec::new();

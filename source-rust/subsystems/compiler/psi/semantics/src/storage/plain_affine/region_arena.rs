@@ -14,7 +14,7 @@
 use super::*;
 
 /// Packed 4-byte handle into `RegionPool`. Every leaf state (empty `children`)
-/// maps bijectively onto sentinels `0..6` so 98%+ of places allocate zero pool
+/// maps bijectively onto sentinels `0..7` so 98%+ of places allocate zero pool
 /// nodes and copying a frontier's region table is a single flat `memcpy`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) struct RegionHandle(u32);
@@ -26,7 +26,8 @@ impl RegionHandle {
     pub(super) const WHOLE_INITIALIZING: Self = Self(3);
     pub(super) const WHOLE_COMPONENTS_AVAILABLE: Self = Self(4);
     pub(super) const WHOLE_COMPONENTS_VACANT: Self = Self(5);
-    const FIRST_NODE: u32 = 6;
+    pub(super) const WHOLE_WINDOW_VACANT: Self = Self(6);
+    const FIRST_NODE: u32 = 7;
 
     #[inline]
     pub(super) const fn from_bool(available: bool) -> Self {
@@ -120,6 +121,7 @@ impl RegionStorage {
             1 | 2 => Mode::Value,
             3 => Mode::Initializing,
             4 | 5 => Mode::Components,
+            6 => Mode::WindowVacant,
             raw => self.nodes[(raw - RegionHandle::FIRST_NODE) as usize].mode,
         }
     }
@@ -129,7 +131,7 @@ impl RegionStorage {
         debug_assert!(handle.is_some());
         match handle.0 {
             1 | 4 => true,
-            2 | 3 | 5 => false,
+            2 | 3 | 5 | 6 => false,
             raw => self.nodes[(raw - RegionHandle::FIRST_NODE) as usize].base,
         }
     }
@@ -139,7 +141,7 @@ impl RegionStorage {
         debug_assert!(handle.is_some());
         match handle.0 {
             1 => true,
-            2..=5 => false,
+            2..=6 => false,
             raw => self.nodes[(raw - RegionHandle::FIRST_NODE) as usize].whole,
         }
     }
@@ -148,7 +150,7 @@ impl RegionStorage {
     fn partition_count(&self, handle: RegionHandle) -> u32 {
         debug_assert!(handle.is_some());
         match handle.0 {
-            1..=3 => 0,
+            1..=3 | 6 => 0,
             4 | 5 => 1,
             raw => self.nodes[(raw - RegionHandle::FIRST_NODE) as usize].partition_count,
         }
@@ -188,7 +190,7 @@ impl RegionStorage {
 
     #[inline]
     fn is_empty_vacant(&self, handle: RegionHandle) -> bool {
-        matches!(handle.0, 2 | 3 | 5)
+        matches!(handle.0, 2 | 3 | 5 | 6)
     }
 
     #[inline]
@@ -210,11 +212,14 @@ impl RegionStorage {
         }
         if children_len == 0 {
             return match (mode, base) {
-                (Mode::Value, true) | (Mode::Initializing, true) => RegionHandle::WHOLE_AVAILABLE,
+                (Mode::Value, true) | (Mode::Initializing, true) | (Mode::WindowVacant, true) => {
+                    RegionHandle::WHOLE_AVAILABLE
+                }
                 (Mode::Value, false) => RegionHandle::WHOLE_VACANT,
                 (Mode::Initializing, false) => RegionHandle::WHOLE_INITIALIZING,
                 (Mode::Components, true) => RegionHandle::WHOLE_COMPONENTS_AVAILABLE,
                 (Mode::Components, false) => RegionHandle::WHOLE_COMPONENTS_VACANT,
+                (Mode::WindowVacant, false) => RegionHandle::WHOLE_WINDOW_VACANT,
             };
         }
         let whole = mode == Mode::Value && base && unavailable_children == 0;
@@ -664,9 +669,9 @@ impl RegionStorage {
         if handle.is_leaf() {
             return match handle.0 {
                 1 => RegionHandle::WHOLE_AVAILABLE,
-                2 | 3 | 5 => RegionHandle::WHOLE_INITIALIZING,
+                2 | 3 | 5 | 6 => RegionHandle::WHOLE_INITIALIZING,
                 4 => RegionHandle::WHOLE_AVAILABLE,
-                _ => unreachable!("leaf handle is 1..=5"),
+                _ => unreachable!("leaf handle is 1..=6"),
             };
         }
         let mut node = self.nodes[handle.node_index().expect("non-leaf")];
@@ -1156,6 +1161,11 @@ impl RegionPool {
     }
 
     #[inline]
+    pub(super) const fn is_window_vacant(&self, handle: RegionHandle) -> bool {
+        handle.0 == RegionHandle::WHOLE_WINDOW_VACANT.0
+    }
+
+    #[inline]
     pub(super) fn eq_handles(&self, left: RegionHandle, right: RegionHandle) -> bool {
         self.storage.eq_handles(left, right)
     }
@@ -1278,7 +1288,7 @@ impl RegionPool {
     #[inline]
     pub(super) fn initializing_at_root(&self, handle: RegionHandle) -> bool {
         match handle.0 {
-            1 | 2 | 4 | 5 => false,
+            1 | 2 | 4 | 5 | 6 => false,
             3 => true,
             _ => self
                 .storage
@@ -1332,10 +1342,13 @@ impl RegionPool {
     }
 
     /// What both regions hold available: every part either has vacated is vacant.
-    /// Preserves exact rebuilt-hole and `Mode::Initializing` semantics.
+    /// Preserves exact rebuilt-hole, `Mode::WindowVacant`, and `Mode::Initializing` semantics.
     pub(super) fn intersection(&mut self, left: RegionHandle, right: RegionHandle) -> RegionHandle {
         if right == RegionHandle::WHOLE_AVAILABLE || self.storage.eq_handles(left, right) {
             return left;
+        }
+        if left == RegionHandle::WHOLE_WINDOW_VACANT || right == RegionHandle::WHOLE_WINDOW_VACANT {
+            return RegionHandle::WHOLE_WINDOW_VACANT;
         }
         if right == RegionHandle::WHOLE_VACANT {
             return RegionHandle::WHOLE_VACANT;
@@ -2478,7 +2491,7 @@ pub(super) struct PlainAffineArena {
     pub(super) backing: liveness::ReferenceBackingUses,
     pub(super) backing_scratch: liveness::BackingScratch,
     pub(super) contracts: Vec<Option<ContractRow>>,
-    pub(super) whole_restoration: Vec<bool>,
+    pub(super) whole_restoration: Vec<WholeRestorationContract>,
     pub(super) qualified: Vec<Decomposition>,
     pub(super) carried: Vec<PlaceId>,
     pub(super) roots: Vec<Option<Root>>,

@@ -319,7 +319,10 @@ impl<'a> Analysis<'a> {
                         let region = state.regions[raw];
                         if region.is_some() && !self.regions.is_whole(region) {
                             let is_lent = (lent_word & (1u64 << bit)) != 0;
-                            if is_lent || self.regions.initializing_at_root(region) {
+                            if is_lent
+                                || self.regions.initializing_at_root(region)
+                                || self.regions.is_window_vacant(region)
+                            {
                                 return Some(raw);
                             }
                         }
@@ -348,7 +351,8 @@ impl<'a> Analysis<'a> {
                 let region = state.regions[raw];
                 if region.is_some()
                     && !self.regions.is_whole(region)
-                    && self.regions.initializing_at_root(region)
+                    && (self.regions.initializing_at_root(region)
+                        || self.regions.is_window_vacant(region))
                 {
                     earliest = Some(earliest.map_or(raw, |best| best.min(raw)));
                 }
@@ -964,6 +968,11 @@ impl<'a> Analysis<'a> {
                 let raw = index(place.get())?;
                 let region = state.regions[raw];
                 if region.is_some() {
+                    if self.regions.is_window_vacant(region) {
+                        self.record_unrestored(Site::Edge(edge), place);
+                        state.set_region(raw, RegionHandle::NONE);
+                        continue;
+                    }
                     let root = self
                         .root(place)?
                         .ok_or(Error::malformed("allocated home has no ownership row"))?;
@@ -1426,11 +1435,46 @@ impl<'a> Analysis<'a> {
                             site: Some(Site::Edge(edge)),
                         });
                     }
+                    if self.regions.is_window_vacant(region) {
+                        if explicit {
+                            return Err(Error::Violation {
+                                detail: "owned storage cannot retire while a whole-referent restoration window is open",
+                                site: Some(Site::Edge(edge)),
+                            });
+                        }
+                        if target.is_none() {
+                            if pass.settled() {
+                                self.record_unrestored(Site::Edge(edge), place);
+                            }
+                            outgoing.set_region(raw, RegionHandle::NONE);
+                            removed_any = true;
+                            continue;
+                        }
+                        let there =
+                            owned_there.map(|(entering, slot)| entering.region_at(slot, raw));
+                        if there.is_some_and(|there_handle| {
+                            there_handle.is_none() || !self.regions.eq_handles(there_handle, region)
+                        }) {
+                            return Err(Error::Violation {
+                                detail: "arrivals that disagree on a window open in owned storage",
+                                site: Some(Site::Edge(edge)),
+                            });
+                        }
+                        continue;
+                    }
                     if !root.affine {
                         let unrestricted =
                             root.multiplicity == terminal_psi::StructuralMultiplicity::Unrestricted;
                         let there_region =
                             owned_there.map(|(entering, slot)| entering.region_at(slot, raw));
+                        if there_region
+                            .is_some_and(|there_handle| self.regions.is_window_vacant(there_handle))
+                        {
+                            return Err(Error::Violation {
+                                detail: "arrivals that disagree on a window open in owned storage",
+                                site: Some(Site::Edge(edge)),
+                            });
+                        }
                         // A copied descriptor still keeps its own loan alive.
                         // Retire its dead home at its establishment position,
                         // before an older backing owner can be disposed.
@@ -1708,6 +1752,20 @@ impl<'a> Analysis<'a> {
         }
         state.set_region(raw, RegionHandle::from_bool(initialized));
         Ok(())
+    }
+
+    fn record_unrestored(&mut self, site: Site, place: PlaceId) {
+        if !self.plan.unavailable.iter().any(|existing| {
+            existing.site == site
+                && existing.place == place
+                && existing.reason == UnavailableReason::Unrestored
+        }) {
+            self.plan.unavailable.push(Unavailable {
+                site,
+                place,
+                reason: UnavailableReason::Unrestored,
+            });
+        }
     }
 
     pub(super) fn storage_use(
