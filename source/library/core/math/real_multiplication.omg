@@ -326,3 +326,50 @@ public machine packed_commutative(
     same_precision(pair, index);
     swapped_samples(pair.left, pair.right, precision(pair, index), precision(|sequences|::swapped(pair), index));
 }
+
+machine nat_max_congr(
+    first_left: |nat|::Nat,
+    second_left: |nat|::Nat,
+    first_right: |nat|::Nat,
+    second_right: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(first_left, second_left), |proof|::Identity::<|nat|::Nat>(first_right, second_right)
+    ensures |proof|::Identity::<|nat|::Nat>(|metric|::nat_max(first_left, first_right), |metric|::nat_max(second_left, second_right))
+{
+}
+
+machine precision_of_same_largest(
+    first_largest: |nat|::Nat,
+    second_largest: |nat|::Nat,
+    index: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(first_largest, second_largest)
+    ensures |proof|::Identity::<|nat|::Nat>(|sequences|::twice(|nat|::mul(next(next(first_largest)), index)), |sequences|::twice(|nat|::mul(next(next(second_largest)), index)))
+{
+}
+
+public machine precision_of_same_first_sizes(
+    first: |sequences|::PackedPair,
+    second: |sequences|::PackedPair,
+    index: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(first_size(first.left), first_size(second.left)), |proof|::Identity::<|nat|::Nat>(first_size(first.right), first_size(second.right))
+    ensures |proof|::Identity::<|nat|::Nat>(precision(first, index), precision(second, index))
+{
+    nat_max_congr(first_size(first.left), first_size(second.left), first_size(first.right), first_size(second.right));
+    precision_of_same_largest(largest(first), largest(second), index);
+}
+
+public machine index_le_precision(
+    pair: |sequences|::PackedPair,
+    index: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(index, precision(pair, index)), |nat|::Nat::Zero)
+{
+    let factor: |nat|::Nat = bound(pair);
+    _ = |nat|::le_one_succ(next(largest(pair)));
+    _ = |metric|::mul_le_mul_right(|nat|::one(), factor, index);
+    _ = |nat|::mul_one_left(index);
+    _ = |metric|::le_add_right_self(|nat|::mul(factor, index), |nat|::add(|nat|::mul(factor, index), |nat|::Nat::Zero));
+    _ = |metric|::le_trans(index, |nat|::mul(factor, index), precision(pair, index));
+}

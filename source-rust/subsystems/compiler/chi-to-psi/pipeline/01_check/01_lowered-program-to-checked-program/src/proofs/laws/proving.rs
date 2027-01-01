@@ -102,10 +102,20 @@ impl Proving<'_> {
             && let [citation] = script.citations.as_slice()
             && citation.descent.is_none()
             && matches!(citation.evidence, Evidence::Statement(_))
-            && matches!(
-                self.arena.get(frame.goal),
-                Term::Squash { .. } | Term::Box { .. }
-            )
+            && {
+                let mut whnf_budget = Budget::new(SEARCH_COMPUTING);
+                let whnf_goal = proof_admission::weak_head_normalize(
+                    self.arena,
+                    context.signature(),
+                    frame.goal,
+                    &mut whnf_budget,
+                )
+                .unwrap_or(frame.goal);
+                matches!(
+                    self.arena.get(whnf_goal),
+                    Term::Squash { .. } | Term::Box { .. }
+                )
+            }
             && let Some(proof) = self.cited_arrow(&context, &frame, &held, &script.citations)
         {
             return Ok(proof);

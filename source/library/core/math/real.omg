@@ -5,6 +5,7 @@ use proof/foundation.omg as proof;
 use proof/relation.omg;
 use math/cauchy.omg;
 use math/nat.omg;
+use math/nat_metric.omg;
 use math/rat.omg;
 
 // Every stored rational has a positive denominator. Regularity bounds the
@@ -514,4 +515,684 @@ public machine mul_comm(
     ensures |proof|::Identity::<Real>(multiply(left, right), multiply(right, left))
 {
     Quotient::induct::<product_classes>(left, right);
+}
+
+// Constant rational sequences embed exact rationals (including 0 and 1) into Real.
+let zero_sample(tag: |nat|::Nat, index: |nat|::Nat): |rat|::Rat = |rat|::rat_zero();
+let one_sample(tag: |nat|::Nat, index: |nat|::Nat): |rat|::Rat = |rat|::rat_one();
+
+machine constant_samples(
+    value: |rat|::Rat
+) -> |cauchy|::Samples {
+    |cauchy|::pack::<|rat|::Rat, |cauchy|::repeat>(|cauchy|::constant(value))
+}
+
+machine constant_positive_at(
+    value: |rat|::Rat,
+    index: |nat|::Nat
+)
+    requires |nat|::Positive(value.den)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::one(), denominator(|cauchy|::sample(constant_samples(value), index))), |nat|::Nat::Zero)
+{
+}
+
+machine constant_regular_at(
+    value: |rat|::Rat,
+    first: |nat|::Nat,
+    second: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(regular_bound(constant_samples(value), positive_index(first), positive_index(second)), |nat|::Nat::Zero)
+{
+    let start: |nat|::Nat = positive_index(first);
+    let end_index: |nat|::Nat = positive_index(second);
+    |rat|::rat_within_reflexive(value, |nat|::add(start, end_index), |nat|::mul(start, end_index));
+}
+
+machine constant_positive(
+    value: |rat|::Rat,
+    index: |nat|::Nat
+)
+    requires |nat|::Positive(value.den)
+    ensures |proof|::Squash::<Positive(constant_samples(value))>
+{
+    constant_positive_at(value, index);
+}
+
+machine constant_regular(
+    value: |rat|::Rat,
+    first: |nat|::Nat,
+    second: |nat|::Nat
+)
+    ensures |proof|::Squash::<Regularity(constant_samples(value))>
+{
+    constant_regular_at(value, first, second);
+}
+
+public machine constant_representative(
+    value: |rat|::Rat
+) -> Regular
+    requires |nat|::Positive(value.den)
+{
+    constant_positive(value, |nat|::zero());
+    constant_regular(value, |nat|::zero(), |nat|::zero());
+    (Regular { samples: constant_samples(value) })
+}
+
+public machine of_rat(
+    value: |rat|::Rat
+) -> Real
+    requires |nat|::Positive(value.den)
+{
+    constant_representative(value) as Real
+}
+
+machine zero_positive_at(
+    index: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::one(), denominator(|cauchy|::sample(|sums|::source(zero_sample(|nat|::zero())), index))), |nat|::Nat::Zero)
+{
+}
+
+machine zero_regular_at(
+    first: |nat|::Nat,
+    second: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(regular_bound(|sums|::source(zero_sample(|nat|::zero())), positive_index(first), positive_index(second)), |nat|::Nat::Zero)
+{
+    let start: |nat|::Nat = positive_index(first);
+    let end_index: |nat|::Nat = positive_index(second);
+    |rat|::rat_within_reflexive(|rat|::rat_zero(), |nat|::add(start, end_index), |nat|::mul(start, end_index));
+}
+
+machine zero_positive(
+    index: |nat|::Nat
+)
+    ensures |proof|::Squash::<Positive(|sums|::source(zero_sample(|nat|::zero())))>
+{
+    zero_positive_at(index);
+}
+
+machine zero_regular(
+    first: |nat|::Nat,
+    second: |nat|::Nat
+)
+    ensures |proof|::Squash::<Regularity(|sums|::source(zero_sample(|nat|::zero())))>
+{
+    zero_regular_at(first, second);
+}
+
+machine one_positive_at(
+    index: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::one(), denominator(|cauchy|::sample(|sums|::source(one_sample(|nat|::zero())), index))), |nat|::Nat::Zero)
+{
+}
+
+machine one_regular_at(
+    first: |nat|::Nat,
+    second: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(regular_bound(|sums|::source(one_sample(|nat|::zero())), positive_index(first), positive_index(second)), |nat|::Nat::Zero)
+{
+    let start: |nat|::Nat = positive_index(first);
+    let end_index: |nat|::Nat = positive_index(second);
+    |rat|::rat_within_reflexive(|rat|::rat_one(), |nat|::add(start, end_index), |nat|::mul(start, end_index));
+}
+
+machine one_positive(
+    index: |nat|::Nat
+)
+    ensures |proof|::Squash::<Positive(|sums|::source(one_sample(|nat|::zero())))>
+{
+    one_positive_at(index);
+}
+
+machine one_regular(
+    first: |nat|::Nat,
+    second: |nat|::Nat
+)
+    ensures |proof|::Squash::<Regularity(|sums|::source(one_sample(|nat|::zero())))>
+{
+    one_regular_at(first, second);
+}
+
+public machine zero_representative(
+) -> Regular {
+    zero_positive(|nat|::zero());
+    zero_regular(|nat|::zero(), |nat|::zero());
+    (Regular { samples: |sums|::source(zero_sample(|nat|::zero())) })
+}
+
+public machine one_representative(
+) -> Regular {
+    one_positive(|nat|::zero());
+    one_regular(|nat|::zero(), |nat|::zero());
+    (Regular { samples: |sums|::source(one_sample(|nat|::zero())) })
+}
+
+public machine zero(
+) -> Real {
+    zero_representative() as Real
+}
+
+public machine one(
+) -> Real {
+    one_representative() as Real
+}
+
+// Negation laws: --x = x, -0 = 0, -(x + y) = (-x) + (-y), -(x * y) = (-x) * y.
+machine negate_involutive_at(
+    value: Regular,
+    index: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(distance(negate_representative(negate_representative(value)), value, positive_index(index)), |nat|::Nat::Zero)
+{
+    let position: |nat|::Nat = positive_index(index);
+    |rat|::rat_within_reflexive(|cauchy|::sample(value.samples, position), |nat|::four(), position);
+}
+
+machine negate_involutive_pointwise(
+    value: Regular,
+    index: |nat|::Nat
+)
+    ensures Pointwise(negate_representative(negate_representative(value)), value)
+{
+    negate_involutive_at(value, index);
+}
+
+public machine negate_involutive_classes(
+    value: Regular
+)
+    ensures |proof|::Identity::<Real>(negate_representative(negate_representative(value)) as Real, value as Real)
+{
+    negate_involutive_pointwise(value, |nat|::zero());
+    convergent_pair(negate_representative(negate_representative(value)), value);
+    same_class(negate_representative(negate_representative(value)), value);
+}
+
+public machine negate_involutive(
+    value: Real
+)
+    ensures |proof|::Identity::<Real>(negate(negate(value)), value)
+{
+    Quotient::induct::<negate_involutive_classes>(value);
+}
+
+machine negate_zero_at(
+    index: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(distance(negate_representative(zero_representative()), zero_representative(), positive_index(index)), |nat|::Nat::Zero)
+{
+    let position: |nat|::Nat = positive_index(index);
+    |rat|::rat_within_reflexive(|rat|::rat_zero(), |nat|::four(), position);
+}
+
+machine negate_zero_pointwise(
+    index: |nat|::Nat
+)
+    ensures Pointwise(negate_representative(zero_representative()), zero_representative())
+{
+    negate_zero_at(index);
+}
+
+public machine negate_zero()
+    ensures |proof|::Identity::<Real>(negate(zero()), zero())
+{
+    negate_zero_pointwise(|nat|::zero());
+    convergent_pair(negate_representative(zero_representative()), zero_representative());
+    same_class(negate_representative(zero_representative()), zero_representative());
+}
+
+machine negate_add_at(
+    left: Regular,
+    right: Regular,
+    index: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(distance(negate_representative(sum_representative(left, right)), sum_representative(negate_representative(left), negate_representative(right)), positive_index(index)), |nat|::Nat::Zero)
+{
+    let position: |nat|::Nat = positive_index(index);
+    |rat|::rat_within_reflexive(|cauchy|::sample(negate_representative(sum_representative(left, right)).samples, position), |nat|::four(), position);
+}
+
+machine negate_add_pointwise(
+    left: Regular,
+    right: Regular,
+    index: |nat|::Nat
+)
+    ensures Pointwise(negate_representative(sum_representative(left, right)), sum_representative(negate_representative(left), negate_representative(right)))
+{
+    negate_add_at(left, right, index);
+}
+
+public machine negate_add_classes(
+    left: Regular,
+    right: Regular
+)
+    ensures |proof|::Identity::<Real>(negate_representative(sum_representative(left, right)) as Real, sum_representative(negate_representative(left), negate_representative(right)) as Real)
+{
+    negate_add_pointwise(left, right, |nat|::zero());
+    convergent_pair(negate_representative(sum_representative(left, right)), sum_representative(negate_representative(left), negate_representative(right)));
+    same_class(negate_representative(sum_representative(left, right)), sum_representative(negate_representative(left), negate_representative(right)));
+}
+
+public machine negate_add(
+    left: Real,
+    right: Real
+)
+    ensures |proof|::Identity::<Real>(negate(add(left, right)), add(negate(left), negate(right)))
+{
+    Quotient::induct::<negate_add_classes>(left, right);
+}
+
+machine negative_rat_mul_left(
+    left: |rat|::Rat,
+    right: |rat|::Rat
+)
+    ensures |proof|::Identity::<|rat|::Rat>(negative(|rat|::rat_mul(left, right)), |rat|::rat_mul(negative(left), right))
+{
+    |nat|::add_comm(|nat|::mul(left.num.pos, right.num.neg), |nat|::mul(left.num.neg, right.num.pos));
+    |nat|::add_comm(|nat|::mul(left.num.pos, right.num.pos), |nat|::mul(left.num.neg, right.num.neg));
+}
+
+machine negate_mul_left_samples(
+    left: Regular,
+    right: Regular,
+    first_index: |nat|::Nat,
+    second_index: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(first_index, second_index)
+    ensures |proof|::Identity::<|rat|::Rat>(negative(|rat|::rat_mul(|cauchy|::sample(left.samples, first_index), |cauchy|::sample(right.samples, first_index))), |rat|::rat_mul(negative(|cauchy|::sample(left.samples, second_index)), |cauchy|::sample(right.samples, second_index)))
+{
+    negative_rat_mul_left(|cauchy|::sample(left.samples, first_index), |cauchy|::sample(right.samples, first_index));
+}
+
+machine negate_mul_left_at(
+    left: Regular,
+    right: Regular,
+    index: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(distance(negate_representative(product_representative(left, right)), product_representative(negate_representative(left), right), positive_index(index)), |nat|::Nat::Zero)
+{
+    let position: |nat|::Nat = positive_index(index);
+    let first_sample: |rat|::Rat = |cauchy|::sample(left.samples, |nat|::one());
+    |nat_metric|::nat_gap_symmetric(first_sample.num.pos, first_sample.num.neg);
+    |products|::precision_of_same_first_sizes(inputs(left, right), inputs(negate_representative(left), right), position);
+    negate_mul_left_samples(
+        left,
+        right,
+        |products|::precision(inputs(left, right), position),
+        |products|::precision(inputs(negate_representative(left), right), position)
+    );
+    equal_within(
+        |cauchy|::sample(negate_representative(product_representative(left, right)).samples, position),
+        |cauchy|::sample(product_representative(negate_representative(left), right).samples, position),
+        position
+    );
+}
+
+machine negate_mul_left_pointwise(
+    left: Regular,
+    right: Regular,
+    index: |nat|::Nat
+)
+    ensures Pointwise(negate_representative(product_representative(left, right)), product_representative(negate_representative(left), right))
+{
+    negate_mul_left_at(left, right, index);
+}
+
+public machine negate_mul_left_classes(
+    left: Regular,
+    right: Regular
+)
+    ensures |proof|::Identity::<Real>(negate_representative(product_representative(left, right)) as Real, product_representative(negate_representative(left), right) as Real)
+{
+    negate_mul_left_pointwise(left, right, |nat|::zero());
+    convergent_pair(negate_representative(product_representative(left, right)), product_representative(negate_representative(left), right));
+    same_class(negate_representative(product_representative(left, right)), product_representative(negate_representative(left), right));
+}
+
+public machine negate_mul_left(
+    left: Real,
+    right: Real
+)
+    ensures |proof|::Identity::<Real>(negate(multiply(left, right)), multiply(negate(left), right))
+{
+    Quotient::induct::<negate_mul_left_classes>(left, right);
+}
+
+public machine negate_mul_right(
+    left: Real,
+    right: Real
+)
+    ensures |proof|::Identity::<Real>(negate(multiply(left, right)), multiply(left, negate(right)))
+{
+    mul_comm(left, right);
+    negate_mul_left(right, left);
+    mul_comm(negate(right), left);
+}
+
+public machine negate_mul_negate(
+    left: Real,
+    right: Real
+)
+    ensures |proof|::Identity::<Real>(multiply(negate(left), negate(right)), multiply(left, right))
+{
+    negate_mul_left(left, negate(right));
+    negate_mul_right(left, right);
+    negate_involutive(multiply(left, right));
+}
+
+// Additive inverse and multiplicative zero annihilation (no regularity needed).
+machine add_neg_right_at(
+    value: Regular,
+    index: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(distance(sum_representative(value, negate_representative(value)), zero_representative(), positive_index(index)), |nat|::Nat::Zero)
+{
+    let position: |nat|::Nat = positive_index(index);
+    let sample_at: |rat|::Rat = |cauchy|::sample(value.samples, |sums|::twice(position));
+    |nat|::add_comm(|nat|::mul(sample_at.num.pos, sample_at.den), |nat|::mul(sample_at.num.neg, sample_at.den));
+    |rat|::rat_within_zero_of_balanced(|cauchy|::sample(sum_representative(value, negate_representative(value)).samples, position), |nat|::four(), position);
+}
+
+machine add_neg_right_pointwise(
+    value: Regular,
+    index: |nat|::Nat
+)
+    ensures Pointwise(sum_representative(value, negate_representative(value)), zero_representative())
+{
+    add_neg_right_at(value, index);
+}
+
+public machine add_neg_right_classes(
+    value: Regular
+)
+    ensures |proof|::Identity::<Real>(sum_representative(value, negate_representative(value)) as Real, zero_representative() as Real)
+{
+    add_neg_right_pointwise(value, |nat|::zero());
+    convergent_pair(sum_representative(value, negate_representative(value)), zero_representative());
+    same_class(sum_representative(value, negate_representative(value)), zero_representative());
+}
+
+public machine add_neg_right(
+    value: Real
+)
+    ensures |proof|::Identity::<Real>(add(value, negate(value)), zero())
+{
+    Quotient::induct::<add_neg_right_classes>(value);
+}
+
+public machine add_neg_left(
+    value: Real
+)
+    ensures |proof|::Identity::<Real>(add(negate(value), value), zero())
+{
+    add_comm(negate(value), value);
+    add_neg_right(value);
+}
+
+public machine sub_self(
+    value: Real
+)
+    ensures |proof|::Identity::<Real>(subtract(value, value), zero())
+{
+    add_neg_right(value);
+}
+
+machine mul_zero_right_at(
+    value: Regular,
+    index: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(distance(product_representative(value, zero_representative()), zero_representative(), positive_index(index)), |nat|::Nat::Zero)
+{
+    let position: |nat|::Nat = positive_index(index);
+    |rat|::rat_within_zero_of_balanced(|cauchy|::sample(product_representative(value, zero_representative()).samples, position), |nat|::four(), position);
+}
+
+machine mul_zero_right_pointwise(
+    value: Regular,
+    index: |nat|::Nat
+)
+    ensures Pointwise(product_representative(value, zero_representative()), zero_representative())
+{
+    mul_zero_right_at(value, index);
+}
+
+public machine mul_zero_right_classes(
+    value: Regular
+)
+    ensures |proof|::Identity::<Real>(product_representative(value, zero_representative()) as Real, zero_representative() as Real)
+{
+    mul_zero_right_pointwise(value, |nat|::zero());
+    convergent_pair(product_representative(value, zero_representative()), zero_representative());
+    same_class(product_representative(value, zero_representative()), zero_representative());
+}
+
+public machine mul_zero_right(
+    value: Real
+)
+    ensures |proof|::Identity::<Real>(multiply(value, zero()), zero())
+{
+    Quotient::induct::<mul_zero_right_classes>(value);
+}
+
+public machine mul_zero_left(
+    value: Real
+)
+    ensures |proof|::Identity::<Real>(multiply(zero(), value), zero())
+{
+    mul_comm(zero(), value);
+    mul_zero_right(value);
+}
+
+// Additive and multiplicative identity laws (regularity moves from finer index to n).
+machine add_zero_right_at(
+    value: Regular,
+    index: |nat|::Nat
+)
+    requires Regularity(value.samples)
+    ensures |proof|::Identity::<|nat|::Nat>(distance(sum_representative(value, zero_representative()), value, positive_index(index)), |nat|::Nat::Zero)
+{
+    let position: |nat|::Nat = positive_index(index);
+    let finer: |nat|::Nat = |sums|::twice(position);
+    let finer_sample: |rat|::Rat = |cauchy|::sample(value.samples, finer);
+    let position_sample: |rat|::Rat = |cauchy|::sample(value.samples, position);
+    |rat|::rat_add_zero_right(finer_sample);
+    regular_at(value.samples, |sums|::previous_double(index), index);
+    _ = |nat|::le_one_succ(index);
+    _ = |nat_metric|::le_add_right_self(position, |nat|::add(position, |nat|::Nat::Zero));
+    |rat|::rat_within_finer_sample(finer_sample, position_sample, finer, position);
+    |rat|::rat_within_congr_left(|rat|::rat_add(finer_sample, |rat|::rat_zero()), finer_sample, position_sample, |nat|::four(), position);
+}
+
+machine add_zero_right_converges(
+    value: Regular,
+    index: |nat|::Nat
+)
+    ensures converges(sum_representative(value, zero_representative()), value)
+{
+    add_zero_right_at(value, index);
+}
+
+public machine add_zero_right_classes(
+    value: Regular
+)
+    ensures |proof|::Identity::<Real>(sum_representative(value, zero_representative()) as Real, value as Real)
+{
+    add_zero_right_converges(value, |nat|::zero());
+    same_class(sum_representative(value, zero_representative()), value);
+}
+
+public machine add_zero_right(
+    value: Real
+)
+    ensures |proof|::Identity::<Real>(add(value, zero()), value)
+{
+    Quotient::induct::<add_zero_right_classes>(value);
+}
+
+public machine add_zero_left(
+    value: Real
+)
+    ensures |proof|::Identity::<Real>(add(zero(), value), value)
+{
+    add_comm(zero(), value);
+    add_zero_right(value);
+}
+
+machine sub_zero_right_converges(
+    value: Regular,
+    index: |nat|::Nat
+)
+    ensures converges(sum_representative(value, negate_representative(zero_representative())), value)
+{
+    add_zero_right_at(value, index);
+}
+
+public machine sub_zero_right_classes(
+    value: Regular
+)
+    ensures |proof|::Identity::<Real>(sum_representative(value, negate_representative(zero_representative())) as Real, value as Real)
+{
+    sub_zero_right_converges(value, |nat|::zero());
+    same_class(sum_representative(value, negate_representative(zero_representative())), value);
+}
+
+machine add_neg_zero_right(
+    value: Real
+)
+    ensures |proof|::Identity::<Real>(add(value, negate(zero())), value)
+{
+    Quotient::induct::<sub_zero_right_classes>(value);
+}
+
+public machine sub_zero_right(
+    value: Real
+)
+    ensures |proof|::Identity::<Real>(subtract(value, zero()), value)
+{
+    add_neg_zero_right(value);
+}
+
+public machine zero_sub(
+    value: Real
+)
+    ensures |proof|::Identity::<Real>(subtract(zero(), value), negate(value))
+{
+    add_zero_left(negate(value));
+}
+
+machine mul_one_right_at(
+    value: Regular,
+    index: |nat|::Nat
+)
+    requires Regularity(value.samples)
+    ensures |proof|::Identity::<|nat|::Nat>(distance(product_representative(value, one_representative()), value, positive_index(index)), |nat|::Nat::Zero)
+{
+    let position: |nat|::Nat = positive_index(index);
+    let pair: |sums|::PackedPair = inputs(value, one_representative());
+    let finer: |nat|::Nat = |products|::precision(pair, position);
+    let finer_sample: |rat|::Rat = |cauchy|::sample(value.samples, finer);
+    let position_sample: |rat|::Rat = |cauchy|::sample(value.samples, position);
+    |rat|::rat_mul_one_right(finer_sample);
+    regular_at(value.samples, |products|::previous(pair, index), index);
+    _ = |nat|::le_one_succ(index);
+    |products|::index_le_precision(pair, position);
+    |rat|::rat_within_finer_sample(finer_sample, position_sample, finer, position);
+    |rat|::rat_within_congr_left(|rat|::rat_mul(finer_sample, |rat|::rat_one()), finer_sample, position_sample, |nat|::four(), position);
+}
+
+machine mul_one_right_converges(
+    value: Regular,
+    index: |nat|::Nat
+)
+    ensures converges(product_representative(value, one_representative()), value)
+{
+    mul_one_right_at(value, index);
+}
+
+public machine mul_one_right_classes(
+    value: Regular
+)
+    ensures |proof|::Identity::<Real>(product_representative(value, one_representative()) as Real, value as Real)
+{
+    mul_one_right_converges(value, |nat|::zero());
+    same_class(product_representative(value, one_representative()), value);
+}
+
+public machine mul_one_right(
+    value: Real
+)
+    ensures |proof|::Identity::<Real>(multiply(value, one()), value)
+{
+    Quotient::induct::<mul_one_right_classes>(value);
+}
+
+public machine mul_one_left(
+    value: Real
+)
+    ensures |proof|::Identity::<Real>(multiply(one(), value), value)
+{
+    mul_comm(one(), value);
+    mul_one_right(value);
+}
+
+// Associativity of real addition.
+machine add_assoc_at(
+    left: Regular,
+    middle: Regular,
+    right: Regular,
+    index: |nat|::Nat
+)
+    requires Regularity(left.samples), Regularity(right.samples)
+    ensures |proof|::Identity::<|nat|::Nat>(distance(sum_representative(sum_representative(left, middle), right), sum_representative(left, sum_representative(middle, right)), positive_index(index)), |nat|::Nat::Zero)
+{
+    let position: |nat|::Nat = positive_index(index);
+    let twice_pred: |nat|::Nat = |sums|::previous_double(index);
+    let four_pred: |nat|::Nat = |sums|::previous_double(twice_pred);
+    let two_n: |nat|::Nat = |sums|::twice(position);
+    let four_n: |nat|::Nat = |sums|::twice(two_n);
+    _ = |nat|::le_one_succ(index);
+    regular_at(left.samples, four_pred, twice_pred);
+    regular_at(right.samples, twice_pred, four_pred);
+    |rat|::regular_add_assoc_at(
+        |cauchy|::sample(left.samples, four_n),
+        |cauchy|::sample(left.samples, two_n),
+        |cauchy|::sample(middle.samples, four_n),
+        |cauchy|::sample(right.samples, two_n),
+        |cauchy|::sample(right.samples, four_n),
+        position
+    );
+}
+
+machine add_assoc_converges(
+    left: Regular,
+    middle: Regular,
+    right: Regular,
+    index: |nat|::Nat
+)
+    ensures converges(sum_representative(sum_representative(left, middle), right), sum_representative(left, sum_representative(middle, right)))
+{
+    add_assoc_at(left, middle, right, index);
+}
+
+public machine add_assoc_classes(
+    left: Regular,
+    middle: Regular,
+    right: Regular
+)
+    ensures |proof|::Identity::<Real>(sum_representative(sum_representative(left, middle), right) as Real, sum_representative(left, sum_representative(middle, right)) as Real)
+{
+    add_assoc_converges(left, middle, right, |nat|::zero());
+    same_class(sum_representative(sum_representative(left, middle), right), sum_representative(left, sum_representative(middle, right)));
+}
+
+public machine add_assoc(
+    left: Real,
+    middle: Real,
+    right: Real
+)
+    ensures |proof|::Identity::<Real>(add(add(left, middle), right), add(left, add(middle, right)))
+{
+    Quotient::induct::<add_assoc_classes>(left, middle, right);
 }
