@@ -1,0 +1,1069 @@
+// Parameter and wide integer bounds over the frozen symbolic arena.
+// Bindings come from the checked value scope. IntTypeRow has no parameter
+// identity, so a zero bit count alone never establishes a width.
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as terms;
+use {lowered_program_names}/proofs/symbolic_arena.omg as arena;
+use {lowered_program_names}/values/values.omg;
+use {system}/virtual_memory/dynamic_buffer.omg as buffer;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// One row per parameter-typed value. The value and its unsigned u64
+// binder are identities in the same checked scope, not term handles.
+public data WidthBinding [copy] {
+    value_id: u32;
+    binder_id: u32;
+}
+
+// Only in-scope hypotheses belong here. A derived equality may transport
+// a literal, but only an axiom may witness an exact cast definition.
+public data WidthFact [copy] {
+    proposition: u32;
+    axiom: bool8;
+}
+
+public data CastBinding [copy] {
+    scalar: u32;
+    definition: u32;
+    equality: u32;
+}
+
+machine binding(
+    bindings: @[WidthBinding],
+    value_id: u32,
+    position: u64
+) -> u32
+    requires position <= bindings.length
+    terminates by bindings.length - position
+    reaches none
+{
+    transition {
+        position == bindings.length -> 0u32,
+        bindings[position].value_id == value_id -> bindings[position].binder_id,
+        _ -> binding(bindings, value_id, position + 1u64)
+    }
+}
+
+machine is_width_binder(
+    bindings: @[WidthBinding],
+    candidate: u32,
+    position: u64
+) -> bool8
+    requires position <= bindings.length
+    terminates by bindings.length - position
+    reaches none
+{
+    transition {
+        position == bindings.length -> false,
+        bindings[position].binder_id == candidate && candidate != 0u32 && bindings[position].value_id != 0u32 -> true,
+        _ -> is_width_binder(bindings, candidate, position + 1u64)
+    }
+}
+
+machine scalar_matches(
+    table: @|arena|::SymbolicPropArena,
+    scalar: |arena|::ScalarTermNode,
+    integer: u32
+) -> bool8
+    reaches none
+{
+    let actual: |arena|::ScalarTypeLookup = |arena|::symbolic_arena_get_scalar_type(table, scalar.b);
+    let expected: |arena|::IntTypeLookup = |arena|::symbolic_arena_get_int_type(table, integer);
+    scalar.kind == |terms|::SCALAR_KIND_VALUE && actual.found && expected.found && actual.row.kind == |values|::SCALAR_TYPE_INTEGER && actual.row.int_bits == expected.row.bits
+        && actual.row.int_sign == expected.row.sign && actual.row.int_carrier == expected.row.carrier
+}
+
+machine literal_type(
+    table: @|arena|::SymbolicPropArena,
+    scalar: |arena|::ScalarTermNode
+) -> u32
+    reaches none
+{
+    let cold: |arena|::ScalarColdLookup = |arena|::symbolic_arena_get_scalar_cold(table, scalar.a);
+    transition {
+        scalar.kind == |terms|::SCALAR_KIND_INTEGER -> scalar.a,
+        scalar.kind == |terms|::SCALAR_KIND_WIDE_INTEGER && cold.found -> cold.row.secondary_id,
+        _ -> 0u32
+    }
+}
+
+machine literal_equality(
+    table: @|arena|::SymbolicPropArena,
+    facts: @[WidthFact],
+    operand: u32,
+    literal: u32,
+    position: u64
+) -> u32
+    requires position <= facts.length
+    terminates by facts.length - position
+    reaches none
+{
+    let outcome: u32 = match position < facts.length {
+        false -> 0u32,
+        true -> {
+            let relation: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(table, facts[position].proposition);
+            match relation.found && relation.node.kind == |arena|::PROP_NODE_EQUAL && relation.node.a == operand && relation.node.b == literal {
+                true -> facts[position].proposition,
+                false -> literal_equality(table, facts, operand, literal, position + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+public machine rebind_cast_literal(
+    table: @|arena|::SymbolicPropArena,
+    facts: @[WidthFact],
+    source_type: u32,
+    target_type: u32,
+    literal: u32
+) -> CastBinding
+    reaches none
+{
+    find_cast_literal(table, facts, source_type, target_type, literal, 0u64)
+}
+
+machine find_cast_literal(
+    table: @|arena|::SymbolicPropArena,
+    facts: @[WidthFact],
+    source_type: u32,
+    target_type: u32,
+    literal: u32,
+    position: u64
+) -> CastBinding
+    requires position <= facts.length
+    terminates by facts.length - position
+    reaches none
+{
+    let missing: CastBinding = CastBinding { scalar: 0u32, definition: 0u32, equality: 0u32 };
+    let outcome: CastBinding = match position < facts.length {
+        false -> missing,
+        true -> {
+            let relation: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(table, facts[position].proposition);
+            let subject: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(table, relation.node.a);
+            let conversion: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(table, relation.node.b);
+            let operand: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(table, conversion.node.a);
+            let constant: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(table, literal);
+            let matches: bool8 = relation.found && relation.node.kind == |arena|::PROP_NODE_EQUAL && subject.found && scalar_matches(
+                table,
+                subject.node,
+                target_type
+            ) && conversion.found && conversion.node.kind == |terms|::SCALAR_KIND_INTEGER_EXACT_CAST && conversion.node.b == source_type && conversion.node.aux == target_type
+                && operand.found && constant.found && source_type != 0u32 && literal_type(table, constant.node) == source_type;
+            let equality: u32 = match matches && scalar_matches(table, operand.node, source_type) {
+                true -> literal_equality(table, facts, conversion.node.a, literal, 0u64),
+                false -> 0u32
+            };
+            match matches && (conversion.node.a == literal || equality != 0u32) {
+                true -> CastBinding {
+                        scalar: relation.node.a,
+                        definition: facts[position].proposition,
+                        equality: equality
+                    },
+                false -> find_cast_literal(table, facts, source_type, target_type, literal, position + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine is_one(
+    node: |arena|::MathTermNode
+) -> bool8
+    reaches none
+{
+    node.kind == |terms|::MATH_KIND_LITERAL && node.flags == |arena|::MATH_LIT_INLINE && node.a == 1u32 && node.b == 0u32 && node.sign_flag == 0u8
+}
+
+machine binder_type(
+    table: @|arena|::SymbolicPropArena,
+    integer: u32
+) -> bool8
+    reaches none
+{
+    let lookup: |arena|::IntTypeLookup = |arena|::symbolic_arena_get_int_type(table, integer);
+    lookup.found && lookup.row.carrier == |values|::INT_CARRIER_FIXED && lookup.row.sign == |values|::SYMBOLIC_INT_SIGN_UNSIGNED && lookup.row.bits == 64u16
+}
+
+data Power [copy] {
+    valid: bool8;
+    binder: u32;
+    exponent: u64;
+}
+
+machine magnitude(
+    low: u32,
+    high: u32
+) -> u64
+    reaches none
+{
+    (low as u64) | ((high as u64) *| 4294967296u64)
+}
+
+machine width_exponent(
+    table: @|arena|::SymbolicPropArena,
+    bindings: @[WidthBinding],
+    count: u32
+) -> Power
+    reaches none
+{
+    let exponent: |arena|::MathNodeLookup = |arena|::symbolic_arena_get_math(table, count);
+    let reduced: bool8 = exponent.node.kind == |terms|::MATH_KIND_SUBTRACT;
+    let base: |arena|::MathNodeLookup = |arena|::symbolic_arena_get_math(table, exponent.node.a);
+    let step: |arena|::MathNodeLookup = |arena|::symbolic_arena_get_math(table, exponent.node.b);
+    let width: |arena|::MathTermNode = match reduced {
+        true -> base.node,
+        false -> exponent.node
+    };
+    let fixed: bool8 = exponent.found && width.kind == |terms|::MATH_KIND_LITERAL && !reduced && width.sign_flag == 0u8 && width.flags == |arena|::MATH_LIT_INLINE;
+    let symbolic: bool8 = exponent.found && (!reduced || (base.found && step.found && is_one(step.node))) && width.kind == |terms|::MATH_KIND_VALUE
+        && binder_type(table, width.a) && is_width_binder(bindings, width.b, 0u64);
+    let outcome: Power = match fixed {
+        true -> Power {
+                valid: true,
+                binder: 0u32,
+                exponent: magnitude(width.a, width.b)
+            },
+        false ->
+            Power {
+                valid: symbolic,
+                binder: width.b,
+                exponent: match reduced {
+                    true -> 1u64,
+                    false -> 0u64
+                }
+            }
+    };
+    outcome
+}
+
+machine leaf(
+    node: |arena|::MathTermNode
+) -> bool8
+    reaches none
+{
+    node.kind == |terms|::MATH_KIND_VALUE || node.kind == |terms|::MATH_KIND_LITERAL
+}
+
+machine expression(
+    table: @|arena|::SymbolicPropArena,
+    handle: u32
+) -> bool8
+    reaches none
+{
+    let root: |arena|::MathNodeLookup = |arena|::symbolic_arena_get_math(table, handle);
+    let first: |arena|::MathNodeLookup = |arena|::symbolic_arena_get_math(table, root.node.a);
+    let second: |arena|::MathNodeLookup = |arena|::symbolic_arena_get_math(table, root.node.b);
+    root.found && (leaf(root.node) || ((root.node.kind == |terms|::MATH_KIND_ADD || root.node.kind == |terms|::MATH_KIND_SUBTRACT) && first.found
+        && second.found && leaf(first.node) && leaf(second.node)))
+}
+
+// Each entry stands for a literal or the directed endpoint of a typed
+// value, plus the discrete steps accumulated along its proof path.
+data Bound [copy] {
+    integer: u32;
+    value_id: u32;
+    scalar_literal: u32;
+    math_term: u32;
+    steps: u64;
+}
+
+machine empty_bound(
+) -> Bound
+    reaches none
+{
+    Bound {
+        integer: 0u32,
+        value_id: 0u32,
+        scalar_literal: 0u32,
+        math_term: 0u32,
+        steps: 0u64
+    }
+}
+
+machine fact_bound(
+    table: @|arena|::SymbolicPropArena,
+    bindings: @[WidthBinding],
+    facts: @[WidthFact],
+    fact: WidthFact,
+    subject: Bound,
+    upper: bool8,
+    depth: u64
+) -> Bound
+    reaches none
+{
+    let relation: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(table, fact.proposition);
+    let equality: bool8 = relation.node.kind == |arena|::PROP_NODE_EQUAL;
+    let strict: bool8 = relation.node.kind == |arena|::PROP_NODE_LESS_THAN;
+    let forward: bool8 = upper || equality;
+    let subject_id: u32 = match forward {
+        true -> relation.node.a,
+        false -> relation.node.b
+    };
+    let other_id: u32 = match forward {
+        true -> relation.node.b,
+        false -> relation.node.a
+    };
+    let current: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(table, subject_id);
+    let other: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(table, other_id);
+    let integer: u32 = subject.integer;
+    let valid: bool8 = relation.found && current.found && other.found && subject_id != other_id && scalar_matches(table, current.node, integer)
+        && current.node.a == subject.value_id && (equality || strict || relation.node.kind == |arena|::PROP_NODE_LESS_OR_EQUAL);
+    let steps: u64 = match strict {
+        true -> subject.steps +| 1u64,
+        false -> subject.steps
+    };
+    let conversion: bool8 = other.node.kind == |terms|::SCALAR_KIND_INTEGER_EXACT_CAST && other.node.aux == integer;
+    let operand: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(table, other.node.a);
+    let missing: Bound = empty_bound();
+    let result_bound: Bound = match {
+        !valid -> missing,
+        literal_type(table, other.node) == integer -> Bound {
+                integer: 0u32,
+                value_id: 0u32,
+                scalar_literal: other_id,
+                math_term: 0u32,
+                steps: steps
+            },
+        equality && conversion && depth > 0u64 && fact.axiom && operand.found && scalar_matches(table, operand.node, other.node.b) ->
+            Bound {
+                integer: other.node.b,
+                value_id: operand.node.a,
+                scalar_literal: 0u32,
+                math_term: 0u32,
+                steps: steps
+            },
+        equality -> missing,
+        scalar_matches(table, other.node, integer) && binding(bindings, other.node.a, 0u64) == binding(bindings, subject.value_id, 0u64) ->
+            Bound {
+                integer: integer,
+                value_id: other.node.a,
+                scalar_literal: 0u32,
+                math_term: 0u32,
+                steps: steps
+            },
+        conversion -> {
+            let rebound: CastBinding = rebind_cast_literal(table, facts, other.node.b, integer, other.node.a);
+            let cast_value: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(table, rebound.scalar);
+            match cast_value.found && binding(bindings, cast_value.node.a, 0u64) == binding(bindings, subject.value_id, 0u64) {
+                true -> Bound {
+                        integer: integer,
+                        value_id: cast_value.node.a,
+                        scalar_literal: 0u32,
+                        math_term: 0u32,
+                        steps: steps
+                    },
+                false -> missing
+            }
+        },
+        _ -> missing
+    };
+    result_bound
+}
+
+// Breadth first expansion keeps the Rust depth limit of two. At depth
+// zero an order may still use the other value's carrier.
+machine extend_bounds(
+    table: @|arena|::SymbolicPropArena,
+    bindings: @[WidthBinding],
+    facts: @[WidthFact],
+    upper: bool8,
+    depth: u64,
+    bounds: @mutable |buffer|::DynamicBuffer<Bound>,
+    position: u64,
+    end: u64,
+    fact_index: u64
+) -> bool8
+    requires position <= end
+    requires fact_index <= facts.length
+    terminates by (end - position, facts.length - fact_index)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let rows: @[Bound] = |buffer|::as_slice::<Bound>(@$bounds);
+    let outcome: bool8 = match {
+        position == end -> true,
+        position >= rows.length -> false,
+        fact_index == facts.length || rows[position].value_id == 0u32 -> extend_bounds(table, bindings, facts, upper, depth, bounds, position + 1u64, end, 0u64),
+        _ -> {
+            let next: Bound = fact_bound(table, bindings, facts, facts[fact_index], rows[position], upper, depth);
+            let saved: bool8 = next.value_id == 0u32 && next.scalar_literal == 0u32 || |buffer|::push_in_place::<Bound>(bounds, next);
+            match saved {
+                false -> false,
+                true -> extend_bounds(table, bindings, facts, upper, depth, bounds, position, end, fact_index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine operand_bounds(
+    table: @|arena|::SymbolicPropArena,
+    bindings: @[WidthBinding],
+    facts: @[WidthFact],
+    bounds: @mutable |buffer|::DynamicBuffer<Bound>,
+    handle: u32,
+    upper: bool8
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let operand: |arena|::MathNodeLookup = |arena|::symbolic_arena_get_math(table, handle);
+    let start: u64 = bounds.length;
+    let integer: |arena|::IntTypeLookup = |arena|::symbolic_arena_get_int_type(table, operand.node.a);
+    let valid_value: bool8 = operand.node.kind != |terms|::MATH_KIND_VALUE || (integer.found && (integer.row.carrier != |values|::INT_CARRIER_FIXED
+        || ((integer.row.bits == 0u16) == (binding(bindings, operand.node.b, 0u64) != 0u32))));
+    let seed: Bound = match operand.node.kind == |terms|::MATH_KIND_VALUE {
+        true -> Bound {
+                integer: operand.node.a,
+                value_id: operand.node.b,
+                scalar_literal: 0u32,
+                math_term: 0u32,
+                steps: 0u64
+            },
+        false -> Bound {
+                integer: 0u32,
+                value_id: 0u32,
+                scalar_literal: 0u32,
+                math_term: handle,
+                steps: 0u64
+            }
+    };
+    let saved: bool8 = operand.found && valid_value && |buffer|::push_in_place::<Bound>(bounds, seed);
+    let first_end: u64 = bounds.length;
+    let first_ok: bool8 = saved && start <= first_end && extend_bounds(table, bindings, facts, upper, 2u64, bounds, start, first_end, 0u64);
+    let second_end: u64 = bounds.length;
+    let second_ok: bool8 = first_ok && first_end <= second_end && extend_bounds(table, bindings, facts, upper, 1u64, bounds, first_end, second_end, 0u64);
+    let third_end: u64 = bounds.length;
+    second_ok && second_end <= third_end && extend_bounds(table, bindings, facts, upper, 0u64, bounds, second_end, third_end, 0u64)
+}
+
+// A sparse signed binary sum represents high - low. Equal symbolic
+// powers cancel by binder and reduction. Concrete powers carry exactly,
+// including 2^128 and larger, without materializing a shifted host word.
+data Digit [copy] {
+    binder: u32;
+    exponent: u64;
+    negative: bool8;
+    active: bool8;
+}
+
+machine combine(
+    digits: @mutable [Digit],
+    position: u64,
+    incoming: Digit,
+    remaining: u64
+) -> Digit
+    requires position <= digits.length
+    terminates by (remaining, digits.length - position)
+    reaches none
+{
+    let outcome: Digit = match position == digits.length {
+        true -> incoming,
+        false -> {
+            let previous: Digit = digits[position];
+            match {
+                !previous.active || previous.binder != incoming.binder || previous.exponent != incoming.exponent || (previous.binder != 0u32 && previous.negative == incoming.negative) ->
+                    combine(digits, position + 1u64, incoming, remaining),
+                previous.negative != incoming.negative -> {
+                    digits[position].active = false;
+                    Digit { binder: 0u32, exponent: 0u64, negative: false, active: false }
+                },
+                remaining > 0u64 && incoming.exponent < 18446744073709551615u64 -> {
+                    digits[position].active = false;
+                    combine(
+                        digits,
+                        0u64,
+                        Digit {
+                            binder: 0u32,
+                            exponent: incoming.exponent + 1u64,
+                            negative: incoming.negative,
+                            active: true
+                        },
+                        remaining - 1u64
+                    )
+                },
+                _ -> Digit { binder: 0u32, exponent: 0u64, negative: true, active: false }
+            }
+        }
+    };
+    outcome
+}
+
+machine add_power(
+    digits: @mutable |buffer|::DynamicBuffer<Digit>,
+    binder: u32,
+    exponent: u64,
+    negative: bool8
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let count: u64 = digits.length;
+    let combined: Digit = combine(
+        |buffer|::as_mut_slice::<Digit>(digits),
+        0u64,
+        Digit {
+            binder: binder,
+            exponent: exponent,
+            negative: negative,
+            active: true
+        },
+        count
+    );
+    transition combined.active {
+        true -> |buffer|::push_in_place::<Digit>(digits, combined),
+        false -> !combined.negative
+    }
+}
+
+machine add_word(
+    digits: @mutable |buffer|::DynamicBuffer<Digit>,
+    word: u64,
+    offset: u64,
+    negative: bool8,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match {
+        word == 0u64 -> true,
+        remaining == 0u64 -> false,
+        _ -> {
+            let saved: bool8 = (word & 1u64) == 0u64 || add_power(digits, 0u32, offset, negative);
+            match saved {
+                true -> add_word(digits, word >> 1u64, offset +| 1u64, negative, remaining - 1u64),
+                false -> false
+            }
+        }
+    };
+    outcome
+}
+
+machine add_limbs(
+    table: @|arena|::SymbolicPropArena,
+    digits: @mutable |buffer|::DynamicBuffer<Digit>,
+    row: |arena|::WideIntRow,
+    position: u32,
+    negative: bool8
+) -> bool8
+    requires position <= row.limb_len
+    terminates by row.limb_len - position
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match position < row.limb_len {
+        false -> true,
+        true -> {
+            let limb: |arena|::U64ValueLookup = |arena|::symbolic_arena_wide_limb_at(table, row, position);
+            let saved: bool8 = limb.found && add_word(digits, limb.value, (position as u64) *| 64u64, negative, 64u64);
+            match saved {
+                false -> false,
+                true -> add_limbs(table, digits, row, position + 1u32, negative)
+            }
+        }
+    };
+    outcome
+}
+
+machine add_wide(
+    table: @|arena|::SymbolicPropArena,
+    digits: @mutable |buffer|::DynamicBuffer<Digit>,
+    wide_id: u32,
+    negative: bool8
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let wide: |arena|::WideIntLookup = |arena|::symbolic_arena_get_wide_int(table, wide_id);
+    wide.found && wide.row.limb_len != 0u32 && add_limbs(table, digits, wide.row, 0u32, negative != wide.row.is_negative)
+}
+
+machine carrier_endpoint(
+    table: @|arena|::SymbolicPropArena,
+    bindings: @[WidthBinding],
+    digits: @mutable |buffer|::DynamicBuffer<Digit>,
+    bound: Bound,
+    upper: bool8
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let integer: |arena|::IntTypeLookup = |arena|::symbolic_arena_get_int_type(table, bound.integer);
+    let signed: bool8 = integer.row.sign == |values|::SYMBOLIC_INT_SIGN_SIGNED;
+    let binder: u32 = binding(bindings, bound.value_id, 0u64);
+    let reduction: u64 = match signed {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let exponent: u64 = match binder != 0u32 {
+        true -> reduction,
+        false -> (integer.row.bits as u64) -| reduction
+    };
+    let valid: bool8 = integer.found && integer.row.carrier == |values|::INT_CARRIER_FIXED && (signed || integer.row.sign == |values|::SYMBOLIC_INT_SIGN_UNSIGNED)
+        && ((binder != 0u32) == (integer.row.bits == 0u16));
+    // The upper endpoint is subtracted from the goal, the lower added.
+    valid && ((!upper && !signed) || add_power(digits, binder, exponent, true)) && (!upper || add_power(digits, 0u32, 0u64, false))
+}
+
+machine add_bound(
+    table: @|arena|::SymbolicPropArena,
+    bindings: @[WidthBinding],
+    digits: @mutable |buffer|::DynamicBuffer<Digit>,
+    bound: Bound,
+    upper: bool8
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let scalar: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(table, bound.scalar_literal);
+    let term: |arena|::MathNodeLookup = |arena|::symbolic_arena_get_math(table, bound.math_term);
+    let saved: bool8 = match {
+        bound.value_id != 0u32 -> carrier_endpoint(table, bindings, digits, bound, upper),
+        scalar.found && scalar.node.kind == |terms|::SCALAR_KIND_INTEGER ->
+            add_word(digits, magnitude(scalar.node.b, scalar.node.aux), 0u64, upper != (scalar.node.flags != 0u16), 64u64),
+        scalar.found && scalar.node.kind == |terms|::SCALAR_KIND_WIDE_INTEGER -> {
+            let cold: |arena|::ScalarColdLookup = |arena|::symbolic_arena_get_scalar_cold(table, scalar.node.a);
+            cold.found && cold.row.primary_id < 4294967295u64 && add_wide(table, digits, (cold.row.primary_id as u32) + 1u32, upper)
+        },
+        term.found && term.node.kind == |terms|::MATH_KIND_LITERAL && term.node.flags == |arena|::MATH_LIT_INLINE ->
+            add_word(digits, magnitude(term.node.a, term.node.b), 0u64, upper != (term.node.sign_flag != 0u8), 64u64),
+        term.found && term.node.kind == |terms|::MATH_KIND_LITERAL && term.node.flags == |arena|::MATH_LIT_WIDE -> add_wide(table, digits, term.node.a, upper),
+        term.found && term.node.kind == |terms|::MATH_KIND_SHIFT_LEFT -> {
+            let base: |arena|::MathNodeLookup = |arena|::symbolic_arena_get_math(table, term.node.a);
+            let power: Power = width_exponent(table, bindings, term.node.b);
+            base.found && is_one(base.node) && power.valid && add_power(digits, power.binder, power.exponent, upper)
+        },
+        _ -> false
+    };
+    // Both strict directions increase the slack by one.
+    saved && add_word(digits, bound.steps, 0u64, false, 64u64)
+}
+
+data LowerBound [copy] {
+    found: bool8;
+    least: u64;
+}
+
+// The unreduced binder has the u64 carrier floor of zero. N - 1
+// needs a separate positive lower bound before the discrete step.
+// Facts include any literal bounds already established by the caller.
+machine power_order(
+    table: @|arena|::SymbolicPropArena,
+    facts: @[WidthFact],
+    binder: u32,
+    reduction: u64,
+    position: u64,
+    best: LowerBound
+) -> LowerBound
+    requires position <= facts.length
+    terminates by facts.length - position
+    reaches none
+{
+    let outcome: LowerBound = match position < facts.length {
+        false -> best,
+        true -> {
+            let relation: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(table, facts[position].proposition);
+            let equality: bool8 = relation.node.kind == |arena|::PROP_NODE_EQUAL;
+            let strict: bool8 = relation.node.kind == |arena|::PROP_NODE_LESS_THAN;
+            let left: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(table, relation.node.a);
+            let right: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(table, relation.node.b);
+            let reversed: bool8 = equality && left.node.kind == |terms|::SCALAR_KIND_VALUE;
+            let literal: |arena|::ScalarTermNode = match reversed {
+                true -> right.node,
+                false -> left.node
+            };
+            let width: |arena|::ScalarTermNode = match reversed {
+                true -> left.node,
+                false -> right.node
+            };
+            let scalar_bound: bool8 = relation.found && (strict || equality || relation.node.kind == |arena|::PROP_NODE_LESS_OR_EQUAL) && left.found
+                && right.found && literal.kind == |terms|::SCALAR_KIND_INTEGER && literal.flags == 0u16 && binder_type(table, literal.a) && scalar_matches(
+                table,
+                width,
+                literal.a
+            ) && width.a == binder;
+            let math_left: |arena|::MathNodeLookup = |arena|::symbolic_arena_get_math(table, relation.node.a);
+            let math_right: |arena|::MathNodeLookup = |arena|::symbolic_arena_get_math(table, relation.node.b);
+            let constant: |arena|::MathTermNode = match math_left.node.kind == |terms|::MATH_KIND_LITERAL {
+                true -> math_left.node,
+                false -> math_right.node
+            };
+            let subject: |arena|::MathTermNode = match math_left.node.kind == |terms|::MATH_KIND_LITERAL {
+                true -> math_right.node,
+                false -> math_left.node
+            };
+            let math_bound: bool8 = relation.found && relation.node.kind == |arena|::PROP_NODE_MATH_EQUAL && math_left.found && math_right.found
+                && constant.kind == |terms|::MATH_KIND_LITERAL && constant.flags == |arena|::MATH_LIT_INLINE && constant.sign_flag == 0u8 && subject.kind == |terms|::MATH_KIND_VALUE
+                && subject.b == binder && binder_type(table, subject.a);
+            let valid: bool8 = scalar_bound || math_bound;
+            let raw: u64 = match math_bound {
+                true -> magnitude(constant.a, constant.b),
+                false -> magnitude(literal.b, literal.aux)
+            };
+            let least: u64 = match strict {
+                true -> raw +| 1u64,
+                false -> raw
+            };
+            let next: LowerBound = match valid && (!strict || raw < 18446744073709551615u64) && least >= reduction && (!best.found || least -| reduction > best.least) {
+                true -> LowerBound { found: true, least: least -| reduction },
+                false -> best
+            };
+            power_order(table, facts, binder, reduction, position + 1u64, next)
+        }
+    };
+    outcome
+}
+
+// Ring cancellation must leave either a constant or a single positive
+// symbolic power. Substituting its least power is the translated order.
+machine residual(
+    digits: @[Digit],
+    position: u64,
+    pending: Digit
+) -> Digit
+    requires position <= digits.length
+    terminates by digits.length - position
+    reaches none
+{
+    transition {
+        position == digits.length -> pending,
+        !digits[position].active || digits[position].binder == 0u32 -> residual(digits, position + 1u64, pending),
+        pending.active || digits[position].negative -> Digit { active: true, binder: 0u32, negative: true, exponent: 0u64 },
+        _ -> residual(digits, position + 1u64, digits[position])
+    }
+}
+
+machine nonnegative(
+    digits: @[Digit],
+    position: u64,
+    leading: Digit
+) -> bool8
+    requires position <= digits.length
+    terminates by digits.length - position
+    reaches none
+{
+    let outcome: bool8 = match position < digits.length {
+        false -> !leading.negative,
+        true -> {
+            let candidate: Digit = digits[position];
+            let next: Digit = match candidate.active && candidate.binder == 0u32 && (!leading.active || candidate.exponent > leading.exponent) {
+                true -> candidate,
+                false -> leading
+            };
+            nonnegative(digits, position + 1u64, next)
+        }
+    };
+    outcome
+}
+
+machine width_order(
+    table: @|arena|::SymbolicPropArena,
+    facts: @[WidthFact],
+    digits: @mutable |buffer|::DynamicBuffer<Digit>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let empty: Digit = Digit { active: false, binder: 0u32, negative: false, exponent: 0u64 };
+    let power: Digit = residual(|buffer|::as_slice::<Digit>(@$digits), 0u64, empty);
+    let ready: bool8 = match {
+        !power.active -> true,
+        power.negative -> false,
+        _ -> {
+            let lower: LowerBound = power_order(table, facts, power.binder, power.exponent, 0u64, LowerBound { found: power.exponent == 0u64, least: 0u64 });
+            lower.found && add_power(digits, 0u32, lower.least, false)
+        }
+    };
+    ready && nonnegative(|buffer|::as_slice::<Digit>(@$digits), 0u64, empty)
+}
+
+data Pending [copy] {
+    handle: u32;
+    negative: bool8;
+}
+
+machine mentions_leaf(
+    table: @|arena|::SymbolicPropArena,
+    bindings: @[WidthBinding],
+    node: |arena|::MathTermNode
+) -> bool8
+    reaches none
+{
+    let integer: |arena|::IntTypeLookup = |arena|::symbolic_arena_get_int_type(table, node.a);
+    let scalar: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(table, node.a);
+    let descriptor: |arena|::ScalarTypeLookup = |arena|::symbolic_arena_get_scalar_type(table, scalar.node.b);
+    let outcome: bool8 = match {
+        node.kind == |terms|::MATH_KIND_VALUE ->
+            integer.found && integer.row.carrier == |values|::INT_CARRIER_FIXED && (integer.row.bits > 128u16 || (integer.row.bits == 0u16 && binding(
+                bindings,
+                node.b,
+                0u64
+            ) != 0u32)),
+        node.kind == |terms|::MATH_KIND_EMBED && scalar.found && scalar.node.kind == |terms|::SCALAR_KIND_VALUE ->
+            descriptor.found && descriptor.row.kind == |values|::SCALAR_TYPE_INTEGER && descriptor.row.int_carrier == |values|::INT_CARRIER_FIXED
+                && (descriptor.row.int_bits > 128u16 || (descriptor.row.int_bits == 0u16 && binding(bindings, scalar.node.a, 0u64) != 0u32)),
+        _ -> false
+    };
+    outcome
+}
+
+// Coverage visits all math operands. Endpoint normalization distributes
+// signs only through addition and subtraction and preserves powers.
+machine walk_terms(
+    table: @|arena|::SymbolicPropArena,
+    bindings: @[WidthBinding],
+    pending: @mutable |buffer|::DynamicBuffer<Pending>,
+    digits: @mutable |buffer|::DynamicBuffer<Digit>,
+    coverage: bool8,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+    reaches |virtual_memory|::OsPageMemory
+{
+    let rows: @[Pending] = |buffer|::as_slice::<Pending>(@$pending);
+    let outcome: bool8 = match {
+        rows.length == 0u64 -> !coverage,
+        remaining == 0u64 -> false,
+        _ -> {
+            let index: u64 = rows.length - 1u64;
+            let current: Pending = rows[index];
+            |buffer|::truncate::<Pending>(pending, index);
+            let term: |arena|::MathNodeLookup = |arena|::symbolic_arena_get_math(table, current.handle);
+            let kind: u8 = term.node.kind;
+            let base: |arena|::MathNodeLookup = |arena|::symbolic_arena_get_math(table, term.node.a);
+            let power: Power = width_exponent(table, bindings, term.node.b);
+            let mentions: bool8 = coverage && (mentions_leaf(table, bindings, term.node) || (kind == |terms|::MATH_KIND_SHIFT_LEFT && base.found
+                && is_one(base.node) && power.valid && power.binder != 0u32));
+            let binary: bool8 = kind == |terms|::MATH_KIND_ADD || kind == |terms|::MATH_KIND_SUBTRACT || (coverage && kind >= |terms|::MATH_KIND_MULTIPLY
+                && kind <= |terms|::MATH_KIND_REMAINDER);
+            let saved: bool8 = match {
+                !term.found -> false,
+                mentions -> true,
+                binary ->
+                    |buffer|::push_in_place::<Pending>(
+                        pending,
+                        Pending {
+                            handle: term.node.b,
+                            negative: current.negative != (kind == |terms|::MATH_KIND_SUBTRACT)
+                        }
+                    ) && |buffer|::push_in_place::<Pending>(pending, Pending { handle: term.node.a, negative: current.negative }),
+                coverage -> leaf(term.node) || kind == |terms|::MATH_KIND_EMBED,
+                _ ->
+                    add_bound(
+                        table,
+                        bindings,
+                        digits,
+                        Bound {
+                            integer: 0u32,
+                            value_id: 0u32,
+                            scalar_literal: 0u32,
+                            math_term: current.handle,
+                            steps: 0u64
+                        },
+                        current.negative
+                    )
+            };
+            match {
+                !saved -> false,
+                mentions -> true,
+                _ -> walk_terms(table, bindings, pending, digits, coverage, remaining - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine visit(
+    table: @|arena|::SymbolicPropArena,
+    bindings: @[WidthBinding],
+    pending: @mutable |buffer|::DynamicBuffer<Pending>,
+    digits: @mutable |buffer|::DynamicBuffer<Digit>,
+    handle: u32,
+    negative: bool8,
+    coverage: bool8
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |buffer|::clear::<Pending>(pending);
+    |buffer|::push_in_place::<Pending>(pending, Pending { handle: handle, negative: negative }) && walk_terms(
+        table,
+        bindings,
+        pending,
+        digits,
+        coverage,
+        18446744073709551615u64
+    )
+}
+
+machine try_totals(
+    table: @|arena|::SymbolicPropArena,
+    bindings: @[WidthBinding],
+    facts: @[WidthFact],
+    bounds: @[Bound],
+    pending: @mutable |buffer|::DynamicBuffer<Pending>,
+    digits: @mutable |buffer|::DynamicBuffer<Digit>,
+    upper: bool8,
+    subtract: bool8,
+    first: u64,
+    second: u64,
+    endpoint: u64,
+    second_start: u64,
+    endpoint_start: u64
+) -> bool8
+    requires first <= second_start && second_start <= second && second <= endpoint_start && endpoint_start <= endpoint && endpoint <= bounds.length
+    terminates by (second_start - first, endpoint_start - second, bounds.length - endpoint)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match {
+        first == second_start -> false,
+        second == endpoint_start ->
+            try_totals(
+                table,
+                bindings,
+                facts,
+                bounds,
+                pending,
+                digits,
+                upper,
+                subtract,
+                first + 1u64,
+                second_start,
+                endpoint_start,
+                second_start,
+                endpoint_start
+            ),
+        endpoint == bounds.length ->
+            try_totals(table, bindings, facts, bounds, pending, digits, upper, subtract, first, second + 1u64, endpoint_start, second_start, endpoint_start),
+        _ -> {
+            |buffer|::clear::<Digit>(digits);
+            let other: Bound = bounds[endpoint];
+            let ready: bool8 = match other.math_term != 0u32 {
+                true -> visit(table, bindings, pending, digits, other.math_term, !upper, false),
+                false -> add_bound(table, bindings, digits, other, !upper)
+            };
+            let total: bool8 = ready && add_bound(table, bindings, digits, bounds[first], upper) && (bounds[second].integer == 0u32 && bounds[second].math_term == 0u32
+                && bounds[second].scalar_literal == 0u32 || add_bound(table, bindings, digits, bounds[second], upper != subtract));
+            let proved: bool8 = total && width_order(table, facts, digits);
+            match proved {
+                true -> true,
+                false ->
+                    try_totals(table, bindings, facts, bounds, pending, digits, upper, subtract, first, second, endpoint + 1u64, second_start, endpoint_start)
+            }
+        }
+    };
+    outcome
+}
+
+machine directed(
+    table: @|arena|::SymbolicPropArena,
+    bindings: @[WidthBinding],
+    facts: @[WidthFact],
+    bounds: @mutable |buffer|::DynamicBuffer<Bound>,
+    pending: @mutable |buffer|::DynamicBuffer<Pending>,
+    digits: @mutable |buffer|::DynamicBuffer<Digit>,
+    subject: u32,
+    endpoint: u32,
+    upper: bool8
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |buffer|::clear::<Bound>(bounds);
+    let root: |arena|::MathNodeLookup = |arena|::symbolic_arena_get_math(table, subject);
+    let single: bool8 = leaf(root.node);
+    let subtract: bool8 = root.node.kind == |terms|::MATH_KIND_SUBTRACT;
+    let first: u32 = match single {
+        true -> subject,
+        false -> root.node.a
+    };
+    let started: bool8 = expression(table, subject) && operand_bounds(table, bindings, facts, bounds, first, upper);
+    let second_start: u64 = bounds.length;
+    let paired: bool8 = match single {
+        true -> |buffer|::push_in_place::<Bound>(bounds, empty_bound()),
+        false -> operand_bounds(table, bindings, facts, bounds, root.node.b, upper != subtract)
+    };
+    let endpoint_start: u64 = bounds.length;
+    let finished: bool8 = started && paired && operand_bounds(table, bindings, facts, bounds, endpoint, !upper);
+    let rows: @[Bound] = |buffer|::as_slice::<Bound>(@$bounds);
+    finished && second_start <= endpoint_start && endpoint_start <= rows.length && try_totals(
+        table,
+        bindings,
+        facts,
+        rows,
+        pending,
+        digits,
+        upper,
+        subtract,
+        0u64,
+        second_start,
+        endpoint_start,
+        second_start,
+        endpoint_start
+    )
+}
+
+machine covered(
+    table: @|arena|::SymbolicPropArena,
+    bindings: @[WidthBinding],
+    pending: @mutable |buffer|::DynamicBuffer<Pending>,
+    digits: @mutable |buffer|::DynamicBuffer<Digit>,
+    left: u32,
+    right: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    (expression(table, left) || expression(table, right)) && (visit(table, bindings, pending, digits, left, false, true) || visit(
+        table,
+        bindings,
+        pending,
+        digits,
+        right,
+        false,
+        true
+    ))
+}
+
+// Decide a mathematical <= proposition without extending the arena.
+// Each attempt binds exactly one expression and the opposite endpoint.
+public machine width_goal(
+    table: @|arena|::SymbolicPropArena,
+    bindings: @[WidthBinding],
+    facts: @[WidthFact],
+    goal: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let relation: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(table, goal);
+    let left: u32 = relation.node.a;
+    let right: u32 = relation.node.b;
+    let valid: bool8 = relation.found && relation.node.kind == |arena|::PROP_NODE_MATH_LESS_OR_EQUAL;
+    let answer: bool8 = match |buffer|::allocate::<Bound>(0u64) {
+        |buffer|::CreateOutcome::Failed -> false,
+        |buffer|::CreateOutcome::Ok { buffer as initial_bounds } -> {
+            mutable bounds: |buffer|::DynamicBuffer<Bound> = move initial_bounds;
+            let result_bounds: bool8 = match |buffer|::allocate::<Pending>(0u64) {
+                |buffer|::CreateOutcome::Failed -> false,
+                |buffer|::CreateOutcome::Ok { buffer as initial_stack } -> {
+                    mutable pending: |buffer|::DynamicBuffer<Pending> = move initial_stack;
+                    let result_stack: bool8 = match |buffer|::allocate::<Digit>(0u64) {
+                        |buffer|::CreateOutcome::Failed -> false,
+                        |buffer|::CreateOutcome::Ok { buffer as initial_digits } -> {
+                            mutable digits: |buffer|::DynamicBuffer<Digit> = move initial_digits;
+                            let supported: bool8 = valid && covered(table, bindings, @mutable pending, @mutable digits, left, right);
+                            let proved: bool8 = supported && (directed(
+                                table,
+                                bindings,
+                                facts,
+                                @mutable bounds,
+                                @mutable pending,
+                                @mutable digits,
+                                left,
+                                right,
+                                true
+                            ) || directed(table, bindings, facts, @mutable bounds, @mutable pending, @mutable digits, right, left, false));
+                            |buffer|::release::<Digit>(move digits);
+                            proved
+                        }
+                    };
+                    |buffer|::release::<Pending>(move pending);
+                    result_stack
+                }
+            };
+            |buffer|::release::<Bound>(move bounds);
+            result_bounds
+        }
+    };
+    answer
+}

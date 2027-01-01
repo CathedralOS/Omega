@@ -1,0 +1,280 @@
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as terms;
+use {lowered_program_names}/proofs/symbolic_arena.omg as arena;
+use {lowered_program_names}/values/values.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use widths.omg;
+
+public trait WidthTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine check(
+    condition: bool8
+)
+    reaches none
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine integer_type(
+    table: @mutable |arena|::SymbolicPropArena,
+    bits: u16,
+    sign: u8
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |arena|::symbolic_arena_intern_int_type(table, |arena|::IntTypeRow { carrier: |values|::INT_CARRIER_FIXED, sign: sign, bits: bits })
+}
+
+machine scalar_type(
+    table: @mutable |arena|::SymbolicPropArena,
+    bits: u16
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |arena|::symbolic_arena_intern_scalar_type(
+        table,
+        |arena|::ScalarTypeRow {
+            kind: |values|::SCALAR_TYPE_INTEGER,
+            int_carrier: |values|::INT_CARRIER_FIXED,
+            int_sign: |values|::SYMBOLIC_INT_SIGN_UNSIGNED,
+            float_format: 0u8,
+            int_bits: bits,
+            callable_contract_id: 0u64
+        }
+    )
+}
+
+machine expect(
+    table: @mutable |arena|::SymbolicPropArena,
+    bindings: @[|widths|::WidthBinding],
+    facts: @[|widths|::WidthFact],
+    left: u32,
+    right: u32,
+    expected: bool8
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let goal: u32 = |arena|::symbolic_arena_intern_math_relation(table, |arena|::PROP_NODE_MATH_LESS_OR_EQUAL, left, right);
+    check(goal != 0u32);
+    check(|widths|::width_goal(@$table, bindings, facts, goal) == expected);
+}
+
+machine fact(
+    proposition: u32
+) -> |widths|::WidthFact
+    reaches none
+{
+    |widths|::WidthFact { proposition: proposition, axiom: true }
+}
+
+machine carrier_twins(
+    table: @mutable |arena|::SymbolicPropArena
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let unsigned: u32 = integer_type(table, 0u16, |values|::SYMBOLIC_INT_SIGN_UNSIGNED);
+    let signed: u32 = integer_type(table, 0u16, |values|::SYMBOLIC_INT_SIGN_SIGNED);
+    let binder_type: u32 = integer_type(table, 64u16, |values|::SYMBOLIC_INT_SIGN_UNSIGNED);
+    let binder_scalar: u32 = scalar_type(table, 64u16);
+    let bindings: [|widths|::WidthBinding; 2] = [
+        |widths|::WidthBinding { value_id: 1u32, binder_id: 3u32 },
+        |widths|::WidthBinding { value_id: 2u32, binder_id: 3u32 }
+    ];
+    let empty: [|widths|::WidthFact; 0] = [];
+    let natural: u32 = |arena|::symbolic_arena_intern_math_value(table, unsigned, 1u32);
+    let integer: u32 = |arena|::symbolic_arena_intern_math_value(table, signed, 2u32);
+    let width: u32 = |arena|::symbolic_arena_intern_math_value(table, binder_type, 3u32);
+    let ordinary: u32 = |arena|::symbolic_arena_intern_math_value(table, binder_type, 4u32);
+    let zero: u32 = |arena|::symbolic_arena_intern_math_literal_inline(table, 0u64, false);
+    let one: u32 = |arena|::symbolic_arena_intern_math_literal_inline(table, 1u64, false);
+    let two: u32 = |arena|::symbolic_arena_intern_math_literal_inline(table, 2u64, false);
+    let reduced: u32 = |arena|::symbolic_arena_intern_math_binary(table, |terms|::MATH_KIND_SUBTRACT, width, one);
+    let power: u32 = |arena|::symbolic_arena_intern_math_binary(table, |terms|::MATH_KIND_SHIFT_LEFT, one, width);
+    let half: u32 = |arena|::symbolic_arena_intern_math_binary(table, |terms|::MATH_KIND_SHIFT_LEFT, one, reduced);
+    let maximum: u32 = |arena|::symbolic_arena_intern_math_binary(table, |terms|::MATH_KIND_SUBTRACT, power, one);
+    let minimum: u32 = |arena|::symbolic_arena_intern_math_binary(table, |terms|::MATH_KIND_SUBTRACT, zero, half);
+    let smaller: u32 = |arena|::symbolic_arena_intern_math_binary(table, |terms|::MATH_KIND_SUBTRACT, power, two);
+    let larger: u32 = |arena|::symbolic_arena_intern_math_binary(table, |terms|::MATH_KIND_ADD, minimum, one);
+    expect(table, @bindings[..], @empty[..], natural, maximum, true);
+    expect(table, @bindings[..], @empty[..], natural, smaller, false);
+    expect(table, @bindings[..], @empty[..], minimum, integer, true);
+    expect(table, @bindings[..], @empty[..], larger, integer, false);
+    let increment: u32 = |arena|::symbolic_arena_intern_math_binary(table, |terms|::MATH_KIND_ADD, natural, one);
+    expect(table, @bindings[..], @empty[..], increment, power, true);
+    expect(table, @bindings[..], @empty[..], increment, maximum, false);
+    let decrement: u32 = |arena|::symbolic_arena_intern_math_binary(table, |terms|::MATH_KIND_SUBTRACT, natural, one);
+    expect(table, @bindings[..], @empty[..], zero, natural, true);
+    expect(table, @bindings[..], @empty[..], zero, decrement, false);
+    let scalar_width: u32 = |arena|::symbolic_arena_intern_scalar_value(table, 3u32, binder_scalar);
+    let scalar_two: u32 = |arena|::symbolic_arena_intern_scalar_int(table, binder_type, 2u64, false);
+    let lower: u32 = |arena|::symbolic_arena_intern_scalar_relation(table, |arena|::PROP_NODE_LESS_OR_EQUAL, scalar_two, scalar_width);
+    let strict: u32 = |arena|::symbolic_arena_intern_scalar_relation(table, |arena|::PROP_NODE_LESS_THAN, scalar_two, scalar_width);
+    let weak_facts: [|widths|::WidthFact; 1] = [fact(lower)];
+    let strict_facts: [|widths|::WidthFact; 1] = [fact(strict)];
+    let four: u32 = |arena|::symbolic_arena_intern_math_literal_inline(table, 4u64, false);
+    let five: u32 = |arena|::symbolic_arena_intern_math_literal_inline(table, 5u64, false);
+    expect(table, @bindings[..], @weak_facts[..], four, power, true);
+    expect(table, @bindings[..], @weak_facts[..], five, power, false);
+    expect(table, @bindings[..], @strict_facts[..], four, half, true);
+    expect(table, @bindings[..], @weak_facts[..], four, half, false);
+    expect(table, @bindings[..], @empty[..], one, half, false);
+    expect(table, @bindings[..], @empty[..], one, power, true);
+    expect(table, @bindings[..], @empty[..], two, power, false);
+    let equality: u32 = |arena|::symbolic_arena_intern_math_relation(table, |arena|::PROP_NODE_MATH_EQUAL, two, width);
+    let bound: [|widths|::WidthFact; 1] = [fact(equality)];
+    expect(table, @bindings[..], @bound[..], four, power, true);
+    expect(table, @bindings[..], @bound[..], five, power, false);
+    let unrelated: u32 = |arena|::symbolic_arena_intern_math_binary(table, |terms|::MATH_KIND_SHIFT_LEFT, one, ordinary);
+    let wrong_base: u32 = |arena|::symbolic_arena_intern_math_binary(table, |terms|::MATH_KIND_SHIFT_LEFT, two, width);
+    expect(table, @bindings[..], @strict_facts[..], four, unrelated, false);
+    expect(table, @bindings[..], @strict_facts[..], four, wrong_base, false);
+    let other_bindings: [|widths|::WidthBinding; 2] = [
+        |widths|::WidthBinding { value_id: 1u32, binder_id: 4u32 },
+        |widths|::WidthBinding { value_id: 2u32, binder_id: 3u32 }
+    ];
+    expect(table, @other_bindings[..], @strict_facts[..], natural, maximum, false);
+    let missing_binding: [|widths|::WidthBinding; 1] = [|widths|::WidthBinding { value_id: 2u32, binder_id: 3u32 }];
+    expect(table, @missing_binding[..], @strict_facts[..], natural, maximum, false);
+    let product: u32 = |arena|::symbolic_arena_intern_math_binary(table, |terms|::MATH_KIND_MULTIPLY, natural, one);
+    expect(table, @bindings[..], @strict_facts[..], product, maximum, false);
+    let wrong_relation: u32 = |arena|::symbolic_arena_intern_math_relation(table, |arena|::PROP_NODE_MATH_LESS_THAN, natural, maximum);
+    check(!|widths|::width_goal(@$table, @bindings[..], @empty[..], wrong_relation));
+    check(!|widths|::width_goal(@$table, @bindings[..], @empty[..], 0u32));
+}
+
+machine wide_twins(
+    table: @mutable |arena|::SymbolicPropArena
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let bindings: [|widths|::WidthBinding; 0] = [];
+    let empty: [|widths|::WidthFact; 0] = [];
+    let wide: u32 = integer_type(table, 129u16, |values|::SYMBOLIC_INT_SIGN_UNSIGNED);
+    let subject: u32 = |arena|::symbolic_arena_intern_math_value(table, wide, 8u32);
+    let exact: [u64; 3] = [18446744073709551615u64, 18446744073709551615u64, 1u64];
+    let short: [u64; 3] = [18446744073709551614u64, 18446744073709551615u64, 1u64];
+    let maximum: u32 = |arena|::symbolic_arena_intern_math_literal_wide(table, false, @exact[..]);
+    let smaller: u32 = |arena|::symbolic_arena_intern_math_literal_wide(table, false, @short[..]);
+    expect(table, @bindings[..], @empty[..], subject, maximum, true);
+    expect(table, @bindings[..], @empty[..], subject, smaller, false);
+}
+
+machine cast_twins(
+    table: @mutable |arena|::SymbolicPropArena
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let source_type: u32 = integer_type(table, 16u16, |values|::SYMBOLIC_INT_SIGN_UNSIGNED);
+    let target_type: u32 = integer_type(table, 0u16, |values|::SYMBOLIC_INT_SIGN_UNSIGNED);
+    let source_scalar: u32 = scalar_type(table, 16u16);
+    let target_scalar: u32 = scalar_type(table, 0u16);
+    let bindings: [|widths|::WidthBinding; 2] = [
+        |widths|::WidthBinding { value_id: 6u32, binder_id: 3u32 },
+        |widths|::WidthBinding { value_id: 7u32, binder_id: 3u32 }
+    ];
+    let source: u32 = |arena|::symbolic_arena_intern_scalar_value(table, 5u32, source_scalar);
+    let converted: u32 = |arena|::symbolic_arena_intern_scalar_value(table, 6u32, target_scalar);
+    let subject: u32 = |arena|::symbolic_arena_intern_scalar_value(table, 7u32, target_scalar);
+    let literal: u32 = |arena|::symbolic_arena_intern_scalar_int(table, source_type, 9u64, false);
+    let conversion: u32 = |arena|::symbolic_arena_intern_scalar_unary(table, |terms|::SCALAR_KIND_INTEGER_EXACT_CAST, source, source_type, target_type);
+    let unfolded: u32 = |arena|::symbolic_arena_intern_scalar_unary(table, |terms|::SCALAR_KIND_INTEGER_EXACT_CAST, literal, source_type, target_type);
+    let definition: u32 = |arena|::symbolic_arena_intern_scalar_relation(table, |arena|::PROP_NODE_EQUAL, converted, conversion);
+    let direct: u32 = |arena|::symbolic_arena_intern_scalar_relation(table, |arena|::PROP_NODE_EQUAL, converted, unfolded);
+    let equality: u32 = |arena|::symbolic_arena_intern_scalar_relation(table, |arena|::PROP_NODE_EQUAL, source, literal);
+    let strict: u32 = |arena|::symbolic_arena_intern_scalar_relation(table, |arena|::PROP_NODE_LESS_THAN, subject, unfolded);
+    let weak: u32 = |arena|::symbolic_arena_intern_scalar_relation(table, |arena|::PROP_NODE_LESS_OR_EQUAL, subject, unfolded);
+    let facts: [|widths|::WidthFact; 3] = [fact(definition), fact(equality), fact(strict)];
+    let weaker: [|widths|::WidthFact; 3] = [fact(definition), fact(equality), fact(weak)];
+    let missing: [|widths|::WidthFact; 2] = [fact(definition), fact(strict)];
+    let derived: [|widths|::WidthFact; 3] = [
+        |widths|::WidthFact { proposition: definition, axiom: false },
+        fact(equality),
+        fact(strict)
+    ];
+    let immediate: [|widths|::WidthFact; 1] = [fact(direct)];
+    let rebound: |widths|::CastBinding = |widths|::rebind_cast_literal(@$table, @facts[..], source_type, target_type, literal);
+    check(rebound.scalar == converted && rebound.definition == definition && rebound.equality == equality);
+    check(|widths|::rebind_cast_literal(@$table, @immediate[..], source_type, target_type, literal).scalar == converted);
+    check(|widths|::rebind_cast_literal(@$table, @facts[..], target_type, source_type, literal).scalar == 0u32);
+    let value: u32 = |arena|::symbolic_arena_intern_math_value(table, target_type, 7u32);
+    let lower: u32 = |arena|::symbolic_arena_intern_scalar_relation(table, |arena|::PROP_NODE_LESS_THAN, converted, subject);
+    let lower_weak: u32 = |arena|::symbolic_arena_intern_scalar_relation(table, |arena|::PROP_NODE_LESS_OR_EQUAL, converted, subject);
+    let lower_facts: [|widths|::WidthFact; 3] = [fact(definition), fact(equality), fact(lower)];
+    let lower_weak_facts: [|widths|::WidthFact; 3] = [fact(definition), fact(equality), fact(lower_weak)];
+    let ten: u32 = |arena|::symbolic_arena_intern_math_literal_inline(table, 10u64, false);
+    let zero: u32 = |arena|::symbolic_arena_intern_math_literal_inline(table, 0u64, false);
+    let difference: u32 = |arena|::symbolic_arena_intern_math_binary(table, |terms|::MATH_KIND_SUBTRACT, ten, value);
+    expect(table, @bindings[..], @lower_facts[..], ten, value, true);
+    expect(table, @bindings[..], @lower_weak_facts[..], ten, value, false);
+    expect(table, @bindings[..], @lower_facts[..], difference, zero, true);
+    expect(table, @bindings[..], @lower_weak_facts[..], difference, zero, false);
+    let eight: u32 = |arena|::symbolic_arena_intern_math_literal_inline(table, 8u64, false);
+    expect(table, @bindings[..], @facts[..], value, eight, true);
+    expect(table, @bindings[..], @weaker[..], value, eight, false);
+    expect(table, @bindings[..], @missing[..], value, eight, false);
+    expect(table, @bindings[..], @derived[..], value, eight, false);
+}
+
+public machine test_carrier_width_orders()
+    satisfies WidthTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |arena|::symbolic_arena_create() {
+        |arena|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |arena|::SymbolicPropArenaCreateOutcome::Ok { arena as initial } -> {
+            mutable table: |arena|::SymbolicPropArena = move initial;
+            carrier_twins(@mutable table);
+            |arena|::symbolic_arena_release(move table);
+        }
+    };
+}
+
+public machine test_wide_width_orders()
+    satisfies WidthTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |arena|::symbolic_arena_create() {
+        |arena|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |arena|::SymbolicPropArenaCreateOutcome::Ok { arena as initial } -> {
+            mutable table: |arena|::SymbolicPropArena = move initial;
+            wide_twins(@mutable table);
+            |arena|::symbolic_arena_release(move table);
+        }
+    };
+}
+
+public machine test_cast_width_orders()
+    satisfies WidthTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |arena|::symbolic_arena_create() {
+        |arena|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |arena|::SymbolicPropArenaCreateOutcome::Ok { arena as initial } -> {
+            mutable table: |arena|::SymbolicPropArena = move initial;
+            cast_twins(@mutable table);
+            |arena|::symbolic_arena_release(move table);
+        }
+    };
+}
