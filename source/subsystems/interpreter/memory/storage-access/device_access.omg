@@ -29,8 +29,8 @@ machine range_status(
 ) -> u8 {
     transition {
         length == 0u64 -> |psi|::DA_ERR_EMPTY_RANGE,
-        offset > 18446744073709551615u64 - length -> |psi|::DA_ERR_RANGE_OVERFLOW,
-        _ -> |psi|::DA_OK
+        offset <= 18446744073709551615u64 - length -> |psi|::DA_OK,
+        _ -> |psi|::DA_ERR_RANGE_OVERFLOW
     }
 }
 
@@ -82,14 +82,17 @@ public machine start_external_loan(
         let result: u8 = match index < loans.length {
             true -> {
                 let slot: LoanSlot = loans[index];
-                match {
-                    !slot.active -> {
+                match slot.active {
+                    false -> {
                         available = index;
                         |psi|::DA_OK
                     },
-                    slot.grant.loan == grant.loan -> DUPLICATE,
-                    conflict(slot.grant, grant) -> CONFLICT,
-                    _ -> |psi|::DA_OK
+                    true ->
+                        match {
+                            slot.grant.loan == grant.loan -> DUPLICATE,
+                            !conflict(slot.grant, grant) -> |psi|::DA_OK,
+                            _ -> CONFLICT
+                        }
                 }
             },
             false ->
@@ -172,14 +175,16 @@ public machine record_ordering_event(
         let result: u8 = match index < events.length {
             true -> {
                 let slot: EventSlot = events[index];
-                match {
-                    !slot.recorded -> {
+                match slot.recorded {
+                    false -> {
                         available = index;
                         |psi|::DA_OK
                     },
-                    slot.source.role == source.role && (slot.source.event == source.event || |psi|::ordering_event_digest_equal(slot.digest, digest)) ->
-                        DUPLICATE,
-                    _ -> |psi|::DA_OK
+                    true ->
+                        match slot.source.role == source.role && (slot.source.event == source.event || |psi|::ordering_event_digest_equal(slot.digest, digest)) {
+                            true -> DUPLICATE,
+                            false -> |psi|::DA_OK
+                        }
                 }
             },
             false ->
