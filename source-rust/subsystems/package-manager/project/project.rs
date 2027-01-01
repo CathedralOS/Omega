@@ -875,8 +875,13 @@ impl SourceHost<'_, '_> {
                         break next;
                     }
                     BuildSourceAcquisition::Workspace { pending, workspace } => {
-                        self.in_defer_scope = false;
-                        self.promote_all_deferred_live()?;
+                        // Promotion joins each pending Build and can reach another
+                        // workspace while its execution stage is in use. Only the
+                        // join leaving the defer scope owns the promotion pass.
+                        if self.in_defer_scope {
+                            self.in_defer_scope = false;
+                            self.promote_all_deferred_live()?;
+                        }
                         let selected = self.select_workspace(workspace)?;
                         acquisition = pending.select(selected)?;
                     }

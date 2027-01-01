@@ -8,5 +8,7 @@ machine build(
     members = |workspace|::with_member(plan, members, "source/library/hardware");
     members = |workspace|::with_member(plan, members, "source/library/allocation");
     members = |workspace|::with_member(plan, members, "source/foundation/wire");
+    members = |workspace|::with_member(plan, members, "source/hosted/strip-pool");
+    members = |workspace|::with_member(plan, members, "source/hosted/worker-pool");
     plan.product = BuildProduct::Workspace { members: members };
 }
