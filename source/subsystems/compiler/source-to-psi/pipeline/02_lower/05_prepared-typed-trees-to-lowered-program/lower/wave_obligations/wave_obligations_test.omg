@@ -4164,3 +4164,308 @@ public machine test_checked_float_to_int_emits_ieee_bounds_obligations_twins()
         out
     }
 }
+
+// Positive + fail-closed negative twins for Stage 05 default-domain invariant
+// restoration obligations (SOUNDNESS-B1):
+// - Mode 0 (unmutated `@mutable Counter` param): 0 `OBL_EXECUTABLE_MEMBERSHIP` at `TERM_RETURN` `PT_EDGE`.
+// - Mode 1 (mutated `@mutable Counter` param via `OP_FIELD_WRITE`): 1 `OBL_EXECUTABLE_MEMBERSHIP`
+//   at `TERM_RETURN` `PT_EDGE` (`secondary_id == data_sym`).
+// - Mode 2 (mutated owned local `Counter` returned via `TERM_RETURN`): 1 `OBL_EXECUTABLE_MEMBERSHIP`
+//   at `TERM_RETURN` `PT_EDGE` (`secondary_id == data_sym`) and 0 premature obligations on `OP_LOAD_LOCAL`.
+public machine test_mutated_data_invariant_restoration_obligations_twins()
+    satisfies WaveObligationsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    run_invariant_restoration_case(0u8);
+    run_invariant_restoration_case(1u8);
+    run_invariant_restoration_case(2u8);
+
+    machine run_invariant_restoration_case(
+        mode: u8
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        match |lowered_program|::lowered_program_create() {
+            |lowered_program|::LoweredProgramCreateOutcome::Failed -> assert_true(false),
+            |lowered_program|::LoweredProgramCreateOutcome::Ok { program as prog_init } -> {
+                mutable program: |lowered_program|::LoweredProgram = move prog_init;
+                let data_sym: u32 = 520u32;
+                let field_sym: u32 = 521u32;
+                let counter_ty: u32 = push_test_type(@mutable program, |lowered_types|::TY_KIND_DATA, data_sym, 0u32);
+                let mut_counter_ty: u32 = push_test_type(@mutable program, |lowered_types|::TY_KIND_REFERENCE, counter_ty, |lowered_types|::REF_ACCESS_MUTABLE);
+                assert_true(counter_ty != |typed_side|::TYPE_NONE && mut_counter_ty != |typed_side|::TYPE_NONE);
+
+                let f_start: u32 = (program.field_count & 4294967295u64) as u32;
+                assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::SourceField>(
+                    @mutable program.fields,
+                    |lowered_program|::SourceField {
+                        symbol: field_sym,
+                        type_id: |typed_side|::TYPE_I32,
+                        erased: false,
+                        permits_payload_default: false,
+                        explicit_identity: false,
+                        identity: 0u64
+                    }
+                ));
+                program.field_count = program.fields.length;
+                |lowered_program|::set_record_at(
+                    @mutable program,
+                    (data_sym -| 1u32) as u64,
+                    |lowered_program|::SourceRecord::Fields { first: f_start, count: 1u32 }
+                );
+
+                let i32_ity: u32 = |sa|::symbolic_arena_intern_int_type(
+                    @mutable program.symbolic_catalog.contract_props,
+                    |sa|::IntTypeRow {
+                        carrier: |lp_val|::INT_CARRIER_FIXED,
+                        sign: |lp_val|::SYMBOLIC_INT_SIGN_SIGNED,
+                        bits: 32u16
+                    }
+                );
+                let f_segs: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: field_sym as u64 }];
+                let self_val: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                    @mutable program.symbolic_catalog.contract_props,
+                    |st|::SCALAR_KIND_INTEGER_FIELD,
+                    |st|::PLACE_VERSION_CURRENT,
+                    0u8,
+                    4294967294u64,
+                    i32_ity,
+                    @f_segs[..]
+                );
+                let sixty: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable program.symbolic_catalog.contract_props, i32_ity, 60u64, false);
+                let inv_prop: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                    @mutable program.symbolic_catalog.contract_props,
+                    |sa|::PROP_NODE_LESS_OR_EQUAL,
+                    self_val,
+                    sixty
+                );
+                assert_true(inv_prop != |sa|::SYMBOLIC_NONE);
+                assert_true(|dynamic_buffer|::push_in_place::<|sym_tables|::DataInvariantRow>(
+                    @mutable program.symbolic_catalog.data_invariants,
+                    |sym_tables|::DataInvariantRow {
+                        type_id: data_sym,
+                        clause_index: 0u32,
+                        prop_id: inv_prop,
+                        flags: 0u32
+                    }
+                ));
+
+                let b1: u32 = |lowered_program|::append_block(@mutable program);
+                assert_true(b1 != 0u32);
+
+                match mode {
+                    0u8 -> {
+                        assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredLocal>(
+                            @mutable program.locals,
+                            |lowered_program|::LoweredLocal { type_id: mut_counter_ty, is_param: true, .. }
+                        ));
+                        let p_inst: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_PARAM, mut_counter_ty, 1u32, 0u32, 0u64);
+                        assert_true(p_inst != 0u32);
+                        assert_true(|lowered_program|::set_blocks_at(
+                            @mutable program,
+                            (b1 -| 1u32) as u64,
+                            |lowered_program|::LoweredBlock {
+                                inst_start: 0u32,
+                                inst_count: 1u32,
+                                terminator_kind: |lowered_program|::TERM_RETURN,
+                                ..
+                            }
+                        ));
+                        assert_true(|lowered_program|::append_machine(
+                            @mutable program,
+                            |lowered_program|::LoweredMachine {
+                                sym_id: 9420u32,
+                                block_start: 0u32,
+                                block_count: 1u32,
+                                local_start: 0u32,
+                                local_count: 1u32,
+                                param_start: 0u32,
+                                param_count: 1u32,
+                                return_type: |typed_side|::TYPE_UNIT,
+                                ..
+                            }
+                        ) == 1u32);
+                    },
+                    1u8 -> {
+                        assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredLocal>(
+                            @mutable program.locals,
+                            |lowered_program|::LoweredLocal { type_id: mut_counter_ty, is_param: true, .. }
+                        ));
+                        let p_inst: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_PARAM, mut_counter_ty, 1u32, 0u32, 0u64);
+                        let c61: u32 = |lowered_program|::append_inst(
+                            @mutable program,
+                            b1,
+                            |lowered_program|::OP_CONST_INT,
+                            |typed_side|::TYPE_I32,
+                            0u32,
+                            0u32,
+                            61u64
+                        );
+                        let fw: u32 = |lowered_program|::append_inst(
+                            @mutable program,
+                            b1,
+                            |lowered_program|::OP_FIELD_WRITE,
+                            |typed_side|::TYPE_I32,
+                            p_inst,
+                            c61,
+                            0u64
+                        );
+                        assert_true(p_inst != 0u32 && c61 != 0u32 && fw != 0u32);
+                        assert_true(|lowered_program|::set_blocks_at(
+                            @mutable program,
+                            (b1 -| 1u32) as u64,
+                            |lowered_program|::LoweredBlock {
+                                inst_start: 0u32,
+                                inst_count: 3u32,
+                                terminator_kind: |lowered_program|::TERM_RETURN,
+                                ..
+                            }
+                        ));
+                        assert_true(|lowered_program|::append_machine(
+                            @mutable program,
+                            |lowered_program|::LoweredMachine {
+                                sym_id: 9421u32,
+                                block_start: 0u32,
+                                block_count: 1u32,
+                                local_start: 0u32,
+                                local_count: 1u32,
+                                param_start: 0u32,
+                                param_count: 1u32,
+                                return_type: |typed_side|::TYPE_UNIT,
+                                ..
+                            }
+                        ) == 1u32);
+                    },
+                    _ -> {
+                        assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredLocal>(
+                            @mutable program.locals,
+                            |lowered_program|::LoweredLocal { type_id: counter_ty, is_param: false, is_mutable: true, .. }
+                        ));
+                        let c0: u32 = |lowered_program|::append_inst(
+                            @mutable program,
+                            b1,
+                            |lowered_program|::OP_CONST_INT,
+                            |typed_side|::TYPE_I32,
+                            0u32,
+                            0u32,
+                            0u64
+                        );
+                        assert_true(|dynamic_buffer|::push_in_place::<u32>(@mutable program.args, c0));
+                        let sinit: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_STRUCT_INIT, counter_ty, 0u32, 1u32, 0u64);
+                        let st_loc: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_STORE_LOCAL, counter_ty, 1u32, sinit, 0u64);
+                        let ld1: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_LOAD_LOCAL, counter_ty, 1u32, 0u32, 0u64);
+                        let c61: u32 = |lowered_program|::append_inst(
+                            @mutable program,
+                            b1,
+                            |lowered_program|::OP_CONST_INT,
+                            |typed_side|::TYPE_I32,
+                            0u32,
+                            0u32,
+                            61u64
+                        );
+                        let fw: u32 = |lowered_program|::append_inst(
+                            @mutable program,
+                            b1,
+                            |lowered_program|::OP_FIELD_WRITE,
+                            |typed_side|::TYPE_I32,
+                            ld1,
+                            c61,
+                            0u64
+                        );
+                        let ld2: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_LOAD_LOCAL, counter_ty, 1u32, 0u32, 0u64);
+                        assert_true(sinit != 0u32 && st_loc != 0u32 && ld1 != 0u32 && fw != 0u32 && ld2 != 0u32);
+                        assert_true(|lowered_program|::set_blocks_at(
+                            @mutable program,
+                            (b1 -| 1u32) as u64,
+                            |lowered_program|::LoweredBlock {
+                                inst_start: 0u32,
+                                inst_count: 7u32,
+                                terminator_kind: |lowered_program|::TERM_RETURN,
+                                term_val_a: ld2,
+                                ..
+                            }
+                        ));
+                        assert_true(|lowered_program|::append_machine(
+                            @mutable program,
+                            |lowered_program|::LoweredMachine {
+                                sym_id: 9422u32,
+                                block_start: 0u32,
+                                block_count: 1u32,
+                                local_start: 0u32,
+                                local_count: 1u32,
+                                param_start: 0u32,
+                                param_count: 0u32,
+                                return_type: counter_ty,
+                                ..
+                            }
+                        ) == 1u32);
+                    }
+                };
+
+                let res: |wave_builder|::WaveBuildOutcome = |wave_builder|::build_wave_tables(@mutable program, 0u64, 1u64);
+                assert_true(res.ok && res.machines_built == 1u32);
+
+                let obls: @[|lp_obl|::ObligationRow] = |dynamic_buffer|::as_slice::<|lp_obl|::ObligationRow>(@program.wave_tables.obligations.rows);
+                let edge_membership: u64 = count_edge_membership_obls(obls, data_sym as u64, 0u64, 0u64);
+                let load_domain: u64 = count_op_domain_obls(obls, |lowered_program|::OP_LOAD_LOCAL, 0u64, 0u64);
+                match mode {
+                    0u8 -> assert_true(edge_membership == 0u64),
+                    1u8 -> assert_true(edge_membership == 1u64),
+                    _ -> assert_true(edge_membership == 1u64 && load_domain == 0u64)
+                };
+
+                |lowered_program|::lowered_program_release(move program);
+            }
+        };
+    }
+
+    machine count_edge_membership_obls(
+        rows: @[|lp_obl|::ObligationRow],
+        data_sym: u64,
+        cursor: u64,
+        acc: u64
+    ) -> u64
+        requires cursor <= rows.length
+        reaches none
+        terminates by rows.length - cursor
+    {
+        let out: u64 = match cursor == rows.length {
+            true -> acc,
+            false -> {
+                let row: |lp_obl|::ObligationRow = rows[cursor];
+                let hit: bool8 = row.kind == |lp_obl|::OBL_EXECUTABLE_MEMBERSHIP && row.secondary_id == data_sym && row.created_at.kind == |lp_obl|::PT_EDGE;
+                match hit {
+                    true -> count_edge_membership_obls(rows, data_sym, cursor + 1u64, acc +| 1u64),
+                    false -> count_edge_membership_obls(rows, data_sym, cursor + 1u64, acc)
+                }
+            }
+        };
+        out
+    }
+
+    machine count_op_domain_obls(
+        rows: @[|lp_obl|::ObligationRow],
+        op_tag: u8,
+        cursor: u64,
+        acc: u64
+    ) -> u64
+        requires cursor <= rows.length
+        reaches none
+        terminates by rows.length - cursor
+    {
+        let out: u64 = match cursor == rows.length {
+            true -> acc,
+            false -> {
+                let row: |lp_obl|::ObligationRow = rows[cursor];
+                let hit: bool8 = row.kind == |lp_obl|::OBL_DATA_DOMAIN && row.aux_tag == op_tag;
+                match hit {
+                    true -> count_op_domain_obls(rows, op_tag, cursor + 1u64, acc +| 1u64),
+                    false -> count_op_domain_obls(rows, op_tag, cursor + 1u64, acc)
+                }
+            }
+        };
+        out
+    }
+}

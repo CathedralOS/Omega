@@ -142,6 +142,8 @@ data WaveScratchMut [linear] {
     param_exit_place: |dynamic_buffer|::DynamicBuffer<u32>;
     block_mut_alias_owner: |dynamic_buffer|::DynamicBuffer<u32>;
     inst_eff_place: |dynamic_buffer|::DynamicBuffer<u32>;
+    block_mut_alias_field: |dynamic_buffer|::DynamicBuffer<u32>;
+    block_domain_dirty: |dynamic_buffer|::DynamicBuffer<u8>;
 }
 
 data WaveScratchMutOutcome {
@@ -318,62 +320,61 @@ machine alloc_wave_scratch_mut(
                     WaveScratchMutOutcome::Failed
                 },
                 WaveScratchQuadOutcome::Ok { quad as qj } ->
-                    match |dynamic_buffer|::allocate::<u32>(0u64) {
-                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                            release_wave_quad::<BlockLocalExit, u32, u32, u32>(move qj);
-                            release_wave_quad::<u32, u8, u32, u32>(move qi);
-                            release_wave_quad::<MutFieldKey, MutIndexKey, LiveFieldEntry, JumpArgEdge>(move qh);
-                            WaveScratchMutOutcome::Failed
-                        },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as block_mut_alias_owner } ->
-                            match |dynamic_buffer|::allocate::<u32>(0u64) {
-                                |dynamic_buffer|::CreateOutcome::Failed -> {
-                                    |dynamic_buffer|::release::<u32>(move block_mut_alias_owner);
-                                    release_wave_quad::<BlockLocalExit, u32, u32, u32>(move qj);
-                                    release_wave_quad::<u32, u8, u32, u32>(move qi);
-                                    release_wave_quad::<MutFieldKey, MutIndexKey, LiveFieldEntry, JumpArgEdge>(move qh);
-                                    WaveScratchMutOutcome::Failed
-                                },
-                                |dynamic_buffer|::CreateOutcome::Ok { buffer as inst_eff_place } -> {
-                                    let {
-                                        first as mutated_fields,
-                                        second as mutated_indices,
-                                        third as live_fields,
-                                        fourth as jump_arg_edges
-                                    } = move qh;
-                                    let {
-                                        first as block_param_inst,
-                                        second as local_whole_mutated,
-                                        third as inst_source_local,
-                                        fourth as block_local_place
-                                    } = move qi;
-                                    let {
-                                        first as block_local_exits,
-                                        second as block_single_pred,
-                                        third as block_pred_count,
-                                        fourth as param_exit_place
-                                    } = move qj;
-                                    WaveScratchMutOutcome::Ok {
-                                        mut_state: WaveScratchMut {
-                                            mutated_fields: move mutated_fields,
-                                            mutated_indices: move mutated_indices,
-                                            live_fields: move live_fields,
-                                            jump_arg_edges: move jump_arg_edges,
-                                            block_param_inst: move block_param_inst,
-                                            local_whole_mutated: move local_whole_mutated,
-                                            inst_source_local: move inst_source_local,
-                                            block_local_place: move block_local_place,
-                                            block_local_exits: move block_local_exits,
-                                            block_single_pred: move block_single_pred,
-                                            block_pred_count: move block_pred_count,
-                                            param_exit_place: move param_exit_place,
-                                            block_mut_alias_owner: move block_mut_alias_owner,
-                                            inst_eff_place: move inst_eff_place
-                                        }
-                                    }
-                                }
+                    match alloc_wave_quad::<u32,
+                u32, u32, u8>() {
+                    WaveScratchQuadOutcome::Failed -> {
+                        release_wave_quad::<BlockLocalExit, u32, u32, u32>(move qj);
+                        release_wave_quad::<u32, u8, u32, u32>(move qi);
+                        release_wave_quad::<MutFieldKey, MutIndexKey, LiveFieldEntry, JumpArgEdge>(move qh);
+                        WaveScratchMutOutcome::Failed
+                    },
+                    WaveScratchQuadOutcome::Ok { quad as qk } -> {
+                        let {
+                            first as mutated_fields,
+                            second as mutated_indices,
+                            third as live_fields,
+                            fourth as jump_arg_edges
+                        } = move qh;
+                        let {
+                            first as block_param_inst,
+                            second as local_whole_mutated,
+                            third as inst_source_local,
+                            fourth as block_local_place
+                        } = move qi;
+                        let {
+                            first as block_local_exits,
+                            second as block_single_pred,
+                            third as block_pred_count,
+                            fourth as param_exit_place
+                        } = move qj;
+                        let {
+                            first as block_mut_alias_owner,
+                            second as inst_eff_place,
+                            third as block_mut_alias_field,
+                            fourth as block_domain_dirty
+                        } = move qk;
+                        WaveScratchMutOutcome::Ok {
+                            mut_state: WaveScratchMut {
+                                mutated_fields: move mutated_fields,
+                                mutated_indices: move mutated_indices,
+                                live_fields: move live_fields,
+                                jump_arg_edges: move jump_arg_edges,
+                                block_param_inst: move block_param_inst,
+                                local_whole_mutated: move local_whole_mutated,
+                                inst_source_local: move inst_source_local,
+                                block_local_place: move block_local_place,
+                                block_local_exits: move block_local_exits,
+                                block_single_pred: move block_single_pred,
+                                block_pred_count: move block_pred_count,
+                                param_exit_place: move param_exit_place,
+                                block_mut_alias_owner: move block_mut_alias_owner,
+                                inst_eff_place: move inst_eff_place,
+                                block_mut_alias_field: move block_mut_alias_field,
+                                block_domain_dirty: move block_domain_dirty
                             }
+                        }
                     }
+                }
             }
         }
     };
@@ -399,8 +400,12 @@ machine release_wave_scratch_mut(
         block_pred_count,
         param_exit_place,
         block_mut_alias_owner,
-        inst_eff_place
+        inst_eff_place,
+        block_mut_alias_field,
+        block_domain_dirty
     } = move mut_state;
+    |dynamic_buffer|::release::<u8>(move block_domain_dirty);
+    |dynamic_buffer|::release::<u32>(move block_mut_alias_field);
     |dynamic_buffer|::release::<u32>(move inst_eff_place);
     |dynamic_buffer|::release::<u32>(move block_mut_alias_owner);
     |dynamic_buffer|::release::<u32>(move param_exit_place);
@@ -704,6 +709,8 @@ machine wave_builder_scratch_reset_machine(
     |dynamic_buffer|::clear::<u32>(@mutable scratch.extra.mut_state.param_exit_place);
     |dynamic_buffer|::clear::<u32>(@mutable scratch.extra.mut_state.block_mut_alias_owner);
     |dynamic_buffer|::clear::<u32>(@mutable scratch.extra.mut_state.inst_eff_place);
+    |dynamic_buffer|::clear::<u32>(@mutable scratch.extra.mut_state.block_mut_alias_field);
+    |dynamic_buffer|::clear::<u8>(@mutable scratch.extra.mut_state.block_domain_dirty);
 }
 
 // ---------------------------------------------------------------------------
@@ -4203,6 +4210,43 @@ machine resolve_pure_selecting_call_param(
         };
         outcome
     }
+}
+
+// Peel borrow/deref/cast/field/index/window chains (and follow `block_mut_alias_owner`)
+// to find the enclosing root local mutated by a write or `@mutable`/`@write` call arg.
+machine peel_root_local_for_write(
+    program: @|lowered_program|::LoweredProgram,
+    scratch: @WaveBuilderScratch,
+    inst_id: u32,
+    depth: u32
+) -> u32
+    terminates by depth
+{
+    let outcome: u32 = match depth == 0u32 || inst_id == 0u32 || (inst_id as u64) > program.insts.length {
+        true -> 0u32,
+        false -> {
+            let direct: u32 = read_u32_map(@scratch.extra.mut_state.inst_source_local, inst_id);
+            match direct != 0u32 {
+                true -> {
+                    let alias: u32 = read_u32_map(@scratch.extra.mut_state.block_mut_alias_owner, direct);
+                    match alias != 0u32 {
+                        true -> alias,
+                        false -> direct
+                    }
+                },
+                false -> {
+                    let inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, (inst_id - 1u32) as u64);
+                    match inst.op == |lowered_program|::OP_BORROW || inst.op == |lowered_program|::OP_BORROW_AT || inst.op == |lowered_program|::OP_UPGRADE_MUTABILITY
+                            || inst.op == |lowered_program|::OP_DEREF || inst.op == |lowered_program|::OP_CAST || inst.op == |lowered_program|::OP_FIELD_READ
+                            || inst.op == |lowered_program|::OP_INDEX_READ || inst.op == |lowered_program|::OP_COLLECTION_WINDOW {
+                        true -> peel_root_local_for_write(program, scratch, inst.arg_a, depth - 1u32),
+                        false -> 0u32
+                    }
+                }
+            }
+        }
+    };
+    outcome
 }
 
 machine emit_mut_ref_param_return_facts(
@@ -8358,6 +8402,7 @@ machine build_machine_with_scratch(
                                 |dynamic_buffer|::clear::<u32>(@mutable scratch.extra.block_local_terms);
                                 |dynamic_buffer|::clear::<u32>(@mutable scratch.extra.mut_state.block_local_place);
                                 |dynamic_buffer|::clear::<u32>(@mutable scratch.extra.mut_state.block_mut_alias_owner);
+                                |dynamic_buffer|::clear::<u32>(@mutable scratch.extra.mut_state.block_mut_alias_field);
                                 |dynamic_buffer|::clear::<LiveFieldEntry>(@mutable scratch.extra.mut_state.live_fields);
                                 let entry_pt: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
                                     kind: |lp_obl|::PT_BLOCK_ENTRY,
@@ -8659,7 +8704,33 @@ machine build_machine_with_scratch(
                             ret_val_id
                         )
                 };
-                let ref_ret_ok: bool8 = edge_id != 0u32 && emit_mut_ref_param_return_facts(program, @$scratch, mach, edge_id, mach.param_count as u64, 0u64);
+                let ret_src_l: u32 = match edge_id != 0u32 && blk.term_val_a != 0u32 {
+                    true -> read_u32_map(@scratch.extra.mut_state.inst_source_local, blk.term_val_a),
+                    false -> 0u32
+                };
+                let ret_dom_ok: bool8 = match ret_src_l != 0u32 && read_u8_map(@scratch.extra.mut_state.block_domain_dirty, ret_src_l) != 0u8 {
+                    false -> true,
+                    true -> {
+                        let ret_eff_p: u32 = eff_place_for_inst(@$scratch, blk.term_val_a);
+                        let ret_ty: u32 = read_u32_map(@scratch.extra.inst_type_ids, blk.term_val_a);
+                        ret_eff_p == 0u32 || ret_ty == 0u32 || is_mut_or_write_ref_type(@program.types.pool, ret_ty) || emit_data_invariants_at_edge(
+                            program,
+                            ret_eff_p,
+                            ret_ty,
+                            |lowered_program|::OP_LOAD_LOCAL,
+                            edge_id,
+                            0u64
+                        )
+                    }
+                };
+                let ref_ret_ok: bool8 = edge_id != 0u32 && ret_dom_ok && emit_mut_ref_param_return_facts(
+                    program,
+                    @$scratch,
+                    mach,
+                    edge_id,
+                    mach.param_count as u64,
+                    0u64
+                ) && emit_dirty_mut_ref_param_invariants(program, @$scratch, mach, edge_id, mach.param_count as u64, 0u64);
                 let pub_obls: @[u32] = |dynamic_buffer|::as_slice::<u32>(@scratch.extra.published_guarantee_obls);
                 let guar_ok: bool8 = match ref_ret_ok && contract_span.found {
                     true -> emit_return_guarantees_loop(program, pub_obls, edge_id, contract_span.span.ensures_len, 0u32),
@@ -9404,6 +9475,101 @@ machine build_machine_with_scratch(
                 match !step_ok {
                     true -> false,
                     false -> emit_data_invariants_for_type(program, inst_id, struct_place, type_id, op, at_point, cursor + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine emit_data_invariants_at_edge(
+        program: @mutable |lowered_program|::LoweredProgram,
+        struct_place: u32,
+        type_id: u32,
+        op: u8,
+        edge_id: u32,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= program.symbolic_catalog.data_invariants.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by program.symbolic_catalog.data_invariants.length - cursor
+    {
+        let invs: @[|sym_tables|::DataInvariantRow] = |dynamic_buffer|::as_slice::<|sym_tables|::DataInvariantRow>(@program.symbolic_catalog.data_invariants);
+        let data_sym: u32 = nominal_data_symbol_for_type(@program.types.pool, type_id);
+        let outcome: bool8 = match cursor == invs.length || data_sym == 0u32 {
+            true -> true,
+            false -> {
+                let row: |sym_tables|::DataInvariantRow = invs[cursor];
+                let step_ok: bool8 = match row.type_id != data_sym || (row.flags & |sym_tables|::CATALOG_CLAUSE_FLAG_FIELD_DOMAIN_ASSUMPTION) != 0u32 {
+                    true -> true,
+                    false -> {
+                        let raw_prop_id: u32 = transplant_data_invariant_for_type(program, row.prop_id, struct_place, type_id);
+                        let prop_id: u32 = match raw_prop_id != |sa|::SYMBOLIC_NONE || row.prop_id == |sa|::SYMBOLIC_NONE {
+                            true -> raw_prop_id,
+                            false -> |sa|::symbolic_arena_intern_falsehood(@mutable program.wave_tables.body_props)
+                        };
+                        |lp_obl|::obligation_table_push(
+                            @mutable program.wave_tables.obligations,
+                            |lp_obl|::ObligationRow {
+                                kind: |lp_obl|::OBL_EXECUTABLE_MEMBERSHIP,
+                                primary_id: edge_id as u64,
+                                secondary_id: data_sym as u64,
+                                aux_tag: op,
+                                aux_id: prop_id as u64,
+                                created_at: |lp_obl|::ProgramPoint {
+                                    kind: |lp_obl|::PT_EDGE,
+                                    primary_id: edge_id as u64,
+                                    action_ordinal: 0u32
+                                }
+                            }
+                        ) != 0u32
+                    }
+                };
+                match !step_ok {
+                    true -> false,
+                    false -> emit_data_invariants_at_edge(program, struct_place, type_id, op, edge_id, cursor + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine emit_dirty_mut_ref_param_invariants(
+        program: @mutable |lowered_program|::LoweredProgram,
+        scratch: @WaveBuilderScratch,
+        mach: |lowered_program|::LoweredMachine,
+        edge_id: u32,
+        param_count: u64,
+        param_offset: u64
+    ) -> bool8
+        requires param_offset <= param_count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by param_count - param_offset
+    {
+        let outcome: bool8 = match param_offset == param_count {
+            true -> true,
+            false -> {
+                let local_idx: u64 = (mach.param_start as u64) +| param_offset;
+                let step_ok: bool8 = match local_idx >= program.locals.length {
+                    true -> true,
+                    false -> {
+                        let local_row: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(@$program, local_idx);
+                        let local_id: u32 = ((local_idx +| 1u64) & 4294967295u64) as u32;
+                        let is_mut_ref: bool8 = is_mut_or_write_ref_type(@program.types.pool, local_row.type_id);
+                        let local_place: u32 = read_u32_map(@scratch.local_place_ids, local_id);
+                        let cur_ver_p: u32 = read_u32_map(@scratch.extra.mut_state.block_local_place, local_id);
+                        let cur_place: u32 = match cur_ver_p != 0u32 {
+                            true -> cur_ver_p,
+                            false -> local_place
+                        };
+                        match is_mut_ref && cur_place != 0u32 && read_u8_map(@scratch.extra.mut_state.block_domain_dirty, local_id) != 0u8 {
+                            false -> true,
+                            true -> emit_data_invariants_at_edge(program, cur_place, local_row.type_id, |lowered_program|::OP_PARAM, edge_id, 0u64)
+                        }
+                    }
+                };
+                match !step_ok {
+                    true -> false,
+                    false -> emit_dirty_mut_ref_param_invariants(program, scratch, mach, edge_id, param_count, param_offset + 1u64)
                 }
             }
         };
@@ -12114,7 +12280,7 @@ machine build_machine_with_scratch(
                                             },
                                             false -> {}
                                         };
-                                        true
+                                        f_base_l == 0u32 || write_u8_map(@mutable scratch.extra.mut_state.block_domain_dirty, f_base_l, 1u8)
                                     },
                                     false -> {
                                         let raw_arg_p: u32 = read_u32_map(@scratch.inst_place_ids, arg_inst_id);
@@ -12296,24 +12462,278 @@ machine build_machine_with_scratch(
                                             true -> read_u32_map(@scratch.extra.mut_state.block_mut_alias_owner, arg_local),
                                             false -> 0u32
                                         };
-                                        match al_own_call == 0u32 {
-                                            true -> upd_arg_ok,
+                                        let dirty_direct_ok: bool8 = upd_arg_ok;
+                                        match !dirty_direct_ok || al_own_call == 0u32 {
+                                            true -> dirty_direct_ok,
                                             false -> {
+                                                let dirty_own_ok: bool8 = write_u8_map(@mutable scratch.extra.mut_state.block_domain_dirty, al_own_call, 1u8);
+                                                let al_field_call: u32 = read_u32_map(@scratch.extra.mut_state.block_mut_alias_field, arg_local);
                                                 let own_ep_call: u32 = read_u32_map(@scratch.local_place_ids, al_own_call);
-                                                let own_post_call: u32 = match own_ep_call != 0u32 {
-                                                    true ->
-                                                        |lp_bind|::place_table_intern_projection(
-                                                            @mutable program.wave_tables.places,
-                                                            own_ep_call,
-                                                            |lp_bind|::PlaceSegment {
-                                                                kind: |lp_bind|::SEG_CASE,
-                                                                value: POST_WRITE_PLACE_TAG_BIT | (inst_id as u64) | (3u64 << 32u64) | ((offset & 255u64) << 40u64)
+                                                let own_cur_call: u32 = read_u32_map(@scratch.extra.mut_state.block_local_place, al_own_call);
+                                                match dirty_own_ok && al_field_call > 0u32 && own_cur_call != 0u32 && post_place != 0u32 && (al_own_call as u64) <= program.locals.length {
+                                                    true -> {
+                                                        let own_loc_row: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(
+                                                            @$program,
+                                                            (al_own_call - 1u32) as u64
+                                                        );
+                                                        let flk_call: RecordFieldLookup = lookup_record_field(
+                                                            @$program,
+                                                            own_loc_row.type_id,
+                                                            (al_field_call - 1u32) as u64
+                                                        );
+                                                        let bridge_ok: bool8 = match flk_call.found && flk_call.field.symbol != 0u32 && classify_value_scalar_type(
+                                                                @program.types.pool,
+                                                                ref_ty
+                                                            ) != |lp_val|::SCALAR_TYPE_NONE {
+                                                            false -> true,
+                                                            true -> {
+                                                                let fseg_b: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: flk_call.field.symbol as u64 }];
+                                                                let rseg_b: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_REFERENT, payload: 0u64 }];
+                                                                let own_ft: u32 = intern_path_scalar_term_for(
+                                                                    @program.types.pool,
+                                                                    @mutable program.wave_tables.body_props,
+                                                                    own_cur_call,
+                                                                    |st|::PLACE_VERSION_CURRENT,
+                                                                    @fseg_b[..],
+                                                                    ref_ty
+                                                                );
+                                                                let post_rt: u32 = intern_path_scalar_term_for(
+                                                                    @program.types.pool,
+                                                                    @mutable program.wave_tables.body_props,
+                                                                    post_place,
+                                                                    |st|::PLACE_VERSION_CURRENT,
+                                                                    @rseg_b[..],
+                                                                    ref_ty
+                                                                );
+                                                                let eq_b: u32 = match own_ft != |sa|::SYMBOLIC_NONE && post_rt != |sa|::SYMBOLIC_NONE {
+                                                                    true ->
+                                                                        intern_value_eq_for_type(
+                                                                            @program.types.pool,
+                                                                            @mutable program.wave_tables.body_props,
+                                                                            ref_ty,
+                                                                            own_ft,
+                                                                            post_rt
+                                                                        ),
+                                                                    false -> |sa|::SYMBOLIC_NONE
+                                                                };
+                                                                let b1_ok: bool8 = eq_b == |sa|::SYMBOLIC_NONE || emit_op_semantics_fact(
+                                                                    program,
+                                                                    @$scratch,
+                                                                    inst_id,
+                                                                    pt_after,
+                                                                    eq_b
+                                                                );
+                                                                let sty_b: u32 = intern_body_scalar_type_for(
+                                                                    @program.types.pool,
+                                                                    @mutable program.wave_tables.body_props,
+                                                                    ref_ty
+                                                                );
+                                                                let fstep_b: [|sa|::ReadStepRow; 1] = [|sa|::ReadStepRow { proj_kind: |st|::PROJ_STATIC, path_seg_kind: |st|::PATH_SEG_FIELD, payload: flk_call.field.symbol as u64, index_term_id: 0u32 }];
+                                                                let rstep_b: [|sa|::ReadStepRow; 1] = [|sa|::ReadStepRow { proj_kind: |st|::PROJ_STATIC, path_seg_kind: |st|::PATH_SEG_REFERENT, payload: 0u64, index_term_id: 0u32 }];
+                                                                let own_sr: u32 = match sty_b != |sa|::SYMBOLIC_NONE {
+                                                                    true ->
+                                                                        |sa|::symbolic_arena_intern_scalar_structural_read(
+                                                                            @mutable program.wave_tables.body_props,
+                                                                            |st|::PLACE_VERSION_CURRENT,
+                                                                            own_cur_call as u64,
+                                                                            sty_b,
+                                                                            @fstep_b[..]
+                                                                        ),
+                                                                    false -> |sa|::SYMBOLIC_NONE
+                                                                };
+                                                                let post_sr: u32 = match sty_b != |sa|::SYMBOLIC_NONE {
+                                                                    true ->
+                                                                        |sa|::symbolic_arena_intern_scalar_structural_read(
+                                                                            @mutable program.wave_tables.body_props,
+                                                                            |st|::PLACE_VERSION_CURRENT,
+                                                                            post_place as u64,
+                                                                            sty_b,
+                                                                            @rstep_b[..]
+                                                                        ),
+                                                                    false -> |sa|::SYMBOLIC_NONE
+                                                                };
+                                                                let eq_sr: u32 = match b1_ok && own_sr != |sa|::SYMBOLIC_NONE && post_sr != |sa|::SYMBOLIC_NONE {
+                                                                    true ->
+                                                                        intern_value_eq_for_type(
+                                                                            @program.types.pool,
+                                                                            @mutable program.wave_tables.body_props,
+                                                                            ref_ty,
+                                                                            own_sr,
+                                                                            post_sr
+                                                                        ),
+                                                                    false -> |sa|::SYMBOLIC_NONE
+                                                                };
+                                                                let b2_ok: bool8 = b1_ok && (eq_sr == |sa|::SYMBOLIC_NONE || emit_op_semantics_fact(
+                                                                    program,
+                                                                    @$scratch,
+                                                                    inst_id,
+                                                                    pt_after,
+                                                                    eq_sr
+                                                                ));
+                                                                let eq_cross1: u32 = match b2_ok && own_ft != |sa|::SYMBOLIC_NONE && own_sr != |sa|::SYMBOLIC_NONE {
+                                                                    true ->
+                                                                        intern_value_eq_for_type(
+                                                                            @program.types.pool,
+                                                                            @mutable program.wave_tables.body_props,
+                                                                            ref_ty,
+                                                                            own_ft,
+                                                                            own_sr
+                                                                        ),
+                                                                    false -> |sa|::SYMBOLIC_NONE
+                                                                };
+                                                                let b3_ok: bool8 = b2_ok && (eq_cross1 == |sa|::SYMBOLIC_NONE || emit_op_semantics_fact(
+                                                                    program,
+                                                                    @$scratch,
+                                                                    inst_id,
+                                                                    pt_after,
+                                                                    eq_cross1
+                                                                ));
+                                                                let eq_cross2: u32 = match b3_ok && post_rt != |sa|::SYMBOLIC_NONE && post_sr != |sa|::SYMBOLIC_NONE {
+                                                                    true ->
+                                                                        intern_value_eq_for_type(
+                                                                            @program.types.pool,
+                                                                            @mutable program.wave_tables.body_props,
+                                                                            ref_ty,
+                                                                            post_rt,
+                                                                            post_sr
+                                                                        ),
+                                                                    false -> |sa|::SYMBOLIC_NONE
+                                                                };
+                                                                let b4_ok: bool8 = b3_ok && (eq_cross2 == |sa|::SYMBOLIC_NONE || emit_op_semantics_fact(
+                                                                    program,
+                                                                    @$scratch,
+                                                                    inst_id,
+                                                                    pt_after,
+                                                                    eq_cross2
+                                                                ));
+                                                                let dp_call: |lowered_program|::DerefPostcondition = match b4_ok && callee_slot < program.machines.length {
+                                                                    true -> |lowered_program|::deref_ensure_at(@$program, callee_slot),
+                                                                    false ->
+                                                                        |lowered_program|::DerefPostcondition {
+                                                                            param_local: 0u32,
+                                                                            range: |lowered_program|::EntryRange::Unrestricted
+                                                                        }
+                                                                };
+                                                                let dp_match: bool8 = match dp_call.param_local != 0u32 && callee_slot < program.machines.length {
+                                                                    false -> false,
+                                                                    true -> {
+                                                                        let cm_dp: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(
+                                                                            @$program,
+                                                                            callee_slot
+                                                                        );
+                                                                        (dp_call.param_local as u64) == ((cm_dp.param_start as u64) +| offset +| 1u64)
+                                                                            || (dp_call.param_local as u64) == (offset +| 1u64)
+                                                                    }
+                                                                };
+                                                                match dp_match && own_ft != |sa|::SYMBOLIC_NONE {
+                                                                    false -> b4_ok,
+                                                                    true ->
+                                                                        match dp_call.range {
+                                                                            |lowered_program|::EntryRange::Unrestricted -> b4_ok,
+                                                                            |lowered_program|::EntryRange::Bounded { minimum, maximum } -> {
+                                                                                let dp_ity: u32 = intern_body_int_type_for(
+                                                                                    @mutable program.wave_tables.body_props,
+                                                                                    ref_ty
+                                                                                );
+                                                                                let dp_lo_ok: bool8 = match dp_ity != |sa|::SYMBOLIC_NONE && minimum >= -18446744073709551615i128
+                                                                                        && minimum <= 18446744073709551615i128 {
+                                                                                    false -> true,
+                                                                                    true -> {
+                                                                                        let lo_neg: bool8 = minimum < 0i128;
+                                                                                        let lo_mag: u64 = match lo_neg {
+                                                                                            true -> (0i128 - minimum) as u64,
+                                                                                            false -> minimum as u64
+                                                                                        };
+                                                                                        let lo_lit: u32 = |sa|::symbolic_arena_intern_scalar_int(
+                                                                                            @mutable program.wave_tables.body_props,
+                                                                                            dp_ity,
+                                                                                            lo_mag,
+                                                                                            lo_neg
+                                                                                        );
+                                                                                        let lo_p: u32 = match lo_lit != |sa|::SYMBOLIC_NONE {
+                                                                                            true ->
+                                                                                                |sa|::symbolic_arena_intern_scalar_relation(
+                                                                                                    @mutable program.wave_tables.body_props,
+                                                                                                    |sa|::PROP_NODE_LESS_OR_EQUAL,
+                                                                                                    lo_lit,
+                                                                                                    own_ft
+                                                                                                ),
+                                                                                            false -> |sa|::SYMBOLIC_NONE
+                                                                                        };
+                                                                                        lo_p == |sa|::SYMBOLIC_NONE || emit_op_semantics_fact(
+                                                                                            program,
+                                                                                            @$scratch,
+                                                                                            inst_id,
+                                                                                            pt_after,
+                                                                                            lo_p
+                                                                                        )
+                                                                                    }
+                                                                                };
+                                                                                let dp_hi_ok: bool8 = match dp_lo_ok && dp_ity != |sa|::SYMBOLIC_NONE
+                                                                                        && maximum >= -18446744073709551615i128 && maximum <= 18446744073709551615i128 {
+                                                                                    false -> dp_lo_ok,
+                                                                                    true -> {
+                                                                                        let hi_neg: bool8 = maximum < 0i128;
+                                                                                        let hi_mag: u64 = match hi_neg {
+                                                                                            true -> (0i128 - maximum) as u64,
+                                                                                            false -> maximum as u64
+                                                                                        };
+                                                                                        let hi_lit: u32 = |sa|::symbolic_arena_intern_scalar_int(
+                                                                                            @mutable program.wave_tables.body_props,
+                                                                                            dp_ity,
+                                                                                            hi_mag,
+                                                                                            hi_neg
+                                                                                        );
+                                                                                        let hi_p: u32 = match hi_lit != |sa|::SYMBOLIC_NONE {
+                                                                                            true ->
+                                                                                                |sa|::symbolic_arena_intern_scalar_relation(
+                                                                                                    @mutable program.wave_tables.body_props,
+                                                                                                    |sa|::PROP_NODE_LESS_OR_EQUAL,
+                                                                                                    own_ft,
+                                                                                                    hi_lit
+                                                                                                ),
+                                                                                            false -> |sa|::SYMBOLIC_NONE
+                                                                                        };
+                                                                                        hi_p == |sa|::SYMBOLIC_NONE || emit_op_semantics_fact(
+                                                                                            program,
+                                                                                            @$scratch,
+                                                                                            inst_id,
+                                                                                            pt_after,
+                                                                                            hi_p
+                                                                                        )
+                                                                                    }
+                                                                                };
+                                                                                dp_hi_ok
+                                                                            }
+                                                                        }
+                                                                }
                                                             }
-                                                        ),
-                                                    false -> 0u32
-                                                };
-                                                write_u32_map(@mutable scratch.extra.mut_state.block_mut_alias_owner, arg_local, 0u32) && (own_post_call == 0u32
-                                                    || write_u32_map(@mutable scratch.extra.mut_state.block_local_place, al_own_call, own_post_call))
+                                                        };
+                                                        bridge_ok && write_u32_map(@mutable scratch.extra.mut_state.block_mut_alias_owner, arg_local, 0u32)
+                                                            && write_u32_map(@mutable scratch.extra.mut_state.block_mut_alias_field, arg_local, 0u32)
+                                                    },
+                                                    false -> {
+                                                        let own_post_call: u32 = match own_ep_call != 0u32 {
+                                                            true ->
+                                                                |lp_bind|::place_table_intern_projection(
+                                                                    @mutable program.wave_tables.places,
+                                                                    own_ep_call,
+                                                                    |lp_bind|::PlaceSegment {
+                                                                        kind: |lp_bind|::SEG_CASE,
+                                                                        value: POST_WRITE_PLACE_TAG_BIT | (inst_id as u64) | (3u64 << 32u64) | ((offset & 255u64) << 40u64)
+                                                                    }
+                                                                ),
+                                                            false -> 0u32
+                                                        };
+                                                        dirty_own_ok && write_u32_map(@mutable scratch.extra.mut_state.block_mut_alias_owner, arg_local, 0u32)
+                                                            && write_u32_map(@mutable scratch.extra.mut_state.block_mut_alias_field, arg_local, 0u32)
+                                                            && (own_post_call == 0u32 || write_u32_map(
+                                                            @mutable scratch.extra.mut_state.block_local_place,
+                                                            al_own_call,
+                                                            own_post_call
+                                                        ))
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -12865,7 +13285,15 @@ machine build_machine_with_scratch(
                             @mutable scratch.extra.mut_state.block_local_place,
                             inst.arg_a,
                             next_blk_place
-                        ) && write_u32_map(@mutable scratch.extra.mut_state.block_mut_alias_owner, inst.arg_a, 0u32),
+                        ) && write_u32_map(@mutable scratch.extra.mut_state.block_mut_alias_owner, inst.arg_a, 0u32) && write_u32_map(
+                            @mutable scratch.extra.mut_state.block_mut_alias_field,
+                            inst.arg_a,
+                            0u32
+                        ) && (is_mut_or_write_ref_type(@program.types.pool, inst.type_id) || write_u8_map(
+                            @mutable scratch.extra.mut_state.block_domain_dirty,
+                            inst.arg_a,
+                            0u8
+                        )),
                     false -> true
                 };
                 let imm_base_ok: bool8 = match fwd_ok && inst.arg_a != 0u32 && read_u8_map(@scratch.extra.local_is_mutable, inst.arg_a) == 0u8
@@ -12913,7 +13341,11 @@ machine build_machine_with_scratch(
                 let alias_inval_ok: bool8 = match imm_ok && is_mut_or_write_ref_type(@program.types.pool, inst.type_id) && inst.arg_b > 0u32 && (inst.arg_b as u64) <= program.insts.length {
                     false -> imm_ok,
                     true -> {
-                        let bi: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@$program, (inst.arg_b - 1u32) as u64);
+                        let raw_bi: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@$program, (inst.arg_b - 1u32) as u64);
+                        let bi: |lowered_program|::LoweredInst = match raw_bi.op == |lowered_program|::OP_CAST && raw_bi.arg_a > 0u32 && (raw_bi.arg_a as u64) <= program.insts.length {
+                            true -> |lowered_program|::insts_at(@$program, (raw_bi.arg_a - 1u32) as u64),
+                            false -> raw_bi
+                        };
                         match bi.op == |lowered_program|::OP_BORROW || bi.op == |lowered_program|::OP_BORROW_AT || bi.op == |lowered_program|::OP_UPGRADE_MUTABILITY {
                             false -> {
                                 let src_al_l: u32 = read_u32_map(@scratch.extra.mut_state.inst_source_local, inst.arg_b);
@@ -12949,7 +13381,7 @@ machine build_machine_with_scratch(
                                         let ti: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@$program, (bi.arg_a - 1u32) as u64);
                                         match ti.op == |lowered_program|::OP_FIELD_READ {
                                             true -> {
-                                                let owner_l: u32 = read_u32_map(@scratch.extra.mut_state.inst_source_local, ti.arg_a);
+                                                let owner_l: u32 = peel_root_local_for_write(@$program, @$scratch, ti.arg_a, 4u32);
                                                 let owner_entry_p: u32 = read_u32_map(@scratch.local_place_ids, owner_l);
                                                 let owner_prev_p: u32 = eff_place_for_inst(@$scratch, ti.arg_a);
                                                 match owner_l != 0u32 && owner_entry_p != 0u32 {
@@ -12979,7 +13411,12 @@ machine build_machine_with_scratch(
                                                             ti.arg_b as u64,
                                                             0u32,
                                                             pt_after
-                                                        )
+                                                        ) && (inst.arg_a == 0u32 || owner_l == inst.arg_a || (write_u32_map(
+                                                            @mutable scratch.extra.mut_state.block_mut_alias_owner,
+                                                            inst.arg_a,
+                                                            owner_l
+                                                        ) && write_u32_map(@mutable scratch.extra.mut_state.block_mut_alias_field, inst.arg_a, ti.arg_b +| 1u32)))
+                                                            && write_u8_map(@mutable scratch.extra.mut_state.block_domain_dirty, owner_l, 1u8)
                                                     }
                                                 }
                                             },
@@ -13918,10 +14355,12 @@ machine build_machine_with_scratch(
                     true -> src_ty_raw,
                     false -> inst.type_id
                 };
-                let place_ok: bool8 = match src_place != 0u32 {
-                    true -> write_u32_map(@mutable scratch.inst_place_ids, inst_id, src_place),
-                    false -> true
+                let cast_src_local: u32 = match is_mut_or_write_ref_type(@program.types.pool, inst.type_id) {
+                    true -> peel_root_local_for_write(@$program, @$scratch, inst.arg_a, 6u32),
+                    false -> 0u32
                 };
+                let place_ok: bool8 = (src_place == 0u32 || write_u32_map(@mutable scratch.inst_place_ids, inst_id, src_place)) && (cast_src_local == 0u32
+                    || write_u32_map(@mutable scratch.extra.mut_state.inst_source_local, inst_id, cast_src_local));
                 let safe_ok: bool8 = match !place_ok {
                     true -> false,
                     false ->
@@ -14028,7 +14467,23 @@ machine build_machine_with_scratch(
                 } && (src_eff_bor == 0u32 || write_u32_map(@mutable scratch.extra.mut_state.inst_eff_place, inst_id, src_eff_bor));
                 let is_mutable_loan: bool8 = op == |lowered_program|::OP_UPGRADE_MUTABILITY || (op == |lowered_program|::OP_BORROW && (inst.arg_b == |lowered_types|::REF_ACCESS_MUTABLE
                     || inst.arg_b == |lowered_types|::REF_ACCESS_WRITE_ONLY)) || is_mut_or_write_ref_type(@program.types.pool, inst.type_id);
-                match loan_obl != 0u32 && mapped && is_mutable_loan {
+                let shared_bor_local: u32 = match !is_mutable_loan && op == |lowered_program|::OP_BORROW {
+                    true -> read_u32_map(@scratch.extra.mut_state.inst_source_local, inst.arg_a),
+                    false -> 0u32
+                };
+                let shared_bor_dom_ok: bool8 = match mapped && shared_bor_local != 0u32 && read_u8_map(
+                        @scratch.extra.mut_state.block_domain_dirty,
+                        shared_bor_local
+                    ) != 0u8 {
+                    false -> mapped,
+                    true -> {
+                        let sb_eff: u32 = eff_place_for_inst(@$scratch, inst.arg_a);
+                        let sb_ty: u32 = read_u32_map(@scratch.extra.inst_type_ids, inst.arg_a);
+                        (sb_eff == 0u32 || sb_ty == 0u32 || emit_data_invariants_for_type(program, inst_id, sb_eff, sb_ty, op, before, 0u64))
+                            && write_u8_map(@mutable scratch.extra.mut_state.block_domain_dirty, shared_bor_local, 0u8)
+                    }
+                };
+                match loan_obl != 0u32 && shared_bor_dom_ok && is_mutable_loan {
                     true ->
                         push_active_obligation(
                             program,
@@ -14042,7 +14497,7 @@ machine build_machine_with_scratch(
                                 created_at: pt_after
                             }
                         ) != 0u32,
-                    false -> loan_obl != 0u32 && mapped
+                    false -> loan_obl != 0u32 && shared_bor_dom_ok
                 }
             },
             op == |lowered_program|::OP_DEREF -> {
@@ -14836,7 +15291,38 @@ machine build_machine_with_scratch(
                         )
                     }
                 };
-                let claim_ok: bool8 = fw_live_ok && push_active_obligation(
+                let fw_dirty_root: u32 = match op == |lowered_program|::OP_FIELD_WRITE {
+                    true -> peel_root_local_for_write(@$program, @$scratch, inst.arg_a, 6u32),
+                    false -> 0u32
+                };
+                let fw_dirty_ok: bool8 = match fw_live_ok && fw_dirty_root != 0u32 {
+                    false -> fw_live_ok,
+                    true -> {
+                        let d_ok: bool8 = write_u8_map(@mutable scratch.extra.mut_state.block_domain_dirty, fw_dirty_root, 1u8);
+                        let already_bumped: bool8 = read_u32_map(@scratch.extra.mut_state.block_local_place, fw_dirty_root) != 0u32;
+                        match d_ok && !already_bumped {
+                            false -> d_ok,
+                            true -> {
+                                let dep_fw: u32 = read_u32_map(@scratch.local_place_ids, fw_dirty_root);
+                                match dep_fw == 0u32 {
+                                    true -> true,
+                                    false -> {
+                                        let bump_p: u32 = |lp_bind|::place_table_intern_projection(
+                                            @mutable program.wave_tables.places,
+                                            dep_fw,
+                                            |lp_bind|::PlaceSegment {
+                                                kind: |lp_bind|::SEG_CASE,
+                                                value: POST_WRITE_PLACE_TAG_BIT | (inst_id as u64) | (5u64 << 32u64)
+                                            }
+                                        );
+                                        bump_p != 0u32 && write_u32_map(@mutable scratch.extra.mut_state.block_local_place, fw_dirty_root, bump_p)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                let claim_ok: bool8 = fw_dirty_ok && push_active_obligation(
                     program,
                     scratch,
                     |lp_obl|::ObligationRow {
@@ -15464,32 +15950,89 @@ machine build_machine_with_scratch(
                             },
                             inst.arg_a > 0u32 && (inst.arg_a as u64) <= program.insts.length -> {
                                 let ci_iw: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@$program, (inst.arg_a - 1u32) as u64);
-                                let f_inst_id_iw: u32 = match ci_iw.op == |lowered_program|::OP_BORROW || ci_iw.op == |lowered_program|::OP_BORROW_AT
-                                        || ci_iw.op == |lowered_program|::OP_DEREF {
+                                let f_step1_iw: u32 = match ci_iw.op == |lowered_program|::OP_BORROW || ci_iw.op == |lowered_program|::OP_BORROW_AT
+                                        || ci_iw.op == |lowered_program|::OP_DEREF || ci_iw.op == |lowered_program|::OP_CAST {
                                     true -> ci_iw.arg_a,
                                     false -> inst.arg_a
+                                };
+                                let f_inst_id_iw: u32 = match f_step1_iw > 0u32 && (f_step1_iw as u64) <= program.insts.length {
+                                    false -> f_step1_iw,
+                                    true -> {
+                                        let ci2_iw: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@$program, (f_step1_iw - 1u32) as u64);
+                                        match ci2_iw.op == |lowered_program|::OP_BORROW || ci2_iw.op == |lowered_program|::OP_BORROW_AT || ci2_iw.op == |lowered_program|::OP_DEREF
+                                                || ci2_iw.op == |lowered_program|::OP_CAST {
+                                            true -> ci2_iw.arg_a,
+                                            false -> f_step1_iw
+                                        }
+                                    }
                                 };
                                 match f_inst_id_iw > 0u32 && (f_inst_id_iw as u64) <= program.insts.length {
                                     false -> true,
                                     true -> {
                                         let fi_iw: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@$program, (f_inst_id_iw - 1u32) as u64);
-                                        let owner_l_iw: u32 = match fi_iw.op == |lowered_program|::OP_FIELD_READ {
-                                            true -> read_u32_map(@scratch.extra.mut_state.inst_source_local, fi_iw.arg_a),
+                                        let raw_owner_l_iw: u32 = match fi_iw.op == |lowered_program|::OP_FIELD_READ {
+                                            true -> {
+                                                let direct_iw_l: u32 = read_u32_map(@scratch.extra.mut_state.inst_source_local, fi_iw.arg_a);
+                                                match direct_iw_l != 0u32 {
+                                                    true -> direct_iw_l,
+                                                    false ->
+                                                        match fi_iw.arg_a > 0u32 && (fi_iw.arg_a as u64) <= program.insts.length {
+                                                            false -> 0u32,
+                                                            true -> {
+                                                                let base_iw_i: |lowered_program|::LoweredInst = |lowered_program|::insts_at(
+                                                                    @$program,
+                                                                    (fi_iw.arg_a - 1u32) as u64
+                                                                );
+                                                                match base_iw_i.op == |lowered_program|::OP_DEREF || base_iw_i.op == |lowered_program|::OP_BORROW
+                                                                        || base_iw_i.op == |lowered_program|::OP_CAST {
+                                                                    true -> read_u32_map(@scratch.extra.mut_state.inst_source_local, base_iw_i.arg_a),
+                                                                    false -> 0u32
+                                                                }
+                                                            }
+                                                        }
+                                                }
+                                            },
                                             false -> 0u32
                                         };
+                                        let alias_owner_iw: u32 = match raw_owner_l_iw != 0u32 {
+                                            true -> read_u32_map(@scratch.extra.mut_state.block_mut_alias_owner, raw_owner_l_iw),
+                                            false -> 0u32
+                                        };
+                                        let alias_field_iw: u32 = match alias_owner_iw != 0u32 {
+                                            true -> read_u32_map(@scratch.extra.mut_state.block_mut_alias_field, raw_owner_l_iw),
+                                            false -> 0u32
+                                        };
+                                        let owner_l_iw: u32 = match alias_owner_iw != 0u32 {
+                                            true -> alias_owner_iw,
+                                            false -> raw_owner_l_iw
+                                        };
                                         let owner_entry_iw: u32 = read_u32_map(@scratch.local_place_ids, owner_l_iw);
-                                        let owner_prev_iw: u32 = eff_place_for_inst(@$scratch, fi_iw.arg_a);
+                                        let owner_prev_iw: u32 = match alias_owner_iw != 0u32 {
+                                            false -> eff_place_for_inst(@$scratch, fi_iw.arg_a),
+                                            true -> {
+                                                let ov_iw: u32 = read_u32_map(@scratch.extra.mut_state.block_local_place, alias_owner_iw);
+                                                match ov_iw != 0u32 {
+                                                    true -> ov_iw,
+                                                    false -> owner_entry_iw
+                                                }
+                                            }
+                                        };
                                         match owner_l_iw == 0u32 || owner_entry_iw == 0u32 {
                                             true -> true,
                                             false -> {
-                                                let owner_ty_iw: u32 = read_u32_map(@scratch.extra.inst_type_ids, fi_iw.arg_a);
-                                                let f_var_iw: u32 = (fi_iw.imm_u64 & 4294967295u64) as u32;
-                                                let flk_iw: RecordFieldLookup = lookup_record_field_with_variant(
-                                                    @$program,
-                                                    owner_ty_iw,
-                                                    f_var_iw,
-                                                    fi_iw.arg_b as u64
-                                                );
+                                                let owner_ty_iw: u32 = match alias_owner_iw != 0u32 && (alias_owner_iw as u64) <= program.locals.length {
+                                                    true -> |lowered_program|::locals_at(@$program, (alias_owner_iw - 1u32) as u64).type_id,
+                                                    false -> read_u32_map(@scratch.extra.inst_type_ids, fi_iw.arg_a)
+                                                };
+                                                let f_var_iw: u32 = match alias_owner_iw != 0u32 {
+                                                    true -> 0u32,
+                                                    false -> (fi_iw.imm_u64 & 4294967295u64) as u32
+                                                };
+                                                let f_idx_iw: u64 = match alias_owner_iw != 0u32 && alias_field_iw > 0u32 {
+                                                    true -> (alias_field_iw - 1u32) as u64,
+                                                    false -> fi_iw.arg_b as u64
+                                                };
+                                                let flk_iw: RecordFieldLookup = lookup_record_field_with_variant(@$program, owner_ty_iw, f_var_iw, f_idx_iw);
                                                 let post_ow_p: u32 = |lp_bind|::place_table_intern_projection(
                                                     @mutable program.wave_tables.places,
                                                     owner_entry_iw,
@@ -15502,7 +16045,7 @@ machine build_machine_with_scratch(
                                                     @mutable scratch.extra.mut_state.block_local_place,
                                                     owner_l_iw,
                                                     post_ow_p
-                                                );
+                                                ) && write_u8_map(@mutable scratch.extra.mut_state.block_domain_dirty, owner_l_iw, 1u8);
                                                 let frame_ow: bool8 = set_ow && emit_record_frame_copy(
                                                     program,
                                                     @$scratch,
@@ -15511,7 +16054,7 @@ machine build_machine_with_scratch(
                                                     owner_prev_iw,
                                                     owner_ty_iw,
                                                     true,
-                                                    fi_iw.arg_b as u64,
+                                                    f_idx_iw,
                                                     0u32,
                                                     pt_after
                                                 );
