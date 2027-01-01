@@ -3456,16 +3456,25 @@ public machine test_p2_rel_index_and_large_graph_perf_twins()
         let add_v1: u32 = |sa|::symbolic_arena_intern_scalar_binary(arena, |st|::SCALAR_KIND_EXACT_ADD, v1, c1, int_u64);
         let add_al: u32 = |sa|::symbolic_arena_intern_scalar_binary(arena, |st|::SCALAR_KIND_EXACT_ADD, c1, v_alias, int_u64);
         require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 0u64, p_eq_alias));
+        // A separate source reaches zero. The shared unsigned bound reaches
+        // v33, whose strict outgoing edge must still promote the destination.
+        let source: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 41u32, scalar_u64);
+        let destination: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 42u32, scalar_u64);
+        let to_zero: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, source, c0);
+        let strict_exit: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_THAN, v33, destination);
+        require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 0u64, to_zero));
+        require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 0u64, strict_exit));
+        let through_zero: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_THAN, source, destination);
 
         let p_0_le_33: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, c0, v33);
         let p_1_le_33: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v1, v33);
         let p_cong: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, add_v1, add_al);
         let p_bad_rev: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_THAN, v33, v1);
-        let pos_parts: [u32; 3] = [p_0_le_33, p_1_le_33, p_cong];
+        let pos_parts: [u32; 4] = [p_0_le_33, p_1_le_33, p_cong, through_zero];
         let p_pos_all: u32 = |sa|::symbolic_arena_intern_conjunction(arena, @pos_parts[..]);
 
         let idom: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
-        let allowed_vals: [u32; 3] = [1u32, 33u32, 40u32];
+        let allowed_vals: [u32; 5] = [1u32, 33u32, 40u32, 41u32, 42u32];
         let empty_substs: [|sj|::ParamSubstitutionRow; 0] = [];
         require_ok(|sj|::join_plan_add_block(plan, 4u32, true, p_pos_all, @allowed_vals[..]));
         require_ok(|sj|::join_plan_add_arrival(plan, 1u32, 2u32, 4u32, 1u32, @empty_substs[..]));
@@ -3480,6 +3489,11 @@ public machine test_p2_rel_index_and_large_graph_perf_twins()
         require_ok(|sj|::block_predicates_record_authored(@mutable plan.predicates, 4u32, p_bad_rev, 0u32));
         let fp_bad: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point(arena, plan, @$dom_index, @idom[..]);
         require_ok(!fp_bad.ok && fp_bad.status == |sj|::JOIN_ERR_UNPROVED_AUTHORED);
+        // The shared bound alone cannot establish strict order.
+        let too_strong: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_THAN, source, v33);
+        require_ok(|sj|::block_predicates_record_authored(@mutable plan.predicates, 4u32, too_strong, 0u32));
+        let weak: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point(arena, plan, @$dom_index, @idom[..]);
+        require_ok(!weak.ok && weak.status == |sj|::JOIN_ERR_UNPROVED_AUTHORED);
     }
 }
 
@@ -3584,6 +3598,10 @@ public machine test_structural_read_index_congruence_twins()
         let eq_b_10: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, v_b, c10);
 
         require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 0u64, eq_idx));
+        // Same path and root, unrelated index. The later candidate must
+        // remain discoverable after the exact index comparison rejects this one.
+        let unrelated: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, rd_other_idx, c10);
+        require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 0u64, unrelated));
         require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 0u64, eq_b_rd));
         require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 0u64, eq_b_10));
 

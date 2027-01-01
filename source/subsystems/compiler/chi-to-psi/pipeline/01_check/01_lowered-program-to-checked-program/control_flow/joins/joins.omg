@@ -6486,7 +6486,7 @@ data JoinRelState [linear] {
     eq_comp: |dynamic_buffer|::DynamicBuffer<u32>;
     const_lits: |dynamic_buffer|::DynamicBuffer<|ridx|::JoinConstNodeRow>;
     unsigned_nodes: |dynamic_buffer|::DynamicBuffer<u32>;
-    struct_reads: |dynamic_buffer|::DynamicBuffer<u32>;
+    struct_reads: |dynamic_buffer|::DynamicBuffer<JoinReadEntry>;
     compounds: |dynamic_buffer|::DynamicBuffer<JoinCompoundNode>;
     merged_rels_scratch: |dynamic_buffer|::DynamicBuffer<JoinRelRow>;
     ne_rel_idxs: |dynamic_buffer|::DynamicBuffer<u32>;
@@ -6711,7 +6711,7 @@ machine join_rel_state_create(
     ) -> JoinRelStateOutcome
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: JoinRelStateOutcome = match |dynamic_buffer|::allocate::<u32>(0u64) {
+        let outcome: JoinRelStateOutcome = match |dynamic_buffer|::allocate::<JoinReadEntry>(0u64) {
             |dynamic_buffer|::CreateOutcome::Failed -> {
                 |dynamic_buffer|::release::<u32>(move lt_rel_idxs);
                 |dynamic_buffer|::release::<u32>(move ne_rel_idxs);
@@ -6730,7 +6730,7 @@ machine join_rel_state_create(
             |dynamic_buffer|::CreateOutcome::Ok { buffer as struct_reads } ->
                 match |ridx|::node_ht_create() {
                     |ridx|::JoinNodeHashTableCreateOutcome::Failed -> {
-                        |dynamic_buffer|::release::<u32>(move struct_reads);
+                        |dynamic_buffer|::release::<JoinReadEntry>(move struct_reads);
                         |dynamic_buffer|::release::<u32>(move lt_rel_idxs);
                         |dynamic_buffer|::release::<u32>(move ne_rel_idxs);
                         |dynamic_buffer|::release::<JoinRelRow>(move merged_rels_scratch);
@@ -6749,7 +6749,7 @@ machine join_rel_state_create(
                         match |ridx|::comp_ht_create() {
                             |ridx|::JoinCompoundHashTableCreateOutcome::Failed -> {
                                 |ridx|::node_ht_release(move node_ht);
-                                |dynamic_buffer|::release::<u32>(move struct_reads);
+                                |dynamic_buffer|::release::<JoinReadEntry>(move struct_reads);
                                 |dynamic_buffer|::release::<u32>(move lt_rel_idxs);
                                 |dynamic_buffer|::release::<u32>(move ne_rel_idxs);
                                 |dynamic_buffer|::release::<JoinRelRow>(move merged_rels_scratch);
@@ -6769,7 +6769,7 @@ machine join_rel_state_create(
                                     |ridx|::JoinAtomMathIndexCreateOutcome::Failed -> {
                                         |ridx|::comp_ht_release(move comp_ht);
                                         |ridx|::node_ht_release(move node_ht);
-                                        |dynamic_buffer|::release::<u32>(move struct_reads);
+                                        |dynamic_buffer|::release::<JoinReadEntry>(move struct_reads);
                                         |dynamic_buffer|::release::<u32>(move lt_rel_idxs);
                                         |dynamic_buffer|::release::<u32>(move ne_rel_idxs);
                                         |dynamic_buffer|::release::<JoinRelRow>(move merged_rels_scratch);
@@ -6790,7 +6790,7 @@ machine join_rel_state_create(
                                                 |ridx|::atom_math_index_release(move am_idx);
                                                 |ridx|::comp_ht_release(move comp_ht);
                                                 |ridx|::node_ht_release(move node_ht);
-                                                |dynamic_buffer|::release::<u32>(move struct_reads);
+                                                |dynamic_buffer|::release::<JoinReadEntry>(move struct_reads);
                                                 |dynamic_buffer|::release::<u32>(move lt_rel_idxs);
                                                 |dynamic_buffer|::release::<u32>(move ne_rel_idxs);
                                                 |dynamic_buffer|::release::<JoinRelRow>(move merged_rels_scratch);
@@ -6870,7 +6870,7 @@ machine join_rel_state_release(
     |dynamic_buffer|::release::<u32>(move ne_rel_idxs);
     |dynamic_buffer|::release::<JoinRelRow>(move merged_rels_scratch);
     |dynamic_buffer|::release::<JoinCompoundNode>(move compounds);
-    |dynamic_buffer|::release::<u32>(move struct_reads);
+    |dynamic_buffer|::release::<JoinReadEntry>(move struct_reads);
     |dynamic_buffer|::release::<u32>(move unsigned_nodes);
     |dynamic_buffer|::release::<|ridx|::JoinConstNodeRow>(move const_lits);
     |dynamic_buffer|::release::<u32>(move eq_comp);
@@ -6894,7 +6894,7 @@ machine join_rel_state_clear(
     |dynamic_buffer|::clear::<u32>(@mutable state.eq_comp);
     |dynamic_buffer|::clear::<|ridx|::JoinConstNodeRow>(@mutable state.const_lits);
     |dynamic_buffer|::clear::<u32>(@mutable state.unsigned_nodes);
-    |dynamic_buffer|::clear::<u32>(@mutable state.struct_reads);
+    |dynamic_buffer|::clear::<JoinReadEntry>(@mutable state.struct_reads);
     |dynamic_buffer|::clear::<JoinCompoundNode>(@mutable state.compounds);
     |dynamic_buffer|::clear::<JoinRelRow>(@mutable state.merged_rels_scratch);
     |dynamic_buffer|::clear::<u32>(@mutable state.ne_rel_idxs);
@@ -7690,9 +7690,56 @@ machine link_join_edge(
     result
 }
 
+// One bit per unsigned node, including any query-only endpoints.
+machine mark_join_unsigned(
+    words: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    node: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let word: u64 = (node as u64) >> 5u64;
+    let ready: bool8 = word < words.length || |dynamic_buffer|::resize_fill_in_place::<u32>(words, word + 1u64, 0u32);
+    let bits: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(words);
+    let result: bool8 = match ready && word < bits.length {
+        true -> {
+            bits[word] = bits[word] | (1u32 << (node & 31u32));
+            true
+        },
+        false -> false
+    };
+    result
+}
+
+machine join_unsigned_member(
+    words: @[u32],
+    node: u64
+) -> bool8
+    reaches none
+{
+    let word: u64 = node >> 5u64;
+    word < words.length && (words[word] & (1u32 << ((node & 31u64) as u32))) != 0u32
+}
+
+// All unsigned nodes gain the same minimum level together. Only strict
+// edges and edges leaving that set can improve a destination at that level.
+// Equality can also leave the set in the reverse direction.
+machine join_unsigned_edge(
+    words: @[u32],
+    left: u64,
+    right: u64,
+    kind: u8
+) -> bool8
+    reaches none
+{
+    let source: bool8 = join_unsigned_member(words, left);
+    let destination: bool8 = join_unsigned_member(words, right);
+    (source && (kind == JOIN_REL_LT || !destination)) || (kind == JOIN_REL_EQ && destination && !source)
+}
+
 machine index_join_edges(
     index: @mutable JoinEdgeIndex,
     components: @[u32],
+    unsigned_nodes: @[u32],
     rows: @[JoinRelRow],
     cursor: u64
 ) -> bool8
@@ -7716,12 +7763,17 @@ machine index_join_edges(
                         left,
                         cursor,
                         false
-                    ) && (row.kind != JOIN_REL_EQ || left == right || link_join_edge(index, right, cursor, false))),
+                    ) && (row.kind != JOIN_REL_EQ || left == right || link_join_edge(index, right, cursor, false)) && (!join_unsigned_edge(
+                        unsigned_nodes,
+                        left,
+                        right,
+                        row.kind
+                    ) || link_join_edge(index, components.length, cursor, false))),
                 _ -> false
             };
             match ok {
                 false -> false,
-                true -> index_join_edges(index, components, rows, cursor + 1u64)
+                true -> index_join_edges(index, components, unsigned_nodes, rows, cursor + 1u64)
             }
         }
     };
@@ -7735,10 +7787,15 @@ machine build_join_edges(
 {
     |dynamic_buffer|::clear::<JoinEdgeHeads>(@mutable state.edges.heads);
     |dynamic_buffer|::clear::<JoinEdgeLink>(@mutable state.edges.links);
-    |dynamic_buffer|::resize_fill_in_place::<JoinEdgeHeads>(@mutable state.edges.heads, state.nodes.length, JoinEdgeHeads { order: 0u64, different: 0u64 })
-        && index_join_edges(
+    // The last head groups the outgoing masks for a shared unsigned promotion.
+    |dynamic_buffer|::resize_fill_in_place::<JoinEdgeHeads>(
+        @mutable state.edges.heads,
+        state.nodes.length +| 1u64,
+        JoinEdgeHeads { order: 0u64, different: 0u64 }
+    ) && index_join_edges(
         @mutable state.edges,
         |dynamic_buffer|::as_slice::<u32>(@state.eq_comp),
+        |dynamic_buffer|::as_slice::<u32>(@state.unsigned_nodes),
         |dynamic_buffer|::as_slice::<JoinRelRow>(@state.rels),
         0u64
     )
@@ -7799,7 +7856,7 @@ machine schedule_join_node(
 {
     let heads: @[JoinEdgeHeads] = |dynamic_buffer|::as_slice::<JoinEdgeHeads>(@edges.heads);
     // Query-only literal nodes participate in constant relaxation only.
-    match node < heads.length {
+    match node < heads.length && node +| 1u64 < heads.length {
         true -> {
             schedule_join_edges(|dynamic_buffer|::as_slice::<JoinEdgeLink>(@edges.links), heads[node].order, pending, edges.links.length);
         },
@@ -7824,8 +7881,27 @@ machine join_level(
     result
 }
 
+machine join_reached_level(
+    encoded: u8,
+    stamp: u8,
+    unsigned_nodes: @[u32],
+    node: u64,
+    unsigned_level: u8
+) -> u8
+    reaches none
+{
+    let explicit: u8 = join_level(encoded, stamp);
+    let result: u8 = match explicit < unsigned_level && join_unsigned_member(unsigned_nodes, node) {
+        true -> unsigned_level,
+        false -> explicit
+    };
+    result
+}
+
 machine join_relax_rel_edges_step(
     stamp: u8,
+    unsigned_nodes: @[u32],
+    unsigned_level: u8,
     edges: @JoinEdgeIndex,
     pending: @mutable [u64],
     rels: @[JoinRelRow],
@@ -7854,7 +7930,7 @@ machine join_relax_rel_edges_step(
                     };
                     match advance == 0u64 || advance >= rels.length - cursor {
                         true -> changed,
-                        false -> join_relax_rel_edges_step(stamp, edges, pending, rels, cursor + advance, reach, changed)
+                        false -> join_relax_rel_edges_step(stamp, unsigned_nodes, unsigned_level, edges, pending, rels, cursor + advance, reach, changed)
                     }
                 },
                 _ -> {
@@ -7865,8 +7941,8 @@ machine join_relax_rel_edges_step(
                     let next_changed: bool8 = match row.left_idx != NO_ROW_U32 && row.right_idx != NO_ROW_U32 && l_idx < reach.length && r_idx < reach.length {
                         false -> changed,
                         true -> {
-                            let l_r: u8 = join_level(reach[l_idx], stamp);
-                            let r_r: u8 = join_level(reach[r_idx], stamp);
+                            let l_r: u8 = join_reached_level(reach[l_idx], stamp, unsigned_nodes, l_idx, unsigned_level);
+                            let r_r: u8 = join_reached_level(reach[r_idx], stamp, unsigned_nodes, r_idx, unsigned_level);
                             match {
                                 row.kind == JOIN_REL_EQ -> {
                                     let c1: bool8 = match l_r > r_r {
@@ -7908,7 +7984,7 @@ machine join_relax_rel_edges_step(
                             }
                         }
                     };
-                    join_relax_rel_edges_step(stamp, edges, pending, rels, cursor + 1u64, reach, next_changed)
+                    join_relax_rel_edges_step(stamp, unsigned_nodes, unsigned_level, edges, pending, rels, cursor + 1u64, reach, next_changed)
                 }
             }
         }
@@ -7918,39 +7994,22 @@ machine join_relax_rel_edges_step(
 
 data JoinConstRelaxResult [copy] {
     changed: bool8;
-    unsigned_done_level: u8;
+    unsigned_level: u8;
 }
 
-machine join_relax_unsigned_from_nonpos_step(
-    stamp: u8,
+machine schedule_join_unsigned(
     edges: @JoinEdgeIndex,
-    pending: @mutable [u64],
-    unsigned_nodes: @[u32],
-    target_level: u8,
-    dst_cursor: u64,
-    reach: @mutable [u8],
-    changed: bool8
-) -> bool8
-    requires dst_cursor <= unsigned_nodes.length
-    terminates by unsigned_nodes.length - dst_cursor
+    pending: @mutable [u64]
+)
     reaches none
 {
-    let outcome: bool8 = match dst_cursor >= unsigned_nodes.length {
-        true -> changed,
-        false -> {
-            let nidx: u64 = unsigned_nodes[dst_cursor] as u64;
-            let next_changed: bool8 = match nidx < reach.length && target_level > join_level(reach[nidx], stamp) {
-                true -> {
-                    reach[nidx] = stamp | target_level;
-                    schedule_join_node(edges, nidx, pending);
-                    true
-                },
-                false -> changed
-            };
-            join_relax_unsigned_from_nonpos_step(stamp, edges, pending, unsigned_nodes, target_level, dst_cursor + 1u64, reach, next_changed)
-        }
+    let heads: @[JoinEdgeHeads] = |dynamic_buffer|::as_slice::<JoinEdgeHeads>(@edges.heads);
+    match heads.length > 0u64 {
+        true -> {
+            schedule_join_edges(|dynamic_buffer|::as_slice::<JoinEdgeLink>(@edges.links), heads[heads.length - 1u64].order, pending, edges.links.length);
+        },
+        false -> {}
     };
-    outcome
 }
 
 data JoinConstMinSummary [copy] {
@@ -7964,6 +8023,8 @@ data JoinConstMinSummary [copy] {
 
 machine join_find_min_reached_consts_step(
     stamp: u8,
+    unsigned_nodes: @[u32],
+    unsigned_level: u8,
     const_lits: @[|ridx|::JoinConstNodeRow],
     reach: @[u8],
     cursor: u64,
@@ -7979,7 +8040,7 @@ machine join_find_min_reached_consts_step(
             let lit: |ridx|::JoinConstNodeRow = const_lits[cursor];
             let nidx: u64 = lit.node_idx as u64;
             let r: u8 = match nidx < reach.length {
-                true -> join_level(reach[nidx], stamp),
+                true -> join_reached_level(reach[nidx], stamp, unsigned_nodes, nidx, unsigned_level),
                 false -> 0u8
             };
             let next_acc: JoinConstMinSummary = match r == 0u8 {
@@ -8009,7 +8070,7 @@ machine join_find_min_reached_consts_step(
                     }
                 }
             };
-            join_find_min_reached_consts_step(stamp, const_lits, reach, cursor + 1u64, next_acc)
+            join_find_min_reached_consts_step(stamp, unsigned_nodes, unsigned_level, const_lits, reach, cursor + 1u64, next_acc)
         }
     };
     outcome
@@ -8017,6 +8078,8 @@ machine join_find_min_reached_consts_step(
 
 machine join_apply_min_consts_step(
     stamp: u8,
+    unsigned_nodes: @[u32],
+    unsigned_level: u8,
     edges: @JoinEdgeIndex,
     pending: @mutable [u64],
     const_lits: @[|ridx|::JoinConstNodeRow],
@@ -8045,7 +8108,7 @@ machine join_apply_min_consts_step(
                         mins.has_r2 && join_int_minus_one_le(mins.r2_neg, mins.r2_mag, dst_lit.is_neg, dst_lit.mag) -> 1u8,
                         _ -> 0u8
                     };
-                    match target_level > join_level(reach[dst_idx], stamp) {
+                    match target_level > join_reached_level(reach[dst_idx], stamp, unsigned_nodes, dst_idx, unsigned_level) {
                         true -> {
                             reach[dst_idx] = stamp | target_level;
                             schedule_join_node(edges, dst_idx, pending);
@@ -8055,7 +8118,7 @@ machine join_apply_min_consts_step(
                     }
                 }
             };
-            join_apply_min_consts_step(stamp, edges, pending, const_lits, mins, dst_pos + 1u64, reach, next_changed)
+            join_apply_min_consts_step(stamp, unsigned_nodes, unsigned_level, edges, pending, const_lits, mins, dst_pos + 1u64, reach, next_changed)
         }
     };
     outcome
@@ -8072,12 +8135,12 @@ machine join_relax_const_edges_step(
     _src_pos: u64,
     reach: @mutable [u8],
     changed: bool8,
-    unsigned_done_level: u8
+    unsigned_level: u8
 ) -> JoinConstRelaxResult
     reaches none
 {
     let outcome: JoinConstRelaxResult = match const_lits.length == 0u64 {
-        true -> JoinConstRelaxResult { changed: changed, unsigned_done_level: unsigned_done_level },
+        true -> JoinConstRelaxResult { changed: changed, unsigned_level: unsigned_level },
         false -> {
             let empty_mins: JoinConstMinSummary = JoinConstMinSummary {
                 has_r1: false,
@@ -8087,24 +8150,23 @@ machine join_relax_const_edges_step(
                 r2_neg: false,
                 r2_mag: 0u64
             };
-            let mins: JoinConstMinSummary = join_find_min_reached_consts_step(stamp, const_lits, @$reach, 0u64, empty_mins);
+            let mins: JoinConstMinSummary = join_find_min_reached_consts_step(stamp, unsigned_nodes, unsigned_level, const_lits, @$reach, 0u64, empty_mins);
             match !mins.has_r1 {
-                true -> JoinConstRelaxResult { changed: changed, unsigned_done_level: unsigned_done_level },
+                true -> JoinConstRelaxResult { changed: changed, unsigned_level: unsigned_level },
                 false -> {
-                    let c_lit: bool8 = join_apply_min_consts_step(stamp, edges, pending, const_lits, mins, 0u64, reach, changed);
+                    let c_lit: bool8 = join_apply_min_consts_step(stamp, unsigned_nodes, unsigned_level, edges, pending, const_lits, mins, 0u64, reach, changed);
                     let target_u: u8 = match {
                         mins.r1_neg && mins.r1_mag != 0u64 -> 2u8,
                         mins.has_r2 && (mins.r2_neg || mins.r2_mag == 0u64) -> 2u8,
                         mins.r1_neg || mins.r1_mag == 0u64 -> 1u8,
                         _ -> 0u8
                     };
-                    match target_u > unsigned_done_level {
-                        true ->
-                            JoinConstRelaxResult {
-                                changed: join_relax_unsigned_from_nonpos_step(stamp, edges, pending, unsigned_nodes, target_u, 0u64, reach, c_lit),
-                                unsigned_done_level: target_u
-                            },
-                        false -> JoinConstRelaxResult { changed: c_lit, unsigned_done_level: unsigned_done_level }
+                    match unsigned_nodes.length > 0u64 && target_u > unsigned_level {
+                        true -> {
+                            schedule_join_unsigned(edges, pending);
+                            JoinConstRelaxResult { changed: true, unsigned_level: target_u }
+                        },
+                        false -> JoinConstRelaxResult { changed: c_lit, unsigned_level: unsigned_level }
                     }
                 }
             }
@@ -8123,14 +8185,20 @@ machine join_relax_loop(
     target_idx: u64,
     stop_level: u8,
     reach: @mutable [u8],
-    unsigned_done_level: u8,
+    unsigned_level: u8,
     remaining: u64
-) -> bool8
+) -> u8
     terminates by remaining
     reaches none
 {
-    let outcome: bool8 = match remaining == 0u64 || (target_idx < reach.length && join_level(reach[target_idx], stamp) >= stop_level) {
-        true -> true,
+    let outcome: u8 = match remaining == 0u64 || (target_idx < reach.length && join_reached_level(
+            reach[target_idx],
+            stamp,
+            unsigned_nodes,
+            target_idx,
+            unsigned_level
+        ) >= stop_level) {
+        true -> unsigned_level,
         false -> {
             let first: u64 = match pending.length >= 2u64 {
                 true -> pending[0u64],
@@ -8143,26 +8211,14 @@ machine join_relax_loop(
                 false -> {}
             };
             let c1: bool8 = match first < rels.length {
-                true -> join_relax_rel_edges_step(stamp, edges, pending, rels, first, reach, false),
+                true -> join_relax_rel_edges_step(stamp, unsigned_nodes, unsigned_level, edges, pending, rels, first, reach, false),
                 false -> false
             };
-            let cr: JoinConstRelaxResult = join_relax_const_edges_step(stamp, edges, pending, const_lits, unsigned_nodes, 0u64, reach, c1, unsigned_done_level);
-            match !cr.changed || (target_idx < reach.length && join_level(reach[target_idx], stamp) >= stop_level) {
-                true -> true,
+            let cr: JoinConstRelaxResult = join_relax_const_edges_step(stamp, edges, pending, const_lits, unsigned_nodes, 0u64, reach, c1, unsigned_level);
+            match !cr.changed || (target_idx < reach.length && join_reached_level(reach[target_idx], stamp, unsigned_nodes, target_idx, cr.unsigned_level) >= stop_level) {
+                true -> cr.unsigned_level,
                 false ->
-                    join_relax_loop(
-                        stamp,
-                        edges,
-                        pending,
-                        const_lits,
-                        unsigned_nodes,
-                        rels,
-                        target_idx,
-                        stop_level,
-                        reach,
-                        cr.unsigned_done_level,
-                        remaining - 1u64
-                    )
+                    join_relax_loop(stamp, edges, pending, const_lits, unsigned_nodes, rels, target_idx, stop_level, reach, cr.unsigned_level, remaining - 1u64)
             }
         }
     };
@@ -8237,7 +8293,7 @@ machine join_collect_const_and_unsigned_step(
             };
             let ok_u: bool8 = ok_c && match join_scalar_term_is_unsigned_int(arena, term_id) {
                 false -> true,
-                true -> |dynamic_buffer|::push_in_place::<u32>(out_unsigned, idx_u32)
+                true -> mark_join_unsigned(out_unsigned, idx_u32)
             };
             match !ok_u {
                 true -> false,
@@ -8350,7 +8406,7 @@ machine join_collect_compound_nodes_step(
     node_ht: @|ridx|::JoinNodeHashTable,
     cursor: u64,
     out_compounds: @mutable |dynamic_buffer|::DynamicBuffer<JoinCompoundNode>,
-    out_struct_reads: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+    out_struct_reads: @mutable |dynamic_buffer|::DynamicBuffer<JoinReadEntry>
 ) -> bool8
     requires cursor <= nodes.length
     terminates by nodes.length - cursor
@@ -8368,7 +8424,15 @@ machine join_collect_compound_nodes_step(
                     let is_unary: bool8 = is_unary_scalar_for_scope(node.kind);
                     let is_binary: bool8 = is_binary_scalar_for_scope(node.kind);
                     match {
-                        node.kind == |st|::SCALAR_KIND_STRUCTURAL_READ -> |dynamic_buffer|::push_in_place::<u32>(out_struct_reads, clamp_u64_to_u32(cursor)),
+                        node.kind == |st|::SCALAR_KIND_STRUCTURAL_READ ->
+                            |dynamic_buffer|::push_in_place::<JoinReadEntry>(
+                                out_struct_reads,
+                                JoinReadEntry {
+                                    node: clamp_u64_to_u32(cursor),
+                                    head: NO_ROW_U32,
+                                    next: NO_ROW_U32
+                                }
+                            ),
                         !is_unary && !is_binary -> true,
                         _ -> {
                             let a_hit: u32 = |ridx|::node_ht_lookup(node_ht, node.a);
@@ -8694,6 +8758,105 @@ machine join_populate_comp_ht_step(
     }
 }
 
+// Each entry owns a node and a next link, and also stores one bucket head.
+// Hash only invariant path data. Index terms can merge during closure or
+// resolve bottom-up during a query, so the exact checks compare them.
+data JoinReadEntry [copy] {
+    node: u32;
+    head: u32;
+    next: u32;
+}
+
+machine join_read_path_hash(
+    arena: @|sa|::SymbolicPropArena,
+    path: |sa|::ScalarColdRow,
+    cursor: u32,
+    hash: u64
+) -> u64
+    requires cursor <= path.span_len
+    terminates by path.span_len - cursor
+    reaches none
+{
+    let result: u64 = match cursor == path.span_len {
+        true -> hash,
+        false -> {
+            let step: |sa|::ReadStepLookup = |sa|::symbolic_arena_read_step_at(arena, path, cursor);
+            let tags: u64 = ((step.row.proj_kind as u64) << 8u64) | (step.row.path_seg_kind as u64);
+            join_read_path_hash(arena, path, cursor + 1u32, (((hash ^ tags) *% 1099511628211u64) ^ step.row.payload) *% 1099511628211u64)
+        }
+    };
+    result
+}
+
+machine join_read_bucket(
+    arena: @|sa|::SymbolicPropArena,
+    term: u32,
+    count: u64
+) -> u64
+    reaches none
+{
+    let scalar: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term);
+    let cold: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, scalar.node.a);
+    let seed: u64 = (cold.row.primary_id *% 1099511628211u64) ^ (cold.row.secondary_id as u64) ^ ((cold.row.sub_tag as u64) << 32u64);
+    let hash: u64 = join_read_path_hash(arena, cold.row, 0u32, seed);
+    let result: u64 = match count == 0u64 {
+        true -> 0u64,
+        false -> (hash ^ (hash >> 32u64)) % count
+    };
+    result
+}
+
+// Insert backwards to preserve first-hit and union order even on collisions.
+machine index_join_reads(
+    arena: @|sa|::SymbolicPropArena,
+    nodes: @[u32],
+    reads: @mutable [JoinReadEntry],
+    remaining: u64
+) -> bool8
+    terminates by remaining
+    reaches none
+{
+    let result: bool8 = match {
+        remaining == 0u64 -> true,
+        remaining > reads.length -> false,
+        _ -> {
+            let position: u64 = remaining - 1u64;
+            let node: u64 = reads[position].node as u64;
+            match node >= nodes.length {
+                true -> false,
+                false -> {
+                    let bucket: u64 = join_read_bucket(arena, nodes[node], reads.length);
+                    match bucket >= reads.length {
+                        true -> false,
+                        false -> {
+                            reads[position].next = reads[bucket].head;
+                            reads[bucket].head = clamp_u64_to_u32(position);
+                            index_join_reads(arena, nodes, reads, position)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    result
+}
+
+machine join_read_head(
+    arena: @|sa|::SymbolicPropArena,
+    state: @JoinRelState,
+    term: u32
+) -> u32
+    reaches none
+{
+    let reads: @[JoinReadEntry] = |dynamic_buffer|::as_slice::<JoinReadEntry>(@state.struct_reads);
+    let bucket: u64 = join_read_bucket(arena, term, reads.length);
+    let result: u32 = match bucket < reads.length {
+        true -> reads[bucket].head,
+        false -> NO_ROW_U32
+    };
+    result
+}
+
 machine join_run_uf_and_congruence(
     arena: @|sa|::SymbolicPropArena,
     state: @mutable JoinRelState
@@ -8716,10 +8879,12 @@ machine join_run_uf_and_congruence(
     let compounds_ro: @[JoinCompoundNode] = |dynamic_buffer|::as_slice::<JoinCompoundNode>(@state.compounds);
     let cc_ok: bool8 = u_ok && join_uf_congruence_loop(arena, compounds_ro, parent_mut, @mutable state.merged_rels_scratch, compounds_ro.length);
     let nodes_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.nodes);
-    let struct_reads_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.struct_reads);
-    let sr_res: u8 = match cc_ok && struct_reads_ro.length >= 2u64 {
+    let read_count: u64 = state.struct_reads.length;
+    let indexed: bool8 = cc_ok && index_join_reads(arena, nodes_ro, |dynamic_buffer|::as_mut_slice::<JoinReadEntry>(@mutable state.struct_reads), read_count);
+    let struct_reads_ro: @[JoinReadEntry] = |dynamic_buffer|::as_slice::<JoinReadEntry>(@state.struct_reads);
+    let sr_res: u8 = match indexed && struct_reads_ro.length >= 2u64 {
         false ->
-            match cc_ok {
+            match indexed {
                 true -> 0u8,
                 false -> 2u8
             },
@@ -8804,27 +8969,26 @@ machine join_uf_struct_reads_congruent(
 machine join_uf_struct_read_congruence_inner(
     arena: @|sa|::SymbolicPropArena,
     nodes: @[u32],
-    struct_reads: @[u32],
+    struct_reads: @[JoinReadEntry],
     node_ht: @|ridx|::JoinNodeHashTable,
     parent: @mutable [u32],
     merged_rels: @mutable |dynamic_buffer|::DynamicBuffer<JoinRelRow>,
     left_node_idx: u32,
     left_term: u32,
-    inner_cursor: u64,
+    inner_cursor: u32,
     merged_any: bool8
 ) -> u8
-    requires inner_cursor <= struct_reads.length
-    terminates by struct_reads.length - inner_cursor
+    terminates by NO_ROW_U32 - inner_cursor
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: u8 = match inner_cursor >= struct_reads.length {
+    let outcome: u8 = match (inner_cursor as u64) >= struct_reads.length {
         true ->
             match merged_any {
                 true -> 1u8,
                 false -> 0u8
             },
         false -> {
-            let right_node_idx: u32 = struct_reads[inner_cursor];
+            let right_node_idx: u32 = struct_reads[inner_cursor as u64].node;
             let valid: bool8 = (left_node_idx as u64) < parent.length && (right_node_idx as u64) < parent.length && (right_node_idx as u64) < nodes.length;
             let right_term: u32 = match valid {
                 true -> nodes[right_node_idx as u64],
@@ -8864,7 +9028,7 @@ machine join_uf_struct_read_congruence_inner(
                     )
                 }
             };
-            match !step_ok {
+            match !step_ok || (struct_reads[inner_cursor as u64].next) <= inner_cursor {
                 true -> 2u8,
                 false ->
                     join_uf_struct_read_congruence_inner(
@@ -8876,7 +9040,7 @@ machine join_uf_struct_read_congruence_inner(
                         merged_rels,
                         left_node_idx,
                         left_term,
-                        inner_cursor + 1u64,
+                        struct_reads[inner_cursor as u64].next,
                         merged_any || need_merge
                     )
             }
@@ -8888,7 +9052,7 @@ machine join_uf_struct_read_congruence_inner(
 machine join_uf_struct_read_congruence_outer(
     arena: @|sa|::SymbolicPropArena,
     nodes: @[u32],
-    struct_reads: @[u32],
+    struct_reads: @[JoinReadEntry],
     node_ht: @|ridx|::JoinNodeHashTable,
     parent: @mutable [u32],
     merged_rels: @mutable |dynamic_buffer|::DynamicBuffer<JoinRelRow>,
@@ -8906,7 +9070,7 @@ machine join_uf_struct_read_congruence_outer(
                 false -> 0u8
             },
         false -> {
-            let left_node_idx: u32 = struct_reads[outer_cursor];
+            let left_node_idx: u32 = struct_reads[outer_cursor].node;
             let step_res: u8 = match (left_node_idx as u64) < nodes.length {
                 false -> 0u8,
                 true ->
@@ -8919,7 +9083,7 @@ machine join_uf_struct_read_congruence_outer(
                         merged_rels,
                         left_node_idx,
                         nodes[left_node_idx as u64],
-                        outer_cursor + 1u64,
+                        struct_reads[outer_cursor].next,
                         false
                     )
             };
@@ -8951,7 +9115,7 @@ machine join_build_eq_components(
     |dynamic_buffer|::clear::<u32>(@mutable state.eq_comp);
     |dynamic_buffer|::clear::<|ridx|::JoinConstNodeRow>(@mutable state.const_lits);
     |dynamic_buffer|::clear::<u32>(@mutable state.unsigned_nodes);
-    |dynamic_buffer|::clear::<u32>(@mutable state.struct_reads);
+    |dynamic_buffer|::clear::<JoinReadEntry>(@mutable state.struct_reads);
     |dynamic_buffer|::clear::<JoinCompoundNode>(@mutable state.compounds);
     |dynamic_buffer|::clear::<JoinRelRow>(@mutable state.merged_rels_scratch);
     |dynamic_buffer|::clear::<u32>(@mutable state.ne_rel_idxs);
@@ -9282,22 +9446,23 @@ machine join_find_congruent_struct_read_step(
     arena: @|sa|::SymbolicPropArena,
     state: @JoinRelState,
     nodes: @[u32],
-    struct_reads: @[u32],
+    struct_reads: @[JoinReadEntry],
     target_term: u32,
-    cursor: u64
+    cursor: u32
 ) -> u32
-    requires cursor <= struct_reads.length
-    terminates by struct_reads.length - cursor
+    terminates by NO_ROW_U32 - cursor
     reaches none
 {
-    let outcome: u32 = match cursor >= struct_reads.length {
+    let outcome: u32 = match (cursor as u64) >= struct_reads.length {
         true -> |sa|::SYMBOLIC_NONE,
         false -> {
-            let nidx: u64 = struct_reads[cursor] as u64;
+            let nidx: u64 = struct_reads[cursor as u64].node as u64;
             let hit: bool8 = nidx < nodes.length && join_structural_reads_congruent_base(arena, state, target_term, nodes[nidx]);
-            match hit {
-                true -> nodes[nidx],
-                false -> join_find_congruent_struct_read_step(arena, state, nodes, struct_reads, target_term, cursor + 1u64)
+            match {
+                hit -> nodes[nidx],
+                struct_reads[cursor as u64].next <= cursor -> |sa|::SYMBOLIC_NONE,
+
+                _ -> join_find_congruent_struct_read_step(arena, state, nodes, struct_reads, target_term, struct_reads[cursor as u64].next)
             }
         }
     };
@@ -9812,20 +9977,19 @@ machine join_find_congruent_struct_read_resolved_step(
     arena: @|sa|::SymbolicPropArena,
     state: @JoinRelState,
     nodes: @[u32],
-    struct_reads: @[u32],
+    struct_reads: @[JoinReadEntry],
     resolved_keys: @[u32],
     resolved_vals: @[u32],
     target_term: u32,
-    cursor: u64
+    cursor: u32
 ) -> u32
-    requires cursor <= struct_reads.length
-    terminates by struct_reads.length - cursor
+    terminates by NO_ROW_U32 - cursor
     reaches none
 {
-    let outcome: u32 = match cursor >= struct_reads.length {
+    let outcome: u32 = match (cursor as u64) >= struct_reads.length {
         true -> |sa|::SYMBOLIC_NONE,
         false -> {
-            let nidx: u64 = struct_reads[cursor] as u64;
+            let nidx: u64 = struct_reads[cursor as u64].node as u64;
             let hit: bool8 = nidx < nodes.length && join_structural_reads_congruent_resolved(
                 arena,
                 state,
@@ -9834,10 +9998,21 @@ machine join_find_congruent_struct_read_resolved_step(
                 target_term,
                 nodes[nidx]
             );
-            match hit {
-                true -> nodes[nidx],
-                false ->
-                    join_find_congruent_struct_read_resolved_step(arena, state, nodes, struct_reads, resolved_keys, resolved_vals, target_term, cursor + 1u64)
+            match {
+                hit -> nodes[nidx],
+                struct_reads[cursor as u64].next <= cursor -> |sa|::SYMBOLIC_NONE,
+
+                _ ->
+                    join_find_congruent_struct_read_resolved_step(
+                        arena,
+                        state,
+                        nodes,
+                        struct_reads,
+                        resolved_keys,
+                        resolved_vals,
+                        target_term,
+                        struct_reads[cursor as u64].next
+                    )
             }
         }
     };
@@ -9880,9 +10055,9 @@ machine join_resolve_compound_bottom_up_loop(
                                         arena,
                                         state,
                                         |dynamic_buffer|::as_slice::<u32>(@state.nodes),
-                                        |dynamic_buffer|::as_slice::<u32>(@state.struct_reads),
+                                        |dynamic_buffer|::as_slice::<JoinReadEntry>(@state.struct_reads),
                                         term_id,
-                                        0u64
+                                        join_read_head(arena, state, term_id)
                                     );
                                     let rec_sr: bool8 = match sr_hit != |sa|::SYMBOLIC_NONE {
                                         true ->
@@ -9944,11 +10119,11 @@ machine join_resolve_compound_bottom_up_loop(
                                         arena,
                                         state,
                                         |dynamic_buffer|::as_slice::<u32>(@state.nodes),
-                                        |dynamic_buffer|::as_slice::<u32>(@state.struct_reads),
+                                        |dynamic_buffer|::as_slice::<JoinReadEntry>(@state.struct_reads),
                                         keys_ro,
                                         vals_ro,
                                         term_id,
-                                        0u64
+                                        join_read_head(arena, state, term_id)
                                     ),
                                 false -> {
                                     let is_binary: bool8 = is_binary_scalar_for_scope(sn.kind);
@@ -10169,9 +10344,9 @@ machine join_state_find_congruent_node(
                         arena,
                         state,
                         |dynamic_buffer|::as_slice::<u32>(@state.nodes),
-                        |dynamic_buffer|::as_slice::<u32>(@state.struct_reads),
+                        |dynamic_buffer|::as_slice::<JoinReadEntry>(@state.struct_reads),
                         target_term,
-                        0u64
+                        join_read_head(arena, state, target_term)
                     );
                     match {
                         sr_hit != |sa|::SYMBOLIC_NONE -> sr_hit,
@@ -10531,7 +10706,7 @@ machine join_state_reach_level_in_nodes_stop(
                     let pending: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(pending_buf);
                     pending[0u64] = rels_ro.length;
                     schedule_join_node(edges, l_idx, pending);
-                    _ = join_relax_loop(
+                    let unsigned_level: u8 = join_relax_loop(
                         stamp,
                         edges,
                         pending,
@@ -10544,7 +10719,7 @@ machine join_state_reach_level_in_nodes_stop(
                         0u8,
                         sat_add_u64(node_count, 2u64)
                     );
-                    let got: u8 = join_level(reach_mut[r_idx], stamp);
+                    let got: u8 = join_reached_level(reach_mut[r_idx], stamp, unsigned_nodes, r_idx, unsigned_level);
                     match got > direct_level {
                         true -> got,
                         false -> direct_level
@@ -10677,7 +10852,7 @@ machine join_state_reach_level_stop(
                                 false -> true
                             };
                             ok_c && match join_scalar_term_is_unsigned_int(arena, l_term) {
-                                true -> |dynamic_buffer|::push_in_place::<u32>(@mutable qscratch.query.ext_unsigned, l_u32),
+                                true -> mark_join_unsigned(@mutable qscratch.query.ext_unsigned, l_u32),
                                 false -> true
                             }
                         }
@@ -10702,7 +10877,7 @@ machine join_state_reach_level_stop(
                                 false -> true
                             };
                             ok_c && match join_scalar_term_is_unsigned_int(arena, r_term) {
-                                true -> |dynamic_buffer|::push_in_place::<u32>(@mutable qscratch.query.ext_unsigned, r_u32),
+                                true -> mark_join_unsigned(@mutable qscratch.query.ext_unsigned, r_u32),
                                 false -> true
                             }
                         }
