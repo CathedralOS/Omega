@@ -332,7 +332,7 @@ machine publish_branches(
 public machine verify(
     program: @|ir|::LoweredProgram,
     machine_id: u32,
-    guaranteed_x86: u32,
+    available_features: u32,
     graph: u32,
     state: @mutable [|scalar|::Value],
     known_taken: @mutable [u32]
@@ -358,7 +358,7 @@ public machine verify(
                         first: first as u32,
                         limit: limit,
                         target: target,
-                        guaranteed_x86: guaranteed_x86,
+                        available_features: available_features,
                         service: service
                     };
                     match inputs == routine.param_count && state.length == state_size(routine) {

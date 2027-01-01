@@ -334,3 +334,22 @@ public machine test_carry_inputs_and_product_halves()
     let partial: |scalar|::Value = |scalar|::join(shifted, rotated, false);
     require_true((partial.defined_status & 2048u16) == 0 && (partial.defined_status & 65u16) == 65u16);
 }
+
+public machine test_atomic_ordering_and_result_disposition()
+    satisfies AssemblyTests::run
+    crashes? Trap
+{
+    let swap: |catalog|::AsmCatalogEntry = |catalog|::asm_catalog_entry("swpal");
+    let update: |catalog|::AsmCatalogEntry = |catalog|::asm_catalog_entry("ldadda");
+    let store: |catalog|::AsmCatalogEntry = |catalog|::asm_catalog_entry("stclrl");
+    let add: |catalog|::AsmCatalogEntry = |catalog|::asm_catalog_entry("lock.xadd");
+    require_true(swap.entry_kind == |catalog|::ASM_CATALOG_CONTRACT && swap.contract.shape == |catalog|::ASM_SHAPE_ATOMIC);
+    require_true(swap.contract.shape_payload == (|catalog|::UPDATE_SWAP | (4u16 << 8)));
+    require_true(update.contract.shape_payload == (|catalog|::UPDATE_ADD | (2u16 << 8)));
+    require_true(store.contract.shape_payload == (|catalog|::UPDATE_CLEAR | |catalog|::UPDATE_DISCARD | (3u16 << 8)));
+    require_true(add.contract.shape_payload == (|catalog|::UPDATE_ADD | (5u16 << 8)));
+    require_true(add.contract.flags_data_flow == |catalog|::ASM_FLAGS_FLOW_ARITHMETIC_RESULT);
+    require_true(|catalog|::asm_catalog_entry("xadd").entry_kind != |catalog|::ASM_CATALOG_CONTRACT);
+    require_true(|catalog|::asm_catalog_entry("stclral").entry_kind != |catalog|::ASM_CATALOG_CONTRACT);
+    require_true(|catalog|::asm_catalog_entry("swpab").entry_kind != |catalog|::ASM_CATALOG_CONTRACT);
+}

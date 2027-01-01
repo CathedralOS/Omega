@@ -291,6 +291,35 @@ machine operation(
                 false -> |plan|::Row::Invalid
             }
         },
+        shape == |catalog|::ASM_SHAPE_ATOMIC -> {
+            let payload: u16 = contract.shape_payload;
+            let discard: bool8 = (payload & |catalog|::UPDATE_DISCARD) != 0;
+            let replace: bool8 = contract.target == |registers|::ASM_TARGET_X86_64;
+            let input: u32 = match replace {
+                true -> second,
+                false -> first
+            };
+            let output: u32 = match discard {
+                true -> 0u32,
+                false -> second
+            };
+            let place: u32 = match {
+                replace -> first,
+                discard -> second,
+                _ -> third
+            };
+            match ((count == 2 && (replace || discard)) || (count == 3 && !replace && !discard)) && (|plan|::read(@program.types.assembly, place) in |plan|::Row::Field)
+                    && (|plan|::read(@program.types.assembly, input) in |plan|::Row::Register) && (discard || (|plan|::read(@program.types.assembly, output) in |plan|::Row::Register)) {
+                true -> |plan|::Row::AtomicUpdate {
+                        operation: payload & 127u16,
+                        ordering: (payload >> 8) as u8,
+                        input: input,
+                        output: output,
+                        place: place
+                    },
+                false -> |plan|::Row::Invalid
+            }
+        },
         shape == |catalog|::ASM_SHAPE_NARROW_TRANSFER && count == 2 -> narrow_transfer(program, contract.shape_payload, first, second),
         shape == |catalog|::ASM_SHAPE_TRANSFORM ->
             transform(

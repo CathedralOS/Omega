@@ -42,6 +42,7 @@ public data Row [copy] {
     case Move(destination: u32, source: u32);
     case Product(operation: u16, high: u32, low: u32, left: u32, right: u32);
     case Address(destination: u32, base: u32, index: u32, scale: u32, displacement: u32, subtract: bool8);
+    case AtomicUpdate(operation: u16, ordering: u8, input: u32, output: u32, place: u32);
     case PairTransfer(store: bool8, first: u32, second: u32, place: u32);
     case NarrowTransfer(access: u16, carrier: u32, register: u32, place: u32);
     case Transform(operation: u16, writes_flags: bool8, destination: u32, input: u32, other: u32);

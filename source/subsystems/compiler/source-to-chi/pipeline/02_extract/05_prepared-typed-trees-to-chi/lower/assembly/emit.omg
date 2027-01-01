@@ -168,6 +168,10 @@ machine reserve(
                 },
                 |plan|::Row::Select { test,.. } -> reserve_status(program, frame, |catalog|::condition_inputs(test)),
                 |plan|::Row::Address { .. } -> true,
+                |plan|::Row::AtomicUpdate { operation, ordering,.. } -> {
+                    frame.has_flag_producer = frame.has_flag_producer || (operation == |catalog|::UPDATE_ADD && ordering == 5);
+                    true
+                },
                 |plan|::Row::PairTransfer { .. } -> true,
                 |plan|::Row::NarrowTransfer { .. } -> true,
                 |plan|::Row::Transform { writes_flags,.. } -> {
@@ -312,6 +316,63 @@ machine transfer(
 // For signed inputs, correct the high word by subtracting the opposite
 // operand for each set sign bit. Overflow means it differs from the
 // sign extension of the low word (zero extension for unsigned products).
+machine atomic_update(
+    program: @mutable |ir|::LoweredProgram,
+    typed: @|typing|::TypedSyntaxSideTable,
+    body: |values|::Block,
+    frame: @mutable |hardware|::AsmRegisterState,
+    operation: u16,
+    ordering: u8,
+    input: u32,
+    output: u32,
+    place: u32
+) -> bool8
+    reaches |memory|::OsPageMemory
+{
+    let word: u32 = |values|::carrier(program, typed, body, |plan|::read(@program.types.assembly, input));
+    let cell: u32 = |values|::atomic_receiver(program, typed, body, place, word);
+    let raw: u32 = |values|::source(program, typed, body, frame, input, word);
+    let operand: u32 = match operation == |catalog|::UPDATE_CLEAR {
+        true -> {
+            let mask: u64 = match word == |types|::TYPE_U32 {
+                true -> 4294967295u64,
+                false -> 18446744073709551615u64
+            };
+            let full: u32 = |flags|::constant(program, body.id, word, mask);
+            |flags|::word(program, body.id, word, |ir|::OP_BIT_XOR, raw, full)
+        },
+        false -> raw
+    };
+    let code: u32 = match operation {
+        |catalog|::UPDATE_SWAP -> |ir|::ATOMIC_OP_SWAP,
+        |catalog|::UPDATE_ADD -> |ir|::ATOMIC_OP_FETCH_ADD,
+        |catalog|::UPDATE_CLEAR -> |ir|::ATOMIC_OP_FETCH_AND,
+        |catalog|::UPDATE_SET -> |ir|::ATOMIC_OP_FETCH_OR,
+        |catalog|::UPDATE_TOGGLE -> |ir|::ATOMIC_OP_FETCH_XOR,
+        _ -> 0u32
+    };
+    let order: u32 = |flags|::constant(program, body.id, |types|::TYPE_U8, ordering as u64);
+    let first: u32 = program.arg_count;
+    let ok: bool8 = match cell != 0 && raw != 0 && operand != 0 && code != 0 && order != 0 && |ir|::append_arg(program, cell) && |ir|::append_arg(
+            program,
+            operand
+        ) && |ir|::append_arg(program, order) {
+        false -> false,
+        true -> {
+            let prior: u32 = |ir|::append_inst(program, body.id, |ir|::OP_ATOMIC_OP, word, code, first, 3u64);
+            let status: bool8 = match operation == |catalog|::UPDATE_ADD && ordering == 5 {
+                true -> {
+                    let sum: u32 = |flags|::word(program, body.id, word, |ir|::OP_ADD, prior, raw);
+                    |flags|::produce(program, body.id, word, frame, |plan|::Arithmetic::Add, 0, prior, raw, sum)
+                },
+                false -> true
+            };
+            prior != 0 && status && (output == 0 || |values|::store(program, typed, body, frame, output, word, prior))
+        }
+    };
+    ok
+}
+
 machine finish_product(
     program: @mutable |ir|::LoweredProgram,
     typed: @|typing|::TypedSyntaxSideTable,
@@ -545,6 +606,8 @@ machine effects(
                 |plan|::Row::Product { operation, high, low, left, right } -> product(program, typed, body, frame, operation, high, low, left, right),
                 |plan|::Row::Address { destination, base, index, scale, displacement, subtract } ->
                     |values|::address(program, typed, body, frame, destination, base, index, scale, displacement, subtract),
+                |plan|::Row::AtomicUpdate { operation, ordering, input, output, place } ->
+                    atomic_update(program, typed, body, frame, operation, ordering, input, output, place),
                 |plan|::Row::PairTransfer { store, first, second, place } -> |values|::pair(program, typed, body, frame, store, first, second, place),
                 |plan|::Row::NarrowTransfer { access, carrier, register, place } ->
                     narrow_transfer(program, typed, body, frame, access, carrier, register, place),

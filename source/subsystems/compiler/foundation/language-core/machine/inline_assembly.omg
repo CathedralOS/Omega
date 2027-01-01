@@ -169,6 +169,14 @@ public const ASM_SHAPE_DERIVED_EXIT: u8 = 38u8;
 public const ASM_SHAPE_CONDITIONAL_MOVE: u8 = 39u8;
 public const ASM_SHAPE_CONDITIONAL_SELECT: u8 = 40u8;
 public const ASM_SHAPE_CONDITIONAL_SET: u8 = 41u8;
+public const ASM_SHAPE_ATOMIC: u8 = 42u8;
+
+public const UPDATE_SWAP: u16 = 1u16;
+public const UPDATE_ADD: u16 = 2u16;
+public const UPDATE_CLEAR: u16 = 3u16;
+public const UPDATE_TOGGLE: u16 = 4u16;
+public const UPDATE_SET: u16 = 5u16;
+public const UPDATE_DISCARD: u16 = 128u16;
 
 // --- Internal operand-table and clobber-table IDs ---------------------------
 
@@ -2110,7 +2118,7 @@ machine is_unmodeled_mem_len_3_part_0(
     let outcome: bool8 = match {
         bytes_equal(mnemonic, "pop") || bytes_equal(mnemonic, "ld1") -> true,
         bytes_equal(mnemonic, "st1") || bytes_equal(mnemonic, "ld2") || bytes_equal(mnemonic, "st2") || bytes_equal(mnemonic, "ld3") -> true,
-        bytes_equal(mnemonic, "st3") || bytes_equal(mnemonic, "ld4") || bytes_equal(mnemonic, "st4") || bytes_equal(mnemonic, "swp") -> true,
+        bytes_equal(mnemonic, "st3") || bytes_equal(mnemonic, "ld4") || bytes_equal(mnemonic, "st4") -> true,
         bytes_equal(mnemonic, "cas") || bytes_equal(mnemonic, "lds") || bytes_equal(mnemonic, "les") || bytes_equal(mnemonic, "lss") -> true,
         _ -> false
     };
@@ -2166,7 +2174,7 @@ machine is_unmodeled_mem_len_4_part_1(
         bytes_equal(mnemonic, "ldxr") || bytes_equal(mnemonic, "stxr") || bytes_equal(mnemonic, "ldax") || bytes_equal(mnemonic, "ldxp") -> true,
         bytes_equal(mnemonic, "stxp") || bytes_equal(mnemonic, "ldar") || bytes_equal(mnemonic, "stlr") || bytes_equal(mnemonic, "ld1r") -> true,
         bytes_equal(mnemonic, "ld2r") || bytes_equal(mnemonic, "ld3r") || bytes_equal(mnemonic, "ld4r") || bytes_equal(mnemonic, "swpb") -> true,
-        bytes_equal(mnemonic, "swph") || bytes_equal(mnemonic, "swpa") || bytes_equal(mnemonic, "swpl") || bytes_equal(mnemonic, "casb") -> true,
+        bytes_equal(mnemonic, "swph") || bytes_equal(mnemonic, "casb") -> true,
         _ -> false
     };
     outcome
@@ -2179,7 +2187,7 @@ machine is_unmodeled_mem_len_4_part_2(
 {
     let outcome: bool8 = match {
         bytes_equal(mnemonic, "cash") || bytes_equal(mnemonic, "casa") || bytes_equal(mnemonic, "casl") || bytes_equal(mnemonic, "casp") -> true,
-        bytes_equal(mnemonic, "xchg") || bytes_equal(mnemonic, "xadd") || bytes_equal(mnemonic, "xlat") || bytes_equal(mnemonic, "sidt") -> true,
+        bytes_equal(mnemonic, "xadd") || bytes_equal(mnemonic, "xlat") || bytes_equal(mnemonic, "sidt") -> true,
         bytes_equal(mnemonic, "movs") || bytes_equal(mnemonic, "lods") || bytes_equal(mnemonic, "stos") || bytes_equal(mnemonic, "scas") -> true,
         bytes_equal(mnemonic, "cmps") || bytes_equal(mnemonic, "outs") || bytes_equal(mnemonic, "insb") || bytes_equal(mnemonic, "insw") -> true,
         _ -> false
@@ -2252,7 +2260,7 @@ machine is_unmodeled_mem_len_5_part_2(
     let outcome: bool8 = match {
         bytes_equal(mnemonic, "ldaxp") || bytes_equal(mnemonic, "stlxp") || bytes_equal(mnemonic, "ldarb") || bytes_equal(mnemonic, "ldarh") -> true,
         bytes_equal(mnemonic, "stlrb") || bytes_equal(mnemonic, "stlrh") || bytes_equal(mnemonic, "ld64b") || bytes_equal(mnemonic, "st64b") -> true,
-        bytes_equal(mnemonic, "swpal") || bytes_equal(mnemonic, "swpab") || bytes_equal(mnemonic, "swpah") || bytes_equal(mnemonic, "swplb") -> true,
+        bytes_equal(mnemonic, "swpab") || bytes_equal(mnemonic, "swpah") || bytes_equal(mnemonic, "swplb") -> true,
         bytes_equal(mnemonic, "swplh") || bytes_equal(mnemonic, "casal") || bytes_equal(mnemonic, "casab") || bytes_equal(mnemonic, "casah") -> true,
         _ -> false
     };
@@ -2266,8 +2274,7 @@ machine is_unmodeled_mem_len_5_part_3(
 {
     let outcome: bool8 = match {
         bytes_equal(mnemonic, "caslb") || bytes_equal(mnemonic, "caslh") || bytes_equal(mnemonic, "caspa") || bytes_equal(mnemonic, "caspl") -> true,
-        bytes_equal(mnemonic, "ldadd") || bytes_equal(mnemonic, "ldclr") || bytes_equal(mnemonic, "ldeor") || bytes_equal(mnemonic, "ldset") -> true,
-        bytes_equal(mnemonic, "stadd") || bytes_equal(mnemonic, "stclr") || bytes_equal(mnemonic, "steor") || bytes_equal(mnemonic, "stset") -> true,
+
         bytes_equal(mnemonic, "xlatb") || bytes_equal(mnemonic, "bound") || bytes_equal(mnemonic, "xsave") || bytes_equal(mnemonic, "movsb") -> true,
         _ -> false
     };
@@ -2342,7 +2349,7 @@ machine is_unmodeled_mem_len_6_part_1(
         bytes_equal(mnemonic, "stllrb") || bytes_equal(mnemonic, "stllrh") || bytes_equal(mnemonic, "ldaxrb") || bytes_equal(mnemonic, "ldaxrh") -> true,
         bytes_equal(mnemonic, "stlxrb") || bytes_equal(mnemonic, "stlxrh") || bytes_equal(mnemonic, "st64bv") || bytes_equal(mnemonic, "swpalb") -> true,
         bytes_equal(mnemonic, "swpalh") || bytes_equal(mnemonic, "casalb") || bytes_equal(mnemonic, "casalh") || bytes_equal(mnemonic, "caspal") -> true,
-        bytes_equal(mnemonic, "ldaddb") || bytes_equal(mnemonic, "ldaddh") || bytes_equal(mnemonic, "ldadda") || bytes_equal(mnemonic, "ldaddl") -> true,
+        bytes_equal(mnemonic, "ldaddb") || bytes_equal(mnemonic, "ldaddh") -> true,
         _ -> false
     };
     outcome
@@ -2354,9 +2361,9 @@ machine is_unmodeled_mem_len_6_part_2(
     reaches none
 {
     let outcome: bool8 = match {
-        bytes_equal(mnemonic, "ldclrb") || bytes_equal(mnemonic, "ldclrh") || bytes_equal(mnemonic, "ldclra") || bytes_equal(mnemonic, "ldclrl") -> true,
-        bytes_equal(mnemonic, "ldeorb") || bytes_equal(mnemonic, "ldeorh") || bytes_equal(mnemonic, "ldeora") || bytes_equal(mnemonic, "ldeorl") -> true,
-        bytes_equal(mnemonic, "ldsetb") || bytes_equal(mnemonic, "ldseth") || bytes_equal(mnemonic, "ldseta") || bytes_equal(mnemonic, "ldsetl") -> true,
+        bytes_equal(mnemonic, "ldclrb") || bytes_equal(mnemonic, "ldclrh") -> true,
+        bytes_equal(mnemonic, "ldeorb") || bytes_equal(mnemonic, "ldeorh") -> true,
+        bytes_equal(mnemonic, "ldsetb") || bytes_equal(mnemonic, "ldseth") -> true,
         bytes_equal(mnemonic, "ldsmax") || bytes_equal(mnemonic, "ldsmin") || bytes_equal(mnemonic, "ldumax") || bytes_equal(mnemonic, "ldumin") -> true,
         _ -> false
     };
@@ -2369,9 +2376,9 @@ machine is_unmodeled_mem_len_6_part_3(
     reaches none
 {
     let outcome: bool8 = match {
-        bytes_equal(mnemonic, "staddb") || bytes_equal(mnemonic, "staddh") || bytes_equal(mnemonic, "staddl") || bytes_equal(mnemonic, "stclrb") -> true,
-        bytes_equal(mnemonic, "stclrh") || bytes_equal(mnemonic, "stclrl") || bytes_equal(mnemonic, "steorb") || bytes_equal(mnemonic, "steorh") -> true,
-        bytes_equal(mnemonic, "steorl") || bytes_equal(mnemonic, "stsetb") || bytes_equal(mnemonic, "stseth") || bytes_equal(mnemonic, "stsetl") -> true,
+        bytes_equal(mnemonic, "staddb") || bytes_equal(mnemonic, "staddh") || bytes_equal(mnemonic, "stclrb") -> true,
+        bytes_equal(mnemonic, "stclrh") || bytes_equal(mnemonic, "steorb") || bytes_equal(mnemonic, "steorh") -> true,
+        bytes_equal(mnemonic, "stsetb") || bytes_equal(mnemonic, "stseth") -> true,
         bytes_equal(mnemonic, "stsmax") || bytes_equal(mnemonic, "stsmin") || bytes_equal(mnemonic, "stumax") || bytes_equal(mnemonic, "stumin") -> true,
         _ -> false
     };
@@ -2415,8 +2422,8 @@ machine is_unmodeled_mem_len_7_part_0(
     let outcome: bool8 = match {
         bytes_equal(mnemonic, "ldaprsb") || bytes_equal(mnemonic, "ldaprsh") || bytes_equal(mnemonic, "ldaprsw") || bytes_equal(mnemonic, "ldapurb") -> true,
         bytes_equal(mnemonic, "ldapurh") || bytes_equal(mnemonic, "st64bv0") || bytes_equal(mnemonic, "ldaddab") || bytes_equal(mnemonic, "ldaddah") -> true,
-        bytes_equal(mnemonic, "ldaddlb") || bytes_equal(mnemonic, "ldaddlh") || bytes_equal(mnemonic, "ldaddal") || bytes_equal(mnemonic, "ldclrab") -> true,
-        bytes_equal(mnemonic, "ldclrah") || bytes_equal(mnemonic, "ldclrlb") || bytes_equal(mnemonic, "ldclrlh") || bytes_equal(mnemonic, "ldclral") -> true,
+        bytes_equal(mnemonic, "ldaddlb") || bytes_equal(mnemonic, "ldaddlh") || bytes_equal(mnemonic, "ldclrab") -> true,
+        bytes_equal(mnemonic, "ldclrah") || bytes_equal(mnemonic, "ldclrlb") || bytes_equal(mnemonic, "ldclrlh") -> true,
         _ -> false
     };
     outcome
@@ -2429,8 +2436,8 @@ machine is_unmodeled_mem_len_7_part_1(
 {
     let outcome: bool8 = match {
         bytes_equal(mnemonic, "ldeorab") || bytes_equal(mnemonic, "ldeorah") || bytes_equal(mnemonic, "ldeorlb") || bytes_equal(mnemonic, "ldeorlh") -> true,
-        bytes_equal(mnemonic, "ldeoral") || bytes_equal(mnemonic, "ldsetab") || bytes_equal(mnemonic, "ldsetah") || bytes_equal(mnemonic, "ldsetlb") -> true,
-        bytes_equal(mnemonic, "ldsetlh") || bytes_equal(mnemonic, "ldsetal") || bytes_equal(mnemonic, "ldsmaxb") || bytes_equal(mnemonic, "ldsmaxh") -> true,
+        bytes_equal(mnemonic, "ldsetab") || bytes_equal(mnemonic, "ldsetah") || bytes_equal(mnemonic, "ldsetlb") -> true,
+        bytes_equal(mnemonic, "ldsetlh") || bytes_equal(mnemonic, "ldsmaxb") || bytes_equal(mnemonic, "ldsmaxh") -> true,
         bytes_equal(mnemonic, "ldsmaxa") || bytes_equal(mnemonic, "ldsmaxl") || bytes_equal(mnemonic, "ldsminb") || bytes_equal(mnemonic, "ldsminh") -> true,
         _ -> false
     };
@@ -3023,6 +3030,57 @@ machine lookup_core_io_fence_control(
     outcome
 }
 
+// Low bits identify the update. The high byte is the same ordering
+// operand as an ordinary atomic call. Store aliases can only publish.
+machine atomic_form(
+    mnemonic: @[u8]
+) -> u16 {
+    let result: u16 = match {
+        bytes_equal(mnemonic, "xchg") -> UPDATE_SWAP | 1280u16,
+        bytes_equal(mnemonic, "lock.xadd") -> UPDATE_ADD | 1280u16,
+        mnemonic.length >= 3 && mnemonic.length <= 7 -> {
+            let swap: bool8 = bytes_equal(@mnemonic[0..3], "swp");
+            let store: bool8 = bytes_equal(@mnemonic[0..2], "st");
+            let load: bool8 = bytes_equal(@mnemonic[0..2], "ld");
+            let length: u64 = match swap {
+                true -> 3u64,
+                false -> 5u64
+            };
+            match (swap || store || load) && length <= mnemonic.length {
+                false -> 0u16,
+                true -> {
+                    let operation: u16 = match {
+                        swap -> UPDATE_SWAP,
+                        bytes_equal(@mnemonic[2..length], "add") -> UPDATE_ADD,
+                        bytes_equal(@mnemonic[2..length], "clr") -> UPDATE_CLEAR,
+                        bytes_equal(@mnemonic[2..length], "eor") -> UPDATE_TOGGLE,
+                        bytes_equal(@mnemonic[2..length], "set") -> UPDATE_SET,
+                        _ -> 0u16
+                    };
+                    let suffix: @[u8] = @mnemonic[length..mnemonic.length];
+                    let ordering: u16 = match {
+                        suffix.length == 0 -> 1u16,
+                        !store && bytes_equal(suffix, "a") -> 2u16,
+                        bytes_equal(suffix, "l") -> 3u16,
+                        !store && bytes_equal(suffix, "al") -> 4u16,
+                        _ -> 0u16
+                    };
+                    let role: u16 = match store {
+                        true -> UPDATE_DISCARD,
+                        false -> 0u16
+                    };
+                    match operation != 0 && ordering != 0 {
+                        true -> operation | role | (ordering << 8),
+                        false -> 0u16
+                    }
+                }
+            }
+        },
+        _ -> 0u16
+    };
+    result
+}
+
 machine lookup_core_system_and_memory(
     mnemonic: @[u8]
 ) -> AsmCatalogEntry
@@ -3326,9 +3384,25 @@ public machine asm_catalog_entry(
 ) -> AsmCatalogEntry
     reaches none
 {
+    let atomic: u16 = atomic_form(mnemonic);
     let ctrl_read: AsmCodeResult = asm_control_reg_from_read_mnemonic(mnemonic);
     let ctrl_write: AsmCodeResult = asm_control_reg_from_write_mnemonic(mnemonic);
     let outcome: AsmCatalogEntry = match {
+        atomic != 0 -> {
+            let target: u8 = match (atomic >> 8) == 5 {
+                true -> |scratch_registers|::ASM_TARGET_X86_64,
+                false -> |scratch_registers|::ASM_TARGET_AARCH64
+            };
+            mutable contract: AsmInstructionContract = contract_without_side_effects(ASM_SHAPE_ATOMIC, atomic, target);
+            match target == |scratch_registers|::ASM_TARGET_X86_64 && (atomic & 127u16) == UPDATE_ADD {
+                true -> {
+                    contract.flags_data_flow = ASM_FLAGS_FLOW_ARITHMETIC_RESULT;
+                    contract.clobber_table = CLOBBERS_RFLAGS;
+                },
+                false -> {}
+            };
+            entry_contract(contract)
+        },
         ctrl_read.found ->
             entry_contract(contract_machine_authority(
                 ASM_SHAPE_CONTROL_REGISTER_READ,

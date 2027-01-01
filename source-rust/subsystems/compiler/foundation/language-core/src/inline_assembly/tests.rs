@@ -621,12 +621,8 @@ fn catalog_names_semantic_refusal_classes() {
         "ld2r",
         "ld3r",
         "ld4r",
-        "swp",
         "swpb",
         "swph",
-        "swpa",
-        "swpal",
-        "swpl",
         "swpab",
         "swpah",
         "swpalb",
@@ -649,52 +645,36 @@ fn catalog_names_semantic_refusal_classes() {
         "caspa",
         "caspal",
         "caspl",
-        "ldadd",
         "ldaddb",
         "ldaddh",
-        "ldadda",
         "ldaddab",
         "ldaddah",
-        "ldaddl",
         "ldaddlb",
         "ldaddlh",
-        "ldaddal",
         "ldaddalb",
         "ldaddalh",
-        "ldclr",
         "ldclrb",
         "ldclrh",
-        "ldclra",
         "ldclrab",
         "ldclrah",
-        "ldclrl",
         "ldclrlb",
         "ldclrlh",
-        "ldclral",
         "ldclralb",
         "ldclralh",
-        "ldeor",
         "ldeorb",
         "ldeorh",
-        "ldeora",
         "ldeorab",
         "ldeorah",
-        "ldeorl",
         "ldeorlb",
         "ldeorlh",
-        "ldeoral",
         "ldeoralb",
         "ldeoralh",
-        "ldset",
         "ldsetb",
         "ldseth",
-        "ldseta",
         "ldsetab",
         "ldsetah",
-        "ldsetl",
         "ldsetlb",
         "ldsetlh",
-        "ldsetal",
         "ldsetalb",
         "ldsetalh",
         "ldsmax",
@@ -745,28 +725,20 @@ fn catalog_names_semantic_refusal_classes() {
         "lduminal",
         "lduminalb",
         "lduminalh",
-        "stadd",
         "staddb",
         "staddh",
-        "staddl",
         "staddlb",
         "staddlh",
-        "stclr",
         "stclrb",
         "stclrh",
-        "stclrl",
         "stclrlb",
         "stclrlh",
-        "steor",
         "steorb",
         "steorh",
-        "steorl",
         "steorlb",
         "steorlh",
-        "stset",
         "stsetb",
         "stseth",
-        "stsetl",
         "stsetlb",
         "stsetlh",
         "stsmax",
@@ -793,7 +765,6 @@ fn catalog_names_semantic_refusal_classes() {
         "stuminl",
         "stuminlb",
         "stuminlh",
-        "xchg",
         "xadd",
         "cmpxchg",
         "cmpxchg8b",
@@ -1417,11 +1388,69 @@ fn arithmetic_chains_define_only_their_own_status_bits() {
 // Count distinct contracts, so spelling aliases do not inflate coverage.
 // These are exposure classes, not evidence of a successful target build.
 #[test]
+fn atomic_ordering_and_result_roles_are_checked_together() {
+    use super::{AtomicResult, AtomicUpdate};
+    use crate::atomic::MemoryOrdering::*;
+    use crate::cpu_features::{Aarch64TargetFeature, CpuFeature};
+    for (suffix, ordering) in [
+        ("", NoOrdering),
+        ("a", Receive),
+        ("l", Publish),
+        ("al", ReceivePublish),
+    ] {
+        for (name, update) in [
+            ("swp", AtomicUpdate::Exchange),
+            ("ldadd", AtomicUpdate::Add),
+            ("ldclr", AtomicUpdate::Clear),
+            ("ldset", AtomicUpdate::Set),
+            ("ldeor", AtomicUpdate::Toggle),
+        ] {
+            let Some(AsmCatalogEntry::Contract(form)) =
+                asm_catalog_entry(&format!("{name}{suffix}"))
+            else {
+                panic!("missing {name}{suffix}")
+            };
+            let AsmInstructionShape::Atomic(access) = form.shape else {
+                panic!("missing atomic action")
+            };
+            assert_eq!(
+                (access.update, access.result, access.ordering),
+                (update, AtomicResult::Separate, ordering)
+            );
+            assert_eq!(
+                form.word_feature(),
+                Some(CpuFeature::Aarch64(Aarch64TargetFeature::Lse))
+            );
+        }
+    }
+    for invalid in [
+        "xadd",
+        "ldswp",
+        "stswp",
+        "swpla",
+        "stadda",
+        "stclral",
+        "ldsetb",
+        "stseth",
+        "lock.xchg",
+    ] {
+        assert!(
+            !matches!(
+                asm_catalog_entry(invalid),
+                Some(AsmCatalogEntry::Contract(_))
+            ),
+            "{invalid}"
+        );
+    }
+}
+
+#[test]
 fn catalog_exposure_counts_distinguish_aliases_and_refused_forms() {
     use crate::sealed_intrinsics::PackedIntegerPrimitive;
     use AsmInstructionShape::*;
 
-    let ordinary = "setz sete setnz setne setb setc setnae setae setnb setnc seto setno sets setns setp setpe setnp setpo setl setnge setge setnl setle setng setg setnle setbe setna seta setnbe \
+    let ordinary = "xchg lock.xadd swp swpa swpl swpal ldadd ldadda ldaddl ldaddal ldclr ldclra ldclrl ldclral ldeor ldeora ldeorl ldeoral ldset ldseta ldsetl ldsetal stadd staddl stclr stclrl steor steorl stset stsetl \
+        setz sete setnz setne setb setc setnae setae setnb setnc seto setno sets setns setp setpe setnp setpo setl setnge setge setnl setle setng setg setnle setbe setna seta setnbe \
         ldrb ldurb ldrh ldurh ldrsb ldursb ldrsh ldursh ldrsw ldursw strb sturb strh sturh popcnt lzcnt tzcnt shl sal shr sar rol shlx shrx sarx rorx bswap not rev mvn clz rbit mul udiv sdiv lslv lsrv asrv rorv lsl lsr asr ror cmovz cmove cmovnz cmovne cmovb cmovc cmovnae cmovae cmovnb cmovnc cmovo cmovno cmovs cmovns cmovp cmovpe cmovnp cmovpo cmovl cmovnge cmovge cmovnl cmovle cmovng cmovg cmovnle cmovbe cmovna cmova cmovnbe \
         and or xor orr eor imul mulx umulh adcx adox adcs add sub test adds subs cmp b jz je jnz jne b.eq b.ne jb jc jnae jae jnb jnc b.cs b.hs b.cc b.lo jo jno b.vs b.vc js jns b.mi b.pl jp jpe jnp jpo jl jnge jge jnl b.lt b.ge jle jng jg jnle b.le b.gt jbe jna ja jnbe b.ls b.hi jmp hlt \
         swapgs int out in outw inw outl inl rdtsc lfence sfence mfence dmb cli sti popfq \
@@ -1496,6 +1525,7 @@ fn catalog_exposure_counts_distinguish_aliases_and_refused_forms() {
             InstructionSerialization(_) | CacheOperation(_) => 1,
             Arithmetic(_)
             | Transform(..)
+            | Atomic(_)
             | Product(_)
             | CheckedReturn
             | JumpState
@@ -1543,6 +1573,6 @@ fn catalog_exposure_counts_distinguish_aliases_and_refused_forms() {
     }
     assert_eq!(
         (spellings, contracts.len(), counts),
-        (642, 616, [2, 5, 155, 398, 1, 55])
+        (672, 646, [2, 5, 185, 398, 1, 55])
     );
 }
