@@ -60,6 +60,28 @@ compiler tracks facts along every branch—`jz done` proves `ecx == 0` into
 `done` and `ecx > 0` into `step`, which justifies `sub ecx, 1`. An assembly
 machine can be used anywhere an ordinary machine can.
 
+## ARM64 index writeback
+
+An index register counts elements of the borrowed array. The last operand
+is a signed byte displacement. Use `.pre` to update the index before the
+access or `.post` to update it afterward.
+
+```omega
+asm machine copy_pair(input: @[u64; 4], output: @mutable [u64; 4]) -> u64 {
+    mov x3, 0;
+    ldp.pre x1, x2, input[x3], 8;
+    stp.post x2, x1, output[x3], 16;
+    mov x0, x3;
+    ret;
+}
+```
+
+The load advances `x3` to 1 and reads elements 1 and 2. The store writes
+them in reverse order at elements 1 and 2, then advances `x3` to 3.
+Both bounds must hold. The displacement must specify a whole number of
+elements and fit the instruction. Keep the 64-bit index distinct from
+every data register, including its 32-bit view.
+
 ## Assembly has no extra privileges
 
 - **Reach.** Privileged instructions still add service reach (for example,

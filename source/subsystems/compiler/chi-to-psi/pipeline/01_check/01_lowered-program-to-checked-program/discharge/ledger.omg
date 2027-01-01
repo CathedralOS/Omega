@@ -1,5 +1,5 @@
 // Stage 06 `.psi`-native Section 6 (`PSIALN\0\0` rev 4) + Section 4
-// (`PSIOEVD\0` v3) modular proof reuse for Pass 1 and Pass 2.
+// (`PSIOEVD\0` v4) modular proof reuse for Pass 1 and Pass 2.
 //
 // 1:1 port of Rust `discharge/ledger.rs` + `psi/artifact/wire/src/proof_ledger.rs`
 // (PRs `#29384`, `#29419`, `#29537`, `#29611`, `#29732`):
@@ -10,8 +10,8 @@
 //   and verifying `evidence_identity == live_obligation_id` fail-closed before
 //   accepting or recording any certificate.
 // - Zero disk caches (`wiki/spec/build/compiler_storage.md#modular-proof-reuse`).
-// - Strictly `PSIALN\0\0` rev 4 (rejects rev <= 3) and `PSIOEVD\0` v3 (rejects
-//   marker <= 2) with full 32-byte `abi_hash` and zero dual paths.
+// - Strictly `PSIALN\0\0` rev 4 (rejects rev <= 3) and `PSIOEVD\0` v4 (rejects
+//   marker <= 3) with full 32-byte `abi_hash` and zero dual paths.
 // - Contract-closure dirty propagation: body-only edits propagate only along
 //   transitive `body_rev`; ABI edits propagate along direct `abi_rev` and
 //   transitive `body_rev`, stopping at callers whose own ABI did not change.
@@ -44,7 +44,7 @@ public const PROOF_LEDGER_HEADER_LEN: u64 = 146u64;
 public const PROOF_LEDGER_TRAILER_LEN: u64 = 32u64;
 public const PROOF_LEDGER_MIN_LEN: u64 = 178u64;
 
-public const OBLIGATION_EVIDENCE_MARKER: u16 = 3u16;
+public const OBLIGATION_EVIDENCE_MARKER: u16 = 4u16;
 public const OBLIGATION_EVIDENCE_HEADER_LEN: u64 = 44u64;
 
 public const CHECK_MODE_STANDARD: u8 = 0u8;
@@ -1182,11 +1182,11 @@ public machine parse_psialn_v4_mode_a(
     }
 }
 
-// Extracts and validates Section 4 `PSIOEVD\0` v3 obligation evidence from a
+// Extracts and validates Section 4 `PSIOEVD\0` v4 obligation evidence from a
 // framed publication payload (`u64_le(metadata_len) || metadata || PSIOEVD\0...`).
-// Strictly rejects marker != 3, truncated/overflowing metadata length, empty
+// Strictly rejects marker != 4, truncated/overflowing metadata length, empty
 // tail, vocabulary mismatch, and program fingerprint mismatch.
-public machine extract_section4_psioevd_v3(
+public machine extract_section4_psioevd_v4(
     publication_payload: @[u8],
     expected_vocabulary_marker: u16,
     expected_program_fingerprint: @[u8; 32],
@@ -3860,7 +3860,7 @@ machine verify_seal_entry_direct(
 
 // Initializes a Pass 2 modular proof reuse session (`#29537`):
 // - Consumes Pass 1 in-memory verified seals and optional verified Section 4
-//   (`PSIOEVD\0` v3) post-opt seals for Pass 1-clean machines.
+//   (`PSIOEVD\0` v4) post-opt seals for Pass 1-clean machines.
 // - Sets `record_output = false` so Pass 2 never overwrites Pass 1 ledger records.
 // - Disabled unconditionally in `FLOOR_ONLY` / `VERIFY_FRESH` modes.
 // External ledgers also participate when their seals and indexes are present.

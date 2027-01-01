@@ -3084,6 +3084,72 @@ machine atomic_form(
     result
 }
 
+// The addressing mode is orthogonal to the data width and direction.
+// Keep the two high payload bits local to the Arm transfer shapes.
+public const INDEX_PRE: u16 = 16384u16;
+public const INDEX_POST: u16 = 32768u16;
+public const INDEX_MASK: u16 = 49152u16;
+
+machine arm_transfer(
+    mnemonic: @[u8]
+) -> AsmCatalogEntry
+    reaches none
+{
+    let length: u64 = mnemonic.length;
+    let suffix: u64 = match {
+        length >= 7 && bytes_equal(@mnemonic[length - 4..length], ".pre") -> 4u64,
+        length >= 8 && bytes_equal(@mnemonic[length - 5..length], ".post") -> 5u64,
+        _ -> 0u64
+    };
+    let entry: AsmCatalogEntry = match {
+        suffix == 0 -> transfer_base(mnemonic),
+        suffix > length || length < 4 || bytes_equal(@mnemonic[0..4], "ldur") || bytes_equal(@mnemonic[0..4], "stur") -> entry_none(),
+        _ -> {
+            mutable base: AsmCatalogEntry = transfer_base(@mnemonic[0..length - suffix]);
+            let mode: u16 = match suffix == 4 {
+                true -> INDEX_PRE,
+                false -> INDEX_POST
+            };
+            base.contract.shape_payload = base.contract.shape_payload | mode;
+            base
+        }
+    };
+    entry
+}
+
+machine transfer_base(
+    mnemonic: @[u8]
+) -> AsmCatalogEntry
+    reaches none
+{
+    let result: AsmCatalogEntry = match {
+        bytes_equal(mnemonic, "ldrb") || bytes_equal(mnemonic, "ldurb") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_NARROW_TRANSFER, MEMORY_ZERO_EXTEND | 8u16, |scratch_registers|::ASM_TARGET_AARCH64)),
+        bytes_equal(mnemonic, "ldrh") || bytes_equal(mnemonic, "ldurh") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_NARROW_TRANSFER, MEMORY_ZERO_EXTEND | 16u16, |scratch_registers|::ASM_TARGET_AARCH64)),
+        bytes_equal(mnemonic, "ldrsb") || bytes_equal(mnemonic, "ldursb") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_NARROW_TRANSFER, MEMORY_SIGN_EXTEND | 8u16, |scratch_registers|::ASM_TARGET_AARCH64)),
+        bytes_equal(mnemonic, "ldrsh") || bytes_equal(mnemonic, "ldursh") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_NARROW_TRANSFER, MEMORY_SIGN_EXTEND | 16u16, |scratch_registers|::ASM_TARGET_AARCH64)),
+        bytes_equal(mnemonic, "ldrsw") || bytes_equal(mnemonic, "ldursw") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_NARROW_TRANSFER, MEMORY_SIGN_EXTEND | 32u16, |scratch_registers|::ASM_TARGET_AARCH64)),
+        bytes_equal(mnemonic, "strb") || bytes_equal(mnemonic, "sturb") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_NARROW_TRANSFER, MEMORY_STORE_LOW | 8u16, |scratch_registers|::ASM_TARGET_AARCH64)),
+        bytes_equal(mnemonic, "strh") || bytes_equal(mnemonic, "sturh") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_NARROW_TRANSFER, MEMORY_STORE_LOW | 16u16, |scratch_registers|::ASM_TARGET_AARCH64)),
+        bytes_equal(mnemonic, "ldp") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_MEMORY_TRANSFER, ASM_MEMORY_TRANSFER_LOAD_PAIR, |scratch_registers|::ASM_TARGET_AARCH64)),
+        bytes_equal(mnemonic, "stp") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_MEMORY_TRANSFER, ASM_MEMORY_TRANSFER_STORE_PAIR, |scratch_registers|::ASM_TARGET_AARCH64)),
+        bytes_equal(mnemonic, "ldr") || bytes_equal(mnemonic, "ldur") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_MEMORY_TRANSFER, ASM_MEMORY_TRANSFER_LOAD as u16, |scratch_registers|::ASM_TARGET_AARCH64)),
+        bytes_equal(mnemonic, "str") || bytes_equal(mnemonic, "stur") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_MEMORY_TRANSFER, ASM_MEMORY_TRANSFER_STORE as u16, |scratch_registers|::ASM_TARGET_AARCH64)),
+        _ -> entry_none()
+    };
+    result
+}
+
 machine lookup_core_system_and_memory(
     mnemonic: @[u8]
 ) -> AsmCatalogEntry
@@ -3242,30 +3308,8 @@ machine lookup_core_system_and_memory(
         bytes_equal(mnemonic, "ret") -> entry_contract(contract_without_side_effects(ASM_SHAPE_CHECKED_RETURN, 0u16, ASM_TARGET_ANY)),
         bytes_equal(mnemonic, "mov") || bytes_equal(mnemonic, "movq") ->
             entry_contract(contract_without_side_effects(ASM_SHAPE_REGISTER_MOVE, 0u16, ASM_TARGET_ANY)),
-        bytes_equal(mnemonic, "ldrb") || bytes_equal(mnemonic, "ldurb") ->
-            entry_contract(contract_without_side_effects(ASM_SHAPE_NARROW_TRANSFER, MEMORY_ZERO_EXTEND | 8u16, |scratch_registers|::ASM_TARGET_AARCH64)),
-        bytes_equal(mnemonic, "ldrh") || bytes_equal(mnemonic, "ldurh") ->
-            entry_contract(contract_without_side_effects(ASM_SHAPE_NARROW_TRANSFER, MEMORY_ZERO_EXTEND | 16u16, |scratch_registers|::ASM_TARGET_AARCH64)),
-        bytes_equal(mnemonic, "ldrsb") || bytes_equal(mnemonic, "ldursb") ->
-            entry_contract(contract_without_side_effects(ASM_SHAPE_NARROW_TRANSFER, MEMORY_SIGN_EXTEND | 8u16, |scratch_registers|::ASM_TARGET_AARCH64)),
-        bytes_equal(mnemonic, "ldrsh") || bytes_equal(mnemonic, "ldursh") ->
-            entry_contract(contract_without_side_effects(ASM_SHAPE_NARROW_TRANSFER, MEMORY_SIGN_EXTEND | 16u16, |scratch_registers|::ASM_TARGET_AARCH64)),
-        bytes_equal(mnemonic, "ldrsw") || bytes_equal(mnemonic, "ldursw") ->
-            entry_contract(contract_without_side_effects(ASM_SHAPE_NARROW_TRANSFER, MEMORY_SIGN_EXTEND | 32u16, |scratch_registers|::ASM_TARGET_AARCH64)),
-        bytes_equal(mnemonic, "strb") || bytes_equal(mnemonic, "sturb") ->
-            entry_contract(contract_without_side_effects(ASM_SHAPE_NARROW_TRANSFER, MEMORY_STORE_LOW | 8u16, |scratch_registers|::ASM_TARGET_AARCH64)),
-        bytes_equal(mnemonic, "strh") || bytes_equal(mnemonic, "sturh") ->
-            entry_contract(contract_without_side_effects(ASM_SHAPE_NARROW_TRANSFER, MEMORY_STORE_LOW | 16u16, |scratch_registers|::ASM_TARGET_AARCH64)),
         bytes_equal(mnemonic, "lea") ->
             entry_contract(contract_without_side_effects(ASM_SHAPE_MEMORY_TRANSFER, ASM_MEMORY_ADDRESS, |scratch_registers|::ASM_TARGET_X86_64)),
-        bytes_equal(mnemonic, "ldp") ->
-            entry_contract(contract_without_side_effects(ASM_SHAPE_MEMORY_TRANSFER, ASM_MEMORY_TRANSFER_LOAD_PAIR, |scratch_registers|::ASM_TARGET_AARCH64)),
-        bytes_equal(mnemonic, "stp") ->
-            entry_contract(contract_without_side_effects(ASM_SHAPE_MEMORY_TRANSFER, ASM_MEMORY_TRANSFER_STORE_PAIR, |scratch_registers|::ASM_TARGET_AARCH64)),
-        bytes_equal(mnemonic, "ldr") || bytes_equal(mnemonic, "ldur") ->
-            entry_contract(contract_without_side_effects(ASM_SHAPE_MEMORY_TRANSFER, ASM_MEMORY_TRANSFER_LOAD as u16, |scratch_registers|::ASM_TARGET_AARCH64)),
-        bytes_equal(mnemonic, "str") || bytes_equal(mnemonic, "stur") ->
-            entry_contract(contract_without_side_effects(ASM_SHAPE_MEMORY_TRANSFER, ASM_MEMORY_TRANSFER_STORE as u16, |scratch_registers|::ASM_TARGET_AARCH64)),
         is_hidden_control_exit_mnemonic(mnemonic) -> entry_refused(ASM_REFUSAL_HIDDEN_CONTROL_EXIT),
         is_unmodeled_memory_access_mnemonic(mnemonic) -> entry_refused(ASM_REFUSAL_UNMODELED_MEMORY_ACCESS),
         _ -> entry_none()
@@ -3387,10 +3431,18 @@ public machine asm_catalog_entry(
 ) -> AsmCatalogEntry
     reaches none
 {
+    let transfer: AsmCatalogEntry = match mnemonic.length >= 3 && mnemonic.length <= 10 && (bytes_equal(@mnemonic[0..2], "ld") || bytes_equal(
+            @mnemonic[0..2],
+            "st"
+        )) {
+        true -> arm_transfer(mnemonic),
+        false -> entry_none()
+    };
     let atomic: u16 = atomic_form(mnemonic);
     let ctrl_read: AsmCodeResult = asm_control_reg_from_read_mnemonic(mnemonic);
     let ctrl_write: AsmCodeResult = asm_control_reg_from_write_mnemonic(mnemonic);
     let outcome: AsmCatalogEntry = match {
+        transfer.entry_kind == ASM_CATALOG_CONTRACT -> transfer,
         atomic != 0 -> {
             let target: u8 = match (atomic >> 8) == 5 {
                 true -> |scratch_registers|::ASM_TARGET_X86_64,

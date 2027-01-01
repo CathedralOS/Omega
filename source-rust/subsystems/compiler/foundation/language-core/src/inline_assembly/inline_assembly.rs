@@ -455,8 +455,8 @@ pub enum AsmInstructionShape {
     PortOut32,
     PortIn32,
     RegisterMove, // Data move between writable Omega place and readable value.
-    MemoryTransfer(AsmMemoryTransferKind),
-    NarrowTransfer { access: NarrowAccess, bits: u16 },
+    MemoryTransfer(AsmMemoryTransferKind, IndexMode),
+    EffectiveAddress,
     MemoryFence(AsmFenceKind),
     InterruptControl(AsmInterruptControlKind),
     FlagsSnapshot,
@@ -878,7 +878,90 @@ pub enum AsmMemoryTransferKind {
     Store, // `str value, place`
     LoadPair,
     StorePair,
-    Address,
+    Narrow { access: NarrowAccess, bits: u16 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IndexMode {
+    Direct,
+    Pre,
+    Post,
+}
+
+impl AsmMemoryTransferKind {
+    pub fn paired(self) -> bool {
+        matches!(self, Self::LoadPair | Self::StorePair)
+    }
+
+    // Source indices count elements. Instruction displacements count bytes.
+    // Pair offsets have seven signed scaled bits, singles nine signed bytes.
+    pub fn element_delta(self, register_bits: u16, bytes: i64) -> Option<i64> {
+        let bits = match self {
+            Self::Narrow { bits, .. } => bits,
+            Self::Load | Self::Store | Self::LoadPair | Self::StorePair => register_bits,
+        };
+        let scale = i64::from(bits / 8);
+        if !matches!(bits, 8 | 16 | 32 | 64) || bytes % scale != 0 {
+            return None;
+        }
+        let elements = bytes / scale;
+        let fits = if self.paired() {
+            (-64..64).contains(&elements)
+        } else {
+            (-256..256).contains(&bytes)
+        };
+        fits.then_some(elements)
+    }
+}
+
+fn arm_transfer(mnemonic: &str) -> Option<(AsmMemoryTransferKind, IndexMode)> {
+    use AsmMemoryTransferKind::{Load, LoadPair, Narrow, Store, StorePair};
+    use NarrowAccess::{SignExtend, StoreLow, ZeroExtend};
+    let (base, mode) = match mnemonic.rsplit_once('.') {
+        Some((base, "pre")) => (base, IndexMode::Pre),
+        Some((base, "post")) => (base, IndexMode::Post),
+        Some(_) => return None,
+        None => (mnemonic, IndexMode::Direct),
+    };
+    if mode != IndexMode::Direct && (base.starts_with("ldur") || base.starts_with("stur")) {
+        return None;
+    }
+    let kind = match base {
+        "ldr" | "ldur" => Load,
+        "str" | "stur" => Store,
+        "ldp" => LoadPair,
+        "stp" => StorePair,
+        "ldrb" | "ldurb" => Narrow {
+            access: ZeroExtend,
+            bits: 8,
+        },
+        "ldrh" | "ldurh" => Narrow {
+            access: ZeroExtend,
+            bits: 16,
+        },
+        "ldrsb" | "ldursb" => Narrow {
+            access: SignExtend,
+            bits: 8,
+        },
+        "ldrsh" | "ldursh" => Narrow {
+            access: SignExtend,
+            bits: 16,
+        },
+        "ldrsw" | "ldursw" => Narrow {
+            access: SignExtend,
+            bits: 32,
+        },
+        "strb" | "sturb" => Narrow {
+            access: StoreLow,
+            bits: 8,
+        },
+        "strh" | "sturh" => Narrow {
+            access: StoreLow,
+            bits: 16,
+        },
+        _ => return None,
+    };
+    Some((kind, mode))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1663,6 +1746,12 @@ pub fn resolve_asm_form(
         )));
     }
 
+    if let Some((kind, mode)) = arm_transfer(mnemonic) {
+        return Some(Contract(AsmInstructionContract::without_side_effects(
+            MemoryTransfer(kind, mode),
+            Aarch64,
+        )));
+    }
     use WordOperands::{FlagsOnly, InPlace, SeparateDestination};
     use WordOperation::{Add, BitwiseAnd, Subtract};
     let arithmetic = |target, operation, operands, clobbers| {
@@ -2174,74 +2263,9 @@ pub fn resolve_asm_form(
             RegisterMove,
             Any,
         )),
-        "ldrb" | "ldurb" => Contract(AsmInstructionContract::without_side_effects(
-            AsmInstructionShape::NarrowTransfer {
-                access: NarrowAccess::ZeroExtend,
-                bits: 8,
-            },
-            Aarch64,
-        )),
-        "ldrh" | "ldurh" => Contract(AsmInstructionContract::without_side_effects(
-            AsmInstructionShape::NarrowTransfer {
-                access: NarrowAccess::ZeroExtend,
-                bits: 16,
-            },
-            Aarch64,
-        )),
-        "ldrsb" | "ldursb" => Contract(AsmInstructionContract::without_side_effects(
-            AsmInstructionShape::NarrowTransfer {
-                access: NarrowAccess::SignExtend,
-                bits: 8,
-            },
-            Aarch64,
-        )),
-        "ldrsh" | "ldursh" => Contract(AsmInstructionContract::without_side_effects(
-            AsmInstructionShape::NarrowTransfer {
-                access: NarrowAccess::SignExtend,
-                bits: 16,
-            },
-            Aarch64,
-        )),
-        "ldrsw" | "ldursw" => Contract(AsmInstructionContract::without_side_effects(
-            AsmInstructionShape::NarrowTransfer {
-                access: NarrowAccess::SignExtend,
-                bits: 32,
-            },
-            Aarch64,
-        )),
-        "strb" | "sturb" => Contract(AsmInstructionContract::without_side_effects(
-            AsmInstructionShape::NarrowTransfer {
-                access: NarrowAccess::StoreLow,
-                bits: 8,
-            },
-            Aarch64,
-        )),
-        "strh" | "sturh" => Contract(AsmInstructionContract::without_side_effects(
-            AsmInstructionShape::NarrowTransfer {
-                access: NarrowAccess::StoreLow,
-                bits: 16,
-            },
-            Aarch64,
-        )),
         "lea" => Contract(AsmInstructionContract::without_side_effects(
-            MemoryTransfer(AsmMemoryTransferKind::Address),
+            AsmInstructionShape::EffectiveAddress,
             X86_64,
-        )),
-        "ldp" => Contract(AsmInstructionContract::without_side_effects(
-            MemoryTransfer(AsmMemoryTransferKind::LoadPair),
-            Aarch64,
-        )),
-        "stp" => Contract(AsmInstructionContract::without_side_effects(
-            MemoryTransfer(AsmMemoryTransferKind::StorePair),
-            Aarch64,
-        )),
-        "ldr" | "ldur" => Contract(AsmInstructionContract::without_side_effects(
-            MemoryTransfer(AsmMemoryTransferKind::Load),
-            Aarch64,
-        )),
-        "str" | "stur" => Contract(AsmInstructionContract::without_side_effects(
-            MemoryTransfer(AsmMemoryTransferKind::Store),
-            Aarch64,
         )),
         "ldpsw" | "ldnp" | "stnp" | "push" | "pop" | "pushq" | "popq" | "pushw" | "pushl"
         | "pushf" | "pushfd" | "pusha" | "pushal" | "pushad" | "popa" | "popal" | "popad"

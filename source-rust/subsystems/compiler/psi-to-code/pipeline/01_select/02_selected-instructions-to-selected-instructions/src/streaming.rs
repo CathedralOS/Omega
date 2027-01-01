@@ -913,6 +913,13 @@ impl PreparedSelectedOptimization {
     /// Returns whether `function[sorted_index]` is AVX-proven for Stage 06 frame
     /// layout (`use_vex_xmm_saves`) and Stage 08 VEX-128 promotion.
     pub fn use_vex_xmm_saves(&self, sorted_index: usize) -> bool {
+        if self
+            .base_contracts
+            .x86_disabled_features()
+            .contains(X86TargetFeature::Avx)
+        {
+            return false;
+        }
         if let Some(features) = &self.x86_features {
             features
                 .use_vex_xmm_saves

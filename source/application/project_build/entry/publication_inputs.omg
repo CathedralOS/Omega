@@ -78,3 +78,17 @@ public machine bytes_slice<'view>(
 {
     |companion_names|::raw_bytes(names)
 }
+
+public machine name_start(
+    names: @CompanionNames,
+    name: u32
+) -> u64
+    reaches none
+{
+    let starts: @[u32] = |companion_names|::raw_starts(names);
+    let slot: u64 = (name as u64) -| 1u64;
+    transition slot < starts.length {
+        true -> starts[slot] as u64,
+        false -> names.byte_len as u64
+    }
+}

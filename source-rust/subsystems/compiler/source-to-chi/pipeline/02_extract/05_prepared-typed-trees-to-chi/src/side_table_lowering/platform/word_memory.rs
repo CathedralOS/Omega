@@ -1,7 +1,111 @@
 // Bind memory through the ordinary typed place route. The register width
 // chooses the extension result, never the amount of memory touched.
 use super::*;
-use language_core::inline_assembly::NarrowAccess;
+use language_core::inline_assembly::{IndexMode, NarrowAccess};
+
+// A typed element index stays an integer. Writeback never adjusts the
+// borrow itself or manufactures a pointer. The index register cannot alias
+// a transfer register, including its 32-bit view.
+pub(super) fn transfer(
+    lowerer: &mut BodyLowerer<'_, '_>,
+    registers: &RegisterBank,
+    kind: AsmMemoryTransferKind,
+    mode: IndexMode,
+    operands: &[ExpressionHandle],
+    source: SourceOrigin,
+    out: &mut Vec<Statement>,
+) -> Checked<()> {
+    let machine = lowerer.machine_id;
+    let invalid = || {
+        reject(
+            machine,
+            source,
+            "expected Arm transfer registers, a tracked place and, for writeback, an aligned signed byte displacement and distinct X index",
+        )
+    };
+    let count = if kind.paired() { 3 } else { 2 };
+    if operands.len() != count + usize::from(mode != IndexMode::Direct) {
+        return Err(invalid());
+    }
+    let (transfer, displacement) = operands.split_at(count);
+    let (&place, data) = transfer.split_last().ok_or_else(invalid)?;
+    let first = view_of(lowerer, data[0])
+        .filter(|view| view.target() == AsmTargetApplicability::Aarch64)
+        .ok_or_else(invalid)?;
+    let mut after = None;
+    if let &[literal] = displacement {
+        let tree = &lowerer.context.syntax.expressions;
+        let ExpressionNode::Indexed(indexed) = tree.expression(place) else {
+            return Err(invalid());
+        };
+        let index = view_of(lowerer, indexed.index)
+            .filter(|view| view.bits() == 64 && view.target() == first.target())
+            .ok_or_else(invalid)?;
+        for &operand in data {
+            if view_of(lowerer, operand).ok_or_else(invalid)?.slot() == index.slot() {
+                return Err(invalid());
+            }
+        }
+        let ExpressionNode::Integer(offset) = tree.expression(literal) else {
+            return Err(invalid());
+        };
+        let delta = offset
+            .value_i64()
+            .and_then(|bytes| kind.element_delta(first.bits(), bytes))
+            .ok_or_else(invalid)?;
+        let next = strict_bin(
+            if delta < 0 {
+                Strict::Subtract
+            } else {
+                Strict::Add
+            },
+            Some(Policy::Wrapping),
+            registers.read(index, source),
+            u64_literal(delta.unsigned_abs(), source),
+            word_type(64),
+            source,
+        );
+        let update = registers.write(index, next, source);
+        if mode == IndexMode::Pre {
+            out.push(update);
+        } else {
+            after = Some(update);
+        }
+    }
+    match kind {
+        AsmMemoryTransferKind::LoadPair | AsmMemoryTransferKind::StorePair => {
+            pair(lowerer, registers, kind, transfer, source, out)?;
+        }
+        AsmMemoryTransferKind::Narrow { access, bits } => {
+            narrow(lowerer, registers, access, bits, transfer, source, out)?;
+        }
+        AsmMemoryTransferKind::Load | AsmMemoryTransferKind::Store => {
+            let memory = match lowerer.context.syntax.expressions.expression(place) {
+                ExpressionNode::Name { .. } | ExpressionNode::Member(_) => {
+                    check_no_zf_write(lowerer, place, source)?;
+                    if view_of(lowerer, place).is_some() {
+                        return Err(invalid());
+                    }
+                    let value = lowerer.lower_expression(place)?;
+                    if value.result != Some(word_type(first.bits())) {
+                        return Err(invalid());
+                    }
+                    value
+                }
+                _ => tracked_place(lowerer, place, first.bits(), source)?,
+            };
+            if kind == AsmMemoryTransferKind::Load {
+                out.push(registers.write(first, memory, source));
+            } else {
+                emit_assignment(lowerer, memory, registers.read(first, source), source, out);
+            }
+        }
+    }
+    if let Some(update) = after {
+        out.push(update);
+    }
+    Ok(())
+}
 
 fn tracked_place(
     lowerer: &mut BodyLowerer<'_, '_>,
@@ -115,7 +219,7 @@ pub(super) fn address(
 // Pair addresses are element positions in an existing borrow. Bind a
 // nonconstant index once, before either destination can replace its register.
 // Both adjacent accesses retain the ordinary extent and permission checks.
-pub(super) fn pair(
+fn pair(
     lowerer: &mut BodyLowerer<'_, '_>,
     registers: &RegisterBank,
     kind: AsmMemoryTransferKind,
@@ -277,7 +381,7 @@ pub(super) fn store_bit(
     Ok(())
 }
 
-pub(super) fn lower(
+fn narrow(
     lowerer: &mut BodyLowerer<'_, '_>,
     registers: &RegisterBank,
     access: NarrowAccess,

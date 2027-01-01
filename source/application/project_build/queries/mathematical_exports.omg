@@ -1,3 +1,4 @@
+use project_build/queries/deferred_import.omg as deferred;
 // Resolve returned selections against the Build author's deferred imports.
 // Each selected Product file has an independent symbol and declaration table.
 use {build_inputs}/package_construction.omg as bytes;
@@ -13,7 +14,6 @@ use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {build_entry}/publication_inputs.omg as names;
 use {compiler_driver_product_declarations}/product_declarations.omg as declarations;
-use {compiler_facade}/source/source_imports.omg as routes;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {compiler_source_to_chi}/source_to_chi_envelope.omg as frontend;
 use {compiler_source_to_chi}/driver/source_batch/support/packed_syntax.omg as packed;
@@ -50,64 +50,6 @@ public machine message(
         Outcome::Ambiguous -> "omega: mathematical export operand is ambiguous across visible declarations",
         Outcome::Capacity -> "omega: unable to allocate mathematical export resolution workspace"
     }
-}
-
-data Candidate [copy] {
-    case Invalid;
-    case End;
-    case Page(next: u64, leaf: u64);
-}
-
-machine next_import(
-    source: @[u8],
-    file: @|custody|::SourceFile,
-    roots: @|parser|::ParsedRootItems,
-    path: @[u8],
-    index: u64,
-    output: @mutable |authored|::EntryImports
-) -> Candidate
-    terminates by roots.import_count -| index
-{
-    let generation: u32 = match roots.tables.text.count == 1 && (roots.tables.text.sources[0].text_len as u64) == source.length {
-        true -> roots.tables.text.sources[0].generation,
-        false -> 0u32
-    };
-    let members: u64 = roots.used as u64;
-    let outcome: Candidate = match {
-        roots.import_count > roots.imports.length || members > roots.members.length || path.length == 0 || generation == 0 -> Candidate::Invalid,
-        index >= roots.import_count -> Candidate::End,
-        _ -> {
-            let item: |routes|::Row = |parser|::root_imports_get(roots, index);
-            let route: |routes|::Route = |routes|::route(item);
-            let first: u64 = route.alias_start;
-            let limit: u64 = route.alias_end;
-            let qualified: bool8 = path[0] == 124u8;
-            let leaf: |custody|::TextSpan = match qualified && first < limit && limit <= source.length {
-                true -> |imports|::member(path, @source[first..limit]),
-                false -> |custody|::TextSpan { .. }
-            };
-            match {
-                !route.local || (qualified && leaf.len == 0) -> next_import(source, file, roots, path, index + 1, output),
-                _ -> {
-                    |authored|::reset(output);
-                    match |imports|::request(
-                            source,
-                            file.source_id.index,
-                            generation,
-                            item,
-                            @|parser|::root_members_slice(roots)[..members],
-                            index,
-                            false,
-                            output
-                        ) {
-                        false -> Candidate::Invalid,
-                        true -> Candidate::Page { next: index + 1, leaf: leaf.start }
-                    }
-                }
-            }
-        }
-    };
-    outcome
 }
 
 // Use the declaration handle on the resolved symbol. The generic parameter
@@ -259,10 +201,10 @@ machine walk(
             let path: @[u8] = |names|::path(published, request.name);
             let pool: @[u8] = |page_slabs|::slice_bytes(@build_slabs.product_pool);
             let used: u64 = build.prepared.byte_count;
-            let candidate: Candidate = match {
-                id >= build.prepared.file_count || id >= build.files.length || used > pool.length -> Candidate::Invalid,
+            let candidate: |deferred|::Candidate = match {
+                id >= build.prepared.file_count || id >= build.files.length || used > pool.length -> |deferred|::Candidate::Invalid,
                 build.selection.kind != |selection|::SEL_EXPLICIT || build.selection.flag_len != build.prepared.file_count || id >= build.selection.flags.length || !build.selection.flags[id] ->
-                    Candidate::Invalid,
+                    |deferred|::Candidate::Invalid,
                 _ -> {
                     let file: |custody|::SourceFile = build.files[id];
                     let source: @[u8] = |imports|::text(@pool[..used], file.source);
@@ -270,17 +212,18 @@ machine walk(
                     let end: u64 = request.end;
                     match {
                         file.source_id.index != id || file.origin != |custody|::SOURCE_ORIGIN_USER || file.dependency_scope != |provenance|::DEP_SCOPE_BUILD || file.resolution_stratum != |custody|::STRATUM_BASE ->
-                            Candidate::Invalid,
-                        start >= end || end > source.length || !|bytes|::bytes_equal(path, @source[start..end]) -> Candidate::Invalid,
-                        id == 0 -> next_import(source, @file, roots, path, ordinal, selected),
-                        !|packed|::read(|packed|::view(@build_slabs.additional), id - 1, @mutable scratch_slabs.scratch.parsed) -> Candidate::Invalid,
-                        _ -> next_import(source, @file, @scratch_slabs.scratch.parsed.roots, path, ordinal, selected)
+                            |deferred|::Candidate::Invalid,
+                        start >= end || end > source.length || !|bytes|::bytes_equal(path, @source[start..end]) -> |deferred|::Candidate::Invalid,
+                        id == 0 -> |deferred|::next_import(source, @file, roots, path, ordinal, selected),
+                        !|packed|::read(|packed|::view(@build_slabs.additional), id - 1, @mutable scratch_slabs.scratch.parsed) ->
+                            |deferred|::Candidate::Invalid,
+                        _ -> |deferred|::next_import(source, @file, @scratch_slabs.scratch.parsed.roots, path, ordinal, selected)
                     }
                 }
             };
             match candidate {
-                Candidate::Invalid -> Outcome::InvalidAuthor,
-                Candidate::End ->
+                |deferred|::Candidate::Invalid -> Outcome::InvalidAuthor,
+                |deferred|::Candidate::End ->
                     match rows[index].symbol == 0 {
                         true -> Outcome::InvalidOperand,
                         false -> {
@@ -307,7 +250,7 @@ machine walk(
                             )
                         }
                     },
-                Candidate::Page { next, leaf } -> {
+                |deferred|::Candidate::Page { next, leaf } -> {
                     |packed|::block_clear(@mutable scratch_slabs.additional);
                     let origin: |hosted_sources|::Origin = |hosted_sources|::Origin::Unbound { stage: |hosted_sources|::Stage::Product };
                     let status: Outcome = match {

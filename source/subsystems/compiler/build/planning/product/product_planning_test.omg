@@ -560,54 +560,38 @@ machine bytes_contains(
 ) -> bool8
     requires haystack_len <= haystack.length
 {
-    let outcome: bool8 = match needle.length == 0u64 {
-        true -> true,
-        false ->
-            match needle.length > haystack_len {
-                true -> false,
-                false -> scan(haystack, haystack_len - needle.length, needle, 0u64)
-            }
-    };
-    outcome
+    scan(@haystack[..haystack_len], needle, 0)
 
     machine scan(
         buf: @[u8],
-        max_start: u64,
         pat: @[u8],
         start: u64
     ) -> bool8
-        requires pat.length <= buf.length && max_start <= buf.length - pat.length && start <= max_start
-        terminates by max_start - start
+        requires start <= buf.length
+        terminates by buf.length - start
     {
-        let matched: bool8 = match eq_at(buf, start, pat, 0u64) {
-            true -> true,
-            false ->
-                match start < max_start {
-                    true -> scan(buf, max_start, pat, start + 1u64),
-                    false -> false
-                }
-        };
-        matched
+        let same: bool8 = eq_at(@buf[start..], pat, 0);
+        transition {
+            pat.length > buf.length - start -> false,
+            same -> true,
+            start < buf.length -> scan(buf, pat, start + 1),
+            _ -> false
+        }
     }
 
     machine eq_at(
         buf: @[u8],
-        start: u64,
         pat: @[u8],
         offset: u64
     ) -> bool8
-        requires pat.length <= buf.length && start <= buf.length - pat.length && offset <= pat.length
+        requires offset <= pat.length
         terminates by pat.length - offset
     {
-        let same: bool8 = match offset < pat.length {
-            false -> true,
-            true ->
-                match buf[start + offset] == pat[offset] {
-                    true -> eq_at(buf, start, pat, offset + 1u64),
-                    false -> false
-                }
-        };
-        same
+        transition {
+            offset == pat.length -> true,
+            offset >= buf.length || buf[offset] != pat[offset] -> false,
+            _ -> eq_at(buf, pat, offset + 1)
+        }
     }
 }
 
@@ -625,6 +609,7 @@ public machine test_directional_wire_compatibility_evaluator_and_report()
         |wire_compat|::WireSchemaField { number: 3u64, type_id: 300u64, is_optional: false }
     ];
     let empty_retired: [u64; 0] = [];
+    mutable visits: [|wire_compat|::Visit; 2];
     let empty_migrations: [|wire_compat|::MigrationEdge; 0] = [];
 
     let strict_codec: |wire_compat|::WireCodecEvidence = |wire_compat|::WireCodecEvidence {
@@ -669,7 +654,8 @@ public machine test_directional_wire_compatibility_evaluator_and_report()
         @empty_retired[..],
         strict_codec,
         strict_codec,
-        @empty_migrations[..]
+        @empty_migrations[..],
+        @mutable visits[..]
     );
     require_true(strict_preserve.status == |wire_compat|::WIRE_EVAL_ERR_UNMET_DEMAND);
     require_true(strict_preserve.readable_reason == |wire_compat|::REASON_SATISFIED);
@@ -683,7 +669,8 @@ public machine test_directional_wire_compatibility_evaluator_and_report()
         @empty_retired[..],
         projecting_codec,
         projecting_codec,
-        @empty_migrations[..]
+        @empty_migrations[..],
+        @mutable visits[..]
     );
     require_true(proj_preserve.status == |wire_compat|::WIRE_EVAL_ERR_UNMET_DEMAND);
     require_true(proj_preserve.preserve_unknown_reason == |wire_compat|::REASON_PROJECTING_CANNOT_PRESERVE);
@@ -708,7 +695,8 @@ public machine test_directional_wire_compatibility_evaluator_and_report()
         @empty_retired[..],
         preserving_canonical_codec,
         strict_codec,
-        @empty_migrations[..]
+        @empty_migrations[..],
+        @mutable visits[..]
     );
     require_true(retired_fail.status == |wire_compat|::WIRE_EVAL_ERR_UNMET_DEMAND);
     require_true(retired_fail.readable_reason == |wire_compat|::REASON_RETIRED_COLLISION);
@@ -730,7 +718,8 @@ public machine test_directional_wire_compatibility_evaluator_and_report()
         @empty_retired[..],
         preserving_canonical_codec,
         strict_codec,
-        @wrong_lineage_edges[..]
+        @wrong_lineage_edges[..],
+        @mutable visits[..]
     );
     require_true(wrong_lineage_res.status == |wire_compat|::WIRE_EVAL_ERR_UNMET_DEMAND);
     require_true(wrong_lineage_res.complete_migration_reason == |wire_compat|::REASON_MIGRATION_MISSING);
@@ -751,7 +740,8 @@ public machine test_directional_wire_compatibility_evaluator_and_report()
         @empty_retired[..],
         strict_codec,
         strict_codec,
-        @empty_migrations[..]
+        @empty_migrations[..],
+        @mutable visits[..]
     );
     require_true(unproved_canonical.status == |wire_compat|::WIRE_EVAL_ERR_UNMET_DEMAND);
     require_true(unproved_canonical.canonical_reason == |wire_compat|::REASON_CANONICAL_UNPROVED);
@@ -765,7 +755,8 @@ public machine test_directional_wire_compatibility_evaluator_and_report()
         @empty_retired[..],
         projecting_codec,
         strict_codec,
-        @empty_migrations[..]
+        @empty_migrations[..],
+        @mutable visits[..]
     );
     require_true(omitted_ok.status == |wire_compat|::WIRE_EVAL_OK);
     mutable report_buf: [u8; 512];
@@ -775,6 +766,8 @@ public machine test_directional_wire_compatibility_evaluator_and_report()
     require_true(bytes_contains(@report_buf[..], written, "PreserveUnknown [omitted] UNMET"));
     require_true(bytes_contains(@report_buf[..], written, "Canonical [omitted] UNMET"));
 
+    mutable short: [u8; 8];
+    require_true(|wire_compat|::format_wire_protocol_report(@mutable short[..], readable_demand.demanded_facts_mask, omitted_ok, projecting_codec) == 0);
     // Positive twin 2: Valid PreservingDecode + proved Canonical + 2-hop FormatMigration passes.
     let two_hop_edges: [|wire_compat|::MigrationEdge; 2] = [
         |wire_compat|::MigrationEdge {
@@ -805,7 +798,8 @@ public machine test_directional_wire_compatibility_evaluator_and_report()
         @empty_retired[..],
         preserving_canonical_codec,
         strict_codec,
-        @two_hop_edges[..]
+        @two_hop_edges[..],
+        @mutable visits[..]
     );
     require_true(full_ok.status == |wire_compat|::WIRE_EVAL_OK);
     require_true(full_ok.migration_hops == 2u64);
@@ -826,7 +820,46 @@ public machine test_directional_wire_compatibility_evaluator_and_report()
         @local_retired[..],
         strict_codec,
         strict_codec,
-        @empty_migrations[..]
+        @empty_migrations[..],
+        @mutable visits[..]
     );
     require_true(zero_hop_ok.status == |wire_compat|::WIRE_EVAL_OK && zero_hop_ok.migration_hops == 0u64);
+}
+
+public machine test_migration_search_crosses_sixty_four_edges()
+    satisfies BuildPlanningProductTests::run
+    crashes? Trap
+{
+    mutable edges: [|wire_compat|::MigrationEdge; 66];
+    mutable visits: [|wire_compat|::Visit; 66];
+    chain(@mutable edges[..], 0);
+    let reached: |wire_compat|::MigrationReachResult = |wire_compat|::find_migration_reachability(@edges[..], 1, 1, 67, @mutable visits[..]);
+    require_true(reached.reachable && reached.hops == 66);
+    edges[64].is_checked = false;
+    let broken: |wire_compat|::MigrationReachResult = |wire_compat|::find_migration_reachability(@edges[..], 1, 1, 67, @mutable visits[..]);
+    require_true(!broken.reachable);
+
+    machine chain(
+        edges: @mutable [|wire_compat|::MigrationEdge],
+        index: u64
+    )
+        requires index <= edges.length
+        terminates by edges.length - index
+    {
+        match index < edges.length {
+            true -> {
+                edges[index] = |wire_compat|::MigrationEdge {
+                    lineage_symbol: 1,
+                    old_symbol: index +| 1,
+                    new_symbol: index +| 2,
+                    is_checked: true
+                };
+            },
+            false -> {}
+        };
+        transition index < edges.length {
+            true -> chain(edges, index + 1),
+            false -> {}
+        }
+    }
 }

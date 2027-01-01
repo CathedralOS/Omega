@@ -1,0 +1,42 @@
+public trait Checks {
+    machine compare()
+        crashes? Trap;
+}
+
+public machine main()
+    satisfies Checks::compare
+    crashes? Trap
+{
+    let values: [u64; 2] = rotate([4294967297u64, 8589934595u64], 3u64);
+    let scaled: f64 = scale(1.25f64, 3u64);
+    transition scaled == 10.0f64 && values[0] == 8589934598u64 && values[1] == 4294967300u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine rotate(
+    values: [u64; 2],
+    remaining: u64
+) -> [u64; 2]
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        true -> rotate([values[1] +% 1u64, values[0] +% 1u64], remaining - 1u64),
+        false -> values
+    }
+}
+
+machine scale(
+    value: f64,
+    remaining: u64
+) -> f64
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        true -> scale(value * 2.0f64, remaining - 1u64),
+        false -> value
+    }
+}

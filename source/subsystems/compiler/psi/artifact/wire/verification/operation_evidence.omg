@@ -2,18 +2,18 @@ use {omega}/language/core/collections/slice.omg;
 use {psi_packed_tables}/packed.omg;
 use {psi_packed_tables}/page.omg;
 use {psi_packed_tables}/varint.omg;
-// Oracle-PCC v3 (`PSIOEVD\0` format marker 3) companion codec matching
+// Oracle-PCC v4 (`PSIOEVD\0` format marker 4) companion codec matching
 // `source-rust/.../wire/src/verification/obligation_evidence/codec.rs`.
 // Receipt checks module semantic identity, deduplicated compact proposition
-// pool canonicality, constant-RAM oracle proof stream validity, and every
-// clear 32-byte BLAKE3 seal fingerprint. Callers still establish site
+// pool canonicality, constant-RAM oracle proof stream validity, and the
+// ordered BLAKE3 commitment to all reconstructed seal fingerprints. Callers still establish site
 // ownership and goal equality before attachment.
 //
 // Zero fixed-capacity constants: every variable-size buffer (`rows`,
 // `dictionary`, `model`, `stream`, `summaries`, `hyp_indices`, `pool_*`) is a
 // caller-supplied unbounded `@mutable [T]` slice sized from pure capacity
-// queries (`inspect_psioevd_v3_sizes`, `estimate_psioevd_v3_rows_bound`,
-// `unpack_psioevd_v3.pool_count`).
+// queries (`inspect_psioevd_v4_sizes`, `estimate_psioevd_v4_rows_bound`,
+// `unpack_psioevd_v4.pool_count`).
 use {wire}/codec_bytes.omg;
 use {wire}/cursor.omg;
 use {psi_semantics_proof_bearing_scalar}/proof_bearing_scalar.omg as scalar;
@@ -30,7 +30,7 @@ use verification/oracle_bitstream/compact_terms.omg as terms;
 use verification/oracle_bitstream/oracle_codec.omg as oracle;
 use verification/oracle_bitstream/prop_pool.omg;
 
-public const OPERATION_EVIDENCE_FORMAT_MARKER: u16 = 3u16;
+public const OPERATION_EVIDENCE_FORMAT_MARKER: u16 = 4u16;
 
 public data PackedDictEpoch = |packed|::DictEpoch;
 const MAX_U64: u64 = 18446744073709551615u64;
@@ -40,10 +40,10 @@ public const UNPACK_INVALID: u8 = 1u8;
 public const UNPACK_RESOURCE_LIMIT: u8 = 2u8;
 public const UNPACK_NEED_CAPACITY: u8 = 3u8;
 
-public const ENCODE_V3_OK: u8 = 0u8;
-public const ENCODE_V3_INVALID: u8 = 1u8;
-public const ENCODE_V3_POOL_FULL: u8 = 2u8;
-public const ENCODE_V3_ROWS_TOO_SMALL: u8 = 3u8;
+public const ENCODE_V4_OK: u8 = 0u8;
+public const ENCODE_V4_INVALID: u8 = 1u8;
+public const ENCODE_V4_POOL_FULL: u8 = 2u8;
+public const ENCODE_V4_ROWS_TOO_SMALL: u8 = 3u8;
 
 public data RawSealRecord [copy] {
     machine_id: u64;
@@ -72,10 +72,11 @@ public data UnpackedPsioevd [copy] {
     seal_count: u64;
     unpacked_end: u64;
     fp_end: u64;
+    commitment: [u8; 32];
     pool_count: u64;
 }
 
-public data EncodeV3Outcome [copy] {
+public data EncodeV4Outcome [copy] {
     status: u8;
     written: u64;
     needed_rows: u64;
@@ -123,10 +124,10 @@ public machine packed_encode_stream_bound(
     outcome
 }
 
-// Inspects the `PSIOEVD\0` v3 header and packed-table varint length without
+// Inspects the `PSIOEVD\0` v4 header and packed-table varint length without
 // allocating or decompressing anything so `DynamicBuffer` callers size buffers
 // directly to the actual payload.
-public machine inspect_psioevd_v3_sizes(
+public machine inspect_psioevd_v4_sizes(
     bytes: @[u8]
 ) -> PsioevdSizeInfo {
     let fail: PsioevdSizeInfo = PsioevdSizeInfo {
@@ -139,7 +140,7 @@ public machine inspect_psioevd_v3_sizes(
     };
     mutable position: |cursor|::Cursor = |cursor|::cursor_new();
     let magic: [u8; 8] = "PSIOEVD\0";
-    let header: |cursor|::HeaderResult = |cursor|::decode_header(bytes, @mutable position, @magic, 3u32 | (143u32 << 16u32));
+    let header: |cursor|::HeaderResult = |cursor|::decode_header(bytes, @mutable position, @magic, 4u32 | (143u32 << 16u32));
     let fingerprint: |cursor|::TakeRangeResult = |cursor|::cursor_take(bytes, @mutable position, 32u64);
     let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, @mutable position);
     let seals: u64 = count.value as u64;
@@ -147,13 +148,13 @@ public machine inspect_psioevd_v3_sizes(
         true -> fail,
         false -> {
             let fp_bytes: u64 = seals * 32u64;
-            let fp_span: |cursor|::TakeRangeResult = |cursor|::cursor_take(bytes, @mutable position, fp_bytes);
+            let fp_span: |cursor|::TakeRangeResult = |cursor|::cursor_take(bytes, @mutable position, 32u64);
             let start: u64 = position.offset;
             match !fp_span.ok || start >= bytes.length {
                 true -> fail,
                 false -> {
                     let size: |varint|::Number = |varint|::get(@bytes[start..], 0u64);
-                    match !size.ok || size.value == 0u64 || size.value > MAX_U64 - fp_bytes {
+                    match !size.ok || size.value == 0u64 || seals > size.value / 9u64 || size.value > MAX_U64 - fp_bytes {
                         true -> fail,
                         false ->
                             PsioevdSizeInfo {
@@ -186,30 +187,24 @@ public machine index_size(
 }
 
 // =========================================================================
-// Pure Unbounded-Slice `PSIOEVD\0` Format-3 Encoder
+// Pure Unbounded-Slice `PSIOEVD\0` Format-4 Encoder
 // =========================================================================
 
-// Writes the 48-byte `PSIOEVD\0` format-3 header and validates space for the
-// `seal_count * 32` clear fingerprint table.
-public machine encode_psioevd_v3_header(
+// Writes the 48-byte `PSIOEVD\0` format-4 header and validates space for the
+// 32-byte commitment populated after interning.
+public machine encode_psioevd_v4_header(
     module: |loading|::TerminalPsiIdentity,
     seal_count: u64,
     output: @mutable [u8]
 ) -> bool8
     ensures !result || seal_count <= |wire|::U32_MAX_U64
 {
-    let outcome: bool8 = match module.vocabulary_marker != 143u16 || seal_count > |wire|::U32_MAX_U64 || output.length < 48u64 {
+    let outcome: bool8 = match module.vocabulary_marker != 143u16 || seal_count > |wire|::U32_MAX_U64 || output.length < 80u64 {
         true -> false,
         false -> {
-            let fp_bytes: u64 = seal_count * 32u64;
-            match fp_bytes > output.length - 48u64 {
-                true -> false,
-                false -> {
-                    let h0: bool8 = |codec_bytes|::write_bytes(output, 0u64, "PSIOEVD\0\x03\0\x8F\0").ok;
-                    let h1: bool8 = h0 && |codec_bytes|::write_bytes(output, 12u64, @module.program_fingerprint[..]).ok;
-                    h1 && |codec_bytes|::write_u32(output, 44u64, seal_count as u32).ok
-                }
-            }
+            let h0: bool8 = |codec_bytes|::write_bytes(output, 0u64, "PSIOEVD\0\x04\0\x8F\0").ok;
+            let h1: bool8 = h0 && |codec_bytes|::write_bytes(output, 12u64, @module.program_fingerprint[..]).ok;
+            h1 && |codec_bytes|::write_u32(output, 44u64, seal_count as u32).ok
         }
     };
     outcome
@@ -219,7 +214,7 @@ public machine encode_psioevd_v3_header(
 // pool/CSR slices. Idempotent on `pool_full == true` retry after
 // `prop_pool_rehash_slices` so `DynamicBuffer` callers grow in-place without
 // restarting Pass 1 from seal 0.
-public machine encode_psioevd_v3_intern_one(
+public machine encode_psioevd_v4_intern_one(
     seal: RawSealRecord,
     payload_bytes: @[u8],
     validate_payloads: bool8,
@@ -232,63 +227,59 @@ public machine encode_psioevd_v3_intern_one(
     pool_lens: @mutable [u32],
     pool_buckets: @mutable [|prop_pool|::PropPoolBucket],
     encoder: @mutable |digest|::DomainDigestEncoder,
-    output: @mutable [u8]
+    commitment: @mutable |digest|::DomainDigestEncoder
 ) -> |prop_pool|::InternSummaryResult {
     let fail: |prop_pool|::InternSummaryResult = |prop_pool|::InternSummaryResult { ok: false, pool_full: false };
     let outcome: |prop_pool|::InternSummaryResult = match seal.machine_id == 0u64 || seal.obligation_id == 0u64 || seal.payload_offset > payload_bytes.length
             || seal.payload_len == 0u64 || seal.payload_len > payload_bytes.length - seal.payload_offset || seal_index >= |wire|::U32_MAX_U64 {
         true -> fail,
         false -> {
-            let fp_offset: u64 = 48u64 + seal_index * 32u64;
-            match output.length < 32u64 || fp_offset > output.length - 32u64 {
+            let payload_slice: @[u8] = @payload_bytes[seal.payload_offset..seal.payload_offset + seal.payload_len];
+            let raw: |oracle|::RawSealPartsResult = match validate_payloads {
+                true ->
+                    |oracle|::validate_and_parse_raw_seal_payload_with_arena(
+                        @mutable enc_core.arena,
+                        @mutable enc_core.prop_scratch,
+                        payload_slice,
+                        @mutable enc_core.assump_spans[..],
+                        @mutable enc_core.axiom_spans[..],
+                        @mutable enc_core.assump_handles[..],
+                        @mutable enc_core.axiom_handles[..]
+                    ),
+                false ->
+                    |prop_pool|::parse_raw_seal_parts_with_arena(
+                        @mutable enc_core.arena,
+                        @mutable enc_core.prop_scratch,
+                        payload_slice,
+                        @mutable enc_core.assump_spans[..],
+                        @mutable enc_core.axiom_spans[..]
+                    )
+            };
+            match !raw.ok || raw.identity == 0u64 || raw.proof_system_marker != |oracle|::PROOF_SYSTEM_MARKER_CANONICAL || raw.assumption_count > 256u64
+                    || raw.axiom_count > 256u64 {
                 true -> fail,
                 false -> {
-                    let payload_slice: @[u8] = @payload_bytes[seal.payload_offset..seal.payload_offset + seal.payload_len];
-                    let raw: |oracle|::RawSealPartsResult = match validate_payloads {
-                        true ->
-                            |oracle|::validate_and_parse_raw_seal_payload_with_arena(
-                                @mutable enc_core.arena,
-                                @mutable enc_core.prop_scratch,
-                                payload_slice,
-                                @mutable enc_core.assump_spans[..],
-                                @mutable enc_core.axiom_spans[..],
-                                @mutable enc_core.assump_handles[..],
-                                @mutable enc_core.axiom_handles[..]
-                            ),
-                        false ->
-                            |prop_pool|::parse_raw_seal_parts_with_arena(
-                                @mutable enc_core.arena,
-                                @mutable enc_core.prop_scratch,
-                                payload_slice,
-                                @mutable enc_core.assump_spans[..],
-                                @mutable enc_core.axiom_spans[..]
-                            )
-                    };
-                    match !raw.ok || raw.identity == 0u64 || raw.proof_system_marker != |oracle|::PROOF_SYSTEM_MARKER_CANONICAL || raw.assumption_count > 256u64
-                            || raw.axiom_count > 256u64 {
-                        true -> fail,
-                        false -> {
+                    let interned: |prop_pool|::InternSummaryResult = |prop_pool|::intern_and_record_seal_summary_slices(
+                        enc_core,
+                        summaries,
+                        hyp_indices,
+                        pool_header,
+                        pool_starts,
+                        pool_lens,
+                        pool_buckets,
+                        payload_bytes,
+                        seal_index,
+                        seal.payload_offset,
+                        raw
+                    );
+                    match interned.ok {
+                        true -> {
                             let fingerprint: [u8; 32] = |oracle|::compute_raw_seal_fingerprint(encoder, seal.machine_id, seal.obligation_id, payload_slice);
-                            let fp_ok: bool8 = |slice|::copy_bytes_range(@fingerprint[..], output, 0u64, fp_offset, 32u64);
-                            match !fp_ok {
-                                true -> fail,
-                                false ->
-                                    |prop_pool|::intern_and_record_seal_summary_slices(
-                                        enc_core,
-                                        summaries,
-                                        hyp_indices,
-                                        pool_header,
-                                        pool_starts,
-                                        pool_lens,
-                                        pool_buckets,
-                                        payload_bytes,
-                                        seal_index,
-                                        seal.payload_offset,
-                                        raw
-                                    )
-                            }
-                        }
-                    }
+                            |digest|::dde_raw(commitment, @fingerprint[..]);
+                        },
+                        false -> {}
+                    };
+                    interned
                 }
             }
         }
@@ -299,7 +290,7 @@ public machine encode_psioevd_v3_intern_one(
 // Exact upper bound on unpacked columnar `rows` bytes after Pass 1 completes:
 // pool count varint (<=10) + total_pool_bytes + per-seal varints (<=90 B/seal)
 // + hypothesis refs (<=10 B/hyp) + total_bit_bytes + total_lit_bytes.
-public machine estimate_psioevd_v3_rows_bound(
+public machine estimate_psioevd_v4_rows_bound(
     seal_count: u64,
     enc_core: @|prop_pool|::EvidenceEncodeCore
 ) -> u64 {
@@ -317,7 +308,7 @@ public machine estimate_psioevd_v3_rows_bound(
 // Emits the proposition pool and 9 columnar streams into `rows`, then packs
 // them into `output[packed_start..]` using caller's `dictionary`, `model`,
 // `stream`, and `dict_epoch`. Returns total `PSIOEVD\0` length or `0` on error.
-public machine encode_psioevd_v3_emit_columns(
+public machine encode_psioevd_v4_emit_columns(
     seals: @[RawSealRecord],
     payload_bytes: @[u8],
     enc_core: @mutable |prop_pool|::EvidenceEncodeCore,
@@ -328,14 +319,16 @@ public machine encode_psioevd_v3_emit_columns(
     pool_lens: @mutable [u32],
     pool_buckets: @mutable [|prop_pool|::PropPoolBucket],
     output: @mutable [u8],
-    packed_start: u64,
+    commitment: @|digest|::DomainDigestEncoder,
     rows: @mutable [u8],
     dictionary: @mutable [u32],
     model: @mutable [u32],
     stream: @mutable [u8],
     dict_epoch: @mutable |packed|::DictEpoch
 ) -> u64 {
-    let outcome: u64 = match seals.length > |wire|::U32_MAX_U64 || packed_start > output.length || packed_start != 48u64 + seals.length * 32u64 {
+    let packed_start: u64 = 80u64;
+    let digest_bytes: [u8; 32] = |digest|::dde_finish(commitment);
+    let outcome: u64 = match seals.length > |wire|::U32_MAX_U64 || packed_start > output.length || !|codec_bytes|::write_bytes(output, 48u64, @digest_bytes[..]).ok {
         true -> 0u64,
         false -> {
             let r0: |bits|::UlebWriteResult = |prop_pool|::prop_pool_write_entries_slices(
@@ -876,9 +869,9 @@ public machine encode_psioevd_v3_emit_columns(
     }
 }
 
-// Single-call pure-slice `PSIOEVD\0` format-3 encoder over caller-supplied
+// Single-call pure-slice `PSIOEVD\0` format-4 encoder over caller-supplied
 // unbounded slices (zero fixed-capacity constants or tier ladders).
-public machine encode_psioevd_v3_in_slices(
+public machine encode_psioevd_v4_in_slices(
     module: |loading|::TerminalPsiIdentity,
     seals: @[RawSealRecord],
     payload_bytes: @[u8],
@@ -896,14 +889,16 @@ public machine encode_psioevd_v3_in_slices(
     pool_starts: @mutable [u32],
     pool_lens: @mutable [u32],
     pool_buckets: @mutable [|prop_pool|::PropPoolBucket]
-) -> EncodeV3Outcome {
-    let fail: EncodeV3Outcome = EncodeV3Outcome { status: ENCODE_V3_INVALID, written: 0u64, needed_rows: 0u64 };
-    let outcome: EncodeV3Outcome = match !encode_psioevd_v3_header(module, seals.length, output) {
+) -> EncodeV4Outcome {
+    let fail: EncodeV4Outcome = EncodeV4Outcome { status: ENCODE_V4_INVALID, written: 0u64, needed_rows: 0u64 };
+    let outcome: EncodeV4Outcome = match !encode_psioevd_v4_header(module, seals.length, output) {
         true -> fail,
         false -> {
             |prop_pool|::encode_core_reset(enc_core);
             |prop_pool|::prop_pool_reset_slices(pool_header, pool_buckets);
             mutable encoder: |digest|::DomainDigestEncoder;
+            mutable commitment: |digest|::DomainDigestEncoder;
+            |digest|::dde_init(@mutable commitment, "");
             let pass1: |prop_pool|::InternSummaryResult = intern_loop(
                 seals,
                 payload_bytes,
@@ -916,30 +911,29 @@ public machine encode_psioevd_v3_in_slices(
                 pool_lens,
                 pool_buckets,
                 @mutable encoder,
-                output,
+                @mutable commitment,
                 0u64
             );
             match !pass1.ok {
                 true ->
                     match pass1.pool_full {
-                        true -> EncodeV3Outcome {
-                                status: ENCODE_V3_POOL_FULL,
+                        true -> EncodeV4Outcome {
+                                status: ENCODE_V4_POOL_FULL,
                                 written: 0u64,
                                 needed_rows: 0u64
                             },
                         false -> fail
                     },
                 false -> {
-                    let est_rows: u64 = estimate_psioevd_v3_rows_bound(seals.length, @$enc_core);
+                    let est_rows: u64 = estimate_psioevd_v4_rows_bound(seals.length, @$enc_core);
                     match est_rows > rows.length {
-                        true -> EncodeV3Outcome {
-                                status: ENCODE_V3_ROWS_TOO_SMALL,
+                        true -> EncodeV4Outcome {
+                                status: ENCODE_V4_ROWS_TOO_SMALL,
                                 written: 0u64,
                                 needed_rows: est_rows
                             },
                         false -> {
-                            let packed_start: u64 = 48u64 + seals.length * 32u64;
-                            let written: u64 = encode_psioevd_v3_emit_columns(
+                            let written: u64 = encode_psioevd_v4_emit_columns(
                                 seals,
                                 payload_bytes,
                                 enc_core,
@@ -950,7 +944,7 @@ public machine encode_psioevd_v3_in_slices(
                                 pool_lens,
                                 pool_buckets,
                                 output,
-                                packed_start,
+                                @commitment,
                                 rows,
                                 dictionary,
                                 model,
@@ -959,8 +953,8 @@ public machine encode_psioevd_v3_in_slices(
                             );
                             match written == 0u64 {
                                 true -> fail,
-                                false -> EncodeV3Outcome {
-                                        status: ENCODE_V3_OK,
+                                false -> EncodeV4Outcome {
+                                        status: ENCODE_V4_OK,
                                         written: written,
                                         needed_rows: est_rows
                                     }
@@ -985,7 +979,7 @@ public machine encode_psioevd_v3_in_slices(
         pool_lens: @mutable [u32],
         pool_buckets: @mutable [|prop_pool|::PropPoolBucket],
         encoder: @mutable |digest|::DomainDigestEncoder,
-        output: @mutable [u8],
+        commitment: @mutable |digest|::DomainDigestEncoder,
         index: u64
     ) -> |prop_pool|::InternSummaryResult
         requires index <= seals.length
@@ -994,7 +988,7 @@ public machine encode_psioevd_v3_in_slices(
         let outcome: |prop_pool|::InternSummaryResult = match index == seals.length {
             true -> |prop_pool|::InternSummaryResult { ok: true, pool_full: false },
             false -> {
-                let res: |prop_pool|::InternSummaryResult = encode_psioevd_v3_intern_one(
+                let res: |prop_pool|::InternSummaryResult = encode_psioevd_v4_intern_one(
                     seals[index],
                     payload_bytes,
                     validate_payloads,
@@ -1007,7 +1001,7 @@ public machine encode_psioevd_v3_in_slices(
                     pool_lens,
                     pool_buckets,
                     encoder,
-                    output
+                    commitment
                 );
                 match !res.ok {
                     true -> res,
@@ -1024,7 +1018,7 @@ public machine encode_psioevd_v3_in_slices(
                             pool_lens,
                             pool_buckets,
                             encoder,
-                            output,
+                            commitment,
                             index + 1u64
                         )
                 }
@@ -1035,15 +1029,15 @@ public machine encode_psioevd_v3_in_slices(
 }
 
 // =========================================================================
-// Pure Unbounded-Slice `PSIOEVD\0` Format-3 Unpacker & Verifier
+// Pure Unbounded-Slice `PSIOEVD\0` Format-4 Unpacker & Verifier
 // =========================================================================
 
-// Phase 1 of pure-slice `PSIOEVD\0` format-3 verification: checks header &
+// Phase 1 of pure-slice `PSIOEVD\0` format-4 verification: checks header &
 // module fingerprint, charges `work`, decompresses the packed table into
-// `rows[..unpacked_end]`, copies clear 32-byte fingerprints into
+// `rows[..unpacked_end]`, reserves room for reconstructed fingerprints in
 // `rows[unpacked_end..fp_end]`, and returns exact `pool_count` so callers
 // allocate `pool_spans` (`DynamicBuffer<ByteSpan>`) to exact size.
-public machine unpack_psioevd_v3(
+public machine unpack_psioevd_v4(
     bytes: @[u8],
     module: |loading|::TerminalPsiIdentity,
     work: @mutable |loading|::LoadAccount,
@@ -1053,11 +1047,13 @@ public machine unpack_psioevd_v3(
     stream: @mutable [u8],
     dict_epoch: @mutable |packed|::DictEpoch
 ) -> UnpackedPsioevd {
+    mutable empty_commitment: [u8; 32];
     let invalid: UnpackedPsioevd = UnpackedPsioevd {
         status: UNPACK_INVALID,
         seal_count: 0u64,
         unpacked_end: 0u64,
         fp_end: 0u64,
+        commitment: empty_commitment,
         pool_count: 0u64
     };
     let res_limit: UnpackedPsioevd = UnpackedPsioevd {
@@ -1065,6 +1061,7 @@ public machine unpack_psioevd_v3(
         seal_count: 0u64,
         unpacked_end: 0u64,
         fp_end: 0u64,
+        commitment: empty_commitment,
         pool_count: 0u64
     };
     let need_cap: UnpackedPsioevd = UnpackedPsioevd {
@@ -1072,12 +1069,13 @@ public machine unpack_psioevd_v3(
         seal_count: 0u64,
         unpacked_end: 0u64,
         fp_end: 0u64,
+        commitment: empty_commitment,
         pool_count: 0u64
     };
     mutable position: |cursor|::Cursor = |cursor|::cursor_new();
     let magic: [u8; 8] = "PSIOEVD\0";
-    // Strictly require format marker 3 + vocabulary marker 143; reject marker <= 2.
-    let header: |cursor|::HeaderResult = |cursor|::decode_header(bytes, @mutable position, @magic, 3u32 | (143u32 << 16u32));
+    // Strictly require format marker 4 + vocabulary marker 143; reject earlier markers.
+    let header: |cursor|::HeaderResult = |cursor|::decode_header(bytes, @mutable position, @magic, 4u32 | (143u32 << 16u32));
     let fingerprint: |cursor|::TakeRangeResult = |cursor|::cursor_take(bytes, @mutable position, 32u64);
     let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, @mutable position);
     let seals: u64 = count.value as u64;
@@ -1086,7 +1084,7 @@ public machine unpack_psioevd_v3(
         module.vocabulary_marker != 143u16 || !matches_digest(bytes, fingerprint.start, @module.program_fingerprint[..]) -> invalid,
         _ -> {
             let fp_bytes: u64 = seals * 32u64;
-            let fp_span: |cursor|::TakeRangeResult = |cursor|::cursor_take(bytes, @mutable position, fp_bytes);
+            let fp_span: |cursor|::TakeRangeResult = |cursor|::cursor_take(bytes, @mutable position, 32u64);
             let start: u64 = position.offset;
             match !fp_span.ok || start >= bytes.length {
                 true -> invalid,
@@ -1095,39 +1093,28 @@ public machine unpack_psioevd_v3(
                     let size: |varint|::Number = |varint|::get(table, 0u64);
                     match {
                         !size.ok || size.value == 0u64 -> invalid,
-                        !charge(work, size.value) -> res_limit,
+                        seals > size.value / 9u64 -> invalid,
+                        !charge(work, size.value) || !charge(work, fp_bytes) -> res_limit,
                         size.value > rows.length || fp_bytes > rows.length - size.value -> need_cap,
                         packed_dictionary_slots(size.value) > dictionary.length || packed_model_slots(size.value) > model.length -> need_cap,
                         _ -> {
                             let decoded: |packed|::Read = |packed|::read_with_epoch(table, @mutable rows[..size.value], dictionary, model, stream, dict_epoch);
                             let end: u64 = decoded.length;
-                            match !decoded.ok || decoded.next != table.length || end != size.value || end > MAX_U64 - fp_bytes || fp_span.start > MAX_U64 - fp_bytes {
+                            match !decoded.ok || decoded.next != table.length || end != size.value || end > MAX_U64 - fp_bytes || bytes.length < 80u64 {
                                 true -> invalid,
                                 false -> {
-                                    let fp_rows_end: u64 = end + fp_bytes;
-                                    let fp_src_end: u64 = fp_span.start + fp_bytes;
-                                    match fp_rows_end > rows.length || fp_src_end > bytes.length {
+                                    let pool_count_num: |varint|::Number = |bits|::read_bounded_count(@rows[..end], 0u64, 1u64);
+                                    match !pool_count_num.ok {
                                         true -> invalid,
-                                        false -> {
-                                            let copied: bool8 = |slice|::copy_bytes_range(bytes, rows, fp_span.start, end, fp_bytes);
-                                            match !copied || end > rows.length {
-                                                true -> invalid,
-                                                false -> {
-                                                    let pool_count_num: |varint|::Number = |bits|::read_bounded_count(@rows[..end], 0u64, 1u64);
-                                                    match !pool_count_num.ok {
-                                                        true -> invalid,
-                                                        false ->
-                                                            UnpackedPsioevd {
-                                                                status: UNPACK_OK,
-                                                                seal_count: seals,
-                                                                unpacked_end: end,
-                                                                fp_end: fp_rows_end,
-                                                                pool_count: pool_count_num.value
-                                                            }
-                                                    }
-                                                }
+                                        false ->
+                                            UnpackedPsioevd {
+                                                status: UNPACK_OK,
+                                                seal_count: seals,
+                                                unpacked_end: end,
+                                                fp_end: end + fp_bytes,
+                                                commitment: |loading|::read_bytes32_from(@bytes[48..80]),
+                                                pool_count: pool_count_num.value
                                             }
-                                        }
                                     }
                                 }
                             }
@@ -1159,13 +1146,14 @@ data ColumnLayout [copy] {
     lits_start: u64;
 }
 
-// Phase 2 of pure-slice `PSIOEVD\0` format-3 verification: validates the
+// Phase 2 of pure-slice `PSIOEVD\0` format-4 verification: validates the
 // proposition pool, all 9 columnar streams, every oracle proof stream, and
-// every clear 32-byte BLAKE3 seal fingerprint using caller-supplied
+// the ordered BLAKE3 fingerprint commitment using caller-supplied
 // `pool_handles` (may be empty for constant-RAM streaming) and `pool_spans`.
-public machine receive_unpacked_psioevd_v3(
-    unpacked: @[u8],
-    fingerprints: @[u8],
+public machine receive_unpacked_psioevd_v4(
+    rows: @mutable [u8],
+    body_end: u64,
+    expected_commitment: [u8; 32],
     fp_base_offset: u64,
     read_core: @mutable |prop_pool|::EvidenceReadCore,
     pool_handles: @mutable [u32],
@@ -1178,10 +1166,12 @@ public machine receive_unpacked_psioevd_v3(
     scratch: @mutable [|prefix|::IdentitySlot],
     goals: @mutable [GoalLink],
     work: @mutable |loading|::LoadAccount
-) -> Receipt {
+) -> Receipt
+    requires body_end <= rows.length
+{
     |terms|::arena_reset(@mutable read_core.arena);
     let pool_res: |prop_pool|::PropPoolDecodeResult = |prop_pool|::decode_proposition_pool_slices(
-        unpacked,
+        @rows[..body_end],
         0u64,
         @mutable read_core.arena,
         @mutable read_core.prop_scratch,
@@ -1189,10 +1179,11 @@ public machine receive_unpacked_psioevd_v3(
         pool_spans
     );
     let pool_mark: |terms|::ArenaMark = |terms|::arena_mark(@read_core.arena);
-    let outcome: Receipt = match !pool_res.ok || count > |wire|::U32_MAX_U64 || count >(unpacked.length - pool_res.next) / 9u64 || fingerprints.length != count * 32u64 {
+    let outcome: Receipt = match !pool_res.ok || count > |wire|::U32_MAX_U64 || pool_res.next > body_end || count >(body_end - pool_res.next) / 9u64
+            || rows.length - body_end != count * 32u64 {
         true -> Receipt::Invalid,
         false -> {
-            let layout: ColumnLayout = scan_v3_columns(unpacked, pool_res.next, pool_res.count, count, read_core);
+            let layout: ColumnLayout = scan_v3_columns(@rows[..body_end], pool_res.next, pool_res.count, count, read_core);
             match !layout.ok {
                 true -> Receipt::Invalid,
                 false -> {
@@ -1207,8 +1198,8 @@ public machine receive_unpacked_psioevd_v3(
                             mutable prev_assumptions_len: u64 = 0u64;
                             mutable prev_axioms_len: u64 = 0u64;
                             validate_seals_loop(
-                                unpacked,
-                                fingerprints,
+                                rows,
+                                body_end,
                                 fp_base_offset,
                                 read_core,
                                 @pool_handles[..],
@@ -1243,7 +1234,15 @@ public machine receive_unpacked_psioevd_v3(
                         }
                     };
                     match {
-                        status == |codec|::CODEC_OK -> Receipt::Intact { seal_count: count },
+                        status == |codec|::CODEC_OK -> {
+                            mutable digest: |digest|::DomainDigestEncoder;
+                            |digest|::dde_init(@mutable digest, "");
+                            |digest|::dde_raw(@mutable digest, @rows[body_end..]);
+                            match |loading|::bytes32_eq(|digest|::dde_finish(@digest), expected_commitment) {
+                                true -> Receipt::Intact { seal_count: count },
+                                false -> Receipt::Invalid
+                            }
+                        },
                         status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG -> Receipt::ResourceLimit,
                         _ -> Receipt::Invalid
                     }
@@ -1472,8 +1471,8 @@ public machine receive_unpacked_psioevd_v3(
     }
 
     machine validate_seals_loop(
-        unpacked: @[u8],
-        fingerprints: @[u8],
+        rows: @mutable [u8],
+        body_end: u64,
         fp_base_offset: u64,
         read_core: @mutable |prop_pool|::EvidenceReadCore,
         pool_handles: @[u32],
@@ -1509,12 +1508,14 @@ public machine receive_unpacked_psioevd_v3(
             && index <= count
             && pool_len <= pool_spans.length
             && pool_len <= 4294967295u64
-            && fingerprints.length == count * 32u64
+            && body_end <= rows.length
+            && rows.length - body_end == count * 32u64
         terminates by count - index
     {
         let outcome: u8 = match index == count {
             true -> |codec|::CODEC_OK,
             false -> {
+                let unpacked: @[u8] = @rows[..body_end];
                 let m_num: |varint|::Number = |bits|::read_uleb128(unpacked, m_off);
                 let o_num: |varint|::Number = |bits|::read_uleb128(unpacked, o_off);
                 let id_num: |varint|::Number = |bits|::read_uleb128(unpacked, id_off);
@@ -1604,7 +1605,7 @@ public machine receive_unpacked_psioevd_v3(
                                     lit_slice,
                                     @mutable computed_fp
                                 );
-                                match !hash_ok || !matches_digest(fingerprints, index * 32u64, @computed_fp[..]) {
+                                match !hash_ok || !|slice|::copy_bytes_range(@computed_fp[..], @mutable rows[body_end..], 0u64, index * 32u64, 32u64) {
                                     true -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
                                     false -> {
                                         let slot_idx: u64 = key.value;
@@ -1619,8 +1620,8 @@ public machine receive_unpacked_psioevd_v3(
                                             false -> {}
                                         };
                                         validate_seals_loop(
-                                            unpacked,
-                                            fingerprints,
+                                            rows,
+                                            body_end,
                                             fp_base_offset,
                                             read_core,
                                             pool_handles,
@@ -1664,7 +1665,7 @@ public machine receive_unpacked_psioevd_v3(
     }
 }
 
-// Single-call pure-slice `PSIOEVD\0` format-3 verifier over caller-supplied
+// Single-call pure-slice `PSIOEVD\0` format-4 verifier over caller-supplied
 // unbounded slices (zero fixed-capacity constants or tier ladders).
 public machine read_packed_in_slices(
     bytes: @[u8],
@@ -1685,16 +1686,17 @@ public machine read_packed_in_slices(
     enforce_machine_bound: bool8,
     max_machine_id: u64
 ) -> Receipt {
-    let unpacked: UnpackedPsioevd = unpack_psioevd_v3(bytes, module, work, rows, dictionary, model, stream, dict_epoch);
+    let unpacked: UnpackedPsioevd = unpack_psioevd_v4(bytes, module, work, rows, dictionary, model, stream, dict_epoch);
     let outcome: Receipt = match {
         unpacked.status == UNPACK_INVALID -> Receipt::Invalid,
         unpacked.status != UNPACK_OK -> Receipt::ResourceLimit,
         unpacked.pool_count > pool_spans.length || unpacked.unpacked_end > rows.length || unpacked.fp_end > rows.length || unpacked.unpacked_end > unpacked.fp_end ->
             Receipt::ResourceLimit,
         _ ->
-            receive_unpacked_psioevd_v3(
-                @rows[..unpacked.unpacked_end],
-                @rows[unpacked.unpacked_end..unpacked.fp_end],
+            receive_unpacked_psioevd_v4(
+                @mutable rows[..unpacked.fp_end],
+                unpacked.unpacked_end,
+                unpacked.commitment,
                 unpacked.unpacked_end,
                 read_core,
                 pool_handles,
@@ -1713,7 +1715,7 @@ public machine read_packed_in_slices(
 }
 
 // Single-call pure-slice verifier for Section 4 publication `PSIOEVD\0`
-// format-3 evidence bytes enforcing `1 <= machine_id <= machine_count` over
+// format-4 evidence bytes enforcing `1 <= machine_id <= machine_count` over
 // caller-supplied unbounded slices (zero fixed-capacity constants or tiers).
 public machine read_publication_evidence_in_slices(
     bytes: @[u8],
@@ -1753,7 +1755,7 @@ public machine read_publication_evidence_in_slices(
 }
 
 // Single-call pure-slice verifier for one standalone per-machine `PSIOEVD\0`
-// format-3 candidate seal blob (Section 6 `PSIALN\0\0` rev 4 aligned stdlib
+// format-4 candidate seal blob (Section 6 `PSIALN\0\0` rev 4 aligned stdlib
 // mode), enforcing `expected_machine_id` and strictly increasing obligations.
 public machine read_machine_candidates_in_slices(
     bytes: @[u8],
@@ -1995,7 +1997,7 @@ public data GoalLink [copy] {
     receiving_value: u64;
     // Compact goal proposition span `[start..goal_end)` inside the unpacked
     // `rows` proposition pool, plus the verified 32-byte BLAKE3 fingerprint
-    // copied at `fingerprint_start` immediately after the unpacked columnar body.
+    // reconstructed at `fingerprint_start` immediately after the unpacked columnar body.
     start: u64;
     goal_end: u64;
     fingerprint_start: u64;

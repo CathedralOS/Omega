@@ -1931,7 +1931,7 @@ fn rotate_right_i32_immediate_encodes_rorl_and_rejects_out_of_range_shift() {
 }
 
 #[test]
-fn r1b_indexed_mem_alu_and_vex_xmm_shift_forms_encode_and_validate() {
+fn r1b_indexed_mem_alu_and_sse2_xmm_shift_forms_encode_and_validate() {
     // `LoadIndexed` / `StoreIndexed` with nonzero disp, scale, and base=r13 SIB edge case.
     for &(form, register_names, displacement, expected) in x86_mem_cases! {
         LoadIndexed { byte_offset: 0, byte_size: 8, scale: 8, signed: false } as LoadIndexed64 ["rdx", "rax", "rbx"] @ 0 => [0x48, 0x8b, 0x1c, 0xc2];
@@ -1983,7 +1983,7 @@ fn r1b_indexed_mem_alu_and_vex_xmm_shift_forms_encode_and_validate() {
         );
     }
 
-    // IEEE float ops that shift XMM bitfields (Negate / FromInteger(U64)) emit VEX, never legacy 66 0f 72/73.
+    // IEEE float ops that shift XMM bitfields (Negate / FromInteger(U64)) use baseline SSE2.
     use selected_instructions::{
         IeeeFloatArithmeticOperation as FloatOp, IeeeFloatFormat as FloatFmt,
         IeeeFloatIntegerCarrier as IntCarrier,
@@ -1995,14 +1995,14 @@ fn r1b_indexed_mem_alu_and_vex_xmm_shift_forms_encode_and_validate() {
         let encoded = Form::float_arithmetic(IeeeFloatArithmeticForm { operation, format })
             .check_roundtrip(&["rax", "rcx"]);
         assert!(
-            !bytes_contain_window(encoded.bytes(), &[0x66, 0x0f, 0x72])
-                && !bytes_contain_window(encoded.bytes(), &[0x66, 0x0f, 0x73]),
-            "legacy 66 0f 72/73 leaked into {operation:?}: {:02x?}",
+            bytes_contain_window(encoded.bytes(), &[0x66, 0x0f, 0x72])
+                || bytes_contain_window(encoded.bytes(), &[0x66, 0x0f, 0x73]),
+            "missing SSE2 shift in {operation:?}: {:02x?}",
             encoded.bytes()
         );
     }
 
-    // Sub-32-bit int-to-float uses packed VEX.128.F3.0F E6 (vcvtdq2pd), whose vvvv must be 1111 (0xfa), not !LEFT (0xda).
+    // CVTDQ2PD uses the mandatory F3 prefix.
     for carrier in [
         IntCarrier::U8,
         IntCarrier::I8,
@@ -2016,9 +2016,8 @@ fn r1b_indexed_mem_alu_and_vex_xmm_shift_forms_encode_and_validate() {
             })
             .check_roundtrip(&["rax", "rcx"]);
             assert!(
-                bytes_contain_window(encoded.bytes(), &[0xc5, 0xfa, 0xe6, 0xe4])
-                    && !bytes_contain_window(encoded.bytes(), &[0xc5, 0xda, 0xe6, 0xe4]),
-                "vcvtdq2pd vvvv check failed for {carrier:?}/{format:?}: {:02x?}",
+                bytes_contain_window(encoded.bytes(), &[0xf3, 0x0f, 0xe6, 0xe4]),
+                "cvtdq2pd check failed for {carrier:?}/{format:?}: {:02x?}",
                 encoded.bytes()
             );
         }
@@ -2685,65 +2684,54 @@ fn compact_ieee_float_predicates_execute_exact_semantics() {
             steps += 1;
             assert!(steps <= 32, "non-terminating predicate sequence");
             let first = bytes[program_counter];
-            if first == 0xc5 {
-                let vex_byte = bytes[program_counter + 1];
-                let reg_field = ((((vex_byte >> 7) ^ 1) as usize) << 3)
-                    | (((bytes[program_counter + 3] >> 3) & 7) as usize);
-                let vvvv = ((!vex_byte >> 3) & 0xf) as usize;
-                let prefix_code = vex_byte & 3;
-                let opcode = bytes[program_counter + 2];
-                let modrm = bytes[program_counter + 3];
-                let rm_field = (modrm & 7) as usize;
-                match (prefix_code, opcode) {
-                    (1, 0x6e) => {
-                        xmm_registers[reg_field] = mask_width(false, general_registers[rm_field]);
-                        program_counter += 4;
+            if matches!(first, 0x66 | 0xf2 | 0xf3) {
+                program_counter += 1;
+                let rex = if bytes[program_counter] & 0xf0 == 0x40 {
+                    program_counter += 1;
+                    bytes[program_counter - 1]
+                } else {
+                    0
+                };
+                assert_eq!(bytes[program_counter], 0x0f);
+                let opcode = bytes[program_counter + 1];
+                let modrm = bytes[program_counter + 2];
+                assert_eq!(modrm >> 6, 3);
+                let register = usize::from(((rex & 4) << 1) | ((modrm >> 3) & 7));
+                let source = usize::from(((rex & 1) << 3) | (modrm & 7));
+                let wide = rex & 8 != 0;
+                program_counter += 3;
+                match (first, opcode) {
+                    (0x66, 0x6e) => {
+                        xmm_registers[register] = mask_width(wide, general_registers[source])
                     }
-                    (1, 0x7e) => {
-                        general_registers[rm_field] = mask_width(false, xmm_registers[reg_field]);
-                        program_counter += 4;
+                    (0x66, 0x7e) => {
+                        general_registers[source] = mask_width(wide, xmm_registers[register])
                     }
-                    (1, 0x72 | 0x73) if ((modrm >> 3) & 7) == 2 => {
-                        let value = mask_width(opcode == 0x73, xmm_registers[rm_field]);
-                        xmm_registers[vvvv] = value >> bytes[program_counter + 4];
-                        program_counter += 5;
+                    (0x66, 0x72 | 0x73) if register == 2 => {
+                        xmm_registers[source] = mask_width(opcode == 0x73, xmm_registers[source])
+                            >> bytes[program_counter];
+                        program_counter += 1;
                     }
-                    (2 | 3, 0xc2) => {
-                        assert_eq!(bytes[program_counter + 4], 3, "expected UNORD predicate");
-                        let is_double = prefix_code == 3;
-                        let unordered = if is_double {
-                            f64::from_bits(xmm_registers[vvvv]).is_nan()
-                                || f64::from_bits(xmm_registers[rm_field]).is_nan()
-                        } else {
-                            f32::from_bits(xmm_registers[vvvv] as u32).is_nan()
-                                || f32::from_bits(xmm_registers[rm_field] as u32).is_nan()
+                    (0xf2 | 0xf3, 0xc2) => {
+                        assert_eq!(bytes[program_counter], 3, "expected UNORD predicate");
+                        let double = first == 0xf2;
+                        let is_nan = |bits| {
+                            if double {
+                                f64::from_bits(bits).is_nan()
+                            } else {
+                                f32::from_bits(bits as u32).is_nan()
+                            }
                         };
-                        xmm_registers[reg_field] = if unordered {
-                            mask_width(is_double, u64::MAX)
-                        } else {
-                            0
-                        };
-                        program_counter += 5;
+                        xmm_registers[register] =
+                            if is_nan(xmm_registers[register]) || is_nan(xmm_registers[source]) {
+                                mask_width(double, u64::MAX)
+                            } else {
+                                0
+                            };
+                        program_counter += 1;
                     }
-                    _ => panic!("unexpected 2-byte VEX pp={prefix_code} op={opcode:#x}"),
+                    _ => panic!("unexpected SSE2 prefix={first:#x} opcode={opcode:#x}"),
                 }
-            } else if first == 0xc4 {
-                let vex1 = bytes[program_counter + 1];
-                let wide = (bytes[program_counter + 2] >> 7) != 0;
-                let opcode = bytes[program_counter + 3];
-                let modrm = bytes[program_counter + 4];
-                let reg_field = ((((vex1 >> 7) ^ 1) as usize) << 3) | (((modrm >> 3) & 7) as usize);
-                let rm_field = ((((vex1 >> 5) & 1 ^ 1) as usize) << 3) | ((modrm & 7) as usize);
-                match opcode {
-                    0x6e => {
-                        xmm_registers[reg_field] = mask_width(wide, general_registers[rm_field])
-                    }
-                    0x7e => {
-                        general_registers[rm_field] = mask_width(wide, xmm_registers[reg_field])
-                    }
-                    _ => panic!("unexpected 3-byte VEX op={opcode:#x}"),
-                }
-                program_counter += 5;
             } else if (first & 0xf0) == 0x70 {
                 let condition_code = first & 0xf;
                 let displacement = bytes[program_counter + 1] as i8;

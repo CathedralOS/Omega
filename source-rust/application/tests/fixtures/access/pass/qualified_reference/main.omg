@@ -1,0 +1,14 @@
+use {omega}/language/core/memory/layout.omg;
+use view.omg as aperture;
+
+public machine forward_borrow(
+    view: @mutable |aperture|::RegistersStorage in |aperture|::Mediated
+) -> u32 {
+    observe(|aperture|::forward(view))
+}
+
+machine observe(
+    view: @mutable |aperture|::RegistersStorage in |aperture|::Mediated
+) -> u32 {
+    |layout|::read::<|layout|::Accessor<u32>, u32>(@view.identification)
+}

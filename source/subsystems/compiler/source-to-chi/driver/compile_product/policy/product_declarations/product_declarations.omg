@@ -1261,23 +1261,14 @@ machine lower_bound_wire_compatibility_formation(
         ensures result <= sorted_formations.length
         terminates by high_index - low_index
     {
-        let outcome: u64 = match low_index == high_index {
-            true -> low_index,
-            false -> {
-                let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
-                let next_low: u64 = midpoint + 1u64;
-                match low_index <= midpoint && midpoint < high_index && next_low <= high_index && high_index - next_low < high_index - low_index
-                        && midpoint - low_index < high_index - low_index {
-                    false -> low_index,
-                    true ->
-                        match occurrence_key_less(sorted_formations[midpoint].occurrence, target_occurrence) {
-                            true -> walk(sorted_formations, next_low, high_index, target_occurrence),
-                            false -> walk(sorted_formations, low_index, midpoint, target_occurrence)
-                        }
-                }
-            }
-        };
-        outcome
+        let middle: u64 = low_index + (high_index - low_index) / 2u64;
+        let advance: bool8 = middle < high_index && occurrence_key_less(sorted_formations[middle].occurrence, target_occurrence);
+        transition {
+            low_index == high_index -> low_index,
+            middle < low_index || middle >= high_index -> low_index,
+            advance -> walk(sorted_formations, middle + 1, high_index, target_occurrence),
+            _ -> walk(sorted_formations, low_index, middle, target_occurrence)
+        }
     }
 }
 
@@ -1310,21 +1301,29 @@ machine find_executed_wire_compatibility_formation_index(
         requires row_index <= sorted_formations.length
         terminates by sorted_formations.length - row_index
     {
-        let outcome: FormationMatchResult = match row_index == sorted_formations.length {
-            true -> FormationMatchResult { status: DECL_OCCURRENCE_MISSING, formation_index: 0u64 },
-            false -> {
-                let row: WireCompatibilityFormationRow = sorted_formations[row_index];
-                match !occurrence_key_equal(row.occurrence, event.occurrence) {
-                    true -> FormationMatchResult { status: DECL_OCCURRENCE_MISSING, formation_index: 0u64 },
-                    false ->
-                        match row.author_symbol_id == event.author_symbol_id && row.request_signature_id == event.request_signature_id {
-                            true -> FormationMatchResult { status: DECL_OK, formation_index: row_index },
-                            false -> scan_bucket(sorted_formations, event, row_index + 1u64)
-                        }
-                }
-            }
-        };
-        outcome
+        let same: bool8 = row_index < sorted_formations.length && occurrence_key_equal(sorted_formations[row_index].occurrence, event.occurrence);
+        transition {
+            row_index == sorted_formations.length || !same -> FormationMatchResult { status: DECL_OCCURRENCE_MISSING, formation_index: 0 },
+            sorted_formations[row_index].author_symbol_id == event.author_symbol_id && sorted_formations[row_index].request_signature_id == event.request_signature_id ->
+                FormationMatchResult { status: DECL_OK, formation_index: row_index },
+            _ -> scan_bucket(sorted_formations, event, row_index + 1)
+        }
+    }
+}
+
+machine contains_wire_demand(
+    demands: @[AdmittedWireCompatibilityRow],
+    row: WireCompatibilityFormationRow,
+    index: u64
+) -> bool8
+    requires index <= demands.length
+    terminates by demands.length - index
+{
+    transition {
+        index == demands.length -> false,
+        demands[index].edge_symbol_id == row.edge_symbol_id && demands[index].lineage_symbol_id == row.lineage_symbol_id && demands[index].local_symbol_id == row.local_symbol_id && demands[index].peer_symbol_id == row.peer_symbol_id && demands[index].demanded_facts_mask == row.demanded_facts_mask ->
+            true,
+        _ -> contains_wire_demand(demands, row, index + 1)
     }
 }
 
@@ -1342,30 +1341,6 @@ public machine admit_wire_compatibility_demands(
 {
     walk_executed(has_valid_build_activation, sorted_formations, executed_events, 0u64, demands, 0u64)
 
-    machine contains_demand(
-        demands: @[AdmittedWireCompatibilityRow],
-        count: u64,
-        row: WireCompatibilityFormationRow,
-        index: u64
-    ) -> bool8
-        reaches none
-        requires count <= demands.length && index <= count
-        terminates by count - index
-    {
-        let outcome: bool8 = match index == count {
-            true -> false,
-            false -> {
-                let existing: AdmittedWireCompatibilityRow = demands[index];
-                match existing.edge_symbol_id == row.edge_symbol_id && existing.lineage_symbol_id == row.lineage_symbol_id && existing.local_symbol_id == row.local_symbol_id
-                        && existing.peer_symbol_id == row.peer_symbol_id && existing.demanded_facts_mask == row.demanded_facts_mask {
-                    true -> true,
-                    false -> contains_demand(demands, count, row, index + 1u64)
-                }
-            }
-        };
-        outcome
-    }
-
     machine walk_executed(
         valid_activation: bool8,
         formations: @[WireCompatibilityFormationRow],
@@ -1381,7 +1356,7 @@ public machine admit_wire_compatibility_demands(
     {
         let outcome: DeclarationAdmission = match {
             index == events.length -> DeclarationAdmission { status: DECL_OK, count: count },
-            events[index].operation != OP_WIRE_COMPATIBILITY -> walk_executed(valid_activation, formations, events, index + 1u64, demands, count),
+            events[index].operation != OP_WIRE_COMPATIBILITY -> DeclarationAdmission { status: DECL_OK, count: count },
             _ -> {
                 let matched: FormationMatchResult = find_executed_wire_compatibility_formation_index(valid_activation, formations, events[index]);
                 let formation_index: u64 = matched.formation_index;
@@ -1394,8 +1369,8 @@ public machine admit_wire_compatibility_demands(
                         match validation != DECL_OK {
                             true -> refused(validation),
                             false ->
-                                match contains_demand(@demands[..], count, row, 0u64) {
-                                    true -> walk_executed(valid_activation, formations, events, index + 1u64, demands, count),
+                                match contains_wire_demand(@demands[..count], row, 0) {
+                                    true -> DeclarationAdmission { status: DECL_OK, count: count },
                                     false ->
                                         match count < demands.length {
                                             false -> refused(DECL_CAPACITY_EXCEEDED),
@@ -1409,7 +1384,7 @@ public machine admit_wire_compatibility_demands(
                                                     selecting_machine_id: row.author_symbol_id,
                                                     event_ordinal: count
                                                 };
-                                                walk_executed(valid_activation, formations, events, index + 1u64, demands, count + 1u64)
+                                                DeclarationAdmission { status: DECL_OK, count: count + 1 }
                                             }
                                         }
                                 }
@@ -1418,6 +1393,9 @@ public machine admit_wire_compatibility_demands(
                 }
             }
         };
-        outcome
+        transition {
+            outcome.status != DECL_OK || index == events.length -> outcome,
+            _ -> walk_executed(valid_activation, formations, events, index + 1, demands, outcome.count)
+        }
     }
 }

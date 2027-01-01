@@ -28,6 +28,7 @@ enum OperandRole {
     EarlyDefGpr,
     UseVec128,
     DefVec128,
+    DefVec128TiedLeft,
     UseVec256,
     DefVec256,
     UseVec512,
@@ -58,7 +59,7 @@ fn role_operands(roles: &[OperandRole]) -> Vec<RegisterOperandConstraint> {
                 DefGpr => (Access::Def, GPR64, false),
                 EarlyDefGpr => (Access::Def, GPR64, true),
                 UseVec128 => (Access::Use, VECTOR128, false),
-                DefVec128 => (Access::Def, VECTOR128, false),
+                DefVec128 | DefVec128TiedLeft => (Access::Def, VECTOR128, false),
                 UseVec256 => (Access::Use, VECTOR256, false),
                 DefVec256 => (Access::Def, VECTOR256, false),
                 UseVec512 => (Access::Use, VECTOR512, false),
@@ -66,6 +67,7 @@ fn role_operands(roles: &[OperandRole]) -> Vec<RegisterOperandConstraint> {
             };
             RegisterOperandConstraint {
                 early_clobber,
+                tied_to: matches!(role, DefVec128TiedLeft).then_some(0),
                 ..RegisterOperandConstraint::allocatable(operand, access, class)
             }
         })
@@ -222,7 +224,7 @@ pub fn x86_64_register_constraint_catalog(
             => [UseGpr, UseGpr, UseGpr, DefGpr], uses ["mxcsr"], clobbers ["xmm3", "xmm4", "xmm5"];
         [X86_64_IEEE_FLOAT_CONVERSION_CONTROL]
             => [UseGpr, DefGpr], uses ["mxcsr"], clobbers ["xmm4", "xmm5", "condition_flags"];
-        [X86_64_SCALAR_FLOAT_BINARY_REG] => [UseVec128, UseVec128, DefVec128], uses ["mxcsr"];
+        [X86_64_SCALAR_FLOAT_BINARY_REG] => [UseVec128, UseVec128, DefVec128TiedLeft], uses ["mxcsr"];
         [X86_64_SCALAR_FLOAT_UNARY_REG] => [UseVec128, DefVec128], uses ["mxcsr"];
         [X86_64_SCALAR_FLOAT_COMPARE_REG]
             => [UseVec128, UseVec128, DefGpr], uses ["mxcsr"], clobbers ["condition_flags"];

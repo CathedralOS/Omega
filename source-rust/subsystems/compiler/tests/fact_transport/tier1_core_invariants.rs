@@ -6,7 +6,7 @@
 
 use crate::harness::{
     FactTransportReportRow, compile_fixture_expect_rejected, compile_fixture_to_psi,
-    is_strict_mode, machine_has_name, parse_psiart_v4, run_psi_artifact,
+    is_strict_mode, machine_has_name, parse_psiart_v5, run_psi_artifact,
     saved_scalar_route_psi_bytes,
 };
 use compiler::stage_validators::{
@@ -274,18 +274,18 @@ fn tier1_after_clobber_mutating_call_bad_is_rejected() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn tier1_psiart_v4_seals_roundtrip_and_validate() {
+fn tier1_psiart_v5_seals_roundtrip_and_validate() {
     let raw_bytes = saved_scalar_route_psi_bytes();
-    let parsed = parse_psiart_v4(raw_bytes);
+    let parsed = parse_psiart_v5(raw_bytes);
     assert!(!parsed.semantic_range.is_empty());
     assert!(!parsed.optimization_range.is_empty());
     assert!(
         parsed.evidence_range.is_some(),
-        "saved PSIART v4 fixture must include PSIOEVD companion section"
+        "saved PSIART v5 fixture must include PSIOEVD companion section"
     );
 
     let artifact = CanonicalTerminalArtifact::from_bytes(raw_bytes)
-        .expect("canonical PSIART v4 artifact must decode");
+        .expect("canonical PSIART v5 artifact must decode");
     let evidence = artifact
         .published_evidence()
         .expect("decoded artifact must retain published_evidence");

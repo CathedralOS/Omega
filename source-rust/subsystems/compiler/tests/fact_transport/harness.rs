@@ -1,7 +1,7 @@
 //! Opaque-box compilation, wire tampering, execution parity, denominator
 //! reporting, and M8 telemetry helpers for the `fact_transport` E2E suite.
 // Support module for `fact_transport`: drives public compiler/runtime APIs,
-// raw `PSIART\0\0` v4 / `PSIOEVD\0` mutators, and structured report/telemetry output.
+// raw `PSIART\0\0` v5 / `PSIOEVD\0` mutators, and structured report/telemetry output.
 
 use artifacts::compile_timings::CompileTimings;
 use artifacts::compile_timings::counters::{CompileWorkCounters, compile_work_counters};
@@ -575,27 +575,28 @@ pub fn run_psi_artifact(
     Ok((exit_code, observation.stdout, observation.stderr))
 }
 
-/// Structural byte ranges of a serialized `PSIART\0\0` v4 published artifact.
+/// Structural byte ranges of a serialized `PSIART\0\0` v5 published artifact.
 #[derive(Debug, Clone)]
-pub struct ParsedPsiArtV4 {
+pub struct ParsedPsiArtV5 {
     pub semantic_range: Range<usize>, // Byte span of the sealed semantic Psi payload.
     pub optimization_range: Range<usize>, // Byte span of the `PSIOEXE\0` optimization record.
     pub publication_len_offset: usize, // Offset of the little-endian u64 `publication_len` header field to patch on mutation.
     pub publication_range: Range<usize>, // Byte span of the publication tail (metadata + optional `PSIOEVD\0`).
     pub metadata_range: Range<usize>,    // Byte span of publication metadata before `PSIOEVD\0`.
+    pub exports_range: Range<usize>,
     pub evidence_range: Option<Range<usize>>, // Byte span of the optional `PSIOEVD\0` companion section.
 }
 
-/// Parse a `PSIART\0\0` v4 artifact header and publication section offsets directly
+/// Parse a `PSIART\0\0` v5 artifact header and publication section offsets directly
 /// from canonical bytes (independent of `CanonicalTerminalArtifact`).
-// @Volatile: hardcodes the `PSIART\0\0` v4 envelope layout (magic, u16 version=4,
+// @Volatile: hardcodes the `PSIART\0\0` v5 envelope layout (magic, u16 version=5,
 // section lengths, debug tag, and `PSIOEVD\0` tail) so tamper tests do not rely on
 // the production decoder; keep in sync with `terminal-codec` envelope changes.
-pub fn parse_psiart_v4(bytes: &[u8]) -> ParsedPsiArtV4 {
-    assert!(bytes.len() >= 35, "PSIART v4 buffer too short");
+pub fn parse_psiart_v5(bytes: &[u8]) -> ParsedPsiArtV5 {
+    assert!(bytes.len() >= 43, "PSIART v5 buffer too short");
     assert_eq!(&bytes[0..8], b"PSIART\0\0", "missing PSIART magic");
     let format_marker = u16::from_le_bytes([bytes[8], bytes[9]]);
-    assert_eq!(format_marker, 4, "expected PSIART v4 published marker");
+    assert_eq!(format_marker, 5, "expected PSIART v5 published marker");
 
     let semantic_len = u64::from_le_bytes(bytes[10..18].try_into().unwrap()) as usize;
     let optimization_len = u64::from_le_bytes(bytes[18..26].try_into().unwrap()) as usize;
@@ -618,7 +619,13 @@ pub fn parse_psiart_v4(bytes: &[u8]) -> ParsedPsiArtV4 {
             .try_into()
             .unwrap(),
     ) as usize;
-    let mut payload_cursor = publication_len_offset + 8;
+    let exports_offset = publication_len_offset + 8;
+    let exports_len = u64::from_le_bytes(
+        bytes[exports_offset..exports_offset + 8]
+            .try_into()
+            .unwrap(),
+    ) as usize;
+    let mut payload_cursor = exports_offset + 8;
 
     let semantic_range = payload_cursor..payload_cursor + semantic_len;
     payload_cursor += semantic_len;
@@ -633,13 +640,18 @@ pub fn parse_psiart_v4(bytes: &[u8]) -> ParsedPsiArtV4 {
     let publication_range = payload_cursor..payload_cursor + publication_len;
     assert!(
         publication_range.end <= bytes.len(),
-        "publication section exceeds PSIART v4 buffer"
+        "publication section exceeds PSIART v5 buffer"
     );
-    if publication_range.end < bytes.len() {
-        let trailing = &bytes[publication_range.end..];
+    let ledger_start = publication_range.end + exports_len;
+    assert!(
+        ledger_start <= bytes.len(),
+        "truncated mathematical exports"
+    );
+    if ledger_start < bytes.len() {
+        let trailing = &bytes[ledger_start..];
         assert!(
             trailing.len() >= 8 && &trailing[..8] == b"PSIALN\0\0",
-            "unexpected trailing bytes after publication section in PSIART v4 buffer"
+            "unexpected trailing bytes after publication section in PSIART v5 buffer"
         );
     }
 
@@ -662,23 +674,25 @@ pub fn parse_psiart_v4(bytes: &[u8]) -> ParsedPsiArtV4 {
         None
     };
 
-    ParsedPsiArtV4 {
+    ParsedPsiArtV5 {
         semantic_range,
         optimization_range,
         publication_len_offset,
+        exports_range: publication_range.end..ledger_start,
         publication_range,
         metadata_range,
         evidence_range,
     }
 }
 
-/// Rebuild `PSIART\0\0` v4 bytes replacing the `PSIOEVD\0` tail with `new_evidence_bytes`
+/// Rebuild `PSIART\0\0` v5 bytes replacing the `PSIOEVD\0` tail with `new_evidence_bytes`
 /// (or stripping `PSIOEVD\0` completely when `new_evidence_bytes` is empty).
 pub fn replace_psioevd_section(bytes: &[u8], new_evidence_bytes: &[u8]) -> Vec<u8> {
-    let parsed = parse_psiart_v4(bytes);
+    let parsed = parse_psiart_v5(bytes);
     let mut rebuilt = Vec::with_capacity(bytes.len() + new_evidence_bytes.len());
     rebuilt.extend_from_slice(&bytes[..parsed.metadata_range.end]);
     rebuilt.extend_from_slice(new_evidence_bytes);
+    rebuilt.extend_from_slice(&bytes[parsed.exports_range]);
     let new_publication_len =
         (parsed.metadata_range.end - parsed.publication_range.start) + new_evidence_bytes.len();
     rebuilt[parsed.publication_len_offset..parsed.publication_len_offset + 8]
@@ -686,14 +700,14 @@ pub fn replace_psioevd_section(bytes: &[u8], new_evidence_bytes: &[u8]) -> Vec<u
     rebuilt
 }
 
-/// `MUT-1` raw mutator: strip the `PSIOEVD\0` companion section cleanly from `PSIART\0\0` v4.
+/// `MUT-1` raw mutator: strip the `PSIOEVD\0` companion section cleanly from `PSIART\0\0` v5.
 pub fn strip_psioevd_section(bytes: &[u8]) -> Vec<u8> {
     replace_psioevd_section(bytes, &[])
 }
 
 /// `MUT-6` raw mutator: flip 1 bit inside `PSIOEVD\0` at `offset_from_end` bytes before EOF.
 pub fn flip_bit_in_psioevd(bytes: &[u8], offset_from_end: usize) -> Vec<u8> {
-    let parsed = parse_psiart_v4(bytes);
+    let parsed = parse_psiart_v5(bytes);
     let evidence_range = parsed
         .evidence_range
         .expect("artifact must contain PSIOEVD section");
@@ -709,7 +723,7 @@ pub fn flip_bit_in_psioevd(bytes: &[u8], offset_from_end: usize) -> Vec<u8> {
 
 /// `MUT-6` raw mutator: truncate `trim_bytes` from `PSIOEVD\0` and update `publication_len`.
 pub fn truncate_psioevd(bytes: &[u8], trim_bytes: usize) -> Vec<u8> {
-    let parsed = parse_psiart_v4(bytes);
+    let parsed = parse_psiart_v5(bytes);
     let evidence_range = parsed
         .evidence_range
         .expect("artifact must contain PSIOEVD section");
@@ -721,7 +735,7 @@ pub fn truncate_psioevd(bytes: &[u8], trim_bytes: usize) -> Vec<u8> {
 /// `MUT-6` raw mutator: duplicate the first seal inside `PSIOEVD\0` by encoding a
 /// duplicate-seal `EvidenceSeals` (or patching raw bytes if encoder forbids duplicates).
 pub fn duplicate_first_seal_in_psioevd(bytes: &[u8]) -> Vec<u8> {
-    let parsed = parse_psiart_v4(bytes);
+    let parsed = parse_psiart_v5(bytes);
     let evidence_range = parsed
         .evidence_range
         .expect("artifact must contain PSIOEVD section");
@@ -746,8 +760,8 @@ pub fn transplant_psioevd(
     donor_bytes: &[u8],
     patch_fingerprint: bool,
 ) -> Vec<u8> {
-    let target_parsed = parse_psiart_v4(target_bytes);
-    let donor_parsed = parse_psiart_v4(donor_bytes);
+    let target_parsed = parse_psiart_v5(target_bytes);
+    let donor_parsed = parse_psiart_v5(donor_bytes);
     let donor_range = donor_parsed
         .evidence_range
         .expect("donor artifact must contain PSIOEVD section");

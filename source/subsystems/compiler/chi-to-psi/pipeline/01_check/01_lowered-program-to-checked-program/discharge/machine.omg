@@ -5400,6 +5400,86 @@ machine seeded_storage_fact_at(
 // projected domain qualification clauses (`establishment::declarations`) at Step 4
 // machine entry, and validates held storage facts (`bindings::held`) and observed
 // scalar reads (`reads::observations`).
+
+// Pushes `MachineStorageContext` entry snapshot, projected domain, and
+// post-write/read facts into `prepared.dom_row_index` before Step 3 joins
+// (1:1 with Rust `discharge/machine.rs` populating `tables.knowledge` before
+// `check_joins`). Step 3's `walk_dominator_chain_facts_with_storage` still
+// filters every fact through `prop_storage_unchanged_at`, preserving soundness.
+machine push_storage_facts_to_dom_row_index(
+    dom_row_index: @mutable |joins|::DominanceRowIndex,
+    graph_dom: @|kis|::SymbolicGraphDom,
+    storage_ctx: @|sr_mach|::MachineStorageContext,
+    block_start: u64,
+    block_count: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let snap_rows: @[|sr_mach|::SeededStorageFact] = |dynamic_buffer|::as_slice::<|sr_mach|::SeededStorageFact>(@storage_ctx.entry_snapshot_facts);
+    let dom_rows: @[|sr_mach|::SeededStorageFact] = |dynamic_buffer|::as_slice::<|sr_mach|::SeededStorageFact>(@storage_ctx.entry_domain_facts);
+    let wr_rows: @[|sr_mach|::SeededStorageFact] = |dynamic_buffer|::as_slice::<|sr_mach|::SeededStorageFact>(@storage_ctx.write_and_read_facts);
+    push_slice(dom_row_index, graph_dom, snap_rows, block_start, block_count, 0u64) && push_slice(
+        dom_row_index,
+        graph_dom,
+        dom_rows,
+        block_start,
+        block_count,
+        0u64
+    ) && push_slice(dom_row_index, graph_dom, wr_rows, block_start, block_count, 0u64)
+
+    machine push_slice(
+        index: @mutable |joins|::DominanceRowIndex,
+        gdom: @|kis|::SymbolicGraphDom,
+        rows: @[|sr_mach|::SeededStorageFact],
+        b_start: u64,
+        b_count: u64,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= rows.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by rows.length - cursor
+    {
+        let ok: bool8 = match cursor == rows.length {
+            true -> true,
+            false -> {
+                let fact: |sr_mach|::SeededStorageFact = rows[cursor];
+                let pushed: bool8 = match {
+                    fact.prop_id == |sa|::SYMBOLIC_NONE -> true,
+                    fact.available_from.kind == |lp_obl|::PT_BLOCK_ENTRY && fact.available_from.primary_id > b_start -> {
+                        let local_slot: u64 = fact.available_from.primary_id - 1u64 - b_start;
+                        match local_slot < b_count {
+                            false -> true,
+                            true -> |joins|::dominance_row_index_push_block_fact(index, local_slot, fact.prop_id)
+                        }
+                    },
+                    fact.available_from.kind == |lp_obl|::PT_AFTER_OPERATION -> {
+                        let loc: |kis|::LocatedPoint = |kis|::graph_locate_point(gdom, fact.available_from);
+                        match loc.found && (loc.block_slot as u64) < b_count {
+                            false -> true,
+                            true -> |joins|::dominance_row_index_push_block_fact(index, loc.block_slot as u64, fact.prop_id)
+                        }
+                    },
+                    fact.available_from.kind == |lp_obl|::PT_EDGE && fact.available_from.primary_id > 0u64 -> {
+                        let eid: u32 = |prep|::u64_to_u32_clamped(fact.available_from.primary_id);
+                        let edge_ok: bool8 = |joins|::dominance_row_index_push_edge_fact(index, eid, fact.prop_id);
+                        let dom_tgt: u32 = |kis|::graph_edge_dominator_slot(gdom, fact.available_from.primary_id);
+                        match edge_ok && dom_tgt != |kis|::SYM_NO_IDOM && (dom_tgt as u64) < b_count {
+                            true -> |joins|::dominance_row_index_push_block_fact(index, dom_tgt as u64, fact.prop_id),
+                            false -> edge_ok
+                        }
+                    },
+                    _ -> true
+                };
+                match pushed {
+                    false -> false,
+                    true -> push_slice(index, gdom, rows, b_start, b_count, cursor + 1u64)
+                }
+            }
+        };
+        ok
+    }
+}
+
 machine seed_machine_storage_entry_facts(
     program: @|lp_ir|::LoweredProgram,
     arena: @|sa|::SymbolicPropArena,
@@ -9476,50 +9556,74 @@ public machine check_machine_symbolic(
                     )
                 },
                 false -> {
+                    let dom_seed_ok: bool8 = match !|joins|::join_plan_has_work(@prepared.join_plan) {
+                        true -> true,
+                        false ->
+                            push_storage_facts_to_dom_row_index(
+                                @mutable prepared.dom_row_index,
+                                @prepared.graph_dom,
+                                @$storage_ctx,
+                                storage_ctx.block_start,
+                                storage_ctx.block_count
+                            )
+                    };
                     // Step 3: ONE single-loop storage-aware `control_flow/joins::check_joins_fixed_point_with_storage`.
-                    let join_res: |joins|::JoinCheckOutcome = match !|joins|::join_plan_has_work(@prepared.join_plan) {
+                    let join_res: |joins|::JoinCheckOutcome = match !dom_seed_ok {
                         true ->
                             |joins|::JoinCheckOutcome {
-                                ok: true,
-                                status: |joins|::JOIN_OK,
+                                ok: false,
+                                status: |joins|::JOIN_ERR_ALLOC,
                                 failed_block_id: 0u32,
                                 failed_edge_id: 0u32,
                                 iterations: 0u32,
                                 weakened_steps: 0u32,
                                 verified_arrivals: 0u32
                             },
-                        false -> {
-                            let prep_join_st: u8 = |joins|::join_plan_prepare_and_infer_with_storage(
-                                program,
-                                work_arena,
-                                @mutable prepared.join_plan,
-                                @prepared.dom_row_index,
-                                |dynamic_buffer|::as_slice::<u32>(@prepared.idom_u32),
-                                |joins|::DEFAULT_INFERRED_ATOM_BUDGET,
-                                storage_ctx
-                            );
-                            match prep_join_st != |joins|::JOIN_OK {
+                        false ->
+                            match !|joins|::join_plan_has_work(@prepared.join_plan) {
                                 true ->
                                     |joins|::JoinCheckOutcome {
-                                        ok: false,
-                                        status: prep_join_st,
+                                        ok: true,
+                                        status: |joins|::JOIN_OK,
                                         failed_block_id: 0u32,
                                         failed_edge_id: 0u32,
                                         iterations: 0u32,
                                         weakened_steps: 0u32,
                                         verified_arrivals: 0u32
                                     },
-                                false ->
-                                    |joins|::check_joins_fixed_point_with_storage(
+                                false -> {
+                                    let prep_join_st: u8 = |joins|::join_plan_prepare_and_infer_with_storage(
                                         program,
                                         work_arena,
                                         @mutable prepared.join_plan,
                                         @prepared.dom_row_index,
                                         |dynamic_buffer|::as_slice::<u32>(@prepared.idom_u32),
+                                        |joins|::DEFAULT_INFERRED_ATOM_BUDGET,
                                         storage_ctx
-                                    )
+                                    );
+                                    match prep_join_st != |joins|::JOIN_OK {
+                                        true ->
+                                            |joins|::JoinCheckOutcome {
+                                                ok: false,
+                                                status: prep_join_st,
+                                                failed_block_id: 0u32,
+                                                failed_edge_id: 0u32,
+                                                iterations: 0u32,
+                                                weakened_steps: 0u32,
+                                                verified_arrivals: 0u32
+                                            },
+                                        false ->
+                                            |joins|::check_joins_fixed_point_with_storage(
+                                                program,
+                                                work_arena,
+                                                @mutable prepared.join_plan,
+                                                @prepared.dom_row_index,
+                                                |dynamic_buffer|::as_slice::<u32>(@prepared.idom_u32),
+                                                storage_ctx
+                                            )
+                                    }
+                                }
                             }
-                        }
                     };
                     match !join_res.ok {
                         true -> {

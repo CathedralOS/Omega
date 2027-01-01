@@ -175,7 +175,22 @@ public data MathematicsEvent [copy] {
     canonical: u64;
 }
 
+// Published nominal path handles refer to the immutable service name pool.
+// Keep these cold operands out of the hot Pair array.
+public data WireRequest [copy] {
+    occurrence: u32;
+    machine_id: u64;
+    source_id: u64;
+    start: u64;
+    end: u64;
+    names: [u32; 4];
+    starts: [u64; 4];
+    facts: u8;
+}
+
 public data ActivationBuffers [linear] {
+    wire_sites: |dynamic_buffer|::DynamicBuffer<WireRequest>;
+    wire_events: |dynamic_buffer|::DynamicBuffer<u64>;
     mathematics: |dynamic_buffer|::DynamicBuffer<MathematicsEvent>;
     pairs: |dynamic_buffer|::DynamicBuffer<Pair>;
     pending: |dynamic_buffer|::DynamicBuffer<u64>;
@@ -363,18 +378,53 @@ public machine allocate_activation_buffers(
                         ActivationBuffersOutcome::Failed
                     },
                     |dynamic_buffer|::CreateOutcome::Ok { buffer as mathematics } ->
-                        ActivationBuffersOutcome::Ok {
-                            buffers: ActivationBuffers {
-                                mathematics: move mathematics,
-                                pairs: move pairs,
-                                pending: move pending,
-                                providers: move providers,
-                                native_rows: move native_rows,
-                                service_audit_paths: move service_audit_paths,
-                                service_exclusion_paths: move service_exclusion_paths,
-                                streams: move expectations,
-                                sites: move sites
-                            }
+                        match |dynamic_buffer|::allocate::<WireRequest>(0u64) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                |dynamic_buffer|::release::<MathematicsEvent>(move mathematics);
+                                |dynamic_buffer|::release::<u32>(move sites);
+                                |group_streams|::release(move expectations);
+                                |dynamic_buffer|::release::<|paths|::PathSpan>(move service_exclusion_paths);
+                                |dynamic_buffer|::release::<|paths|::PathSpan>(move service_audit_paths);
+                                |dynamic_buffer|::release::<Native>(move native_rows);
+                                |dynamic_buffer|::release::<Provider>(move providers);
+                                |dynamic_buffer|::release::<u64>(move pending);
+                                |dynamic_buffer|::release::<Pair>(move pairs);
+                                ActivationBuffersOutcome::Failed
+                            },
+
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as wire_sites } ->
+                                match |dynamic_buffer|::allocate::<u64>(0u64) {
+                                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                                        |dynamic_buffer|::release::<WireRequest>(move wire_sites);
+                                        |dynamic_buffer|::release::<MathematicsEvent>(move mathematics);
+                                        |dynamic_buffer|::release::<u32>(move sites);
+                                        |group_streams|::release(move expectations);
+                                        |dynamic_buffer|::release::<|paths|::PathSpan>(move service_exclusion_paths);
+                                        |dynamic_buffer|::release::<|paths|::PathSpan>(move service_audit_paths);
+                                        |dynamic_buffer|::release::<Native>(move native_rows);
+                                        |dynamic_buffer|::release::<Provider>(move providers);
+                                        |dynamic_buffer|::release::<u64>(move pending);
+                                        |dynamic_buffer|::release::<Pair>(move pairs);
+                                        ActivationBuffersOutcome::Failed
+                                    },
+
+                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as wire_events } ->
+                                        ActivationBuffersOutcome::Ok {
+                                            buffers: ActivationBuffers {
+                                                wire_sites: move wire_sites,
+                                                wire_events: move wire_events,
+                                                mathematics: move mathematics,
+                                                pairs: move pairs,
+                                                pending: move pending,
+                                                providers: move providers,
+                                                native_rows: move native_rows,
+                                                service_audit_paths: move service_audit_paths,
+                                                service_exclusion_paths: move service_exclusion_paths,
+                                                streams: move expectations,
+                                                sites: move sites
+                                            }
+                                        }
+                                }
                         }
                 }
         };
@@ -394,10 +444,14 @@ public machine release_activation_buffers(
         native_rows,
         service_audit_paths,
         service_exclusion_paths,
+        wire_sites,
+        wire_events,
         mathematics,
         streams,
         sites
     } = move buffers;
+    |dynamic_buffer|::release::<WireRequest>(move wire_sites);
+    |dynamic_buffer|::release::<u64>(move wire_events);
     |dynamic_buffer|::release::<MathematicsEvent>(move mathematics);
     |dynamic_buffer|::release::<u32>(move sites);
     |dynamic_buffer|::release::<Pair>(move pairs);
@@ -549,6 +603,7 @@ public data Selection [copy] {
     case BoundaryAcceptance(occurrence: u32, path: |paths|::PathSpan);
     case RepresentationSelection(occurrence: u32, path: |paths|::PathSpan);
     case ServiceAudit(occurrence: u32, path: |paths|::PathSpan);
+    case WireCompatibility(index: u64);
     case MathematicsExport(request: MathematicsRequest);
     case ServiceExclusion(occurrence: u32, path: |paths|::PathSpan);
 }
@@ -599,6 +654,7 @@ public data Activation {
     boundary_acceptances: u64;
     representation_selections: u64;
     service_audits: u64;
+    wire_count: u64;
     mathematics_exports: u64;
     service_exclusions: u64;
     provider_sites: u64;
@@ -808,6 +864,9 @@ public machine begin(
     host.boundary_acceptances = 0;
     host.representation_selections = 0;
     host.service_audits = 0;
+    host.wire_count = 0;
+    |dynamic_buffer|::clear::<WireRequest>(@mutable buffers.wire_sites);
+    |dynamic_buffer|::clear::<u64>(@mutable buffers.wire_events);
     host.mathematics_exports = 0;
     |dynamic_buffer|::clear::<MathematicsEvent>(@mutable buffers.mathematics);
     host.service_exclusions = 0;
@@ -1317,6 +1376,30 @@ public machine install_service_audit(
     outcome
 }
 
+public machine install_wire(
+    host: @mutable Activation,
+    buffers: @mutable ActivationBuffers,
+    prepare: Site,
+    select: Site,
+    request: WireRequest
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let index: u64 = buffers.wire_sites.length;
+    let installed: bool8 = match {
+        request.occurrence == 0 || request.start >= request.end || request.machine_id == 0 || prepare.machine_id != request.machine_id || select.machine_id != request.machine_id ->
+            false,
+        request.names[0] == 0 || request.names[1] == 0 || request.names[2] == 0 || request.names[3] == 0 || request.facts == 0 || request.facts > 31 -> false,
+        !|dynamic_buffer|::push_in_place::<WireRequest>(@mutable buffers.wire_sites, request) -> false,
+        register(host, buffers, Pair { prepare: prepare, commit: select, selection: Selection::WireCompatibility { index: index } }) -> true,
+        _ -> {
+            |dynamic_buffer|::truncate::<WireRequest>(@mutable buffers.wire_sites, index);
+            false
+        }
+    };
+    installed
+}
+
 public machine install_mathematics(
     host: @mutable Activation,
     buffers: @mutable ActivationBuffers,
@@ -1739,6 +1822,19 @@ machine commit(
                 _ -> Result::Refused
             }
         },
+        Selection::WireCompatibility { index } ->
+            match pending {
+                Selection::WireCompatibility { index as origin } ->
+                    match {
+                        !(arguments in Arguments::Unsigned) || index != origin || index >= buffers.wire_sites.length -> Result::Refused,
+                        !|dynamic_buffer|::push_in_place::<u64>(@mutable buffers.wire_events, index) -> Result::Refused,
+                        _ -> {
+                            host.wire_count = buffers.wire_events.length;
+                            Result::Unit
+                        }
+                    },
+                _ -> Result::Refused
+            },
         Selection::MathematicsExport { request } ->
             match pending {
                 Selection::MathematicsExport { request as issued } ->
@@ -1964,6 +2060,9 @@ public machine finish(
             host.boundary_acceptances = 0;
             host.representation_selections = 0;
             host.service_audits = 0;
+            host.wire_count = 0;
+            |dynamic_buffer|::clear::<WireRequest>(@mutable buffers.wire_sites);
+            |dynamic_buffer|::clear::<u64>(@mutable buffers.wire_events);
             host.mathematics_exports = 0;
             |dynamic_buffer|::clear::<MathematicsEvent>(@mutable buffers.mathematics);
             host.service_exclusions = 0;
@@ -1989,10 +2088,8 @@ public machine returned_to(
 ) -> bool8 {
     host.returned && !host.active && host.issued == host.consumed && host.committed <= host.consumed && host.provider_count <= host.consumed -| host.committed
         && host.group_count <= host.consumed -| host.committed -| host.provider_count && host.native_count <= host.consumed -| host.committed -| host.provider_count -| host.group_count
-        && host.mathematics_exports <= host.consumed -| host.committed -| host.provider_count -| host.group_count -| host.native_count && matches_owner(
-        host,
-        owner
-    )
+        && host.wire_count <= host.consumed -| host.committed -| host.provider_count -| host.group_count -| host.native_count && host.mathematics_exports <= host.consumed -| host.wire_count -| host.committed -| host.provider_count -| host.group_count -| host.native_count
+        && matches_owner(host, owner)
 }
 
 // Verify that an activation is still live (not yet completed/returned) and

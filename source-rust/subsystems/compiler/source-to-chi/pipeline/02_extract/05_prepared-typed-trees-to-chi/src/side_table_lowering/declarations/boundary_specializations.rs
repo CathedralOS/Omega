@@ -1296,6 +1296,30 @@ pub(super) fn register_specialized_generic_boundary_machines(
                     .get(parameter_index)
                     .copied()
                     .unwrap_or(false);
+                // A forwarded enum constant denotes its selected case, not
+                // the parameter symbol. Keep its prepared value (including
+                // the case owner) for both signature and body lowering.
+                if is_const_parameter
+                    && let Some(parameters) = caller_tparams_span
+                    && let Some(symbol) = context
+                        .resolved
+                        .static_argument_symbol(context.dense_index, static_argument)
+                    && let Some(slot) = context.spec_index_in_params(
+                        parameters,
+                        symbol.raw(),
+                        caller_spec_args.len(),
+                    )
+                    && let Some(&argument) = caller_spec_args.get(slot)
+                    && let Some(id) = prepared_source::side_table::decode_spec_const_value(argument)
+                    && matches!(
+                        context.prepared.const_value(id),
+                        Some(prepared_source::side_table::PreparedConstValue::NullaryCase { .. })
+                    )
+                {
+                    type_args[parameter_index] = argument;
+                    satisfied_erased_const[parameter_index] = true;
+                    continue;
+                }
                 if let Some(lit) = &static_argument.const_literal
                     && let Some(const_value) = lit.value_u64()
                 {

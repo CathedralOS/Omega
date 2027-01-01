@@ -1956,4 +1956,49 @@ public machine open_readonly_view<'storage>(
     );
 }
 
+#[test]
+fn returned_register_borrow_keeps_its_imported_access_domain() {
+    configure_library();
+    let fixture = project::fixture_directory("access/pass/qualified_reference");
+    let build = std::fs::read_to_string(fixture.join("build.omg")).unwrap();
+    let view = std::fs::read_to_string(fixture.join("view.omg")).unwrap();
+    let main = std::fs::read_to_string(fixture.join("main.omg")).unwrap();
+    let arguments = ["--check", "--target", "windows_x86_64", "build.omg"];
+    project::stage_and_assert_omega_succeeds(
+        "returned-register-borrow",
+        &[
+            ("build.omg", &build),
+            ("view.omg", &view),
+            ("main.omg", &main),
+        ],
+        &arguments,
+    );
+
+    for (operation, diagnostic) in [
+        (
+            "view.identification = 0u32;",
+            "this field is not writable under its access policy",
+        ),
+        (
+            "let owned: |aperture|::RegistersStorage in |aperture|::Mediated = $view;",
+            "an owned value was moved out of borrowed storage",
+        ),
+    ] {
+        let invalid = main.replace(
+            "|layout|::read::<|layout|::Accessor<u32>, u32>(@view.identification)",
+            &format!("{operation}\n    0u32"),
+        );
+        project::stage_and_assert_omega_refused(
+            "invalid-register-borrow",
+            &[
+                ("build.omg", &build),
+                ("view.omg", &view),
+                ("main.omg", &invalid),
+            ],
+            &arguments,
+            &[diagnostic],
+        );
+    }
+}
+
 mod register_preservation;

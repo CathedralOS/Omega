@@ -891,6 +891,12 @@ fn try_promote_single_legacy_sse(bytes: &[u8], output_bytes: &mut Vec<u8>) -> bo
 
     // Determine exact VEX `vvvv`, `W`, and expected immediate length.
     let (vvvv, vex_w, expected_imm_len) = match (map_select, prefix_pp, opcode) {
+        // Register scalar arithmetic preserves the upper lanes of the original destination.
+        (1, 2 | 3, 0x51 | 0x58..=0x5a | 0x5c..=0x5f) if !rex_w && mode == 3 => {
+            (full_register, false, 0)
+        }
+        // MOVAPS and UCOMIS{S,D} reserve the VEX source field.
+        (1, 0, 0x28) | (1, 0 | 1, 0x2e) if !rex_w && mode == 3 => (0, false, 0),
         // `movups` load/store/reg-reg (`0f 10/11`, pp=0)
         (1, 0, 0x10 | 0x11) if !rex_w => (0u8, false, 0usize),
         // `movss` / `movsd` memory load/store (`f3/f2 0f 10/11`, mod != 3)
@@ -1012,6 +1018,32 @@ mod tests {
             bytes: flat_bytes,
             blocks: out_blocks,
         }
+    }
+
+    #[test]
+    fn scalar_float_promotion_requires_avx() {
+        let mut fragment = make_fragment(vec![vec![
+            vec![0xf2, 0x45, 0x0f, 0x59, 0xd1], // mulsd xmm10, xmm9
+            vec![0x66, 0x41, 0x0f, 0x2e, 0xc0], // ucomisd xmm0, xmm8
+            vec![0x0f, 0x28, 0xc1],             // movaps xmm0, xmm1
+        ]]);
+        let successors = SuccessorGraph::from_edges(&[&[]]);
+        assert!(!promote_legacy_sse_to_vex(
+            &mut fragment,
+            &successors,
+            None,
+            false
+        ));
+        assert!(promote_legacy_sse_to_vex(
+            &mut fragment,
+            &successors,
+            None,
+            true
+        ));
+        let rows = &fragment.blocks[0].instructions;
+        assert_eq!(rows[0].bytes, [0xc4, 0x41, 0x2b, 0x59, 0xd1]);
+        assert_eq!(rows[1].bytes, [0xc4, 0xc1, 0x79, 0x2e, 0xc0]);
+        assert_eq!(rows[2].bytes, [0xc5, 0xf8, 0x28, 0xc1]);
     }
 
     #[test]

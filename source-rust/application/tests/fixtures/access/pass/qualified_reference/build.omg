@@ -1,0 +1,9 @@
+use {omega}/language/core/process/external_binding.omg as native;
+use main.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::SharedLibrary { name: "qualified_reference" };
+    Build::export_native::<|main|::forward_borrow>(builder, windows_x86_64, |native|::ForeignExport::PeByName { export: "forward_borrow", section: "" });
+}

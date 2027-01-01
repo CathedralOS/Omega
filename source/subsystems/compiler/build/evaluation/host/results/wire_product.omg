@@ -1,0 +1,700 @@
+use {omega}/language/core/collections/slice.omg;
+// Product-local handles index flat columns. Neither Build values nor authored
+// conformance names constitute Stage 06 evidence.
+use {build_planning_product}/checked_product.omg as checked;
+use {build_planning_product}/wire_compatibility.omg as wire;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public const PROVIDER: u8 = |wire|::PROVENANCE_ADMITTED_PROVIDER;
+public const COMPILER: u8 = |wire|::PROVENANCE_ADMITTED_COMPILER;
+public const DERIVED: u8 = |wire|::PROVENANCE_DERIVED;
+public const STRICT: u8 = |wire|::DECODE_STRICT;
+public const PRESERVING: u8 = |wire|::DECODE_PRESERVING;
+public const PROJECTING: u8 = |wire|::DECODE_PROJECTING;
+
+public data Field = |wire|::WireSchemaField;
+public data Migration = |wire|::MigrationEdge;
+// A returned Product retains only resolved operand handles and the
+// directional mask. The application owns declaration admission.
+public data Demand [copy] {
+    edge_symbol_id: u64;
+    lineage_symbol_id: u64;
+    local_symbol_id: u64;
+    peer_symbol_id: u64;
+    demanded_facts_mask: u8;
+    event_ordinal: u64;
+}
+public data Operand [copy] {
+    name: u64;
+    name_end: u64;
+    leaf: u64;
+    symbol: u32;
+    declaration: u32;
+    module_digest: [u8; 32];
+    source_digest: [u8; 32];
+    package_digest: [u8; 32];
+    canonical: u64;
+    qualified: u64;
+    first: u64;
+    limit: u64;
+    retired_start: u64;
+    retired_end: u64;
+    sum: bool8;
+    codec: |wire|::WireCodecEvidence;
+}
+
+public data Snapshot [linear] {
+    operands: |dynamic_buffer|::DynamicBuffer<Operand>;
+    fields: |dynamic_buffer|::DynamicBuffer<Field>;
+    retired: |dynamic_buffer|::DynamicBuffer<u64>;
+    migrations: |dynamic_buffer|::DynamicBuffer<Migration>;
+    demands: |dynamic_buffer|::DynamicBuffer<Demand>;
+    report: |dynamic_buffer|::DynamicBuffer<u8>;
+}
+
+public data Create {
+    case Failed;
+    case Ready(snapshot: Snapshot);
+}
+
+public machine create(
+) -> Create
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: Create = match |dynamic_buffer|::allocate::<Operand>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            Create::Failed
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as operands } ->
+            match |dynamic_buffer|::allocate::<Field>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<Operand>(move operands);
+                    Create::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as fields } ->
+                    match |dynamic_buffer|::allocate::<u64>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<Operand>(move operands);
+                            |dynamic_buffer|::release::<Field>(move fields);
+                            Create::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as retired } ->
+                            match |dynamic_buffer|::allocate::<Migration>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<Operand>(move operands);
+                                    |dynamic_buffer|::release::<Field>(move fields);
+                                    |dynamic_buffer|::release::<u64>(move retired);
+                                    Create::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as migrations } ->
+                                    match |dynamic_buffer|::allocate::<Demand>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<Operand>(move operands);
+                                            |dynamic_buffer|::release::<Field>(move fields);
+                                            |dynamic_buffer|::release::<u64>(move retired);
+                                            |dynamic_buffer|::release::<Migration>(move migrations);
+                                            Create::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as demands } ->
+                                            match |dynamic_buffer|::allocate::<u8>(0u64) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<Operand>(move operands);
+                                                    |dynamic_buffer|::release::<Field>(move fields);
+                                                    |dynamic_buffer|::release::<u64>(move retired);
+                                                    |dynamic_buffer|::release::<Migration>(move migrations);
+                                                    |dynamic_buffer|::release::<Demand>(move demands);
+                                                    Create::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as report } ->
+                                                    Create::Ready {
+                                                        snapshot: Snapshot {
+                                                            operands: move operands,
+                                                            fields: move fields,
+                                                            retired: move retired,
+                                                            migrations: move migrations,
+                                                            demands: move demands,
+                                                            report: move report
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine release(
+    snapshot: Snapshot
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { operands, fields, retired, migrations, demands, report } = move snapshot;
+    |dynamic_buffer|::release::<Operand>(move operands);
+    |dynamic_buffer|::release::<Field>(move fields);
+    |dynamic_buffer|::release::<u64>(move retired);
+    |dynamic_buffer|::release::<Migration>(move migrations);
+    |dynamic_buffer|::release::<Demand>(move demands);
+    |dynamic_buffer|::release::<u8>(move report);
+}
+
+public machine identity(
+    rows: @[Operand],
+    item: Operand,
+    index: u64
+) -> u64
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    let same: bool8 = index < rows.length && rows[index].declaration == item.declaration && |slice|::bytes_equal(
+        @rows[index].module_digest[..],
+        @item.module_digest[..]
+    ) && |slice|::bytes_equal(@rows[index].source_digest[..], @item.source_digest[..]) && |slice|::bytes_equal(
+        @rows[index].package_digest[..],
+        @item.package_digest[..]
+    );
+    transition {
+        index == rows.length -> index +| 1,
+        same -> rows[index].canonical,
+        _ -> identity(rows, item, index + 1)
+    }
+}
+
+public machine retain_demand(
+    demands: @mutable |dynamic_buffer|::DynamicBuffer<Demand>,
+    row: Demand
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let duplicate: bool8 = contains_demand(|dynamic_buffer|::as_slice::<Demand>(demands), row, 0);
+    duplicate || |dynamic_buffer|::push_in_place::<Demand>(demands, row)
+
+    machine contains_demand(
+        items: @[Demand],
+        selected: Demand,
+        index: u64
+    ) -> bool8
+        requires index <= items.length
+        terminates by items.length - index
+    {
+        transition {
+            index == items.length -> false,
+            items[index].edge_symbol_id == selected.edge_symbol_id && items[index].lineage_symbol_id == selected.lineage_symbol_id && items[index].local_symbol_id == selected.local_symbol_id && items[index].peer_symbol_id == selected.peer_symbol_id && items[index].demanded_facts_mask == selected.demanded_facts_mask ->
+                true,
+            _ -> contains_demand(items, selected, index + 1)
+        }
+    }
+}
+
+public data Verdict [copy] {
+    case Invalid;
+    case Report(unmet: u8);
+}
+
+public machine evaluate(
+    snapshot: @mutable Snapshot,
+    published: @[u8]
+) -> Verdict
+    reaches |virtual_memory|::OsPageMemory
+{
+    let verdict: Verdict = match |dynamic_buffer|::allocate_zeroed::<|wire|::Visit>(snapshot.migrations.length) {
+        |dynamic_buffer|::CreateOutcome::Failed -> Verdict::Invalid,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as owned } -> {
+            mutable scratch: |dynamic_buffer|::DynamicBuffer<|wire|::Visit> = move owned;
+            let result: Verdict = render(|dynamic_buffer|::as_mut_slice::<|wire|::Visit>(@mutable scratch), snapshot, published);
+            |dynamic_buffer|::release::<|wire|::Visit>(move scratch);
+            result
+        }
+    };
+    verdict
+}
+
+// The report orders demands by edge, lineage and local schema. Original
+// event ordinals distinguish ties without changing activation order.
+machine spelling<'view>(
+    published: @'view [u8],
+    row: Operand
+) -> @'view [u8] {
+    let text: @'view [u8] = match row.name < row.name_end && row.name_end <= published.length {
+        true -> @published[row.name..row.name_end],
+        false -> @published[..0]
+    };
+    text
+}
+
+machine compare_name(
+    published: @[u8],
+    rows: @[Operand],
+    left: u64,
+    right: u64
+) -> i8 {
+    let order: i8 = match {
+        left == 0 || right == 0 || left > rows.length || right > rows.length -> 0i8,
+        _ -> {
+            let first: Operand = rows[left - 1];
+            let second: Operand = rows[right - 1];
+            let left_name: @[u8] = spelling(published, first);
+            let right_name: @[u8] = spelling(published, second);
+            match first.leaf <= left_name.length && second.leaf <= right_name.length {
+                true -> |slice|::bytes_compare(@left_name[first.leaf..], @right_name[second.leaf..]),
+                false -> 0i8
+            }
+        }
+    };
+    order
+}
+
+machine later(
+    published: @[u8],
+    rows: @[Operand],
+    left: Demand,
+    right: Demand
+) -> bool8 {
+    let edge: i8 = compare_name(published, rows, left.edge_symbol_id, right.edge_symbol_id);
+    let lineage: i8 = compare_name(published, rows, left.lineage_symbol_id, right.lineage_symbol_id);
+    let local: i8 = compare_name(published, rows, left.local_symbol_id, right.local_symbol_id);
+    transition {
+        edge != 0i8 -> edge > 0i8,
+        lineage != 0i8 -> lineage > 0i8,
+        local != 0i8 -> local > 0i8,
+        _ -> left.event_ordinal > right.event_ordinal
+    }
+}
+
+machine order_demands(
+    published: @[u8],
+    rows: @[Operand],
+    demands: @mutable [Demand]
+) {
+    heapify(published, rows, demands, demands.length / 2);
+    extract(published, rows, demands, demands.length);
+
+    machine heapify(
+        published: @[u8],
+        rows: @[Operand],
+        items: @mutable [Demand],
+        remaining: u64
+    )
+        terminates by remaining
+    {
+        match remaining > 0 {
+            true -> sift(published, rows, items, remaining - 1),
+            false -> {}
+        };
+        transition remaining > 0 {
+            true -> heapify(published, rows, items, remaining - 1),
+            false -> {}
+        }
+    }
+
+    machine extract(
+        published: @[u8],
+        rows: @[Operand],
+        items: @mutable [Demand],
+        remaining: u64
+    )
+        requires remaining <= items.length
+        terminates by remaining
+    {
+        match remaining > 1 {
+            true -> {
+                let last: Demand = items[remaining - 1];
+                items[remaining - 1] = items[0];
+                items[0] = last;
+                sift(published, rows, @mutable items[..remaining - 1], 0);
+            },
+            false -> {}
+        };
+        transition remaining > 1 {
+            true -> extract(published, rows, items, remaining - 1),
+            false -> {}
+        }
+    }
+
+    machine sift(
+        published: @[u8],
+        rows: @[Operand],
+        items: @mutable [Demand],
+        index: u64
+    )
+        terminates by items.length -| index
+    {
+        let left: u64 = index +| index +| 1;
+        let right: u64 = left +| 1;
+        let larger: u64 = match left < items.length && right < items.length && later(published, rows, items[right], items[left]) {
+            true -> right,
+            false -> left
+        };
+        let exchange: bool8 = index < larger && index < items.length && larger < items.length && later(published, rows, items[larger], items[index]);
+        match exchange && index < items.length && larger < items.length {
+            true -> {
+                let previous: Demand = items[index];
+                items[index] = items[larger];
+                items[larger] = previous;
+            },
+            false -> {}
+        };
+        transition exchange && index < larger && larger < items.length {
+            true -> sift(published, rows, items, larger),
+            false -> {}
+        }
+    }
+}
+
+machine render(
+    scratch: @mutable [|wire|::Visit],
+    snapshot: @mutable Snapshot,
+    published: @[u8]
+) -> Verdict
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<u8>(@mutable snapshot.report);
+    order_demands(published, |dynamic_buffer|::as_slice::<Operand>(@snapshot.operands), |dynamic_buffer|::as_mut_slice::<Demand>(@mutable snapshot.demands));
+    let count: u64 = snapshot.demands.length;
+    let result: Verdict = match {
+        scratch.length < snapshot.migrations.length || count == 0 || !append(@mutable snapshot.report, "# 04_wire_protocols.txt\ndemands: ") || !decimal(@mutable snapshot.report, count) || !append(@mutable snapshot.report, "\n") ->
+            Verdict::Invalid,
+        _ ->
+            entries(
+                scratch,
+                |dynamic_buffer|::as_slice::<Demand>(@snapshot.demands),
+                |dynamic_buffer|::as_slice::<Operand>(@snapshot.operands),
+                |dynamic_buffer|::as_slice::<Field>(@snapshot.fields),
+                |dynamic_buffer|::as_slice::<u64>(@snapshot.retired),
+                |dynamic_buffer|::as_slice::<Migration>(@snapshot.migrations),
+                published,
+                @mutable snapshot.report,
+                0,
+                0
+            )
+    };
+    result
+}
+
+machine append(
+    output: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    text: @[u8]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::extend_bytes_in_place(output, text)
+}
+
+machine decimal(
+    output: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    value: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable digits: [u8; 20];
+    let start: u64 = write(@mutable digits[..], value, 20);
+    start < digits.length && append(output, @digits[start..])
+
+    machine write(
+        digits: @mutable [u8],
+        number: u64,
+        end: u64
+    ) -> u64
+        requires end <= digits.length
+        terminates by end
+    {
+        match end > 0 {
+            true -> {
+                digits[end - 1] = (48u64 +| (number % 10u64)) as u8;
+            },
+            false -> {}
+        };
+        transition {
+            end == 0 -> digits.length,
+            number < 10 -> end - 1,
+            _ -> write(digits, number / 10, end - 1)
+        }
+    }
+}
+
+machine label(
+    output: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    published: @[u8],
+    row: Operand
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let text: @[u8] = spelling(published, row);
+    row.leaf < text.length && append(output, @text[row.leaf..])
+}
+
+machine members(
+    output: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    fields: @[Field],
+    index: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    requires index <= fields.length
+    terminates by fields.length - index
+{
+    let ok: bool8 = index < fields.length && append(output, "    - #") && decimal(output, fields[index].number) && append(output, ": type#") && decimal(
+        output,
+        fields[index].type_id
+    ) && append(
+        output,
+        match fields[index].is_optional {
+            true -> " [optional]\n",
+            false -> " [required]\n"
+        }
+    );
+    transition {
+        index == fields.length -> true,
+        !ok -> false,
+        _ -> members(output, fields, index + 1)
+    }
+}
+
+machine retired_numbers(
+    output: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    retired: @[u64],
+    index: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    requires index <= retired.length
+    terminates by retired.length - index
+{
+    let ok: bool8 = index < retired.length && append(output, " #") && decimal(output, retired[index]);
+    transition {
+        index == retired.length -> append(output, "\n"),
+        !ok -> false,
+        _ -> retired_numbers(output, retired, index + 1)
+    }
+}
+
+machine schema(
+    output: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    published: @[u8],
+    row: Operand,
+    fields: @[Field],
+    retired: @[u64]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    label(output, published, row) && append(output, " (symbol#") && decimal(output, row.symbol as u64) && append(
+        output,
+        match row.sum {
+            true -> ", kind=sum)\n",
+            false -> ", kind=record)\n"
+        }
+    ) && append(
+        output,
+        match fields.length == 0 {
+            true -> "  numbered_members: none\n",
+            false -> "  numbered_members:\n"
+        }
+    ) && members(output, fields, 0) && append(
+        output,
+        match retired.length == 0 {
+            true -> "  retired_members: none",
+            false -> "  retired_members:"
+        }
+    ) && retired_numbers(output, retired, 0)
+}
+
+machine entries(
+    scratch: @mutable [|wire|::Visit],
+    demands: @[Demand],
+    rows: @[Operand],
+    fields: @[Field],
+    retired: @[u64],
+    migrations: @[Migration],
+    published: @[u8],
+    output: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    index: u64,
+    unmet: u8
+) -> Verdict
+    reaches |virtual_memory|::OsPageMemory
+    requires index <= demands.length && scratch.length >= migrations.length
+    terminates by demands.length - index
+{
+    let mask: u8 = match index == demands.length {
+        true -> 0u8,
+        false -> {
+            let demand: Demand = demands[index];
+            let edge: u64 = demand.edge_symbol_id;
+            let lineage: u64 = demand.lineage_symbol_id;
+            let local: u64 = demand.local_symbol_id;
+            let peer: u64 = demand.peer_symbol_id;
+            match {
+                edge == 0 || lineage == 0 || local == 0 || peer == 0 || edge > rows.length || lineage > rows.length || local > rows.length || peer > rows.length ->
+                    255u8,
+                !append(output, "\n## demand[") || !decimal(output, index) || !append(output, "] edge=") || !label(output, published, rows[edge - 1]) || !append(output, " lineage=") || !label(output, published, rows[lineage - 1]) ->
+                    255u8,
+                _ -> {
+                    let request: |checked|::WireCompatibilityDemand = |checked|::WireCompatibilityDemand {
+                        edge_symbol: rows[edge - 1].qualified,
+                        lineage_symbol: rows[lineage - 1].qualified,
+                        local_symbol: rows[local - 1].qualified,
+                        peer_symbol: rows[peer - 1].qualified,
+                        demanded_facts_mask: demand.demanded_facts_mask
+                    };
+                    let result: u8 = entry(scratch, request, rows[local - 1], rows[peer - 1], fields, retired, migrations, published, output);
+                    result
+                }
+            }
+        }
+    };
+    transition {
+        index == demands.length -> Verdict::Report { unmet: unmet },
+        mask > |wire|::FACT_ALL_KNOWN -> Verdict::Invalid,
+        _ -> entries(scratch, demands, rows, fields, retired, migrations, published, output, index + 1, unmet | mask)
+    }
+}
+
+machine codecs(
+    output: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    evidence: |wire|::WireCodecEvidence
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let decoder: bool8 = match {
+        !evidence.decoder_checked && !evidence.has_checked_encode -> append(output, " none\n"),
+        !evidence.decoder_checked -> append(output, "\n"),
+        evidence.decoder_kind == |wire|::DECODE_STRICT -> append(output, "\n  - trait=StrictDecode [checked]\n"),
+        evidence.decoder_kind == |wire|::DECODE_PROJECTING -> append(output, "\n  - trait=ProjectingDecode [checked]\n"),
+        evidence.decoder_kind == |wire|::DECODE_PRESERVING -> append(output, "\n  - trait=PreservingDecode [checked]\n"),
+        _ -> false
+    };
+    decoder && (!evidence.has_checked_encode || append(output, "  - trait=Encode [checked]\n"))
+}
+
+machine history(
+    output: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    edges: @[Migration],
+    lineage: u64,
+    index: u64,
+    count: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    requires index <= edges.length
+    terminates by edges.length - index
+{
+    let include: bool8 = index < edges.length && edges[index].is_checked && edges[index].lineage_symbol == lineage;
+    let ok: bool8 = index < edges.length && include && append(output, " #") && decimal(output, edges[index].old_symbol) && append(output, " -> #")
+        && decimal(output, edges[index].new_symbol);
+    transition {
+        index == edges.length && count == 0 -> append(output, " none\n"),
+        index == edges.length -> append(output, "\n"),
+        !include -> history(output, edges, lineage, index + 1, count),
+        !ok -> false,
+        _ -> history(output, edges, lineage, index + 1, count +| 1)
+    }
+}
+
+machine entry(
+    scratch: @mutable [|wire|::Visit],
+    request: |checked|::WireCompatibilityDemand,
+    local: Operand,
+    peer: Operand,
+    fields: @[Field],
+    retired: @[u64],
+    migrations: @[Migration],
+    published: @[u8],
+    output: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match {
+        scratch.length < migrations.length -> 255u8,
+        local.first > local.limit || local.limit > fields.length || local.retired_start > local.retired_end || local.retired_end > retired.length -> 255u8,
+        peer.first > peer.limit || peer.limit > fields.length || peer.retired_start > peer.retired_end || peer.retired_end > retired.length -> 255u8,
+        _ -> {
+            let local_fields: @[Field] = @fields[local.first..local.limit];
+            let peer_fields: @[Field] = @fields[peer.first..peer.limit];
+            let local_retired: @[u64] = @retired[local.retired_start..local.retired_end];
+            let peer_retired: @[u64] = @retired[peer.retired_start..peer.retired_end];
+            let result: |wire|::WireEvaluationOutcome = |checked|::evaluate_wire_compatibility_demand(
+                request,
+                local_fields,
+                local_retired,
+                peer_fields,
+                peer_retired,
+                local.codec,
+                peer.codec,
+                migrations,
+                scratch
+            );
+            let schemas: bool8 = append(output, "\nlocal_schema: ") && schema(output, published, local, local_fields, local_retired) && append(
+                output,
+                "peer_schema: "
+            ) && schema(output, published, peer, peer_fields, peer_retired) && append(output, "local_codecs:") && codecs(output, local.codec)
+                && append(output, "peer_codecs:") && codecs(output, peer.codec) && append(output, "accepted_historical_shapes:") && history(
+                output,
+                migrations,
+                request.lineage_symbol,
+                0,
+                0
+            );
+            let migration: bool8 = match {
+                !schemas -> false,
+                result.complete_migration_reason != |wire|::REASON_SATISFIED ->
+                    append(output, "migration_route: none (checked_lineage_edges=") && decimal(output, checked_edges(migrations, request.lineage_symbol, 0, 0))
+                        && append(output, ")\n"),
+                result.migration_hops == 0 -> append(output, "migration_route: 0-hop (peer == local)\n"),
+                _ -> append(output, "migration_route: ") && decimal(output, result.migration_hops) && append(output, "-hop\n")
+            };
+            mutable facts: [u8; 1024];
+            let written: u64 = |wire|::format_wire_protocol_report(@mutable facts[..], request.demanded_facts_mask, result, local.codec);
+            match {
+                result.status != |wire|::WIRE_EVAL_OK && result.status != |wire|::WIRE_EVAL_ERR_UNMET_DEMAND -> 255u8,
+                !migration || written == 0 || written > facts.length -> 255u8,
+                !append(output, @facts[..written]) -> 255u8,
+                _ -> result.unmet_demanded_mask
+            }
+        }
+    };
+    outcome
+}
+
+machine checked_edges(
+    edges: @[Migration],
+    lineage: u64,
+    index: u64,
+    count: u64
+) -> u64
+    requires index <= edges.length
+    terminates by edges.length - index
+{
+    transition {
+        index == edges.length -> count,
+        edges[index].is_checked && edges[index].lineage_symbol == lineage -> checked_edges(edges, lineage, index + 1, count +| 1),
+        _ -> checked_edges(edges, lineage, index + 1, count)
+    }
+}
+
+public machine record_checked_encode(
+    row: @mutable Operand,
+    proof: u8,
+    canonical: bool8
+) {
+    match !row.codec.has_checked_encode || canonical {
+        true -> {
+            row.codec.has_checked_encode = true;
+            row.codec.encode_provenance = proof;
+            row.codec.canonical_proved = canonical;
+        },
+        false -> {}
+    };
+}
+
+public machine record_checked_decode(
+    row: @mutable Operand,
+    kind: u8,
+    proof: u8
+) {
+    match kind > row.codec.decoder_kind {
+        true -> {
+            row.codec.decoder_checked = true;
+            row.codec.decoder_kind = kind;
+            row.codec.decoder_provenance = proof;
+        },
+        false -> {}
+    };
+}

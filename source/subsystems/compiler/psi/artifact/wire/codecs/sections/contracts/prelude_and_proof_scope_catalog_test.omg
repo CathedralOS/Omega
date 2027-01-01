@@ -258,6 +258,7 @@ machine put_populated_section_1_to_6(
     |support|::put_id(writer, buffer, 100u64); // value_id
     |support|::put_u64_scalar_type(writer, buffer);
     |support|::put_u64(writer, buffer, 0u64); // qualification_set = 0
+    |support|::put_u8(writer, buffer, 0u8); // Public scalar
     |support|::put_u32(writer, buffer, 1u32);
     |support|::put_id(writer, buffer, 200u64); // place_id
     |support|::put_id(writer, buffer, 300u64); // type_id
@@ -509,12 +510,14 @@ machine put_populated_section_7_to_9(
     |support|::put_id(writer, buffer, 30u64);
     |support|::put_u64_scalar_type(writer, buffer);
     |support|::put_u64(writer, buffer, 5u64);
+    |support|::put_u8(writer, buffer, 0u8); // Public scalar
 
     // 7.5 primitives (1 row)
     |support|::put_u32(writer, buffer, 1u32);
     |support|::put_id(writer, buffer, 40u64);
     put_scalar_bool(writer, buffer);
     |support|::put_u64(writer, buffer, 0u64);
+    |support|::put_u8(writer, buffer, 0u8); // Public scalar
 
     // 7.6 coercions (1 row)
     |support|::put_u32(writer, buffer, 1u32);

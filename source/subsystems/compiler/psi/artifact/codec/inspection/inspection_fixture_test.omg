@@ -498,7 +498,7 @@ public machine write_truth_raw_seal_payload(
     write_result.total_len
 }
 
-public machine encode_psioevd_v3_section(
+public machine encode_psioevd_v4_section(
     fingerprint: [u8; 32],
     seals: @[|operation_evidence|::RawSealRecord],
     payload_bytes: @[u8],
@@ -518,7 +518,7 @@ public machine encode_psioevd_v3_section(
     mutable pool_starts: [u32; 32];
     mutable pool_lens: [u32; 32];
     mutable pool_buckets: [|prop_pool|::PropPoolBucket; 64];
-    let encoded: |operation_evidence|::EncodeV3Outcome = |operation_evidence|::encode_psioevd_v3_in_slices(
+    let encoded: |operation_evidence|::EncodeV4Outcome = |operation_evidence|::encode_psioevd_v4_in_slices(
         module_identity,
         seals,
         payload_bytes,
@@ -537,7 +537,7 @@ public machine encode_psioevd_v3_section(
         @mutable pool_lens[..],
         @mutable pool_buckets[..]
     );
-    require_ok(encoded.status == |operation_evidence|::ENCODE_V3_OK && encoded.written > 0u64 && encoded.written <= output_buffer.length);
+    require_ok(encoded.status == |operation_evidence|::ENCODE_V4_OK && encoded.written > 0u64 && encoded.written <= output_buffer.length);
     encoded.written
 }
 

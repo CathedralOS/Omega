@@ -271,8 +271,7 @@ fn saved_operation_evidence_reopens_float_and_width_proof_evidence_rules() {
 }
 
 fn mutate_rows(bytes: &[u8], mutate: impl FnOnce(&mut [u8])) -> Vec<u8> {
-    let count = u32::from_le_bytes(bytes[44..48].try_into().unwrap()) as usize;
-    let fingerprint_end = 48 + count * 32;
+    let fingerprint_end = 80;
     let mut account = crate::LoadAccount::open(Default::default(), bytes.len()).unwrap();
     let mut reader = crate::Reader::new(&bytes[fingerprint_end..]);
     let mut rows = crate::packed::read(&mut reader, &mut account)
@@ -289,6 +288,22 @@ fn mutate_rows(bytes: &[u8], mutate: impl FnOnce(&mut [u8])) -> Vec<u8> {
 fn saved_operation_evidence_refuses_truncation_headers_counts_and_corrupt_fingerprints() {
     let (_, mut evidence) = module_and_seals();
     let bytes = encode_operation_evidence(&evidence).unwrap();
+    let mut ordered = wire::crypto::blake3::Hasher::new();
+    for seal in &evidence.seals[..] {
+        ordered.update(&seal.fingerprint);
+    }
+    assert_eq!(&bytes[48..80], ordered.finalize().as_bytes());
+    let mut damaged = bytes.clone();
+    damaged[79] ^= 1;
+    let mut visible = 0;
+    assert!(
+        super::read_seals(&damaged, |_| {
+            visible += 1;
+            Ok(())
+        })
+        .is_err()
+    );
+    assert_eq!(visible, 0);
     for end in 0..bytes.len() {
         assert!(
             decode_operation_evidence(&bytes[..end]).is_err(),
@@ -309,16 +324,16 @@ fn saved_operation_evidence_refuses_truncation_headers_counts_and_corrupt_finger
             |buf| buf[44..48].copy_from_slice(&u32::MAX.to_le_bytes()),
             CodecError::UnexpectedEnd,
         ),
-        // Retired format marker 2 must be rejected cleanly (no dual formats).
+        // Retired format marker 3 must be rejected cleanly (no dual formats).
         (
-            |buf| buf[8..10].copy_from_slice(&2_u16.to_le_bytes()),
-            CodecError::UnsupportedFormatMarker(2),
+            |buf| buf[8..10].copy_from_slice(&3_u16.to_le_bytes()),
+            CodecError::UnsupportedFormatMarker(3),
         ),
-        // Flipping any bit in the raw SHA-256 fingerprint fails closed.
+        // Flipping any bit in the ordered commitment fails closed.
         (
             |buf| buf[48] ^= 1,
             CodecError::MalformedMathematicalProofEvidence(
-                "operation evidence seal fingerprint mismatch",
+                "operation evidence seal commitment mismatch",
             ),
         ),
         (|buf| buf.push(0), CodecError::TrailingBytes(1)),

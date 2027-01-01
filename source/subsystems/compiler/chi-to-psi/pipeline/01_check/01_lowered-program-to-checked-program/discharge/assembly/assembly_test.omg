@@ -375,3 +375,19 @@ public machine test_atomic_ordering_and_result_disposition()
     require_true(|catalog|::asm_catalog_entry("stclral").entry_kind != |catalog|::ASM_CATALOG_CONTRACT);
     require_true(|catalog|::asm_catalog_entry("swpab").entry_kind != |catalog|::ASM_CATALOG_CONTRACT);
 }
+
+public machine test_memory_index_modes()
+    satisfies AssemblyTests::run
+    crashes? Trap
+{
+    let direct: |catalog|::AsmCatalogEntry = |catalog|::asm_catalog_entry("ldp");
+    let before: |catalog|::AsmCatalogEntry = |catalog|::asm_catalog_entry("ldp.pre");
+    let after: |catalog|::AsmCatalogEntry = |catalog|::asm_catalog_entry("ldrsb.post");
+    require_true(before.entry_kind == |catalog|::ASM_CATALOG_CONTRACT && after.entry_kind == |catalog|::ASM_CATALOG_CONTRACT);
+    require_true(before.contract.shape == direct.contract.shape && before.contract.shape_payload == (direct.contract.shape_payload | |catalog|::INDEX_PRE));
+    require_true(after.contract.shape == |catalog|::ASM_SHAPE_NARROW_TRANSFER && after.contract.shape_payload == (|catalog|::INDEX_POST | |catalog|::MEMORY_SIGN_EXTEND | 8u16));
+    require_true(|catalog|::asm_catalog_entry("ldur.post").entry_kind != |catalog|::ASM_CATALOG_CONTRACT);
+    require_true(|catalog|::asm_catalog_entry("sturb.pre").entry_kind != |catalog|::ASM_CATALOG_CONTRACT);
+    require_true(|catalog|::asm_catalog_entry("ldr.pre.post").entry_kind != |catalog|::ASM_CATALOG_CONTRACT);
+    require_true(|catalog|::asm_catalog_entry("lea.pre").entry_kind != |catalog|::ASM_CATALOG_CONTRACT);
+}

@@ -418,7 +418,7 @@ public machine test_rust_ensures_result_bound()
     // Rust PSIART for guard(x: u8) -> u8 ensures result <= 4u8 { 4u8 }.
     // SHA-256 f7f7f170f64844ba67d6570582da56678fcb86d23baaf82e046f2ec32e84da8c.
     // Checked declaration 57675..57738, machine 99509..99918.
-    mutable encoded: [u8; 473];
+    mutable encoded: [u8; 476];
     |support|::write_chunk(
         @mutable encoded[..],
         0,
@@ -432,79 +432,79 @@ public machine test_rust_ensures_result_bound()
     |support|::write_chunk(
         @mutable encoded[..],
         138,
-        "\0\x01\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x02\x08\0\0\0\0\0\0\0\0\0\x01\x02\x04\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\0\0\0\0\x04"
+        "\0\x01\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x02\x08\0\0\0\0\0\0\0\0\0\0\x01\x02\x04\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\0\0\0\0\x04"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        212,
+        213,
         "\0\0\0\0\0\0\0\x01\x98\x01\0\0\x99\x01\0\0\x97\x01\0\0\x01\0\0\0\x9a\x01\0\0\x9b\x01\0\0\x9a\x01\0\0\x6b\xf8\xdf\x47\x6c\x96\x4a\xff\x0f\x9f\x1e\xad\x1c\x0c\xb9\xcc\x86\xb0\x5e\x82\x69\x95\x91\xae\x57\xec\xdd\x95\xdd\x94\x5a\x2c\0\0\0\0\x01\0"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        286,
-        "\0\0\x01\0\0\0\0\0\0\0\x02\x02\x08\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x08\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\x01\0\0\0\0\0\0\0"
+        287,
+        "\0\0\x01\0\0\0\0\0\0\0\x02\x02\x08\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x08\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\x01\0\0\0\0\0\0\0"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        360,
+        363,
         "\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x06\x01\0\0\0\x01\x02\0"
     );
-    |support|::write_chunk(@mutable encoded[..], 434, "\0\0\0\0\0\0\x02\x02\x08\0\x01\0\0\0\x03\x02\x08\0\x02\x04\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0");
+    |support|::write_chunk(@mutable encoded[..], 437, "\0\0\0\0\0\0\x02\x02\x08\0\x01\0\0\0\x03\x02\x08\0\x02\x04\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0");
     let decoded: |body|::ScalarBodyResult = |fixtures|::decode_row(2, @encoded[..]);
     |support|::require_true(decoded.ok && decoded.next_offset == encoded.length && decoded.result_bound.present);
     |support|::require_true(decoded.result_bound.range.lo == 0 && decoded.result_bound.range.hi == 4);
     // Combine result <= 4 with 4 <= result, preserving two distinct
     // obligation IDs. Neither a duplicate ID nor an empty interval is valid.
-    mutable pair: [u8; 528];
-    |support|::write_chunk(@mutable pair[..], 0, @encoded[..469]);
-    pair[410] = 2;
-    |support|::write_chunk(@mutable pair[..], 469, @encoded[414..427]);
-    |support|::write_chunk(@mutable pair[..], 482, @encoded[444..469]);
-    |support|::write_chunk(@mutable pair[..], 507, @encoded[427..444]);
+    mutable pair: [u8; 531];
+    |support|::write_chunk(@mutable pair[..], 0, @encoded[..472]);
+    pair[413] = 2;
+    |support|::write_chunk(@mutable pair[..], 472, @encoded[417..430]);
+    |support|::write_chunk(@mutable pair[..], 485, @encoded[447..472]);
+    |support|::write_chunk(@mutable pair[..], 510, @encoded[430..447]);
     |support|::require_true(!|fixtures|::decode_row(2, @pair[..]).ok);
-    pair[469] = 2;
+    pair[472] = 2;
     let both: |body|::ScalarBodyResult = |fixtures|::decode_row(2, @pair[..]);
     |support|::require_true(both.ok && both.result_bound.count == 2 && both.result_bound.range.lo == 4 && both.result_bound.range.hi == 4);
-    pair[491] = 5;
+    pair[494] = 5;
     |support|::require_true(!|fixtures|::decode_row(2, @pair[..]).ok);
     // Equal uses the same term order as LessOrEqual but an exact witness.
-    encoded[426] = 4;
+    encoded[429] = 4;
     let equal: |body|::ScalarBodyResult = |fixtures|::decode_row(2, @encoded[..]);
     |support|::require_true(equal.ok && equal.result_bound.range.lo == 4 && equal.result_bound.range.hi == 4);
-    encoded[172] = 3;
+    encoded[173] = 3;
     |support|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
-    encoded[426] = 6;
+    encoded[429] = 6;
     // Changing only the returned constant invalidates the proof.
-    encoded[172] = 5;
+    encoded[173] = 5;
     |support|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
-    encoded[172] = 4;
+    encoded[173] = 4;
     // The declared result cannot also name a formal parameter.
-    encoded[288] = 2;
+    encoded[289] = 2;
     |support|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
-    encoded[288] = 1;
+    encoded[289] = 1;
     // Require the obligation, the declared result ID and the same carrier.
-    encoded[414] = 0;
+    encoded[417] = 0;
     |support|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
-    encoded[414] = 1;
-    encoded[432] = 1;
+    encoded[417] = 1;
+    encoded[435] = 1;
     |support|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
-    encoded[432] = 2;
-    encoded[450] = 16;
+    encoded[435] = 2;
+    encoded[453] = 16;
     |support|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
-    encoded[450] = 8;
-    encoded[454] = 1;
+    encoded[453] = 8;
+    encoded[457] = 1;
     |support|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
-    encoded[454] = 0;
-    encoded[461] = 1;
+    encoded[457] = 0;
+    encoded[464] = 1;
     |support|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
-    encoded[461] = 0;
+    encoded[464] = 0;
     // A strict limit of four fails, while five is sufficient.
-    encoded[426] = 5;
+    encoded[429] = 5;
     |support|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
-    encoded[453] = 5;
+    encoded[456] = 5;
     |support|::require_true(|fixtures|::decode_row(2, @encoded[..]).ok);
-    |support|::require_true(!|fixtures|::decode_row(2, @encoded[..472]).ok);
-    encoded[469] = 1;
+    |support|::require_true(!|fixtures|::decode_row(2, @encoded[..475]).ok);
+    encoded[472] = 1;
     |support|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
 }
 
@@ -515,7 +515,7 @@ public machine test_rust_minimum_result_bound()
     // Rust PSIART for guard(x: u8) -> u8 ensures result >= 0u8 { x }.
     // SHA-256 b2495fd0c6fba75818ca7eb9593228c2ed26b866edacc0cf531c4847de996c54.
     // Checked declaration 57675..57738, machine 99509..99868.
-    mutable encoded: [u8; 423];
+    mutable encoded: [u8; 425];
     |support|::write_chunk(
         @mutable encoded[..],
         0,
@@ -534,26 +534,26 @@ public machine test_rust_minimum_result_bound()
     |support|::write_chunk(
         @mutable encoded[..],
         212,
-        "\x2a\xa9\xfa\xa1\xee\x45\x64\x2d\xa7\x86\x12\x0d\xcf\x64\x51\xa4\x20\x17\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\x02\x02\x08\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x08\0\0\0\0\0\0\0"
+        "\x2a\xa9\xfa\xa1\xee\x45\x64\x2d\xa7\x86\x12\x0d\xcf\x64\x51\xa4\x20\x17\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\x02\x02\x08\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x08\0\0\0\0\0\0\0"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        286,
-        "\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+        287,
+        "\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        360,
+        362,
         "\x01\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x06\x01\0\0\0\x03\x02\x08\0\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x08\0\0\0\0\0"
     );
     let decoded: |body|::ScalarBodyResult = |fixtures|::decode_row(2, @encoded[..]);
     |support|::require_true(decoded.ok && decoded.next_offset == encoded.length && decoded.result_bound.present);
     |support|::require_true(decoded.result_bound.range.lo == 0 && decoded.result_bound.range.hi == 255);
     // The bare formal does not establish a nonzero minimum.
-    encoded[386] = 1;
+    encoded[388] = 1;
     |support|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
-    encoded[386] = 0;
-    encoded[376] = 5;
+    encoded[388] = 0;
+    encoded[378] = 5;
     |support|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
 }
 
@@ -564,7 +564,7 @@ public machine test_rust_identity_result_bound()
     // Rust PSIART for guard(x: u8) -> u8 ensures result <= 255u8 { x }.
     // SHA-256 b525c74c02b80dae02cda858f51186f5c25efa2e67393c3bbfb866fb316c9442.
     // Checked declaration 57675..57738, machine 99509..99868.
-    mutable encoded: [u8; 423];
+    mutable encoded: [u8; 425];
     |support|::write_chunk(
         @mutable encoded[..],
         0,
@@ -583,16 +583,16 @@ public machine test_rust_identity_result_bound()
     |support|::write_chunk(
         @mutable encoded[..],
         212,
-        "\xe6\x33\x69\xc5\xab\xfa\x0e\xa7\xfe\xa4\x4e\xf0\x39\xa7\x44\x1e\xb8\x5f\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\x02\x02\x08\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x08\0\0\0\0\0\0\0"
+        "\xe6\x33\x69\xc5\xab\xfa\x0e\xa7\xfe\xa4\x4e\xf0\x39\xa7\x44\x1e\xb8\x5f\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\x02\x02\x08\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x08\0\0\0\0\0\0\0"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        286,
-        "\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+        287,
+        "\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        360,
+        362,
         "\x01\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x06\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x08\0\x01\0\0\0\x03\x02\x08\0\x02\xff\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
     let decoded: |body|::ScalarBodyResult = |fixtures|::decode_row(2, @encoded[..]);
@@ -600,44 +600,44 @@ public machine test_rust_identity_result_bound()
     |support|::require_true(decoded.result_bound.range.lo == 0 && decoded.result_bound.range.hi == 255);
     // Replace the literal comparison by x == result. A promise to
     // return x is stronger than a range containing every possible x.
-    mutable identity: [u8; 415];
-    |support|::write_chunk(@mutable identity[..], 0, @encoded[..377]);
-    identity[376] = 4;
-    |support|::write_chunk(@mutable identity[..], 377, @encoded[377..394]);
-    identity[382] = 1;
-    |support|::write_chunk(@mutable identity[..], 394, @encoded[377..394]);
+    mutable identity: [u8; 417];
+    |support|::write_chunk(@mutable identity[..], 0, @encoded[..379]);
+    identity[378] = 4;
+    |support|::write_chunk(@mutable identity[..], 379, @encoded[379..396]);
+    identity[384] = 1;
+    |support|::write_chunk(@mutable identity[..], 396, @encoded[379..396]);
     let forwarded: |body|::ScalarBodyResult = |fixtures|::decode_row(2, @identity[..]);
     |support|::require_true(forwarded.ok && forwarded.next_offset == identity.length && |conditions|::value_id(forwarded.result_bound.expression) == 1);
     // x <= result is witnessed by returning x. It promises no equality
     // to callers. Strengthening it to x < result must fail on this exit.
-    identity[376] = 6;
+    identity[378] = 6;
     let ordered: |body|::ScalarBodyResult = |fixtures|::decode_row(2, @identity[..]);
     |support|::require_true(ordered.ok && ordered.result_bound.expression in |conditions|::Term::Invalid);
     |support|::require_true(ordered.result_bound.exit_conditions.count == 1);
-    identity[376] = 5;
+    identity[378] = 5;
     |support|::require_true(!|fixtures|::decode_row(2, @identity[..]).ok);
-    identity[376] = 6;
-    identity[382] = 2;
-    identity[399] = 1;
+    identity[378] = 6;
+    identity[384] = 2;
+    identity[401] = 1;
     |support|::require_true(|fixtures|::decode_row(2, @identity[..]).ok);
     // The second operand must be an entry formal, never a private SSA ID.
-    identity[399] = 3;
+    identity[401] = 3;
     |support|::require_true(!|fixtures|::decode_row(2, @identity[..]).ok);
-    identity[399] = 2;
-    identity[376] = 4;
+    identity[401] = 2;
+    identity[378] = 4;
     |support|::require_true(!|fixtures|::decode_row(2, @identity[..]).ok);
-    identity[376] = 2;
-    identity[377] = 0;
-    |support|::require_true(!|fixtures|::decode_row(2, @identity[..381]).ok);
+    identity[378] = 2;
+    identity[379] = 0;
+    |support|::require_true(!|fixtures|::decode_row(2, @identity[..383]).ok);
     // A returned parameter need not equal its maximum.
-    encoded[376] = 4;
+    encoded[378] = 4;
     |support|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
-    encoded[376] = 6;
+    encoded[378] = 6;
     // Both a narrower inclusive limit and a strict limit reject 255.
-    encoded[403] = 254;
+    encoded[405] = 254;
     |support|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
-    encoded[403] = 255;
-    encoded[376] = 5;
+    encoded[405] = 255;
+    encoded[378] = 5;
     |support|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
 }
 

@@ -1,7 +1,7 @@
 // Optional Section 6 of a saved `.psi` artifact (`PSIALN\0\0` revision 4).
 // 1:1 Omega port of `source-rust/.../wire/src/proof_ledger.rs`:
 // - Unified compact Oracle-PCC modular columnar mode (`source_digest == [0; 32]`)
-// - Aligned per-machine `PSIOEVD\0` format-3 stdlib mapped mode (`source_digest != [0; 32]`)
+// - Aligned per-machine `PSIOEVD\0` format-4 stdlib mapped mode (`source_digest != [0; 32]`)
 // - Zero-copy `MappedStdlibLedger` opening + lazy per-machine seal verification
 // - Tier 6A `.psi`-native modular proof reuse backed by `delta_admission.omg` (zero caches)
 //
@@ -1525,7 +1525,7 @@ machine scan_stdlib_max_blob_sizes(
                             scan_stdlib_max_blob_sizes(@rows[STDLIB_ROW_BYTES..], seals_region, count, slot + 1u64, has_nonempty, max_unpacked, max_needed_rows),
                         false -> {
                             let info: |evidence|::PsioevdSizeInfo = match blob_offset <= MAX_U64 - blob_len && (blob_offset + blob_len) <= seals_region.length {
-                                true -> |evidence|::inspect_psioevd_v3_sizes(@seals_region[blob_offset..blob_offset + blob_len]),
+                                true -> |evidence|::inspect_psioevd_v4_sizes(@seals_region[blob_offset..blob_offset + blob_len]),
                                 false ->
                                     |evidence|::PsioevdSizeInfo {
                                         ok: false,
@@ -1885,7 +1885,7 @@ public machine verify_in_slices(
 
 // Opens a zero-copy verified handle over an aligned stdlib mapped Section 6
 // rev 4 ledger (`source_digest != [0;32]`, `companion_len == 0`) without eagerly
-// decoding per-machine `PSIOEVD\0` format-3 seal blobs.
+// decoding per-machine `PSIOEVD\0` format-4 seal blobs.
 public machine open_mapped_stdlib_ledger(
     artifact: @[u8],
     prefix: u64,
@@ -2040,7 +2040,7 @@ public machine open_mapped_stdlib_ledger(
     }
 }
 
-// Lazily verifies one matched machine slot's standalone `PSIOEVD\0` format-3
+// Lazily verifies one matched machine slot's standalone `PSIOEVD\0` format-4
 // candidate proof seals directly from the mapped stdlib `.psi` artifact slice
 // using caller-supplied unbounded slices.
 public machine verify_mapped_stdlib_machine_seals_in_slices(
@@ -3548,14 +3548,14 @@ public machine encode_stdlib_mapped_in_slices(
                             true -> |codec_bytes|::WriteResult { ok: false, next_pos: seals_base },
                             false -> {
                                 let blob_end: u64 = out_suffix.length - 32u64;
-                                let enc_out: |evidence|::EncodeV3Outcome = match seal_count == 0u64 {
-                                    true -> |evidence|::EncodeV3Outcome {
-                                            status: |evidence|::ENCODE_V3_OK,
+                                let enc_out: |evidence|::EncodeV4Outcome = match seal_count == 0u64 {
+                                    true -> |evidence|::EncodeV4Outcome {
+                                            status: |evidence|::ENCODE_V4_OK,
                                             written: 0u64,
                                             needed_rows: 0u64
                                         },
                                     false ->
-                                        |evidence|::encode_psioevd_v3_in_slices(
+                                        |evidence|::encode_psioevd_v4_in_slices(
                                             module,
                                             @seals[seal_pos..seal_pos + seal_count],
                                             payload_bytes,
@@ -3576,7 +3576,7 @@ public machine encode_stdlib_mapped_in_slices(
                                         )
                                 };
                                 let blob_len: u64 = enc_out.written;
-                                match enc_out.status != |evidence|::ENCODE_V3_OK || (seal_count > 0u64 && blob_len == 0u64) || blob_len > MAX_U32_U64
+                                match enc_out.status != |evidence|::ENCODE_V4_OK || (seal_count > 0u64 && blob_len == 0u64) || blob_len > MAX_U32_U64
                                         || blob_offset > MAX_U64 - blob_len {
                                     true -> |codec_bytes|::WriteResult { ok: false, next_pos: seals_base },
                                     false -> {
