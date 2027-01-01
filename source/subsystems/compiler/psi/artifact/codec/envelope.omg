@@ -1264,12 +1264,12 @@ public machine envelope_decode_within_with_core(
         transition {
             info.status == |ledger|::LEDGER_INSPECT_INVALID -> |ledger|::Status::Invalid,
             info.status != |ledger|::LEDGER_INSPECT_OK || info.unpacked_len > rows.length -> |ledger|::Status::ResourceLimit,
-            _ -> verify_modular_seals(@rows[..info.unpacked_len], @info, core)
+            _ -> verify_modular_seals(@mutable rows[..info.unpacked_len], @info, core)
         }
     }
 
     machine verify_modular_seals(
-        rows: @[u8],
+        rows: @mutable [u8],
         info: @|ledger|::UnpackedModularLedger,
         core: @mutable |prop_pool|::EvidenceReadCore
     ) -> |ledger|::Status {

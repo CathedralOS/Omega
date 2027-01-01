@@ -15,6 +15,7 @@ use {psi_packed_tables}/varint.omg;
 // queries (`inspect_psioevd_v4_sizes`, `estimate_psioevd_v4_rows_bound`,
 // `unpack_psioevd_v4.pool_count`).
 use {wire}/codec_bytes.omg;
+use {omega}/language/core/collections/byte_observation.omg as observation;
 use {wire}/cursor.omg;
 use {psi_semantics_proof_bearing_scalar}/proof_bearing_scalar.omg as scalar;
 use {omega}/language/core/numeric/numeric_policy.omg;
@@ -1146,6 +1147,96 @@ data ColumnLayout [copy] {
     lits_start: u64;
 }
 
+// In ledger projection mode the caller supplies two 20-byte buckets per row
+// after the fingerprint scratch. Keys are full u64 coordinates, never hashes.
+// The nonzero word is the one-based wire ordinal.
+public const INDEX_BYTES_PER_PROOF: u64 = 40u64;
+
+machine clear_projection(
+    bytes: @mutable [u8]
+) -> bool8
+    terminates by bytes.length
+{
+    let outcome: bool8 = match {
+        bytes.length == 0u64 -> true,
+        bytes.length < 20u64 -> false,
+        !|codec_bytes|::write_u32(bytes, 16u64, 0u32).ok -> false,
+        _ -> clear_projection(@mutable bytes[20u64..])
+    };
+    outcome
+}
+
+public machine projection_bucket(
+    index: @[u8],
+    owner: u64,
+    obligation: u64,
+    work: @mutable |loading|::LoadAccount
+) -> u64 {
+    let capacity: u64 = index.length / 20u64;
+    let result: u64 = match capacity == 0u64 {
+        true -> MAX_U64,
+        false -> probe(index, owner, obligation, work, hash_bucket_start(identity_hash(owner, obligation), capacity), capacity)
+    };
+    result
+
+    machine probe(
+        index: @[u8],
+        owner: u64,
+        obligation: u64,
+        work: @mutable |loading|::LoadAccount,
+        slot: u64,
+        remaining: u64
+    ) -> u64
+        terminates by remaining
+    {
+        let capacity: u64 = index.length / 20u64;
+        let outcome: u64 = match remaining == 0u64 || slot >= capacity || slot > MAX_U64 / 20u64 || slot * 20u64 > index.length || index.length - slot * 20u64 < 20u64
+                || !charge(work, 1u64) {
+            true -> MAX_U64,
+            false -> {
+                let start: u64 = slot * 20u64;
+                let next: u64 = match slot + 1u64 == capacity {
+                    true -> 0u64,
+                    false -> slot + 1u64
+                };
+                match |observation|::load_u32_le(index, start + 16u64) == 0u32 || (|observation|::load_u64_le(index, start) == owner && |observation|::load_u64_le(
+                        index,
+                        start + 8u64
+                    ) == obligation) {
+                    true -> start,
+                    false -> probe(index, owner, obligation, work, next, remaining - 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine index_projection(
+    index: @mutable [u8],
+    owner: u64,
+    obligation: u64,
+    row: u64,
+    work: @mutable |loading|::LoadAccount
+) -> |wire|::ReadU64Result {
+    let start: u64 = projection_bucket(@index[..], owner, obligation, work);
+    let outcome: |wire|::ReadU64Result = match {
+        start > index.length || index.length - start < 20u64 -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_COLLECTION_TOO_LONG, value: 0u64 },
+        row >= |wire|::U32_MAX_U64 || |observation|::load_u32_le(@index[..], start + 16u64) != 0u32 ->
+            |wire|::ReadU64Result {
+                status: |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
+                value: 0u64
+            },
+        !|codec_bytes|::write_u64(index, start, owner).ok || !|codec_bytes|::write_u64(index, start + 8u64, obligation).ok || !|codec_bytes|::write_u32(index, start + 16u64, (row + 1u64) as u32).ok ->
+            |wire|::ReadU64Result {
+                status: |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
+                value: 0u64
+            },
+        _ -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 0u64 }
+    };
+    outcome
+}
+
 // Phase 2 of pure-slice `PSIOEVD\0` format-4 verification: validates the
 // proposition pool, all 9 columnar streams, every oracle proof stream, and
 // the ordered BLAKE3 fingerprint commitment using caller-supplied
@@ -1180,7 +1271,8 @@ public machine receive_unpacked_psioevd_v4(
     );
     let pool_mark: |terms|::ArenaMark = |terms|::arena_mark(@read_core.arena);
     let outcome: Receipt = match !pool_res.ok || count > |wire|::U32_MAX_U64 || pool_res.next > body_end || count >(body_end - pool_res.next) / 9u64
-            || rows.length - body_end != count * 32u64 {
+            || (rows.length - body_end != count * 32u64 && (rows.length - body_end != count * 72u64 || require_ordered || expected_machine_id != 0u64
+            || scratch.length != 0u64 || goals.length != 0u64 || !enforce_machine_bound)) || !clear_projection(@mutable rows[body_end + count * 32u64..]) {
         true -> Receipt::Invalid,
         false -> {
             let layout: ColumnLayout = scan_v3_columns(@rows[..body_end], pool_res.next, pool_res.count, count, read_core);
@@ -1237,7 +1329,7 @@ public machine receive_unpacked_psioevd_v4(
                         status == |codec|::CODEC_OK -> {
                             mutable digest: |digest|::DomainDigestEncoder;
                             |digest|::dde_init(@mutable digest, "");
-                            |digest|::dde_raw(@mutable digest, @rows[body_end..]);
+                            |digest|::dde_raw(@mutable digest, @rows[body_end..body_end + count * 32u64]);
                             match |loading|::bytes32_eq(|digest|::dde_finish(@digest), expected_commitment) {
                                 true -> Receipt::Intact { seal_count: count },
                                 false -> Receipt::Invalid
@@ -1509,24 +1601,24 @@ public machine receive_unpacked_psioevd_v4(
             && pool_len <= pool_spans.length
             && pool_len <= 4294967295u64
             && body_end <= rows.length
-            && rows.length - body_end == count * 32u64
+            && rows.length - body_end >= count * 32u64
         terminates by count - index
     {
         let outcome: u8 = match index == count {
             true -> |codec|::CODEC_OK,
             false -> {
-                let unpacked: @[u8] = @rows[..body_end];
-                let m_num: |varint|::Number = |bits|::read_uleb128(unpacked, m_off);
-                let o_num: |varint|::Number = |bits|::read_uleb128(unpacked, o_off);
-                let id_num: |varint|::Number = |bits|::read_uleb128(unpacked, id_off);
-                let mk_num: |varint|::Number = |bits|::read_uleb128(unpacked, mk_off);
-                let bl_num: |varint|::Number = |bits|::read_uleb128(unpacked, bl_off);
-                let ll_num: |varint|::Number = |bits|::read_uleb128(unpacked, ll_off);
-                let goal_ref: |bits|::HybridPoolReadResult = |bits|::read_hybrid_pool_index(unpacked, pr_off, pool_len, next_expected_new_id);
+                let source_body: @[u8] = @rows[..body_end];
+                let m_num: |varint|::Number = |bits|::read_uleb128(source_body, m_off);
+                let o_num: |varint|::Number = |bits|::read_uleb128(source_body, o_off);
+                let id_num: |varint|::Number = |bits|::read_uleb128(source_body, id_off);
+                let mk_num: |varint|::Number = |bits|::read_uleb128(source_body, mk_off);
+                let bl_num: |varint|::Number = |bits|::read_uleb128(source_body, bl_off);
+                let ll_num: |varint|::Number = |bits|::read_uleb128(source_body, ll_off);
+                let goal_ref: |bits|::HybridPoolReadResult = |bits|::read_hybrid_pool_index(source_body, pr_off, pool_len, next_expected_new_id);
                 let assump_ref: |bits|::HypothesisRefsReadResult = match goal_ref.ok {
                     true ->
                         |bits|::read_hypothesis_pool_refs(
-                            unpacked,
+                            source_body,
                             goal_ref.next,
                             pool_len,
                             next_expected_new_id,
@@ -1539,7 +1631,7 @@ public machine receive_unpacked_psioevd_v4(
                 let axiom_ref: |bits|::HypothesisRefsReadResult = match assump_ref.ok {
                     true ->
                         |bits|::read_hypothesis_pool_refs(
-                            unpacked,
+                            source_body,
                             assump_ref.next,
                             pool_len,
                             next_expected_new_id,
@@ -1550,12 +1642,17 @@ public machine receive_unpacked_psioevd_v4(
                     false -> assump_ref
                 };
                 match !m_num.ok || !o_num.ok || !id_num.ok || !mk_num.ok || !bl_num.ok || !ll_num.ok || !goal_ref.ok || !assump_ref.ok || !axiom_ref.ok
-                        || assump_ref.count > 256u64 || axiom_ref.count > 256u64 || goal_ref.pool_index >= pool_len || bit_off > unpacked.length
-                        || bl_num.value > unpacked.length - bit_off || lit_off > unpacked.length || ll_num.value > unpacked.length - lit_off || (expected_machine_id != 0u64
-                        && m_num.value != expected_machine_id) || (enforce_machine_bound && (m_num.value == 0u64 || m_num.value > max_machine_id)) {
+                        || assump_ref.count > 256u64 || axiom_ref.count > 256u64 || goal_ref.pool_index >= pool_len || bit_off > source_body.length
+                        || bl_num.value > source_body.length - bit_off || lit_off > source_body.length || ll_num.value > source_body.length - lit_off
+                        || (expected_machine_id != 0u64 && m_num.value != expected_machine_id) || (enforce_machine_bound && (m_num.value == 0u64
+                        || m_num.value > max_machine_id)) {
                     true -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
                     false -> {
-                        let key: |wire|::ReadU64Result = remember(slots, previous, m_num.value, o_num.value, require_ordered, work);
+                        let key: |wire|::ReadU64Result = match rows.length - body_end == count * 32u64 {
+                            true -> remember(slots, previous, m_num.value, o_num.value, require_ordered, work),
+                            false -> index_projection(@mutable rows[body_end + count * 32u64..], m_num.value, o_num.value, index, work)
+                        };
+                        let unpacked: @[u8] = @rows[..body_end];
                         match key.status != |codec|::CODEC_OK {
                             true -> key.status,
                             false -> {

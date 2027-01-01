@@ -93,7 +93,7 @@ machine unpack(
     let outcome: CatalogInput = match {
         used > budget -> CatalogInput { .. },
         info.status != |ledger|::LEDGER_INSPECT_OK || info.unpacked_len > rows.length -> CatalogInput { .. },
-        !verify_seals(@rows[..info.unpacked_len], @info) -> CatalogInput { .. },
+        !verify_seals(@mutable rows[..info.unpacked_len], @info) -> CatalogInput { .. },
         _ -> {
             mutable remaining: |closed|::PsiLoadLimits = limits;
             remaining.work_units = budget -| used;
@@ -108,7 +108,7 @@ machine unpack(
 }
 
 machine verify_seals(
-    rows: @[u8],
+    rows: @mutable [u8],
     info: @|ledger|::UnpackedModularLedger
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory

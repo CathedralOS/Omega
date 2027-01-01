@@ -4151,18 +4151,36 @@ provenance from the proof comparison. Preserve shared type names, structural con
 effects and package boundaries. Publication, selection and admission still use the
 complete identities and commitments.
 
-When `source_digest` is all zeros (ordinary modular `.psi` artifacts), a 1-byte
-`has_identity_hashes` flag (`0` when all nominal identity hashes are zero, `1`
-otherwise) and dense per-machine raw digests (`abi_hash`, `content_sha256`, and
-optional `identity_hash`) follow directly, followed by one `packed` columnar body
-containing: optional `build_companion` length + bytes, per-machine seal counts,
-delta-coded reverse ABI and body adjacency graphs, a canonical first-seen compact
-proposition pool, columnar seal metadata (`obligation_delta`, `identity - 1`,
-`proof_system_marker - 1`, `bit_bytes_len`, `literal_bytes_len`), hybrid
-recent/global and prefix-shared hypothesis pool references, concatenated Oracle-Based
-PCC bitstreams, and concatenated compact literal streams (per-seal SHA-256
-fingerprints are recomputed under the outer BLAKE3 commitment rather than duplicated
-on disk).
+When `source_digest` is all zeros (ordinary modular `.psi` artifacts), a flags
+byte and dense per-machine digests follow the header. Bit 0 is set iff at least
+one nominal identity hash is nonzero. Each machine has `abi_hash`,
+`content_sha256`, and, when bit 0 is set, `identity_hash`. Bit 1 indicates a
+projection of published proofs. Reject other bits.
+
+The single `packed` body starts with the Build companion length and bytes,
+per-machine **local** seal counts and delta-coded reverse ABI and body graphs.
+If bit 1 is set, the next bytes select proofs already stored in Section 4:
+
+1. One bit per publication seal in wire order (low bit first, unused high bits
+   zero). The length is the Section 4 seal count rounded up to whole bytes.
+   At least one bit must be set.
+2. One ULEB128 selected count per machine, in machine order. Each must equal
+   the number of selected rows owned by that machine.
+
+Only select the same machine, obligation and canonical proof fingerprint.
+The publication stands alone even when Section 6 is omitted. A different proof
+for the same obligation remains local with the publication bit clear. Reject
+a missing or mismatched publication, duplicate coordinates, or overlap of
+selected and local obligations. The ledger commitment covers both sections.
+
+The remainder describes only local proofs: a first-seen compact proposition pool,
+columnar seal metadata (`obligation_delta`, `identity - 1`, `proof_system_marker - 1`,
+`bit_bytes_len`, `literal_bytes_len`), hybrid recent/global and prefix-shared
+hypothesis references, concatenated Oracle-PCC bitstreams and compact literal
+streams. Reconstruct the machine's proofs in strictly increasing obligation order.
+A mapped reader can skip the publication for local-only machines. On first
+shared demand it may index the packed publication once; constructing proof
+values for unrelated machines is unnecessary.
 
 When `source_digest` is non-zero (shipped stdlib artifacts for zero-copy
 `mmap` lazy loading), the header is zero-padded to the next 64-byte file offset,
