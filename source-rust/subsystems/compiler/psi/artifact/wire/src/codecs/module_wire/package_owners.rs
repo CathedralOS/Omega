@@ -61,7 +61,7 @@ fn shared(previous: &[u8], current: &[u8]) -> usize {
 fn key_at(bytes: &[u8]) -> Option<PackageKey> {
     let digits = bytes.get(..KEY_BYTES)?.strip_prefix(INLINE_KEY)?;
     let mut key = [0; 32];
-    for (byte, pair) in key.iter_mut().zip(digits.chunks_exact(2)) {
+    for (byte, pair) in key.iter_mut().zip(digits.as_chunks::<2>().0) {
         *byte = digit(pair[0])? << 4 | digit(pair[1])?;
     }
     Some(key)
