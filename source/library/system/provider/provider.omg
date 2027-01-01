@@ -1,0 +1,301 @@
+use executable_installation/executable_installation.omg as install;
+use virtual_memory/virtual_memory.omg;
+use {omega}/language/core/collections/slice.omg as slices;
+use {omega}/language/core/types/provider.omg as core_provider;
+
+// Hosted runtime provider facade over `{omega}/language/core/types/provider.omg`,
+// `{system}/executable_installation/executable_installation.omg`, and the
+// WebAssembly `Build::export_provider` host boundary
+// (`wiki/spec/build/component_publication.md`).
+
+// Borrows the operation record `@'owner Requirement` from an owned runtime
+// `Provider<Requirement>`, preserving exact borrow-lifetime custody.
+public machine borrow_operations<'owner, Requirement>(
+    provider: @'owner |core_provider|::Provider<Requirement>
+) -> @'owner Requirement
+    reaches none
+{
+    |core_provider|::get::<Requirement>(provider)
+}
+
+// Loads an admitted runtime provider for `Requirement` through the selected
+// `ProviderLoader<Requirement>` boundary trait.
+public machine load_provider<Requirement>(
+    image_bytes: @[u8],
+    description_bytes: @[u8]
+) -> |core_provider|::Provider<Requirement>
+    reaches none
+    crashes? Trap
+{
+    |core_provider|::ProviderLoader::<Requirement>::load_provider(image_bytes, description_bytes)
+}
+
+// Admits a provider executable artifact under sealed `AdmittedExecutable` custody.
+public machine admit_provider_artifact(
+    placement_id: u64,
+    image_bytes: @[u8],
+    evidence_digest: [u8; 32],
+    relocation_count: u32
+) -> |install|::AdmittedExecutableResult
+    reaches none
+{
+    |install|::admit_executable_artifact(placement_id, image_bytes, evidence_digest, relocation_count)
+}
+
+// Allocates a writable non-executable OS placement for a runtime provider.
+public machine stage_provider_placement(
+    placement_id: u64,
+    capacity_bytes: u64
+) -> |install|::PlacementAllocationResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    |install|::new_writable(placement_id, capacity_bytes)
+}
+
+// Executes the full W^X executable installation lifecycle
+// (`materialize -> freeze -> validate -> install`) for a staged placement.
+// On any failure, returns the linear `CodePlacement` intact for inspection or
+// explicit release.
+public machine install_provider_placement(
+    placement: |install|::CodePlacement,
+    artifact: @|install|::AdmittedExecutable,
+    image_bytes: @[u8],
+    expected_final_digest: [u8; 32],
+    report: |install|::InstallationReport
+) -> |install|::PlacementTransitionResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: |install|::PlacementTransitionResult = match |install|::materialize(move placement, artifact, image_bytes) {
+        |install|::PlacementTransitionResult::Rejected { placement as returned, error } ->
+            |install|::PlacementTransitionResult::Rejected { placement: move returned, error: error },
+        |install|::PlacementTransitionResult::Ok { placement as materialized } ->
+            match |install|::freeze(move materialized) {
+                |install|::PlacementTransitionResult::Rejected { placement as returned, error } ->
+                    |install|::PlacementTransitionResult::Rejected { placement: move returned, error: error },
+                |install|::PlacementTransitionResult::Ok { placement as frozen } ->
+                    match |install|::validate(move frozen, expected_final_digest) {
+                        |install|::PlacementTransitionResult::Rejected { placement as returned, error } ->
+                            |install|::PlacementTransitionResult::Rejected { placement: move returned, error: error },
+                        |install|::PlacementTransitionResult::Ok { placement as validated } -> |install|::install(move validated, report)
+                    }
+            }
+    };
+    move outcome
+}
+
+public machine retire_provider_placement(
+    placement: |install|::CodePlacement,
+    facts: |install|::RetirementFacts
+) -> |install|::PlacementRetirementResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    |install|::retire(move placement, facts)
+}
+
+public machine release_provider_placement(
+    placement: |install|::CodePlacement
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |install|::release(move placement)
+}
+
+// ---------------------------------------------------------------------------
+// Companion WebAssembly provider host boundary (zero ambient imports)
+// ---------------------------------------------------------------------------
+
+public data WasmProviderStatus [copy] {
+    case Ready;
+    case MissingExport;
+    case InvalidCoordinate;
+    case AmbientImportRejected;
+    case IncompatibleContract;
+    case BufferTooSmall;
+}
+
+public data WasmProviderExportCoordinate<'text> [copy] {
+    package_name: @'text [u8];
+    requirement_application: @'text [u8];
+    member_name: @'text [u8];
+}
+
+public data WasmFormatResult [copy] {
+    case Ok(written_bytes: u64);
+    case Failed(status: WasmProviderStatus);
+}
+
+// Typed host-boundary contract for verified WebAssembly `Build::export_provider`
+// modules (`wiki/spec/build/component_publication.md#webassembly-modules-and-components`).
+// Carries zero ambient imports; every bound operation traces to an explicit
+// host provider selection.
+public boundary trait WasmProviderHost {
+    machine check_export(
+        export_name: @[u8],
+        contract_digest: @[u8; 32]
+    ) -> WasmProviderStatus
+        reaches none;
+
+    machine verify_zero_ambient_imports(
+        module_bytes: @[u8]
+    ) -> WasmProviderStatus
+        reaches none;
+}
+
+machine segment_contains_nul(
+    segment: @[u8],
+    byte_index: u64
+) -> bool8
+    requires byte_index <= segment.length
+    reaches none
+    terminates by segment.length - byte_index
+{
+    transition byte_index == segment.length {
+        true -> false,
+        false -> check_byte(segment, byte_index)
+    }
+
+    machine check_byte(
+        segment: @[u8],
+        byte_index: u64
+    ) -> bool8
+        requires byte_index < segment.length
+        reaches none
+        terminates by segment.length - byte_index
+    {
+        transition segment[byte_index] == 0u8 {
+            true -> true,
+            false -> segment_contains_nul(segment, byte_index + 1u64)
+        }
+    }
+}
+
+machine is_reserved_wasm_export(
+    candidate: @[u8]
+) -> bool8
+    reaches none
+{
+    |slices|::bytes_equal(candidate, "memory") || |slices|::bytes_equal(candidate, "_start") || |slices|::bytes_equal(candidate, "cabi_realloc")
+        || |slices|::bytes_equal(candidate, "wasi:cli/run@0.2.0#run")
+}
+
+// Formats the canonical WebAssembly provider export name into `destination`:
+// - `<package_name>::<requirement_application>::<member_name>` when `package_name` is non-empty
+// - `<requirement_application>::<member_name>` when `package_name` is empty
+//
+// Rejects empty requirement/member names, embedded NUL bytes, or reserved
+// colliding export names without mutating `destination`.
+public machine format_wasm_provider_export_name<'text>(
+    coordinate: @WasmProviderExportCoordinate<'text>,
+    destination: @mutable [u8]
+) -> WasmFormatResult
+    reaches none
+{
+    let package_bytes: @[u8] = coordinate.package_name;
+    let requirement_bytes: @[u8] = coordinate.requirement_application;
+    let member_bytes: @[u8] = coordinate.member_name;
+    let invalid_segments: bool8 = requirement_bytes.length == 0u64 || member_bytes.length == 0u64 || segment_contains_nul(package_bytes, 0u64)
+        || segment_contains_nul(requirement_bytes, 0u64) || segment_contains_nul(member_bytes, 0u64);
+    let outcome: WasmFormatResult = match invalid_segments {
+        true -> WasmFormatResult::Failed { status: WasmProviderStatus::InvalidCoordinate },
+        false ->
+            match package_bytes.length > 0u64 {
+                true -> format_with_package(package_bytes, requirement_bytes, member_bytes, destination),
+                false -> format_without_package(requirement_bytes, member_bytes, destination)
+            }
+    };
+    outcome
+}
+
+machine format_with_package(
+    package_bytes: @[u8],
+    requirement_bytes: @[u8],
+    member_bytes: @[u8],
+    destination: @mutable [u8]
+) -> WasmFormatResult
+    requires package_bytes.length > 0u64 && requirement_bytes.length > 0u64 && member_bytes.length > 0u64
+    reaches none
+{
+    let separator: @[u8] = "::";
+    let fits_first: bool8 = package_bytes.length <= destination.length && 2u64 <= destination.length - package_bytes.length;
+    let outcome: WasmFormatResult = match fits_first {
+        false -> WasmFormatResult::Failed { status: WasmProviderStatus::BufferTooSmall },
+        true -> {
+            let after_first_separator: u64 = package_bytes.length + 2u64;
+            let fits_second: bool8 = requirement_bytes.length <= destination.length - after_first_separator && 2u64 <= (destination.length - after_first_separator) - requirement_bytes.length;
+            match fits_second {
+                false -> WasmFormatResult::Failed { status: WasmProviderStatus::BufferTooSmall },
+                true -> {
+                    let after_second_separator: u64 = after_first_separator + requirement_bytes.length + 2u64;
+                    match member_bytes.length <= destination.length - after_second_separator {
+                        false -> WasmFormatResult::Failed { status: WasmProviderStatus::BufferTooSmall },
+                        true -> {
+                            let total_length: u64 = after_second_separator + member_bytes.length;
+                            let wrote_package: bool8 = |slices|::copy_bytes_range(package_bytes, destination, 0u64, 0u64, package_bytes.length);
+                            let wrote_first_sep: bool8 = |slices|::copy_bytes_range(separator, destination, 0u64, package_bytes.length, 2u64);
+                            let wrote_requirement: bool8 = |slices|::copy_bytes_range(
+                                requirement_bytes,
+                                destination,
+                                0u64,
+                                after_first_separator,
+                                requirement_bytes.length
+                            );
+                            let wrote_second_sep: bool8 = |slices|::copy_bytes_range(
+                                separator,
+                                destination,
+                                0u64,
+                                after_first_separator + requirement_bytes.length,
+                                2u64
+                            );
+                            let wrote_member: bool8 = |slices|::copy_bytes_range(member_bytes, destination, 0u64, after_second_separator, member_bytes.length);
+                            match wrote_package && wrote_first_sep && wrote_requirement && wrote_second_sep && wrote_member {
+                                false -> WasmFormatResult::Failed { status: WasmProviderStatus::BufferTooSmall },
+                                true ->
+                                    match is_reserved_wasm_export(@destination[0u64..total_length]) {
+                                        true -> WasmFormatResult::Failed { status: WasmProviderStatus::InvalidCoordinate },
+                                        false -> WasmFormatResult::Ok { written_bytes: total_length }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine format_without_package(
+    requirement_bytes: @[u8],
+    member_bytes: @[u8],
+    destination: @mutable [u8]
+) -> WasmFormatResult
+    requires requirement_bytes.length > 0u64 && member_bytes.length > 0u64
+    reaches none
+{
+    let separator: @[u8] = "::";
+    let fits_first: bool8 = requirement_bytes.length <= destination.length && 2u64 <= destination.length - requirement_bytes.length;
+    let outcome: WasmFormatResult = match fits_first {
+        false -> WasmFormatResult::Failed { status: WasmProviderStatus::BufferTooSmall },
+        true -> {
+            let after_separator: u64 = requirement_bytes.length + 2u64;
+            match member_bytes.length <= destination.length - after_separator {
+                false -> WasmFormatResult::Failed { status: WasmProviderStatus::BufferTooSmall },
+                true -> {
+                    let total_length: u64 = after_separator + member_bytes.length;
+                    let wrote_requirement: bool8 = |slices|::copy_bytes_range(requirement_bytes, destination, 0u64, 0u64, requirement_bytes.length);
+                    let wrote_sep: bool8 = |slices|::copy_bytes_range(separator, destination, 0u64, requirement_bytes.length, 2u64);
+                    let wrote_member: bool8 = |slices|::copy_bytes_range(member_bytes, destination, 0u64, after_separator, member_bytes.length);
+                    match wrote_requirement && wrote_sep && wrote_member {
+                        false -> WasmFormatResult::Failed { status: WasmProviderStatus::BufferTooSmall },
+                        true ->
+                            match is_reserved_wasm_export(@destination[0u64..total_length]) {
+                                true -> WasmFormatResult::Failed { status: WasmProviderStatus::InvalidCoordinate },
+                                false -> WasmFormatResult::Ok { written_bytes: total_length }
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}

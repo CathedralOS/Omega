@@ -119,6 +119,16 @@ fn native_library_rejects_relative_paths_and_finds_known_exports() {
 }
 
 #[test]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn executable_installation_wx_lifecycle_and_provider_facade_work_without_unsafe() {
+    assert_fixture_builds_and_runs(
+        "wx-code-placement",
+        include_str!("../../fixtures/executable_installation/run/wx_lifecycle/build.omg"),
+        include_str!("../../fixtures/executable_installation/run/wx_lifecycle/main.omg"),
+    );
+}
+
+#[test]
 #[cfg(any(target_os = "macos", windows))]
 fn desktop_queries_keep_clipboard_permission_separate() {
     let build_source = include_str!("../../fixtures/window_desktop/run/native/build.omg");

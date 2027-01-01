@@ -1,0 +1,44 @@
+use virtual_memory/virtual_memory.omg;
+
+// Windows `kernel32.dll` bindings for W^X executable placement, shared by
+// `windows_x86_64` and `windows_arm64`.
+public boundary trait WindowsExecutableMemoryIo {
+    machine virtual_alloc(
+        address_hint: u64,
+        byte_length: u64,
+        allocation_type: u32,
+        protection: u32
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine virtual_protect(
+        base_address: u64,
+        byte_length: u64,
+        new_protection: u32,
+        previous_protection: @mutable u32
+    ) -> i32
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine virtual_free(
+        base_address: u64,
+        byte_length: u64,
+        free_type: u32
+    ) -> i32
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine current_process(
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine flush_instruction_cache(
+        process_handle: u64,
+        base_address: u64,
+        byte_length: u64
+    ) -> i32
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine system_info(
+        info_words: @mutable [u64; 6]
+    )
+        reaches |virtual_memory|::OsPageMemory;
+}

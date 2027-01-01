@@ -1,0 +1,1215 @@
+use executable_installation/mapped_bytes.omg as mapped;
+use virtual_memory/virtual_memory.omg;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/collections/slice.omg as slices;
+use {omega}/language/core/cryptography/blake3_portable.omg as blake3;
+use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+
+// Hosted W^X executable installation lifecycle (`wiki/spec/build/executable_installation.md`).
+//
+// Enforces the strict linear placement progression:
+//   Writable -> Materialized -> Frozen -> Validated -> Installed -> (Retired -> Writable | Quarantined)
+//
+// Every public transition reaches only `|virtual_memory|::OsPageMemory` (zero
+// `Unsafe` reach required by callers) and returns the linear `CodePlacement`
+// intact on every failure so staged OS pages are never leaked.
+
+public data WriteXorExecuteMode [copy] {
+    case HardwareEnforced;
+    case ConventionOnly;
+    case Unsupported;
+}
+
+public data InstallationAudience [copy] {
+    case DormantOrLocal;
+    case FutureRemoteFetcher;
+    case ActiveExecutorReplacement;
+}
+
+public data CodePlacementPhase [copy] {
+    case Writable;
+    case Materialized;
+    case Frozen;
+    case Validated;
+    case Installed;
+    case Quarantined;
+}
+
+public data CodePlacementError [copy] {
+    case EmptyArtifact;
+    case ZeroEvidenceDigest;
+    case ZeroCapacity;
+    case FootprintExceedsCapacity;
+    case PlacementMismatch;
+    case InvalidPhase;
+    case FinalBytesDigestMismatch;
+    case UnsupportedWriteXorExecute;
+    case AudienceGateUnsatisfied;
+    case OsProtectionFailed;
+    case AllocationFailed;
+    case IncompleteDrainQuarantined;
+    case PlacementQuarantined;
+    case ActiveEntryPins;
+}
+
+public data Digest256 [copy] {
+    bytes: [u8; 32];
+}
+
+public data InstallationReport [copy] {
+    wx_mode: WriteXorExecuteMode;
+    audience: InstallationAudience;
+    local_installation_complete: bool8;
+    visibility_complete: bool8;
+    replacement_quiescence_proved: bool8;
+}
+
+public data RetirementFacts [copy] {
+    quiescent: bool8;
+    execute_removed: bool8;
+    write_restored: bool8;
+    provider_completed: bool8;
+}
+
+const PHASE_WRITABLE: u8 = 0u8;
+const PHASE_MATERIALIZED: u8 = 1u8;
+const PHASE_FROZEN: u8 = 2u8;
+const PHASE_VALIDATED: u8 = 3u8;
+const PHASE_INSTALLED: u8 = 4u8;
+const PHASE_QUARANTINED: u8 = 5u8;
+
+const WX_MODE_HARDWARE_ENFORCED: u8 = 0u8;
+const WX_MODE_CONVENTION_ONLY: u8 = 1u8;
+const WX_MODE_UNSUPPORTED: u8 = 2u8;
+
+// Sealed admitted-executable payload. Empty writer list and `Issuance::Only`
+// ensure callers can neither forge nor mutate an admitted artifact.
+public data AdmittedExecutableDescriptor {
+    placement_id: u64;
+    content_digest: [u8; 32];
+    evidence_digest: [u8; 32];
+    relocation_count: u32;
+    footprint_bytes: u64;
+}
+
+public domain AdmittedExecutableDescriptor::Admitted access AdmittedExecutableAccess;
+
+AdmittedExecutableAccess satisfies |layout|::AccessPolicy {
+    machine plan(
+        schema: |reflect|::TypeSchema
+    ) -> |layout|::AccessPlan
+        reaches none
+    {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(admit_executable_artifact)] });
+        |access|::allow_writers(@mutable plan, schema, []);
+        plan
+    }
+}
+
+public data AdmittedExecutable {
+    descriptor: AdmittedExecutableDescriptor in AdmittedExecutableDescriptor::Admitted;
+}
+
+public data AdmittedExecutableResult {
+    case Ok(artifact: AdmittedExecutable);
+    case Rejected(error: CodePlacementError);
+}
+
+// Sealed scalar-only OS placement custody record backing linear `CodePlacement`.
+// Keeping all fields scalar allows zero-overhead borrowed queries even when
+// inlined directly against a linear `CodePlacement` binding.
+public data CodePlacementCustody {
+    base: u64;
+    capacity_bytes: u64;
+    materialized_bytes: u64;
+    placement_id: u64;
+    phase_code: u8;
+    wx_mode_code: u8;
+    artifact_digest_word_0: u64;
+    artifact_digest_word_1: u64;
+    artifact_digest_word_2: u64;
+    artifact_digest_word_3: u64;
+    validated_digest_word_0: u64;
+    validated_digest_word_1: u64;
+    validated_digest_word_2: u64;
+    validated_digest_word_3: u64;
+    active_entry_pins: u64;
+}
+
+public domain CodePlacementCustody::Live access CodePlacementCustodyAccess;
+
+CodePlacementCustodyAccess satisfies |layout|::AccessPolicy {
+    machine plan(
+        schema: |reflect|::TypeSchema
+    ) -> |layout|::AccessPlan
+        reaches none
+    {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(
+            @schema,
+            |layout|::Issuance::Only {
+                routes: [
+                    |reflect|::callable(new_writable),
+                    |reflect|::callable(materialize),
+                    |reflect|::callable(freeze),
+                    |reflect|::callable(validate),
+                    |reflect|::callable(install),
+                    |reflect|::callable(pin_entry),
+                    |reflect|::callable(unpin_entry),
+                    |reflect|::callable(retire)
+                ]
+            }
+        );
+        |access|::allow_writers(@mutable plan, schema, []);
+        plan
+    }
+}
+
+public data CodePlacement [linear] {
+    custody: CodePlacementCustody in CodePlacementCustody::Live;
+}
+
+public data PlacementAllocationResult {
+    case Ok(placement: CodePlacement);
+    case Failed(error: CodePlacementError);
+}
+
+public data PlacementTransitionResult {
+    case Ok(placement: CodePlacement);
+    case Rejected(placement: CodePlacement, error: CodePlacementError);
+}
+
+public data PlacementRetirementResult {
+    case Retired(placement: CodePlacement);
+    case Quarantined(placement: CodePlacement, error: CodePlacementError);
+    case Rejected(placement: CodePlacement, error: CodePlacementError);
+}
+
+// Low-level allocation coordinate returned by platform `ExecutableMemoryHost`.
+public data HostPlacementAllocation [copy] {
+    base: u64;
+    mapped_capacity: u64;
+}
+
+// Platform W^X executable-memory host selected by `source/library/system/build.omg`.
+public boundary trait ExecutableMemoryHost {
+    machine wx_mode(
+    ) -> WriteXorExecuteMode
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine allocate_writable(
+        capacity_bytes: u64
+    ) -> HostPlacementAllocation
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine write_bytes(
+        base_address: u64,
+        capacity_bytes: u64,
+        image_bytes: @[u8]
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine freeze_readonly(
+        base_address: u64,
+        capacity_bytes: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine hash_frozen_bytes(
+        base_address: u64,
+        byte_length: u64
+    ) -> |mapped|::MappedHashResult
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine make_executable_and_sync_icache(
+        base_address: u64,
+        capacity_bytes: u64,
+        materialized_bytes: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine quarantine_no_access(
+        base_address: u64,
+        capacity_bytes: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine restore_writable(
+        base_address: u64,
+        capacity_bytes: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine release(
+        base_address: u64,
+        capacity_bytes: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory;
+}
+
+machine encode_wx_mode(
+    mode: WriteXorExecuteMode
+) -> u8
+    reaches none
+{
+    transition mode {
+        WriteXorExecuteMode::HardwareEnforced -> WX_MODE_HARDWARE_ENFORCED,
+        WriteXorExecuteMode::ConventionOnly -> WX_MODE_CONVENTION_ONLY,
+        WriteXorExecuteMode::Unsupported -> WX_MODE_UNSUPPORTED
+    }
+}
+
+machine decode_wx_mode(
+    encoded: u8
+) -> WriteXorExecuteMode
+    reaches none
+{
+    transition {
+        encoded == WX_MODE_HARDWARE_ENFORCED -> WriteXorExecuteMode::HardwareEnforced,
+        encoded == WX_MODE_CONVENTION_ONLY -> WriteXorExecuteMode::ConventionOnly,
+        _ -> WriteXorExecuteMode::Unsupported
+    }
+}
+
+machine decode_phase(
+    encoded: u8
+) -> CodePlacementPhase
+    reaches none
+{
+    transition {
+        encoded == PHASE_WRITABLE -> CodePlacementPhase::Writable,
+        encoded == PHASE_MATERIALIZED -> CodePlacementPhase::Materialized,
+        encoded == PHASE_FROZEN -> CodePlacementPhase::Frozen,
+        encoded == PHASE_VALIDATED -> CodePlacementPhase::Validated,
+        encoded == PHASE_INSTALLED -> CodePlacementPhase::Installed,
+        _ -> CodePlacementPhase::Quarantined
+    }
+}
+
+machine digest_word(
+    digest: @[u8; 32],
+    byte_offset: u64
+) -> u64
+    requires byte_offset <= 24u64
+    reaches none
+{
+    |byte_obs|::load_u64_le(@digest[..], byte_offset)
+}
+
+machine unpack_digest(
+    word_0: u64,
+    word_1: u64,
+    word_2: u64,
+    word_3: u64
+) -> [u8; 32]
+    reaches none
+{
+    mutable output: [u8; 32];
+    let slice_mut: @mutable [u8] = @mutable output[..];
+    |byte_obs|::store_u64_le(slice_mut, 0u64, word_0);
+    |byte_obs|::store_u64_le(slice_mut, 8u64, word_1);
+    |byte_obs|::store_u64_le(slice_mut, 16u64, word_2);
+    |byte_obs|::store_u64_le(slice_mut, 24u64, word_3);
+    output
+}
+
+public machine compute_digest(
+    bytes: @[u8]
+) -> [u8; 32]
+    reaches none
+{
+    |blake3|::hash_slice(bytes)
+}
+
+public machine compute_digest256(
+    bytes: @[u8]
+) -> Digest256
+    reaches none
+{
+    Digest256 { bytes: |blake3|::hash_slice(bytes) }
+}
+
+public machine digests_equal(
+    left: @[u8; 32],
+    right: @[u8; 32]
+) -> bool8
+    reaches none
+{
+    |slices|::bytes_equal(@left[..], @right[..])
+}
+
+machine zero_digest(
+) -> [u8; 32]
+    reaches none
+{
+    [
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8
+    ]
+}
+
+machine digest_is_zero(
+    digest: @[u8; 32]
+) -> bool8
+    reaches none
+{
+    let zero_bytes: [u8; 32] = zero_digest();
+    |slices|::bytes_equal(@digest[..], @zero_bytes[..])
+}
+
+machine wx_mode_is_supported(
+    mode: WriteXorExecuteMode
+) -> bool8
+    reaches none
+{
+    let supported: bool8 = match mode {
+        WriteXorExecuteMode::HardwareEnforced -> true,
+        WriteXorExecuteMode::ConventionOnly -> true,
+        WriteXorExecuteMode::Unsupported -> false
+    };
+    supported
+}
+
+machine wx_report_compatible(
+    host_mode: WriteXorExecuteMode,
+    reported_mode: WriteXorExecuteMode
+) -> bool8
+    reaches none
+{
+    let compatible: bool8 = match host_mode {
+        WriteXorExecuteMode::HardwareEnforced ->
+            match reported_mode {
+                WriteXorExecuteMode::HardwareEnforced -> true,
+                WriteXorExecuteMode::ConventionOnly -> true,
+                WriteXorExecuteMode::Unsupported -> false
+            },
+        WriteXorExecuteMode::ConventionOnly ->
+            match reported_mode {
+                WriteXorExecuteMode::HardwareEnforced -> false,
+                WriteXorExecuteMode::ConventionOnly -> true,
+                WriteXorExecuteMode::Unsupported -> false
+            },
+        WriteXorExecuteMode::Unsupported -> false
+    };
+    compatible
+}
+
+machine audience_gate_satisfied(
+    report: @InstallationReport
+) -> bool8
+    reaches none
+{
+    let satisfied: bool8 = match report.audience {
+        InstallationAudience::DormantOrLocal -> report.local_installation_complete,
+        InstallationAudience::FutureRemoteFetcher -> report.local_installation_complete && report.visibility_complete,
+        InstallationAudience::ActiveExecutorReplacement ->
+            report.local_installation_complete && report.visibility_complete && report.replacement_quiescence_proved
+    };
+    satisfied
+}
+
+public machine admit_executable_artifact(
+    placement_id: u64,
+    image_bytes: @[u8],
+    evidence_digest: [u8; 32],
+    relocation_count: u32
+) -> AdmittedExecutableResult
+    reaches none
+{
+    let outcome: AdmittedExecutableResult = match image_bytes.length == 0u64 {
+        true -> AdmittedExecutableResult::Rejected { error: CodePlacementError::EmptyArtifact },
+        false ->
+            match digest_is_zero(@evidence_digest) {
+                true -> AdmittedExecutableResult::Rejected { error: CodePlacementError::ZeroEvidenceDigest },
+                false -> {
+                    let content_digest: [u8; 32] = compute_digest(image_bytes);
+                    AdmittedExecutableResult::Ok {
+                        artifact: AdmittedExecutable {
+                            descriptor: AdmittedExecutableDescriptor {
+                                placement_id: placement_id,
+                                content_digest: content_digest,
+                                evidence_digest: evidence_digest,
+                                relocation_count: relocation_count,
+                                footprint_bytes: image_bytes.length
+                            } as + AdmittedExecutableDescriptor::Admitted
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+public machine new_writable(
+    placement_id: u64,
+    capacity_bytes: u64
+) -> PlacementAllocationResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: PlacementAllocationResult = match capacity_bytes == 0u64 {
+        true -> PlacementAllocationResult::Failed { error: CodePlacementError::ZeroCapacity },
+        false -> {
+            let host_wx_mode: WriteXorExecuteMode = ExecutableMemoryHost::wx_mode();
+            match wx_mode_is_supported(host_wx_mode) {
+                false -> PlacementAllocationResult::Failed { error: CodePlacementError::UnsupportedWriteXorExecute },
+                true -> {
+                    let allocated: HostPlacementAllocation = ExecutableMemoryHost::allocate_writable(capacity_bytes);
+                    match allocated.base == 0u64 || allocated.mapped_capacity < capacity_bytes || allocated.base > 18446744073709551615u64 - allocated.mapped_capacity {
+                        true -> {
+                            match allocated.base != 0u64 && allocated.mapped_capacity > 0u64 {
+                                true -> {
+                                    _ = ExecutableMemoryHost::release(allocated.base, allocated.mapped_capacity);
+                                },
+                                false -> {}
+                            };
+                            PlacementAllocationResult::Failed { error: CodePlacementError::AllocationFailed }
+                        },
+                        false ->
+                            PlacementAllocationResult::Ok {
+                                placement: CodePlacement {
+                                    custody: CodePlacementCustody {
+                                        base: allocated.base,
+                                        capacity_bytes: allocated.mapped_capacity,
+                                        materialized_bytes: 0u64,
+                                        placement_id: placement_id,
+                                        phase_code: PHASE_WRITABLE,
+                                        wx_mode_code: encode_wx_mode(host_wx_mode),
+                                        artifact_digest_word_0: 0u64,
+                                        artifact_digest_word_1: 0u64,
+                                        artifact_digest_word_2: 0u64,
+                                        artifact_digest_word_3: 0u64,
+                                        validated_digest_word_0: 0u64,
+                                        validated_digest_word_1: 0u64,
+                                        validated_digest_word_2: 0u64,
+                                        validated_digest_word_3: 0u64,
+                                        active_entry_pins: 0u64
+                                    } as + CodePlacementCustody::Live
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    };
+    move outcome
+}
+
+public machine materialize(
+    placement: CodePlacement,
+    artifact: @AdmittedExecutable,
+    image_bytes: @[u8]
+) -> PlacementTransitionResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let current_phase: CodePlacementPhase = decode_phase(placement.custody.phase_code);
+    let outcome: PlacementTransitionResult = match current_phase {
+        CodePlacementPhase::Quarantined -> PlacementTransitionResult::Rejected {
+                placement: move placement,
+                error: CodePlacementError::PlacementQuarantined
+            },
+        CodePlacementPhase::Materialized -> PlacementTransitionResult::Rejected {
+                placement: move placement,
+                error: CodePlacementError::InvalidPhase
+            },
+        CodePlacementPhase::Frozen -> PlacementTransitionResult::Rejected {
+                placement: move placement,
+                error: CodePlacementError::InvalidPhase
+            },
+        CodePlacementPhase::Validated -> PlacementTransitionResult::Rejected {
+                placement: move placement,
+                error: CodePlacementError::InvalidPhase
+            },
+        CodePlacementPhase::Installed -> PlacementTransitionResult::Rejected {
+                placement: move placement,
+                error: CodePlacementError::InvalidPhase
+            },
+        CodePlacementPhase::Writable ->
+            match placement.custody.placement_id != artifact.descriptor.placement_id {
+                true -> PlacementTransitionResult::Rejected {
+                        placement: move placement,
+                        error: CodePlacementError::PlacementMismatch
+                    },
+                false ->
+                    match image_bytes.length == 0u64 {
+                        true -> PlacementTransitionResult::Rejected {
+                                placement: move placement,
+                                error: CodePlacementError::EmptyArtifact
+                            },
+                        false ->
+                            match image_bytes.length != artifact.descriptor.footprint_bytes || image_bytes.length > placement.custody.capacity_bytes {
+                                true -> PlacementTransitionResult::Rejected {
+                                        placement: move placement,
+                                        error: CodePlacementError::FootprintExceedsCapacity
+                                    },
+                                false -> {
+                                    let observed_content_digest: [u8; 32] = compute_digest(image_bytes);
+                                    let expected_content_digest: [u8; 32] = artifact.descriptor.content_digest;
+                                    match digests_equal(@observed_content_digest, @expected_content_digest) {
+                                        false ->
+                                            PlacementTransitionResult::Rejected {
+                                                placement: move placement,
+                                                error: CodePlacementError::FinalBytesDigestMismatch
+                                            },
+                                        true -> {
+                                            let base_address: u64 = placement.custody.base;
+                                            let capacity_bytes: u64 = placement.custody.capacity_bytes;
+                                            match ExecutableMemoryHost::write_bytes(base_address, capacity_bytes, image_bytes) {
+                                                false ->
+                                                    PlacementTransitionResult::Rejected {
+                                                        placement: move placement,
+                                                        error: CodePlacementError::OsProtectionFailed
+                                                    },
+                                                true -> {
+                                                    let { custody } = move placement;
+                                                    PlacementTransitionResult::Ok {
+                                                        placement: CodePlacement {
+                                                            custody: CodePlacementCustody {
+                                                                base: custody.base,
+                                                                capacity_bytes: custody.capacity_bytes,
+                                                                materialized_bytes: image_bytes.length,
+                                                                placement_id: custody.placement_id,
+                                                                phase_code: PHASE_MATERIALIZED,
+                                                                wx_mode_code: custody.wx_mode_code,
+                                                                artifact_digest_word_0: digest_word(@expected_content_digest, 0u64),
+                                                                artifact_digest_word_1: digest_word(@expected_content_digest, 8u64),
+                                                                artifact_digest_word_2: digest_word(@expected_content_digest, 16u64),
+                                                                artifact_digest_word_3: digest_word(@expected_content_digest, 24u64),
+                                                                validated_digest_word_0: 0u64,
+                                                                validated_digest_word_1: 0u64,
+                                                                validated_digest_word_2: 0u64,
+                                                                validated_digest_word_3: 0u64,
+                                                                active_entry_pins: 0u64
+                                                            } as + CodePlacementCustody::Live
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+    };
+    move outcome
+}
+
+public machine freeze(
+    placement: CodePlacement
+) -> PlacementTransitionResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let current_phase: CodePlacementPhase = decode_phase(placement.custody.phase_code);
+    let outcome: PlacementTransitionResult = match current_phase {
+        CodePlacementPhase::Quarantined -> PlacementTransitionResult::Rejected {
+                placement: move placement,
+                error: CodePlacementError::PlacementQuarantined
+            },
+        CodePlacementPhase::Writable -> PlacementTransitionResult::Rejected {
+                placement: move placement,
+                error: CodePlacementError::InvalidPhase
+            },
+        CodePlacementPhase::Frozen -> PlacementTransitionResult::Rejected {
+                placement: move placement,
+                error: CodePlacementError::InvalidPhase
+            },
+        CodePlacementPhase::Validated -> PlacementTransitionResult::Rejected {
+                placement: move placement,
+                error: CodePlacementError::InvalidPhase
+            },
+        CodePlacementPhase::Installed -> PlacementTransitionResult::Rejected {
+                placement: move placement,
+                error: CodePlacementError::InvalidPhase
+            },
+        CodePlacementPhase::Materialized -> {
+            let base_address: u64 = placement.custody.base;
+            let capacity_bytes: u64 = placement.custody.capacity_bytes;
+            match ExecutableMemoryHost::freeze_readonly(base_address, capacity_bytes) {
+                false -> PlacementTransitionResult::Rejected {
+                        placement: move placement,
+                        error: CodePlacementError::OsProtectionFailed
+                    },
+                true -> {
+                    let { custody } = move placement;
+                    PlacementTransitionResult::Ok {
+                        placement: CodePlacement {
+                            custody: CodePlacementCustody {
+                                base: custody.base,
+                                capacity_bytes: custody.capacity_bytes,
+                                materialized_bytes: custody.materialized_bytes,
+                                placement_id: custody.placement_id,
+                                phase_code: PHASE_FROZEN,
+                                wx_mode_code: custody.wx_mode_code,
+                                artifact_digest_word_0: custody.artifact_digest_word_0,
+                                artifact_digest_word_1: custody.artifact_digest_word_1,
+                                artifact_digest_word_2: custody.artifact_digest_word_2,
+                                artifact_digest_word_3: custody.artifact_digest_word_3,
+                                validated_digest_word_0: 0u64,
+                                validated_digest_word_1: 0u64,
+                                validated_digest_word_2: 0u64,
+                                validated_digest_word_3: 0u64,
+                                active_entry_pins: 0u64
+                            } as + CodePlacementCustody::Live
+                        }
+                    }
+                }
+            }
+        }
+    };
+    move outcome
+}
+
+public machine validate(
+    placement: CodePlacement,
+    expected_final_digest: [u8; 32]
+) -> PlacementTransitionResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let current_phase: CodePlacementPhase = decode_phase(placement.custody.phase_code);
+    let outcome: PlacementTransitionResult = match current_phase {
+        CodePlacementPhase::Quarantined -> PlacementTransitionResult::Rejected {
+                placement: move placement,
+                error: CodePlacementError::PlacementQuarantined
+            },
+        CodePlacementPhase::Writable -> PlacementTransitionResult::Rejected {
+                placement: move placement,
+                error: CodePlacementError::InvalidPhase
+            },
+        CodePlacementPhase::Materialized -> PlacementTransitionResult::Rejected {
+                placement: move placement,
+                error: CodePlacementError::InvalidPhase
+            },
+        CodePlacementPhase::Validated -> PlacementTransitionResult::Rejected {
+                placement: move placement,
+                error: CodePlacementError::InvalidPhase
+            },
+        CodePlacementPhase::Installed -> PlacementTransitionResult::Rejected {
+                placement: move placement,
+                error: CodePlacementError::InvalidPhase
+            },
+        CodePlacementPhase::Frozen ->
+            match digest_is_zero(@expected_final_digest) {
+                true -> PlacementTransitionResult::Rejected {
+                        placement: move placement,
+                        error: CodePlacementError::FinalBytesDigestMismatch
+                    },
+                false -> {
+                    let base_address: u64 = placement.custody.base;
+                    let byte_length: u64 = placement.custody.materialized_bytes;
+                    match byte_length == 0u64 || byte_length > placement.custody.capacity_bytes {
+                        true -> PlacementTransitionResult::Rejected {
+                                placement: move placement,
+                                error: CodePlacementError::FootprintExceedsCapacity
+                            },
+                        false ->
+                            match ExecutableMemoryHost::hash_frozen_bytes(base_address, byte_length) {
+                                |mapped|::MappedHashResult::Failed ->
+                                    PlacementTransitionResult::Rejected {
+                                        placement: move placement,
+                                        error: CodePlacementError::OsProtectionFailed
+                                    },
+                                |mapped|::MappedHashResult::Ok { digest as observed_digest } ->
+                                    match digests_equal(@observed_digest, @expected_final_digest) {
+                                        false ->
+                                            PlacementTransitionResult::Rejected {
+                                                placement: move placement,
+                                                error: CodePlacementError::FinalBytesDigestMismatch
+                                            },
+                                        true -> {
+                                            let { custody } = move placement;
+                                            PlacementTransitionResult::Ok {
+                                                placement: CodePlacement {
+                                                    custody: CodePlacementCustody {
+                                                        base: custody.base,
+                                                        capacity_bytes: custody.capacity_bytes,
+                                                        materialized_bytes: custody.materialized_bytes,
+                                                        placement_id: custody.placement_id,
+                                                        phase_code: PHASE_VALIDATED,
+                                                        wx_mode_code: custody.wx_mode_code,
+                                                        artifact_digest_word_0: custody.artifact_digest_word_0,
+                                                        artifact_digest_word_1: custody.artifact_digest_word_1,
+                                                        artifact_digest_word_2: custody.artifact_digest_word_2,
+                                                        artifact_digest_word_3: custody.artifact_digest_word_3,
+                                                        validated_digest_word_0: digest_word(@observed_digest, 0u64),
+                                                        validated_digest_word_1: digest_word(@observed_digest, 8u64),
+                                                        validated_digest_word_2: digest_word(@observed_digest, 16u64),
+                                                        validated_digest_word_3: digest_word(@observed_digest, 24u64),
+                                                        active_entry_pins: 0u64
+                                                    } as + CodePlacementCustody::Live
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+    };
+    move outcome
+}
+
+public machine install(
+    placement: CodePlacement,
+    report: InstallationReport
+) -> PlacementTransitionResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let current_phase: CodePlacementPhase = decode_phase(placement.custody.phase_code);
+    let outcome: PlacementTransitionResult = match current_phase {
+        CodePlacementPhase::Quarantined -> PlacementTransitionResult::Rejected {
+                placement: move placement,
+                error: CodePlacementError::PlacementQuarantined
+            },
+        CodePlacementPhase::Writable -> PlacementTransitionResult::Rejected {
+                placement: move placement,
+                error: CodePlacementError::InvalidPhase
+            },
+        CodePlacementPhase::Materialized -> PlacementTransitionResult::Rejected {
+                placement: move placement,
+                error: CodePlacementError::InvalidPhase
+            },
+        CodePlacementPhase::Frozen -> PlacementTransitionResult::Rejected {
+                placement: move placement,
+                error: CodePlacementError::InvalidPhase
+            },
+        CodePlacementPhase::Installed -> PlacementTransitionResult::Rejected {
+                placement: move placement,
+                error: CodePlacementError::InvalidPhase
+            },
+        CodePlacementPhase::Validated ->
+            match wx_report_compatible(decode_wx_mode(placement.custody.wx_mode_code), report.wx_mode) {
+                false -> PlacementTransitionResult::Rejected {
+                        placement: move placement,
+                        error: CodePlacementError::UnsupportedWriteXorExecute
+                    },
+                true ->
+                    match audience_gate_satisfied(@report) {
+                        false -> PlacementTransitionResult::Rejected {
+                                placement: move placement,
+                                error: CodePlacementError::AudienceGateUnsatisfied
+                            },
+                        true -> {
+                            let base_address: u64 = placement.custody.base;
+                            let capacity_bytes: u64 = placement.custody.capacity_bytes;
+                            let materialized_bytes: u64 = placement.custody.materialized_bytes;
+                            match ExecutableMemoryHost::make_executable_and_sync_icache(base_address, capacity_bytes, materialized_bytes) {
+                                false -> PlacementTransitionResult::Rejected {
+                                        placement: move placement,
+                                        error: CodePlacementError::OsProtectionFailed
+                                    },
+                                true -> {
+                                    let { custody } = move placement;
+                                    PlacementTransitionResult::Ok {
+                                        placement: CodePlacement {
+                                            custody: CodePlacementCustody {
+                                                base: custody.base,
+                                                capacity_bytes: custody.capacity_bytes,
+                                                materialized_bytes: custody.materialized_bytes,
+                                                placement_id: custody.placement_id,
+                                                phase_code: PHASE_INSTALLED,
+                                                wx_mode_code: custody.wx_mode_code,
+                                                artifact_digest_word_0: custody.artifact_digest_word_0,
+                                                artifact_digest_word_1: custody.artifact_digest_word_1,
+                                                artifact_digest_word_2: custody.artifact_digest_word_2,
+                                                artifact_digest_word_3: custody.artifact_digest_word_3,
+                                                validated_digest_word_0: custody.validated_digest_word_0,
+                                                validated_digest_word_1: custody.validated_digest_word_1,
+                                                validated_digest_word_2: custody.validated_digest_word_2,
+                                                validated_digest_word_3: custody.validated_digest_word_3,
+                                                active_entry_pins: 0u64
+                                            } as + CodePlacementCustody::Live
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    };
+    move outcome
+}
+
+public machine pin_entry(
+    placement: CodePlacement
+) -> PlacementTransitionResult
+    reaches none
+{
+    let current_phase: CodePlacementPhase = decode_phase(placement.custody.phase_code);
+    let outcome: PlacementTransitionResult = match current_phase {
+        CodePlacementPhase::Quarantined -> PlacementTransitionResult::Rejected {
+                placement: move placement,
+                error: CodePlacementError::PlacementQuarantined
+            },
+        CodePlacementPhase::Writable -> PlacementTransitionResult::Rejected {
+                placement: move placement,
+                error: CodePlacementError::InvalidPhase
+            },
+        CodePlacementPhase::Materialized -> PlacementTransitionResult::Rejected {
+                placement: move placement,
+                error: CodePlacementError::InvalidPhase
+            },
+        CodePlacementPhase::Frozen -> PlacementTransitionResult::Rejected {
+                placement: move placement,
+                error: CodePlacementError::InvalidPhase
+            },
+        CodePlacementPhase::Validated -> PlacementTransitionResult::Rejected {
+                placement: move placement,
+                error: CodePlacementError::InvalidPhase
+            },
+        CodePlacementPhase::Installed ->
+            match placement.custody.active_entry_pins < 18446744073709551615u64 {
+                false -> PlacementTransitionResult::Rejected {
+                        placement: move placement,
+                        error: CodePlacementError::ActiveEntryPins
+                    },
+                true -> {
+                    let { custody } = move placement;
+                    PlacementTransitionResult::Ok {
+                        placement: CodePlacement {
+                            custody: CodePlacementCustody {
+                                base: custody.base,
+                                capacity_bytes: custody.capacity_bytes,
+                                materialized_bytes: custody.materialized_bytes,
+                                placement_id: custody.placement_id,
+                                phase_code: PHASE_INSTALLED,
+                                wx_mode_code: custody.wx_mode_code,
+                                artifact_digest_word_0: custody.artifact_digest_word_0,
+                                artifact_digest_word_1: custody.artifact_digest_word_1,
+                                artifact_digest_word_2: custody.artifact_digest_word_2,
+                                artifact_digest_word_3: custody.artifact_digest_word_3,
+                                validated_digest_word_0: custody.validated_digest_word_0,
+                                validated_digest_word_1: custody.validated_digest_word_1,
+                                validated_digest_word_2: custody.validated_digest_word_2,
+                                validated_digest_word_3: custody.validated_digest_word_3,
+                                active_entry_pins: custody.active_entry_pins + 1u64
+                            } as + CodePlacementCustody::Live
+                        }
+                    }
+                }
+            }
+    };
+    move outcome
+}
+
+public machine unpin_entry(
+    placement: CodePlacement
+) -> PlacementTransitionResult
+    reaches none
+{
+    let current_phase: CodePlacementPhase = decode_phase(placement.custody.phase_code);
+    let outcome: PlacementTransitionResult = match current_phase {
+        CodePlacementPhase::Quarantined -> PlacementTransitionResult::Rejected {
+                placement: move placement,
+                error: CodePlacementError::PlacementQuarantined
+            },
+        CodePlacementPhase::Writable -> PlacementTransitionResult::Rejected {
+                placement: move placement,
+                error: CodePlacementError::InvalidPhase
+            },
+        CodePlacementPhase::Materialized -> PlacementTransitionResult::Rejected {
+                placement: move placement,
+                error: CodePlacementError::InvalidPhase
+            },
+        CodePlacementPhase::Frozen -> PlacementTransitionResult::Rejected {
+                placement: move placement,
+                error: CodePlacementError::InvalidPhase
+            },
+        CodePlacementPhase::Validated -> PlacementTransitionResult::Rejected {
+                placement: move placement,
+                error: CodePlacementError::InvalidPhase
+            },
+        CodePlacementPhase::Installed ->
+            match placement.custody.active_entry_pins > 0u64 {
+                false -> PlacementTransitionResult::Rejected {
+                        placement: move placement,
+                        error: CodePlacementError::InvalidPhase
+                    },
+                true -> {
+                    let { custody } = move placement;
+                    PlacementTransitionResult::Ok {
+                        placement: CodePlacement {
+                            custody: CodePlacementCustody {
+                                base: custody.base,
+                                capacity_bytes: custody.capacity_bytes,
+                                materialized_bytes: custody.materialized_bytes,
+                                placement_id: custody.placement_id,
+                                phase_code: PHASE_INSTALLED,
+                                wx_mode_code: custody.wx_mode_code,
+                                artifact_digest_word_0: custody.artifact_digest_word_0,
+                                artifact_digest_word_1: custody.artifact_digest_word_1,
+                                artifact_digest_word_2: custody.artifact_digest_word_2,
+                                artifact_digest_word_3: custody.artifact_digest_word_3,
+                                validated_digest_word_0: custody.validated_digest_word_0,
+                                validated_digest_word_1: custody.validated_digest_word_1,
+                                validated_digest_word_2: custody.validated_digest_word_2,
+                                validated_digest_word_3: custody.validated_digest_word_3,
+                                active_entry_pins: custody.active_entry_pins - 1u64
+                            } as + CodePlacementCustody::Live
+                        }
+                    }
+                }
+            }
+    };
+    move outcome
+}
+
+public machine retire(
+    placement: CodePlacement,
+    facts: RetirementFacts
+) -> PlacementRetirementResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let current_phase: CodePlacementPhase = decode_phase(placement.custody.phase_code);
+    let outcome: PlacementRetirementResult = match current_phase {
+        CodePlacementPhase::Quarantined -> PlacementRetirementResult::Rejected {
+                placement: move placement,
+                error: CodePlacementError::PlacementQuarantined
+            },
+        CodePlacementPhase::Writable -> PlacementRetirementResult::Rejected {
+                placement: move placement,
+                error: CodePlacementError::InvalidPhase
+            },
+        CodePlacementPhase::Materialized -> PlacementRetirementResult::Rejected {
+                placement: move placement,
+                error: CodePlacementError::InvalidPhase
+            },
+        CodePlacementPhase::Frozen -> PlacementRetirementResult::Rejected {
+                placement: move placement,
+                error: CodePlacementError::InvalidPhase
+            },
+        CodePlacementPhase::Validated -> PlacementRetirementResult::Rejected {
+                placement: move placement,
+                error: CodePlacementError::InvalidPhase
+            },
+        CodePlacementPhase::Installed -> {
+            let has_active_pins: bool8 = placement.custody.active_entry_pins > 0u64;
+            let all_facts_proved: bool8 = facts.quiescent && facts.execute_removed && facts.write_restored && facts.provider_completed;
+            let base_address: u64 = placement.custody.base;
+            let capacity_bytes: u64 = placement.custody.capacity_bytes;
+            match has_active_pins || !all_facts_proved {
+                true -> {
+                    _ = ExecutableMemoryHost::quarantine_no_access(base_address, capacity_bytes);
+                    let quarantine_error: CodePlacementError = match has_active_pins {
+                        true -> CodePlacementError::ActiveEntryPins,
+                        false -> CodePlacementError::IncompleteDrainQuarantined
+                    };
+                    let { custody } = move placement;
+                    PlacementRetirementResult::Quarantined {
+                        placement: CodePlacement {
+                            custody: CodePlacementCustody {
+                                base: custody.base,
+                                capacity_bytes: custody.capacity_bytes,
+                                materialized_bytes: custody.materialized_bytes,
+                                placement_id: custody.placement_id,
+                                phase_code: PHASE_QUARANTINED,
+                                wx_mode_code: custody.wx_mode_code,
+                                artifact_digest_word_0: custody.artifact_digest_word_0,
+                                artifact_digest_word_1: custody.artifact_digest_word_1,
+                                artifact_digest_word_2: custody.artifact_digest_word_2,
+                                artifact_digest_word_3: custody.artifact_digest_word_3,
+                                validated_digest_word_0: custody.validated_digest_word_0,
+                                validated_digest_word_1: custody.validated_digest_word_1,
+                                validated_digest_word_2: custody.validated_digest_word_2,
+                                validated_digest_word_3: custody.validated_digest_word_3,
+                                active_entry_pins: custody.active_entry_pins
+                            } as + CodePlacementCustody::Live
+                        },
+                        error: quarantine_error
+                    }
+                },
+                false ->
+                    match ExecutableMemoryHost::restore_writable(base_address, capacity_bytes) {
+                        false -> {
+                            _ = ExecutableMemoryHost::quarantine_no_access(base_address, capacity_bytes);
+                            let { custody } = move placement;
+                            PlacementRetirementResult::Quarantined {
+                                placement: CodePlacement {
+                                    custody: CodePlacementCustody {
+                                        base: custody.base,
+                                        capacity_bytes: custody.capacity_bytes,
+                                        materialized_bytes: custody.materialized_bytes,
+                                        placement_id: custody.placement_id,
+                                        phase_code: PHASE_QUARANTINED,
+                                        wx_mode_code: custody.wx_mode_code,
+                                        artifact_digest_word_0: custody.artifact_digest_word_0,
+                                        artifact_digest_word_1: custody.artifact_digest_word_1,
+                                        artifact_digest_word_2: custody.artifact_digest_word_2,
+                                        artifact_digest_word_3: custody.artifact_digest_word_3,
+                                        validated_digest_word_0: custody.validated_digest_word_0,
+                                        validated_digest_word_1: custody.validated_digest_word_1,
+                                        validated_digest_word_2: custody.validated_digest_word_2,
+                                        validated_digest_word_3: custody.validated_digest_word_3,
+                                        active_entry_pins: custody.active_entry_pins
+                                    } as + CodePlacementCustody::Live
+                                },
+                                error: CodePlacementError::OsProtectionFailed
+                            }
+                        },
+                        true -> {
+                            let { custody } = move placement;
+                            PlacementRetirementResult::Retired {
+                                placement: CodePlacement {
+                                    custody: CodePlacementCustody {
+                                        base: custody.base,
+                                        capacity_bytes: custody.capacity_bytes,
+                                        materialized_bytes: 0u64,
+                                        placement_id: custody.placement_id,
+                                        phase_code: PHASE_WRITABLE,
+                                        wx_mode_code: custody.wx_mode_code,
+                                        artifact_digest_word_0: 0u64,
+                                        artifact_digest_word_1: 0u64,
+                                        artifact_digest_word_2: 0u64,
+                                        artifact_digest_word_3: 0u64,
+                                        validated_digest_word_0: 0u64,
+                                        validated_digest_word_1: 0u64,
+                                        validated_digest_word_2: 0u64,
+                                        validated_digest_word_3: 0u64,
+                                        active_entry_pins: 0u64
+                                    } as + CodePlacementCustody::Live
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    move outcome
+}
+
+// Consumes `CodePlacement` and unmaps its OS backing. If called on an
+// `Installed` placement with live entry pins, quarantines the mapping to
+// no-access rather than unmapping live code and returns `false`.
+public machine release(
+    placement: CodePlacement
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { custody } = move placement;
+    let current_phase: CodePlacementPhase = decode_phase(custody.phase_code);
+    let released: bool8 = match current_phase {
+        CodePlacementPhase::Installed ->
+            match custody.active_entry_pins > 0u64 {
+                true -> {
+                    _ = ExecutableMemoryHost::quarantine_no_access(custody.base, custody.capacity_bytes);
+                    false
+                },
+                false -> ExecutableMemoryHost::release(custody.base, custody.capacity_bytes)
+            },
+        CodePlacementPhase::Writable -> ExecutableMemoryHost::release(custody.base, custody.capacity_bytes),
+        CodePlacementPhase::Materialized -> ExecutableMemoryHost::release(custody.base, custody.capacity_bytes),
+        CodePlacementPhase::Frozen -> ExecutableMemoryHost::release(custody.base, custody.capacity_bytes),
+        CodePlacementPhase::Validated -> ExecutableMemoryHost::release(custody.base, custody.capacity_bytes),
+        CodePlacementPhase::Quarantined -> ExecutableMemoryHost::release(custody.base, custody.capacity_bytes)
+    };
+    released
+}
+
+public machine phase(
+    placement: @CodePlacement
+) -> CodePlacementPhase
+    reaches none
+{
+    decode_phase(placement.custody.phase_code)
+}
+
+public machine capacity_bytes(
+    placement: @CodePlacement
+) -> u64
+    reaches none
+{
+    placement.custody.capacity_bytes
+}
+
+public machine materialized_bytes(
+    placement: @CodePlacement
+) -> u64
+    reaches none
+{
+    placement.custody.materialized_bytes
+}
+
+public machine wx_mode(
+    placement: @CodePlacement
+) -> WriteXorExecuteMode
+    reaches none
+{
+    decode_wx_mode(placement.custody.wx_mode_code)
+}
+
+public machine active_entry_pins(
+    placement: @CodePlacement
+) -> u64
+    reaches none
+{
+    placement.custody.active_entry_pins
+}
+
+public machine entry_base_address(
+    placement: @CodePlacement
+) -> u64
+    reaches none
+{
+    placement.custody.base
+}
+
+public machine placement_id(
+    placement: @CodePlacement
+) -> u64
+    reaches none
+{
+    placement.custody.placement_id
+}
+
+public machine validated_digest(
+    placement: @CodePlacement
+) -> [u8; 32]
+    reaches none
+{
+    unpack_digest(
+        placement.custody.validated_digest_word_0,
+        placement.custody.validated_digest_word_1,
+        placement.custody.validated_digest_word_2,
+        placement.custody.validated_digest_word_3
+    )
+}
+
+public machine artifact_placement_id(
+    artifact: @AdmittedExecutable
+) -> u64
+    reaches none
+{
+    artifact.descriptor.placement_id
+}
+
+public machine artifact_content_digest(
+    artifact: @AdmittedExecutable
+) -> [u8; 32]
+    reaches none
+{
+    artifact.descriptor.content_digest
+}
+
+public machine artifact_evidence_digest(
+    artifact: @AdmittedExecutable
+) -> [u8; 32]
+    reaches none
+{
+    artifact.descriptor.evidence_digest
+}
+
+public machine artifact_relocation_count(
+    artifact: @AdmittedExecutable
+) -> u32
+    reaches none
+{
+    artifact.descriptor.relocation_count
+}
+
+public machine artifact_footprint_bytes(
+    artifact: @AdmittedExecutable
+) -> u64
+    reaches none
+{
+    artifact.descriptor.footprint_bytes
+}
