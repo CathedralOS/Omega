@@ -336,7 +336,11 @@ impl ReviewedProduct {
         let published = &self.completed.exclusions;
         authored.len() == published.len()
             && (authored.is_empty()
-                || matches!(self.completed.deployments.as_slice(), [selected] if selected.as_ref() == target))
+                || self
+                    .completed
+                    .deployments
+                    .iter()
+                    .any(|selected| selected.as_ref() == target))
             && authored.iter().zip(published).all(|(request, retained)| {
                 publication::publish_side_table_behavior_exclusion(request) == *retained
             })

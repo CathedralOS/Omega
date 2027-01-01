@@ -820,13 +820,16 @@ public machine test_boundary_applications_provider_families_and_callback_reach()
         }
     ];
 
+    let ok_interrupts: [|policy_and_preparations|::InstalledInterruptRegistrationEntry; 1] = [|policy_and_preparations|::InstalledInterruptRegistrationEntry { installer_machine_reviewed: true, installer_operation_matches: true, installer_is_static_interrupt_install: true, registrar_boundary_matches_service: true, all_services_reviewed: true, identities_present: true, slot_commitment_nonzero: true, slot_encoding_nonempty: true, callbacks_nonempty_and_reviewed: true, has_interrupt_authority_reach: true }];
+
     // Positive twin: matched provider instances, projected realizations/families,
-    // symbolic & closed demands, and native + checked-provider callbacks admit cleanly.
+    // symbolic & closed demands, reviewed installed interrupts, and native +
+    // checked-provider callbacks admit cleanly.
     expect(|policy_and_preparations|::validate_module_authority_inventory_v82(
         @ok_instances[..],
         @ok_candidates[..],
         @ok_demands[..],
-        false,
+        @ok_interrupts[..],
         @empty_external[..],
         false,
         false,
@@ -840,7 +843,7 @@ public machine test_boundary_applications_provider_families_and_callback_reach()
         @bad_instances[..],
         @ok_candidates[..],
         @ok_demands[..],
-        false,
+        @ok_interrupts[..],
         @empty_external[..],
         false,
         false,
@@ -854,7 +857,7 @@ public machine test_boundary_applications_provider_families_and_callback_reach()
         @ok_instances[..],
         @ok_candidates[..],
         @bad_demands[..],
-        false,
+        @ok_interrupts[..],
         @empty_external[..],
         false,
         false,
@@ -868,7 +871,7 @@ public machine test_boundary_applications_provider_families_and_callback_reach()
         @ok_instances[..],
         @ok_candidates[..],
         @ok_demands[..],
-        false,
+        @ok_interrupts[..],
         @empty_external[..],
         false,
         false,
@@ -876,19 +879,83 @@ public machine test_boundary_applications_provider_families_and_callback_reach()
         false
     ) == |policy_and_preparations|::MODULE_INVENTORY_REFUSED_BOUNDARY_AUTHORITY);
 
-    // Arm 15 & wire compatibility demands remain strictly fail-closed.
+    // Negative twins 4 & 5 (Arm 15): installed interrupt with unreviewed callback
+    // body or missing InterruptEntry/InterruptControl reach -> refused.
+    let bad_interrupt_callback: [|policy_and_preparations|::InstalledInterruptRegistrationEntry; 1] = [|policy_and_preparations|::InstalledInterruptRegistrationEntry { installer_machine_reviewed: true, installer_operation_matches: true, installer_is_static_interrupt_install: true, registrar_boundary_matches_service: true, all_services_reviewed: true, identities_present: true, slot_commitment_nonzero: true, slot_encoding_nonempty: true, callbacks_nonempty_and_reviewed: false, has_interrupt_authority_reach: true }];
     expect(|policy_and_preparations|::validate_module_authority_inventory_v82(
         @ok_instances[..],
         @ok_candidates[..],
         @ok_demands[..],
-        true,
+        @bad_interrupt_callback[..],
         @empty_external[..],
         false,
         false,
         @ok_callbacks[..],
         false
     ) == |policy_and_preparations|::MODULE_INVENTORY_REFUSED_BOUNDARY_AUTHORITY);
+    let bad_interrupt_reach: [|policy_and_preparations|::InstalledInterruptRegistrationEntry; 1] = [|policy_and_preparations|::InstalledInterruptRegistrationEntry { installer_machine_reviewed: true, installer_operation_matches: true, installer_is_static_interrupt_install: true, registrar_boundary_matches_service: true, all_services_reviewed: true, identities_present: true, slot_commitment_nonzero: true, slot_encoding_nonempty: true, callbacks_nonempty_and_reviewed: true, has_interrupt_authority_reach: false }];
+    expect(|policy_and_preparations|::validate_module_authority_inventory_v82(
+        @ok_instances[..],
+        @ok_candidates[..],
+        @ok_demands[..],
+        @bad_interrupt_reach[..],
+        @empty_external[..],
+        false,
+        false,
+        @ok_callbacks[..],
+        false
+    ) == |policy_and_preparations|::MODULE_INVENTORY_REFUSED_BOUNDARY_AUTHORITY);
+
+    // Wire compatibility demands remain strictly fail-closed for Track #17 Wave 17B.
     expect(!|policy_and_preparations|::validate_build_config_inventory(false, true, false, false));
+
+    // Arms 5, 6, 7, 8 positive & negative twins.
+    expect(|policy_and_preparations|::is_covered_behavior_exclusion(|policy_and_preparations|::BehaviorExclusionRetentionEntry {
+        is_service_exclusion: true,
+        has_unique_boundary_declaration: true,
+        in_selected_source_file: true,
+        all_reviewed_instances_match_declaration: true,
+        has_duplicate_unapplied_service: false
+    }));
+    expect(!|policy_and_preparations|::is_covered_behavior_exclusion(|policy_and_preparations|::BehaviorExclusionRetentionEntry {
+        is_service_exclusion: true,
+        has_unique_boundary_declaration: false,
+        in_selected_source_file: true,
+        all_reviewed_instances_match_declaration: true,
+        has_duplicate_unapplied_service: false
+    }));
+    expect(|policy_and_preparations|::is_covered_native_export_machine(|policy_and_preparations|::NativeExportMachineRetentionEntry {
+        resolves_to_non_bodyless_non_boundary_machine: true,
+        has_lowered_body: true,
+        all_lowered_bodies_reviewed: true
+    }));
+    expect(!|policy_and_preparations|::is_covered_native_export_machine(|policy_and_preparations|::NativeExportMachineRetentionEntry {
+        resolves_to_non_bodyless_non_boundary_machine: true,
+        has_lowered_body: true,
+        all_lowered_bodies_reviewed: false
+    }));
+    expect(|policy_and_preparations|::is_covered_native_export_constant(|policy_and_preparations|::NativeExportConstantRetentionEntry {
+        resolves_to_const_item: true,
+        in_selected_source_file: true
+    }));
+    expect(!|policy_and_preparations|::is_covered_native_export_constant(|policy_and_preparations|::NativeExportConstantRetentionEntry {
+        resolves_to_const_item: false,
+        in_selected_source_file: true
+    }));
+    expect(|policy_and_preparations|::is_covered_unused_native_binding(|policy_and_preparations|::UnusedNativeBindingRetentionEntry {
+        is_import_syscall_or_function_field: true,
+        locator_valid: true,
+        unbound_count_matches_static_parameters: true,
+        source_occurrence_nonzero: true,
+        evaluation_nonzero: true
+    }));
+    expect(!|policy_and_preparations|::is_covered_unused_native_binding(|policy_and_preparations|::UnusedNativeBindingRetentionEntry {
+        is_import_syscall_or_function_field: true,
+        locator_valid: false,
+        unbound_count_matches_static_parameters: true,
+        source_occurrence_nonzero: true,
+        evaluation_nonzero: true
+    }));
 
     // Arm 17 positive & negative twins: resolved indirect calls and contractual
     // static-callback-parameter deferred reach admit; genuinely unresolved

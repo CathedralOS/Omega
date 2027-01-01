@@ -2065,11 +2065,126 @@ public machine is_admitted_indirect_call(
     entry.caller_reviewed && entry.all_selected_targets_reviewed && (entry.targets_resolved || entry.bounded_by_declared_static_callback_parameter)
 }
 
+public data InstalledInterruptRegistrationEntry [copy] {
+    installer_machine_reviewed: bool8;
+    installer_operation_matches: bool8;
+    installer_is_static_interrupt_install: bool8;
+    registrar_boundary_matches_service: bool8;
+    all_services_reviewed: bool8;
+    identities_present: bool8;
+    slot_commitment_nonzero: bool8;
+    slot_encoding_nonempty: bool8;
+    callbacks_nonempty_and_reviewed: bool8;
+    has_interrupt_authority_reach: bool8;
+}
+
+public data BehaviorExclusionRetentionEntry [copy] {
+    is_service_exclusion: bool8;
+    has_unique_boundary_declaration: bool8;
+    in_selected_source_file: bool8;
+    all_reviewed_instances_match_declaration: bool8;
+    has_duplicate_unapplied_service: bool8;
+}
+
+public data NativeExportMachineRetentionEntry [copy] {
+    resolves_to_non_bodyless_non_boundary_machine: bool8;
+    has_lowered_body: bool8;
+    all_lowered_bodies_reviewed: bool8;
+}
+
+public data NativeExportConstantRetentionEntry [copy] {
+    resolves_to_const_item: bool8;
+    in_selected_source_file: bool8;
+}
+
+public data UnusedNativeBindingRetentionEntry [copy] {
+    is_import_syscall_or_function_field: bool8;
+    locator_valid: bool8;
+    unbound_count_matches_static_parameters: bool8;
+    source_occurrence_nonzero: bool8;
+    evaluation_nonzero: bool8;
+}
+
+public machine is_retained_installed_interrupt_registration(
+    entry: InstalledInterruptRegistrationEntry
+) -> bool8
+    reaches none
+{
+    entry.installer_machine_reviewed && entry.installer_operation_matches && entry.installer_is_static_interrupt_install && entry.registrar_boundary_matches_service
+        && entry.all_services_reviewed && entry.identities_present && entry.slot_commitment_nonzero && entry.slot_encoding_nonempty && entry.callbacks_nonempty_and_reviewed
+        && entry.has_interrupt_authority_reach
+}
+
+public machine has_unretained_installed_interrupts(
+    entries: @[InstalledInterruptRegistrationEntry]
+) -> bool8
+    reaches none
+{
+    scan(entries, 0u64)
+
+    machine scan(
+        rows: @[InstalledInterruptRegistrationEntry],
+        index: u64
+    ) -> bool8
+        reaches none
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match index < rows.length {
+            false -> false,
+            true ->
+                match is_retained_installed_interrupt_registration(rows[index]) {
+                    true -> scan(rows, index + 1u64),
+                    false -> true
+                }
+        };
+        outcome
+    }
+}
+
+public machine is_covered_behavior_exclusion(
+    entry: BehaviorExclusionRetentionEntry
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match !entry.is_service_exclusion {
+        true -> true,
+        false ->
+            entry.has_unique_boundary_declaration && entry.in_selected_source_file && entry.all_reviewed_instances_match_declaration && !entry.has_duplicate_unapplied_service
+    };
+    outcome
+}
+
+public machine is_covered_native_export_machine(
+    entry: NativeExportMachineRetentionEntry
+) -> bool8
+    reaches none
+{
+    entry.resolves_to_non_bodyless_non_boundary_machine && entry.has_lowered_body && entry.all_lowered_bodies_reviewed
+}
+
+public machine is_covered_native_export_constant(
+    entry: NativeExportConstantRetentionEntry
+) -> bool8
+    reaches none
+{
+    entry.resolves_to_const_item && entry.in_selected_source_file
+}
+
+public machine is_covered_unused_native_binding(
+    entry: UnusedNativeBindingRetentionEntry
+) -> bool8
+    reaches none
+{
+    entry.is_import_syscall_or_function_field && entry.locator_valid && entry.unbound_count_matches_static_parameters && entry.source_occurrence_nonzero
+        && entry.evaluation_nonzero
+}
+
 public machine validate_module_authority_inventory_v82(
     provider_instance_requirements: @[ProviderInstanceRequirementEntry],
     boundary_application_candidates: @[BoundaryApplicationCandidateEntry],
     boundary_application_demands: @[BoundaryApplicationDemandEntry],
-    has_interrupt_registrations: bool8,
+    installed_interrupts: @[InstalledInterruptRegistrationEntry],
     external_providers: @[ExternalProviderRetentionEntry],
     target_is_wasm: bool8,
     target_is_fixed_image: bool8,
@@ -2081,13 +2196,14 @@ public machine validate_module_authority_inventory_v82(
     let unmatched_instances: bool8 = has_unmatched_provider_instance_requirements(provider_instance_requirements);
     let unprojected_candidates: bool8 = has_unprojected_boundary_application_candidates(boundary_application_candidates);
     let unprojected_demands: bool8 = has_unprojected_boundary_application_demands(boundary_application_demands);
+    let unretained_interrupts: bool8 = has_unretained_installed_interrupts(installed_interrupts);
     let unretained_external: bool8 = has_unretained_external_provider_entries(external_providers, target_is_wasm, target_is_fixed_image);
     let unretained_callbacks: bool8 = has_unretained_callback_application_entries(callback_applications);
     validate_module_authority_inventory(
         unmatched_instances,
         unprojected_candidates,
         unprojected_demands,
-        has_interrupt_registrations,
+        unretained_interrupts,
         unretained_external,
         unretained_callbacks,
         has_service_register_access

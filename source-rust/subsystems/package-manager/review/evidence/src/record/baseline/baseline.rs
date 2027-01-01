@@ -467,13 +467,19 @@ impl PackagePolicyNativeBinding {
                     names.sort_unstable();
                     names.windows(2).any(|pair| pair[0] == pair[1])
                 };
-                if !matches!(self.binding, PackagePolicyProviderBinding::Import { .. })
-                    || !self.method.calling.is_empty()
+                if !matches!(
+                    self.binding,
+                    PackagePolicyProviderBinding::Import { .. }
+                        | PackagePolicyProviderBinding::Syscall {
+                            evaluated: Some(_),
+                            ..
+                        }
+                        | PackagePolicyProviderBinding::FunctionField { .. }
+                ) || !self.method.calling.is_empty()
                     || !self
                         .method
                         .requirement
                         .matches_callable_declaration(declaration)
-                    || unbound_parameters.is_empty()
                     || unbound_parameters.len() != self.method.signature.static_parameters.len()
                     || invalid_unbound_parameters
                     || *source_occurrence == [0; 32]

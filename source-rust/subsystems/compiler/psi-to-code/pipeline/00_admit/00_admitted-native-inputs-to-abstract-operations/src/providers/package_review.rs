@@ -67,14 +67,9 @@ pub(super) fn prepare(
                     &mut identities,
                 )
                 .map_err(|reason| unavailable(&reason))?;
-                let build_providers::plans::EvaluatedNativeBinding::Import(import) = binding else {
-                    return Err(unavailable(
-                        "the unused generic import's normalized locator",
-                    ));
-                };
-                Ok((materialization, import))
+                Ok((materialization, binding))
             })
-            .collect::<Result<_, _>>()?;
+            .collect::<Result<_, Vec<Diagnostic>>>()?;
         let calling = plan_calling(&normalized);
         Ok(ReviewedNativeBindings {
             identities: identities.build(),
@@ -270,7 +265,7 @@ pub struct ReviewedNativeBindings {
     pub rows: Vec<ReviewedNativeBinding>,
     pub unused_generic_imports: Vec<(
         NativeBindingMaterialization,
-        build_providers::plans::EvaluatedForeignImport,
+        build_providers::plans::EvaluatedNativeBinding,
     )>,
     pub calling: Result<Vec<calling_conventions::BoundaryCallingApplication>, Vec<Diagnostic>>,
 }

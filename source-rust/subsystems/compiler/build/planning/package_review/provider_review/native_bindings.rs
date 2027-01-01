@@ -16,7 +16,7 @@ use super::{
     calling,
 };
 use build_model::receipts::NativeBindingMaterialization;
-use build_providers::plans::{EvaluatedForeignImport, EvaluatedNativeBinding, ProviderBinding};
+use build_providers::plans::{EvaluatedNativeBinding, ProviderBinding};
 use calling_conventions::{
     BoundaryCallingApplication, BoundaryNativeParameterOrigin, BoundaryNativeParameterShape,
     BoundaryOpaqueRepresentationMovementRole,
@@ -376,9 +376,9 @@ pub(in crate::planning::package_review) fn project(
     }
 
     let mut covered_unused_generic_count = 0usize;
-    for (materialization, import) in &reviewed_bindings.unused_generic_imports {
-        if let Some(binding) = project_unused_generic_import(context, materialization, import)? {
-            projected_bindings.push(binding);
+    for (materialization, binding) in &reviewed_bindings.unused_generic_imports {
+        if let Some(projected) = project_unused_native_binding(context, materialization, binding)? {
+            projected_bindings.push(projected);
         }
         covered_unused_generic_count += 1;
     }
@@ -428,7 +428,7 @@ fn resolve_boundary_requirement<'a>(
     let Item::Trait(trait_def) = ast.root_item(handle) else {
         return Err(incomplete());
     };
-    if !trait_def.is_boundary || !trait_def.lifetime_parameters.is_empty() {
+    if !trait_def.is_boundary {
         return Err(incomplete());
     }
     let trait_file =
@@ -557,9 +557,17 @@ fn build_native_service_method_and_calling(
             canonical: canonical_arg,
         });
     }
+    let schema_lifetime_parameter_count =
+        u32::try_from(trait_def.lifetime_parameters.len()).map_err(|_| incomplete())?;
+    let schema_lifetime_arguments: Vec<u32> = (0..schema_lifetime_parameter_count).collect();
+    let mut combined_lifetimes = Vec::with_capacity(
+        trait_def.lifetime_parameters.len() + signature.lifetime_parameters.len(),
+    );
+    combined_lifetimes.extend_from_slice(&trait_def.lifetime_parameters);
+    combined_lifetimes.extend_from_slice(&signature.lifetime_parameters);
     let mut lifetimes = super::providers::ProviderRegions {
-        names: &signature.lifetime_parameters,
-        count: signature.lifetime_parameters.len(),
+        names: &combined_lifetimes,
+        count: combined_lifetimes.len(),
     };
     let mut parameters = Vec::with_capacity(source_parameters.len());
     let mut semantic_parameters = Vec::with_capacity(source_parameters.len());
@@ -908,19 +916,24 @@ fn build_native_service_method_and_calling(
         } else {
             static_parameters
         };
+    let requirement_lifetime_parameter_count = u32::try_from(
+        lifetimes
+            .count
+            .saturating_sub(trait_def.lifetime_parameters.len()),
+    )
+    .map_err(|_| incomplete())?;
     let calling_plan = PackagePolicyCallingPlan {
         abi,
         boundary_trait: schema_declaration.clone(),
         boundary_arguments: Vec::new(),
-        boundary_lifetime_parameter_count: 0,
-        boundary_lifetime_arguments: Vec::new(),
+        boundary_lifetime_parameter_count: schema_lifetime_parameter_count,
+        boundary_lifetime_arguments: schema_lifetime_arguments.clone(),
         application_lifetime_parameter_count: 0,
         requirement: requirement_identity.clone(),
         requirement_trait: schema_declaration.clone(),
         requirement_arguments: requirement_arguments.clone(),
         requirement_lifetime_arguments: Vec::new(),
-        requirement_lifetime_parameter_count: u32::try_from(lifetimes.count)
-            .map_err(|_| incomplete())?,
+        requirement_lifetime_parameter_count,
         static_parameters: calling_static_parameters.clone(),
         target: representation_target,
         shape_graph,
@@ -977,13 +990,12 @@ fn build_native_service_method_and_calling(
         requirement: requirement_identity.clone(),
         signature: PackagePolicyServiceSignature {
             schema_arguments: Vec::new(),
-            schema_lifetime_parameter_count: 0,
-            schema_lifetime_arguments: Vec::new(),
+            schema_lifetime_parameter_count,
+            schema_lifetime_arguments,
             application_lifetime_parameter_count: 0,
             requirement_arguments,
             requirement_lifetime_arguments: Vec::new(),
-            requirement_lifetime_parameter_count: u32::try_from(lifetimes.count)
-                .map_err(|_| incomplete())?,
+            requirement_lifetime_parameter_count,
             static_parameters: calling_static_parameters,
             parameters,
             result,
@@ -1290,10 +1302,10 @@ fn canonical_closed_calling_application_key(
     ))
 }
 
-fn project_unused_generic_import(
+fn project_unused_native_binding(
     context: super::providers::ProviderReviewContext<'_>,
     materialization: &NativeBindingMaterialization,
-    import: &EvaluatedForeignImport,
+    binding: &EvaluatedNativeBinding,
 ) -> Result<Option<PackagePolicyNativeBinding>, Vec<Diagnostic>> {
     let super::providers::ProviderReviewContext {
         declarations,
@@ -1495,9 +1507,6 @@ fn project_unused_generic_import(
     let (Some(signature), None) = (signature_matches.next(), signature_matches.next()) else {
         return Err(incomplete());
     };
-    if trait_def.type_parameters.is_empty() && signature.type_parameters.is_empty() {
-        return Err(incomplete());
-    }
 
     let method_name = signature.name.as_str(ast).to_owned();
     let mut requirement_identity = schema_declaration.clone();
@@ -1525,9 +1534,17 @@ fn project_unused_generic_import(
         sig_params: signature_type_parameters,
         const_substitutions: &[],
     };
+    let schema_lifetime_parameter_count =
+        u32::try_from(trait_def.lifetime_parameters.len()).map_err(|_| incomplete())?;
+    let schema_lifetime_arguments: Vec<u32> = (0..schema_lifetime_parameter_count).collect();
+    let mut combined_lifetimes = Vec::with_capacity(
+        trait_def.lifetime_parameters.len() + signature.lifetime_parameters.len(),
+    );
+    combined_lifetimes.extend_from_slice(&trait_def.lifetime_parameters);
+    combined_lifetimes.extend_from_slice(&signature.lifetime_parameters);
     let mut lifetimes = super::providers::ProviderRegions {
-        names: &signature.lifetime_parameters,
-        count: signature.lifetime_parameters.len(),
+        names: &combined_lifetimes,
+        count: combined_lifetimes.len(),
     };
     let source_parameters = ast.items.state_parameters(signature.parameters);
     let mut parameters = Vec::with_capacity(source_parameters.len());
@@ -1569,8 +1586,9 @@ fn project_unused_generic_import(
         (None, None)
     };
 
-    let static_parameters = signature_type_parameters
+    let static_parameters = trait_type_parameters
         .iter()
+        .chain(signature_type_parameters.iter())
         .map(|parameter| {
             super::super::traits::project_static_type_parameter(
                 declarations,
@@ -1606,6 +1624,12 @@ fn project_unused_generic_import(
         &parameter_type_identities,
         result_type_identity.as_deref(),
     )?;
+    let requirement_lifetime_parameter_count = u32::try_from(
+        lifetimes
+            .count
+            .saturating_sub(trait_def.lifetime_parameters.len()),
+    )
+    .map_err(|_| incomplete())?;
     let service_method = PackagePolicyServiceMethod {
         completion: terminal_psi::BoundaryCompletion::default(),
         name: method_name,
@@ -1613,13 +1637,12 @@ fn project_unused_generic_import(
         requirement: requirement_identity,
         signature: PackagePolicyServiceSignature {
             schema_arguments: Vec::new(),
-            schema_lifetime_parameter_count: 0,
-            schema_lifetime_arguments: Vec::new(),
+            schema_lifetime_parameter_count,
+            schema_lifetime_arguments,
             application_lifetime_parameter_count: 0,
             requirement_arguments: Vec::new(),
             requirement_lifetime_arguments: Vec::new(),
-            requirement_lifetime_parameter_count: u32::try_from(lifetimes.count)
-                .map_err(|_| incomplete())?,
+            requirement_lifetime_parameter_count,
             static_parameters,
             parameters,
             result,
@@ -1652,22 +1675,19 @@ fn project_unused_generic_import(
     };
 
     let producer = producer_from_materialization(materialization, build_identity, package)?;
-    let projected_binding = evaluated_provider_binding(
-        &EvaluatedNativeBinding::Import(import.clone()),
-        producer,
-        target,
-    )?;
+    let projected_binding = evaluated_provider_binding(binding, producer, target)?;
 
     Ok(Some(PackagePolicyNativeBinding {
         application: PackagePolicyNativeApplication::UnusedGeneric {
             declaration,
-            unbound_parameters: signature_type_parameters
+            unbound_parameters: trait_type_parameters
                 .iter()
+                .chain(signature_type_parameters.iter())
                 .map(|parameter| parameter.name.as_str(ast).to_owned())
                 .collect(),
             custom_calling_policy,
             source_occurrence: materialization.source_occurrence_digest,
-            evaluation: import.receipt().identity_digest(),
+            evaluation: binding.receipt().identity_digest(),
         },
         method: service_method,
         binding: projected_binding,
