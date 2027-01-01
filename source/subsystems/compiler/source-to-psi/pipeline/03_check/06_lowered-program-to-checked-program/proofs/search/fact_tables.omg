@@ -2999,7 +2999,7 @@ machine fingerprint_prop(
         kind == |arena|::PROP_NODE_CONJUNCTION || kind == |arena|::PROP_NODE_DISJUNCTION -> fingerprint_word(seed, node.b as u64),
         kind == |arena|::PROP_NODE_CASE -> {
             let subject: |arena|::CaseSubjectLookup = |arena|::symbolic_arena_get_case_subject(storage, node.a);
-            let case_hash: u64 = fingerprint_word(seed, |terms|::combine(node.b, node.aux));
+            let case_hash: u64 = fingerprint_word(fingerprint_word(seed, subject.row.version as u64), |terms|::combine(node.b, node.aux));
             fingerprint_word(fingerprint_word(case_hash, subject.row.root_place), subject.row.path_len as u64)
         },
         kind == |arena|::PROP_NODE_FLOAT_FIELDS || kind == |arena|::PROP_NODE_FLOAT_SCALARS ->

@@ -33,10 +33,10 @@ their declared order. Recursive terms are encoded as flat tables whose entries
 refer only to earlier entries, so nesting depth is unbounded: only the encoded
 size and count limits stated for each section bound a term.
 
-### Flat tables in format 339
+### Flat tables in format 340
 
 Repeated structural rows and proof terms occupy most of a large artifact.
-Format 339 stores six independent tables after the magic and little-endian
+Format 340 stores six independent tables after the magic and little-endian
 `u16` format and vocabulary markers. It retains `ScalarType` tag `6`
 (`UnsizedBoolean`) so bare `bool` retains its unsized computational identity
 distinct from every explicitly sized `bool<N>` through publication, alongside
@@ -1245,7 +1245,7 @@ integer math and content operands are their own encodings inside the row.
 | 9 | ContentConservation | content algebra + content term + content term |
 | 10 | Disjunction | `u32` disjunct count + one proposition per disjunct |
 | 11 | IeeeFloatComparison | IEEE float comparison kind + IEEE float format + canonical structural field + canonical structural field |
-| 13 | StructuralCaseMembership | canonical structural field + case id |
+| 13 | StructuralCaseMembership | content place version + canonical structural field + case id |
 | 14 | IntegerMathEqual | integer math term + integer math term |
 | 15 | IntegerMathLessThan | integer math term + integer math term |
 | 16 | IntegerMathLessOrEqual | integer math term + integer math term |
@@ -1937,7 +1937,7 @@ contributes range clauses to the operation's index obligation.
 
 Module bytes start with `PSITERM\0`, the `u16` format and vocabulary
 markers (see [Section identities](#section-identities)), then
-[six packed tables](#flat-tables-in-format-339). The declarations table
+[six packed tables](#flat-tables-in-format-340). The declarations table
 begins with a Boolean presence flag and, when present, the entry callable.
 The entry callable uses its ordinary machine-or-boundary tag and identifier
 encoding. An absent default entry requires empty root-service reach; it does
@@ -2095,7 +2095,7 @@ Older markers are rejected before their payload is read.
 | 58 | per-value packages | counted schemas, counted openings, counted operation sites (`DECLARATIONS`) |
 | 59 | assembly linear disposals | counted `(machine_id, parameter_id)` rows (`PROOFS`) |
 
-Format 339 partitions these tables across the six-table flat header (`IDENTITIES`, `DECLARATIONS`, `PROOFS`, plus `MACHINES`, `BLOCKS`, and `OPERATIONS` for machines). Legacy dynamic dispatch was retired at marker 319 and has no wire table.
+Format 340 partitions these tables across the six-table flat header (`IDENTITIES`, `DECLARATIONS`, `PROOFS`, plus `MACHINES`, `BLOCKS`, and `OPERATIONS` for machines). Legacy dynamic dispatch was retired at marker 319 and has no wire table.
 
 A schema holds its public record storage ID and a counted list of abstract
 storage type IDs in hidden-parameter order. Schemas are sorted by record ID.
@@ -2694,7 +2694,7 @@ record whose geometry remains target dependent uses structural shape tag `13`,
 a nonzero layout-application `u32`, and its counted structural fields. It has
 no packed or host-selected geometry in the portable artifact.
 
-A record's or sum's invariant must survive its chosen physical layout. In Format 339,
+A record's or sum's invariant must survive its chosen physical layout. In Format 340,
 structural shape tags `1` (packed record), `3` (sum), `10` (authored record), `13` (target
 layout record), `14` (access view), `15` (accessor), and `22` (pending sum) unconditionally
 carry their counted `requires` clauses as canonical propositions in authored order immediately
@@ -4069,7 +4069,7 @@ proof kernel.
 
 ### Modular proof ledger
 
-Format 339 permits one optional trailing Section 6 after the last declared
+Format 340 permits one optional trailing Section 6 after the last declared
 section of a marker 5 artifact. The six packed semantic tables, program
 fingerprint, manifest and execution authority are unchanged. By default
 `--emit-psi` includes the ledger. With `--omit-proof-certificates`, the file
@@ -4275,7 +4275,7 @@ outside this codec.
 <!-- envelope-markers -->
 | Envelope | Magic | `u16` marker | Vocabulary field |
 | --- | --- | --- | --- |
-| semantic module | `PSITERM\0` | 339 | yes |
+| semantic module | `PSITERM\0` | 340 | yes |
 | canonical artifact | `PSIART\0\0` | 5 | no |
 | operation evidence | `PSIOEVD\0` | 3 | yes |
 | debug map | `PSIDBG\0\0` | 1 | yes |

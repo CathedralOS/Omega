@@ -3105,10 +3105,28 @@ machine write_proposition_row(
             }
         },
         tag_result.value == 13u8 -> {
-            |format_primitives|::write_slice(cursor, output_bytes, "StructuralCaseMembership { subject: ");
-            write_canonical_structural_field_debug(cursor, output_bytes, reader, bytes, false);
-            write_operand_id(cursor, output_bytes, reader, bytes, ", case: StructuralCaseId(");
-            |format_primitives|::write_slice(cursor, output_bytes, " }");
+            let version_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+            match version_result.status == |codec|::CODEC_OK && (version_result.value == 1u8 || version_result.value == 2u8) {
+                false -> {
+                    cursor.ok = false;
+                },
+                true -> {
+                    let prefix: @[u8] = match version_result.value == 2u8 {
+                        true -> "StructuralCaseMembership { subject: ",
+                        false -> "StructuralCaseMembership { subject: Entry("
+                    };
+                    |format_primitives|::write_slice(cursor, output_bytes, prefix);
+                    write_canonical_structural_field_debug(cursor, output_bytes, reader, bytes, false);
+                    match version_result.value == 1u8 {
+                        true -> {
+                            |format_primitives|::write_slice(cursor, output_bytes, ")");
+                        },
+                        false -> {}
+                    };
+                    write_operand_id(cursor, output_bytes, reader, bytes, ", case: StructuralCaseId(");
+                    |format_primitives|::write_slice(cursor, output_bytes, " }");
+                }
+            };
         },
         tag_result.value == 14u8 || tag_result.value == 15u8 || tag_result.value == 16u8 -> {
             let name: @[u8] = match tag_result.value {

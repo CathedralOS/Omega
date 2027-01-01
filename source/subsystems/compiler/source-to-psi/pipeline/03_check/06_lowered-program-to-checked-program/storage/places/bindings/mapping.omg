@@ -415,7 +415,7 @@ public machine case_predicate(
     let subject: |sa|::CaseSubjectLookup = |sa|::symbolic_arena_get_case_subject(context.source, node.a);
     let root: u64 = subject.row.root_place;
     let actual: |args|::PlaceActual = |args|::input(@context.bindings, context.site, root);
-    let point: u64 = |args|::point(context.site, actual, |sa|::PROP_NODE_CASE, |st|::PLACE_VERSION_CURRENT);
+    let point: u64 = |args|::point(context.site, actual, |sa|::PROP_NODE_CASE, subject.row.version);
     let exact: u32 = |args|::project(context.source, @context.bindings, actual, subject.row.path_start, subject.row.path_len);
     let case_id: u64 = |terms|::words(node.b, node.aux);
     let translated: u64 = |args|::translated(@context.bindings, actual, exact, |places|::SEG_CASE, case_id);
@@ -429,7 +429,7 @@ public machine case_predicate(
             let unchanged: u32 = match start <= end && end <= path.length {
                 true ->
                     match |base|::valid_path(@path[start..end], 0u64) {
-                        true -> |sa|::symbolic_arena_intern_case_subject(arena, root, @path[start..end]),
+                        true -> |sa|::symbolic_arena_intern_case_subject_versioned(arena, subject.row.version, root, @path[start..end]),
                         false -> 0u32
                     },
                 false -> 0u32

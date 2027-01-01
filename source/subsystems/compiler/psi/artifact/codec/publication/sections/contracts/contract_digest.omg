@@ -2492,8 +2492,10 @@ machine skip_prop_row(
                     count.status == |decl_err|::CODEC_OK && skip_u32_handles(reader, bytes, count.value)
                 },
                 row_tag == |decl_props|::IMPLICATION -> skip_u32_handles(reader, bytes, 2u64),
-                row_tag == |decl_props|::CASE_MEMBERSHIP ->
-                    skip_canonical_field_stream(reader, bytes) && |decl_wire|::read_id(reader, bytes).status == |decl_err|::CODEC_OK,
+                row_tag == |decl_props|::CASE_MEMBERSHIP -> {
+                    let version: |decl_wire|::ReadU8Result = |decl_wire|::read_u8(reader, bytes);
+                    valid_field_version(@version) && skip_canonical_field_stream(reader, bytes) && |decl_wire|::read_id(reader, bytes).status == |decl_err|::CODEC_OK
+                },
                 row_tag == 24u8 || row_tag == 26u8 || row_tag == 27u8 -> |decl_wire|::read_u32(reader, bytes).status == |decl_err|::CODEC_OK,
                 row_tag == 25u8 ->
                     |decl_wire|::read_id(reader, bytes).status == |decl_err|::CODEC_OK && |decl_wire|::read_id(reader, bytes).status == |decl_err|::CODEC_OK
@@ -2805,11 +2807,13 @@ machine emit_prop_row_prefix(
                             }
                         },
                         row_tag == |decl_props|::CASE_MEMBERSHIP -> {
+                            let version: |decl_wire|::ReadU8Result = |decl_wire|::read_u8(@mutable row_reader, table_bytes);
                             let root_res: |decl_wire|::ReadU64Result = |decl_wire|::read_id(@mutable row_reader, table_bytes);
-                            match root_res.status != |decl_err|::CODEC_OK {
+                            match !valid_field_version(@version) || root_res.status != |decl_err|::CODEC_OK {
                                 true -> RowChildrenInfo { .. },
                                 false -> {
                                     |digest|::dde_byte(enc, 11u8);
+                                    dh_u64(enc, (version.value -| 1u8) as u64);
                                     dh_u64(enc, root_res.value);
                                     let path_ok: bool8 = encode_portable_canonical_path(input, scratch, enc, @mutable row_reader, table_bytes);
                                     let case_res: |decl_wire|::ReadU64Result = match path_ok {

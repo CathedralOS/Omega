@@ -116,7 +116,8 @@ pub(crate) const MAGIC: &[u8; 8] = b"PSITERM\0";
 // Marker 336 omits absent parameter lists in block headers.
 // Marker 337 adds ScalarType tag 6 (`UnsizedBoolean`) so bare `bool` stays distinct from sized `bool<N>`.
 // Marker 339 stores direct package coordinates by owner handle.
-pub const FORMAT_MARKER: u32 = 339;
+// Marker 340 adds a content place version byte to StructuralCaseMembership (proposition tag 13).
+pub const FORMAT_MARKER: u32 = 340;
 // The PSITERM header reserves two bytes before the vocabulary marker.
 pub(crate) const WIRE_FORMAT_MARKER: u16 = {
     assert!(FORMAT_MARKER <= u16::MAX as u32);

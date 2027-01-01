@@ -196,6 +196,7 @@ impl crate::Bindings for TheoremSubjects<'_, '_, '_> {
 
     fn case(
         &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
         case: StructuralCaseId,
@@ -207,7 +208,7 @@ impl crate::Bindings for TheoremSubjects<'_, '_, '_> {
             ))
         })?;
         if self.is_formal(actual) {
-            return crate::Bindings::case(&mut self.held, actual, path, case);
+            return crate::Bindings::case(&mut self.held, version, actual, path, case);
         }
         let place = self.established(actual, path)?;
         self.held
@@ -988,6 +989,7 @@ impl crate::Bindings for AtCall<'_, '_> {
 
     fn case(
         &mut self,
+        _version: semantic_vocabulary::ContentPlaceVersion,
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
         case: StructuralCaseId,

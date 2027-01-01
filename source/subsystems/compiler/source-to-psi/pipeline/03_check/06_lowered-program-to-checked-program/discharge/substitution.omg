@@ -212,6 +212,7 @@ public data BytePredBindingRow [copy] {
 }
 
 public data CaseBindingRow [copy] {
+    version: u8;
     root_place: u64;
     path_start: u32;
     path_len: u32;
@@ -687,6 +688,7 @@ public machine subst_bindings_add_extent(
 
 public machine subst_bindings_add_case(
     bindings: @mutable SubstBindings,
+    version: u8,
     root_place: u64,
     path_segments: @[|sa|::PathSegmentRow],
     case_id: u64,
@@ -697,7 +699,7 @@ public machine subst_bindings_add_case(
 {
     let start: u64 = bindings.path_pool.length;
     let valid_answer: bool8 = answer_kind <= CASE_ANSWER_REWRITTEN && (answer_kind != CASE_ANSWER_REWRITTEN || rewritten_subject_id != |sa|::SYMBOLIC_NONE);
-    let outcome: bool8 = match valid_answer && start <= 2147483646u64 && path_segments.length <= 2147483646u64 - start {
+    let outcome: bool8 = match version <= |st|::PLACE_VERSION_CURRENT && valid_answer && start <= 2147483646u64 && path_segments.length <= 2147483646u64 - start {
         false -> false,
         true -> {
             let copied: bool8 = match path_segments.length == 0u64 {
@@ -713,6 +715,7 @@ public machine subst_bindings_add_case(
                     match |dynamic_buffer|::push_in_place::<CaseBindingRow>(
                             @mutable bindings.case_bindings,
                             CaseBindingRow {
+                                version: version,
                                 root_place: root_place,
                                 path_start: start as u32,
                                 path_len: path_segments.length as u32,
@@ -2492,14 +2495,8 @@ machine resolve_case_binding(
                 },
             true -> {
                 let row: CaseBindingRow = rows[entry_index];
-                let matched: bool8 = row.root_place == subject.root_place && row.case_id == case_id && row.path_len == subject.path_len && path_ranges_equal(
-                    bind_paths,
-                    row.path_start as u64,
-                    arena_paths,
-                    subject.path_start as u64,
-                    subject.path_len as u64,
-                    0u64
-                );
+                let matched: bool8 = row.version == subject.version && row.root_place == subject.root_place && row.case_id == case_id && row.path_len == subject.path_len
+                    && path_ranges_equal(bind_paths, row.path_start as u64, arena_paths, subject.path_start as u64, subject.path_len as u64, 0u64);
                 match matched {
                     true ->
                         match row.answer_kind == CASE_ANSWER_UNDECIDED {

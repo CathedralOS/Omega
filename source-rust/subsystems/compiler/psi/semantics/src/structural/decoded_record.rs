@@ -117,6 +117,7 @@ impl<Row, Literal: FnMut(&Row) -> Option<ScalarTerm>> ClauseBindings
 
     fn case(
         &mut self,
+        _: ContentPlaceVersion,
         _: PlaceId,
         _: &[CanonicalStructuralPathSegment],
         _: StructuralCaseId,

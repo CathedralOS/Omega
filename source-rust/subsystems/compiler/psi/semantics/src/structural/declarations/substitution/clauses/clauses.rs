@@ -286,6 +286,7 @@ pub trait ClauseBindings {
     /// gives that sum's case at a storage boundary.
     fn case(
         &mut self,
+        _version: ContentPlaceVersion,
         _root: PlaceId,
         _path: &[CanonicalStructuralPathSegment],
         _case: StructuralCaseId,
@@ -299,11 +300,13 @@ pub trait ClauseBindings {
     /// names are being changed within the same machine.
     fn case_predicate(
         &mut self,
+        version: ContentPlaceVersion,
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
         case: StructuralCaseId,
     ) -> Result<Proposition, Self::Error> {
-        self.case(root, path, case).map(CaseAnswer::proposition)
+        self.case(version, root, path, case)
+            .map(CaseAnswer::proposition)
     }
 
     /// Actual call imports must rejoin a projection to the current owner's
@@ -531,13 +534,16 @@ pub fn substitute_callback_ensures(
         }
         fn case_predicate(
             &mut self,
+            version: ContentPlaceVersion,
             root: PlaceId,
             path: &[CanonicalStructuralPathSegment],
             case: StructuralCaseId,
         ) -> Result<Proposition, Self::Error> {
             let (root, path) = self.resolve_static_subject(root, path)?;
             Ok(Proposition::StructuralCaseMembership {
-                subject: semantic_vocabulary::StructuralCaseSubject::new(root, path),
+                subject: semantic_vocabulary::StructuralCaseSubject::with_version(
+                    version, root, path,
+                ),
                 case,
             })
         }
@@ -824,7 +830,7 @@ pub fn substitute_clause_with_computation_names<Error: From<&'static str>>(
             }
         }
         Proposition::StructuralCaseMembership { subject, case } => {
-            bindings.case_predicate(subject.root(), subject.path(), *case)?
+            bindings.case_predicate(subject.version(), subject.root(), subject.path(), *case)?
         }
         Proposition::Implication {
             premise,

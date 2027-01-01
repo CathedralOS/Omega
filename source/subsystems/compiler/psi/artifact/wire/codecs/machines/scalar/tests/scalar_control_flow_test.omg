@@ -1461,21 +1461,28 @@ public machine test_forwarded_clauses_match_twins()
     crashes? Trap
 {
     // Encode two framed 1-clause normal guarantees:
-    // caller (0..33): clause_id=1, row_count=1, CASE_MEMBERSHIP(root=5, path=[], case=2)
-    // callee (33..66): clause_id=1, row_count=1, CASE_MEMBERSHIP(root=2, path=[], case=2)
-    mutable buffer: [u8; 66];
-    |support|::write_chunk(@mutable buffer[..], 0, "\x01\0\0\0\0\0\0\0\x01\0\0\0\x0d\x05\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0");
-    |support|::write_chunk(@mutable buffer[..], 33, "\x01\0\0\0\0\0\0\0\x01\0\0\0\x0d\x02\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0");
+    // caller (0..34): clause_id=1, row_count=1, CASE_MEMBERSHIP(version=current(2), root=5, path=[], case=2)
+    // callee (34..68): clause_id=1, row_count=1, CASE_MEMBERSHIP(version=current(2), root=2, path=[], case=2)
+    mutable buffer: [u8; 68];
+    |support|::write_chunk(@mutable buffer[..], 0, "\x01\0\0\0\0\0\0\0\x01\0\0\0\x0d\x02\x05\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0");
+    |support|::write_chunk(@mutable buffer[..], 34, "\x01\0\0\0\0\0\0\0\x01\0\0\0\x0d\x02\x02\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0");
 
     // Positive twin: exact (caller_res=5 -> callee_res=2) structural match succeeds.
-    |support|::require_true(|guarantees|::forwarded_clauses_match(@buffer[..], 0, 33, 33, 66, 1, 5, 2, 0, 0));
+    |support|::require_true(|guarantees|::forwarded_clauses_match(@buffer[..], 0, 34, 34, 68, 1, 5, 2, 0, 0));
 
     // Negative twin 1: mismatched result wire identity fails closed.
-    |support|::require_true(!|guarantees|::forwarded_clauses_match(@buffer[..], 0, 33, 33, 66, 1, 6, 2, 0, 0));
+    |support|::require_true(!|guarantees|::forwarded_clauses_match(@buffer[..], 0, 34, 34, 68, 1, 6, 2, 0, 0));
 
-    // Negative twin 2: altered case tag in callee fails closed.
-    buffer[58] = 3;
-    |support|::require_true(!|guarantees|::forwarded_clauses_match(@buffer[..], 0, 33, 33, 66, 1, 5, 2, 0, 0));
+    // Negative twin 2: entry version on result place fails closed.
+    buffer[13] = 1;
+    buffer[47] = 1;
+    |support|::require_true(!|guarantees|::forwarded_clauses_match(@buffer[..], 0, 34, 34, 68, 1, 5, 2, 0, 0));
+    buffer[13] = 2;
+    buffer[47] = 2;
+
+    // Negative twin 3: altered case tag in callee fails closed.
+    buffer[60] = 3;
+    |support|::require_true(!|guarantees|::forwarded_clauses_match(@buffer[..], 0, 34, 34, 68, 1, 5, 2, 0, 0));
 }
 
 // Positive + negative twins: `prepare_flow_with_scratch` and

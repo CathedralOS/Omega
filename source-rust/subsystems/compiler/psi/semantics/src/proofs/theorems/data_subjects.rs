@@ -418,6 +418,7 @@ impl ClauseBindings for Invariant<'_> {
 
     fn case(
         &mut self,
+        _: ContentPlaceVersion,
         _: PlaceId,
         _: &[CanonicalStructuralPathSegment],
         _: StructuralCaseId,
@@ -483,6 +484,7 @@ impl ClauseBindings for Renamed<'_> {
 
     fn case(
         &mut self,
+        _: ContentPlaceVersion,
         _: PlaceId,
         _: &[CanonicalStructuralPathSegment],
         _: StructuralCaseId,
@@ -492,15 +494,23 @@ impl ClauseBindings for Renamed<'_> {
 
     fn case_predicate(
         &mut self,
+        version: ContentPlaceVersion,
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
         case: StructuralCaseId,
     ) -> Result<Proposition, Self::Error> {
+        if version != ContentPlaceVersion::Current {
+            return Err("logical clause observes a data subject at another version");
+        }
         let sum = self
             .sum(root)
             .ok_or("logical clause tests a case of a data subject that is not a sum")?;
         Ok(Proposition::StructuralCaseMembership {
-            subject: semantic_vocabulary::StructuralCaseSubject::new(sum, path.to_vec()),
+            subject: semantic_vocabulary::StructuralCaseSubject::with_version(
+                version,
+                sum,
+                path.to_vec(),
+            ),
             case,
         })
     }

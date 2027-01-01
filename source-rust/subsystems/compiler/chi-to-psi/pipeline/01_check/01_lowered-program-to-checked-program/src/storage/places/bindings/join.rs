@@ -595,6 +595,7 @@ impl crate::Bindings for AtJoin<'_, '_> {
 
     fn case(
         &mut self,
+        _version: semantic_vocabulary::ContentPlaceVersion,
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
         case: StructuralCaseId,
@@ -605,6 +606,7 @@ impl crate::Bindings for AtJoin<'_, '_> {
 
     fn case_predicate(
         &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
         case: StructuralCaseId,
@@ -615,11 +617,15 @@ impl crate::Bindings for AtJoin<'_, '_> {
             .iter()
             .any(|formal| formal.place == root)
         {
-            self.case(root, path, case)
+            self.case(version, root, path, case)
                 .map(crate::CaseAnswer::proposition)
         } else {
             Ok(Proposition::StructuralCaseMembership {
-                subject: semantic_vocabulary::StructuralCaseSubject::new(root, path.to_vec()),
+                subject: semantic_vocabulary::StructuralCaseSubject::with_version(
+                    version,
+                    root,
+                    path.to_vec(),
+                ),
                 case,
             })
         }

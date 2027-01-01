@@ -1,9 +1,9 @@
-// Physical Format 339 framing, in module_wire table order. The caller owns
+// Physical Format 340 framing, in module_wire table order. The caller owns
 // the expanded storage. All returned offsets are relative to that arena.
 use packed.omg;
 use package_owners.omg as owners;
 
-public const MARKER: u16 = 339u16;
+public const MARKER: u16 = 340u16;
 public const VOCABULARY: u16 = 143u16;
 public const HEADER: u64 = 12u64;
 

@@ -10256,14 +10256,9 @@ public machine main() -> u64 reaches none {
 "#;
     for result in check_and_publish_inline(negative_old_case_membership) {
         let diagnostics = result.expect_err(
-            "old(...) on case membership must fail closed instead of checking post-state",
+            "ensures old(conn.phase) in Phase::Open must check entry state and fail when entry was not proven Open",
         );
-        assert!(
-            diagnostics.iter().any(|d| d
-                .message
-                .contains("old(...) is not supported on case membership")),
-            "unexpected diagnostics: {diagnostics:?}"
-        );
+        assert!(!diagnostics.is_empty());
     }
 
     let negative_old_wrapped_case_membership = r#"
@@ -10291,13 +10286,155 @@ public machine main() -> u64 reaches none {
 "#;
     for result in check_and_publish_inline(negative_old_wrapped_case_membership) {
         let diagnostics = result.expect_err(
-            "old(conn.phase in Phase::Open) must fail closed instead of checking post-state",
+            "ensures old(conn.phase in Phase::Open) must check entry state and fail when entry was not proven Open",
         );
-        assert!(
-            diagnostics.iter().any(|d| d
-                .message
-                .contains("old(...) is not supported on case membership")),
-            "unexpected diagnostics: {diagnostics:?}"
+        assert!(!diagnostics.is_empty());
+    }
+}
+
+#[test]
+fn old_structural_case_membership_reads_entry_state_and_rejects_misuse() {
+    // Positive 1: unmodified @mutable variant preserves case equality across entry and exit,
+    // and both `old(x.phase) in Phase::Open` and `old(x.phase in Phase::Open)` observe entry
+    // state even after the body mutates `conn.phase` to `Phase::Closed`.
+    let positive = r#"
+data Phase {
+    case Open;
+    case Closed;
+}
+
+data Conn {
+    phase: Phase;
+    count: u64;
+}
+
+machine keep_phase(conn: @mutable Conn) -> u64
+    ensures (conn.phase in Phase::Open) == (old(conn.phase) in Phase::Open)
+    ensures (conn.phase in Phase::Closed) == old(conn.phase in Phase::Closed)
+    reaches none
+{
+    conn.count = 1u64;
+    conn.count
+}
+
+machine close_if_open(conn: @mutable Conn) -> u64
+    requires conn.phase in Phase::Open
+    ensures old(conn.phase) in Phase::Open
+    ensures old(conn.phase in Phase::Open)
+    ensures conn.phase in Phase::Closed
+    reaches none
+{
+    conn.phase = Phase::Closed;
+    1u64
+}
+
+machine conditional_close(conn: @mutable Conn) -> u64
+    ensures !old(conn.phase in Phase::Open) || conn.phase in Phase::Closed
+    reaches none
+{
+    transition conn.phase {
+        Phase::Open -> do_close(conn),
+        Phase::Closed -> 0u64
+    }
+
+    machine do_close(conn: @mutable Conn) -> u64
+        ensures conn.phase in Phase::Closed
+        reaches none
+    {
+        conn.phase = Phase::Closed;
+        1u64
+    }
+}
+
+public machine main() -> u64 reaches none {
+    mutable conn: Conn = Conn { phase: Phase::Open, count: 0u64 };
+    _ = keep_phase(@mutable conn);
+    let r: u64 = close_if_open(@mutable conn);
+    _ = conditional_close(@mutable conn);
+    r
+}
+"#;
+    for result in check_and_publish_inline(positive) {
+        result.expect(
+            "entry-state old(...) structural case membership in ensures must check and publish",
         );
+    }
+    let produced = publish_syntax_via_side_tables(bundled_inline_request(positive))
+        .expect("entry-state old(...) structural case membership must publish");
+    let sealed = produced
+        .into_portable_publication()
+        .expect("entry-state old(...) structural case membership must seal to portable Psi");
+    assert!(sealed.semantic_bytes().starts_with(b"PSITERM\0"));
+
+    // Negative 1: mutated variant must reject `(x.phase in Open) == (old(x.phase) in Open)`.
+    let negative_mutated_biconditional = r#"
+data Phase {
+    case Open;
+    case Closed;
+}
+
+data Conn {
+    phase: Phase;
+}
+
+machine mutate_phase(conn: @mutable Conn) -> u64
+    requires conn.phase in Phase::Open
+    ensures (conn.phase in Phase::Open) == (old(conn.phase) in Phase::Open)
+    reaches none
+{
+    conn.phase = Phase::Closed;
+    1u64
+}
+
+public machine main() -> u64 reaches none {
+    mutable conn: Conn = Conn { phase: Phase::Open };
+    mutate_phase(@mutable conn)
+}
+"#;
+    for result in check_and_publish_inline(negative_mutated_biconditional) {
+        let diagnostics = result.expect_err(
+            "mutated variant must reject `(conn.phase in Open) == (old(conn.phase) in Open)`",
+        );
+        assert!(!diagnostics.is_empty());
+    }
+
+    // Negative 2: `old(...)` on case membership in `requires` must still be refused.
+    for clause in [
+        "requires old(conn.phase) in Phase::Open",
+        "requires old(conn.phase in Phase::Open)",
+    ] {
+        let source = format!(
+            r#"
+data Phase {{
+    case Open;
+    case Closed;
+}}
+
+data Conn {{
+    phase: Phase;
+}}
+
+machine bad_requires(conn: @mutable Conn) -> u64
+    {clause}
+    reaches none
+{{
+    0u64
+}}
+
+public machine main() -> u64 reaches none {{
+    mutable conn: Conn = Conn {{ phase: Phase::Open }};
+    bad_requires(@mutable conn)
+}}
+"#
+        );
+        for result in check_and_publish_inline(&source) {
+            let diagnostics = result.expect_err("old(...) case membership in requires must fail");
+            assert!(
+                diagnostics.iter().any(|d| d
+                    .message
+                    .contains("old(...) is only allowed in ensures clauses")),
+                "unexpected diagnostics for `{clause}`: {diagnostics:?}"
+            );
+        }
     }
 }

@@ -681,10 +681,11 @@ machine atom(
         tag == |proposition|::FALSEHOOD -> Fact { dependency: |predicates|::Dependency::Literal, .. },
         tag == |proposition|::CASE_MEMBERSHIP && subject.selected != 0 && start < bytes.length -> {
             mutable path: |wire|::WireReader = |wire|::WireReader { offset: start + 1 };
+            let version: |wire|::ReadU8Result = |wire|::read_u8(@mutable path, bytes);
             let root: u64 = |wire|::read_id(@mutable path, bytes).value;
             let depth: u32 = |wire|::read_u32(@mutable path, bytes).value;
             let key: u64 = |wire|::read_id(@mutable path, bytes).value;
-            match root == subject.root && depth == 0 && path.offset == bytes.length {
+            match version.status == |err|::CODEC_OK && version.value == 2u8 && root == subject.root && depth == 0 && path.offset == bytes.length {
                 true -> Fact {
                         proved: key == subject.selected,
                         possible: key == subject.selected,

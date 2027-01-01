@@ -74,6 +74,7 @@ impl ClauseBindings for AssemblyClauseBindings<'_> {
 
     fn case(
         &mut self,
+        _version: semantic_vocabulary::ContentPlaceVersion,
         _root: PlaceId,
         _path: &[CanonicalStructuralPathSegment],
         _case: StructuralCaseId,

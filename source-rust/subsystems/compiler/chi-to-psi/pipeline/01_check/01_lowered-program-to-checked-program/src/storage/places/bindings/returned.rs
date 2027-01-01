@@ -632,16 +632,30 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
     }
     fn case(
         &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
         case: StructuralCaseId,
     ) -> Result<crate::CaseAnswer, crate::Unbound> {
         if let Some((actual, translated_case)) = self.result_case(root, path, case)? {
+            if version == semantic_vocabulary::ContentPlaceVersion::Entry {
+                return Err(crate::Unbound::Refused(self.storage.foreign(
+                    self.concerns,
+                    "a result has no invocation-entry contents",
+                )));
+            }
             return self.held_at(&actual)?.case_of(&actual, translated_case);
         }
         let formal = self.formal(root)?;
-        if formal.access == terminal_psi::StructuralAccess::Owned {
-            return self.inputs.case(root, path, case);
+        if version == semantic_vocabulary::ContentPlaceVersion::Entry
+            || formal.access == terminal_psi::StructuralAccess::Owned
+        {
+            return self.inputs.case(
+                semantic_vocabulary::ContentPlaceVersion::Entry,
+                root,
+                path,
+                case,
+            );
         }
         let formal_type = formal.structural_type;
         let base = self.inputs.input_place(root, &[])?;

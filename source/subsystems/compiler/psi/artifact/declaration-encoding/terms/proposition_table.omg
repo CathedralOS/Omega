@@ -1153,10 +1153,16 @@ public machine decode_proposition_row_with_scratch(
                     }
                 },
                 row_tag == CASE_MEMBERSHIP -> {
-                    let subject_status: u8 = decode_canonical_structural_field_stream(reader, bytes, false);
-                    match subject_status != |codec|::CODEC_OK {
-                        true -> subject_status,
-                        false -> |wire|::read_id(reader, bytes).status
+                    let version_result: |wire|::ReadU8Result = decode_content_place_version(reader, bytes);
+                    match version_result.status != |codec|::CODEC_OK {
+                        true -> version_result.status,
+                        false -> {
+                            let subject_status: u8 = decode_canonical_structural_field_stream(reader, bytes, false);
+                            match subject_status != |codec|::CODEC_OK {
+                                true -> subject_status,
+                                false -> |wire|::read_id(reader, bytes).status
+                            }
+                        }
                     }
                 },
                 row_tag >= MATH_EQUAL && row_tag <= MATH_LESS_OR_EQUAL -> {
@@ -1329,10 +1335,16 @@ public machine decode_proposition_row_framed(
                     }
                 },
                 row_tag == CASE_MEMBERSHIP -> {
-                    let subject_status: u8 = decode_canonical_structural_field_stream(reader, bytes, false);
-                    match subject_status != |codec|::CODEC_OK {
-                        true -> subject_status,
-                        false -> |wire|::read_id(reader, bytes).status
+                    let version_result: |wire|::ReadU8Result = decode_content_place_version(reader, bytes);
+                    match version_result.status != |codec|::CODEC_OK {
+                        true -> version_result.status,
+                        false -> {
+                            let subject_status: u8 = decode_canonical_structural_field_stream(reader, bytes, false);
+                            match subject_status != |codec|::CODEC_OK {
+                                true -> subject_status,
+                                false -> |wire|::read_id(reader, bytes).status
+                            }
+                        }
                     }
                 },
                 row_tag == 17u8 -> {

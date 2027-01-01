@@ -856,6 +856,7 @@ impl crate::Bindings for ScalarActuals<'_> {
 
     fn case(
         &mut self,
+        _: semantic_vocabulary::ContentPlaceVersion,
         _: semantic_vocabulary::PlaceId,
         _: &[semantic_vocabulary::CanonicalStructuralPathSegment],
         _: semantic_vocabulary::StructuralCaseId,

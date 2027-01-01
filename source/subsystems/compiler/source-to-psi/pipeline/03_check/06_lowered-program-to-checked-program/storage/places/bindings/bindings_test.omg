@@ -493,6 +493,13 @@ public machine test_call_theorem_subjects_and_returned_access_policies()
                     require_true(|policy|::completion_point(false, |base|::ACCESS_MUTABLE, indexed, current, 1u64, 4u64) == 4u64);
                     require_true(|policy|::completion_point(true, |base|::ACCESS_OWNED, indexed, entry, 1u64, 4u64) == |base|::NOT_FOUND);
                     require_true(|policy|::completion_point(false, |base|::ACCESS_WRITE_ONLY, indexed, entry, 1u64, 4u64) == |base|::NOT_FOUND);
+                    let membership: u8 = |sa|::PROP_NODE_CASE;
+                    require_true(|policy|::completion_point(false, |base|::ACCESS_MUTABLE, membership, entry, 1u64, 4u64) == 1u64);
+                    require_true(|policy|::completion_point(false, |base|::ACCESS_MUTABLE, membership, current, 1u64, 4u64) == 4u64);
+                    require_true(|policy|::completion_point(false, |base|::ACCESS_OWNED, membership, current, 1u64, 4u64) == 1u64);
+                    require_true(|policy|::completion_point(true, |base|::ACCESS_OWNED, membership, entry, 1u64, 4u64) == |base|::NOT_FOUND);
+                    require_true(|policy|::completion_point(false, |base|::ACCESS_WRITE_ONLY, membership, entry, 1u64, 4u64) == |base|::NOT_FOUND);
+                    require_true(|policy|::completion_point(false, |base|::ACCESS_MUTABLE, membership, 255u8, 1u64, 4u64) == |base|::NOT_FOUND);
                     let root: u32 = |places|::place_table_intern_root(@mutable wave.places, 1u32);
                     let lent: u32 = |places|::place_table_intern_root(@mutable wave.places, 2u32);
                     let borrowed: u32 = |places|::place_table_intern_root(@mutable wave.places, 3u32);
@@ -564,6 +571,31 @@ public machine test_call_theorem_subjects_and_returned_access_policies()
                     require_true(read != 0u32 && retained != 0u32);
                     require_true(|bindings|::at_call(@source, @mutable wave.body_props, @roster, 2u64, read) == retained);
                     require_true(|bindings|::at_call(@source, @mutable wave.body_props, @roster, 3u64, read) == 0u32);
+                    let entry_subject: u32 = |sa|::symbolic_arena_intern_case_subject_versioned(@mutable source, entry, 5u64, @path[..]);
+                    let current_subject: u32 = |sa|::symbolic_arena_intern_case_subject_versioned(@mutable source, current, 5u64, @path[..]);
+                    let result_entry_subject: u32 = |sa|::symbolic_arena_intern_case_subject_versioned(@mutable source, entry, 6u64, @path[..]);
+                    let entry_open: u32 = |sa|::symbolic_arena_intern_case_membership(@mutable source, entry_subject, 7u64);
+                    let entry_closed: u32 = |sa|::symbolic_arena_intern_case_membership(@mutable source, entry_subject, 8u64);
+                    let current_closed: u32 = |sa|::symbolic_arena_intern_case_membership(@mutable source, current_subject, 8u64);
+                    let result_entry_open: u32 = |sa|::symbolic_arena_intern_case_membership(@mutable source, result_entry_subject, 7u64);
+                    let case_facts: [|held|::StorageFact; 2] = [
+                        |held|::fact(0u64, root, |reach|::reached_simple(|reach|::REACHED_CASE, 7u64), 0u32, 0u64),
+                        |held|::fact(4u64, root, |reach|::reached_simple(|reach|::REACHED_CASE, 8u64), 0u32, 0u64)
+                    ];
+                    let return_actuals: [|args|::PlaceActual; 2] = [
+                        |args|::place(5u64, root, |base|::ACCESS_MUTABLE, 7u32, false),
+                        |args|::place(6u64, root, |base|::ACCESS_OWNED, 7u32, true)
+                    ];
+                    roster.storage.facts = @case_facts[..];
+                    roster.inputs = @return_actuals[..];
+                    let truth_id: u32 = |sa|::symbolic_arena_intern_truth(@mutable wave.body_props);
+                    let falsehood_id: u32 = |sa|::symbolic_arena_intern_falsehood(@mutable wave.body_props);
+                    require_true(entry_open != 0u32 && entry_closed != 0u32 && current_closed != 0u32 && result_entry_open != 0u32 && truth_id != 0u32
+                        && falsehood_id != 0u32);
+                    require_true(|bindings|::at_return(@source, @mutable wave.body_props, @roster, 4u64, entry_open) == truth_id);
+                    require_true(|bindings|::at_return(@source, @mutable wave.body_props, @roster, 4u64, entry_closed) == falsehood_id);
+                    require_true(|bindings|::at_return(@source, @mutable wave.body_props, @roster, 4u64, current_closed) == truth_id);
+                    require_true(|bindings|::at_return(@source, @mutable wave.body_props, @roster, 4u64, result_entry_open) == 0u32);
                     |tables|::wave_check_tables_release(move wave);
                     |sa|::symbolic_arena_release(move source);
                 }

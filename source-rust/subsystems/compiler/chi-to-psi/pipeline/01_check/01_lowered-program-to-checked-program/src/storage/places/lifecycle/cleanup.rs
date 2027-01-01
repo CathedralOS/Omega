@@ -384,10 +384,11 @@ impl crate::Bindings for AtCleanupCall<'_, '_> {
     }
     fn case(
         &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
         case: StructuralCaseId,
     ) -> Result<crate::CaseAnswer, Self::Error> {
-        self.inputs.case(root, path, case)
+        self.inputs.case(version, root, path, case)
     }
 }

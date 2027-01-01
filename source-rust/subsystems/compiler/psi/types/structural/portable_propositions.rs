@@ -964,6 +964,7 @@ where
             }
             Proposition::StructuralCaseMembership { subject, case } => {
                 self.byte(11);
+                self.hash_leaf(&subject.version());
                 self.hash_leaf(&subject.root());
                 self.encode_path(subject.path()) && self.encode_case_id(*case)
             }
@@ -1259,6 +1260,14 @@ mod tests {
             subject: StructuralCaseSubject::new(root, Vec::new()),
             case: StructuralCaseId::new(case).unwrap(),
         };
+        let entry_case_prop = |case: u64| Proposition::StructuralCaseMembership {
+            subject: StructuralCaseSubject::with_version(
+                semantic_vocabulary::ContentPlaceVersion::Entry,
+                root,
+                Vec::new(),
+            ),
+            case: StructuralCaseId::new(case).unwrap(),
+        };
 
         assert_eq!(
             portable_proposition_digest(&left, &field_prop(10)),
@@ -1279,6 +1288,16 @@ mod tests {
             portable_proposition_digest(&left, &case_prop(20)),
             portable_proposition_digest(&right, &case_prop(901)),
             "distinct cases must produce distinct digests"
+        );
+        assert_eq!(
+            portable_proposition_digest(&left, &entry_case_prop(20)),
+            portable_proposition_digest(&right, &entry_case_prop(900)),
+            "same portable entry case identity under different StructuralCaseIds must match"
+        );
+        assert_ne!(
+            portable_proposition_digest(&left, &entry_case_prop(20)),
+            portable_proposition_digest(&left, &case_prop(20)),
+            "entry and current structural case membership must produce distinct digests"
         );
         assert_eq!(
             portable_proposition_digest(&anonymous, &field_prop(10)),

@@ -1840,16 +1840,23 @@ pub(super) fn try_lower_structural_case_membership(
     let Some(case) = cases.get(case_index) else {
         return Ok(None);
     };
-    if scope.place_version == ContentPlaceVersion::Entry
+    let version = if scope.place_version == ContentPlaceVersion::Entry
         || expression_uses_old_place(context, value_expression)
     {
-        return Err(Unserved::Expression(
-            "old(...) is not supported on case membership in contract clause",
-        )
-        .at_machine(scope.machine_id));
-    }
+        if !scope.at_completion {
+            return Err(
+                Unserved::Expression("old(...) is only allowed in ensures clauses")
+                    .at_machine(scope.machine_id),
+            );
+        }
+        ContentPlaceVersion::Entry
+    } else {
+        ContentPlaceVersion::Current
+    };
     Ok(Some(Proposition::StructuralCaseMembership {
-        subject: semantic_vocabulary::StructuralCaseSubject::new(root_place, path),
+        subject: semantic_vocabulary::StructuralCaseSubject::with_version(
+            version, root_place, path,
+        ),
         case: case.id,
     }))
 }

@@ -247,7 +247,8 @@ impl FrameTypeMap {
             if self.path_changes(subject.path()) {
                 let mut path = subject.path().to_vec();
                 self.rebind_path(&mut path);
-                *subject = StructuralCaseSubject::new(subject.root(), path);
+                *subject =
+                    StructuralCaseSubject::with_version(subject.version(), subject.root(), path);
             }
             *case = self.case(*case);
             return;
@@ -281,7 +282,11 @@ impl FrameTypeMap {
                     if self.path_changes(subject.path()) {
                         let mut path = subject.path().to_vec();
                         self.rebind_path(&mut path);
-                        *subject = StructuralCaseSubject::new(subject.root(), path);
+                        *subject = StructuralCaseSubject::with_version(
+                            subject.version(),
+                            subject.root(),
+                            path,
+                        );
                     }
                     *case = self.case(*case);
                 }

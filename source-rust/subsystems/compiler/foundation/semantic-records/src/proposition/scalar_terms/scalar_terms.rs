@@ -245,16 +245,50 @@ impl IeeeFloatStructuralField {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub struct StructuralCaseSubject {
+    version: crate::ContentPlaceVersion,
     pub(crate) root: PlaceId,
     path: Vec<CanonicalStructuralPathSegment>, // May be empty when targeting a root sum place.
 }
 
 impl StructuralCaseSubject {
     pub fn new(root: PlaceId, path: Vec<CanonicalStructuralPathSegment>) -> Self {
-        Self { root, path }
+        Self::with_version(crate::ContentPlaceVersion::Current, root, path)
     }
 
-    canonical_field_accessors!();
+    pub fn with_version(
+        version: crate::ContentPlaceVersion,
+        root: PlaceId,
+        path: Vec<CanonicalStructuralPathSegment>,
+    ) -> Self {
+        Self {
+            version,
+            root,
+            path,
+        }
+    }
+
+    pub const fn version(&self) -> crate::ContentPlaceVersion {
+        self.version
+    }
+
+    pub const fn root(&self) -> PlaceId {
+        self.root
+    }
+
+    pub fn path(&self) -> &[CanonicalStructuralPathSegment] {
+        &self.path
+    }
+
+    pub fn rebase(&self, root: PlaceId, prefix: &[CanonicalStructuralPathSegment]) -> Self {
+        let mut path = Vec::with_capacity(prefix.len() + self.path.len());
+        path.extend_from_slice(prefix);
+        path.extend_from_slice(&self.path);
+        Self {
+            version: self.version,
+            root,
+            path,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]

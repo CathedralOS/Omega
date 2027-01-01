@@ -309,6 +309,7 @@ impl crate::substitution::clauses::ClauseBindings for FieldSubject {
     }
     fn case(
         &mut self,
+        _: semantic_vocabulary::ContentPlaceVersion,
         _: semantic_vocabulary::PlaceId,
         _: &[semantic_vocabulary::CanonicalStructuralPathSegment],
         _: semantic_vocabulary::StructuralCaseId,

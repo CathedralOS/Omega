@@ -95,6 +95,7 @@ mod clause_tests {
 
         fn case(
             &mut self,
+            _: ContentPlaceVersion,
             _: PlaceId,
             _: &[CanonicalStructuralPathSegment],
             _: StructuralCaseId,
@@ -210,11 +211,12 @@ mod clause_tests {
 
             fn case(
                 &mut self,
+                version: ContentPlaceVersion,
                 root: PlaceId,
                 path: &[CanonicalStructuralPathSegment],
                 case: StructuralCaseId,
             ) -> Result<CaseAnswer, Self::Error> {
-                Inputs.case(root, path, case)
+                Inputs.case(version, root, path, case)
             }
 
             fn computed(&mut self, term: ScalarTerm) -> Result<ScalarTerm, Self::Error> {
@@ -402,6 +404,7 @@ mod meaning_template_tests {
         }
         fn case(
             &mut self,
+            _: ContentPlaceVersion,
             _: PlaceId,
             _: &[CanonicalStructuralPathSegment],
             _: StructuralCaseId,
@@ -590,6 +593,7 @@ mod sufficient_goal_tests {
         }
         fn case(
             &mut self,
+            _: ContentPlaceVersion,
             _: PlaceId,
             _: &[CanonicalStructuralPathSegment],
             _: StructuralCaseId,

@@ -393,6 +393,7 @@ impl crate::Bindings for NoBindings {
     }
     fn case(
         &mut self,
+        _: semantic_vocabulary::ContentPlaceVersion,
         _: PlaceId,
         _: &[CanonicalStructuralPathSegment],
         _: semantic_vocabulary::StructuralCaseId,
@@ -1219,7 +1220,12 @@ impl<'a, B: crate::Bindings<Error = crate::Unbound> + ?Sized> Declarations<'a, B
             let mut named = Vec::new();
             if let Some(entry) = self.entry.as_deref_mut() {
                 for (position, &case) in sum.cases.iter().enumerate() {
-                    match entry.case(root, path, case) {
+                    match entry.case(
+                        semantic_vocabulary::ContentPlaceVersion::Current,
+                        root,
+                        path,
+                        case,
+                    ) {
                         Ok(crate::CaseAnswer::Holds(true)) if sum.terms.arity(position) == 0 => {
                             return Ok(Some(sum.terms.constructor(position)));
                         }
