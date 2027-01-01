@@ -122,3 +122,24 @@ fn mutating_a_backing_borrowed_through_an_owned_sequence_view_is_refused() {
     assert!(!output.status.success(), "{report}");
     assert!(report.contains(expected.trim()), "{report}");
 }
+
+#[test]
+fn disjoint_record_view_fields_allow_retained_subslice_alongside_sibling_mutation() {
+    assert_both("disjoint_record_view_fields");
+}
+
+#[test]
+fn conflicting_record_view_field_subslice_alongside_same_field_mutation_is_refused() {
+    let project = fixture("fail", "disjoint_record_view_fields");
+    let expected = std::fs::read_to_string(project.join("expected.txt")).unwrap();
+    let scratch = TemporaryDirectory::create("disjoint-record-view-fields-fail", false).unwrap();
+    std::fs::copy(project.join("main.omg"), scratch.path().join("main.omg")).unwrap();
+    let output = project::omega(scratch.path(), &["--check", "main.omg"]);
+    let report = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    assert!(!output.status.success(), "{report}");
+    assert!(report.contains(expected.trim()), "{report}");
+}

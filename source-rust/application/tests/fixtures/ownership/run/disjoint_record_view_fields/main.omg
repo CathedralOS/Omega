@@ -1,0 +1,80 @@
+data Library<'storage> {
+    identity: @'storage [u8];
+    exports: @'storage mutable [u64];
+    symbols: @'storage mutable [u64];
+    slots: @'storage mutable [u64];
+}
+
+machine write_shared_view(
+    identity: @[u8],
+    exports: @[u64],
+    symbols: @[u64],
+    slots: @mutable [u64]
+) -> u64 {
+    let checksum: u64 = match slots.length > 0u64 && exports.length > 0u64 && symbols.length > 0u64 && identity.length > 0u64 {
+        true -> {
+            slots[0u64] = exports[0u64] +| symbols[0u64] +| (identity[0u64] as u64);
+            slots[0u64]
+        },
+        false -> 0u64
+    };
+    checksum
+}
+
+machine read_identity(
+    identity: @[u8]
+) -> u64 {
+    transition identity.length > 0u64 {
+        true -> identity[0u64] as u64,
+        false -> 0u64
+    }
+}
+
+machine emit_borrowed(
+    library: @mutable Library,
+    count: u64
+) -> u64 {
+    let written: u64 = match count > library.symbols.length {
+        true -> 0u64,
+        false -> write_shared_view(library.identity, @library.exports[..], @library.symbols[..count], library.slots)
+    };
+    let slot_alias: @mutable [u64] = @mutable library.slots[..];
+    let tag: u64 = read_identity(library.identity);
+    let total: u64 = match slot_alias.length > 0u64 {
+        true -> {
+            slot_alias[0u64] = slot_alias[0u64] +| tag;
+            written +| tag
+        },
+        false -> written
+    };
+    total
+}
+
+machine main()
+    crashes? Trap
+{
+    mutable identity_bytes: [u8; 2] = [5u8, 0u8];
+    mutable export_entries: [u64; 2] = [10u64, 20u64];
+    mutable symbol_entries: [u64; 2] = [30u64, 40u64];
+    mutable slot_entries: [u64; 2] = [0u64, 0u64];
+    mutable library: Library = Library {
+        identity: @identity_bytes[..],
+        exports: @mutable export_entries[..],
+        symbols: @mutable symbol_entries[..],
+        slots: @mutable slot_entries[..]
+    };
+    let total: u64 = emit_borrowed(@mutable library, 1u64);
+    transition total == 50u64 && slot_entries[0u64] == 50u64 {
+        true -> done(),
+        false -> fail()
+    }
+
+    machine done() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}

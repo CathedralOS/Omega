@@ -562,7 +562,7 @@ impl<'a> Storage<'a> {
         let payloads = self.call_payload_arguments(operation)?;
         let may_upgrade = payloads
             .iter()
-            .any(|(access, _)| *access == StructuralAccess::SharedBorrow)
+            .any(|(access, _, _)| *access == StructuralAccess::SharedBorrow)
             && self.native_write_ceiling(operation, concerns)?.0;
         let is_call = operation.kind.declared_invocation().is_some()
             || operation.kind.callable_invocation().is_some();
@@ -584,67 +584,72 @@ impl<'a> Storage<'a> {
             covering.clone().next().is_some()
                 && covering.all(|(access, _)| *access == StructuralAccess::WriteOnlyBorrow)
         };
-        let mut changes: Vec<_> = self
-            .operation_writes(operation.id)?
-            .iter()
-            .filter_map(|row| {
-                if matches!(
-                    row.stored,
-                    Stored::MayChange(MutationSource::RetainedMutableLoan)
-                ) {
-                    // Reaching-value invalidation when a retained mutable loan
-                    // ends is authorized by that loan itself, not a conflicting
-                    // external write to the borrowed backing.
-                    return None;
-                }
-                if matches!(row.stored, Stored::MayChange(MutationSource::SharedAtomic)) {
-                    return Some(StorageEffect::CallWrite {
-                        place: row.destination.clone(),
-                        backing: row.backing.clone(),
-                        access: CallWriteAccess::SharedAtomic,
-                    });
-                }
-                if matches!(
-                    row.stored,
-                    Stored::MayChange(MutationSource::NativeAddress(_))
-                ) {
-                    return Some(StorageEffect::NativeWrite(
-                        row.destination.clone(),
-                        row.backing.clone(),
-                    ));
-                }
-                if payloads.iter().any(|(access, payload)| {
+        let mut changes = Vec::new();
+        for row in self.operation_writes(operation.id)? {
+            if matches!(
+                row.stored,
+                Stored::MayChange(MutationSource::RetainedMutableLoan)
+            ) {
+                // Reaching-value invalidation when a retained mutable loan
+                // ends is authorized by that loan itself, not a conflicting
+                // external write to the borrowed backing.
+                continue;
+            }
+            if matches!(row.stored, Stored::MayChange(MutationSource::SharedAtomic)) {
+                changes.push(StorageEffect::CallWrite {
+                    place: row.destination.clone(),
+                    backing: row.backing.clone(),
+                    access: CallWriteAccess::SharedAtomic,
+                });
+                continue;
+            }
+            if matches!(
+                row.stored,
+                Stored::MayChange(MutationSource::NativeAddress(_))
+            ) {
+                changes.push(StorageEffect::NativeWrite(
+                    row.destination.clone(),
+                    row.backing.clone(),
+                ));
+                continue;
+            }
+            if let Some((_, payload, payload_path)) =
+                payloads.iter().find(|(access, payload, _)| {
                     *access != StructuralAccess::SharedBorrow
                         && row.destination.root == payload.root
                         && row.destination.segments.starts_with(&payload.segments)
-                }) {
-                    Some(StorageEffect::Payload(row.destination.clone()))
-                } else if is_call
-                    && matches!(
-                        row.stored,
-                        Stored::Established | Stored::IdentityTransfer(_)
-                    )
-                {
-                    Some(StorageEffect::CallWrite {
-                        place: row.destination.clone(),
-                        backing: row.backing.clone(),
-                        access: if may_upgrade
-                            && payloads.iter().any(|(access, place)| {
-                                *access == StructuralAccess::SharedBorrow
-                                    && place == &row.destination
-                            }) {
-                            CallWriteAccess::BorrowUpgrade
-                        } else if write_only(&row.destination) {
-                            CallWriteAccess::WriteOnly
-                        } else {
-                            CallWriteAccess::Ordinary
-                        },
-                    })
-                } else {
-                    Some(StorageEffect::Storage(row.destination.clone()))
-                }
-            })
-            .collect();
+                })
+            {
+                let path =
+                    self.payload_effect_path(&row.destination, payload, payload_path, concerns)?;
+                changes.push(StorageEffect::Payload {
+                    place: row.destination.clone(),
+                    path,
+                });
+            } else if is_call
+                && matches!(
+                    row.stored,
+                    Stored::Established | Stored::IdentityTransfer(_)
+                )
+            {
+                changes.push(StorageEffect::CallWrite {
+                    place: row.destination.clone(),
+                    backing: row.backing.clone(),
+                    access: if may_upgrade
+                        && payloads.iter().any(|(access, place, _)| {
+                            *access == StructuralAccess::SharedBorrow && place == &row.destination
+                        }) {
+                        CallWriteAccess::BorrowUpgrade
+                    } else if write_only(&row.destination) {
+                        CallWriteAccess::WriteOnly
+                    } else {
+                        CallWriteAccess::Ordinary
+                    },
+                });
+            } else {
+                changes.push(StorageEffect::Storage(row.destination.clone()));
+            }
+        }
         // A provider field has no original guest address in the reaching-write
         // log. The store still touches its declared destination for loan checking.
         if changes.is_empty()
@@ -660,15 +665,19 @@ impl<'a> Storage<'a> {
         if let OperationKind::ByteSequenceWrite { destination, .. } = &operation.kind {
             // The payload changes even though the descriptor has no store
             // row. Retained loans protect that backing against this write.
-            changes.push(StorageEffect::Payload(
-                self.argument(destination, concerns)?,
-            ));
+            changes.push(StorageEffect::Payload {
+                place: self.argument(destination, concerns)?,
+                path: destination.path.to_vec(),
+            });
         }
         if let OperationKind::ReleaseActivationClaim { source, .. } = &operation.kind {
             // Releasing a claim returns its bytes to activation storage.
             // Retained loans of those bytes must end first
             // (resources/activation_storage.md, "Custody").
-            changes.push(StorageEffect::Payload(self.argument(source, concerns)?));
+            changes.push(StorageEffect::Payload {
+                place: self.argument(source, concerns)?,
+                path: source.path.to_vec(),
+            });
         }
         for argument in operation
             .kind
@@ -687,6 +696,64 @@ impl<'a> Storage<'a> {
             changes.push(StorageEffect::Storage(self.argument(value, concerns)?));
         }
         Ok(changes)
+    }
+
+    fn payload_effect_path(
+        &self,
+        destination: &Lineage,
+        payload: &Lineage,
+        payload_path: &[StructuralPathSegment],
+        concerns: Construct,
+    ) -> Checked<Vec<StructuralPathSegment>> {
+        if destination.segments.is_empty() {
+            return Ok(Vec::new());
+        }
+        if destination.segments.len() == payload.segments.len() {
+            return Ok(payload_path.to_vec());
+        }
+        if let Some(location) = destination.descriptor_location()
+            && let Some(path) = self
+                .type_index
+                .descriptor_path(self.root_type(destination.root, concerns)?, &location.path)
+        {
+            return Ok(path);
+        }
+        let mut full_path = payload_path.to_vec();
+        let tail = &destination.segments[payload.segments.len()..];
+        let mut current = payload.clone();
+        for segment in tail {
+            match segment {
+                Segment::AnyElement => {
+                    full_path.push(StructuralPathSegment::AllElements);
+                    current.segments.push(*segment);
+                }
+                Segment::Referent
+                | Segment::Field(_)
+                | Segment::Case(_)
+                | Segment::FixedIndex(_)
+                | Segment::FixedRange { .. }
+                | Segment::RepresentationView { .. } => {
+                    let Shape::Typed(tip_type) = self.shape(&current, concerns)? else {
+                        return Err(self
+                            .foreign(concerns, "payload effect lost its canonical storage path"));
+                    };
+                    let step = self
+                        .type_index
+                        .descriptor_path(tip_type, std::slice::from_ref(segment))
+                        .ok_or_else(|| {
+                            self.foreign(concerns, "payload effect lost its canonical storage path")
+                        })?;
+                    full_path.extend(step);
+                    current.segments.push(*segment);
+                }
+                Segment::RuntimeIndex { .. } | Segment::Extent | Segment::UnknownContents => {
+                    return Err(
+                        self.foreign(concerns, "payload effect lost its canonical storage path")
+                    );
+                }
+            }
+        }
+        Ok(full_path)
     }
 
     /// What a block's terminator reads and changes, judged against retained
@@ -767,7 +834,7 @@ impl<'a> Storage<'a> {
     pub(in crate::storage::places) fn call_payload_arguments(
         &self,
         operation: &Operation,
-    ) -> Checked<Vec<(StructuralAccess, Lineage)>> {
+    ) -> Checked<Vec<(StructuralAccess, Lineage, Vec<StructuralPathSegment>)>> {
         let concerns = Construct::Operation(operation.id);
         let formals = if let Some(call) = operation.declared_invocation() {
             self.module
@@ -800,7 +867,11 @@ impl<'a> Storage<'a> {
                     loans::BorrowedResource::ViewPayload
                 )
             {
-                payloads.push((argument.access, self.argument(argument, concerns)?));
+                payloads.push((
+                    argument.access,
+                    self.argument(argument, concerns)?,
+                    argument.path.to_vec(),
+                ));
             }
         }
         Ok(payloads)
@@ -810,13 +881,14 @@ impl<'a> Storage<'a> {
         &self,
         operation: &Operation,
     ) -> Checked<Vec<StorageEffect>> {
+        let concerns = Construct::Operation(operation.id);
         // Address observation competes with live exclusive loans at the
         // selected path, but does not read the contents or retain a loan.
         if let OperationKind::StorageAddress { source }
         | OperationKind::StorageAlignment { source } = &operation.kind
         {
             return Ok(vec![StorageEffect::Storage(
-                self.argument(source, Construct::Operation(operation.id))?,
+                self.argument(source, concerns)?,
             )]);
         }
         let payloads = self.call_payload_arguments(operation)?;
@@ -829,38 +901,63 @@ impl<'a> Storage<'a> {
                 .structural_arguments()
                 .iter()
                 .filter(|argument| argument.access == StructuralAccess::WriteOnlyBorrow)
-                .map(|argument| self.argument(argument, Construct::Operation(operation.id)))
+                .map(|argument| self.argument(argument, concerns))
                 .collect::<Checked<Vec<_>>>()?
         } else {
             Vec::new()
         };
-        let indexed = matches!(
+        let indexed_paths = if let OperationKind::ByteSequenceRead { source, .. } = &operation.kind
+        {
+            vec![source.path.to_vec()]
+        } else if let OperationKind::StructuralByteSequenceFieldRead {
+            source,
+            path,
+            field,
+            ..
+        } = &operation.kind
+        {
+            vec![
+                self.byte_field_argument(*source, path, *field, concerns)?
+                    .path
+                    .to_vec(),
+            ]
+        } else if matches!(
             operation.kind,
-            OperationKind::ByteSequenceRead { .. }
-                | OperationKind::StructuralByteSequenceFieldRead { .. }
-                | OperationKind::ByteSequenceEqual { .. }
-                | OperationKind::ByteSequencePredicate { .. }
-        );
-        Ok(self
-            .operation_uses(operation)?
-            .into_iter()
-            .filter(|place| {
-                // Strip each write-only argument at most once so a second readable
-                // occurrence of the same place still reports a read effect.
-                let Some(at) = unread.iter().position(|unread| unread == place) else {
-                    return true;
-                };
+            OperationKind::ByteSequenceEqual { .. } | OperationKind::ByteSequencePredicate { .. }
+        ) {
+            self.byte_observation_operands(operation)?
+                .into_iter()
+                .flatten()
+                .map(|operand| Ok(self.byte_operand_argument(operand, concerns)?.path.to_vec()))
+                .collect::<Checked<Vec<_>>>()?
+        } else {
+            Vec::new()
+        };
+        let mut effects = Vec::new();
+        for (slot, place) in self.operation_uses(operation)?.into_iter().enumerate() {
+            // Strip each write-only argument at most once so a second readable
+            // occurrence of the same place still reports a read effect.
+            if let Some(at) = unread.iter().position(|unread| unread == &place) {
                 unread.swap_remove(at);
-                false
-            })
-            .map(|place| {
-                if indexed || payloads.iter().any(|(_, payload)| payload == &place) {
-                    StorageEffect::Payload(place)
-                } else {
-                    StorageEffect::Storage(place)
-                }
-            })
-            .collect())
+                continue;
+            }
+            if let Some(path) = indexed_paths.get(slot) {
+                effects.push(StorageEffect::Payload {
+                    place,
+                    path: path.clone(),
+                });
+            } else if let Some((_, _, payload_path)) =
+                payloads.iter().find(|(_, payload, _)| payload == &place)
+            {
+                effects.push(StorageEffect::Payload {
+                    place,
+                    path: payload_path.clone(),
+                });
+            } else {
+                effects.push(StorageEffect::Storage(place));
+            }
+        }
+        Ok(effects)
     }
 
     /// The two structural judgments of one operation or terminator, in

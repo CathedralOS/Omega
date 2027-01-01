@@ -52,7 +52,10 @@ pub(in crate::storage::places) enum StorageEffect {
     },
     NativeWrite(Lineage, Backing),
     Storage(Lineage),
-    Payload(Lineage),
+    Payload {
+        place: Lineage,
+        path: Vec<StructuralPathSegment>,
+    },
 }
 
 impl Lineage {

@@ -1345,7 +1345,7 @@ impl<'a> super::super::Storage<'a> {
                     super::super::StorageEffect::CallWrite { place, .. }
                     | super::super::StorageEffect::NativeWrite(place, _)
                     | super::super::StorageEffect::Storage(place)
-                    | super::super::StorageEffect::Payload(place) => place.root == holder,
+                    | super::super::StorageEffect::Payload { place, .. } => place.root == holder,
                 });
             if names_holder {
                 return Ok(false);
