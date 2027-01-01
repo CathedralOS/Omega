@@ -597,14 +597,19 @@ public machine finish_prep_expr(
                                         true -> |prepared_syntax_side_table|::const_none(),
                                         false -> |prepared_syntax_side_table|::get_expr_const(prepared, expression.value.arena_index)
                                     };
-                                    match ((adding && expression.semantic_domain.arguments.count > 0 && domain_has_facts && (!needs_proof || !|prepare_syntax_const_and_calls|::valid_indexed_entry(
-                                            tables,
-                                            resolved,
-                                            typed,
-                                            prepared,
-                                            domain,
-                                            expression
-                                        ))) || (require_const && needs_proof)) {
+                                    let issuer_refused: bool8 = adding && domain != 0u64 && cast_violates_restricted_domain_issuance(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        caller,
+                                        (domain & 4294967295u64) as u32,
+                                        expression.value,
+                                        16u64
+                                    );
+                                    match (issuer_refused || (adding && expression.semantic_domain.arguments.count > 0 && domain_has_facts && (!needs_proof
+                                            || !|prepare_syntax_const_and_calls|::valid_indexed_entry(tables, resolved, typed, prepared, domain, expression)))
+                                            || (require_const && needs_proof)) {
                                         true ->
                                             |prepared_syntax_side_table|::record_refusal(
                                                 prepared,
@@ -1353,4 +1358,252 @@ public machine close_applications(
 ) {
     |ps_body|::close_applications(resolved, typed, prepared);
     |conformance_policy_checks|::check_all_conformance_requires_refinements(resolved, prepared);
+}
+
+// Walk a target domain and its enclosing parent domains (e.g. `Classified::Ready` -> `Classified`).
+// If any domain in the chain is `POLICY_ISSUANCE_RESTRICTED` (`IssuedBy<...>`), the enclosing
+// `caller` must either be an authorized establishment route (directly or via its parent conformance)
+// or the cast operand must already carry membership in that restricted domain.
+machine cast_violates_restricted_domain_issuance(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    caller: u32,
+    domain_sym: u32,
+    operand: |relocation|::PageHandle,
+    depth: u64
+) -> bool8
+    terminates by depth
+{
+    let dom_slot: u64 = (domain_sym as u64) -| 1u64;
+    let outcome: bool8 = match depth == 0u64 || domain_sym == 0u32 || dom_slot >= resolved.symbol_kind.length || |resolved_syntax_side_table|::symbol_kind_get(
+            resolved,
+            dom_slot
+        ) != |resolved_syntax_side_table|::KIND_DOMAIN {
+        true -> false,
+        false -> {
+            let is_restricted: bool8 = |prepared_syntax_side_table|::get_const_eval_state(prepared, domain_sym) == |conformance_policy_checks|::POLICY_ISSUANCE_RESTRICTED;
+            let authorized: bool8 = match !is_restricted {
+                true -> true,
+                false -> {
+                    let route_count: u64 = |prepared_syntax_side_table|::domain_issuer_route_count(prepared);
+                    let caller_parent: u32 = match caller != 0u32 && ((caller - 1u32) as u64) < resolved.symbol_parent.length {
+                        true -> |resolved_syntax_side_table|::symbol_parent_get(resolved, (caller - 1u32) as u64),
+                        false -> 0u32
+                    };
+                    let route_ok: bool8 = issuer_route_matches(prepared, domain_sym, caller, caller_parent, 0u64, route_count);
+                    route_ok || operand_carries_domain(tables, resolved, typed, operand, domain_sym, 4u64)
+                }
+            };
+            match !authorized {
+                true -> true,
+                false -> {
+                    let parent_dom: u32 = parent_domain_symbol(resolved, domain_sym);
+                    cast_violates_restricted_domain_issuance(tables, resolved, typed, prepared, caller, parent_dom, operand, depth - 1u64)
+                }
+            }
+        }
+    };
+    outcome
+
+    machine issuer_route_matches(
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        dom_sym: u32,
+        caller: u32,
+        caller_parent: u32,
+        cursor: u64,
+        limit: u64
+    ) -> bool8
+        requires cursor <= limit
+        terminates by limit - cursor
+    {
+        let out: bool8 = match cursor == limit {
+            true -> false,
+            false -> {
+                let row: |prepared_syntax_side_table|::DomainIssuerRoute = |prepared_syntax_side_table|::domain_issuer_route_get(prepared, cursor);
+                let hit: bool8 = row.owner_sym == dom_sym && (row.route_sym == caller || (caller_parent != 0u32 && row.route_sym == caller_parent));
+                match hit {
+                    true -> true,
+                    false -> issuer_route_matches(prepared, dom_sym, caller, caller_parent, cursor + 1u64, limit)
+                }
+            }
+        };
+        out
+    }
+
+    machine parent_domain_symbol(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        dom_sym: u32
+    ) -> u32 {
+        let dom_slot: u64 = (dom_sym as u64) -| 1u64;
+        let out: u32 = match dom_sym == 0u32 || dom_slot >= resolved.symbol_parent.length || dom_slot >= resolved.symbol_name.length {
+            true -> 0u32,
+            false -> {
+                let direct_parent: u32 = |resolved_syntax_side_table|::symbol_parent_get(resolved, dom_slot);
+                let dp_slot: u64 = (direct_parent as u64) -| 1u64;
+                match direct_parent != 0u32 && dp_slot < resolved.symbol_kind.length && |resolved_syntax_side_table|::symbol_kind_get(resolved, dp_slot) == |resolved_syntax_side_table|::KIND_DOMAIN {
+                    true -> direct_parent,
+                    false -> {
+                        let name_id: u32 = |resolved_syntax_side_table|::symbol_name_get(resolved, dom_slot);
+                        let name_bytes: @[u8] = |resolved_syntax_side_table|::name_path(@resolved.names, name_id);
+                        let cut: u64 = last_double_colon(name_bytes, name_bytes.length);
+                        match cut == 0u64 || cut > name_bytes.length {
+                            true -> 0u32,
+                            false -> {
+                                let prefix: @[u8] = @name_bytes[..cut];
+                                let first_child: u32 = |resolved_syntax_side_table|::next_child_symbol(
+                                    resolved,
+                                    direct_parent,
+                                    |resolved_syntax_side_table|::SYMBOL_NONE
+                                );
+                                find_sibling_domain(resolved, direct_parent, first_child, prefix, resolved.symbol_count as u64)
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        out
+    }
+
+    machine last_double_colon(
+        bytes: @[u8],
+        pos: u64
+    ) -> u64
+        requires pos <= bytes.length
+        terminates by pos
+    {
+        transition {
+            pos < 2u64 -> 0u64,
+            bytes[pos - 2u64] == 58u8 && bytes[pos - 1u64] == 58u8 -> pos - 2u64,
+            _ -> last_double_colon(bytes, pos - 1u64)
+        }
+    }
+
+    machine find_sibling_domain(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        scope: u32,
+        child: u32,
+        prefix: @[u8],
+        remaining: u64
+    ) -> u32
+        terminates by remaining
+    {
+        let c_slot: u64 = (child as u64) -| 1u64;
+        let out: u32 = match remaining == 0u64 || child == 0u32 || c_slot >= resolved.symbol_kind.length || c_slot >= resolved.symbol_name.length {
+            true -> 0u32,
+            false -> {
+                let is_dom: bool8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, c_slot) == |resolved_syntax_side_table|::KIND_DOMAIN;
+                let matches: bool8 = is_dom && |resolved_syntax_side_table|::name_equals(
+                    @resolved.names,
+                    |resolved_syntax_side_table|::symbol_name_get(resolved, c_slot),
+                    prefix
+                );
+                match matches {
+                    true -> child,
+                    false -> {
+                        let next_c: u32 = |resolved_syntax_side_table|::next_child_symbol(resolved, scope, child);
+                        find_sibling_domain(resolved, scope, next_c, prefix, remaining - 1u64)
+                    }
+                }
+            }
+        };
+        out
+    }
+
+    machine domain_is_or_refines(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        candidate: u32,
+        target: u32,
+        steps: u64
+    ) -> bool8
+        terminates by steps
+    {
+        let out: bool8 = match {
+            candidate == 0u32 || target == 0u32 || steps == 0u64 -> false,
+            candidate == target -> true,
+            _ -> {
+                let next_dom: u32 = parent_domain_symbol(resolved, candidate);
+                domain_is_or_refines(resolved, next_dom, target, steps - 1u64)
+            }
+        };
+        out
+    }
+
+    machine operand_carries_domain(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        expr: |relocation|::PageHandle,
+        target_dom: u32,
+        steps: u64
+    ) -> bool8
+        terminates by steps
+    {
+        let slot: u64 = (expr.arena_index as u64) -| 1u64;
+        let outcome: bool8 = match steps == 0u64 || expr.arena_index == 0u32 || slot >= tables.expressions.nodes.length || slot >= resolved.expr_syms.length {
+            true -> false,
+            false ->
+                match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                    |exprs|::ExpressionNode::Call { slot as call_slot } -> {
+                        let callee_direct: u32 = match (call_slot as u64) < tables.expressions.call_expressions.length {
+                            false -> 0u32,
+                            true -> {
+                                let c_idx: u64 = |exprs|::expr_call_expressions_get(@tables.expressions, call_slot as u64).callee.arena_index as u64;
+                                match c_idx > 0u64 && c_idx <= resolved.expr_syms.length {
+                                    true -> |resolved_syntax_side_table|::expr_syms_get(resolved, c_idx - 1u64),
+                                    false -> 0u32
+                                }
+                            }
+                        };
+                        let callee_sym: u32 = match {
+                            slot < typed.call_targets.length && |typed_syntax_side_table|::call_targets_get(typed, slot) != 0u32 ->
+                                |typed_syntax_side_table|::call_targets_get(typed, slot),
+                            |resolved_syntax_side_table|::expr_syms_get(resolved, slot) != 0u32 -> |resolved_syntax_side_table|::expr_syms_get(resolved, slot),
+                            _ -> callee_direct
+                        };
+                        let callee_slot: u64 = (callee_sym as u64) -| 1u64;
+                        callee_sym != 0u32 && callee_slot < typed.binding_domains.length && domain_is_or_refines(
+                            resolved,
+                            |typed_syntax_side_table|::binding_domains_get(typed, callee_slot),
+                            target_dom,
+                            16u64
+                        )
+                    },
+                    |exprs|::ExpressionNode::Name { .. } -> {
+                        let sym: u32 = |resolved_syntax_side_table|::expr_syms_get(resolved, slot);
+                        let sym_slot: u64 = (sym as u64) -| 1u64;
+                        sym != 0u32 && sym_slot < typed.binding_domains.length && domain_is_or_refines(
+                            resolved,
+                            |typed_syntax_side_table|::binding_domains_get(typed, sym_slot),
+                            target_dom,
+                            16u64
+                        )
+                    },
+                    |exprs|::ExpressionNode::Member { .. } -> {
+                        let sym: u32 = match slot < typed.member_fields.length && |typed_syntax_side_table|::member_fields_get(typed, slot) != 0u32 {
+                            true -> |typed_syntax_side_table|::member_fields_get(typed, slot),
+                            false -> |resolved_syntax_side_table|::expr_syms_get(resolved, slot)
+                        };
+                        let sym_slot: u64 = (sym as u64) -| 1u64;
+                        sym != 0u32 && sym_slot < typed.binding_domains.length && domain_is_or_refines(
+                            resolved,
+                            |typed_syntax_side_table|::binding_domains_get(typed, sym_slot),
+                            target_dom,
+                            16u64
+                        )
+                    },
+                    |exprs|::ExpressionNode::Cast { .. } ->
+                        slot < typed.membership_domains.length && domain_is_or_refines(
+                            resolved,
+                            |typed_syntax_side_table|::membership_domains_get(typed, slot),
+                            target_dom,
+                            16u64
+                        ),
+                    _ -> false
+                }
+        };
+        outcome
+    }
 }

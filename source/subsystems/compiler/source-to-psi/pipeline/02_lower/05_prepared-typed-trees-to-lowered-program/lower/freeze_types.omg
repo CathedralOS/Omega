@@ -247,7 +247,8 @@ machine symbols_sparse_into(
                 false -> {}
             };
             let callable_contract: |typed_syntax_side_table|::CallableContract = |typed_syntax_side_table|::callable_contracts_get(input, index);
-            match callable_contract.may_diverge || callable_contract.signature != 0u32 || callable_contract.service_reach_is_explicit || callable_contract.plain_closed {
+            match callable_contract.may_diverge || callable_contract.signature != 0u32 || callable_contract.service_reach_is_explicit || callable_contract.plain_closed
+                    || callable_contract.declares_no_crash_route {
                 true -> {
                     _ = |frozen|::set_callable_contract(
                         output,
@@ -256,7 +257,8 @@ machine symbols_sparse_into(
                             may_diverge: callable_contract.may_diverge,
                             signature: callable_contract.signature,
                             service_reach_is_explicit: callable_contract.service_reach_is_explicit,
-                            plain_closed: callable_contract.plain_closed
+                            plain_closed: callable_contract.plain_closed,
+                            declares_no_crash_route: callable_contract.declares_no_crash_route
                         }
                     );
                 },

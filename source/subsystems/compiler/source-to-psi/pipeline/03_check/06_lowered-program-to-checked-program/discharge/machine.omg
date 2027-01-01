@@ -6927,7 +6927,14 @@ machine closed_callable_symbol(
 ) -> bool8
     reaches none
 {
-    binding > 0u64 && binding <= |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT && |lowered_types|::callable_contract_at(facts, binding - 1u64).plain_closed
+    let outcome: bool8 = match binding > 0u64 && binding <= |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT {
+        false -> false,
+        true -> {
+            let cc: |lowered_types|::CallableContract = |lowered_types|::callable_contract_at(facts, binding - 1u64);
+            cc.plain_closed || cc.declares_no_crash_route
+        }
+    };
+    outcome
 }
 
 // Checks whether assigning `mv_inst` (`OP_MACHINE_VALUE`) to a closed callable binding or

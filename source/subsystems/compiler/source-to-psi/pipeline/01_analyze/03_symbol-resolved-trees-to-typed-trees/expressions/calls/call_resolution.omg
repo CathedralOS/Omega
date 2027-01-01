@@ -1563,11 +1563,68 @@ machine check_call_arguments(
                                 let declared_ty: u32 = |type_declarations|::get_sym_type(typed, sym);
                                 let peeled_decl: u32 = |typed_syntax_side_table|::reference_carrier(@typed.pool, declared_ty);
                                 let decl_kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, peeled_decl);
-                                let concrete_record: bool8 = decl_kind == |typed_syntax_side_table|::TY_KIND_DATA || decl_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE;
+                                let concrete_carrier: bool8 = decl_kind == |typed_syntax_side_table|::TY_KIND_DATA || decl_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE
+                                    || decl_kind == |typed_syntax_side_table|::TY_KIND_INT || decl_kind == |typed_syntax_side_table|::TY_KIND_BOOL
+                                    || decl_kind == |typed_syntax_side_table|::TY_KIND_FLOAT;
                                 match {
                                     domain != 0u32 -> (1u64 << 32u64) | (domain as u64),
-                                    sym_kind == |resolved_syntax_side_table|::KIND_PARAMETER && concrete_record -> (1u64 << 32u64),
+                                    (sym_kind == |resolved_syntax_side_table|::KIND_PARAMETER || sym_kind == |resolved_syntax_side_table|::KIND_LOCAL) && concrete_carrier ->
+                                        (1u64 << 32u64),
                                     _ -> 0u64
+                                }
+                            }
+                        }
+                    },
+                    |exprs|::ExpressionNode::Member { .. } -> {
+                        let sym: u32 = match slot < typed.member_fields.length && |typed_syntax_side_table|::member_fields_get(typed, slot) != 0u32 {
+                            true -> |typed_syntax_side_table|::member_fields_get(typed, slot),
+                            false -> |resolved_syntax_side_table|::expr_syms_get(resolved, slot)
+                        };
+                        let sym_slot: u64 = (sym as u64) -| 1u64;
+                        match sym != 0u32 && sym_slot < resolved.symbol_kind.length && sym_slot < typed.binding_domains.length {
+                            false -> 0u64,
+                            true -> {
+                                let sym_kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, sym_slot);
+                                let domain: u32 = |typed_syntax_side_table|::binding_domains_get(typed, sym_slot);
+                                let declared_ty: u32 = |type_declarations|::get_sym_type(typed, sym);
+                                let peeled_decl: u32 = |typed_syntax_side_table|::reference_carrier(@typed.pool, declared_ty);
+                                let decl_kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, peeled_decl);
+                                let concrete_carrier: bool8 = decl_kind == |typed_syntax_side_table|::TY_KIND_DATA || decl_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE
+                                    || decl_kind == |typed_syntax_side_table|::TY_KIND_INT || decl_kind == |typed_syntax_side_table|::TY_KIND_BOOL
+                                    || decl_kind == |typed_syntax_side_table|::TY_KIND_FLOAT;
+                                match {
+                                    domain != 0u32 -> (1u64 << 32u64) | (domain as u64),
+                                    sym_kind == |resolved_syntax_side_table|::KIND_FIELD && concrete_carrier -> (1u64 << 32u64),
+                                    _ -> 0u64
+                                }
+                            }
+                        }
+                    },
+                    |exprs|::ExpressionNode::Call { slot as call_slot } -> {
+                        let callee_direct: u32 = match (call_slot as u64) < tables.expressions.call_expressions.length {
+                            false -> 0u32,
+                            true -> {
+                                let c_idx: u64 = |exprs|::expr_call_expressions_get(@tables.expressions, call_slot as u64).callee.arena_index as u64;
+                                match c_idx > 0u64 && c_idx <= resolved.expr_syms.length {
+                                    true -> |resolved_syntax_side_table|::expr_syms_get(resolved, c_idx - 1u64),
+                                    false -> 0u32
+                                }
+                            }
+                        };
+                        let callee_sym: u32 = match {
+                            slot < typed.call_targets.length && |typed_syntax_side_table|::call_targets_get(typed, slot) != 0u32 ->
+                                |typed_syntax_side_table|::call_targets_get(typed, slot),
+                            |resolved_syntax_side_table|::expr_syms_get(resolved, slot) != 0u32 -> |resolved_syntax_side_table|::expr_syms_get(resolved, slot),
+                            _ -> callee_direct
+                        };
+                        let callee_slot: u64 = (callee_sym as u64) -| 1u64;
+                        match callee_sym != 0u32 && callee_slot < resolved.symbol_kind.length && callee_slot < typed.binding_domains.length {
+                            false -> 0u64,
+                            true -> {
+                                let domain: u32 = |typed_syntax_side_table|::binding_domains_get(typed, callee_slot);
+                                match domain != 0u32 {
+                                    true -> (1u64 << 32u64) | (domain as u64),
+                                    false -> (1u64 << 32u64)
                                 }
                             }
                         }
@@ -1603,8 +1660,9 @@ machine check_call_arguments(
     ) {
         let peeled: u32 = |typed_syntax_side_table|::reference_carrier(@typed.pool, expected_type);
         let peeled_kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, peeled);
-        let is_record: bool8 = peeled_kind == |typed_syntax_side_table|::TY_KIND_DATA || peeled_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE;
-        match is_record && callee != |resolved_syntax_side_table|::SYMBOL_NONE && |typed_syntax_side_table|::is_ok(typed) {
+        let is_concrete_carrier: bool8 = peeled_kind == |typed_syntax_side_table|::TY_KIND_DATA || peeled_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE
+            || peeled_kind == |typed_syntax_side_table|::TY_KIND_INT || peeled_kind == |typed_syntax_side_table|::TY_KIND_BOOL || peeled_kind == |typed_syntax_side_table|::TY_KIND_FLOAT;
+        match is_concrete_carrier && callee != |resolved_syntax_side_table|::SYMBOL_NONE && |typed_syntax_side_table|::is_ok(typed) {
             false -> {},
             true -> {
                 let param_sym: u32 = nth_parameter_symbol(resolved, first_child_for_parent(resolved, callee), offset, 0u64, resolved.symbol_count as u64);
