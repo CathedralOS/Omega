@@ -1,0 +1,35 @@
+// Host process-identity status translation matching
+// `source-rust/subsystems/interpreter/host/native-worker/src/host_process.rs` (Matrix T.17 / T.18).
+
+public const LINUX_MAX_ERRNO: i32 = 4095i32;
+
+public data ProcessStatusOutcome [copy] {
+    ok: bool8;
+    status: i32;
+}
+
+// Translates a raw Linux `getpid` / `getpgid` syscall return value + optional
+// `errno` into the signed `i32` ABI status (`-errno` for `1..=4095` when
+// `raw_status == -1`), failing closed on missing/out-of-range errno or `i32`
+// overflow.
+public machine translate_linux_process_status(
+    raw_status: i64,
+    has_errno: bool8,
+    raw_errno: i32
+) -> ProcessStatusOutcome
+    reaches none
+{
+    let outcome: ProcessStatusOutcome = match raw_status != -1i64 {
+        true ->
+            match raw_status >= -2147483648i64 && raw_status <= 2147483647i64 {
+                true -> ProcessStatusOutcome { ok: true, status: raw_status as i32 },
+                false -> ProcessStatusOutcome { ok: false, status: 0i32 }
+            },
+        false ->
+            match has_errno && raw_errno >= 1i32 && raw_errno <= LINUX_MAX_ERRNO {
+                true -> ProcessStatusOutcome { ok: true, status: 0i32 - raw_errno },
+                false -> ProcessStatusOutcome { ok: false, status: 0i32 }
+            }
+    };
+    outcome
+}

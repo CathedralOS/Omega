@@ -1,0 +1,8 @@
+use native_worker_test.omg as nw_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "interpreter_host_native_worker" };
+    _ = builder.tests.group::<|nw_tests|::NativeWorkerIpcTests::run>();
+}

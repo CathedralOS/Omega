@@ -44,6 +44,10 @@ public data Binding [copy] {
     case WindowsCrtInput;
     case WindowsCrtOutput;
     case WindowsCrtSetMode;
+    case Process(kind: u8);
+    case ProgramLaunch(kind: u8);
+    case Network(kind: u8);
+    case MappedFilesystem(kind: u8);
 }
 
 machine span_bytes(
@@ -932,7 +936,11 @@ machine install_slot(
             },
         Binding::WindowsCrtInput -> files_only || |storage|::install_host_boundary_slot(interpreter, id, |bounds|::HOST_BOUNDARY_POSIX_READ_FD, true),
         Binding::WindowsCrtOutput -> files_only || |storage|::install_host_boundary_slot(interpreter, id, |bounds|::HOST_BOUNDARY_POSIX_WRITE_FD, true),
-        Binding::WindowsCrtSetMode -> files_only || |storage|::install_host_boundary_slot(interpreter, id, |bounds|::HOST_BOUNDARY_POSIX_WRITE_SLICE_FD, true)
+        Binding::WindowsCrtSetMode -> files_only || |storage|::install_host_boundary_slot(interpreter, id, |bounds|::HOST_BOUNDARY_POSIX_WRITE_SLICE_FD, true),
+        Binding::Process { kind } -> files_only || |storage|::install_host_boundary_slot(interpreter, id, kind, true),
+        Binding::ProgramLaunch { kind } -> files_only || |storage|::install_host_boundary_slot(interpreter, id, kind, true),
+        Binding::Network { kind } -> files_only || |storage|::install_host_boundary_slot(interpreter, id, kind, true),
+        Binding::MappedFilesystem { kind } -> files_only || |storage|::install_host_boundary_slot(interpreter, id, kind, true)
     };
     outcome
 }
@@ -1112,4 +1120,81 @@ machine published_kinds_from_row(
         };
         outcome
     }
+}
+
+// Classify extended host services (process identity, `--run-allow ProgramLaunch`,
+// network datagrams, and mapped filesystem backing) with explicit grant checks
+// (`host_process.rs`, `host_windows_network.rs`, `host_filesystem/*`, Matrix T.18).
+// Ungranted requests fail closed to `Binding::Refused`; unknown symbols fail
+// closed to `Binding::Missing`.
+public machine classify_extended_host_binding(
+    symbol_name: @[u8],
+    allow_program_launch: bool8,
+    allow_network: bool8,
+    allow_mapped_fs: bool8
+) -> Binding
+    reaches none
+{
+    let outcome: Binding = match {
+        bytes_equal(symbol_name, "getpid") -> Binding::Process { kind: |bounds|::HOST_BOUNDARY_PROCESS_GETPID },
+        bytes_equal(symbol_name, "getpgid") -> Binding::Process { kind: |bounds|::HOST_BOUNDARY_PROCESS_GETPGID },
+        bytes_equal(symbol_name, "sysconf_online_processors") -> Binding::Process { kind: |bounds|::HOST_BOUNDARY_PROCESS_ONLINE_PROCESSORS },
+        bytes_equal(symbol_name, "spawn_program") ->
+            match allow_program_launch {
+                true -> Binding::ProgramLaunch { kind: |bounds|::HOST_BOUNDARY_PROGRAM_LAUNCH_SPAWN },
+                false -> Binding::Refused
+            },
+        bytes_equal(symbol_name, "wait_program") ->
+            match allow_program_launch {
+                true -> Binding::ProgramLaunch { kind: |bounds|::HOST_BOUNDARY_PROGRAM_LAUNCH_WAIT },
+                false -> Binding::Refused
+            },
+        bytes_equal(symbol_name, "net_socket") ->
+            match allow_network {
+                true -> Binding::Network { kind: |bounds|::HOST_BOUNDARY_NET_SOCKET },
+                false -> Binding::Refused
+            },
+        bytes_equal(symbol_name, "net_bind") ->
+            match allow_network {
+                true -> Binding::Network { kind: |bounds|::HOST_BOUNDARY_NET_BIND },
+                false -> Binding::Refused
+            },
+        bytes_equal(symbol_name, "net_send_datagram") ->
+            match allow_network {
+                true -> Binding::Network { kind: |bounds|::HOST_BOUNDARY_NET_SEND_DATAGRAM },
+                false -> Binding::Refused
+            },
+        bytes_equal(symbol_name, "net_recv_datagram") ->
+            match allow_network {
+                true -> Binding::Network { kind: |bounds|::HOST_BOUNDARY_NET_RECV_DATAGRAM },
+                false -> Binding::Refused
+            },
+        bytes_equal(symbol_name, "net_close") ->
+            match allow_network {
+                true -> Binding::Network { kind: |bounds|::HOST_BOUNDARY_NET_CLOSE },
+                false -> Binding::Refused
+            },
+        bytes_equal(symbol_name, "mapped_fs_open") ->
+            match allow_mapped_fs {
+                true -> Binding::MappedFilesystem { kind: |bounds|::HOST_BOUNDARY_MAPPED_FS_OPEN },
+                false -> Binding::Refused
+            },
+        bytes_equal(symbol_name, "mapped_fs_map") ->
+            match allow_mapped_fs {
+                true -> Binding::MappedFilesystem { kind: |bounds|::HOST_BOUNDARY_MAPPED_FS_MAP },
+                false -> Binding::Refused
+            },
+        bytes_equal(symbol_name, "mapped_fs_unmap") ->
+            match allow_mapped_fs {
+                true -> Binding::MappedFilesystem { kind: |bounds|::HOST_BOUNDARY_MAPPED_FS_UNMAP },
+                false -> Binding::Refused
+            },
+        bytes_equal(symbol_name, "mapped_fs_sync") ->
+            match allow_mapped_fs {
+                true -> Binding::MappedFilesystem { kind: |bounds|::HOST_BOUNDARY_MAPPED_FS_SYNC },
+                false -> Binding::Refused
+            },
+        _ -> Binding::Missing
+    };
+    outcome
 }

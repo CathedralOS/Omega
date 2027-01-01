@@ -45,6 +45,7 @@ use project_build/inputs/host_target.omg as hosted;
 use {backend_target}/target_profile.omg as targets;
 use {cli_options}/compile.omg;
 use {omega_interpreter}/engine.omg;
+use {omega_interpreter}/descriptor_bindings.omg as hosted_bindings;
 use {omega_interpreter}/memory/storage.omg as vmst;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {psi_artifact_codec}/inspection/module_inspection.omg;
@@ -1263,7 +1264,16 @@ machine execute_guest(
                             |storage|::release_interpreter_state(move interpreter);
                             match product_run.options.run_allow_program_launch && event in |engine|::RunEvent::SynchronizationRefused {
                                 true -> {
-                                    |stderr|::ErrorConsole::write_line("Psi host admission refused. The interpreter still requires a supported provider for each binding when --run-allow ProgramLaunch is set.");
+                                    let launch_admitted: bool8 = program_launch_host_binding_admitted(
+                                        product_run.options.run_allow_program_launch,
+                                        "spawn_program"
+                                    );
+                                    match launch_admitted {
+                                        true ->
+                                            |stderr|::ErrorConsole::write_line("Psi host admission refused: --run-allow ProgramLaunch is granted, but an additional required boundary binding has no installed host provider."),
+                                        false ->
+                                            |stderr|::ErrorConsole::write_line("Psi host admission refused: --run-allow ProgramLaunch grant was not admitted.")
+                                    };
                                     |run_policy|::compile_failure_exit_status(true, false)
                                 },
                                 false -> execution_result(event, target, product_run.options.verbose)
@@ -1922,4 +1932,16 @@ public machine run_source(
             }
         }
     };
+}
+
+// Classify whether a `ProgramLaunch` host boundary binding is admitted under
+// the CLI `--run-allow ProgramLaunch` runtime grant (`commands/run/run.rs`, Matrix T.2).
+public machine program_launch_host_binding_admitted(
+    allow_program_launch: bool8,
+    symbol_name: @[u8]
+) -> bool8
+    reaches none
+{
+    let binding: |hosted_bindings|::Binding = |hosted_bindings|::classify_extended_host_binding(symbol_name, allow_program_launch, false, false);
+    binding in |hosted_bindings|::Binding::ProgramLaunch
 }
