@@ -39,6 +39,22 @@ public data Result [copy] {
     case Captured(slot: u64, alias: |views|::FieldSpan, member_start: u64, member_end: u64);
 }
 
+// A rooted member either follows the existing separator or needs one
+// additional byte. Reserve that byte before lending the suffix to resolve.
+machine member_start(
+    root: @[u8],
+    capacity: u64
+) -> u64
+    requires root.length > 0 && root.length < capacity
+    ensures result >= root.length && result <= capacity
+{
+    let last: u8 = root[root.length - 1];
+    transition last == 47 || (last == 92 && root[0] != 47) {
+        true -> root.length,
+        false -> root.length + 1
+    }
+}
+
 // On Captured, path[member_start..member_end] is the canonical parent
 // for nested requests. The alias is still a span in the issuing host.
 // Source retention cannot mark a registration prepared or admit a library.
@@ -73,11 +89,7 @@ public machine retain(
         root.length == 0 || |entries|::check_root_length(root) == 0 || !|bytes|::no_nul(root) -> Result::InvalidRoot,
         root.length >= path.length -> Result::Capacity,
         _ -> {
-            let last: u8 = root[root.length - 1];
-            let start: u64 = match last == 47 || (last == 92 && root[0] != 47) {
-                true -> root.length,
-                false -> root.length + 1
-            };
+            let start: u64 = member_start(root, path.length);
             let resolved: |paths|::Resolution = |paths|::resolve(host, host_bufs, identity, structural_type, base_dir, @mutable path[start..]);
             match resolved {
                 |paths|::Resolution::Selected { slot, alias, length } -> {
@@ -247,6 +259,7 @@ machine collapse_directory(
     out: @mutable [u8]
 ) -> u64
     requires start <= path.length && out.length == 4096
+    ensures result <= out.length
 {
     let outcome: u64 = match start > out.length {
         true -> 0,
@@ -293,6 +306,7 @@ machine collapse_directory(
             && start <= walk_length
             && walk_length <= walk.length
             && walk.length == 4096
+        ensures result <= walk.length
         terminates by path.length - position
     {
         let windows: bool8 = path.length > 0 && path[0] != 47u8;
