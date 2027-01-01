@@ -3748,3 +3748,259 @@ public machine test_nested_join_storage_field_renaming_twins()
         };
     }
 }
+
+// Positive + fail-closed negative twins for local-alias union-find chains
+// (`copy_args` / `let k = bound2(2); k` shape where `v_load > v_def` is already mapped
+// to join formal `res`, plus 2-hop `v_def == v_mid == v_load -> res` chains).
+public machine test_local_alias_chain_union_find_twins()
+    satisfies SymbolicJoinsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            require_ok(false);
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } ->
+            match |sj|::dominance_row_index_create() {
+                |sj|::DominanceRowIndexCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move arena_init);
+                    require_ok(false);
+                },
+                |sj|::DominanceRowIndexCreateOutcome::Ok { index as dom_init } ->
+                    match |sj|::block_predicates_create() {
+                        |sj|::BlockPredicatesCreateOutcome::Failed -> {
+                            |sj|::dominance_row_index_release(move dom_init);
+                            |sa|::symbolic_arena_release(move arena_init);
+                            require_ok(false);
+                        },
+                        |sj|::BlockPredicatesCreateOutcome::Ok { predicates as preds_init } -> {
+                            mutable arena: |sa|::SymbolicPropArena = move arena_init;
+                            mutable dom_index: |sj|::DominanceRowIndex = move dom_init;
+                            mutable preds: |sj|::BlockPredicates = move preds_init;
+                            run_case(@mutable arena, @mutable dom_index, @preds, false, true, true);
+                            run_case(@mutable arena, @mutable dom_index, @preds, true, true, true);
+                            run_case(@mutable arena, @mutable dom_index, @preds, false, false, false);
+                            |sj|::block_predicates_release(move preds);
+                            |sj|::dominance_row_index_release(move dom_index);
+                            |sa|::symbolic_arena_release(move arena);
+                        }
+                    }
+            }
+    };
+
+    machine run_case(
+        arena: @mutable |sa|::SymbolicPropArena,
+        dom_index: @mutable |sj|::DominanceRowIndex,
+        preds: @|sj|::BlockPredicates,
+        two_hop: bool8,
+        link_load_to_def: bool8,
+        expect_bound: bool8
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let u64_scalar_type: u32 = |sa|::symbolic_arena_intern_scalar_type(
+            arena,
+            |sa|::ScalarTypeRow {
+                kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                float_format: |lp_val|::IEEE_FMT_NONE,
+                int_bits: 64u16,
+                callable_contract_id: 0u64
+            }
+        );
+        let term_cap: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 1u32, u64_scalar_type);
+        let term_res: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 2u32, u64_scalar_type);
+        let term_def: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 5u32, u64_scalar_type);
+        let term_mid: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 6u32, u64_scalar_type);
+        let term_load: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 7u32, u64_scalar_type);
+        let def_le_cap: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, term_def, term_cap);
+        let res_le_cap: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, term_res, term_cap);
+        require_ok(|sj|::dominance_row_index_init(dom_index, 2u64));
+        require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 0u64, def_le_cap));
+        match link_load_to_def {
+            false -> {},
+            true ->
+                match two_hop {
+                    false -> {
+                        let eq_load_def: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, term_load, term_def);
+                        require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 0u64, eq_load_def));
+                    },
+                    true -> {
+                        let eq_mid_def: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, term_mid, term_def);
+                        let eq_load_mid: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, term_load, term_mid);
+                        require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 0u64, eq_load_mid));
+                        require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 0u64, eq_mid_def));
+                    }
+                }
+        };
+        let idom: [u32; 2] = [0u32, 0u32];
+        let allowed_values: [u32; 2] = [1u32, 2u32];
+        let substs: [|sj|::ParamSubstitutionRow; 1] = [|sj|::ParamSubstitutionRow { formal_value_id: 2u32, actual_term_id: term_load }];
+        let described: u32 = |sj|::describe_edge_arrival_facts_with_substs(arena, @$dom_index, preds, 1u32, 1u32, @idom[..], @allowed_values[..], @substs[..]);
+        match expect_bound {
+            true -> {
+                require_ok(described == res_le_cap);
+            },
+            false -> {
+                require_ok(described != res_le_cap);
+            }
+        };
+    }
+}
+
+// Positive + fail-closed negative twins for `DominanceKnowledgeNode.available_pos`:
+// a post-write `AfterOperation` fact (`available_pos = 3`) survives `OP_FIELD_WRITE` at op 3,
+// whereas a pre-write block-entry fact (`available_pos = 0`) on the written field is dropped.
+public machine test_after_operation_available_pos_preserves_post_write_fact_twins()
+    satisfies JoinStorageReadsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lp_ir|::lowered_program_create() {
+        |lp_ir|::LoweredProgramCreateOutcome::Failed -> {
+            require_ok(false);
+        },
+        |lp_ir|::LoweredProgramCreateOutcome::Ok { program as prog_init } ->
+            match |sa|::symbolic_arena_create() {
+                |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+                    |lp_ir|::lowered_program_release(move prog_init);
+                    require_ok(false);
+                },
+                |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } ->
+                    match |sr_mach|::machine_storage_context_create() {
+                        |sr_mach|::MachineStorageContextCreateOutcome::Failed -> {
+                            |sa|::symbolic_arena_release(move arena_init);
+                            |lp_ir|::lowered_program_release(move prog_init);
+                            require_ok(false);
+                        },
+                        |sr_mach|::MachineStorageContextCreateOutcome::Ok { ctx as sctx_init } ->
+                            match |sj|::dominance_row_index_create() {
+                                |sj|::DominanceRowIndexCreateOutcome::Failed -> {
+                                    |sr_mach|::machine_storage_context_release(move sctx_init);
+                                    |sa|::symbolic_arena_release(move arena_init);
+                                    |lp_ir|::lowered_program_release(move prog_init);
+                                    require_ok(false);
+                                },
+                                |sj|::DominanceRowIndexCreateOutcome::Ok { index as dom_init } ->
+                                    match |sj|::block_predicates_create() {
+                                        |sj|::BlockPredicatesCreateOutcome::Failed -> {
+                                            |sj|::dominance_row_index_release(move dom_init);
+                                            |sr_mach|::machine_storage_context_release(move sctx_init);
+                                            |sa|::symbolic_arena_release(move arena_init);
+                                            |lp_ir|::lowered_program_release(move prog_init);
+                                            require_ok(false);
+                                        },
+                                        |sj|::BlockPredicatesCreateOutcome::Ok { predicates as preds_init } -> {
+                                            mutable program: |lp_ir|::LoweredProgram = move prog_init;
+                                            mutable arena: |sa|::SymbolicPropArena = move arena_init;
+                                            mutable sctx: |sr_mach|::MachineStorageContext = move sctx_init;
+                                            mutable dom_index: |sj|::DominanceRowIndex = move dom_init;
+                                            mutable preds: |sj|::BlockPredicates = move preds_init;
+                                            run_body(@mutable program, @mutable arena, @mutable sctx, @mutable dom_index, @preds);
+                                            |sj|::block_predicates_release(move preds);
+                                            |sj|::dominance_row_index_release(move dom_index);
+                                            |sr_mach|::machine_storage_context_release(move sctx);
+                                            |sa|::symbolic_arena_release(move arena);
+                                            |lp_ir|::lowered_program_release(move program);
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
+
+    machine run_body(
+        program: @mutable |lp_ir|::LoweredProgram,
+        arena: @mutable |sa|::SymbolicPropArena,
+        sctx: @mutable |sr_mach|::MachineStorageContext,
+        dom_index: @mutable |sj|::DominanceRowIndex,
+        preds: @|sj|::BlockPredicates
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        |lp_ir|::init_lowered_program(program);
+        let local_a: u32 = |lp_ir|::append_local(program, 1u32, |lp_ty|::TYPE_U64, true, true);
+        let block_1: u32 = |lp_ir|::append_block(program);
+        let block_2: u32 = |lp_ir|::append_block(program);
+
+        |lp_ir|::begin_block_insts(program, block_1);
+        let op_load: u32 = |lp_ir|::append_inst(program, block_1, |lp_ir|::OP_LOAD_LOCAL, |lp_ty|::TYPE_U64, local_a, 0u32, 0u64);
+        let op_five: u32 = |lp_ir|::append_inst(program, block_1, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, 5u64);
+        _ = |lp_ir|::append_inst(program, block_1, |lp_ir|::OP_FIELD_WRITE, |lp_ty|::TYPE_UNIT, op_load, op_five, 1u64);
+        |lp_ir|::set_block_terminator(program, block_1, |lp_ir|::TERM_JUMP, 0u32, 0u32, block_2, 0u32);
+
+        |lp_ir|::begin_block_insts(program, block_2);
+        |lp_ir|::set_block_terminator(program, block_2, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+
+        _ = |lp_ir|::append_machine(
+            program,
+            |lp_ir|::LoweredMachine {
+                sym_id: 200u32,
+                spec_id: 200u32,
+                param_start: 0u32,
+                param_count: 1u32,
+                return_type: |lp_ty|::TYPE_UNIT,
+                entry_block: block_1,
+                block_start: 0u32,
+                block_count: 2u32,
+                local_start: 0u32,
+                local_count: 1u32,
+                assembly_verbatim: false
+            }
+        );
+
+        let u64_int_type: u32 = |sa|::symbolic_arena_intern_int_type(
+            arena,
+            |sa|::IntTypeRow {
+                carrier: |lp_val|::INT_CARRIER_FIXED,
+                sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                bits: 64u16
+            }
+        );
+        let lit_5: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, u64_int_type, 5u64, false);
+        let lit_10: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, u64_int_type, 10u64, false);
+        let field_path: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 1u64 }];
+        let cur_ax: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+            arena,
+            |st|::SCALAR_KIND_INTEGER_FIELD,
+            |st|::PLACE_VERSION_CURRENT,
+            0u8,
+            1u64,
+            u64_int_type,
+            @field_path[..]
+        );
+        let post_write_fact: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, cur_ax, lit_5);
+        let pre_write_fact: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, cur_ax, lit_10);
+
+        let wave_span: |sym_tables|::MachineWaveSpan = |sym_tables|::MachineWaveSpan { machine_id: 1u32, .. };
+        require_ok(|sr_mach|::machine_storage_context_build(@$program, 0u64, wave_span, arena, sctx));
+        require_ok(sctx.has_writes);
+
+        require_ok(|sj|::dominance_row_index_init(dom_index, 2u64));
+        require_ok(|sj|::dominance_row_index_push_block_fact_at(dom_index, 0u64, post_write_fact, 3u32));
+        require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 0u64, pre_write_fact));
+
+        let idom: [u32; 2] = [0u32, 0u32];
+        let empty_allowed: [u32; 0] = [];
+        let empty_substs: [|sj|::ParamSubstitutionRow; 0] = [];
+        let described: u32 = |sj|::describe_edge_arrival_facts_with_storage(
+            @$program,
+            arena,
+            sctx,
+            @$dom_index,
+            preds,
+            1u32,
+            2u32,
+            1u32,
+            @idom[..],
+            @empty_allowed[..],
+            @empty_substs[..]
+        );
+        require_ok(described == post_write_fact);
+        require_ok(described != pre_write_fact);
+    }
+}

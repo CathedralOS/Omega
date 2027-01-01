@@ -3885,6 +3885,7 @@ public machine arrival_goal(
 public data DominanceKnowledgeNode [copy] {
     prop_id: u32;
     next_node: u32;
+    available_pos: u32;
 }
 
 public data DominanceEdgeFact [copy] {
@@ -3973,10 +3974,11 @@ public machine dominance_row_index_push_edge_fact(
     outcome
 }
 
-public machine dominance_row_index_push_block_fact(
+public machine dominance_row_index_push_block_fact_at(
     index: @mutable DominanceRowIndex,
     block_slot: u64,
-    prop_id: u32
+    prop_id: u32,
+    available_pos: u32
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
@@ -3988,7 +3990,11 @@ public machine dominance_row_index_push_block_fact(
             let new_node_idx: u32 = index.nodes.length as u32;
             match |dynamic_buffer|::push_in_place::<DominanceKnowledgeNode>(
                     @mutable index.nodes,
-                    DominanceKnowledgeNode { prop_id: prop_id, next_node: prev_head }
+                    DominanceKnowledgeNode {
+                        prop_id: prop_id,
+                        next_node: prev_head,
+                        available_pos: available_pos
+                    }
                 ) {
                 false -> false,
                 true -> {
@@ -4000,6 +4006,16 @@ public machine dominance_row_index_push_block_fact(
         }
     };
     outcome
+}
+
+public machine dominance_row_index_push_block_fact(
+    index: @mutable DominanceRowIndex,
+    block_slot: u64,
+    prop_id: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    dominance_row_index_push_block_fact_at(index, block_slot, prop_id, 0u32)
 }
 
 machine load_wave_knowledge_step(
@@ -4863,6 +4879,57 @@ machine join_collect_param_and_alias_substs(
     outcome
 }
 
+data LocalAliasRoot [copy] {
+    root_value_id: u32;
+    root_term_id: u32;
+    in_scope_term_id: u32;
+}
+
+// Follows an out-of-scope local value through `existing` reverse substitutions
+// to either an in-scope target term or its unmapped local root.
+machine join_resolve_local_alias_root(
+    arena: @|sa|::SymbolicPropArena,
+    existing: @[ParamSubstitutionRow],
+    allowed_values: @[u32],
+    value_id: u32,
+    term_id: u32,
+    remaining: u32
+) -> LocalAliasRoot
+    terminates by remaining
+    reaches none
+{
+    let mapped_term: u32 = lookup_substitution(existing, value_id, 0u64);
+    let outcome: LocalAliasRoot = match mapped_term == |sa|::SYMBOLIC_NONE || remaining == 0u32 {
+        true -> LocalAliasRoot {
+                root_value_id: value_id,
+                root_term_id: term_id,
+                in_scope_term_id: |sa|::SYMBOLIC_NONE
+            },
+        false -> {
+            let mapped_lookup: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, mapped_term);
+            let mapped_is_local: bool8 = mapped_lookup.found && mapped_lookup.node.kind == |st|::SCALAR_KIND_VALUE && !u32_slice_contains(
+                allowed_values,
+                mapped_lookup.node.a,
+                0u64
+            );
+            match {
+                !mapped_is_local -> LocalAliasRoot {
+                        root_value_id: 0u32,
+                        root_term_id: |sa|::SYMBOLIC_NONE,
+                        in_scope_term_id: mapped_term
+                    },
+                mapped_lookup.node.a == value_id -> LocalAliasRoot {
+                        root_value_id: value_id,
+                        root_term_id: term_id,
+                        in_scope_term_id: |sa|::SYMBOLIC_NONE
+                    },
+                _ -> join_resolve_local_alias_root(arena, existing, allowed_values, mapped_lookup.node.a, mapped_term, remaining - 1u32)
+            }
+        }
+    };
+    outcome
+}
+
 machine join_collect_local_alias_substs(
     arena: @|sa|::SymbolicPropArena,
     facts: @[u32],
@@ -4877,36 +4944,119 @@ machine join_collect_local_alias_substs(
     let outcome: bool8 = match cursor >= facts.length {
         true -> true,
         false -> {
-            let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, facts[cursor]);
-            let pushed: bool8 = match pl.found && pl.node.kind == |sa|::PROP_NODE_EQUAL {
+            let prop_lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, facts[cursor]);
+            let pushed: bool8 = match prop_lookup.found && prop_lookup.node.kind == |sa|::PROP_NODE_EQUAL {
                 false -> true,
                 true -> {
-                    let sl_a: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, pl.node.a);
-                    let sl_b: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, pl.node.b);
-                    let a_local: bool8 = sl_a.found && sl_a.node.kind == |st|::SCALAR_KIND_VALUE && !u32_slice_contains(allowed_values, sl_a.node.a, 0u64);
-                    let b_local: bool8 = sl_b.found && sl_b.node.kind == |st|::SCALAR_KIND_VALUE && !u32_slice_contains(allowed_values, sl_b.node.a, 0u64);
+                    let left_lookup: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, prop_lookup.node.a);
+                    let right_lookup: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, prop_lookup.node.b);
+                    let left_local: bool8 = left_lookup.found && left_lookup.node.kind == |st|::SCALAR_KIND_VALUE && !u32_slice_contains(
+                        allowed_values,
+                        left_lookup.node.a,
+                        0u64
+                    );
+                    let right_local: bool8 = right_lookup.found && right_lookup.node.kind == |st|::SCALAR_KIND_VALUE && !u32_slice_contains(
+                        allowed_values,
+                        right_lookup.node.a,
+                        0u64
+                    );
                     let existing: @[ParamSubstitutionRow] = |dynamic_buffer|::as_slice::<ParamSubstitutionRow>(@$out_reverse);
                     match {
-                        a_local && !b_local && lookup_substitution(existing, sl_a.node.a, 0u64) == |sa|::SYMBOLIC_NONE ->
-                            |dynamic_buffer|::push_in_place::<ParamSubstitutionRow>(
-                                out_reverse,
-                                ParamSubstitutionRow { formal_value_id: sl_a.node.a, actual_term_id: pl.node.b }
-                            ),
-                        b_local && !a_local && lookup_substitution(existing, sl_b.node.a, 0u64) == |sa|::SYMBOLIC_NONE ->
-                            |dynamic_buffer|::push_in_place::<ParamSubstitutionRow>(
-                                out_reverse,
-                                ParamSubstitutionRow { formal_value_id: sl_b.node.a, actual_term_id: pl.node.a }
-                            ),
-                        a_local && b_local && sl_a.node.a > sl_b.node.a && lookup_substitution(existing, sl_a.node.a, 0u64) == |sa|::SYMBOLIC_NONE ->
-                            |dynamic_buffer|::push_in_place::<ParamSubstitutionRow>(
-                                out_reverse,
-                                ParamSubstitutionRow { formal_value_id: sl_a.node.a, actual_term_id: pl.node.b }
-                            ),
-                        a_local && b_local && sl_b.node.a > sl_a.node.a && lookup_substitution(existing, sl_b.node.a, 0u64) == |sa|::SYMBOLIC_NONE ->
-                            |dynamic_buffer|::push_in_place::<ParamSubstitutionRow>(
-                                out_reverse,
-                                ParamSubstitutionRow { formal_value_id: sl_b.node.a, actual_term_id: pl.node.a }
-                            ),
+                        left_local && !right_local -> {
+                            let left_root: LocalAliasRoot = join_resolve_local_alias_root(
+                                arena,
+                                existing,
+                                allowed_values,
+                                left_lookup.node.a,
+                                prop_lookup.node.a,
+                                8u32
+                            );
+                            match left_root.in_scope_term_id == |sa|::SYMBOLIC_NONE && left_root.root_value_id != 0u32 {
+                                true ->
+                                    |dynamic_buffer|::push_in_place::<ParamSubstitutionRow>(
+                                        out_reverse,
+                                        ParamSubstitutionRow {
+                                            formal_value_id: left_root.root_value_id,
+                                            actual_term_id: prop_lookup.node.b
+                                        }
+                                    ),
+                                false -> true
+                            }
+                        },
+                        right_local && !left_local -> {
+                            let right_root: LocalAliasRoot = join_resolve_local_alias_root(
+                                arena,
+                                existing,
+                                allowed_values,
+                                right_lookup.node.a,
+                                prop_lookup.node.b,
+                                8u32
+                            );
+                            match right_root.in_scope_term_id == |sa|::SYMBOLIC_NONE && right_root.root_value_id != 0u32 {
+                                true ->
+                                    |dynamic_buffer|::push_in_place::<ParamSubstitutionRow>(
+                                        out_reverse,
+                                        ParamSubstitutionRow {
+                                            formal_value_id: right_root.root_value_id,
+                                            actual_term_id: prop_lookup.node.a
+                                        }
+                                    ),
+                                false -> true
+                            }
+                        },
+                        left_local && right_local -> {
+                            let left_root: LocalAliasRoot = join_resolve_local_alias_root(
+                                arena,
+                                existing,
+                                allowed_values,
+                                left_lookup.node.a,
+                                prop_lookup.node.a,
+                                8u32
+                            );
+                            let right_root: LocalAliasRoot = join_resolve_local_alias_root(
+                                arena,
+                                existing,
+                                allowed_values,
+                                right_lookup.node.a,
+                                prop_lookup.node.b,
+                                8u32
+                            );
+                            match {
+                                left_root.in_scope_term_id != |sa|::SYMBOLIC_NONE && right_root.in_scope_term_id == |sa|::SYMBOLIC_NONE && right_root.root_value_id != 0u32 ->
+                                    |dynamic_buffer|::push_in_place::<ParamSubstitutionRow>(
+                                        out_reverse,
+                                        ParamSubstitutionRow {
+                                            formal_value_id: right_root.root_value_id,
+                                            actual_term_id: left_root.in_scope_term_id
+                                        }
+                                    ),
+                                right_root.in_scope_term_id != |sa|::SYMBOLIC_NONE && left_root.in_scope_term_id == |sa|::SYMBOLIC_NONE && left_root.root_value_id != 0u32 ->
+                                    |dynamic_buffer|::push_in_place::<ParamSubstitutionRow>(
+                                        out_reverse,
+                                        ParamSubstitutionRow {
+                                            formal_value_id: left_root.root_value_id,
+                                            actual_term_id: right_root.in_scope_term_id
+                                        }
+                                    ),
+                                left_root.in_scope_term_id == |sa|::SYMBOLIC_NONE && right_root.in_scope_term_id == |sa|::SYMBOLIC_NONE && left_root.root_value_id > right_root.root_value_id && right_root.root_term_id != |sa|::SYMBOLIC_NONE ->
+                                    |dynamic_buffer|::push_in_place::<ParamSubstitutionRow>(
+                                        out_reverse,
+                                        ParamSubstitutionRow {
+                                            formal_value_id: left_root.root_value_id,
+                                            actual_term_id: right_root.root_term_id
+                                        }
+                                    ),
+                                left_root.in_scope_term_id == |sa|::SYMBOLIC_NONE && right_root.in_scope_term_id == |sa|::SYMBOLIC_NONE && right_root.root_value_id > left_root.root_value_id && left_root.root_term_id != |sa|::SYMBOLIC_NONE ->
+                                    |dynamic_buffer|::push_in_place::<ParamSubstitutionRow>(
+                                        out_reverse,
+                                        ParamSubstitutionRow {
+                                            formal_value_id: right_root.root_value_id,
+                                            actual_term_id: left_root.root_term_id
+                                        }
+                                    ),
+                                _ -> true
+                            }
+                        },
                         _ -> true
                     }
                 }
@@ -12750,12 +12900,16 @@ machine collect_node_chain_with_storage(
                 true -> true,
                 false -> {
                     let n: DominanceKnowledgeNode = nodes[slot];
+                    let node_from_point: |sr_flow|::Point = match n.available_pos == 0u32 {
+                        true -> from_point,
+                        false -> |sr_flow|::point(from_point.block_id, n.available_pos as u64)
+                    };
                     let step_ok: bool8 = append_unchanged_conjuncts_at(
                         program,
                         arena,
                         storage_ctx,
                         n.prop_id,
-                        from_point,
+                        node_from_point,
                         arrival_point,
                         conj_scratch,
                         out_props

@@ -2490,7 +2490,7 @@ machine load_dom_row_index_from_wave_span(
                         let loc: |kis|::LocatedPoint = |kis|::graph_locate_point(graph, row.available_from);
                         match loc.found && (loc.block_slot as u64) < block_count {
                             false -> true,
-                            true -> |joins|::dominance_row_index_push_block_fact(index, loc.block_slot as u64, row.proposition)
+                            true -> |joins|::dominance_row_index_push_block_fact_at(index, loc.block_slot as u64, row.proposition, loc.position)
                         }
                     },
                     row.available_from.kind == |lp_obl|::PT_EDGE && row.available_from.primary_id > 0u64 -> {
