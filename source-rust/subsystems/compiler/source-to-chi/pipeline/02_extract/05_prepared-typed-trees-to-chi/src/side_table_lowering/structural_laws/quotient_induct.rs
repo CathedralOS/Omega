@@ -173,27 +173,47 @@ pub(super) fn is_direct_quotient_law(context: &SideTableContext<'_>, machine: &M
             .any(|&param_h| {
                 let param = syntax.items.state_parameter(param_h);
                 data_symbol(context, param.type_reference)
-                    .is_some_and(|sym| is_quotient_symbol(context, sym))
+                    .is_some_and(|sym| symbol_contains_quotient(context, sym, &mut Vec::new()))
             });
     if has_quotient_formal {
         return true;
     }
-    // Also claim representative-level theorems whose `ensures` clause targets a
-    // quotient with a non-directly-recursive carrier (records or opaque types
-    // like `Real`, `QuotientInt`, `QuotientRat`), which `law_carrier` declines.
+    // Also claim representative-level and nullary theorems whose `ensures`
+    // clause targets a quotient (or record containing a quotient) with a
+    // non-directly-recursive carrier, or invokes a predicate on quotient-valued
+    // arguments (such as `|real|::Nonneg(...)` or `|real|::Le(...)`), which
+    // `law_carrier` declines.
     facts.iter().any(|(kind, expression)| {
         if *kind != CapabilityContractKind::Ensures {
             return false;
         }
-        let Some(sym) = carrier_for(context, *expression) else {
-            return false;
-        };
-        context
-            .resolved
-            .quotient_carriers
-            .iter()
-            .find(|row| row.0.raw() == sym)
-            .is_some_and(|row| !is_recursive(context, row.1.raw()))
+        if let Some(sym) = carrier_for(context, *expression) {
+            if let Some(row) = context
+                .resolved
+                .quotient_carriers
+                .iter()
+                .find(|row| row.0.raw() == sym)
+            {
+                if !is_recursive(context, row.1.raw()) {
+                    return true;
+                }
+            } else if symbol_contains_quotient(context, sym, &mut Vec::new()) {
+                return true;
+            }
+        }
+        if let ExpressionNode::Call(call) = syntax.expressions.expression(*expression)
+            && !super::super::contracts::is_identity(context, *expression, call)
+        {
+            return syntax
+                .expressions
+                .expression_handles(call.arguments)
+                .iter()
+                .any(|&arg_h| {
+                    data_symbol_of_expression(context, arg_h)
+                        .is_some_and(|sym| symbol_contains_quotient(context, sym, &mut Vec::new()))
+                });
+        }
+        false
     })
 }
 
@@ -324,6 +344,46 @@ fn quotient_carrier_symbol(context: &SideTableContext<'_>, quotient_sym: u32) ->
 
 fn is_quotient_symbol(context: &SideTableContext<'_>, sym: u32) -> bool {
     quotient_carrier_symbol(context, sym).is_some()
+}
+
+fn symbol_contains_quotient(
+    context: &SideTableContext<'_>,
+    sym: u32,
+    active: &mut Vec<u32>,
+) -> bool {
+    if is_quotient_symbol(context, sym) {
+        return true;
+    }
+    if active.contains(&sym) {
+        return false;
+    }
+    let Some(item_h) = context.item_for_symbol(sym) else {
+        return false;
+    };
+    let Item::Data(def) = context.syntax.items.item(item_h) else {
+        return false;
+    };
+    if !def.type_parameters.is_empty() {
+        return false;
+    }
+    active.push(sym);
+    let found = context
+        .syntax
+        .items
+        .data_members(def.members)
+        .iter()
+        .any(|member| {
+            let DataMember::Field(field) = member else {
+                return false;
+            };
+            if field.relevance == language_core::BindingRelevance::Erased {
+                return false;
+            }
+            data_symbol(context, field.type_reference)
+                .is_some_and(|field_sym| symbol_contains_quotient(context, field_sym, active))
+        });
+    active.pop();
+    found
 }
 
 fn nested_record_carrier(

@@ -6950,3 +6950,71 @@ public machine bad_mul_le_without_nonneg(
         "mul_le_mul_of_nonneg_left without Nonneg(factor) must fail closed: {report}"
     );
 }
+
+#[test]
+fn direct_quotient_predicate_and_record_laws_fail_closed() {
+    const PASS: &str = r#"use {omega}/language/core/math/real.omg as real;
+
+public data Complex {
+    re: |real|::Real;
+    im: |real|::Real;
+}
+
+public machine norm_sq(value: Complex) -> |real|::Real {
+    |real|::add(|real|::multiply(value.re, value.re), |real|::multiply(value.im, value.im))
+}
+
+public machine zero_le_one()
+    ensures |real|::Le(|real|::zero(), |real|::one())
+{
+    |real|::nonneg_one();
+    |real|::sub_zero_right(|real|::one());
+}
+
+public machine norm_sq_nonneg(value: Complex)
+    ensures |real|::Nonneg(norm_sq(value))
+{
+    |real|::nonneg_sq(value.re);
+    |real|::nonneg_sq(value.im);
+    |real|::nonneg_add(|real|::multiply(value.re, value.re), |real|::multiply(value.im, value.im));
+}
+"#;
+    let (output, report) = invoke(PASS, &["--check", "--verify"]);
+    assert!(
+        output.status.success(),
+        "nullary Le and Complex-formal Nonneg laws must verify: {report}"
+    );
+
+    const BOGUS_COMPLEX_LE: &str = r#"use {omega}/language/core/math/real.omg as real;
+
+public data Complex {
+    re: |real|::Real;
+    im: |real|::Real;
+}
+
+public machine bogus_complex_le(value: Complex)
+    ensures |real|::Le(|real|::one(), |real|::zero())
+{
+}
+"#;
+    let (output, report) = invoke(BOGUS_COMPLEX_LE, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "false Complex-formal Le law must not silently skip verification: {report}"
+    );
+
+    const BOGUS_NULLARY_LE: &str = r#"use {omega}/language/core/math/real.omg as real;
+
+public machine bogus_nullary_le()
+    ensures |real|::Le(|real|::one(), |real|::zero())
+{
+}
+"#;
+    let (output, report) = invoke(BOGUS_NULLARY_LE, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "false nullary Le law must not silently skip verification: {report}"
+    );
+}
