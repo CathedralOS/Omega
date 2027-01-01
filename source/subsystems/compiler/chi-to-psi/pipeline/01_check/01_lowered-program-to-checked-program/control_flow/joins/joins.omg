@@ -838,7 +838,7 @@ machine push_prop_members_rev(
     outcome
 }
 
-data JoinFlattenScratch [linear] {
+public data JoinFlattenScratch [linear] {
     stack: |dynamic_buffer|::DynamicBuffer<u32>;
     seen: |ridx|::JoinNodeHashTable;
 }
@@ -880,7 +880,7 @@ machine join_flatten_scratch_release(
     |dynamic_buffer|::release::<u32>(move stack);
 }
 
-data JoinScalarScratch [linear] {
+public data JoinScalarScratch [linear] {
     work: |dynamic_buffer|::DynamicBuffer<ScalarRewriteFrame>;
     results: |dynamic_buffer|::DynamicBuffer<u32>;
     steps: |dynamic_buffer|::DynamicBuffer<|sa|::ReadStepRow>;
@@ -932,7 +932,7 @@ machine join_scalar_scratch_release(
     |dynamic_buffer|::release::<ScalarRewriteFrame>(move work);
 }
 
-data JoinTermScratch [linear] {
+public data JoinTermScratch [linear] {
     scalar: JoinScalarScratch;
     math_work: |dynamic_buffer|::DynamicBuffer<MathRewriteFrame>;
     math_results: |dynamic_buffer|::DynamicBuffer<u32>;
@@ -1518,7 +1518,7 @@ const SCOPE_WALK_PROP: u8 = 0u8;
 const SCOPE_WALK_SCALAR: u8 = 1u8;
 const SCOPE_WALK_MATH: u8 = 2u8;
 
-data ScopeWalkItem [copy] {
+public data ScopeWalkItem [copy] {
     kind: u8;
     handle: u32;
 }
@@ -3552,7 +3552,7 @@ machine rebuild_structural_read_steps(
     }
 }
 
-data ScalarRewriteFrame [copy] {
+public data ScalarRewriteFrame [copy] {
     op_kind: u8;
     term_id: u32;
     node_kind: u8;
@@ -3835,7 +3835,7 @@ machine rewrite_scalar_term(
     outcome
 }
 
-data MathRewriteFrame [copy] {
+public data MathRewriteFrame [copy] {
     op_kind: u8;
     math_id: u32;
     node_kind: u8;
