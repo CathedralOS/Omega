@@ -1,3 +1,4 @@
+use {package_manager_review_inspect}/target_policy.omg;
 // DynamicBuffer-backed canonical `omega.lock` v4 -> `inspect_driver` audit bridge.
 //
 // Recovers every target and occurrence from `omega_lock 4`, verifies cross-target
@@ -1947,8 +1948,7 @@ machine audit_single_selected_target(
                                                         sources_identity_token: BRIDGE_INSPECTION_TOKEN,
                                                         has_accepted_baseline: true,
                                                         local_graph_matches: false,
-                                                        fresh_review_succeeded: false,
-                                                        target_requires_decision: false,
+                                                        findings: |target_policy|::Findings { .. },
                                                         unavailable_reason_span: unavailable_span,
                                                         has_explicit_unavailable_reason: true
                                                     };
@@ -2603,8 +2603,7 @@ machine review_unlocked_targets(
                 sources_identity_token: BRIDGE_INSPECTION_TOKEN,
                 has_accepted_baseline: false,
                 local_graph_matches: false,
-                fresh_review_succeeded: false,
-                target_requires_decision: false,
+                findings: |target_policy|::Findings { .. },
                 unavailable_reason_span: reason,
                 has_explicit_unavailable_reason: true
             };

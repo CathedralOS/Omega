@@ -14374,29 +14374,6 @@ public machine resolve_authenticated_git_snapshot(
 // Compiler AST + `{build_package_review}` Occurrence Policy & Dependency Bridge
 // =========================================================================
 
-machine pm3_map_lockfile_target_to_review_code(
-    target_id: u64
-) -> u8 {
-    transition target_id {
-        1u64 -> 14u8,
-        2u64 -> 7u8,
-        3u64 -> 0u8,
-        4u64 -> 1u8,
-        5u64 -> 8u8,
-        6u64 -> 2u8,
-        7u64 -> 3u8,
-        8u64 -> 6u8,
-        9u64 -> 10u8,
-        10u64 -> 9u8,
-        11u64 -> 11u8,
-        12u64 -> 13u8,
-        13u64 -> 12u8,
-        14u64 -> 5u8,
-        15u64 -> 4u8,
-        _ -> 255u8
-    }
-}
-
 machine pm3_bytes_match_at(
     haystack: @[u8],
     offset: u64,
@@ -14643,7 +14620,7 @@ public machine extract_occurrence_policy_facts(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let review_code: u8 = pm3_map_lockfile_target_to_review_code(target_id);
+    let review_code: u8 = |pm|::review_profile(target_id);
     let target_ok: bool8 = |packages|::target_representation_admitted(review_code);
     let authority_ok: bool8 = |packages|::validate_occurrence_module_authority(false, false, false, false, false, false, false);
     let outcome: CompilerOccurrencePolicySummary = match {

@@ -10,6 +10,7 @@
 //
 // Zero `terminates?`: every traversal and sort uses a proved `terminates by` bound.
 
+use target_policy.omg;
 use reports/package_change.omg as pchange;
 use reports/package_report.omg as prep;
 use reports/package_report_render.omg;
@@ -91,8 +92,7 @@ public data TargetSourcesReviewInput [copy] {
     sources_identity_token: u64;
     has_accepted_baseline: bool8;
     local_graph_matches: bool8;
-    fresh_review_succeeded: bool8;
-    target_requires_decision: bool8;
+    findings: |target_policy|::Findings;
     unavailable_reason_span: |rendering|::TextSpan;
     has_explicit_unavailable_reason: bool8;
 }
@@ -846,7 +846,10 @@ public machine review_inspection_target_with_targets(
                         false -> {
                             // `sources.rs::review`: accepted mutable-local-graph mismatch degrades fresh findings.
                             let graph_drift: bool8 = review_in.sources_available && review_in.has_accepted_baseline && !review_in.local_graph_matches;
-                            let fresh_ok: bool8 = review_in.sources_available && !graph_drift && review_in.fresh_review_succeeded;
+                            let fresh_ok: bool8 = review_in.sources_available && !graph_drift && |target_policy|::complete(
+                                review_in.findings,
+                                review_in.target.target_id
+                            );
                             let mut_report_in: |package_report_render|::PackageInspectionReportInput = |package_report_render|::PackageInspectionReportInput {
                                 target_identity: review_in.target.identity_span,
                                 has_accepted: review_in.has_accepted_baseline,
@@ -854,7 +857,7 @@ public machine review_inspection_target_with_targets(
                                 accepted_graph: report_input.accepted_graph,
                                 has_fresh: fresh_ok,
                                 requires_review: match fresh_ok {
-                                    true -> review_in.target_requires_decision,
+                                    true -> review_in.findings.decision,
                                     false -> false
                                 },
                                 fresh_graph: report_input.fresh_graph,
@@ -917,7 +920,7 @@ public machine review_inspection_target_with_targets(
                                                     header.completed_targets = next_index + 1u64;
                                                     match fresh_ok {
                                                         true -> {
-                                                            header.requires_decision = header.requires_decision || review_in.target_requires_decision;
+                                                            header.requires_decision = header.requires_decision || review_in.findings.decision;
                                                         },
                                                         false -> {
                                                             header.complete = false;

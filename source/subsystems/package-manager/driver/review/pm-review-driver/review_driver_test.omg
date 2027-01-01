@@ -1,3 +1,4 @@
+use {package_manager_review_inspect}/target_policy.omg;
 // Positive and fail-closed negative twin tests for `pm_review_driver`
 // (`candidate_driver.omg` + `inspect_driver.omg`).
 
@@ -1138,8 +1139,7 @@ public machine test_inspect_driver_policy_sections_and_reports()
                 sources_identity_token: 777u64,
                 has_accepted_baseline: false,
                 local_graph_matches: true,
-                fresh_review_succeeded: false,
-                target_requires_decision: false,
+                findings: |target_policy|::Findings { .. },
                 unavailable_reason_span: span_unavail,
                 has_explicit_unavailable_reason: true
             };
