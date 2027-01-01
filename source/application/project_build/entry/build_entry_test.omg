@@ -1,6 +1,8 @@
 use {system}/virtual_memory/virtual_memory.omg;
 use {syntax_trees_text}/expressions/values.omg;
 use build_entry.omg as entry;
+use publication_inputs.omg as publication;
+use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
 use profiles.omg;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {syntax_trees_text}/names/identifiers.omg as ids;
@@ -69,6 +71,29 @@ machine make_handle_span(
     count: u32
 ) -> |reloc|::PageHandleSpan {
     |reloc|::PageHandleSpan { start: make_handle(start_slot), count: count }
+}
+
+machine test_published_name_offsets_locate_the_same_paths_as_the_wire_reader()
+    satisfies BuildEntryTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let allocated: |companion_names|::CompanionNamesOutcome = |companion_names|::companion_names_create();
+    mutable names: |companion_names|::CompanionNames = match move allocated {
+        |companion_names|::CompanionNamesOutcome::Failed -> {
+            crash Trap;
+        },
+        |companion_names|::CompanionNamesOutcome::Ok { names as created } -> move created
+    };
+    let first: u32 = |companion_names|::intern_name(@mutable names, "alpha");
+    let second: u32 = |companion_names|::intern_name(@mutable names, "beta");
+    let first_start: u64 = |publication|::name_start(@names, first);
+    let second_start: u64 = |publication|::name_start(@names, second);
+    let absent: u64 = |publication|::name_start(@names, 3);
+    let path: @[u8] = |publication|::path(@names, second);
+    let length: u64 = path.length;
+    |companion_names|::companion_names_release(move names);
+    require_true(first == 1 && second == 2 && first_start == 0 && second_start == 5 && length == 4 && absent == 9);
 }
 
 public machine test_build_source_is_selected_before_product_configuration()
