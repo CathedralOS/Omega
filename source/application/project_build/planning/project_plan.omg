@@ -1576,7 +1576,7 @@ machine lower_pages<'children, 'pkgs>(
             match result in |preparation|::ModuleResult::Complete {
                 true -> {
                     let policy_plan_status: u8 = |calling_policies|::plan_calling_policy_specs(
-                        inputs,
+                        |build_sources|::product_view(inputs, @scratch.sources),
                         inputs_pool,
                         @frontend_workspace.parsed,
                         additional_view,
