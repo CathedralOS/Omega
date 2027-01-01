@@ -3345,6 +3345,20 @@ machine cleanup_multi_block_scalar(
                         @fw_routes[..count],
                         block_start
                     );
+                    match ok_t && !selected_functions[function_index].has_secret_registers {
+                        true -> {
+                            |branch_cfg|::thread_correlated_boolean_branches(
+                                program,
+                                selected_blocks,
+                                selected_instructions,
+                                selected_terminators,
+                                block_start,
+                                block_end,
+                                block_start
+                            );
+                        },
+                        false -> {}
+                    };
                     let threaded: bool8 = program.immediate_folds != before_t_folds || program.redundant_copies_removed != before_t_copies || before_t_folds == 18446744073709551615u64
                         || before_t_copies == 18446744073709551615u64;
                     fw_threaded[function_index] = false;

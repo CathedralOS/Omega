@@ -2311,12 +2311,14 @@ public machine test_real_dynamic_buffer_and_values_store_ir_twins(
     bufs.ab_terminators[8u64] = |test_support|::return_fields(9u32, 2u32);
 
     // Positive: ENTIRE 4-hop chain collapses to ZERO SEL_OP_CALL_DIRECT instructions.
+    // Because the caller directly tail-returns store_member's result, no synthetic cont_block is emitted.
     |test_support|::require_true(select_functions(bufs, inline_on, 0u64, 1u64) == |selected_program|::SELECT_OK);
     |test_support|::require_true(count_opcode(bufs, |selected_program|::SEL_OP_CALL_DIRECT) == 0u64);
     |test_support|::require_true(bufs.selected_program.instruction_count == 12u64);
     |test_support|::require_true(count_opcode(bufs, |selected_program|::SEL_OP_COPY_I64) == 0u64);
-    |test_support|::require_true(bufs.selected_program.block_count == 6u64);
-    |test_support|::require_true(count_terminator(bufs, |selected_program|::SEL_TERM_JUMP) == 3u64);
+    |test_support|::require_true(bufs.selected_program.block_count == 5u64);
+    |test_support|::require_true(count_terminator(bufs, |selected_program|::SEL_TERM_JUMP) == 1u64);
+    |test_support|::require_true(count_terminator(bufs, |selected_program|::SEL_TERM_RETURN_VALUE) == 2u64);
     |test_support|::require_true(count_terminator(bufs, |selected_program|::SEL_TERM_FUSED_CMP_BRANCH) == 2u64);
     |test_support|::require_true(count_terminator(bufs, |selected_program|::SEL_TERM_COND_BRANCH) == 0u64);
     |test_support|::require_true(count_opcode(bufs, |selected_program|::SEL_OP_MAT_BOOL) == 0u64);
@@ -2416,7 +2418,10 @@ public machine test_inline_alias_conflict_fails_closed(
     bufs.ab_terminators[3u64] = |test_support|::return_scalar(4u32);
     |test_support|::require_true(select_functions(bufs, inline_on, 0u64, 1u64) == |selected_program|::SELECT_OK);
     |test_support|::require_true(count_opcode(bufs, |selected_program|::SEL_OP_CALL_DIRECT) == 0u64);
-    |test_support|::require_true(count_opcode(bufs, |selected_program|::SEL_OP_COPY_I64) == 2u64);
+    |test_support|::require_true(count_opcode(bufs, |selected_program|::SEL_OP_COPY_I64) == 0u64);
+    |test_support|::require_true(bufs.selected_program.block_count == 3u64);
+    |test_support|::require_true(count_terminator(bufs, |selected_program|::SEL_TERM_RETURN_VALUE) == 2u64);
+    |test_support|::require_true(count_terminator(bufs, |selected_program|::SEL_TERM_JUMP) == 0u64);
 }
 
 public machine test_inline_refuses_frame_address_escape_through_bit_or_and_zext(
@@ -2991,4 +2996,86 @@ public machine test_selects_secret_oblivious_ops_and_propagates_secrecy_twins(
     bufs.abstract_program.target_arch = |abstract_program|::TARGET_ARCH_X86_64;
     bufs.ab_operations[5u64].third_value_id = 0u64;
     |test_support|::require_true(select_program(bufs, no_inline) == |selected_program|::SELECT_REFUSAL_INVALID_OPERAND);
+}
+
+public machine test_direct_tail_return_guard_inlining_twins(
+    bufs: @mutable SelectTestBufs
+)
+    satisfies SelectPipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let inline_on: |selections|::OptimizationSelections = |test_support|::all_opt_selections();
+
+    // 1. Positive twin: caller directly tail-returns a 3-block guard callee (`return guard_fn(v1)`).
+    //    No synthetic continuation block is emitted; both callee return arms emit SEL_TERM_RETURN_VALUE directly.
+    reset_admitted_program(bufs, |abstract_program|::TARGET_ARCH_X86_64, 2u64, 4u64, 4u64, 1u64);
+    bufs.abstract_program.entry = |test_support|::published_entry(4u8);
+    seed_u64_types(bufs, 8u64);
+    seed_function_range(bufs, 0u64, 1u64, 1u32, 0u32, 1u32, 0u32, 1u32, 1u8, |abstract_program|::SCALAR_TYPE_U64);
+    seed_function_range(bufs, 1u64, 2u64, 10u32, 1u32, 3u32, 1u32, 1u32, 1u8, |abstract_program|::SCALAR_TYPE_U64);
+    seed_block_entry(bufs, 0u64, 1u32, 0u32, 1u32, 1u64);
+    seed_block_entry(bufs, 1u64, 10u32, 1u32, 1u32, 1u64);
+    seed_block_entry(bufs, 2u64, 11u32, 2u32, 1u32, 0u64);
+    seed_block_entry(bufs, 3u64, 12u32, 3u32, 1u32, 0u64);
+    bufs.ab_arguments[0u64] = 1u32;
+    bufs.ab_operations[0u64] = |test_support|::call_machine_operation(1u64, 3u64, 0u32, |abstract_program|::SCALAR_TYPE_U64, 2u64, 0u32, 1u32);
+    bufs.ab_operations[1u64] = |test_support|::compare_operation(
+        11u64,
+        |abstract_program|::COMPARE_LESS_THAN,
+        |abstract_program|::SCALAR_TYPE_U64,
+        |abstract_program|::SCALAR_TYPE_U64,
+        2u64,
+        1u64,
+        0u64
+    );
+    bufs.ab_operations[1u64].has_immediate = true;
+    bufs.ab_operations[1u64].immediate_magnitude = 10u64;
+    bufs.ab_operations[2u64] = |test_support|::wrapping_add_immediate_operation(12u64, 3u64, 1u64, 1u64);
+    bufs.ab_operations[3u64] = |test_support|::const_int_operation(13u64, 4u64, |abstract_program|::SCALAR_TYPE_U64, true, 99u64);
+    bufs.ab_terminators[0u64] = |test_support|::return_scalar(3u32);
+    bufs.ab_terminators[1u64] = |test_support|::branch_terminator(2u32, 11u64, 12u64);
+    bufs.ab_terminators[2u64] = |test_support|::return_scalar(3u32);
+    bufs.ab_terminators[3u64] = |test_support|::return_scalar(4u32);
+    |test_support|::require_true(select_functions(bufs, inline_on, 0u64, 1u64) == |selected_program|::SELECT_OK);
+    |test_support|::require_true(count_opcode(bufs, |selected_program|::SEL_OP_CALL_DIRECT) == 0u64);
+    |test_support|::require_true(bufs.selected_program.block_count == 3u64);
+    |test_support|::require_true(count_terminator(bufs, |selected_program|::SEL_TERM_RETURN_VALUE) == 2u64);
+    |test_support|::require_true(count_terminator(bufs, |selected_program|::SEL_TERM_JUMP) == 0u64);
+
+    // 2. Negative twin: non-tail caller adds +1 after guard_fn(v1), so continuation block MUST remain.
+    reset_admitted_program(bufs, |abstract_program|::TARGET_ARCH_X86_64, 2u64, 4u64, 5u64, 1u64);
+    bufs.abstract_program.entry = |test_support|::published_entry(4u8);
+    seed_u64_types(bufs, 8u64);
+    seed_function_range(bufs, 0u64, 1u64, 1u32, 0u32, 1u32, 0u32, 1u32, 1u8, |abstract_program|::SCALAR_TYPE_U64);
+    seed_function_range(bufs, 1u64, 2u64, 10u32, 1u32, 3u32, 1u32, 1u32, 1u8, |abstract_program|::SCALAR_TYPE_U64);
+    seed_block_entry(bufs, 0u64, 1u32, 0u32, 2u32, 1u64);
+    seed_block_entry(bufs, 1u64, 10u32, 2u32, 1u32, 1u64);
+    seed_block_entry(bufs, 2u64, 11u32, 3u32, 1u32, 0u64);
+    seed_block_entry(bufs, 3u64, 12u32, 4u32, 1u32, 0u64);
+    bufs.ab_arguments[0u64] = 1u32;
+    bufs.ab_operations[0u64] = |test_support|::call_machine_operation(1u64, 3u64, 0u32, |abstract_program|::SCALAR_TYPE_U64, 2u64, 0u32, 1u32);
+    bufs.ab_operations[1u64] = |test_support|::wrapping_add_immediate_operation(2u64, 4u64, 3u64, 1u64);
+    bufs.ab_operations[2u64] = |test_support|::compare_operation(
+        11u64,
+        |abstract_program|::COMPARE_LESS_THAN,
+        |abstract_program|::SCALAR_TYPE_U64,
+        |abstract_program|::SCALAR_TYPE_U64,
+        2u64,
+        1u64,
+        0u64
+    );
+    bufs.ab_operations[2u64].has_immediate = true;
+    bufs.ab_operations[2u64].immediate_magnitude = 10u64;
+    bufs.ab_operations[3u64] = |test_support|::wrapping_add_immediate_operation(12u64, 3u64, 1u64, 1u64);
+    bufs.ab_operations[4u64] = |test_support|::const_int_operation(13u64, 4u64, |abstract_program|::SCALAR_TYPE_U64, true, 99u64);
+    bufs.ab_terminators[0u64] = |test_support|::return_scalar(4u32);
+    bufs.ab_terminators[1u64] = |test_support|::branch_terminator(2u32, 11u64, 12u64);
+    bufs.ab_terminators[2u64] = |test_support|::return_scalar(3u32);
+    bufs.ab_terminators[3u64] = |test_support|::return_scalar(4u32);
+    |test_support|::require_true(select_functions(bufs, inline_on, 0u64, 1u64) == |selected_program|::SELECT_OK);
+    |test_support|::require_true(count_opcode(bufs, |selected_program|::SEL_OP_CALL_DIRECT) == 0u64);
+    |test_support|::require_true(bufs.selected_program.block_count == 4u64);
+    |test_support|::require_true(count_terminator(bufs, |selected_program|::SEL_TERM_RETURN_VALUE) == 1u64);
+    |test_support|::require_true(count_terminator(bufs, |selected_program|::SEL_TERM_JUMP) == 2u64);
 }

@@ -266,3 +266,298 @@ machine prefix(
         false -> prefix_step(rows, position, available, loop_end, parameter_count, budget, hoisted)
     }
 }
+
+const VECTOR_PRESSURE_VREG_CAP: u64 = 1024u64;
+
+// Mirrors `vector_licm_reserve`: 2-address SSE2 keeps 4 scratch vector
+// registers; 3-address AVX/AVX2/AVX-512 and AArch64 NEON keep 3.
+public machine vector_licm_reserve(
+    target_arch: u8,
+    has_avx: bool8
+) -> u64 {
+    transition {
+        target_arch == |selected_ir|::SEL_ARCH_AARCH64 -> 3u64,
+        target_arch == |selected_ir|::SEL_ARCH_X86_64 && has_avx -> 3u64,
+        _ -> 4u64
+    }
+}
+
+public machine vector_register_pool_size(
+    target_arch: u8
+) -> u64 {
+    transition {
+        target_arch == |selected_ir|::SEL_ARCH_AARCH64 -> 32u64,
+        target_arch == |selected_ir|::SEL_ARCH_X86_64 -> 16u64,
+        _ -> 0u64
+    }
+}
+
+machine is_pure_vector_invariant_op(
+    row: |selected_ir|::SelectedInstructionEntry
+) -> bool8 {
+    let opcode: u8 = row.opcode;
+    let is_vec_op: bool8 = opcode == |selected_ir|::SEL_OP_PACKED_INTEGER_UNARY || opcode == |selected_ir|::SEL_OP_PACKED_INTEGER_BINARY || opcode == |selected_ir|::SEL_OP_PACKED_INTEGER_TERNARY
+        || opcode == |selected_ir|::SEL_OP_PACKED_FLOAT_UNARY || opcode == |selected_ir|::SEL_OP_PACKED_FLOAT_BINARY || opcode == |selected_ir|::SEL_OP_PACKED_FLOAT_TERNARY
+        || opcode == |selected_ir|::SEL_OP_COPY_I64 || opcode == |selected_ir|::SEL_OP_MOV_IMM64;
+    row.register_class == |selected_ir|::SEL_REG_CLASS_VEC128 && is_vec_op && !row.reads_flags && !row.writes_flags && !row.memory_observable
+        && row.trapping_index == 0u16 && row.call_target_id == 0u32 && row.arguments.count == 0u32 && row.psi_obligation == 0u64
+}
+
+machine mark_vec_vreg_span(
+    first_def: @mutable [u64],
+    last_use: @mutable [u64],
+    vreg: u16,
+    instruction_offset: u64,
+    is_def: bool8
+)
+    requires first_def.length == VECTOR_PRESSURE_VREG_CAP && last_use.length == VECTOR_PRESSURE_VREG_CAP
+{
+    let index: u64 = vreg as u64;
+    match index > 0u64 && index < VECTOR_PRESSURE_VREG_CAP {
+        false -> {},
+        true -> {
+            let slot_pos: u64 = instruction_offset +| 1u64;
+            match first_def[index] == 0u64 {
+                true -> {
+                    first_def[index] = match is_def {
+                        true -> slot_pos,
+                        false -> 1u64
+                    };
+                },
+                false -> {}
+            };
+            match slot_pos > last_use[index] {
+                true -> {
+                    last_use[index] = slot_pos;
+                },
+                false -> {}
+            };
+        }
+    };
+}
+
+machine collect_vector_spans_loop(
+    rows: @[|selected_ir|::SelectedInstructionEntry],
+    loop_start: u64,
+    cursor: u64,
+    loop_end: u64,
+    first_def: @mutable [u64],
+    last_use: @mutable [u64]
+)
+    requires loop_start <= cursor
+        && cursor <= loop_end
+        && loop_end <= rows.length
+        && first_def.length == VECTOR_PRESSURE_VREG_CAP
+        && last_use.length == VECTOR_PRESSURE_VREG_CAP
+    terminates by loop_end - cursor
+{
+    match cursor < loop_end {
+        false -> {},
+        true -> {
+            let row: |selected_ir|::SelectedInstructionEntry = rows[cursor];
+            let offset: u64 = cursor - loop_start;
+            match row.register_class == |selected_ir|::SEL_REG_CLASS_VEC128 {
+                true -> {
+                    mark_vec_vreg_span(first_def, last_use, row.destination_vreg, offset, true);
+                    mark_vec_vreg_span(first_def, last_use, row.source_left_vreg, offset, false);
+                    mark_vec_vreg_span(first_def, last_use, row.source_right_vreg, offset, false);
+                    mark_vec_vreg_span(first_def, last_use, row.source_third_vreg, offset, false);
+                },
+                false -> {}
+            };
+            collect_vector_spans_loop(rows, loop_start, cursor + 1u64, loop_end, first_def, last_use)
+        }
+    };
+}
+
+machine count_live_vectors_at_offset(
+    first_def: @[u64],
+    last_use: @[u64],
+    point_pos: u64,
+    vreg_index: u64,
+    live_count: u64
+) -> u64
+    requires first_def.length == VECTOR_PRESSURE_VREG_CAP && last_use.length == VECTOR_PRESSURE_VREG_CAP && vreg_index <= VECTOR_PRESSURE_VREG_CAP
+    terminates by VECTOR_PRESSURE_VREG_CAP - vreg_index
+{
+    let outcome: u64 = match vreg_index >= VECTOR_PRESSURE_VREG_CAP {
+        true -> live_count,
+        false -> {
+            let start_pos: u64 = first_def[vreg_index];
+            let end_pos: u64 = last_use[vreg_index];
+            let is_live: bool8 = start_pos != 0u64 && start_pos <= point_pos && point_pos <= end_pos;
+            let next_live: u64 = match is_live {
+                true -> live_count +% 1u64,
+                false -> live_count
+            };
+            count_live_vectors_at_offset(first_def, last_use, point_pos, vreg_index + 1u64, next_live)
+        }
+    };
+    outcome
+}
+
+machine compute_vector_peak_loop(
+    first_def: @[u64],
+    last_use: @[u64],
+    offset: u64,
+    loop_len: u64,
+    best_peak: u64
+) -> u64
+    requires first_def.length == VECTOR_PRESSURE_VREG_CAP && last_use.length == VECTOR_PRESSURE_VREG_CAP && offset <= loop_len
+    terminates by loop_len - offset
+{
+    let outcome: u64 = match offset >= loop_len {
+        true -> best_peak,
+        false -> {
+            let live_here: u64 = count_live_vectors_at_offset(first_def, last_use, offset +| 1u64, 1u64, 0u64);
+            let next_peak: u64 = match live_here > best_peak {
+                true -> live_here,
+                false -> best_peak
+            };
+            compute_vector_peak_loop(first_def, last_use, offset + 1u64, loop_len, next_peak)
+        }
+    };
+    outcome
+}
+
+// Computes exact deduplicated per-instruction peak live `SEL_REG_CLASS_VEC128`
+// register pressure across `[loop_start..loop_end)`.
+public machine exact_loop_vector_live_peak(
+    rows: @[|selected_ir|::SelectedInstructionEntry],
+    loop_start: u64,
+    loop_end: u64
+) -> u64
+    requires loop_start <= loop_end && loop_end <= rows.length
+{
+    mutable first_def: [u64; 1024];
+    mutable last_use: [u64; 1024];
+    collect_vector_spans_loop(rows, loop_start, loop_start, loop_end, @mutable first_def[..], @mutable last_use[..]);
+    compute_vector_peak_loop(@first_def[..], @last_use[..], 0u64, loop_end - loop_start, 0u64)
+}
+
+machine vector_inputs_stable_step(
+    rows: @[|selected_ir|::SelectedInstructionEntry],
+    candidate: |selected_ir|::SelectedInstructionEntry,
+    position: u64,
+    loop_end: u64,
+    remaining: u64
+) -> bool8
+    requires remaining > 0u64 && remaining <= rows.length
+    terminates by remaining
+{
+    let index: u64 = remaining - 1u64;
+    let row: |selected_ir|::SelectedInstructionEntry = rows[index];
+    let unique: bool8 = (index == position || row.destination_vreg != candidate.destination_vreg) && row.high_result_vreg != candidate.destination_vreg;
+    let left_changed: bool8 = candidate.source_left_vreg != 0u16 && (row.destination_vreg == candidate.source_left_vreg || row.high_result_vreg == candidate.source_left_vreg);
+    let right_changed: bool8 = candidate.source_right_vreg != 0u16 && (row.destination_vreg == candidate.source_right_vreg || row.high_result_vreg == candidate.source_right_vreg);
+    let third_changed: bool8 = candidate.source_third_vreg != 0u16 && (row.destination_vreg == candidate.source_third_vreg || row.high_result_vreg == candidate.source_third_vreg);
+    let conflict: bool8 = !unique || (index >= position && index < loop_end && (left_changed || right_changed || third_changed));
+    transition conflict {
+        true -> false,
+        false -> vector_inputs_stable(rows, candidate, position, loop_end, index)
+    }
+}
+
+machine vector_inputs_stable(
+    rows: @[|selected_ir|::SelectedInstructionEntry],
+    candidate: |selected_ir|::SelectedInstructionEntry,
+    position: u64,
+    loop_end: u64,
+    remaining: u64
+) -> bool8
+    requires remaining <= rows.length
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> true,
+        false -> vector_inputs_stable_step(rows, candidate, position, loop_end, remaining)
+    }
+}
+
+machine vector_prefix_step(
+    rows: @[|selected_ir|::SelectedInstructionEntry],
+    position: u64,
+    available: u64,
+    loop_end: u64,
+    parameter_count: u64,
+    budget: u64,
+    hoisted: u64
+) -> u64
+    requires budget > 0u64 && available > 0u64 && position < rows.length
+    terminates by budget
+{
+    let candidate: |selected_ir|::SelectedInstructionEntry = rows[position];
+    let can_hoist: bool8 = is_pure_vector_invariant_op(candidate) && candidate.destination_vreg != 0u16 && (candidate.destination_vreg as u64) >= parameter_count
+        && vector_inputs_stable(rows, candidate, position, loop_end, rows.length);
+    transition can_hoist {
+        false -> hoisted,
+        true -> vector_prefix(rows, position +% 1u64, available - 1u64, loop_end, parameter_count, budget - 1u64, hoisted +% 1u64)
+    }
+}
+
+machine vector_prefix(
+    rows: @[|selected_ir|::SelectedInstructionEntry],
+    position: u64,
+    available: u64,
+    loop_end: u64,
+    parameter_count: u64,
+    budget: u64,
+    hoisted: u64
+) -> u64
+    terminates by budget
+{
+    transition budget == 0u64 || available == 0u64 || position >= rows.length {
+        true -> hoisted,
+        false -> vector_prefix_step(rows, position, available, loop_end, parameter_count, budget, hoisted)
+    }
+}
+
+// Hoists loop-invariant pure vector instructions from the loop header prefix
+// into its jump preheader using exact deduplicated live-set peak pressure and
+// ISA-accurate vector register reserves (4 for SSE2, 3 for AVX/AVX2/AVX-512/NEON).
+public machine hoist_vector_loop_invariants(
+    function_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    terms: @[|selected_ir|::SelectedTerminatorEntry],
+    rows: @[|selected_ir|::SelectedInstructionEntry],
+    target_arch: u8,
+    has_avx: bool8,
+    entry: u64,
+    parameter_count: u64,
+    header: u64,
+    latch: u64
+) -> u64 {
+    let hoisted: u64 = match header > 0u64 && header <= latch && latch < function_blocks.length && terms.length == function_blocks.length {
+        false -> 0u64,
+        true -> {
+            let before: |selected_ir|::SelectedBlockEntry = function_blocks[header - 1u64];
+            let first: |selected_ir|::SelectedBlockEntry = function_blocks[header];
+            let last: |selected_ir|::SelectedBlockEntry = function_blocks[latch];
+            let backedge: |selected_ir|::SelectedTerminatorEntry = terms[latch];
+            let branches: bool8 = backedge.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH || backedge.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH
+                || backedge.terminator_kind == |selected_ir|::SEL_TERM_TEST_BIT_BRANCH;
+            let cycles: bool8 = (branches && backedge.fallthrough_target_block == first.block_id) || ((branches || backedge.terminator_kind == |selected_ir|::SEL_TERM_JUMP)
+                && backedge.taken_target_block == first.block_id);
+            let loop_end: u64 = last.instructions_start +% last.instructions_len;
+            match cycles && plain_block(before) && valid_span(before, rows.length) && valid_span(first, rows.length) && valid_span(last, rows.length)
+                    && before.instructions_start +% before.instructions_len == first.instructions_start && first.instructions_start <= loop_end
+                    && loop_end <= rows.length && loop_edges(function_blocks, terms, header, latch, entry, function_blocks.length) {
+                false -> 0u64,
+                true -> {
+                    let pool_size: u64 = vector_register_pool_size(target_arch);
+                    let reserve: u64 = vector_licm_reserve(target_arch, has_avx);
+                    let live_peak: u64 = exact_loop_vector_live_peak(rows, first.instructions_start, loop_end);
+                    let headroom: u64 = match live_peak +| reserve < pool_size {
+                        true -> pool_size - (live_peak +| reserve),
+                        false -> 0u64
+                    };
+                    let count: u64 = vector_prefix(rows, first.instructions_start, first.instructions_len, loop_end, parameter_count, headroom, 0u64);
+                    function_blocks[header - 1u64].instructions_len = before.instructions_len +% count;
+                    function_blocks[header].instructions_start = first.instructions_start +% count;
+                    function_blocks[header].instructions_len = first.instructions_len -% count;
+                    count
+                }
+            }
+        }
+    };
+    hoisted
+}

@@ -6279,6 +6279,7 @@ machine select_single_operation(
 data ActiveBlockCursor [copy] {
     block_id: u64;
     inst_start: u64;
+    tail_return_emitted: bool8;
 }
 
 machine find_guard_block_id_offset(
@@ -6500,6 +6501,7 @@ machine emit_guard_terminator(
     ret: @|acyclic_inline|::DirectReturnTarget,
     destination_virtual_register: u64,
     is_unit_ret: bool8,
+    direct_tail_return: bool8,
     return_scalar_type: u8,
     return_register_class: u8,
     callee_machine_id: u64,
@@ -6546,59 +6548,80 @@ machine emit_guard_terminator(
     let outcome: u32 = match kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE {
         true -> {
             let ret_id: u64 = terminator.value_id as u64;
-            let direct_written: bool8 = (ret.mode >= 1u8 && ret_id == ret.ret_0 && ret.dest_0 == destination_virtual_register) || (ret.mode == 2u8
-                && ret_id == ret.ret_1 && ret.dest_1 == destination_virtual_register);
-            let copy_status: u32 = match is_unit_ret || direct_written {
-                true -> |selected_ir|::SELECT_OK,
-                false ->
-                    emit_copy_vreg(
-                        record_rows,
-                        target_arch,
-                        entry,
-                        literals,
-                        functions,
-                        function_count,
-                        scalar_types,
-                        scalar_type_bytes,
-                        callee_functions,
-                        callee_types,
-                        callee_type_bytes,
-                        argument_values,
-                        argument_count_pool,
-                        fact_rows,
-                        fact_count,
-                        callee_machine_id,
-                        resolve_frame_vreg(ret_id, virtual_register_base, arguments, ret),
-                        destination_virtual_register,
-                        return_scalar_type,
-                        return_register_class,
-                        state,
-                        output_selected,
-                        selected_functions,
-                        selected_blocks,
-                        selected_instructions,
-                        selected_terminators,
-                        si_trapping,
-                        selected_argument_virtual_registers,
-                        selected_argument_parameter_bits,
-                        b_use_owner,
-                        b_defined,
-                        b_count_block,
-                        b_use_counts
-                    )
-            };
-            let jump: |selected_ir|::SelectedTerminatorEntry = |selected_ir|::SelectedTerminatorEntry {
-                terminator_kind: |selected_ir|::SEL_TERM_JUMP,
-                taken_target_block: cont_block_id,
-                ..
-            };
-            match copy_status != |selected_ir|::SELECT_OK {
-                true -> copy_status,
-                false ->
-                    match close_split_block(active, jump, output_selected, selected_blocks, selected_terminators) {
-                        true -> |selected_ir|::SELECT_OK,
-                        false -> |selected_ir|::SELECT_REFUSAL_CAPACITY
+            let resolved_return_vreg: u64 = resolve_frame_vreg(ret_id, virtual_register_base, arguments, ret);
+            match direct_tail_return && !is_unit_ret {
+                true -> {
+                    let direct_return_term: |selected_ir|::SelectedTerminatorEntry = |selected_ir|::SelectedTerminatorEntry {
+                        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+                        condition_vreg: resolved_return_vreg,
+                        high_result_vreg: 0u64,
+                        ..
+                    };
+                    match resolved_return_vreg < b_defined.length && b_defined[resolved_return_vreg] {
+                        false -> |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND,
+                        true ->
+                            match close_split_block(active, direct_return_term, output_selected, selected_blocks, selected_terminators) {
+                                true -> |selected_ir|::SELECT_OK,
+                                false -> |selected_ir|::SELECT_REFUSAL_CAPACITY
+                            }
                     }
+                },
+                false -> {
+                    let direct_written: bool8 = (ret.mode >= 1u8 && ret_id == ret.ret_0 && ret.dest_0 == destination_virtual_register) || (ret.mode == 2u8
+                        && ret_id == ret.ret_1 && ret.dest_1 == destination_virtual_register);
+                    let copy_status: u32 = match is_unit_ret || direct_written {
+                        true -> |selected_ir|::SELECT_OK,
+                        false ->
+                            emit_copy_vreg(
+                                record_rows,
+                                target_arch,
+                                entry,
+                                literals,
+                                functions,
+                                function_count,
+                                scalar_types,
+                                scalar_type_bytes,
+                                callee_functions,
+                                callee_types,
+                                callee_type_bytes,
+                                argument_values,
+                                argument_count_pool,
+                                fact_rows,
+                                fact_count,
+                                callee_machine_id,
+                                resolved_return_vreg,
+                                destination_virtual_register,
+                                return_scalar_type,
+                                return_register_class,
+                                state,
+                                output_selected,
+                                selected_functions,
+                                selected_blocks,
+                                selected_instructions,
+                                selected_terminators,
+                                si_trapping,
+                                selected_argument_virtual_registers,
+                                selected_argument_parameter_bits,
+                                b_use_owner,
+                                b_defined,
+                                b_count_block,
+                                b_use_counts
+                            )
+                    };
+                    let jump: |selected_ir|::SelectedTerminatorEntry = |selected_ir|::SelectedTerminatorEntry {
+                        terminator_kind: |selected_ir|::SEL_TERM_JUMP,
+                        taken_target_block: cont_block_id,
+                        ..
+                    };
+                    match copy_status != |selected_ir|::SELECT_OK {
+                        true -> copy_status,
+                        false ->
+                            match close_split_block(active, jump, output_selected, selected_blocks, selected_terminators) {
+                                true -> |selected_ir|::SELECT_OK,
+                                false -> |selected_ir|::SELECT_REFUSAL_CAPACITY
+                            }
+                    }
+                }
             }
         },
         false ->
@@ -7297,11 +7320,14 @@ machine emit_guard_leaf_blocks(
                     let cursor: ActiveBlockCursor = match offset == 0u64 {
                         true -> ActiveBlockCursor {
                                 block_id: entry_active.block_id,
-                                inst_start: entry_active.inst_start
+                                inst_start: entry_active.inst_start,
+                                tail_return_emitted: false
                             },
-                        false -> ActiveBlockCursor {
+                        false ->
+                            ActiveBlockCursor {
                                 block_id: base_block_id +| offset,
-                                inst_start: output_selected.instruction_count
+                                inst_start: output_selected.instruction_count,
+                                tail_return_emitted: false
                             }
                     };
                     match operations_s <= operations.length && operations_l <= operations.length - operations_s {
@@ -7366,6 +7392,7 @@ machine emit_guard_leaf_blocks(
                                         ret,
                                         destination_virtual_register,
                                         plan.is_unit_return,
+                                        false,
                                         plan.return_scalar_type,
                                         plan.return_register_class,
                                         plan.callee_machine_id,
@@ -7839,7 +7866,11 @@ machine emit_guard_outer_nested_call(
                         false -> {
                             let inner_base_block: u64 = 200000u64 +| (output_selected.block_count *| 8u64);
                             let inner_cont_block: u64 = inner_base_block +| gplan.blocks_len;
-                            let entry_current: ActiveBlockCursor = ActiveBlockCursor { block_id: active.block_id, inst_start: active.inst_start };
+                            let entry_current: ActiveBlockCursor = ActiveBlockCursor {
+                                block_id: active.block_id,
+                                inst_start: active.inst_start,
+                                tail_return_emitted: false
+                            };
                             let emit_st: u32 = emit_guard_leaf_blocks(
                                 record_rows,
                                 target_arch,
@@ -7922,6 +7953,7 @@ machine emit_guard_outer_blocks(
     arguments: @|acyclic_inline|::ResolvedArgs,
     ret: @|acyclic_inline|::DirectReturnTarget,
     destination_virtual_register: u64,
+    direct_tail_return: bool8,
     entry_active: @ActiveBlockCursor,
     base_block_id: u64,
     cont_block_id: u64,
@@ -7981,6 +8013,7 @@ machine emit_guard_outer_blocks(
                         arguments,
                         ret,
                         destination_virtual_register,
+                        direct_tail_return,
                         entry_active,
                         base_block_id,
                         cont_block_id,
@@ -8009,11 +8042,14 @@ machine emit_guard_outer_blocks(
                     mutable cursor: ActiveBlockCursor = match offset == 0u64 {
                         true -> ActiveBlockCursor {
                                 block_id: entry_active.block_id,
-                                inst_start: entry_active.inst_start
+                                inst_start: entry_active.inst_start,
+                                tail_return_emitted: false
                             },
-                        false -> ActiveBlockCursor {
+                        false ->
+                            ActiveBlockCursor {
                                 block_id: base_block_id +| offset,
-                                inst_start: output_selected.instruction_count
+                                inst_start: output_selected.instruction_count,
+                                tail_return_emitted: false
                             }
                     };
                     match operations_s <= operations.length && operations_l <= operations.length - operations_s {
@@ -8079,6 +8115,7 @@ machine emit_guard_outer_blocks(
                                         ret,
                                         destination_virtual_register,
                                         plan.is_unit_return,
+                                        direct_tail_return,
                                         plan.return_scalar_type,
                                         plan.return_register_class,
                                         plan.callee_machine_id,
@@ -8140,6 +8177,7 @@ machine emit_guard_outer_blocks(
                                                 arguments,
                                                 ret,
                                                 destination_virtual_register,
+                                                direct_tail_return,
                                                 entry_active,
                                                 base_block_id,
                                                 cont_block_id,
@@ -8193,6 +8231,7 @@ machine emit_guard_branch_callee(
     caller_operations_length: u64,
     caller_operation: @|abstract_ir|::AbstractOperationEntry,
     plan: @|acyclic_inline|::GuardBranchInlinePlan,
+    direct_tail_return: bool8,
     active: @mutable ActiveBlockCursor,
     state: @mutable BlockSelectionState,
     scratch: @mutable BlockFusionScratch,
@@ -8284,7 +8323,11 @@ machine emit_guard_branch_callee(
         false -> {
             let base_block: u64 = 100000u64 +| (output_selected.block_count *| 8u64);
             let cont_block: u64 = base_block +| plan.blocks_len;
-            let entry_current: ActiveBlockCursor = ActiveBlockCursor { block_id: active.block_id, inst_start: active.inst_start };
+            let entry_current: ActiveBlockCursor = ActiveBlockCursor {
+                block_id: active.block_id,
+                inst_start: active.inst_start,
+                tail_return_emitted: false
+            };
             let emit_st: u32 = emit_guard_outer_blocks(
                 record_rows,
                 target_arch,
@@ -8310,6 +8353,7 @@ machine emit_guard_branch_callee(
                 @sub_arguments,
                 @dir_ret,
                 caller_operation.result_value_id,
+                direct_tail_return,
                 @entry_current,
                 base_block,
                 cont_block,
@@ -8329,7 +8373,14 @@ machine emit_guard_branch_callee(
                 b_count_block,
                 b_use_counts
             );
-            active.block_id = cont_block;
+            match direct_tail_return {
+                true -> {
+                    active.tail_return_emitted = true;
+                },
+                false -> {
+                    active.block_id = cont_block;
+                }
+            };
             active.inst_start = output_selected.instruction_count;
             emit_st
         }
@@ -8359,6 +8410,7 @@ machine select_block_operations_loop(
     operation_cursor: u64,
     operation_end: u64,
     caller_operations_length: u64,
+    caller_terminator: @|abstract_ir|::AbstractTerminatorEntry,
     active_block: @mutable ActiveBlockCursor,
     state: @mutable BlockSelectionState,
     scratch: @mutable BlockFusionScratch,
@@ -8407,6 +8459,9 @@ machine select_block_operations_loop(
                         current_operation
                     )
             };
+            let direct_tail_return: bool8 = operation_cursor + 1u64 == operation_end && !gplan.is_unit_return && caller_terminator.terminator_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE
+                && caller_terminator.returned_fields.count == 0u32 && state.result_pointer == 0u64 && (caller_terminator.value_id as u64) == current_operation.result_value_id
+                && current_operation.result_value_id != 0u64;
             let status: u32 = match gplan.eligible && gplan.blocks_start <= blocks.length && gplan.blocks_start <= terminators.length && gplan.blocks_len <= blocks.length - gplan.blocks_start
                     && gplan.blocks_len <= terminators.length - gplan.blocks_start && output_selected.block_count <= selected_blocks.length && 16u64 <= selected_blocks.length - output_selected.block_count
                     && output_selected.block_count <= selected_terminators.length && 16u64 <= selected_terminators.length - output_selected.block_count {
@@ -8433,6 +8488,7 @@ machine select_block_operations_loop(
                         caller_operations_length,
                         current_operation,
                         @gplan,
+                        direct_tail_return,
                         active_block,
                         state,
                         scratch,
@@ -8511,6 +8567,7 @@ machine select_block_operations_loop(
                         operation_cursor + 1u64,
                         operation_end,
                         caller_operations_length,
+                        caller_terminator,
                         active_block,
                         state,
                         scratch,
@@ -10173,7 +10230,8 @@ machine select_single_block(
             let instruction_start: u64 = output_selected.instruction_count;
             mutable active_block: ActiveBlockCursor = ActiveBlockCursor {
                 block_id: block_entry.row.block_id as u64,
-                inst_start: instruction_start
+                inst_start: instruction_start,
+                tail_return_emitted: false
             };
             let capture: bool8 = state.result_pointer != 0 && state.result_pointer < |selected_ir|::VREG_ID_END && (block_entry.row.block_id as u64) == state.entry_block;
             let operations_status: u32 = match capture && !append_result_pointer(
@@ -10223,6 +10281,7 @@ machine select_single_block(
                         operations_start,
                         operations_start + operations_length,
                         operations_length,
+                        @initial_term,
                         @mutable active_block,
                         state,
                         scratch,
@@ -10240,9 +10299,10 @@ machine select_single_block(
                         b_use_counts
                     )
             };
-            match operations_status != |selected_ir|::SELECT_OK {
-                true -> operations_status,
-                false -> {
+            match {
+                operations_status != |selected_ir|::SELECT_OK -> operations_status,
+                active_block.tail_return_emitted -> |selected_ir|::SELECT_OK,
+                _ -> {
                     mutable term_entry: |abstract_ir|::AbstractTerminatorEntry = initial_term;
                     mutable high: u64 = 0;
                     match term_entry.returned_fields.count != 0 {

@@ -9,6 +9,7 @@ use rewrite_pipeline.omg as stage02;
 use {system}/virtual_memory/virtual_memory.omg;
 use pack_selected_blocks.omg as packing;
 use rewrite_pipeline_support_test.omg as support;
+use {address_mode_fold}/address_mode_fold.omg as addr_mode;
 
 public data RewriteTestBufs {
     selected_program: |selected_ir|::SelectedInstructionProgram;
@@ -5570,4 +5571,312 @@ public machine test_preserves_secret_function_instructions_and_defines_secret_tw
     buffers.si_terminators[0u64] = |support|::return_register(3u64);
     assert_rewrite_all_admitted(buffers);
     |support|::require_true(buffers.si_blocks[0u64].instructions_len == 1u64 && buffers.si_instructions[0u64].opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR);
+}
+
+public machine test_aegraph_movemask_cross_load_cse_and_add_sub_cancel_twins(
+    buffers: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // 1. Movemask clean-bit width propagation in live rewrite pipeline:
+    //    Positive twin: MovemaskU8x16 (19u8, 16-bit) followed by ZEXT_U16 eliminates the redundant ZEXT_U16.
+    seed_single_block_with_parameters(buffers, |selected_ir|::SEL_ARCH_X86_64, 1u64, 2u64);
+    buffers.selected_program.vreg_count = 4u64;
+    buffers.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_PACKED_INTEGER_UNARY,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 2u16,
+        source_left_vreg: 1u16,
+        auxiliary_kind: 19u8,
+        ..
+    };
+    buffers.si_instructions[1u64] = |support|::unary_gpr64(|selected_ir|::SEL_OP_ZEXT_U16, 3u16, 2u16);
+    buffers.si_terminators[0u64] = |support|::return_register(3u64);
+    assert_rewrite_all_admitted(buffers);
+    |support|::require_true(buffers.si_blocks[0u64].instructions_len == 1u64 && buffers.si_instructions[0u64].opcode == |selected_ir|::SEL_OP_PACKED_INTEGER_UNARY);
+
+    // Negative twin: MovemaskU8x32 (85u8, 32-bit) followed by ZEXT_U16 MUST preserve ZEXT_U16 (32 > 16).
+    seed_single_block_with_parameters(buffers, |selected_ir|::SEL_ARCH_X86_64, 1u64, 2u64);
+    buffers.selected_program.vreg_count = 4u64;
+    buffers.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_PACKED_INTEGER_UNARY,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 2u16,
+        source_left_vreg: 1u16,
+        auxiliary_kind: 85u8,
+        ..
+    };
+    buffers.si_instructions[1u64] = |support|::unary_gpr64(|selected_ir|::SEL_OP_ZEXT_U16, 3u16, 2u16);
+    buffers.si_terminators[0u64] = |support|::return_register(3u64);
+    assert_rewrite_all_admitted(buffers);
+    |support|::require_true(buffers.si_blocks[0u64].instructions_len == 2u64 && buffers.si_instructions[1u64].opcode == |selected_ir|::SEL_OP_ZEXT_U16);
+
+    // Positive twin: MovemaskU8x32 (85u8, 32-bit) followed by ZEXT_U32 eliminates redundant ZEXT_U32.
+    seed_single_block_with_parameters(buffers, |selected_ir|::SEL_ARCH_X86_64, 1u64, 2u64);
+    buffers.selected_program.vreg_count = 4u64;
+    buffers.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_PACKED_INTEGER_UNARY,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 2u16,
+        source_left_vreg: 1u16,
+        auxiliary_kind: 85u8,
+        ..
+    };
+    buffers.si_instructions[1u64] = |support|::unary_gpr64(|selected_ir|::SEL_OP_ZEXT_U32, 3u16, 2u16);
+    buffers.si_terminators[0u64] = |support|::return_register(3u64);
+    assert_rewrite_all_admitted(buffers);
+    |support|::require_true(buffers.si_blocks[0u64].instructions_len == 1u64 && buffers.si_instructions[0u64].opcode == |selected_ir|::SEL_OP_PACKED_INTEGER_UNARY);
+
+    // 2. Floating AeGraph cross-load pure CSE + wrapping add/sub cancellation:
+    //    v3 = v1 + v2; v4 = LOAD(v1); v5 = v2 + v1 (commuted across load!) -> COPY v3
+    //    v6 = v3 - v1 -> COPY v2
+    seed_single_block_with_parameters(buffers, |selected_ir|::SEL_ARCH_X86_64, 2u64, 4u64);
+    buffers.selected_program.vreg_count = 8u64;
+    buffers.si_instructions[0u64] = |support|::wrapping_binary(|selected_ir|::SEL_OP_ADD_RR, 3u16, 1u16, 2u16);
+    buffers.si_instructions[1u64] = |support|::load_gpr64(4u16, 1u16, 0u32);
+    buffers.si_instructions[2u64] = |support|::wrapping_binary(|selected_ir|::SEL_OP_ADD_RR, 5u16, 2u16, 1u16);
+    buffers.si_instructions[3u64] = |support|::wrapping_binary(|selected_ir|::SEL_OP_SUB_RR, 6u16, 3u16, 1u16);
+    let summary: |aegraph|::AegraphBlockSummary = |aegraph|::aegraph_optimize_block(
+        |selected_ir|::SEL_ARCH_X86_64,
+        @mutable buffers.si_instructions[..],
+        0u64,
+        4u64
+    );
+    |support|::require_true(summary.rewritten_count == 2u64);
+    |support|::require_true(buffers.si_instructions[2u64].opcode == |selected_ir|::SEL_OP_COPY_I64 && buffers.si_instructions[2u64].source_left_vreg == 3u16);
+    |support|::require_true(buffers.si_instructions[3u64].opcode == |selected_ir|::SEL_OP_COPY_I64 && buffers.si_instructions[3u64].source_left_vreg == 2u16);
+
+    // Negative twin: redefining operand v1 invalidates floating CSE entries depending on v1!
+    buffers.si_instructions[0u64] = |support|::wrapping_binary(|selected_ir|::SEL_OP_ADD_RR, 3u16, 1u16, 2u16);
+    buffers.si_instructions[1u64] = |support|::move_immediate(1u16, 99u64);
+    buffers.si_instructions[2u64] = |support|::wrapping_binary(|selected_ir|::SEL_OP_ADD_RR, 5u16, 2u16, 1u16);
+    let neg_summary: |aegraph|::AegraphBlockSummary = |aegraph|::aegraph_optimize_block(
+        |selected_ir|::SEL_ARCH_X86_64,
+        @mutable buffers.si_instructions[..],
+        0u64,
+        3u64
+    );
+    |support|::require_true(neg_summary.rewritten_count == 0u64 && buffers.si_instructions[2u64].opcode == |selected_ir|::SEL_OP_ADD_RR);
+}
+
+public machine test_generalized_boolean_fusion_and_correlated_threading_twins(
+    buffers: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // 1. Generalized trailing CMP -> flag-preserving op -> MAT_BOOL -> flag-preserving op -> COND_BRANCH fusion:
+    //    Positive twin: MOV_IMM64 between CMP_RI and MAT_BOOL and COPY_I64 after MAT_BOOL still fuses!
+    //    Branch arms store to memory so if-conversion preserves the branch terminator for inspection.
+    seed_three_block_function(buffers, |selected_ir|::SEL_ARCH_X86_64, 2u64, 4u64, 1u64, 1u64, 8u64);
+    buffers.si_instructions[0u64] = |support|::compare_immediate(|selected_ir|::SEL_REG_CLASS_FLAGS, 1u16, 42u64);
+    buffers.si_instructions[1u64] = |support|::move_immediate(4u16, 7u64);
+    buffers.si_instructions[2u64] = |support|::materialize_boolean_default(3u16);
+    buffers.si_instructions[3u64] = |support|::copy_register(5u16, 4u16);
+    buffers.si_instructions[4u64] = |support|::store_gpr64(0u16, 0u32, 5u16);
+    buffers.si_instructions[5u64] = |support|::store_gpr64(0u16, 8u32, 1u16);
+    buffers.si_terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
+        condition_vreg: 3u64,
+        branch_condition_kind: 2u64,
+        taken_target_block: 2u64,
+        fallthrough_target_block: 3u64,
+        ..
+    };
+    buffers.si_terminators[1u64] = |support|::return_register(5u64);
+    buffers.si_terminators[2u64] = |support|::return_register(1u64);
+    assert_rewrite_all_admitted(buffers);
+    |support|::require_true(buffers.si_terminators[0u64].terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH);
+
+    // Negative twin: flag-clobbering ADD_RR (writes_flags = true) between CMP_RI and MAT_BOOL refuses fusion.
+    seed_three_block_function(buffers, |selected_ir|::SEL_ARCH_X86_64, 2u64, 4u64, 1u64, 1u64, 8u64);
+    buffers.si_instructions[0u64] = |support|::compare_immediate(|selected_ir|::SEL_REG_CLASS_FLAGS, 1u16, 42u64);
+    buffers.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 4u16,
+        source_left_vreg: 0u16,
+        source_right_vreg: 1u16,
+        writes_flags: true,
+        ..
+    };
+    buffers.si_instructions[2u64] = |support|::materialize_boolean_default(3u16);
+    buffers.si_instructions[3u64] = |support|::copy_register(5u16, 4u16);
+    buffers.si_instructions[4u64] = |support|::store_gpr64(0u16, 0u32, 5u16);
+    buffers.si_instructions[5u64] = |support|::store_gpr64(0u16, 8u32, 1u16);
+    buffers.si_terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
+        condition_vreg: 3u64,
+        branch_condition_kind: 2u64,
+        taken_target_block: 2u64,
+        fallthrough_target_block: 3u64,
+        ..
+    };
+    buffers.si_terminators[1u64] = |support|::return_register(5u64);
+    buffers.si_terminators[2u64] = |support|::return_register(1u64);
+    assert_rewrite_all_admitted(buffers);
+    |support|::require_true(buffers.si_terminators[0u64].terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH);
+
+    // 2. Correlated boolean jump threading in live rewrite pipeline:
+    //    B1: branch on v1 != 0 -> taken B2, fallthrough B4
+    //    B2 (pure dispatch on v1 != 0): taken B3, fallthrough B4
+    //    Threading rewrites B1's taken target directly from B2 to B3!
+    seed_rewrite_program(buffers, |selected_ir|::SEL_ARCH_X86_64);
+    buffers.selected_program.function_count = 1u64;
+    buffers.selected_program.block_count = 4u64;
+    buffers.selected_program.instruction_count = 2u64;
+    buffers.selected_program.vreg_count = 6u64;
+    buffers.si_functions[0u64] = |support|::selected_function(1u64, 1u64, 2u64, 0u64, 4u64);
+    buffers.si_blocks[0u64] = |support|::selected_block(1u64, 0u64, 0u64);
+    buffers.si_blocks[1u64] = |support|::selected_block(2u64, 0u64, 0u64);
+    buffers.si_blocks[2u64] = |support|::selected_block(3u64, 0u64, 1u64);
+    buffers.si_blocks[3u64] = |support|::selected_block(4u64, 1u64, 1u64);
+    buffers.si_instructions[0u64] = |support|::store_gpr64(0u16, 0u32, 1u16);
+    buffers.si_instructions[1u64] = |support|::store_gpr64(0u16, 8u32, 1u16);
+    buffers.si_terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
+        condition_vreg: 1u64,
+        branch_condition_kind: 2u64,
+        taken_target_block: 2u64,
+        fallthrough_target_block: 4u64,
+        ..
+    };
+    buffers.si_terminators[1u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
+        condition_vreg: 1u64,
+        branch_condition_kind: 2u64,
+        taken_target_block: 3u64,
+        fallthrough_target_block: 4u64,
+        ..
+    };
+    buffers.si_terminators[2u64] = |support|::return_register(1u64);
+    buffers.si_terminators[3u64] = |support|::return_register(0u64);
+    assert_rewrite_all_admitted(buffers);
+    |support|::require_true(buffers.si_terminators[0u64].terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH && buffers.si_terminators[0u64].taken_target_block == 3u64);
+
+    // 3. Constant-boolean jump threading: B1 sets v2 = 1 and jumps to B2 (dispatch v2 != 0 ? B3 : B4) -> jumps to B3!
+    seed_rewrite_program(buffers, |selected_ir|::SEL_ARCH_X86_64);
+    buffers.selected_program.function_count = 1u64;
+    buffers.selected_program.block_count = 4u64;
+    buffers.selected_program.instruction_count = 3u64;
+    buffers.selected_program.vreg_count = 6u64;
+    buffers.si_functions[0u64] = |support|::selected_function(1u64, 1u64, 1u64, 0u64, 4u64);
+    buffers.si_blocks[0u64] = |support|::selected_block(1u64, 0u64, 1u64);
+    buffers.si_blocks[1u64] = |support|::selected_block(2u64, 1u64, 0u64);
+    buffers.si_blocks[2u64] = |support|::selected_block(3u64, 1u64, 1u64);
+    buffers.si_blocks[3u64] = |support|::selected_block(4u64, 2u64, 1u64);
+    buffers.si_instructions[0u64] = |support|::move_immediate(2u16, 1u64);
+    buffers.si_instructions[1u64] = |support|::store_gpr64(0u16, 0u32, 2u16);
+    buffers.si_instructions[2u64] = |support|::store_gpr64(0u16, 8u32, 0u16);
+    buffers.si_terminators[0u64] = |support|::jump_to_block(2u64);
+    buffers.si_terminators[1u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
+        condition_vreg: 2u64,
+        branch_condition_kind: 2u64,
+        taken_target_block: 3u64,
+        fallthrough_target_block: 4u64,
+        ..
+    };
+    buffers.si_terminators[2u64] = |support|::return_register(2u64);
+    buffers.si_terminators[3u64] = |support|::return_register(0u64);
+    assert_rewrite_all_admitted(buffers);
+    |support|::require_true(buffers.si_terminators[0u64].terminator_kind == |selected_ir|::SEL_TERM_JUMP && buffers.si_terminators[0u64].taken_target_block == 3u64);
+
+    // 4. Negative twin: secret function (`has_secret_registers = true`) does NOT thread correlated boolean branches.
+    seed_rewrite_program(buffers, |selected_ir|::SEL_ARCH_X86_64);
+    buffers.selected_program.function_count = 1u64;
+    buffers.selected_program.block_count = 4u64;
+    buffers.selected_program.instruction_count = 2u64;
+    buffers.selected_program.vreg_count = 6u64;
+    buffers.si_functions[0u64] = |support|::selected_function(1u64, 1u64, 2u64, 0u64, 4u64);
+    buffers.si_functions[0u64].has_secret_registers = true;
+    buffers.si_blocks[0u64] = |support|::selected_block(1u64, 0u64, 0u64);
+    buffers.si_blocks[1u64] = |support|::selected_block(2u64, 0u64, 0u64);
+    buffers.si_blocks[2u64] = |support|::selected_block(3u64, 0u64, 1u64);
+    buffers.si_blocks[3u64] = |support|::selected_block(4u64, 1u64, 1u64);
+    buffers.si_instructions[0u64] = |support|::store_gpr64(0u16, 0u32, 1u16);
+    buffers.si_instructions[1u64] = |support|::store_gpr64(0u16, 8u32, 1u16);
+    buffers.si_terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
+        condition_vreg: 1u64,
+        branch_condition_kind: 2u64,
+        taken_target_block: 2u64,
+        fallthrough_target_block: 4u64,
+        ..
+    };
+    buffers.si_terminators[1u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
+        condition_vreg: 1u64,
+        branch_condition_kind: 2u64,
+        taken_target_block: 3u64,
+        fallthrough_target_block: 4u64,
+        ..
+    };
+    buffers.si_terminators[2u64] = |support|::return_register(1u64);
+    buffers.si_terminators[3u64] = |support|::return_register(0u64);
+    assert_rewrite_all_admitted(buffers);
+    |support|::require_true(buffers.si_terminators[0u64].terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH && buffers.si_terminators[0u64].taken_target_block == 2u64);
+}
+
+public machine test_indexed_256bit_addressing_feature_gate_twins(
+    buffers: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    seed_single_block(buffers, |selected_ir|::SEL_ARCH_X86_64, 0u64);
+    // Positive twins: x86-64 admits 256-bit indexed loads/stores (scales 0..3) when AVX, AVX2, or AVX-512F is available.
+    |support|::require_true(|addr_mode|::indexed_shift_admitted_with_features(
+        |addr_mode|::ARCH_X86_64,
+        |addr_mode|::MEM_PACKED_LOAD_256,
+        3u8,
+        true,
+        false,
+        false
+    ));
+    |support|::require_true(|addr_mode|::indexed_shift_admitted_with_features(
+        |addr_mode|::ARCH_X86_64,
+        |addr_mode|::MEM_PACKED_STORE_256,
+        2u8,
+        false,
+        true,
+        false
+    ));
+    |support|::require_true(|addr_mode|::indexed_shift_admitted_with_features(
+        |addr_mode|::ARCH_X86_64,
+        |addr_mode|::MEM_PACKED_LOAD_256,
+        0u8,
+        false,
+        false,
+        true
+    ));
+    // Negative twins: x86-64 without AVX refuses 256-bit forms, shift > 3 refuses, and AArch64 refuses 256-bit forms.
+    |support|::require_true(!|addr_mode|::indexed_shift_admitted_with_features(
+        |addr_mode|::ARCH_X86_64,
+        |addr_mode|::MEM_PACKED_LOAD_256,
+        0u8,
+        false,
+        false,
+        false
+    ));
+    |support|::require_true(!|addr_mode|::indexed_shift_admitted_with_features(
+        |addr_mode|::ARCH_X86_64,
+        |addr_mode|::MEM_PACKED_STORE_256,
+        4u8,
+        true,
+        true,
+        true
+    ));
+    |support|::require_true(!|addr_mode|::indexed_shift_admitted_with_features(
+        |addr_mode|::ARCH_AARCH64,
+        |addr_mode|::MEM_PACKED_LOAD_256,
+        0u8,
+        true,
+        true,
+        true
+    ));
 }
