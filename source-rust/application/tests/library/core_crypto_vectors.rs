@@ -14,13 +14,11 @@ fn crypto_vectors_when_interpreted_and_built() {
     let project = support::repository_root()
         .join("source-rust/application/tests/fixtures/library/run/crypto_vectors");
     let scratch = TemporaryDirectory::create("omega-crypto", false).unwrap();
-    for name in ["build.omg", "main.omg"] {
-        std::fs::copy(project.join(name), scratch.path().join(name)).unwrap();
-    }
     for command in ["run", "build"] {
         let output = project::observe_command(
             Command::new(env!("CARGO_BIN_EXE_omega"))
-                .args([command, "build.omg"])
+                .arg(command)
+                .arg(project.join("build.omg"))
                 .current_dir(scratch.path())
                 .env(
                     "OMEGA_LIBRARY_ROOT",

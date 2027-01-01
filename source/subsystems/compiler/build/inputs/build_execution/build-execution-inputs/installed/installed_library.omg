@@ -8,7 +8,7 @@ use installed/installed_blake3.omg;
 use installed/installed_compiler.omg;
 use installed/installed_prelude.omg as installed;
 
-public const FILE_COUNT: u64 = 74;
+public const FILE_COUNT: u64 = 72;
 
 public machine path(
     index: u64
@@ -55,11 +55,11 @@ public machine path(
         38 -> "language/core/float/float_order.omg",
         39 -> "language/core/sandbox/streams.omg",
         40 -> "language/core/math/cauchy.omg",
-        41 -> "language/core/math/complex.omg",
+        41 -> "compiler/psi.omg",
         42 -> "language/core/math/exp_log.omg",
         43 -> "language/core/math/exponential_series.omg",
         44 -> "language/core/math/int.omg",
-        45 -> "language/core/math/linear_algebra.omg",
+        45 -> "compiler/compiler.omg",
         46 -> "language/core/math/math.omg",
         47 -> "language/core/math/nat_metric.omg",
         48 -> "language/core/math/natural_projection.omg",
@@ -86,8 +86,6 @@ public machine path(
         69 -> "language/core/cryptography/siphash.omg",
         70 -> "language/core/cryptography/blake3_portable.omg",
         71 -> "compiler/chi.omg",
-        72 -> "compiler/psi.omg",
-        73 -> "compiler/compiler.omg",
         _ -> ""
     }
 }
@@ -171,11 +169,11 @@ public machine source(
         39 ->
             "use authority/process_authority.omg as authority;\n\n// The Build host designates these endpoints for one interpreted activation.\npublic boundary trait SandboxOutput {\n    machine write(\n        bytes: @[u8]\n    )\n        reaches |authority|::StandardOutput;\n}\n\npublic boundary trait SandboxInput {\n    // A byte is 0 through 255, -1 denotes end of input, -2 denotes an I/O error.\n    machine read_byte(\n    ) -> i32\n        reaches |authority|::StandardInput\n        blocks?\n        ensures result >= -2 && result <= 255;\n}\n",
         40 -> |installed_math|::cauchy_bytes(),
-        41 -> |installed_math|::complex_bytes(),
+        41 -> |installed_compiler|::psi_bytes(),
         42 -> |installed_math|::exp_log_bytes(),
         43 -> |installed_math|::exponential_series_bytes(),
         44 -> |installed_math|::int_bytes(),
-        45 -> |installed_math|::linear_algebra_bytes(),
+        45 -> |installed_compiler|::compiler_bytes(),
         46 -> |installed_math|::math_bytes(),
         47 -> |installed_math|::nat_metric_bytes(),
         48 -> |installed_math|::natural_projection_bytes(),
@@ -212,15 +210,13 @@ public machine source(
         69 -> |installed_wire_and_crypto|::siphash_bytes(),
         70 -> |installed_wire_and_crypto|::blake3_portable_bytes(),
         71 -> |installed_compiler|::chi_bytes(),
-        72 -> |installed_compiler|::psi_bytes(),
-        73 -> |installed_compiler|::compiler_bytes(),
         _ -> ""
     }
 }
 
 const CORE: u64 = |installed|::UNIT_COUNT;
 const OPTIONAL: u64 = CORE + |core|::FILE_COUNT;
-public const IMPORT_COUNT: u64 = 114;
+public const IMPORT_COUNT: u64 = 110;
 
 public machine library_import(
     index: u64
@@ -439,14 +435,14 @@ public machine library_import(
                 target_slot: OPTIONAL + 49
             },
         42 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 41,
+                importer_slot: OPTIONAL + 69,
                 ordinal: 0,
-                target_slot: OPTIONAL + 34
+                target_slot: OPTIONAL + 29
             },
         43 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 41,
-                ordinal: 1,
-                target_slot: OPTIONAL + 37
+                importer_slot: OPTIONAL + 22,
+                ordinal: 0,
+                target_slot: OPTIONAL + 67
             },
         44 -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 42,
@@ -496,12 +492,12 @@ public machine library_import(
         53 -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 45,
                 ordinal: 0,
-                target_slot: OPTIONAL + 37
+                target_slot: OPTIONAL + 71
             },
         54 -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 45,
                 ordinal: 1,
-                target_slot: CORE + 7
+                target_slot: OPTIONAL + 41
             },
         55 -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 46,
@@ -764,39 +760,19 @@ public machine library_import(
                 target_slot: CORE + 6
             },
         107 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 69,
+                importer_slot: OPTIONAL + 70,
                 ordinal: 0,
                 target_slot: OPTIONAL + 29
             },
         108 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 22,
-                ordinal: 0,
-                target_slot: OPTIONAL + 67
-            },
-        109 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 70,
-                ordinal: 0,
-                target_slot: OPTIONAL + 29
-            },
-        110 -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 70,
                 ordinal: 1,
                 target_slot: CORE + 11
             },
-        111 -> |core|::InstalledImport {
+        _ -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 70,
                 ordinal: 2,
                 target_slot: OPTIONAL + 67
-            },
-        112 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 73,
-                ordinal: 0,
-                target_slot: OPTIONAL + 71
-            },
-        _ -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 73,
-                ordinal: 1,
-                target_slot: OPTIONAL + 72
             }
     }
 }

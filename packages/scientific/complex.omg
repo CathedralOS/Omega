@@ -14,8 +14,8 @@
 // `high * sqrt(1 + (low / high)^2)`, returning `Overflow` if that result is
 // non-finite. It does not guarantee a correctly rounded `hypot`, a uniform
 // relative-error bound, or specific NaN payloads or zero signs.
-use float/float_accuracy.omg;
-use float/float_operations.omg;
+use {omega}/language/core/float/float_accuracy.omg;
+use {omega}/language/core/float/float_operations.omg;
 
 // Accepts finite values and both signed zeros from `float_accuracy`, keeping
 // rejected non-finite inputs distinct from magnitude overflow.

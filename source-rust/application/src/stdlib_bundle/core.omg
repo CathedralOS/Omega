@@ -3,7 +3,6 @@
 use {omega}/language/core/collections/slice.omg as slices;
 use {omega}/language/core/cryptography/blake3.omg;
 use {omega}/language/core/cryptography/sha256.omg;
-use {omega}/language/core/encoding/base64.omg;
 use {omega}/language/core/wire/compact_binary.omg as compact;
 
 public machine hash_bytes(
@@ -30,13 +29,4 @@ public machine validate_utf8(
     bytes: @[u8]
 ) -> bool8 {
     |compact|::valid_utf8(bytes)
-}
-
-public machine encode_bytes(
-    bytes: @[u8],
-    destination: @mutable [u8; 2048]
-) -> u64
-    requires bytes.length <= 1024u64
-{
-    |base64|::encode(bytes, destination, false, true)
 }

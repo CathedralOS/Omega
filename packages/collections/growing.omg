@@ -1,5 +1,5 @@
-use collections/dense.omg;
-use types/option.omg;
+use dense.omg;
+use {omega}/language/core/types/option.omg;
 
 // Start at zero with vacant slots. Extend only the last full page.
 // Keep earlier pages alive so their IDs continue to address the same rows.

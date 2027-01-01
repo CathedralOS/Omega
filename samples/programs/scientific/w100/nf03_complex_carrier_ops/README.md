@@ -2,7 +2,8 @@
 
 See [scientific validation](../../README.md) for the current status of this sample’s Rust execution driver.
 
-Two complete hosted applications exercise one reusable borrowed-input API:
+The applications import `{scientific}/complex.omg` from the
+[scientific package](../../../../../packages/scientific).
 `phasor_power` computes F64 electrical complex power and `quadrature_rotation`
 computes an F32 four-step rotation and sum. Each exits 0 only when every numeric
 assertion succeeds, otherwise 1. Both expect empty stdout and stderr with empty
@@ -19,17 +20,13 @@ admission and preserves its own `NonFiniteInput` and `Overflow` result cases.
 The consumers additionally use NF02's reference-additive comparison with the
 original tolerance, and still require the original frozen interval.
 
-From repository root, prepare each authored project through the normal route:
+From the repository root, run the application through its Build.
 
 ```sh
-omega packages update --project samples/cli/scientific/w100/nf03_complex_carrier_ops/phasor_power --target linux_x86_64 --offline
-# Read each proposed dependency/source decision before recording acceptance.
-omega packages update --resume --project samples/cli/scientific/w100/nf03_complex_carrier_ops/phasor_power --offline
-omega --check samples/cli/scientific/w100/nf03_complex_carrier_ops/phasor_power/main.omg
-omega run samples/cli/scientific/w100/nf03_complex_carrier_ops/phasor_power/main.omg
+omega run samples/programs/scientific/w100/nf03_complex_carrier_ops/phasor_power/build.omg
 ```
 
-Repeat for `quadrature_rotation`. Check `invalid_alias/main.omg` separately and
+Repeat for `quadrature_rotation`. Check `invalid_alias/build.omg` separately and
 require its intended loan diagnostic. Genuine Terminal qualification must use
 the normal prepared native report's retained artifact and runtime provisions,
 and compare captured stdout, stderr and external exit status with the same
