@@ -1,0 +1,87 @@
+use {omega}/language/core/process/external_binding.omg as native;
+use audio/platforms/darwin/queue_provider.omg as queue;
+
+machine configure(
+    builder: @mutable BuildPlan
+) {
+    Build::bind_native::<|queue|::OutputSamples::header>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_memcpy"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::OutputSamples::copy>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_memcpy"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::InputSamples::header>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_memcpy"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::InputSamples::copy>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_memcpy"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::OutputSamples::header>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_memcpy"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::OutputSamples::copy>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_memcpy"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::InputSamples::header>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_memcpy"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::InputSamples::copy>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_memcpy"
+            }
+        }
+    );
+}

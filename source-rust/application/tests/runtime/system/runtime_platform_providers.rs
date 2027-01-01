@@ -177,6 +177,25 @@ fn audio_validates_complete_frames_and_rejects_oversized_data() {
 
 #[test]
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn audio_playback_requires_system_output_permission() {
+    let build = include_str!("../../fixtures/audio/run/canonical_wave/build.omg")
+        .replace("BoundaryServiceReference; 2", "BoundaryServiceReference; 1")
+        .replace("Build::service::<|output|::AudioOutput>(builder),", "");
+    let main = include_str!("../../fixtures/audio/run/canonical_wave/main.omg");
+    let denied = project::stage("wave-denied", &[("build.omg", &build), ("main.omg", main)]);
+    let output = project::isolated_omega_command(denied.path())
+        .args(["build", "build.omg"])
+        .output()
+        .unwrap();
+    project::assert_output_refused(
+        &output,
+        &["dependency `system` exceeds its reach ceiling with service `AudioOutput`"],
+        "playback without audio output permission",
+    );
+}
+
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn directory_change_wakes_after_idle_probe_and_stays_signalled() {
     assert_fixture_builds_and_runs(
         "directory-changes",

@@ -1,7 +1,7 @@
-use {window}/platforms/linux/wayland/input.omg as seat;
-use {window}/platforms/linux/input.omg as keyboard;
+use {system}/window/platforms/linux/wayland/input.omg as seat;
+use {system}/window/platforms/linux/input.omg as keyboard;
 use {system}/console_process/platforms/posix/console_process_adapter.omg as posix;
-use {window}/window.omg as api;
+use {system}/window/window.omg as api;
 use {omega}/language/core/authority/filesystem_authority.omg as fs;
 use {omega}/language/core/authority/native_execution_authority.omg as native_exec;
 use {omega}/language/core/authority/presentation_authority.omg as presentation;
@@ -10,8 +10,8 @@ use {omega}/language/core/process/process_exit.omg as process;
 use {omega}/language/core/authority/time_authority.omg as time;
 use {omega}/language/core/memory/unsafe.omg as trust;
 
-use {window}/platforms/linux/wayland/wayland.omg as wire;
-use {window}/platforms/linux/wayland/clipboard.omg;
+use {system}/window/platforms/linux/wayland/wayland.omg as wire;
+use {system}/window/platforms/linux/wayland/clipboard.omg;
 use {system}/window/desktop.omg;
 use {system}/console_process/console_process.omg as pipes;
 use {system}/input/platforms/linux/input.omg as transport;

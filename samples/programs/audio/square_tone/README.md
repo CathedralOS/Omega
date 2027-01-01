@@ -10,7 +10,7 @@ family: `PosixFilesystemHost` on linux/macOS, `WindowsFilesystemHost`
 (CreateFileW) on windows_x86_64.
 
 After writing the file, the program passes its complete WAV buffer to the
-bundled [audio package](../../../../source/library/audio/README.md) for blocking
+[system audio API](../../../../source/library/system/audio/README.md) for blocking
 playback on Windows, Linux (ALSA), or macOS.
 
 Run from this directory on Windows, Linux, or macOS:

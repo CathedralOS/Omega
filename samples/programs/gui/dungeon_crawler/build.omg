@@ -41,8 +41,6 @@ machine build(
     ];
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     _ = |dependency|::add(builder, system, @allowed[..]);
-    let window: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "window" });
-    _ = |dependency|::add(builder, window, @allowed[..]);
     let engine_registration: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "engine" }));
     Build::bind(builder, windows_x86_64::ProgramEntry, |windows|::entry_start);
     Build::bind(builder, windows_arm64::ProgramEntry, |windows|::entry_start);

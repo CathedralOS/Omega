@@ -10,7 +10,7 @@ use {omega}/language/core/process/process_exit.omg;
 use {omega}/language/core/authority/time_authority.omg as time;
 use {omega}/language/core/memory/unsafe.omg;
 
-// Native AppKit, Objective-C and CoreGraphics calls. The window package
+// Native AppKit, Objective-C and CoreGraphics calls. The AppKit provider
 // owns Cocoa windows, their event queues and frame presentation.
 public domain[u8]::CString requires |bytes|::no_nul(@self [..]);
 

@@ -32,10 +32,8 @@ machine build(
         filesystem[2],
         filesystem[3]
     ];
-    let audio: [BoundaryServiceReference; 1] = [Build::service::<|sound|::AudioOutput>(builder)];
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @system_reach[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../wav_output" }), @wav[..]);
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "audio" }), @audio[..]);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, windows_arm64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);

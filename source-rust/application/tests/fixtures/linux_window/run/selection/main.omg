@@ -1,4 +1,4 @@
-use {window}/window.omg as api;
+use {system}/window/window.omg as api;
 use {omega}/language/core/authority/filesystem_authority.omg as fs;
 use {omega}/language/core/authority/native_execution_authority.omg as native_exec;
 use {omega}/language/core/authority/presentation_authority.omg as presentation;
@@ -7,7 +7,7 @@ use {omega}/language/core/process/process_exit.omg as process;
 use {omega}/language/core/authority/time_authority.omg as time;
 use {omega}/language/core/memory/unsafe.omg as trust;
 
-use {window}/platforms/linux/selection.omg;
+use {system}/window/platforms/linux/selection.omg;
 use {system}/window/desktop.omg;
 
 boundary trait Test {

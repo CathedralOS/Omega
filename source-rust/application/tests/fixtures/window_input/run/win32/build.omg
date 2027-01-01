@@ -36,9 +36,7 @@ machine build(
         Build::service::<|process|::ProcessExit>(builder)
     ];
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    _ = |dependency|::add(builder, system, @allowed[16..19]);
-    let window: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "window" });
-    _ = |dependency|::add(builder, window, @allowed[..]);
+    _ = |dependency|::add(builder, system, @allowed[..]);
 
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);

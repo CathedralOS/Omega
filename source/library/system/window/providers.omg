@@ -1,0 +1,39 @@
+use window/window.omg;
+use window/platforms/windows/windows.omg;
+use window/platforms/darwin/darwin.omg;
+use window/platforms/linux/bindings.omg as linux_window;
+use window/platforms/linux/wayland/bindings.omg as wayland;
+use window/platforms/linux/import_bindings.omg;
+use window/platforms/linux/linux.omg;
+
+machine configure(
+    builder: @mutable BuildPlan
+) {
+    |linux_window|::configure(builder);
+    |wayland|::configure(builder);
+    |import_bindings|::configure(builder);
+    Build::select_provider::<|window|::WindowHost, |linux|::LinuxWindowHost>(builder, linux_x86_64);
+    Build::select_provider::<|window|::WindowHost, |linux|::LinuxWindowHost>(builder, linux_arm64);
+    Build::select_provider::<|window|::WindowHost, |windows|::Win32WindowHost>(builder, windows_arm64);
+    Build::select_provider::<|window|::WindowHost, |windows|::Win32WindowHost>(builder, windows_x86_64);
+    Build::select_provider::<|window|::WindowHost, |darwin|::AppKitWindowHost>(builder, macos_arm64);
+    Build::select_provider::<|window|::WindowHost, |darwin|::AppKitWindowHost>(builder, macos_x86_64);
+    Build::select_provider::<|window|::WindowControls, |linux|::LinuxWindowControls>(builder, linux_x86_64);
+    Build::select_provider::<|window|::WindowControls, |linux|::LinuxWindowControls>(builder, linux_arm64);
+    Build::select_provider::<|window|::WindowControls, |windows|::Win32WindowControls>(builder, windows_arm64);
+    Build::select_provider::<|window|::WindowControls, |windows|::Win32WindowControls>(builder, windows_x86_64);
+    Build::select_provider::<|window|::WindowControls, |darwin|::AppKitWindowControls>(builder, macos_arm64);
+    Build::select_provider::<|window|::WindowControls, |darwin|::AppKitWindowControls>(builder, macos_x86_64);
+    Build::select_provider::<|window|::PointerCursor, |linux|::LinuxPointerCursor>(builder, linux_x86_64);
+    Build::select_provider::<|window|::PointerCursor, |linux|::LinuxPointerCursor>(builder, linux_arm64);
+    Build::select_provider::<|window|::PointerCursor, |windows|::Win32PointerCursor>(builder, windows_arm64);
+    Build::select_provider::<|window|::PointerCursor, |windows|::Win32PointerCursor>(builder, windows_x86_64);
+    Build::select_provider::<|window|::PointerCursor, |darwin|::AppKitPointerCursor>(builder, macos_arm64);
+    Build::select_provider::<|window|::PointerCursor, |darwin|::AppKitPointerCursor>(builder, macos_x86_64);
+    Build::select_provider::<|window|::DragCapture, |windows|::Win32DragCapture>(builder, windows_arm64);
+    Build::select_provider::<|window|::DragCapture, |windows|::Win32DragCapture>(builder, windows_x86_64);
+    Build::select_provider::<|window|::DragCapture, |window|::ImplicitDragCapture>(builder, linux_x86_64);
+    Build::select_provider::<|window|::DragCapture, |window|::ImplicitDragCapture>(builder, linux_arm64);
+    Build::select_provider::<|window|::DragCapture, |window|::ImplicitDragCapture>(builder, macos_arm64);
+    Build::select_provider::<|window|::DragCapture, |window|::ImplicitDragCapture>(builder, macos_x86_64);
+}
