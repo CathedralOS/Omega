@@ -1,0 +1,141 @@
+use {provider_admission}/provider_admission.omg as providers;
+use {provider_admission}/runtime_publication.omg as runtime;
+use {backend_target}/target_profile.omg as targets;
+use {native_machine_forms}/entry.omg as publication;
+use {admit_native_pipeline}/external_imports.omg as admission;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+
+// Keep call indices in publication order. The import owner checks uniqueness
+// on insertion. Check the independent boundary column before appending exit.
+public machine retained_imports(
+    profile: u8,
+    source: @|admission|::ExternalImportStorage,
+    retained: @|admission|::ExternalImportStorage
+) -> bool8 {
+    let family: u8 = |targets|::profile_platform_family(profile);
+    let supported: bool8 = match {
+        family == |targets|::FAMILY_MACOS || family == |targets|::FAMILY_WINDOWS || family == |targets|::FAMILY_LINUX ->
+            |providers|::is_admissible_target_profile(profile),
+        family == |targets|::FAMILY_WASM || family == |targets|::FAMILY_IOS || family == |targets|::FAMILY_UEFI || family == |targets|::FAMILY_ALPHA -> true,
+        _ -> false
+    };
+    supported && !source.table.has_process_exit && |publication|::same_imports(
+        @source.table,
+        |admission|::storage_entries(source),
+        |admission|::storage_names(source),
+        |admission|::storage_params(source),
+        @retained.table,
+        |admission|::storage_entries(retained),
+        |admission|::storage_names(retained),
+        |admission|::storage_params(retained)
+    ) && valid_boundaries(
+        family,
+        |admission|::storage_boundary_ids(source),
+        |admission|::storage_boundary_ids(retained),
+        |admission|::storage_entries(retained),
+        |admission|::storage_names(retained),
+        retained.table.count
+    )
+}
+
+machine valid_boundaries(
+    family: u8,
+    required: @[u64],
+    retained: @[u64],
+    entries: @[|publication|::ExternalImportEntry],
+    names: @[u8],
+    count: u64
+) -> bool8
+    terminates by count
+{
+    let valid: bool8 = match {
+        count == 0 -> true,
+        count > entries.length || count > required.length || count > retained.length -> false,
+        _ -> {
+            let row: |publication|::ExternalImportEntry = entries[count - 1];
+            row.boundary_id != 0 && !row.is_process_exit && required[count - 1] == row.boundary_id && retained[count - 1] == row.boundary_id && (!row.is_linux_syscall
+                || (family == |targets|::FAMILY_LINUX && |publication|::valid_linux_import(row, names)))
+        }
+    };
+    transition {
+        valid && count > 0 -> valid_boundaries(family, required, retained, entries, names, count - 1),
+        _ -> valid
+    }
+}
+
+// All external completions share a single target exit slot. The requirement
+// is the checked completion edge, the contract is the scalar parameter kind,
+// and execution uses a one-based import handle (zero denotes absence).
+public machine completed_exits(
+    profile: u8,
+    original_count: u64,
+    storage: @|admission|::ExternalImportStorage,
+    blocks: @[|scalar_body|::ScalarBlock],
+    count: u64
+) -> bool8 {
+    let entries: @[|publication|::ExternalImportEntry] = |admission|::storage_entries(storage);
+    let params: @[u8] = |admission|::storage_params(storage);
+    let slot: u64 = storage.table.process_exit_import_index;
+    let valid: bool8 = match {
+        !storage.table.has_process_exit || slot >= entries.length || slot >= storage.table.count || slot + 1 != storage.table.count || slot != original_count ->
+            false,
+        count > blocks.length -> false,
+        _ -> {
+            let row: |publication|::ExternalImportEntry = entries[slot];
+            let start: u64 = row.param_start as u64;
+            let family: u8 = |targets|::profile_platform_family(profile);
+            match {
+                !row.is_process_exit || row.boundary_id != 0 || row.param_count != 1 || start >= params.length || start >= storage.table.param_len -> false,
+                row.is_linux_syscall != (family == |targets|::FAMILY_LINUX) || params[start] != |publication|::EXTERNAL_PARAM_SCALAR -> false,
+                family == |targets|::FAMILY_IOS || family == |targets|::FAMILY_UEFI -> row.library_len > 0 && row.symbol_len > 0,
+                _ -> verify_edges(profile, original_count, slot, params[start], blocks, count)
+            }
+        }
+    };
+    valid
+}
+
+machine verify_edges(
+    profile: u8,
+    original_count: u64,
+    slot: u64,
+    parameter: u8,
+    blocks: @[|scalar_body|::ScalarBlock],
+    count: u64
+) -> bool8
+    requires count <=
+    blocks.length
+    terminates by count
+{
+    let valid: bool8 = match count == 0 {
+        true -> true,
+        false ->
+            match blocks[count - 1].exit {
+                |scalar_body|::ScalarExit::ExternalCompletion { boundary, edge,.. } -> exit_binding(profile, boundary, edge, original_count, slot, parameter),
+                |scalar_body|::ScalarExit::Return { .. } -> true,
+                |scalar_body|::ScalarExit::ReturnUnit { .. } -> true,
+                |scalar_body|::ScalarExit::ReturnStructural { .. } -> true,
+                |scalar_body|::ScalarExit::Jump { .. } -> true,
+                |scalar_body|::ScalarExit::Conditional { .. } -> true,
+                |scalar_body|::ScalarExit::StructuralCase { .. } -> true,
+                |scalar_body|::ScalarExit::Crash { .. } -> true
+            }
+    };
+    transition {
+        valid && count > 0 -> verify_edges(profile, original_count, slot, parameter, blocks, count - 1),
+        _ -> valid
+    }
+}
+
+public machine exit_binding(
+    profile: u8,
+    boundary: u64,
+    edge: u64,
+    original_count: u64,
+    slot: u64,
+    parameter: u8
+) -> bool8 {
+    let required: [|runtime|::RuntimeRequirement; 1] = [|runtime|::RuntimeRequirement { boundary: boundary, requirement: edge, contract: |publication|::EXTERNAL_PARAM_SCALAR as u64, mechanism: |runtime|::PROCESS_EXIT, target_profile: profile, execution: original_count +% 1u64,.. }];
+    let retained: [|runtime|::RuntimeRequirement; 1] = [|runtime|::RuntimeRequirement { boundary: boundary, requirement: edge, contract: parameter as u64, mechanism: |runtime|::PROCESS_EXIT, target_profile: profile, execution: slot +% 1u64,.. }];
+    |runtime|::verify_host_provisions(profile, @required[..], @retained[..]) == |providers|::ADMIT_OK
+}

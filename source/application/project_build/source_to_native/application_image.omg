@@ -1481,7 +1481,7 @@ machine decode_and_emit_with_storage(
             let emitted: |native|::Emission = |native|::compile_program(
                 imports,
                 target,
-                identifier,
+                |native|::executable(identifier),
                 optimizations,
                 @mutable storage.verification.inspection.summary,
                 |dynamic_buffer|::as_slice::<|retained|::Place>(@ibufs.retained.rl_places),

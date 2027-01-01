@@ -1,3 +1,5 @@
+use {admit_native_pipeline}/external_imports.omg as import_storage;
+use provider_checks.omg;
 use {image_macho}/code_signature.omg;
 use {admit_published_application}/published_application.omg as published;
 use components.omg;
@@ -3085,4 +3087,69 @@ machine check_identifier(
         @image[signed.start..signed.start + signed.len],
         expected
     ));
+}
+
+public trait ProviderWiringTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+public machine verify_completion_binding()
+    satisfies ProviderWiringTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let profile: u8 = |target_profile_mod|::PROFILE_MACOS_ARM64;
+    let scalar: u8 = |publication|::EXTERNAL_PARAM_SCALAR;
+    require_ok(|provider_checks|::exit_binding(profile, 8, 9, 0, 0, scalar));
+    require_ok(|provider_checks|::exit_binding(profile, 8, 9, 3, 3, scalar));
+    require_ok(!|provider_checks|::exit_binding(profile, 8, 9, 3, 2, scalar));
+    require_ok(!|provider_checks|::exit_binding(profile, 0, 9, 3, 3, scalar));
+    require_ok(!|provider_checks|::exit_binding(profile, 8, 0, 3, 3, scalar));
+    require_ok(!|provider_checks|::exit_binding(profile, 8, 9, 3, 3, 0));
+    require_ok(!|provider_checks|::exit_binding(255, 8, 9, 3, 3, scalar));
+}
+
+public machine verify_retained_imports_and_exit()
+    satisfies ProviderWiringTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let profile: u8 = |target_profile_mod|::PROFILE_LINUX_X64;
+    let kinds: [u8; 1] = [|publication|::EXTERNAL_PARAM_SCALAR];
+    let blocks: [|scalar_body|::ScalarBlock; 1] = [|scalar_body|::ScalarBlock { exit: |scalar_body|::ScalarExit::ExternalCompletion { edge: 1, boundary: 2, value: 1 },.. }];
+    let ok: bool8 = match |psiart_bridge|::allocate_imports() {
+        |psiart_bridge|::ExternalImportsOutcome::Failed -> false,
+        |psiart_bridge|::ExternalImportsOutcome::Ok { imports as raw } -> {
+            mutable imports: |psiart_bridge|::ExternalImports = move raw;
+            let inserted: bool8 = |psiart_bridge|::register_linux_syscall_kinds(@mutable imports, 7, @kinds[..], 3);
+            let checked: bool8 = match |import_storage|::clone_external_import_storage(@imports.storage) {
+                |import_storage|::ExternalImportStorageOutcome::Failed -> false,
+                |import_storage|::ExternalImportStorageOutcome::Ok { storage } -> {
+                    mutable retained: |import_storage|::ExternalImportStorage = move storage;
+                    let valid: bool8 = inserted && |provider_checks|::retained_imports(profile, @imports.storage, @retained) && !|provider_checks|::retained_imports(
+                        |target_profile_mod|::PROFILE_MACOS_ARM64,
+                        @imports.storage,
+                        @retained
+                    ) && |import_storage|::complete_imports_dynamic(@mutable retained, profile, true) && !|provider_checks|::retained_imports(
+                        profile,
+                        @imports.storage,
+                        @retained
+                    ) && |provider_checks|::completed_exits(profile, 1, @retained, @blocks[..], 1) && !|provider_checks|::completed_exits(
+                        profile,
+                        0,
+                        @retained,
+                        @blocks[..],
+                        1
+                    );
+                    |import_storage|::release_external_import_storage(move retained);
+                    valid
+                }
+            };
+            |psiart_bridge|::release_imports(move imports);
+            checked
+        }
+    };
+    require_ok(ok);
 }

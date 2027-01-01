@@ -2009,7 +2009,7 @@ public machine emit_container_with_unwind(
                         image_output
                     );
                     match {
-                        emitted.status == |macho_emit|::EMIT_OK ->
+                        emitted.status == |macho_emit|::EMIT_OK && signed_identifier_matches(@image_output[..], emitted.bytes_written, signature_identifier) ->
                             |pipeline|::EmittedNativeImage {
                                 admitted: true,
                                 status: |pipeline|::EMIT_OK,
@@ -2033,6 +2033,25 @@ public machine emit_container_with_unwind(
         _ -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile)
     };
     outcome
+}
+
+machine signed_identifier_matches(
+    output: @[u8],
+    written: u64,
+    expected: @[u8]
+) -> bool8 {
+    let ok: bool8 = match written == 0 || written > output.length {
+        true -> false,
+        false -> {
+            let bytes: @[u8] = @output[..written];
+            let span: |macho_sig|::IdentifierSpanResult = |macho_sig|::parse_code_signature_identifier(bytes);
+            span.found && span.start <= bytes.length && span.len <= bytes.length - span.start && |target_profile_mod|::bytes_eq(
+                @bytes[span.start..span.start + span.len],
+                expected
+            )
+        }
+    };
+    ok
 }
 
 machine emit_macho_checked(
@@ -2097,7 +2116,7 @@ machine emit_macho_checked(
                 image_output
             );
             match {
-                emitted.status == |macho_emit|::EMIT_OK ->
+                emitted.status == |macho_emit|::EMIT_OK && signed_identifier_matches(@image_output[..], emitted.bytes_written, signature_identifier) ->
                     |pipeline|::EmittedNativeImage {
                         admitted: true,
                         status: |pipeline|::EMIT_OK,

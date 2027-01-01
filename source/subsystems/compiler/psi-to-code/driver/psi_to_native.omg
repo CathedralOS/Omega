@@ -81,10 +81,10 @@ public machine evaluate_retained_stage_validators(
 }
 
 // Compiles a verified in-memory `ScalarProgram` directly into a caller-mapped
-// executable slice with optional retained stage-validator capture and checks.
+// image slice with optional retained stage-validator capture and checks.
 public machine compile_verified_psi_program_into_mapped_slice_with_stage_validators(
     selected_profile: u8,
-    identifier: @[u8],
+    request: |components|::Request,
     optimizations: OptimizationSelections,
     imports: @|psiart_bridge|::ExternalImports,
     program: @mutable |scalar_inspection|::ScalarProgram,
@@ -112,7 +112,7 @@ public machine compile_verified_psi_program_into_mapped_slice_with_stage_validat
     reaches |virtual_memory|::OsPageMemory
 {
     |psiart_bridge|::compile_program_into_mapped_slice_with_stage_validators(
-        |components|::Request::Executable { identifier: identifier },
+        move request,
         selected_profile,
         optimizations,
         imports,
