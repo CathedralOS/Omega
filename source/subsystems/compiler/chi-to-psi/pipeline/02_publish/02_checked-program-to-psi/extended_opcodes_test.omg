@@ -8800,6 +8800,122 @@ public machine test_stage07_process_exit_multi_site_and_reachable_plan_twins()
 // Positive and fail-closed negative twins for Stage 07 code=8 fixes:
 // (c1) root-module byte domains on fixed `[u8; N]` record fields & qualified literals,
 // (c2) non-entry, non-escaping public/reaching callback owners in `callbacks::private_owner`.
+
+// Positive and fail-closed negative twins for cross-module byte-domain fields
+// (`storage_types::byte_predicate`): a record in one `KIND_MODULE` may qualify
+// a `[u8; N]` field with a byte domain declared in another `KIND_MODULE` (such
+// as `PlayerName.storage: [u8; 16] in |buffer|::Ascii`), while non-module
+// domain scopes, non-domain symbols, and empty predicate masks fail closed.
+public machine test_cross_module_byte_domain_field_twins()
+    satisfies ExtendedOpcodeTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable types: |typed_table|::LoweredTypes = make_types();
+    mutable resolved: |resolved_table|::Publication = make_publication();
+    mutable program: |lowered_program|::LoweredProgram = make_program();
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
+    mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
+    reset_workspace(@mutable workspace);
+
+    types.pool.count = 32u32;
+    seed_pool_type(@mutable types, |typed_table|::TYPE_U8, |typed_table|::TY_KIND_INT, 0u32, 8u32);
+    types.pool.length_count = 1u32;
+    _ = |typed_table|::set_pool_length_at(@mutable types.pool, 0u64, |typed_table|::FixedArrayLength::Literal { value: 16u64 });
+    // 20 = [u8; 16], 22 = CrossGood, 23 = BadScope, 24 = BadEmpty
+    seed_pool_type(@mutable types, 20u32, |typed_table|::TY_KIND_ARRAY, |typed_table|::TYPE_U8, 1u32);
+    seed_pool_type(@mutable types, 22u32, |typed_table|::TY_KIND_DATA, 4u32, 0u32);
+    seed_pool_type(@mutable types, 23u32, |typed_table|::TY_KIND_DATA, 8u32, 0u32);
+    seed_pool_type(@mutable types, 24u32, |typed_table|::TY_KIND_DATA, 11u32, 0u32);
+
+    // Sym 1 = root, 2 = mod_player (KIND_MODULE), 3 = mod_buffer (KIND_MODULE),
+    // 4 = CrossGood (parent mod_player), 5 = CrossGood.storage ([u8; 16] in mod_buffer::Ascii),
+    // 6 = mod_buffer::Ascii (parent mod_buffer, mask 4 = BP_ASCII_ONLY),
+    // 7 = helper_fn (KIND_MACHINE, parent mod_buffer),
+    // 8 = BadScope (parent mod_player), 9 = BadScope.storage (domain parent = helper_fn),
+    // 10 = LocalDom (parent helper_fn, mask 4),
+    // 11 = BadEmpty (parent mod_player), 12 = BadEmpty.storage (domain = EmptyDom),
+    // 13 = EmptyDom (parent mod_buffer, mask 0).
+    resolved.symbol_count = 13u32;
+    seed_record_symbol(@mutable resolved, @mutable types, 1u32, 0u32, |resolved_table|::KIND_ROOT, "root", 0u8, 0u32);
+    seed_record_symbol(@mutable resolved, @mutable types, 2u32, 1u32, |resolved_table|::KIND_MODULE, "player", 0u8, 0u32);
+    seed_record_symbol(@mutable resolved, @mutable types, 3u32, 1u32, |resolved_table|::KIND_MODULE, "buffer", 0u8, 0u32);
+    seed_record_symbol(@mutable resolved, @mutable types, 4u32, 1u32, |resolved_table|::KIND_DATA, "CrossGood", 1u8, 0u32);
+    seed_record_symbol(@mutable resolved, @mutable types, 5u32, 4u32, |resolved_table|::KIND_FIELD, "storage", 1u8, 0u32);
+    seed_record_symbol(@mutable resolved, @mutable types, 6u32, 3u32, |resolved_table|::KIND_DOMAIN, "Ascii", 0u8, 0u32);
+    seed_record_symbol(@mutable resolved, @mutable types, 7u32, 3u32, |resolved_table|::KIND_MACHINE, "helper_fn", 0u8, 0u32);
+    seed_record_symbol(@mutable resolved, @mutable types, 8u32, 1u32, |resolved_table|::KIND_DATA, "BadScope", 1u8, 0u32);
+    seed_record_symbol(@mutable resolved, @mutable types, 9u32, 8u32, |resolved_table|::KIND_FIELD, "storage", 1u8, 0u32);
+    seed_record_symbol(@mutable resolved, @mutable types, 10u32, 7u32, |resolved_table|::KIND_DOMAIN, "LocalDom", 0u8, 0u32);
+    seed_record_symbol(@mutable resolved, @mutable types, 11u32, 1u32, |resolved_table|::KIND_DATA, "BadEmpty", 1u8, 0u32);
+    seed_record_symbol(@mutable resolved, @mutable types, 12u32, 11u32, |resolved_table|::KIND_FIELD, "storage", 1u8, 0u32);
+    seed_record_symbol(@mutable resolved, @mutable types, 13u32, 3u32, |resolved_table|::KIND_DOMAIN, "EmptyDom", 0u8, 0u32);
+
+    _ = |typed_table|::set_sym_type(@mutable types, 4u64, 20u32);
+    _ = |typed_table|::set_sym_type(@mutable types, 5u64, 20u32);
+    _ = |typed_table|::set_sym_type(@mutable types, 8u64, 20u32);
+    _ = |typed_table|::set_sym_type(@mutable types, 9u64, 20u32);
+    _ = |typed_table|::set_sym_type(@mutable types, 11u64, 20u32);
+    _ = |typed_table|::set_sym_type(@mutable types, 12u64, 20u32);
+    _ = |typed_table|::set_domain_predicate_mask(@mutable types, 5u64, 4u8);
+    _ = |typed_table|::set_domain_predicate_mask(@mutable types, 9u64, 4u8);
+    _ = |typed_table|::set_byte_field_domain(@mutable types, 4u64, 6u32);
+    _ = |typed_table|::set_byte_field_domain(@mutable types, 8u64, 10u32);
+    _ = |typed_table|::set_byte_field_domain(@mutable types, 11u64, 13u32);
+
+    check(|lowered_program|::ensure_fields_len(@mutable program, 3u64));
+    seed_field_at(|lowered_program|::fields_mut_slice(@mutable program), 0u64, |lowered_program|::SourceField { symbol: 5u32, type_id: 20u32,.. });
+    seed_field_at(|lowered_program|::fields_mut_slice(@mutable program), 1u64, |lowered_program|::SourceField { symbol: 9u32, type_id: 20u32,.. });
+    seed_field_at(|lowered_program|::fields_mut_slice(@mutable program), 2u64, |lowered_program|::SourceField { symbol: 12u32, type_id: 20u32,.. });
+    program.field_count = 3u64;
+    |lowered_program|::set_record_at(@mutable program, 3u64, |lowered_program|::SourceRecord::Fields { first: 0u32, count: 1u32 });
+    |lowered_program|::set_record_at(@mutable program, 7u64, |lowered_program|::SourceRecord::Fields { first: 1u32, count: 1u32 });
+    |lowered_program|::set_record_at(@mutable program, 10u64, |lowered_program|::SourceRecord::Fields { first: 2u32, count: 1u32 });
+
+    // Positive twin: cross-module `KIND_MODULE` byte domain publishes as `Declaration::Ready`.
+    let good_decl: |storage|::Declaration = |storage|::declare(
+        @resolved,
+        @types,
+        @program,
+        22u32,
+        false,
+        @mutable arenas.storage_types,
+        @mutable workspace.input
+    );
+    check(good_decl in |storage|::Declaration::Ready);
+
+    // Negative twin 1: non-module-scoped domain (parent is `KIND_MACHINE`) fails closed.
+    let bad_scope_decl: |storage|::Declaration = |storage|::declare(
+        @resolved,
+        @types,
+        @program,
+        23u32,
+        false,
+        @mutable arenas.storage_types,
+        @mutable workspace.input
+    );
+    check(bad_scope_decl in |storage|::Declaration::Unsupported);
+
+    // Negative twin 2: cross-module domain with empty predicate mask (0) fails closed.
+    let bad_empty_decl: |storage|::Declaration = |storage|::declare(
+        @resolved,
+        @types,
+        @program,
+        24u32,
+        false,
+        @mutable arenas.storage_types,
+        @mutable workspace.input
+    );
+    check(bad_empty_decl in |storage|::Declaration::Unsupported);
+
+    |arenas_mod|::release(move arenas);
+    |publisher|::release_arena(move _test_arena);
+    |lowered_program|::lowered_program_release(move program);
+    |resolved_table|::publication_release(move resolved);
+    |typed_table|::lowered_types_release(move types);
+}
+
 public machine test_stage07_byte_domain_array_and_public_callback_twins()
     satisfies ExtendedOpcodeTests::run
     reaches |virtual_memory|::OsPageMemory

@@ -80,10 +80,10 @@ machine literal_owner(
     let root_ok: bool8 = owner == |symbols|::ROOT_SYMBOL && |symbols|::symbol_kind_at(resolved, 0) == |symbols|::KIND_ROOT;
     let outcome: bool8 = match {
         owner == 0 || owner > resolved.symbol_count || (owner as u64) > resolved.symbol_kind.length -> false,
-        |types|::type_kind(pool, ty) != |types|::TY_KIND_ARRAY ->
-            root_ok || |symbols|::contract_module(resolved, owner) || |applications|::package_module(resolved, owner),
         owner == |symbols|::ROOT_SYMBOL -> root_ok,
-        _ -> |symbols|::symbol_kind_at(resolved, (owner - 1) as u64) == |symbols|::KIND_MODULE
+        |symbols|::symbol_kind_at(resolved, (owner - 1) as u64) == |symbols|::KIND_MODULE -> true,
+        |types|::type_kind(pool, ty) != |types|::TY_KIND_ARRAY -> |symbols|::contract_module(resolved, owner) || |applications|::package_module(resolved, owner),
+        _ -> false
     };
     outcome
 }
