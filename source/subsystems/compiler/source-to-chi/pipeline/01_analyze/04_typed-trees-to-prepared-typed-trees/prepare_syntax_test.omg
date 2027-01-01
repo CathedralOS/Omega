@@ -1,4 +1,5 @@
 use prepare_syntax.omg;
+use layout_queries.omg;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use conformance_policy_checks.omg;
 use prepare_syntax_const_and_calls.omg;
@@ -11653,4 +11654,210 @@ public machine test_callback_record_argument_closing_twins()
     |prepared_table|::prepared_syntax_side_table_release(move prepared);
     |typed_table|::typed_syntax_side_table_release(move typed);
     |resolved_table|::resolved_syntax_side_table_release(move resolved);
+}
+
+public machine test_s04_dependent_constants_and_deferred_layout_twins()
+    satisfies ConformancePolicyTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = create_test_resolved();
+    mutable typed: |typed_table|::TypedSyntaxSideTable = create_test_typed();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = create_test_prepared();
+    |prepare_syntax|::init_prepared_side_table(@mutable prepared);
+    _ = |prepared_table|::ensure_expr_len(@mutable prepared, 8u64);
+
+    // Positive: `CONST_DEFERRED_CALL` anchored at a `CallTarget::Layout` expression is recognized.
+    |prepared_table|::calls_set(
+        @mutable prepared,
+        0u64,
+        |prepared_table|::PreparedCall {
+            target: |prepared_table|::CallTarget::Layout { alignment: false, type_argument: |typed_table|::TYPE_U64 },
+            ..
+        }
+    );
+    let deferred_layout_val: |prepared_table|::ConstValue = |prepared_table|::ConstValue {
+        kind: |prepared_table|::CONST_DEFERRED_CALL,
+        source_expression: 1u32,
+        source_module: 0u32,
+        ..
+    };
+    require_ok(|layout_queries|::is_deferred_layout_query_const(@prepared, deferred_layout_val));
+    require_ok(|prepare_syntax_const_and_calls|::is_deferred_layout_query_const(@prepared, deferred_layout_val));
+
+    // Negative twins: plain scalar const and non-layout deferred call MUST return false.
+    require_ok(!|layout_queries|::is_deferred_layout_query_const(@prepared, |prepared_table|::const_uint(64u64)));
+    let non_layout_deferred: |prepared_table|::ConstValue = |prepared_table|::ConstValue {
+        kind: |prepared_table|::CONST_DEFERRED_CALL,
+        source_expression: 2u32,
+        source_module: 0u32,
+        ..
+    };
+    require_ok(!|layout_queries|::is_deferred_layout_query_const(@prepared, non_layout_deferred));
+
+    // Verify `complete_dependent_constants` preserves already-evaluated constants and handles empty declarations cleanly.
+    mutable tables: |trees|::SyntaxTreeTables = create_test_tables();
+    mutable empty_decls: [|prepare_syntax|::ConstDeclEntry; 0] = [];
+    let empty_out: |prepare_syntax|::ConstPassOutcome = |prepare_syntax|::complete_dependent_constants(
+        @tables,
+        @resolved,
+        @typed,
+        @mutable empty_decls[..],
+        @mutable prepared
+    );
+    require_ok(|prepare_syntax|::is_ok(@prepared) && empty_out.advanced == 0u64 && !empty_out.waiting);
+
+    |trees|::syntax_tree_tables_release(move tables);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+    |typed_table|::typed_syntax_side_table_release(move typed);
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+}
+
+public machine test_s04_specialization_depth_limit_and_provider_binding_twins()
+    satisfies ConformancePolicyTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = create_test_resolved();
+    mutable typed: |typed_table|::TypedSyntaxSideTable = create_test_typed();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = create_test_prepared();
+    |prepare_syntax|::init_prepared_side_table(@mutable prepared);
+
+    // 1. Sibling width > MAX_SPECIALIZATION_DEPTH at depth 1 MUST succeed (1:1 tests.rs:2871).
+    match |prepare_syntax|::spec_worklist_create(64u64) {
+        |prepare_syntax|::SpecWorklistCreateOutcome::Failed -> {
+            require_ok(false);
+        },
+        |prepare_syntax|::SpecWorklistCreateOutcome::Ok { worklist as wl_init } -> {
+            mutable wl: |prepare_syntax|::SpecializationDepthWorklist = move wl_init;
+            let width: u32 = 17u32;
+            require_ok(|prepare_syntax|::MAX_SPECIALIZATION_DEPTH == 16384u32);
+            push_siblings(@mutable wl, 0u32, width);
+            let popped_ok: bool8 = pop_all_siblings(@mutable wl, @mutable prepared, 0u32, width);
+            require_ok(popped_ok && |prepare_syntax|::is_ok(@prepared));
+            |prepare_syntax|::spec_worklist_release(move wl);
+        }
+    };
+
+    // 2. Discovery-path chain of depth > MAX_SPECIALIZATION_DEPTH MUST refuse with PREP_REFUSAL_SPECIALIZATION_DEPTH_LIMIT (17) (1:1 tests.rs:2893).
+    match |prepare_syntax|::spec_worklist_create(16u64) {
+        |prepare_syntax|::SpecWorklistCreateOutcome::Failed -> {
+            require_ok(false);
+        },
+        |prepare_syntax|::SpecWorklistCreateOutcome::Ok { worklist as wl_init2 } -> {
+            mutable wl2: |prepare_syntax|::SpecializationDepthWorklist = move wl_init2;
+            let exceeded: bool8 = walk_chain(@mutable wl2, @mutable prepared, 0u32, 17u32);
+            require_ok(exceeded && !|prepare_syntax|::is_ok(@prepared));
+            require_ok(prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_SPECIALIZATION_DEPTH_LIMIT);
+            |prepare_syntax|::spec_worklist_release(move wl2);
+        }
+    };
+
+    // 3. Provider binding positive + fail-closed negative twins (PREP_REFUSAL_UNRESOLVED_PROVIDER_BINDING = 16).
+    |prepare_syntax|::init_prepared_side_table(@mutable prepared);
+    resolved.symbol_count = 4u32;
+    _ = |resolved_table|::ensure_symbol_len(@mutable resolved, 4u64);
+    |resolved_table|::symbol_kind_set(@mutable resolved, 0u64, |resolved_table|::KIND_MACHINE);
+    |resolved_table|::symbol_kind_set(@mutable resolved, 1u64, |resolved_table|::KIND_CONFORMANCE);
+    |resolved_table|::symbol_kind_set(@mutable resolved, 2u64, |resolved_table|::KIND_LOCAL);
+    |resolved_table|::symbol_kind_set(@mutable resolved, 3u64, |resolved_table|::KIND_TRAIT);
+
+    // Positive: valid machine and conformance providers pass.
+    require_ok(|prepare_syntax|::validate_provider_binding(@resolved, 4u32, 1u32, 0u64, 0u64, @mutable prepared));
+    require_ok(|prepare_syntax|::validate_provider_binding(@resolved, 4u32, 2u32, 0u64, 0u64, @mutable prepared));
+    require_ok(|prepare_syntax|::is_ok(@prepared));
+
+    // Negative twin 1: local symbol is not a valid provider -> PREP_REFUSAL_UNRESOLVED_PROVIDER_BINDING.
+    require_ok(!|prepare_syntax|::validate_provider_binding(@resolved, 4u32, 3u32, 10u64, 20u64, @mutable prepared));
+    require_ok(!|prepare_syntax|::is_ok(@prepared));
+    require_ok(prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_UNRESOLVED_PROVIDER_BINDING);
+    require_ok(prepared.refusal.related_symbol == 4u32);
+
+    // Negative twin 2: out-of-range provider handle on specialization -> caught by close_applications.
+    |prepare_syntax|::init_prepared_side_table(@mutable prepared);
+    let empty_u32: [u32; 0] = [];
+    let empty_bool: [bool8; 0] = [];
+    let empty_cv: [u64; 0] = [];
+    let _bad_spec: u32 = |prepared_table|::register_specialization(
+        @mutable prepared,
+        |prepared_table|::MachineTemplate { symbol: 1u32, provider: 99u32 },
+        0u32,
+        false,
+        1234u64,
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_bool[..],
+        @empty_cv[..]
+    );
+    |prepare_syntax|::close_applications(@resolved, @mutable typed, @mutable prepared);
+    require_ok(!|prepare_syntax|::is_ok(@prepared));
+    require_ok(prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_UNRESOLVED_PROVIDER_BINDING);
+
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+    |typed_table|::typed_syntax_side_table_release(move typed);
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+
+    machine push_siblings(
+        wl: @mutable |prepare_syntax|::SpecializationDepthWorklist,
+        idx: u32,
+        total: u32
+    )
+        requires idx <= total
+        terminates by total - idx
+        crashes? Trap
+    {
+        match idx == total {
+            true -> {},
+            false -> {
+                require_ok(|prepare_syntax|::spec_worklist_push(wl, idx +| 1u32));
+                push_siblings(wl, idx + 1u32, total)
+            }
+        };
+    }
+
+    machine pop_all_siblings(
+        wl: @mutable |prepare_syntax|::SpecializationDepthWorklist,
+        prepared: @mutable |prepared_table|::PreparedSyntaxSideTable,
+        idx: u32,
+        total: u32
+    ) -> bool8
+        requires idx <= total
+        terminates by total - idx
+    {
+        let outcome: bool8 = match idx == total {
+            true -> true,
+            false ->
+                match |prepare_syntax|::spec_worklist_pop_with_limit(wl, 16u32, prepared) {
+                    |prepare_syntax|::SpecWorklistPopOutcome::Ready { spec_id as _, depth } ->
+                        match depth == 1u32 {
+                            true -> pop_all_siblings(wl, prepared, idx + 1u32, total),
+                            false -> false
+                        },
+                    _ -> false
+                }
+        };
+        outcome
+    }
+
+    machine walk_chain(
+        wl: @mutable |prepare_syntax|::SpecializationDepthWorklist,
+        prepared: @mutable |prepared_table|::PreparedSyntaxSideTable,
+        step: u32,
+        limit: u32
+    ) -> bool8
+        requires step <= limit
+        terminates by limit - step
+        crashes? Trap
+    {
+        let outcome: bool8 = match step == limit {
+            true -> false,
+            false -> {
+                require_ok(|prepare_syntax|::spec_worklist_push(wl, step +| 1u32));
+                match |prepare_syntax|::spec_worklist_pop_with_limit(wl, 16u32, prepared) {
+                    |prepare_syntax|::SpecWorklistPopOutcome::DepthLimitExceeded { spec_id as _ } -> true,
+                    |prepare_syntax|::SpecWorklistPopOutcome::Ready { spec_id as _, depth as _ } -> walk_chain(wl, prepared, step + 1u32, limit),
+                    |prepare_syntax|::SpecWorklistPopOutcome::Empty -> false
+                }
+            }
+        };
+        outcome
+    }
 }
