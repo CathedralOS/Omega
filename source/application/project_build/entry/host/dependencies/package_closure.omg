@@ -344,7 +344,7 @@ public machine retain_child_requests(
     retain_requests_scoped(result, host, host_bufs, activation_buffers, false, bundled)
 }
 
-machine retain_requests_scoped(
+public machine retain_requests_scoped(
     result: @mutable Closure,
     host: @|requests|::Host,
     host_buffers: @|requests|::HostBuffers,
@@ -415,7 +415,7 @@ machine retain_requests_scoped(
         !reflected && (described != 0 || known != 0 || host.roots.option_count != 0) -> ADMISSION_REFLECTED_INVALID,
         !unsafe_ok -> ADMISSION_UNSAFE_INVALID,
         count > host_dependencies.length -> ADMISSION_DEPENDENCY_COUNT,
-        !ordinary(@host_dependencies[..count], reflected, host_service_ids.length, pending_services != 0, host_deferred.length, 0) ->
+        !ordinary(@host_dependencies[..count], reflected, host_service_ids.length, pending_services != 0, host_deferred.length, host.allow_network, host.allow_program_launch, host.remapped_count, 0) ->
             ADMISSION_NON_ORDINARY_DEPENDENCY,
         _ -> ADMISSION_NONE
     };
@@ -469,6 +469,9 @@ machine retain_requests_scoped(
         capacity: u64,
         allow_deferred: bool8,
         deferred_capacity: u64,
+        allow_network: bool8,
+        allow_program_launch: bool8,
+        remap_capacity: u64,
         index: u64
     ) -> bool8
         requires index <= rows.length
@@ -478,12 +481,16 @@ machine retain_requests_scoped(
             index == rows.length -> true,
             (!(rows[index].source in |requests|::Source::Path) && !(rows[index].source in |requests|::Source::Bundled) && !(rows[index].source in |requests|::Source::Git)) || ((rows[index].source in |requests|::Source::Git) && rows[index].locator.length == 0u64) || (!reflected && rows[index].service_count != 0) || (rows[index].deferred_count != 0 && !allow_deferred) ->
                 false,
-            rows[index].inherit_network || rows[index].program_count != 0 || rows[index].remap_count != 0 -> false,
+            rows[index].inherit_network && !allow_network -> false,
+            (rows[index].program_count != 0 || rows[index].remap_count != 0) && !allow_program_launch -> false,
+            rows[index].remap_count != 0 && rows[index].program_count == 0 -> false,
             rows[index].service_start > capacity || rows[index].service_count > capacity - rows[index].service_start -> false,
             rows[index].deferred_start > deferred_capacity || rows[index].deferred_count > deferred_capacity - rows[index].deferred_start -> false,
-            // An ordinary closure has no delegated grant prefixes.
-            rows[index].program_start != 0 || rows[index].remap_start != 0 -> false,
-            _ -> ordinary(rows, reflected, capacity, allow_deferred, deferred_capacity, index + 1)
+            rows[index].program_count == 0 && rows[index].program_start != 0 -> false,
+            rows[index].remap_count == 0 && rows[index].remap_start != 0 -> false,
+            rows[index].remap_count != 0 && (rows[index].remap_start > remap_capacity || rows[index].remap_count > remap_capacity - rows[index].remap_start) ->
+                false,
+            _ -> ordinary(rows, reflected, capacity, allow_deferred, deferred_capacity, allow_network, allow_program_launch, remap_capacity, index + 1)
         }
     }
 }

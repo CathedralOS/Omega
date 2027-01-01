@@ -93,18 +93,37 @@ machine ticks_to_ms(
     outcome
 }
 
+machine compute_timing_share_pct(
+    part_ms: u64,
+    total_ms: u64
+) -> u64 {
+    let outcome: u64 = match total_ms == 0u64 {
+        true -> 0u64,
+        false -> {
+            let raw: u128 = ((part_ms as u128) * 100u128) / (total_ms as u128);
+            match raw <= 100u128 {
+                true -> raw as u64,
+                false -> 100u64
+            }
+        }
+    };
+    outcome
+}
+
 machine write_stage_timing_text(
     label: @[u8],
-    delta: u64,
-    freq: u64
+    stage_ms: u64,
+    total_ms: u64
 )
     reaches |process|::StandardError
 {
     |stderr|::ErrorConsole::write("stage ");
     |stderr|::ErrorConsole::write(label);
     |stderr|::ErrorConsole::write(": ");
-    write_u64_stderr(ticks_to_ms(delta, freq));
-    |stderr|::ErrorConsole::write_line(" ms");
+    write_u64_stderr(stage_ms);
+    |stderr|::ErrorConsole::write(" ms (");
+    write_u64_stderr(compute_timing_share_pct(stage_ms, total_ms));
+    |stderr|::ErrorConsole::write_line("%)");
 }
 
 machine emit_compile_observations(
@@ -125,11 +144,26 @@ machine emit_compile_observations(
             let elapsed_ms: u64 = ticks_to_ms(delta, freq);
             match timings.enabled {
                 true -> {
-                    write_stage_timing_text("open_root_build", timings.open_root_build_ticks, freq);
-                    write_stage_timing_text("run_root_build", timings.run_root_build_ticks, freq);
-                    write_stage_timing_text("dependency_acquire", timings.dependency_acquire_ticks, freq);
-                    write_stage_timing_text("product_prepare", timings.product_prepare_ticks, freq);
-                    write_stage_timing_text("native_emit", timings.native_emit_ticks, freq);
+                    let open_ms: u64 = ticks_to_ms(timings.open_root_build_ticks, freq);
+                    let run_ms: u64 = ticks_to_ms(timings.run_root_build_ticks, freq);
+                    let dep_ms: u64 = ticks_to_ms(timings.dependency_acquire_ticks, freq);
+                    let prep_ms: u64 = ticks_to_ms(timings.product_prepare_ticks, freq);
+                    let emit_ms: u64 = ticks_to_ms(timings.native_emit_ticks, freq);
+                    let stages_ms: u64 = open_ms +| run_ms +| dep_ms +| prep_ms +| emit_ms;
+                    let overhead_ms: u64 = elapsed_ms -| stages_ms;
+                    write_stage_timing_text("open_root_build", open_ms, elapsed_ms);
+                    write_stage_timing_text("run_root_build", run_ms, elapsed_ms);
+                    write_stage_timing_text("dependency_acquire", dep_ms, elapsed_ms);
+                    write_stage_timing_text("product_prepare", prep_ms, elapsed_ms);
+                    write_stage_timing_text("native_emit", emit_ms, elapsed_ms);
+                    write_stage_timing_text("overhead", overhead_ms, elapsed_ms);
+                    |stderr|::ErrorConsole::write("Work counters: stages_ms=");
+                    write_u64_stderr(stages_ms);
+                    |stderr|::ErrorConsole::write(" overhead_ms=");
+                    write_u64_stderr(overhead_ms);
+                    |stderr|::ErrorConsole::write(" elapsed_ms=");
+                    write_u64_stderr(elapsed_ms);
+                    |stderr|::ErrorConsole::write_line(" stages_counted=5");
                 },
                 false -> {}
             };
