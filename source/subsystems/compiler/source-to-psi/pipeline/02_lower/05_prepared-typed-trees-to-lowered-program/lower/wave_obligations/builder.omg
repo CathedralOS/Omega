@@ -9410,9 +9410,9 @@ machine build_machine_with_scratch(
         outcome
     }
 
-    machine assume_data_invariants_for_param(
+    machine assume_data_invariants_at_point(
         program: @mutable |lowered_program|::LoweredProgram,
-        entry_block: u32,
+        assume_pt: |lp_obl|::ProgramPoint,
         param_place: u32,
         type_id: u32,
         cursor: u64
@@ -9438,11 +9438,7 @@ machine build_machine_with_scratch(
                                 |lp_know|::knowledge_table_push(
                                     @mutable program.wave_tables.knowledge,
                                     prop_id,
-                                    |lp_obl|::ProgramPoint {
-                                        kind: |lp_obl|::PT_BLOCK_ENTRY,
-                                        primary_id: entry_block as u64,
-                                        action_ordinal: 0u32
-                                    },
+                                    assume_pt,
                                     |lp_val|::Justification {
                                         kind: |lp_val|::JUST_FORMAL_TYPE,
                                         primary_id: param_place as u64,
@@ -9456,7 +9452,182 @@ machine build_machine_with_scratch(
                 };
                 match !step_ok {
                     true -> false,
-                    false -> assume_data_invariants_for_param(program, entry_block, param_place, type_id, cursor + 1u64)
+                    false -> assume_data_invariants_at_point(program, assume_pt, param_place, type_id, cursor + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine assume_data_invariants_for_param(
+        program: @mutable |lowered_program|::LoweredProgram,
+        entry_block: u32,
+        param_place: u32,
+        type_id: u32,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= program.symbolic_catalog.data_invariants.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by program.symbolic_catalog.data_invariants.length - cursor
+    {
+        assume_data_invariants_at_point(
+            program,
+            |lp_obl|::ProgramPoint {
+                kind: |lp_obl|::PT_BLOCK_ENTRY,
+                primary_id: entry_block as u64,
+                action_ordinal: 0u32
+            },
+            param_place,
+            type_id,
+            cursor
+        )
+    }
+
+    machine emit_checked_float_to_int_obligations(
+        program: @mutable |lowered_program|::LoweredProgram,
+        scratch: @WaveBuilderScratch,
+        inst_id: u32,
+        inst: |lowered_program|::LoweredInst,
+        before: |lp_obl|::ProgramPoint
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        // Only checked conversions (selection == 0) in float_operations.omg (op IDs 40..55)
+        // carry IEEE range/non-NaN preconditions; trapping/saturating policies handle OOR at runtime.
+        let outcome: bool8 = match inst.selection != 0u32 || inst.arg_a < 40u32 || inst.arg_a > 55u32 {
+            true -> true,
+            false -> {
+                let arg_slot: u64 = inst.arg_b as u64;
+                let src_inst: u32 = match inst.imm_u64 > 0u64 && arg_slot < program.args.length {
+                    true -> |lowered_program|::args_at(@$program, arg_slot),
+                    false -> 0u32
+                };
+                let src_term: u32 = match src_inst != 0u32 {
+                    true -> read_u32_map(@scratch.inst_scalar_terms, src_inst),
+                    false -> |sa|::SYMBOLIC_NONE
+                };
+                match src_term == |sa|::SYMBOLIC_NONE {
+                    true -> {
+                        let fail_prop: u32 = |sa|::symbolic_arena_intern_falsehood(@mutable program.wave_tables.body_props);
+                        fail_prop != |sa|::SYMBOLIC_NONE && |lp_obl|::obligation_table_push(
+                            @mutable program.wave_tables.obligations,
+                            |lp_obl|::ObligationRow {
+                                kind: |lp_obl|::OBL_OPERATION_SAFETY,
+                                primary_id: inst_id as u64,
+                                secondary_id: fail_prop as u64,
+                                aux_tag: |lowered_program|::OP_CAST,
+                                aux_id: src_inst as u64,
+                                created_at: before
+                            }
+                        ) != 0u32
+                    },
+                    false -> {
+                        let op_id: u32 = inst.arg_a;
+                        let is_f32: bool8 = op_id <= 47u32;
+                        let fmt: u8 = match is_f32 {
+                            true -> |lp_val|::IEEE_FMT_BINARY32,
+                            false -> |lp_val|::IEEE_FMT_BINARY64
+                        };
+                        let strict_lo: bool8 = op_id != 42u32 && op_id != 43u32 && op_id != 51u32;
+                        let lo_bits: u64 = match {
+                            op_id == 40u32 -> 3271622656u64,
+                            op_id == 41u32 -> 3338666240u64,
+                            op_id == 42u32 -> 3472883712u64,
+                            op_id == 43u32 -> 3741319168u64,
+                            op_id <= 47u32 -> 3212836864u64,
+                            op_id == 48u32 -> 13862114837418475520u64,
+                            op_id == 49u32 -> 13898108587504304128u64,
+                            op_id == 50u32 -> 13970166044105375744u64,
+                            op_id == 51u32 -> 14114281232179134464u64,
+                            _ -> 13830554455654793216u64
+                        };
+                        let hi_bits: u64 = match {
+                            op_id == 40u32 -> 1124073472u64,
+                            op_id == 41u32 -> 1191182336u64,
+                            op_id == 42u32 -> 1325400064u64,
+                            op_id == 43u32 -> 1593835520u64,
+                            op_id == 44u32 -> 1132462080u64,
+                            op_id == 45u32 -> 1199570944u64,
+                            op_id == 46u32 -> 1333788672u64,
+                            op_id == 47u32 -> 1602224128u64,
+                            op_id == 48u32 -> 4638707616191610880u64,
+                            op_id == 49u32 -> 4674736413210574848u64,
+                            op_id == 50u32 -> 4746794007248502784u64,
+                            op_id == 51u32 -> 4890909195324358656u64,
+                            op_id == 52u32 -> 4643211215818981376u64,
+                            op_id == 53u32 -> 4679240012837945344u64,
+                            op_id == 54u32 -> 4751297606875873280u64,
+                            _ -> 4895412794951729152u64
+                        };
+                        let lo_lit: u32 = |sa|::symbolic_arena_intern_scalar_float_literal(@mutable program.wave_tables.body_props, fmt, lo_bits);
+                        let hi_lit: u32 = |sa|::symbolic_arena_intern_scalar_float_literal(@mutable program.wave_tables.body_props, fmt, hi_bits);
+                        let non_nan_prop: u32 = |sa|::symbolic_arena_intern_float_scalars_cmp(
+                            @mutable program.wave_tables.body_props,
+                            |st|::FLOAT_CMP_EQUAL,
+                            fmt as u16,
+                            src_term,
+                            src_term
+                        );
+                        let lo_cmp_kind: u8 = match strict_lo {
+                            true -> |st|::FLOAT_CMP_LESS_THAN,
+                            false -> |st|::FLOAT_CMP_LESS_OR_EQUAL
+                        };
+                        let lo_prop: u32 = match lo_lit != |sa|::SYMBOLIC_NONE {
+                            true ->
+                                |sa|::symbolic_arena_intern_float_scalars_cmp(
+                                    @mutable program.wave_tables.body_props,
+                                    lo_cmp_kind,
+                                    fmt as u16,
+                                    lo_lit,
+                                    src_term
+                                ),
+                            false -> |sa|::SYMBOLIC_NONE
+                        };
+                        let hi_prop: u32 = match hi_lit != |sa|::SYMBOLIC_NONE {
+                            true ->
+                                |sa|::symbolic_arena_intern_float_scalars_cmp(
+                                    @mutable program.wave_tables.body_props,
+                                    |st|::FLOAT_CMP_LESS_THAN,
+                                    fmt as u16,
+                                    src_term,
+                                    hi_lit
+                                ),
+                            false -> |sa|::SYMBOLIC_NONE
+                        };
+                        let p1_ok: bool8 = non_nan_prop != |sa|::SYMBOLIC_NONE && |lp_obl|::obligation_table_push(
+                            @mutable program.wave_tables.obligations,
+                            |lp_obl|::ObligationRow {
+                                kind: |lp_obl|::OBL_OPERATION_SAFETY,
+                                primary_id: inst_id as u64,
+                                secondary_id: non_nan_prop as u64,
+                                aux_tag: |lowered_program|::OP_CAST,
+                                aux_id: src_inst as u64,
+                                created_at: before
+                            }
+                        ) != 0u32;
+                        let p2_ok: bool8 = p1_ok && lo_prop != |sa|::SYMBOLIC_NONE && |lp_obl|::obligation_table_push(
+                            @mutable program.wave_tables.obligations,
+                            |lp_obl|::ObligationRow {
+                                kind: |lp_obl|::OBL_OPERATION_SAFETY,
+                                primary_id: inst_id as u64,
+                                secondary_id: lo_prop as u64,
+                                aux_tag: |lowered_program|::OP_CAST,
+                                aux_id: src_inst as u64,
+                                created_at: before
+                            }
+                        ) != 0u32;
+                        p2_ok && hi_prop != |sa|::SYMBOLIC_NONE && |lp_obl|::obligation_table_push(
+                            @mutable program.wave_tables.obligations,
+                            |lp_obl|::ObligationRow {
+                                kind: |lp_obl|::OBL_OPERATION_SAFETY,
+                                primary_id: inst_id as u64,
+                                secondary_id: hi_prop as u64,
+                                aux_tag: |lowered_program|::OP_CAST,
+                                aux_id: src_inst as u64,
+                                created_at: before
+                            }
+                        ) != 0u32
+                    }
                 }
             }
         };
@@ -16085,7 +16256,7 @@ machine build_machine_with_scratch(
                 };
                 let ret_inv_ok: bool8 = match guar_ok && nominal_data_symbol_for_type(@program.types.pool, inst.type_id) != 0u32 {
                     false -> guar_ok,
-                    true -> assume_data_invariants_for_param(program, block_id, call_res_place, inst.type_id, 0u64)
+                    true -> assume_data_invariants_at_point(program, pt_after, call_res_place, inst.type_id, 0u64)
                 };
                 match ret_inv_ok && op == |lowered_program|::OP_CALL && callee_slot < program.machines.length && callee_slot < program.machine_meta.length
                         && |lowered_program|::impossible_return_at(@$program, callee_slot) {
@@ -16170,8 +16341,8 @@ machine build_machine_with_scratch(
                             }
                         ) != 0u32
                 },
-            op == |lowered_program|::OP_FLOAT_OPERATION || op == |lowered_program|::OP_ATOMIC_OP || op == |lowered_program|::OP_CPU_PAUSE || op == |lowered_program|::OP_ATOMIC_FENCE ->
-                true,
+            op == |lowered_program|::OP_FLOAT_OPERATION -> emit_checked_float_to_int_obligations(program, @$scratch, inst_id, inst, before),
+            op == |lowered_program|::OP_ATOMIC_OP || op == |lowered_program|::OP_CPU_PAUSE || op == |lowered_program|::OP_ATOMIC_FENCE -> true,
             _ -> false
         };
         let outcome: WaveBuildOutcome = match ok {
