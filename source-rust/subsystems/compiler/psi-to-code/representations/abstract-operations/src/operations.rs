@@ -387,6 +387,8 @@ define_abstract_operations! {
         source: StructuralArgument,
         // The declaration that stores this field when its checked opening gives the move a fresh type.
         package_storage_type: Option<semantic_vocabulary::StructuralTypeId>,
+        // True only when lowered from a checked `OperationKind::ReclassifyStorage`.
+        reclassify_storage: bool,
     },
     DecomposeStructuralValue {
         psi_operation: OperationId,

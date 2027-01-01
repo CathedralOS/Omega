@@ -39,14 +39,69 @@ fn same_descriptor_presentation(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     actual: semantic_vocabulary::StructuralTypeId,
     expected: semantic_vocabulary::StructuralTypeId,
+    allow_shared_view_reclassify: bool,
 ) -> bool {
-    function.structural.as_ref().is_some_and(|_signature| {
-        terminal_semantics::borrowed_referent_presentation(
-            function.declarations(),
-            actual,
-            expected,
-        ) == Some(terminal_semantics::BorrowedReferentPresentation::Unchanged)
-    })
+    let Some(_signature) = function.structural.as_ref() else {
+        return false;
+    };
+    if terminal_semantics::borrowed_referent_presentation(function.declarations(), actual, expected)
+        == Some(terminal_semantics::BorrowedReferentPresentation::Unchanged)
+    {
+        return true;
+    }
+    if !allow_shared_view_reclassify {
+        return false;
+    }
+    let (Ok(src), Ok(dst)) = (
+        function.geometry().declaration(actual),
+        function.geometry().declaration(expected),
+    ) else {
+        return false;
+    };
+    let same_primitive = |a, b| {
+        matches!(
+            (
+                function.geometry().declaration(a).map(|d| &d.shape),
+                function.geometry().declaration(b).map(|d| &d.shape),
+            ),
+            (
+                Ok(StructuralTypeShape::PrimitiveScalar(sa)),
+                Ok(StructuralTypeShape::PrimitiveScalar(sb)),
+            ) if sa == sb
+        )
+    };
+    match (&src.shape, &dst.shape) {
+        (
+            StructuralTypeShape::ElementView {
+                element: src_elem,
+                access: None | Some(A::SharedBorrow),
+            },
+            StructuralTypeShape::ElementView {
+                element: dst_elem,
+                access: None | Some(A::SharedBorrow),
+            },
+        ) => same_primitive(*src_elem, *dst_elem),
+        (
+            StructuralTypeShape::ByteSequence(carrier),
+            StructuralTypeShape::ElementView {
+                element: dst_elem,
+                access: None | Some(A::SharedBorrow),
+            },
+        ) if carrier.is_shared_readable_view() => {
+            let u8_type = semantic_vocabulary::ScalarType::Integer(
+                semantic_vocabulary::IntegerType::new(
+                    semantic_vocabulary::IntegerSign::Unsigned,
+                    8,
+                )
+                .unwrap(),
+            );
+            function
+                .geometry()
+                .declaration(*dst_elem)
+                .is_ok_and(|decl| decl.shape == StructuralTypeShape::PrimitiveScalar(u8_type))
+        }
+        _ => false,
+    }
 }
 
 fn view_access_with_budget(
@@ -58,6 +113,7 @@ fn view_access_with_budget(
     let mut required = A::SharedBorrow;
     let mut initial = None;
     let mut expected_type = None;
+    let mut allow_shared_view_reclassify = false;
     for remaining in (0..budget).rev() {
         if let Some((_, result)) = super::descriptor_result(function, place)
             .or_else(|| super::descriptor_home(function, place))
@@ -69,7 +125,12 @@ fn view_access_with_budget(
             )?;
             return (supplies(access, required)
                 && expected_type.is_none_or(|identity| {
-                    same_descriptor_presentation(function, result.structural_type, identity)
+                    same_descriptor_presentation(
+                        function,
+                        result.structural_type,
+                        identity,
+                        allow_shared_view_reclassify,
+                    )
                 }))
             .then_some(initial.unwrap_or(access));
         }
@@ -96,7 +157,12 @@ fn view_access_with_budget(
             if parameters.next().is_some()
                 || declaration.kind != expected_kind
                 || expected_type.is_some_and(|identity| {
-                    !same_descriptor_presentation(function, parameter.structural_type, identity)
+                    !same_descriptor_presentation(
+                        function,
+                        parameter.structural_type,
+                        identity,
+                        allow_shared_view_reclassify,
+                    )
                 })
                 || (!parameter.qualifications.is_empty()
                     && !(matches!(access, A::SharedBorrow | A::MutableBorrow)
@@ -119,7 +185,12 @@ fn view_access_with_budget(
         {
             if required != A::SharedBorrow
                 || expected_type.is_some_and(|expected| {
-                    !same_descriptor_presentation(function, structural_type, expected)
+                    !same_descriptor_presentation(
+                        function,
+                        structural_type,
+                        expected,
+                        allow_shared_view_reclassify,
+                    )
                 })
                 || !function
                     .geometry()
@@ -139,7 +210,12 @@ fn view_access_with_budget(
         }
         let (producer, structural_type) = declaration.kind.as_operation_result()?;
         if expected_type.is_some_and(|identity| {
-            !same_descriptor_presentation(function, structural_type, identity)
+            !same_descriptor_presentation(
+                function,
+                structural_type,
+                identity,
+                allow_shared_view_reclassify,
+            )
         }) || !function
             .geometry()
             .declaration(structural_type)
@@ -217,6 +293,7 @@ fn view_access_with_budget(
                     }
                     required = access;
                     expected_type = Some(structural_type);
+                    allow_shared_view_reclassify = access == A::SharedBorrow;
                     place = *source;
                 } else {
                     copied::projected_view(function, row, access)?;

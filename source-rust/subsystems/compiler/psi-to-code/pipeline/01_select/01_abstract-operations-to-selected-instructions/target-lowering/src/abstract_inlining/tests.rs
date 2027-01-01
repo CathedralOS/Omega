@@ -963,6 +963,7 @@ fn indexed_shared_borrow_packed_leaf_materializes_copy_and_fails_closed() {
                         access: StructuralAccess::SharedBorrow,
                     },
                     package_storage_type: None,
+                    reclassify_storage: false,
                 },
                 AbstractOperation::ReturnUnit {
                     psi_edge: test_support::edge(1),
@@ -1179,6 +1180,7 @@ fn indexed_shared_borrow_packed_leaf_materializes_copy_and_fails_closed() {
                         access: StructuralAccess::SharedBorrow,
                     },
                     package_storage_type: None,
+                    reclassify_storage: false,
                 },
                 AbstractOperation::ReturnUnit {
                     psi_edge: test_support::edge(1),
