@@ -208,8 +208,13 @@ public machine callable_header(
                 // A boundary supplies its declaration without a machine body.
                 !byte_is(bytes, cursor_position, 1) || !byte_is(bytes, cursor_position, supplies_body_byte) || !count_is(bytes, cursor_position, 0) ->
                     CallableHeader::OtherShape,
-                !byte_is(bytes, cursor_position, 1) -> CallableHeader::OtherShape,
-                _ -> evaluation(bytes, cursor_position, expected, package, supplies_body)
+                _ -> {
+                    let evaluation_tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
+                    match {
+                        !evaluation_tag.ok || (evaluation_tag.value != 1u8 && evaluation_tag.value != 2u8) -> CallableHeader::OtherShape,
+                        _ -> evaluation(bytes, cursor_position, evaluation_tag.value == 2u8, expected, package, supplies_body)
+                    }
+                }
             }
         }
     };
@@ -228,14 +233,11 @@ machine matching_custody(
         // Package-free declarations carry Toolchain (bundled `{omega}` library
         // machines and boundaries), ToolchainContract, or UnownedUser
         // (standalone/un-packaged application bodies and boundary traits).
-        // Missing (4) and Package (1) without a digest always fail closed.
+        // Missing (4) and Package (1) without a header package always fail closed.
+        // Format 344: Package (1) shares the enclosing header's 32-byte digest.
         package.start == package.end ->
             tag.value == |providers|::CUSTODY_TOOLCHAIN_CONTRACT || tag.value == |providers|::CUSTODY_TOOLCHAIN || tag.value == |providers|::CUSTODY_UNOWNED_USER,
-        tag.value != |providers|::CUSTODY_PACKAGE || !byte_is(bytes, cursor_position, 1) -> false,
-        _ -> {
-            let owner: |cursor|::TakeRangeResult = |cursor|::cursor_take(bytes, cursor_position, 32);
-            owner.ok && same(bytes, package.start, owner.start, 32)
-        }
+        _ -> tag.value == |providers|::CUSTODY_PACKAGE
     };
     outcome
 }
@@ -265,15 +267,22 @@ machine display_name(
 machine evaluation(
     bytes: @[u8],
     cursor_position: @mutable |cursor|::Cursor,
+    shared_name: bool8,
     expected: |prefix|::IdentitySlot,
     package: |cursor|::TakeRangeResult,
     supplies_body: bool8
 ) -> CallableHeader {
-    mutable rr: |record|::WireReader = |record|::WireReader { offset: cursor_position.offset };
-    let name: |record|::ReadSpanResult = |record|::read_string_span(@mutable rr, bytes);
-    cursor_position.offset = rr.offset;
+    let name_ok: bool8 = match shared_name {
+        true -> expected.start < expected.end && expected.end <= bytes.length,
+        false -> {
+            mutable rr: |record|::WireReader = |record|::WireReader { offset: cursor_position.offset };
+            let name: |record|::ReadSpanResult = |record|::read_string_span(@mutable rr, bytes);
+            cursor_position.offset = rr.offset;
+            display_name(bytes, name, expected, supplies_body)
+        }
+    };
     let outcome: CallableHeader = match {
-        !display_name(bytes, name, expected, supplies_body) -> CallableHeader::OtherShape,
+        !name_ok -> CallableHeader::OtherShape,
         !matching_custody(bytes, cursor_position, package, supplies_body) -> CallableHeader::OtherShape,
         _ -> {
             let start: u64 = cursor_position.offset;

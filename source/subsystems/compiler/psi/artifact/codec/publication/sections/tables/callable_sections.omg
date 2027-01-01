@@ -398,10 +398,9 @@ machine write_callable_headers(
         _ -> {
             let row: ProofCallable = proof_callable(input, scratch, ordinal);
             let slot: |prefix|::IdentitySlot = |publication_lists|::identity_slot(scratch, row.identity);
-            match slot.start >= slot.end || slot.end > scratch.identity_text.length || slot.end - slot.start > 4294967295u64 {
+            match row.identity == 0u32 || slot.start >= slot.end || slot.end > scratch.identity_text.length || slot.end - slot.start > 4294967295u64 {
                 true -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                 _ -> {
-                    let name: @[u8] = @scratch.identity_text[slot.start..slot.end];
                     let write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(@mutable scratch.encode_arena[..], offset, (ordinal + 1u64) as u32);
                     let byte_1_write_result: |codec_bytes|::WriteResult = match write_result.ok {
                         true -> |codec_bytes|::write_byte(@mutable scratch.encode_arena[..], write_result.next_pos, 1u8),
@@ -425,7 +424,10 @@ machine write_callable_headers(
                         true -> |codec_bytes|::write_bytes(@mutable scratch.encode_arena[..], package_write_result.next_pos, @row.package_key[..]),
                         _ -> package_write_result
                     };
-                    let header_flags: [u8; 7] = [
+                    // Format 344: evaluation tag 2 shares the callable header's
+                    // non-empty identity text, and custody tag 1 shares the
+                    // enclosing header package without repeating its digest.
+                    let header_flags: [u8; 8] = [
                         1u8,
                         match row.supplies_body {
                             true -> 1u8,
@@ -435,35 +437,21 @@ machine write_callable_headers(
                         0u8,
                         0u8,
                         0u8,
-                        1u8
+                        2u8,
+                        match installed {
+                            true -> 5u8,
+                            false -> 1u8
+                        }
                     ];
                     let header_flags_write_result: |codec_bytes|::WriteResult = match package_key_write_result.ok {
                         true -> |codec_bytes|::write_bytes(@mutable scratch.encode_arena[..], package_key_write_result.next_pos, @header_flags[..]),
                         _ -> package_key_write_result
                     };
-                    let name_length_write_result: |codec_bytes|::WriteResult = match header_flags_write_result.ok {
-                        true -> |codec_bytes|::write_u32(@mutable scratch.encode_arena[..], header_flags_write_result.next_pos, name.length as u32),
-                        _ -> header_flags_write_result
-                    };
-                    let name_write_result: |codec_bytes|::WriteResult = match name_length_write_result.ok {
-                        true -> |codec_bytes|::write_bytes(@mutable scratch.encode_arena[..], name_length_write_result.next_pos, name),
-                        _ -> name_length_write_result
-                    };
-                    let custody_prefix: [u8; 2] = [1u8, 1u8];
-                    let byte_5_write_result: |codec_bytes|::WriteResult = match {
-                        name_write_result.ok && installed -> |codec_bytes|::write_byte(@mutable scratch.encode_arena[..], name_write_result.next_pos, 5u8),
-                        name_write_result.ok -> |codec_bytes|::write_bytes(@mutable scratch.encode_arena[..], name_write_result.next_pos, @custody_prefix[..]),
-                        _ -> name_write_result
-                    };
-                    let package_key_write_result_2: |codec_bytes|::WriteResult = match byte_5_write_result.ok && !installed {
-                        true -> |codec_bytes|::write_bytes(@mutable scratch.encode_arena[..], byte_5_write_result.next_pos, @row.package_key[..]),
-                        _ -> byte_5_write_result
-                    };
                     let w9b: |codec_bytes|::WriteResult = match {
-                        !package_key_write_result_2.ok -> package_key_write_result_2,
-                        !row.supplies_body -> |codec_bytes|::write_u32(@mutable scratch.encode_arena[..], package_key_write_result_2.next_pos, 0),
+                        !header_flags_write_result.ok -> header_flags_write_result,
+                        !row.supplies_body -> |codec_bytes|::write_u32(@mutable scratch.encode_arena[..], header_flags_write_result.next_pos, 0),
                         ordinal < input.machines.length ->
-                            write_machine_service_strings(input, scratch, package_key_write_result_2.next_pos, input.machines[ordinal]),
+                            write_machine_service_strings(input, scratch, header_flags_write_result.next_pos, input.machines[ordinal]),
                         _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
                     };
                     let local_terminates: u8 = match row.local_terminates {
