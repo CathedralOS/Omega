@@ -810,6 +810,7 @@ public data WholeOperation [copy] {
     partial_initializer: bool8;
     overlaps_live_claim: bool8;
     active_case: u64;
+    intact_guarded: bool8;
     incoming_region: u64;
 }
 

@@ -54,7 +54,7 @@ public machine walk_whole_referent(
                         !taking && operation.partial_initializer && (owner.linear || contract.flags != 0u8) -> |walk|::CUSTODY,
                         !taking && !owned && (owner.linear || owner.affine || (contract.flags & |restoration|::HAS_CONTENT_PROJECTION) != 0u8) ->
                             |walk|::CUSTODY,
-                        !taking && !|claims|::validate_store_claim_frontier(expected, actual, cases, operation.active_case, operation.partial_initializer, true, owned, operation.overlaps_live_claim) ->
+                        !taking && !|claims|::validate_store_claim_frontier(expected, actual, cases, operation.active_case, operation.partial_initializer, true, owned, operation.overlaps_live_claim, operation.intact_guarded) ->
                             |walk|::CLAIM_FRONTIER,
                         contract.flags == 0u8 -> |walk|::WALK_OK,
                         owner.first > owner.end || owner.end > qualifications.length -> |restoration|::MALFORMED,

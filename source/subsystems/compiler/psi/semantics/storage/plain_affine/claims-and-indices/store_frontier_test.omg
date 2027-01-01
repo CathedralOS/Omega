@@ -1,4 +1,5 @@
 use store_frontier.omg as frontier;
+use claims_state_and_bindings.omg as claims;
 
 public trait ClaimFrontierTests {
     machine run()
@@ -37,13 +38,21 @@ public machine active_sum_cases()
         path(4u64, 2u64, true)
     ];
     let cases: [u64; 3] = [1u64, 2u64, 3u64];
-    check(|frontier|::validate_store_claim_frontier(@expected[..], @expected[..2u64], @cases[..], 1u64, false, true, true, false));
-    check(!|frontier|::validate_store_claim_frontier(@expected[..], @expected[..1u64], @cases[..], 1u64, false, true, true, false));
-    check(!|frontier|::validate_store_claim_frontier(@expected[..], @expected[..2u64], @cases[..], 2u64, false, true, true, false));
-    check(!|frontier|::validate_store_claim_frontier(@expected[..], @expected[..3u64], @cases[..], 0u64, false, true, true, false));
-    check(|frontier|::validate_store_claim_frontier(@expected[..], @expected[2u64..3u64], @cases[..], 0u64, false, true, true, false));
-    check(!|frontier|::validate_store_claim_frontier(@expected[..], @expected[..0u64], @cases[..2u64], 0u64, false, true, true, false));
-    check(|frontier|::validate_store_claim_frontier(@expected[..], @expected[..0u64], @cases[..], 0u64, false, true, true, false));
+    check(|frontier|::validate_store_claim_frontier(@expected[..], @expected[..2u64], @cases[..], 1u64, false, true, true, false, false));
+    check(!|frontier|::validate_store_claim_frontier(@expected[..], @expected[..1u64], @cases[..], 1u64, false, true, true, false, false));
+    check(!|frontier|::validate_store_claim_frontier(@expected[..], @expected[..2u64], @cases[..], 2u64, false, true, true, false, false));
+    check(!|frontier|::validate_store_claim_frontier(@expected[..], @expected[..3u64], @cases[..], 0u64, false, true, true, false, false));
+    check(|frontier|::validate_store_claim_frontier(@expected[..], @expected[2u64..3u64], @cases[..], 0u64, false, true, true, false, false));
+    check(!|frontier|::validate_store_claim_frontier(@expected[..], @expected[..0u64], @cases[..2u64], 0u64, false, true, true, false, false));
+    check(|frontier|::validate_store_claim_frontier(@expected[..], @expected[..0u64], @cases[..], 0u64, false, true, true, false, false));
+
+    // Intact unselected guarded catalogue succeeds only when complete and unknown-case.
+    check(|frontier|::validate_store_claim_frontier(@expected[..], @expected[..], @cases[..], 0u64, false, true, true, false, true));
+    check(!|frontier|::validate_store_claim_frontier(@expected[..], @expected[..], @cases[..], 0u64, false, true, true, false, false));
+    check(!|frontier|::validate_store_claim_frontier(@expected[..], @expected[..], @cases[..], 1u64, false, true, true, false, true));
+    check(!|frontier|::validate_store_claim_frontier(@expected[..], @expected[..3u64], @cases[..], 0u64, false, true, true, false, true));
+    check(!|frontier|::validate_store_claim_frontier(@expected[..], @expected[..], @cases[..], 0u64, false, true, false, false, true));
+    check(!|frontier|::validate_store_claim_frontier(@expected[..], @expected[..], @cases[..], 0u64, false, true, true, true, true));
 }
 
 public machine custody_and_partial_initialization()
@@ -52,10 +61,189 @@ public machine custody_and_partial_initialization()
 {
     let expected: [|frontier|::ClaimPath; 2] = [path(1u64, 0u64, false), path(2u64, 0u64, false)];
     let cases: [u64; 0] = [];
-    check(|frontier|::validate_store_claim_frontier(@expected[..], @expected[..1u64], @cases[..], 0u64, true, false, true, false));
-    check(!|frontier|::validate_store_claim_frontier(@expected[..], @expected[..1u64], @cases[..], 0u64, true, true, true, false));
-    check(!|frontier|::validate_store_claim_frontier(@expected[..], @expected[..], @cases[..], 0u64, false, true, false, false));
-    check(!|frontier|::validate_store_claim_frontier(@expected[..], @expected[..], @cases[..], 0u64, false, true, true, true));
-    check(!|frontier|::validate_store_claim_frontier(@expected[..1u64], @expected[..], @cases[..], 0u64, false, true, true, false));
-    check(!|frontier|::validate_store_claim_frontier(@expected[..0u64], @expected[..], @cases[..], 0u64, false, true, true, false));
+    check(|frontier|::validate_store_claim_frontier(@expected[..], @expected[..1u64], @cases[..], 0u64, true, false, true, false, false));
+    check(!|frontier|::validate_store_claim_frontier(@expected[..], @expected[..1u64], @cases[..], 0u64, true, true, true, false, false));
+    check(!|frontier|::validate_store_claim_frontier(@expected[..], @expected[..], @cases[..], 0u64, false, true, false, false, false));
+    check(!|frontier|::validate_store_claim_frontier(@expected[..], @expected[..], @cases[..], 0u64, false, true, true, true, false));
+    check(!|frontier|::validate_store_claim_frontier(@expected[..1u64], @expected[..], @cases[..], 0u64, false, true, true, false, false));
+    check(!|frontier|::validate_store_claim_frontier(@expected[..0u64], @expected[..], @cases[..], 0u64, false, true, true, false, false));
+}
+
+public machine guarded_projection_across_origins_and_fail_closed()
+    satisfies ClaimFrontierTests::run
+    crashes? Trap
+{
+    let empty_prefix: |claims|::InlinePath = |claims|::InlinePath { len: 0u64, seg0: 0u64, seg1: 0u64 };
+    let field_one_prefix: |claims|::InlinePath = |claims|::InlinePath { len: 1u64, seg0: 10u64, seg1: 0u64 };
+    let case_one_path: |claims|::InlinePath = |claims|::InlinePath { len: 1u64, seg0: 101u64, seg1: 0u64 };
+    let case_two_path: |claims|::InlinePath = |claims|::InlinePath { len: 1u64, seg0: 102u64, seg1: 0u64 };
+    let expected: [|claims|::InlinePath; 2] = [case_one_path, case_two_path];
+
+    let empty_origins: [|claims|::GuardedClaimOriginRow; 0] = [];
+    let entry_origins: [|claims|::GuardedClaimOriginRow; 2] = [
+        |claims|::GuardedClaimOriginRow {
+            claim: 1u64,
+            origin_id: 1u64,
+            path: |claims|::InlinePath { len: 2u64, seg0: 10u64, seg1: 101u64 }
+        },
+        |claims|::GuardedClaimOriginRow {
+            claim: 2u64,
+            origin_id: 1u64,
+            path: |claims|::InlinePath { len: 2u64, seg0: 10u64, seg1: 102u64 }
+        }
+    ];
+    let block_origins: [|claims|::GuardedClaimOriginRow; 2] = [
+        |claims|::GuardedClaimOriginRow { claim: 11u64, origin_id: 20u64, path: case_one_path },
+        |claims|::GuardedClaimOriginRow { claim: 12u64, origin_id: 20u64, path: case_two_path }
+    ];
+    // Out-of-order bindings for a call returning a record with two sibling sum fields (`seg0 = 10` and `seg0 = 11`).
+    let call_origins: [|claims|::GuardedClaimOriginRow; 4] = [
+        |claims|::GuardedClaimOriginRow {
+            claim: 22u64,
+            origin_id: 300u64,
+            path: |claims|::InlinePath { len: 2u64, seg0: 10u64, seg1: 102u64 }
+        },
+        |claims|::GuardedClaimOriginRow {
+            claim: 21u64,
+            origin_id: 300u64,
+            path: |claims|::InlinePath { len: 2u64, seg0: 10u64, seg1: 101u64 }
+        },
+        |claims|::GuardedClaimOriginRow {
+            claim: 23u64,
+            origin_id: 300u64,
+            path: |claims|::InlinePath { len: 2u64, seg0: 11u64, seg1: 101u64 }
+        },
+        |claims|::GuardedClaimOriginRow {
+            claim: 24u64,
+            origin_id: 300u64,
+            path: |claims|::InlinePath { len: 2u64, seg0: 11u64, seg1: 102u64 }
+        }
+    ];
+    let loan_origins: [|claims|::GuardedClaimOriginRow; 2] = [
+        |claims|::GuardedClaimOriginRow { claim: 31u64, origin_id: 400u64, path: case_one_path },
+        |claims|::GuardedClaimOriginRow { claim: 32u64, origin_id: 400u64, path: case_two_path }
+    ];
+
+    // Live state sorted by `(place, identity)`:
+    // - place 1: projected entry field
+    // - place 2: join block parameter (`block_origins`)
+    // - place 3: relocated sum projected from `call_origins` field 10
+    // - place 4: loan completion result (`loan_origins`)
+    // - place 5: forged mix of call_origins field 10 case 1 + sibling field 11 case 2 (must fail!)
+    // - place 6: forged mix of call_origins case 1 + block_origins case 2 (must fail!)
+    // - place 7: incomplete frontier (only case 1, must fail!)
+    let live: [|claims|::SparseClaimEntry; 13] = [
+        |claims|::SparseClaimEntry {
+            identity: 1u64,
+            place: 1u64,
+            path: |claims|::InlinePath { len: 2u64, seg0: 10u64, seg1: 101u64 }
+        },
+        |claims|::SparseClaimEntry {
+            identity: 2u64,
+            place: 1u64,
+            path: |claims|::InlinePath { len: 2u64, seg0: 10u64, seg1: 102u64 }
+        },
+        |claims|::SparseClaimEntry { identity: 11u64, place: 2u64, path: case_one_path },
+        |claims|::SparseClaimEntry { identity: 12u64, place: 2u64, path: case_two_path },
+        |claims|::SparseClaimEntry { identity: 21u64, place: 3u64, path: case_one_path },
+        |claims|::SparseClaimEntry { identity: 22u64, place: 3u64, path: case_two_path },
+        |claims|::SparseClaimEntry { identity: 31u64, place: 4u64, path: case_one_path },
+        |claims|::SparseClaimEntry { identity: 32u64, place: 4u64, path: case_two_path },
+        |claims|::SparseClaimEntry { identity: 21u64, place: 5u64, path: case_one_path },
+        |claims|::SparseClaimEntry { identity: 24u64, place: 5u64, path: case_two_path },
+        |claims|::SparseClaimEntry { identity: 12u64, place: 6u64, path: case_two_path },
+        |claims|::SparseClaimEntry { identity: 21u64, place: 6u64, path: case_one_path },
+        |claims|::SparseClaimEntry { identity: 21u64, place: 7u64, path: case_one_path }
+    ];
+
+    check(|claims|::is_intact_guarded_projection(
+        @live[..],
+        13u64,
+        1u64,
+        field_one_prefix,
+        @entry_origins[..],
+        @block_origins[..],
+        @call_origins[..],
+        @loan_origins[..],
+        @expected[..]
+    ));
+    check(|claims|::is_intact_guarded_projection(
+        @live[..],
+        13u64,
+        2u64,
+        empty_prefix,
+        @entry_origins[..],
+        @block_origins[..],
+        @call_origins[..],
+        @loan_origins[..],
+        @expected[..]
+    ));
+    check(|claims|::is_intact_guarded_projection(
+        @live[..],
+        13u64,
+        3u64,
+        empty_prefix,
+        @entry_origins[..],
+        @block_origins[..],
+        @call_origins[..],
+        @loan_origins[..],
+        @expected[..]
+    ));
+    check(|claims|::is_intact_guarded_projection(
+        @live[..],
+        13u64,
+        4u64,
+        empty_prefix,
+        @entry_origins[..],
+        @block_origins[..],
+        @call_origins[..],
+        @loan_origins[..],
+        @expected[..]
+    ));
+
+    // Negative fail-closed twins: sibling substitution, cross-origin mix, incomplete frontier, and absent origin.
+    check(!|claims|::is_intact_guarded_projection(
+        @live[..],
+        13u64,
+        5u64,
+        empty_prefix,
+        @entry_origins[..],
+        @block_origins[..],
+        @call_origins[..],
+        @loan_origins[..],
+        @expected[..]
+    ));
+    check(!|claims|::is_intact_guarded_projection(
+        @live[..],
+        13u64,
+        6u64,
+        empty_prefix,
+        @entry_origins[..],
+        @block_origins[..],
+        @call_origins[..],
+        @loan_origins[..],
+        @expected[..]
+    ));
+    check(!|claims|::is_intact_guarded_projection(
+        @live[..],
+        13u64,
+        7u64,
+        empty_prefix,
+        @entry_origins[..],
+        @block_origins[..],
+        @call_origins[..],
+        @loan_origins[..],
+        @expected[..]
+    ));
+    check(!|claims|::is_intact_guarded_projection(
+        @live[..],
+        13u64,
+        2u64,
+        empty_prefix,
+        @entry_origins[..],
+        @empty_origins[..],
+        @call_origins[..],
+        @loan_origins[..],
+        @expected[..]
+    ));
 }
