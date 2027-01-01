@@ -3,6 +3,8 @@
 
 use {omega}/language/core/collections/slice.omg;
 use components_wasm.omg;
+use apple.omg;
+use {backend_target}/target_profile.omg as profile;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 
 // Owner check outcomes.
@@ -557,4 +559,79 @@ public machine flat_image_matches(
             }
     };
     outcome
+}
+
+// All paths and the manifest share one caller-owned allocation. The host
+// installs only a fully rendered plan while holding the directory lease.
+public data BundlePlan [copy] {
+    pending: u64;
+    staging: u64;
+    executable: u64;
+    plist: u64;
+    final_path: u64;
+    rendered: u64;
+    inner_length: u64;
+}
+
+public machine plan_bundle(
+    directory: @[u8],
+    leaf: @[u8],
+    name_length: u64,
+    identifier: @[u8],
+    target: u8,
+    windows: bool8,
+    stride: u64,
+    scratch: @mutable [u8]
+) -> BundlePlan {
+    let ios: bool8 = |profile|::macho_platform_is_ios(|profile|::profile_macho_platform(target));
+    let root_len: u64 = name_length +| 4;
+    let plan: BundlePlan = match stride > 0 && stride <= 3689348814741910323 && stride * 5 <= scratch.length && root_len < leaf.length && name_length < leaf.length
+            && name_length > 0 {
+        false -> BundlePlan { .. },
+        true -> {
+            let name: @[u8] = @leaf[..name_length];
+            let pending: |components_wasm|::WriteNameResult = native_path(directory, ".omega-program.pending", windows, @mutable scratch[..stride]);
+            let staging: |components_wasm|::WriteNameResult = native_path(directory, ".omega-app.pending", windows, @mutable scratch[stride..stride * 2]);
+            let executable: |components_wasm|::WriteNameResult = native_path(directory, ".omega-app.pending", windows, @mutable scratch[stride * 2..stride * 3]);
+            let plist: |components_wasm|::WriteNameResult = native_path(directory, ".omega-app.pending", windows, @mutable scratch[stride * 3..stride * 4]);
+            let final_path: |components_wasm|::WriteNameResult = native_path(directory, leaf, windows, @mutable scratch[stride * 4..stride * 5]);
+            let executable_end: |components_wasm|::WriteNameResult = append_literal(@mutable scratch[stride * 2..stride * 3], executable.len, @leaf[root_len..]);
+            let plist_leaf: @[u8] = match {
+                ios && windows -> "\\Info.plist",
+                ios -> "/Info.plist",
+                windows -> "\\Contents\\Info.plist",
+                _ -> "/Contents/Info.plist"
+            };
+            let plist_end: |components_wasm|::WriteNameResult = append_literal(@mutable scratch[stride * 3..stride * 4], plist.len, plist_leaf);
+            let rendered: u64 = |apple|::render_plist(target, name, identifier, @mutable scratch[stride * 5..]);
+
+            match pending.ok && staging.ok && executable.ok && executable_end.ok && executable_end.len > name.length && plist.ok && plist_end.ok
+                    && final_path.ok && final_path.len >= leaf.length && rendered > 0 {
+                false -> BundlePlan { .. },
+                true ->
+                    BundlePlan {
+                        pending: pending.len,
+                        staging: staging.len,
+                        executable: executable_end.len,
+                        plist: plist_end.len,
+                        final_path: final_path.len,
+                        rendered: rendered,
+                        inner_length: leaf.length - root_len
+                    }
+            }
+        }
+    };
+    plan
+}
+
+public machine bundle_part(
+    scratch: @[u8],
+    start: u64,
+    length: u64
+) -> @[u8] {
+    let bytes: @[u8] = match start <= scratch.length && length <= scratch.length - start {
+        true -> @scratch[start..start + length],
+        false -> ""
+    };
+    bytes
 }

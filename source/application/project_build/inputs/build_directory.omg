@@ -1379,53 +1379,28 @@ machine prepare_bundle(
 {
     let host: u8 = |hosted|::HostTarget::profile();
     let windows: bool8 = host == |profile|::PROFILE_WINDOWS_X64 || host == |profile|::PROFILE_WINDOWS_ARM64;
-    let ios: bool8 = row.layout in |output|::NativeLayout::IosApplication;
-    let root_len: u64 = row.name_length +| 4;
-    let result: bool8 = match stride > 0 && stride <= scratch.length / 5 && root_len < leaf.length && row.name_length < leaf.length {
+    let plan: |output|::BundlePlan = |output|::plan_bundle(directory, leaf, row.name_length, identifier, row.target, windows, stride, scratch);
+    let result: bool8 = match plan.rendered > 0 && plan.inner_length > 0 && plan.pending <= stride && plan.staging <= stride && plan.executable <= stride
+            && plan.plist <= stride && plan.final_path <= stride && stride <= 3689348814741910323 && stride * 5 <= scratch.length && plan.rendered <= scratch.length - stride * 5 {
         false -> {
             blocks? discard_mapped_executable(row, move output);
             false
         },
-        true -> {
-            let name: @[u8] = @leaf[..row.name_length];
-            let pending: |names|::WriteNameResult = |output|::native_path(directory, ".omega-program.pending", windows, @mutable scratch[..stride]);
-            let staging: |names|::WriteNameResult = |output|::native_path(directory, ".omega-app.pending", windows, @mutable scratch[stride..stride * 2]);
-            let executable: |names|::WriteNameResult = |output|::native_path(directory, ".omega-app.pending", windows, @mutable scratch[stride * 2..stride * 3]);
-            let plist: |names|::WriteNameResult = |output|::native_path(directory, ".omega-app.pending", windows, @mutable scratch[stride * 3..stride * 4]);
-            let final_path: |names|::WriteNameResult = |output|::native_path(directory, leaf, windows, @mutable scratch[stride * 4..stride * 5]);
-            let executable_end: |wire|::WriteResult = |wire|::write_bytes(@mutable scratch[stride * 2..stride * 3], executable.len, @leaf[root_len..]);
-            let plist_leaf: @[u8] = match {
-                ios && windows -> "\\Info.plist",
-                ios -> "/Info.plist",
-                windows -> "\\Contents\\Info.plist",
-                _ -> "/Contents/Info.plist"
-            };
-            let plist_end: |wire|::WriteResult = |wire|::write_bytes(@mutable scratch[stride * 3..stride * 4], plist.len, plist_leaf);
-            let rendered: u64 = |apple|::render_plist(row.target, name, identifier, @mutable scratch[stride * 5..]);
-            match pending.ok && pending.len <= stride && staging.ok && staging.len <= stride && executable.ok && executable_end.ok && executable_end.next_pos <= stride
-                    && executable_end.next_pos > name.length && plist.ok && plist_end.ok && plist_end.next_pos <= stride && final_path.ok && final_path.len <= stride
-                    && final_path.len >= leaf.length && rendered > 0 && rendered <= scratch.length - stride * 5 {
-                false -> {
-                    blocks? discard_mapped_executable(row, move output);
-                    false
-                },
-                true ->
-                    blocks? commit_bundle(
-                        row,
-                        move output,
-                        length,
-                        @scratch[..pending.len],
-                        @scratch[stride..stride + staging.len],
-                        @scratch[stride * 2..stride * 2 + executable_end.next_pos],
-                        @scratch[stride * 3..stride * 3 + plist_end.next_pos],
-                        @scratch[stride * 4..stride * 4 + final_path.len],
-                        @scratch[stride * 5..stride * 5 + rendered],
-                        leaf.length - root_len,
-                        windows,
-                        host == |profile|::PROFILE_MACOS_X64 || host == |profile|::PROFILE_MACOS_ARM64
-                    )
-            }
-        }
+        true ->
+            blocks? commit_bundle(
+                row,
+                move output,
+                length,
+                |output|::bundle_part(@scratch[..], 0, plan.pending),
+                |output|::bundle_part(@scratch[..], stride, plan.staging),
+                |output|::bundle_part(@scratch[..], stride * 2, plan.executable),
+                |output|::bundle_part(@scratch[..], stride * 3, plan.plist),
+                |output|::bundle_part(@scratch[..], stride * 4, plan.final_path),
+                |output|::bundle_part(@scratch[..], stride * 5, plan.rendered),
+                plan.inner_length,
+                windows,
+                host == |profile|::PROFILE_MACOS_X64 || host == |profile|::PROFILE_MACOS_ARM64
+            )
     };
     result
 }
@@ -1450,8 +1425,9 @@ machine commit_bundle(
     crashes? Trap
     crashes? Abort
 {
-    let result: bool8 = match length > 0 && length <= 9223372036854775807u64 && executable.length > row.name_length && inner_length < final_path.length
-            && |bytes|::no_nul(pending) && |bytes|::no_nul(staging) && |bytes|::no_nul(executable) && |bytes|::no_nul(plist) && |bytes|::no_nul(final_path) {
+    let result: bool8 = match pending.length > 0 && staging.length > 0 && plist.length > 0 && contents.length > 0 && length > 0 && length <= 9223372036854775807u64
+            && executable.length > row.name_length && inner_length < final_path.length && |bytes|::no_nul(pending) && |bytes|::no_nul(staging)
+            && |bytes|::no_nul(executable) && |bytes|::no_nul(plist) && |bytes|::no_nul(final_path) {
         false -> {
             blocks? discard_mapped_executable(row, move output);
             false
