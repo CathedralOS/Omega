@@ -9183,6 +9183,7 @@ public machine check_machine_symbolic(
     dfs_stack: @mutable |dynamic_buffer|::DynamicBuffer<DomDfsFrame>,
     fx_pool: @mutable |fx_ctrl|::FxDynStatePool,
     gs_scratch: @mutable |gs_reg|::GsDynamicScratch,
+    storage_ctx: @mutable |sr_mach|::MachineStorageContext,
     result_loan_cache: @|loan_phase|::ResultLoanMaskCache,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) -> MachineCheckOutcome
@@ -9339,6 +9340,7 @@ public machine check_machine_symbolic(
                                                 dfs_stack,
                                                 fx_pool,
                                                 gs_scratch,
+                                                storage_ctx,
                                                 result_loan_cache,
                                                 verdict
                                             )
@@ -9376,6 +9378,7 @@ public machine check_machine_symbolic(
         dfs_stack: @mutable |dynamic_buffer|::DynamicBuffer<DomDfsFrame>,
         fx_pool: @mutable |fx_ctrl|::FxDynStatePool,
         gs_scratch: @mutable |gs_reg|::GsDynamicScratch,
+        storage_ctx: @mutable |sr_mach|::MachineStorageContext,
         result_loan_cache: @|loan_phase|::ResultLoanMaskCache,
         verdict: @mutable |cverdict|::CheckedProgramVerdict
     ) -> MachineCheckOutcome
@@ -9476,6 +9479,7 @@ public machine check_machine_symbolic(
                             dfs_stack,
                             fx_pool,
                             gs_scratch,
+                            storage_ctx,
                             verdict
                         )
                 };
@@ -9507,6 +9511,7 @@ public machine check_machine_symbolic(
             dfs_stack: @mutable |dynamic_buffer|::DynamicBuffer<DomDfsFrame>,
             fx_pool: @mutable |fx_ctrl|::FxDynStatePool,
             gs_scratch: @mutable |gs_reg|::GsDynamicScratch,
+            storage_ctx: @mutable |sr_mach|::MachineStorageContext,
             verdict: @mutable |cverdict|::CheckedProgramVerdict
         ) -> MachineCheckOutcome
             reaches |virtual_memory|::OsPageMemory
@@ -9522,51 +9527,43 @@ public machine check_machine_symbolic(
                 0u64,
                 0u64
             );
-            let outcome: MachineCheckOutcome = match |sr_mach|::machine_storage_context_create() {
-                |sr_mach|::MachineStorageContextCreateOutcome::Failed -> alloc_fail,
-                |sr_mach|::MachineStorageContextCreateOutcome::Ok { ctx as ctx_init } ->
-                    match |lp_know|::knowledge_table_create() {
-                        |lp_know|::KnowledgeTableCreateOutcome::Failed -> {
-                            |sr_mach|::machine_storage_context_release(move ctx_init);
+            let outcome: MachineCheckOutcome = match |lp_know|::knowledge_table_create() {
+                |lp_know|::KnowledgeTableCreateOutcome::Failed -> alloc_fail,
+                |lp_know|::KnowledgeTableCreateOutcome::Ok { table as fk_init } ->
+                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |lp_know|::knowledge_table_release(move fk_init);
                             alloc_fail
                         },
-                        |lp_know|::KnowledgeTableCreateOutcome::Ok { table as fk_init } ->
-                            match |dynamic_buffer|::allocate::<u32>(0u64) {
-                                |dynamic_buffer|::CreateOutcome::Failed -> {
-                                    |lp_know|::knowledge_table_release(move fk_init);
-                                    |sr_mach|::machine_storage_context_release(move ctx_init);
-                                    alloc_fail
-                                },
-                                |dynamic_buffer|::CreateOutcome::Ok { buffer as conj_init } ->
-                                    run_steps_3_to_5_with_storage_owned(
-                                        program,
-                                        machine_slot,
-                                        machine_id,
-                                        lowered_machine,
-                                        wave_span,
-                                        contract_span,
-                                        asm_res,
-                                        asm_scratch,
-                                        policy,
-                                        loan_out,
-                                        work_arena,
-                                        prepared,
-                                        prover_pool,
-                                        verify_scratch,
-                                        discharge_scratch,
-                                        ledger_batch,
-                                        symbolic_scratch,
-                                        semantic_facts,
-                                        discharged_rows,
-                                        dfs_stack,
-                                        fx_pool,
-                                        gs_scratch,
-                                        verdict,
-                                        move ctx_init,
-                                        move fk_init,
-                                        move conj_init
-                                    )
-                            }
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as conj_init } ->
+                            run_steps_3_to_5_with_storage_owned(
+                                program,
+                                machine_slot,
+                                machine_id,
+                                lowered_machine,
+                                wave_span,
+                                contract_span,
+                                asm_res,
+                                asm_scratch,
+                                policy,
+                                loan_out,
+                                work_arena,
+                                prepared,
+                                prover_pool,
+                                verify_scratch,
+                                discharge_scratch,
+                                ledger_batch,
+                                symbolic_scratch,
+                                semantic_facts,
+                                discharged_rows,
+                                dfs_stack,
+                                fx_pool,
+                                gs_scratch,
+                                storage_ctx,
+                                verdict,
+                                move fk_init,
+                                move conj_init
+                            )
                     }
             };
             outcome
@@ -9595,14 +9592,13 @@ public machine check_machine_symbolic(
             dfs_stack: @mutable |dynamic_buffer|::DynamicBuffer<DomDfsFrame>,
             fx_pool: @mutable |fx_ctrl|::FxDynStatePool,
             gs_scratch: @mutable |gs_reg|::GsDynamicScratch,
+            storage_ctx: @mutable |sr_mach|::MachineStorageContext,
             verdict: @mutable |cverdict|::CheckedProgramVerdict,
-            storage_ctx_init: |sr_mach|::MachineStorageContext,
             filtered_know_init: |lp_know|::KnowledgeTable,
             conj_init: |dynamic_buffer|::DynamicBuffer<u32>
         ) -> MachineCheckOutcome
             reaches |virtual_memory|::OsPageMemory
         {
-            mutable storage_ctx: |sr_mach|::MachineStorageContext = move storage_ctx_init;
             mutable filtered_knowledge: |lp_know|::KnowledgeTable = move filtered_know_init;
             mutable conj_scratch: |dynamic_buffer|::DynamicBuffer<u32> = move conj_init;
             let out: MachineCheckOutcome = run_steps_3_to_5_body(
@@ -9618,7 +9614,7 @@ public machine check_machine_symbolic(
                 loan_out,
                 work_arena,
                 prepared,
-                @mutable storage_ctx,
+                storage_ctx,
                 @mutable filtered_knowledge,
                 @mutable conj_scratch,
                 prover_pool,
@@ -9635,7 +9631,6 @@ public machine check_machine_symbolic(
             );
             |dynamic_buffer|::release::<u32>(move conj_scratch);
             |lp_know|::knowledge_table_release(move filtered_knowledge);
-            |sr_mach|::machine_storage_context_release(move storage_ctx);
             out
         }
 
