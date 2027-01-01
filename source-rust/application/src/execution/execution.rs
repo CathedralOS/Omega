@@ -14,11 +14,11 @@
 mod compilation;
 mod compiler_invocation;
 mod contained;
-pub mod provider_loader;
 mod psi;
 mod retained_artifacts;
 
 pub(crate) use omega::observation::{PsiTermination, TerminalOutcome};
+pub(crate) use omega::provider_loader;
 
 use diagnostics::Diagnostic;
 use package_compilation::build_execution::BuildSnapshotRequest;

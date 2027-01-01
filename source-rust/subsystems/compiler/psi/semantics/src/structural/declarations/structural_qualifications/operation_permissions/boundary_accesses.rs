@@ -981,6 +981,19 @@ impl Permissions<'_, '_, '_> {
                 }
             }
             if has_mutable_input && !inline_data(types, formal.structural_type) {
+                if crate::shared_mutation_indexed(types, formal.structural_type, &[])
+                    == crate::SharedMutation::None
+                    && self.push_packed_record_borrow_accesses(
+                        types,
+                        formal.structural_type,
+                        query.clone()?,
+                        false,
+                        4,
+                        &mut accesses,
+                    )
+                {
+                    continue;
+                }
                 return None;
             }
             let shape = &types.find(formal.structural_type)?.shape;
@@ -1112,13 +1125,6 @@ impl Permissions<'_, '_, '_> {
         let Some(declaration) = types.find(record_type) else {
             return false;
         };
-        let StructuralTypeShape::Record {
-            fields,
-            storage: StructuralRecordStorage::Packed,
-        } = &declaration.shape
-        else {
-            return false;
-        };
         let root_shared_mut =
             crate::shared_mutation_indexed(types, record_type, &[]) != crate::SharedMutation::None;
         let root_op = if container_mutable || root_shared_mut {
@@ -1132,135 +1138,163 @@ impl Permissions<'_, '_, '_> {
             bytes: None,
         });
 
-        let push_byte_view = |carrier: ByteSequenceCarrier,
-                              field_id: semantic_vocabulary::StructuralFieldId,
-                              accesses: &mut Vec<BoundaryAccess>|
+        let check_fields = |base_query: &DescriptorContentsQuery,
+                            fields: &[terminal_psi::StructuralFieldDeclaration],
+                            accesses: &mut Vec<BoundaryAccess>|
          -> bool {
-            if !carrier.is_borrowed() {
-                return matches!(carrier, ByteSequenceCarrier::BoundedOwned { .. });
-            }
-            let op = match carrier {
-                ByteSequenceCarrier::BorrowedView {
-                    access: Some(StructuralAccess::MutableBorrow),
-                } if container_mutable => AccessOperation::CompoundMutation,
-                ByteSequenceCarrier::BorrowedView { access: None } if container_mutable => {
-                    AccessOperation::CompoundMutation
+            let push_byte_view = |carrier: ByteSequenceCarrier,
+                                  field_id: semantic_vocabulary::StructuralFieldId,
+                                  accesses: &mut Vec<BoundaryAccess>|
+             -> bool {
+                if !carrier.is_borrowed() {
+                    return matches!(carrier, ByteSequenceCarrier::BoundedOwned { .. });
                 }
-                _ if carrier.is_shared_readable_view() => AccessOperation::Read,
-                _ => return false,
+                let op = match carrier {
+                    ByteSequenceCarrier::BorrowedView {
+                        access: Some(StructuralAccess::MutableBorrow),
+                    } if container_mutable => AccessOperation::CompoundMutation,
+                    ByteSequenceCarrier::BorrowedView { access: None } if container_mutable => {
+                        AccessOperation::CompoundMutation
+                    }
+                    _ if carrier.is_shared_readable_view() => AccessOperation::Read,
+                    _ => return false,
+                };
+                let mut field_query = base_query.clone();
+                field_query.steps.push(DescriptorContentsStep::Address(
+                    DescriptorPathSegment::Field(field_id),
+                ));
+                accesses.push(BoundaryAccess {
+                    operation: op,
+                    query: field_query,
+                    bytes: Some(ByteSequenceAccess::Bytes),
+                });
+                true
             };
-            let mut field_query = root_query.clone();
-            field_query.steps.push(DescriptorContentsStep::Address(
-                DescriptorPathSegment::Field(field_id),
-            ));
-            accesses.push(BoundaryAccess {
-                operation: op,
-                query: field_query,
-                bytes: Some(ByteSequenceAccess::Bytes),
-            });
-            true
-        };
 
-        for field in fields.iter().filter(|field| !field.relevance.is_erased()) {
-            if field.storage.is_some() {
-                return false;
-            }
-            match &field.field_type {
-                StructuralFieldType::ByteSequence(carrier) => {
-                    if !push_byte_view(*carrier, field.id, accesses) {
-                        return false;
-                    }
+            for field in fields.iter().filter(|field| !field.relevance.is_erased()) {
+                if field.storage.is_some() {
+                    return false;
                 }
-                StructuralFieldType::Structural(child) => {
-                    if self.governed_scalars.contains(*child) {
-                        return false;
-                    }
-                    if inline_data(types, *child) {
-                        if !container_mutable
-                            && crate::shared_mutation_indexed(types, *child, &[])
-                                != crate::SharedMutation::None
-                        {
+                match &field.field_type {
+                    StructuralFieldType::ByteSequence(carrier) => {
+                        if !push_byte_view(*carrier, field.id, accesses) {
                             return false;
                         }
-                        continue;
                     }
-                    let Some(child_decl) = types.find(*child) else {
-                        return false;
-                    };
-                    match &child_decl.shape {
-                        StructuralTypeShape::ByteSequence(carrier) => {
-                            if !push_byte_view(*carrier, field.id, accesses) {
-                                return false;
-                            }
+                    StructuralFieldType::Structural(child) => {
+                        if self.governed_scalars.contains(*child) {
+                            return false;
                         }
-                        StructuralTypeShape::ElementView {
-                            element,
-                            access: view_access,
-                        } => {
-                            if self.governed_scalars.contains(*element)
-                                || !inline_data(types, *element)
-                                || crate::shared_mutation_indexed(types, *element, &[])
+                        if inline_data(types, *child) {
+                            if !container_mutable
+                                && crate::shared_mutation_indexed(types, *child, &[])
                                     != crate::SharedMutation::None
                             {
                                 return false;
                             }
-                            let op = match view_access {
-                                Some(StructuralAccess::MutableBorrow) if container_mutable => {
-                                    AccessOperation::CompoundMutation
-                                }
-                                None | Some(StructuralAccess::SharedBorrow) => {
-                                    AccessOperation::Read
-                                }
-                                _ => return false,
-                            };
-                            let mut elem_query = root_query.clone();
-                            elem_query.steps.push(DescriptorContentsStep::Address(
-                                DescriptorPathSegment::Field(field.id),
-                            ));
-                            elem_query.steps.push(DescriptorContentsStep::Element {
-                                element: *element,
-                                selector: None,
-                            });
-                            accesses.push(BoundaryAccess {
-                                operation: op,
-                                query: elem_query,
-                                bytes: None,
-                            });
+                            continue;
                         }
-                        StructuralTypeShape::Record {
-                            storage: StructuralRecordStorage::Packed,
-                            ..
-                        } if depth > 0 => {
-                            let mut field_query = root_query.clone();
-                            field_query.steps.push(DescriptorContentsStep::Address(
-                                DescriptorPathSegment::Field(field.id),
-                            ));
-                            if !self.push_packed_record_borrow_accesses(
-                                types,
-                                *child,
-                                field_query,
-                                container_mutable,
-                                depth - 1,
-                                accesses,
-                            ) {
-                                return false;
+                        let Some(child_decl) = types.find(*child) else {
+                            return false;
+                        };
+                        match &child_decl.shape {
+                            StructuralTypeShape::ByteSequence(carrier) => {
+                                if !push_byte_view(*carrier, field.id, accesses) {
+                                    return false;
+                                }
                             }
+                            StructuralTypeShape::ElementView {
+                                element,
+                                access: view_access,
+                            } => {
+                                if self.governed_scalars.contains(*element)
+                                    || !inline_data(types, *element)
+                                    || crate::shared_mutation_indexed(types, *element, &[])
+                                        != crate::SharedMutation::None
+                                {
+                                    return false;
+                                }
+                                let op = match view_access {
+                                    Some(StructuralAccess::MutableBorrow) if container_mutable => {
+                                        AccessOperation::CompoundMutation
+                                    }
+                                    None | Some(StructuralAccess::SharedBorrow) => {
+                                        AccessOperation::Read
+                                    }
+                                    _ => return false,
+                                };
+                                let mut elem_query = base_query.clone();
+                                elem_query.steps.push(DescriptorContentsStep::Address(
+                                    DescriptorPathSegment::Field(field.id),
+                                ));
+                                elem_query.steps.push(DescriptorContentsStep::Element {
+                                    element: *element,
+                                    selector: None,
+                                });
+                                accesses.push(BoundaryAccess {
+                                    operation: op,
+                                    query: elem_query,
+                                    bytes: None,
+                                });
+                            }
+                            StructuralTypeShape::Record {
+                                storage: StructuralRecordStorage::Packed,
+                                ..
+                            }
+                            | StructuralTypeShape::Sum { .. }
+                                if depth > 0 =>
+                            {
+                                let mut field_query = base_query.clone();
+                                field_query.steps.push(DescriptorContentsStep::Address(
+                                    DescriptorPathSegment::Field(field.id),
+                                ));
+                                if !self.push_packed_record_borrow_accesses(
+                                    types,
+                                    *child,
+                                    field_query,
+                                    container_mutable,
+                                    depth - 1,
+                                    accesses,
+                                ) {
+                                    return false;
+                                }
+                            }
+                            _ => return false,
                         }
-                        _ => return false,
                     }
-                }
-                _ => {
-                    if !field
-                        .field_type
-                        .scalar_type()
-                        .is_some_and(non_address_scalar)
-                    {
-                        return false;
+                    _ => {
+                        if !field
+                            .field_type
+                            .scalar_type()
+                            .is_some_and(non_address_scalar)
+                        {
+                            return false;
+                        }
                     }
                 }
             }
+            true
+        };
+
+        match &declaration.shape {
+            StructuralTypeShape::Record {
+                fields,
+                storage: StructuralRecordStorage::Packed,
+            } => check_fields(&root_query, fields, accesses),
+            StructuralTypeShape::Sum { cases } if depth > 0 => {
+                for case in cases {
+                    let mut case_query = root_query.clone();
+                    case_query.steps.push(DescriptorContentsStep::Address(
+                        DescriptorPathSegment::Case(case.id),
+                    ));
+                    if !check_fields(&case_query, &case.fields, accesses) {
+                        return false;
+                    }
+                }
+                true
+            }
+            _ => false,
         }
-        true
     }
 }
 

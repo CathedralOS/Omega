@@ -728,3 +728,7 @@ path = "tests/chi_mixed_and_superblocks.rs"
 [[test]]
 name = "live_provider_loader_host"
 path = "tests/live_provider_loader_host.rs"
+
+[[test]]
+name = "provider_wx_acceptance"
+path = "tests/provider_wx_acceptance.rs"

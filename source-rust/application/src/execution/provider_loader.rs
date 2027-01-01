@@ -96,9 +96,21 @@ impl Default for ToolchainProviderLoaderHost {
 
 impl ToolchainProviderLoaderHost {
     pub fn new() -> Self {
+        Self::with_ledger(StagedPlacementLedger::new())
+    }
+
+    pub fn with_ledger(ledger: StagedPlacementLedger) -> Self {
         Self {
-            state: RefCell::new(ProviderHostState::default()),
+            state: RefCell::new(ProviderHostState {
+                eras: Vec::new(),
+                next_era_pin: 1,
+                ledger,
+            }),
         }
+    }
+
+    pub fn ledger(&self) -> StagedPlacementLedger {
+        self.state.borrow().ledger.clone()
     }
 }
 
@@ -127,10 +139,17 @@ impl Drop for ToolchainProviderLoaderHost {
     }
 }
 
+enum MatchedExportOrigin {
+    ProviderExport {
+        schema_declaration: Box<str>,
+        schema_application: Box<str>,
+        display_application: Box<str>,
+    },
+    VerifiedModuleExport,
+}
+
 struct MatchedProviderExport {
-    schema_declaration: Box<str>,
-    schema_application: Box<str>,
-    display_application: Box<str>,
+    origin: MatchedExportOrigin,
     member_names: Box<[Box<str>]>,
     member_machines: Box<[MachineId]>,
 }
@@ -313,9 +332,11 @@ fn match_provider_export_entry(
             return Ok(None);
         }
         return Ok(Some(MatchedProviderExport {
-            schema_declaration: Box::from(schema_declaration),
-            schema_application: Box::from(schema_application),
-            display_application: display_application.into_boxed_str(),
+            origin: MatchedExportOrigin::ProviderExport {
+                schema_declaration: Box::from(schema_declaration),
+                schema_application: Box::from(schema_application),
+                display_application: display_application.into_boxed_str(),
+            },
             member_names: names.into_boxed_slice(),
             member_machines: machines.into_boxed_slice(),
         }));
@@ -350,18 +371,134 @@ fn match_provider_export_entry(
     }
 
     Ok(Some(MatchedProviderExport {
-        schema_declaration: Box::from(schema_declaration),
-        schema_application: Box::from(schema_application),
-        display_application: display_application.into_boxed_str(),
+        origin: MatchedExportOrigin::ProviderExport {
+            schema_declaration: Box::from(schema_declaration),
+            schema_application: Box::from(schema_application),
+            display_application: display_application.into_boxed_str(),
+        },
         member_names: ordered_names.into_boxed_slice(),
         member_machines: ordered_machines.into_boxed_slice(),
     }))
 }
 
-fn find_unique_matching_export(
-    module: &TerminalModule,
+fn canonical_machine_name(module: &TerminalModule, machine_id: MachineId) -> Option<&str> {
+    let machine = module.machine(machine_id)?;
+    let declaration = machine.declaration.as_ref()?;
+    module
+        .identities
+        .text(declaration.machine.identity())
+        .filter(|text| !text.is_empty())
+}
+
+fn declared_exported_machine_ids(verified: &VerifiedComponent) -> Vec<MachineId> {
+    let mut exported_machine_ids = Vec::new();
+    for export in verified.exports() {
+        if let Some(raw_machine_id) = export.identity.strip_prefix("export:canonical:machine:")
+            && let Ok(parsed_id) = raw_machine_id.parse::<u64>()
+            && let Some(machine_id) = MachineId::new(parsed_id)
+            && !exported_machine_ids.contains(&machine_id)
+        {
+            exported_machine_ids.push(machine_id);
+        }
+    }
+    exported_machine_ids
+}
+
+fn find_unique_matching_verified_module_export(
+    verified: &VerifiedComponent,
     expected_operations: &[ProviderOperationContract],
 ) -> Result<MatchedProviderExport, ProviderLoadHostError> {
+    let module = verified.module();
+    let exported_machine_ids = declared_exported_machine_ids(verified);
+    if exported_machine_ids.is_empty() {
+        return Err(ProviderLoadHostError::RequirementMismatch(
+            "component declares no verified exported machines matching the requested contract"
+                .into(),
+        ));
+    }
+
+    if expected_operations.is_empty() {
+        let mut member_names = Vec::with_capacity(exported_machine_ids.len());
+        let mut member_machines = Vec::with_capacity(exported_machine_ids.len());
+        for &machine_id in &exported_machine_ids {
+            let Some(name) = canonical_machine_name(module, machine_id) else {
+                continue;
+            };
+            let Some(machine) = module.machine(machine_id) else {
+                continue;
+            };
+            if !machine.structural_parameters.is_empty() {
+                continue;
+            }
+            member_names.push(Box::from(name));
+            member_machines.push(machine_id);
+        }
+        if member_machines.is_empty() {
+            return Err(ProviderLoadHostError::RequirementMismatch(
+                "component declares no scalar verified exported machines".into(),
+            ));
+        }
+        return Ok(MatchedProviderExport {
+            origin: MatchedExportOrigin::VerifiedModuleExport,
+            member_names: member_names.into_boxed_slice(),
+            member_machines: member_machines.into_boxed_slice(),
+        });
+    }
+
+    let mut ordered_names = Vec::with_capacity(expected_operations.len());
+    let mut ordered_machines = Vec::with_capacity(expected_operations.len());
+    for expected in expected_operations {
+        let mut matched_machine: Option<MachineId> = None;
+        for machine in &module.machines {
+            if !exported_machine_ids.contains(&machine.id) {
+                continue;
+            }
+            if canonical_machine_name(module, machine.id) != Some(expected.field_name.as_ref()) {
+                continue;
+            }
+            if !machine_matches_operation_contract(module, machine.id, expected) {
+                continue;
+            }
+            if matched_machine.is_some() {
+                return Err(ProviderLoadHostError::RequirementMismatch(
+                    format!(
+                        "multiple verified exported machines ambiguously match operation `{}`",
+                        expected.field_name
+                    )
+                    .into(),
+                ));
+            }
+            matched_machine = Some(machine.id);
+        }
+        let Some(machine_id) = matched_machine else {
+            return Err(ProviderLoadHostError::RequirementMismatch(
+                format!(
+                    "component does not export a verified machine matching operation `{}`",
+                    expected.field_name
+                )
+                .into(),
+            ));
+        };
+        ordered_names.push(expected.field_name.clone());
+        ordered_machines.push(machine_id);
+    }
+
+    Ok(MatchedProviderExport {
+        origin: MatchedExportOrigin::VerifiedModuleExport,
+        member_names: ordered_names.into_boxed_slice(),
+        member_machines: ordered_machines.into_boxed_slice(),
+    })
+}
+
+fn find_unique_matching_export(
+    verified: &VerifiedComponent,
+    expected_operations: &[ProviderOperationContract],
+) -> Result<MatchedProviderExport, ProviderLoadHostError> {
+    let module = verified.module();
+    if module.interfaces.provider_exports.is_empty() {
+        return find_unique_matching_verified_module_export(verified, expected_operations);
+    }
+
     let mut matched: Option<MatchedProviderExport> = None;
     for export in &module.interfaces.provider_exports {
         if let Some(candidate) = match_provider_export_entry(module, export, expected_operations)? {
@@ -477,18 +614,41 @@ fn verify_wasm_provider_module(
     }
 
     for member_name in matched.member_names.iter() {
-        let bare_suffix = format!("{}::{member_name}", matched.display_application);
-        let found = exported_functions.iter().any(|export_name| {
-            export_name.as_ref() == bare_suffix.as_str()
-                || export_name
-                    .as_ref()
-                    .strip_suffix(bare_suffix.as_str())
-                    .is_some_and(|prefix| prefix.ends_with("::"))
-        });
-        if !found {
-            return Err(ProviderLoadHostError::RequirementMismatch(
-                format!("WebAssembly provider is missing exported function `{bare_suffix}`").into(),
-            ));
+        match &matched.origin {
+            MatchedExportOrigin::ProviderExport {
+                display_application,
+                ..
+            } => {
+                let bare_suffix = format!("{display_application}::{member_name}");
+                let found = exported_functions.iter().any(|export_name| {
+                    export_name.as_ref() == bare_suffix.as_str()
+                        || export_name
+                            .as_ref()
+                            .strip_suffix(bare_suffix.as_str())
+                            .is_some_and(|prefix| prefix.ends_with("::"))
+                });
+                if !found {
+                    return Err(ProviderLoadHostError::RequirementMismatch(
+                        format!(
+                            "WebAssembly provider is missing exported function `{bare_suffix}`"
+                        )
+                        .into(),
+                    ));
+                }
+            }
+            MatchedExportOrigin::VerifiedModuleExport => {
+                let found = exported_functions
+                    .iter()
+                    .any(|export_name| export_name.as_ref() == member_name.as_ref());
+                if !found {
+                    return Err(ProviderLoadHostError::RequirementMismatch(
+                        format!(
+                            "WebAssembly provider is missing exported function `{member_name}`"
+                        )
+                        .into(),
+                    ));
+                }
+            }
         }
     }
     Ok(())
@@ -504,7 +664,7 @@ impl ProviderLoaderHost for ToolchainProviderLoaderHost {
         }
 
         let verified = verify_component_envelope(request.description_bytes)?;
-        let matched = find_unique_matching_export(verified.module(), request.expected_operations)?;
+        let matched = find_unique_matching_export(&verified, request.expected_operations)?;
 
         let installed_kind = if request.image_bytes.starts_with(PSI_MAGIC)
             || request.image_bytes.starts_with(PSI_ARTIFACT_MAGIC)
@@ -638,30 +798,89 @@ impl ProviderLoaderHost for ToolchainProviderLoaderHost {
 
             let mut export_symbols = Vec::with_capacity(matched.member_names.len());
             for member_name in matched.member_names.iter() {
-                let symbol_bytes = target::native_provider_export_symbol(
-                    request.target_profile,
-                    &matched.schema_declaration,
-                    &matched.schema_application,
-                    member_name,
-                )
-                .map_err(|reason| ProviderLoadHostError::RequirementMismatch(reason.into()))?;
-                let symbol_str = String::from_utf8(symbol_bytes).map_err(|_| {
-                    ProviderLoadHostError::RequirementMismatch(
-                        "native export symbol is not UTF-8".into(),
-                    )
-                })?;
-                if image.export_offset(&symbol_str).is_err() {
-                    if let Ok(writable) = image.retire(true, true, true, true) {
-                        writable.reclaim();
-                    }
-                    return Err(ProviderLoadHostError::RequirementMismatch(
-                        format!(
-                            "native provider image is missing exported symbol `{symbol_str}` for `{member_name}`"
+                let resolved_symbol: Result<String, ProviderLoadHostError> = match &matched.origin {
+                    MatchedExportOrigin::ProviderExport {
+                        schema_declaration,
+                        schema_application,
+                        ..
+                    } => {
+                        let symbol_bytes = target::native_provider_export_symbol(
+                            request.target_profile,
+                            schema_declaration,
+                            schema_application,
+                            member_name,
                         )
-                        .into(),
-                    ));
+                        .map_err(|reason| {
+                            ProviderLoadHostError::RequirementMismatch(reason.into())
+                        });
+                        match symbol_bytes.and_then(|bytes| {
+                            String::from_utf8(bytes).map_err(|_| {
+                                ProviderLoadHostError::RequirementMismatch(
+                                    "native export symbol is not UTF-8".into(),
+                                )
+                            })
+                        }) {
+                            Ok(symbol_str) if image.export_offset(&symbol_str).is_ok() => {
+                                Ok(symbol_str)
+                            }
+                            Ok(symbol_str) => Err(ProviderLoadHostError::RequirementMismatch(
+                                format!(
+                                    "native provider image is missing exported symbol `{symbol_str}` for `{member_name}`"
+                                )
+                                .into(),
+                            )),
+                            Err(error) => Err(error),
+                        }
+                    }
+                    MatchedExportOrigin::VerifiedModuleExport => {
+                        match request.target_profile.native_target().object_format {
+                            target::ObjectFormat::MachO => {
+                                let prefixed = format!("_{member_name}");
+                                if image.export_offset(&prefixed).is_ok() {
+                                    Ok(prefixed)
+                                } else if image.export_offset(member_name).is_ok() {
+                                    Ok(member_name.to_string())
+                                } else {
+                                    Err(ProviderLoadHostError::RequirementMismatch(
+                                        format!(
+                                            "native Chi provider image is missing exported symbol `{prefixed}` or `{member_name}`"
+                                        )
+                                        .into(),
+                                    ))
+                                }
+                            }
+                            target::ObjectFormat::Elf | target::ObjectFormat::Coff => {
+                                if image.export_offset(member_name).is_ok() {
+                                    Ok(member_name.to_string())
+                                } else {
+                                    Err(ProviderLoadHostError::RequirementMismatch(
+                                        format!(
+                                            "native Chi provider image is missing exported symbol `{member_name}`"
+                                        )
+                                        .into(),
+                                    ))
+                                }
+                            }
+                            target::ObjectFormat::WasmModule
+                            | target::ObjectFormat::WasmComponent
+                            | target::ObjectFormat::AlphaTape => {
+                                Err(ProviderLoadHostError::TargetMismatch(
+                                    "native Chi provider image requires an ELF, Mach-O, or PE target"
+                                        .into(),
+                                ))
+                            }
+                        }
+                    }
+                };
+                match resolved_symbol {
+                    Ok(symbol_str) => export_symbols.push(symbol_str.into_boxed_str()),
+                    Err(error) => {
+                        if let Ok(writable) = image.retire(true, true, true, true) {
+                            writable.reclaim();
+                        }
+                        return Err(error);
+                    }
                 }
-                export_symbols.push(symbol_str.into_boxed_str());
             }
 
             InstalledHostEraKind::Native {
