@@ -67,7 +67,13 @@ public machine write_value_decl(
                 true -> {
                     let w_quals: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(output_bytes, writer.offset, value.scalar_type.qualifications);
                     match w_quals.ok {
-                        true -> |codec_bytes|::write_byte(output_bytes, w_quals.next_pos, 0u8),
+                        true -> {
+                            let secrecy: u8 = match value.scalar_type.is_secret {
+                                true -> 1u8,
+                                false -> 0u8
+                            };
+                            |codec_bytes|::write_byte(output_bytes, w_quals.next_pos, secrecy)
+                        },
                         false -> w_quals
                     }
                 },

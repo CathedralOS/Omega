@@ -216,6 +216,7 @@ machine write_op_prefix_scalar(
     require_ok(|wire|::write_id(writer, buffer, value_id));
     require_ok(|places|::encode_scalar_type_wire(writer, buffer, scalar_type));
     require_ok(|wire|::write_u64(writer, buffer, 0u64)); // bare qualification set
+    require_ok(|wire|::write_u8(writer, buffer, 0u8)); // Public scalar
 }
 
 machine write_op_prefix_structural(

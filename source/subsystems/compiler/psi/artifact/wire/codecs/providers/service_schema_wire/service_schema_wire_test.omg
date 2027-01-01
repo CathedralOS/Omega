@@ -462,3 +462,36 @@ public machine test_wired_all_service_schema_wire_entrypoints()
     assert_true(|body|::decode(@empty_bytes[..], 0u64).status != |codec|::CODEC_OK);
     assert_true(|service|::decode(@empty_bytes[..], 0u64, @mutable names[..]).status != |codec|::CODEC_OK);
 }
+
+public machine memberless_declassification_schema()
+    satisfies ServiceSchemaWireTests::run
+    crashes? Trap
+{
+    // Rust Schema and SharedSurface layout. Terminal indices 10 and 11
+    // are independent of the receiver's two local identity indices.
+    let fixture: [u8; 178] = "\x0a\0\0\0\x0b\0\0\0\x01\0\0\0\x02\0\0\0\x10\0\0\0Declassification\x6c\0\0\0trait-application(declaration(nominal\x5C(toolchain-owner\x5C,path\x5C(Declassification\x5C)\x5C)),arguments(),lifetimes())\0\x01\0\0\0\x02\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+    mutable names: [|service_schema_wire|::ByteSpan; 2];
+    mutable indices: [u32; 1];
+    mutable output: [u8; 178];
+    let row: |service|::Decoded = |service|::decode(@fixture[..], 0, @mutable names[..]);
+    assert_true(row.status == |codec|::CODEC_OK && row.offset == fixture.length);
+    assert_true(row.header.value.receiver_count == 1 && row.root_application.start == names[1].start && row.root_application.len == 108);
+    assert_true(row.method_count == 0 && row.first_requirement.len == 0 && row.second_requirement.len == 0 && row.required_indices == 0);
+    let surface: |service_schema_wire|::ByteSpan = |service_schema_wire|::ByteSpan { start: 8, len: 170 };
+    let written: |body|::Written = |service|::encode_surface(
+        @mutable output[..],
+        0,
+        @fixture[..],
+        surface,
+        row.root_application,
+        10,
+        11,
+        @mutable names[..],
+        @mutable indices[..0]
+    );
+    assert_true(written.status == |codec|::CODEC_OK && written.offset == fixture.length && same_bytes(@output[..], @fixture[..], 0));
+    // A nonempty method list cannot end at the count.
+    output[174] = 1;
+    let truncated: |service|::Decoded = |service|::decode(@output[..], 0, @mutable names[..]);
+    assert_true(truncated.status == |codec|::CODEC_ERR_UNEXPECTED_END && truncated.offset == 0);
+}

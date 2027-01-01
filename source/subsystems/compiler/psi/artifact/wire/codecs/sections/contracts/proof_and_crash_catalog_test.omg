@@ -595,6 +595,7 @@ public machine test_proof_declarations_and_evidence_roundtrip()
     |support|::put_id(@mutable writer, @mutable buffer[..], 100u64);
     |support|::put_bool8_scalar_type(@mutable writer, @mutable buffer[..]);
     |support|::put_u64(@mutable writer, @mutable buffer[..], 0u64);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 0u8); // Public scalar
     let body_tag_offset: u64 = writer.offset;
     |support|::put_u8(@mutable writer, @mutable buffer[..], 1u8);
     |support|::put_truth_proposition(@mutable writer, @mutable buffer[..]);
@@ -607,6 +608,7 @@ public machine test_proof_declarations_and_evidence_roundtrip()
     |support|::put_id(@mutable writer, @mutable buffer[..], 101u64);
     |support|::put_bool8_scalar_type(@mutable writer, @mutable buffer[..]);
     |support|::put_u64(@mutable writer, @mutable buffer[..], 0u64);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 0u8); // Public scalar
     |support|::put_u8(@mutable writer, @mutable buffer[..], 2u8);
     let type_parameter_slot_offset: u64 = writer.offset;
     |support|::put_u32(@mutable writer, @mutable buffer[..], 0u32);

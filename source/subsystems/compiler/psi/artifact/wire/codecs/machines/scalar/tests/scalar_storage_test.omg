@@ -408,7 +408,7 @@ public machine test_primitive_homes_use_checked_scalar_slots()
     // take(flag: @mutable u64) -> u64 { let old: u64 = $flag; $flag = 1u64; old }
     // main establishes a mutable zero and passes it to take. Retain the
     // declaration and catalog offsets. The machine rows include explicit paths and flags.
-    mutable data: [u8; 3938];
+    mutable data: [u8; 3943];
     |support|::write_chunk(
         @mutable data[..],
         1740,
@@ -432,66 +432,66 @@ public machine test_primitive_homes_use_checked_scalar_slots()
     |support|::write_chunk(
         @mutable data[..],
         3043,
-        "\x01\0\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x3e\x01\0\0\0\0\0\0\0\0\0\0\0\0"
+        "\x01\0\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\0\x3e\x01\0\0\0\0\0\0\0\0\0\0\0\0"
     );
     |support|::write_chunk(
         @mutable data[..],
-        3088,
-        "\x02\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x01\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+        3089,
+        "\x02\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\0\x01\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
     |support|::write_chunk(
         @mutable data[..],
-        3138,
+        3140,
         "\x03\0\0\0\0\0\0\0\0\0\0\x2b\x01\0\0\0\0\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\0\x02\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0\0\0\0\0"
     );
     |support|::write_chunk(
         @mutable data[..],
-        3194,
+        3196,
         "\x01\0\0\0\0\0\0\0\x01\x03\0\0\0\x04\0\0\0\x02\0\0\0\x01\0\0\0\x01\0\0\0\x05\0\0\0\x06\0\0\0\x15\xfe\x34\xd5\xeb\x9a\xe0\x39\xeb\x67\xa8\xec\x93\x9b\xd5\x2d\xf3\xb7\xd9\xd4\x13\xc9\x9f\0\x34\x1c\x85\x7b\x82\x7f\xf4\xdd\0\0\0"
     );
     |support|::write_chunk(
         @mutable data[..],
-        3266,
-        "\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\0\0\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\0"
+        3268,
+        "\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\0\0\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\0\0"
     );
     |support|::write_chunk(
         @mutable data[..],
-        3336,
+        3339,
         "\0\0\0\0\0\0\x01\0\0\0\0\x01\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
     |support|::write_chunk(
         @mutable data[..],
-        3411,
+        3414,
         "\x02\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x02\0\0\0\0\0\0\0\x06\x02\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0"
     );
     |support|::write_chunk(
         @mutable data[..],
-        3461,
+        3464,
         "\x03\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x03\0\0\0"
     );
     |support|::write_chunk(
         @mutable data[..],
-        3526,
-        "\x01\0\0\0\0\0\0\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+        3529,
+        "\x01\0\0\0\0\0\0\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
     |support|::write_chunk(
         @mutable data[..],
-        3576,
+        3580,
         "\x02\0\0\0\0\0\0\0\0\0\x02\x02\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x75\x01\0\0\0\0\0\0\0\0\0"
     );
     |support|::write_chunk(
         @mutable data[..],
-        3635,
-        "\x03\0\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x21\x03\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x02\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+        3639,
+        "\x03\0\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\0\x21\x03\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x02\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
     |support|::write_chunk(
         @mutable data[..],
-        3718,
+        3723,
         "\x0d\x01\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\x08\0\0\0\x09\0\0\0\x07\0\0\0\0\0\0\0\x0a\0\0\0\x0b\0\0\0\x10\0\x7f\xaa\x38\x89\x92\x67\xf6\x8d\x30\xbe\xc0\x8e\x3c\xcb\x8a\x10\x8c\x56\xf4\x22\x28\x22\x54\x57\x56\xc5\xd8\xf9\x76\xb4\0\0\0"
     );
     |support|::write_chunk(
         @mutable data[..],
-        3800,
+        3805,
         "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
 
@@ -519,7 +519,7 @@ public machine test_primitive_homes_use_checked_scalar_slots()
     };
     mutable ops: [|body|::ScalarOperation; 3];
     let take: |body|::ScalarBodyResult = decode(@data[..], @rows[..], @mutable ops[..], none);
-    |support|::require_true(take.ok && take.next_offset == 3411 && take.layout.fields[0].width == 64);
+    |support|::require_true(take.ok && take.next_offset == 3414 && take.layout.fields[0].width == 64);
     |support|::require_true(ops[0].kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD && ops[0].left == 1 && ops[0].constant == 0);
     |support|::require_true(ops[2].kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && ops[2].left == 1 && ops[2].right == 3);
     let caller: |body|::ScalarBodyResult = decode(@data[..], @rows[..], @mutable ops[..], direct);
@@ -528,13 +528,13 @@ public machine test_primitive_homes_use_checked_scalar_slots()
 
     // Replace the call to take with a boundary request. Retain the
     // mutable borrow and omit the two erased lists and crash routes.
-    mutable request: [u8; 3925];
-    |support|::write_chunk(@mutable request[..], 0, @data[..3666]);
-    |support|::write_chunk(@mutable request[..], 3667, @data[3668..3680]);
-    |support|::write_chunk(@mutable request[..], 3679, @data[3688..3713]);
-    |support|::write_chunk(@mutable request[..], 3704, @data[3717..]);
-    request[3666] = |structural|::OP_BOUNDARY_CALL;
-    request[3667] = 7;
+    mutable request: [u8; 3930];
+    |support|::write_chunk(@mutable request[..], 0, @data[..3671]);
+    |support|::write_chunk(@mutable request[..], 3672, @data[3673..3685]);
+    |support|::write_chunk(@mutable request[..], 3684, @data[3693..3718]);
+    |support|::write_chunk(@mutable request[..], 3709, @data[3722..]);
+    request[3671] = |structural|::OP_BOUNDARY_CALL;
+    request[3672] = 7;
     mutable bound: |body|::CallSite = direct;
     bound.boundary = 7;
     let installed: |body|::ScalarBodyResult = decode(@request[..], @rows[..], @mutable ops[..], bound);
@@ -557,17 +557,17 @@ public machine test_primitive_homes_use_checked_scalar_slots()
     bound.boundary = 1;
     |support|::require_true(!decode(@request[..], @rows[..], @mutable ops[..], bound).ok);
     |support|::require_true(!decode(@data[..], @rows[..], @mutable ops[..], bound).ok);
-    request[3667] = 1;
+    request[3672] = 1;
     |support|::require_true(!decode(@request[..], @rows[..], @mutable ops[..], direct).ok);
 
-    data[3301] = |tags|::ACCESS_SHARED_BORROW;
+    data[3303] = |tags|::ACCESS_SHARED_BORROW;
     |support|::require_true(!decode(@data[..], @rows[..], @mutable ops[..], none).ok);
-    data[3301] = |tags|::ACCESS_MUTABLE_BORROW;
-    data[3162] = 4; // No such scalar value.
+    data[3303] = |tags|::ACCESS_MUTABLE_BORROW;
+    data[3164] = 4; // No such scalar value.
     |support|::require_true(!decode(@data[..], @rows[..], @mutable ops[..], none).ok);
-    data[3633] = 1; // No range evidence.
+    data[3637] = 1; // No range evidence.
     |support|::require_true(!decode(@data[..], @rows[..], @mutable ops[..], direct).ok);
-    data[3633] = 0;
+    data[3637] = 0;
     data[2674] = 32; // Same declaration ID, wrong scalar width.
     |support|::require_true(!decode(@data[..], @rows[..], @mutable ops[..], none).ok);
     |support|::require_true(!decode(@data[..], @rows[..], @mutable ops[..], direct).ok);
@@ -591,7 +591,7 @@ public machine test_primitive_homes_use_checked_scalar_slots()
                     raw,
                     @|prelude|::QualificationRows { .. },
                     @identities[..],
-                    3411,
+                    3414,
                     2,
                     1804,
                     1863,
@@ -626,7 +626,7 @@ public machine test_primitive_homes_use_checked_scalar_slots()
                     @mutable heads[..],
                     true,
                     records,
-                    |body|::ContractSpans { structural_parameters: 3276, .. }
+                    |body|::ContractSpans { structural_parameters: 3278, .. }
                 )
         }
     }
