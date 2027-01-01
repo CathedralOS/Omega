@@ -4346,6 +4346,7 @@ machine inject_assembly_return_facts(
 // of mutable storage facts whenever `storage_ctx.has_writes` is true.
 // When `!storage_ctx.has_writes`, assumes `prop_id` directly with zero overhead.
 machine assume_prop_write_invariant_into_prover(
+    places: @|lp_bind|::PlaceTable,
     arena: @|sa|::SymbolicPropArena,
     storage_ctx: @mutable |sr_mach|::MachineStorageContext,
     conj_scratch: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
@@ -4364,7 +4365,7 @@ machine assume_prop_write_invariant_into_prover(
                 true -> false,
                 false -> {
                     let count: u64 = conj_scratch.length;
-                    assume_invariant_conjuncts(arena, storage_ctx, conj_scratch, knowledge_id, is_axiom, prover_pool, 0u64, count)
+                    assume_invariant_conjuncts(places, arena, storage_ctx, conj_scratch, knowledge_id, is_axiom, prover_pool, 0u64, count)
                 }
             }
         }
@@ -4372,6 +4373,7 @@ machine assume_prop_write_invariant_into_prover(
     outcome
 
     machine assume_invariant_conjuncts(
+        pl: @|lp_bind|::PlaceTable,
         ar: @|sa|::SymbolicPropArena,
         sctx: @mutable |sr_mach|::MachineStorageContext,
         conjs: @|dynamic_buffer|::DynamicBuffer<u32>,
@@ -4393,7 +4395,7 @@ machine assume_prop_write_invariant_into_prover(
                     true -> true,
                     false -> {
                         let cid: u32 = c_slice[cursor];
-                        match |sr_mach|::prop_is_write_invariant_in_machine(ar, sctx, cid) {
+                        match |sr_mach|::prop_is_write_invariant_in_machine(pl, ar, sctx, cid) {
                             false -> true,
                             true -> |prover|::prover_assume_row(pool, ar, kid, cid, is_ax)
                         }
@@ -4401,7 +4403,7 @@ machine assume_prop_write_invariant_into_prover(
                 };
                 match !step_ok {
                     true -> false,
-                    false -> assume_invariant_conjuncts(ar, sctx, conjs, kid, is_ax, pool, cursor + 1u64, limit)
+                    false -> assume_invariant_conjuncts(pl, ar, sctx, conjs, kid, is_ax, pool, cursor + 1u64, limit)
                 }
             }
         };
@@ -4410,6 +4412,7 @@ machine assume_prop_write_invariant_into_prover(
 }
 
 machine assume_prop_write_invariant_with_extra_axioms(
+    places: @|lp_bind|::PlaceTable,
     arena: @|sa|::SymbolicPropArena,
     storage_ctx: @mutable |sr_mach|::MachineStorageContext,
     conj_scratch: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
@@ -4433,7 +4436,18 @@ machine assume_prop_write_invariant_with_extra_axioms(
                 true -> false,
                 false -> {
                     let count: u64 = conj_scratch.length;
-                    assume_invariant_with_extra_step(arena, storage_ctx, conj_scratch, knowledge_id, is_axiom, prover_pool, discharge_scratch, 0u64, count)
+                    assume_invariant_with_extra_step(
+                        places,
+                        arena,
+                        storage_ctx,
+                        conj_scratch,
+                        knowledge_id,
+                        is_axiom,
+                        prover_pool,
+                        discharge_scratch,
+                        0u64,
+                        count
+                    )
                 }
             }
         }
@@ -4441,6 +4455,7 @@ machine assume_prop_write_invariant_with_extra_axioms(
     outcome
 
     machine assume_invariant_with_extra_step(
+        pl: @|lp_bind|::PlaceTable,
         ar: @|sa|::SymbolicPropArena,
         sctx: @mutable |sr_mach|::MachineStorageContext,
         conjs: @|dynamic_buffer|::DynamicBuffer<u32>,
@@ -4463,7 +4478,7 @@ machine assume_prop_write_invariant_with_extra_axioms(
                     true -> true,
                     false -> {
                         let cid: u32 = c_slice[cursor];
-                        match |sr_mach|::prop_is_write_invariant_in_machine(ar, sctx, cid) {
+                        match |sr_mach|::prop_is_write_invariant_in_machine(pl, ar, sctx, cid) {
                             false -> true,
                             true ->
                                 |prover|::prover_assume_row(pool, ar, kid, cid, is_ax) && |dynamic_buffer|::push_in_place::<u32>(
@@ -4475,7 +4490,7 @@ machine assume_prop_write_invariant_with_extra_axioms(
                 };
                 match !step_ok {
                     true -> false,
-                    false -> assume_invariant_with_extra_step(ar, sctx, conjs, kid, is_ax, pool, d_scratch, cursor + 1u64, limit)
+                    false -> assume_invariant_with_extra_step(pl, ar, sctx, conjs, kid, is_ax, pool, d_scratch, cursor + 1u64, limit)
                 }
             }
         };
@@ -4542,17 +4557,8 @@ machine seed_machine_storage_entry_facts(
     let _valid_entry_reads: u64 = count_entry_current_reads(program, @$storage_ctx, 0u64, 0u64);
     let snap_len: u64 = storage_ctx.entry_snapshot_facts.length;
     let dom_len: u64 = storage_ctx.entry_domain_facts.length;
-    seed_bucket(arena, storage_ctx, conj_scratch, 0u8, 1300000000u32, prover_pool, discharge_scratch, 0u64, snap_len) && seed_bucket(
-        arena,
-        storage_ctx,
-        conj_scratch,
-        1u8,
-        1350000000u32,
-        prover_pool,
-        discharge_scratch,
-        0u64,
-        dom_len
-    )
+    seed_bucket(@program.wave_tables.places, arena, storage_ctx, conj_scratch, 0u8, 1300000000u32, prover_pool, discharge_scratch, 0u64, snap_len)
+        && seed_bucket(@program.wave_tables.places, arena, storage_ctx, conj_scratch, 1u8, 1350000000u32, prover_pool, discharge_scratch, 0u64, dom_len)
 
     machine count_valid_held_facts(
         held: @[|sb_held|::StorageFact],
@@ -4600,6 +4606,7 @@ machine seed_machine_storage_entry_facts(
     }
 
     machine seed_bucket(
+        pl: @|lp_bind|::PlaceTable,
         ar: @|sa|::SymbolicPropArena,
         sctx: @mutable |sr_mach|::MachineStorageContext,
         conjs: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
@@ -4621,11 +4628,11 @@ machine seed_machine_storage_entry_facts(
                 let synth_id: u32 = base_id +| |prep|::u64_to_u32_clamped(cursor +| 1u64);
                 let step_ok: bool8 = match fact.prop_id == 0u32 {
                     true -> true,
-                    false -> assume_prop_write_invariant_with_extra_axioms(ar, sctx, conjs, synth_id, fact.prop_id, fact.is_axiom, pool, d_scratch)
+                    false -> assume_prop_write_invariant_with_extra_axioms(pl, ar, sctx, conjs, synth_id, fact.prop_id, fact.is_axiom, pool, d_scratch)
                 };
                 match !step_ok {
                     true -> false,
-                    false -> seed_bucket(ar, sctx, conjs, bucket, base_id, pool, d_scratch, cursor + 1u64, limit)
+                    false -> seed_bucket(pl, ar, sctx, conjs, bucket, base_id, pool, d_scratch, cursor + 1u64, limit)
                 }
             }
         };
@@ -4963,6 +4970,7 @@ machine build_filtered_knowledge_for_point(
 // Assumes dominating single-predecessor edge knowledge, any verified join predicate,
 // and block-entry (`loc_position == 0`) rows into `prover_pool` on block entry.
 machine assume_block_entry_knowledge_into_prover(
+    places: @|lp_bind|::PlaceTable,
     kindex: @|kis|::SymbolicKnowledgeIndex,
     join_plan: @|joins|::JoinPlan,
     arena: @|sa|::SymbolicPropArena,
@@ -4985,6 +4993,7 @@ machine assume_block_entry_knowledge_into_prover(
         true -> {
             let synth_id: u32 = 1200000000u32 +| local_block_id;
             assume_prop_write_invariant_with_extra_axioms(
+                places,
                 arena,
                 storage_ctx,
                 conj_scratch,
@@ -5009,11 +5018,12 @@ machine assume_block_entry_knowledge_into_prover(
                     let br_end: u64 = blk.block_rows_end as u64;
                     let edges_ok: bool8 = match er_start <= er_end && er_end <= edge_rows.length {
                         false -> false,
-                        true -> assume_edge_rows_step(rows, edge_rows, arena, storage_ctx, conj_scratch, er_start, er_end, prover_pool)
+                        true -> assume_edge_rows_step(places, rows, edge_rows, arena, storage_ctx, conj_scratch, er_start, er_end, prover_pool)
                     };
                     match !edges_ok || br_start > br_end || br_end > block_rows.length {
                         true -> false,
-                        false -> assume_block_rows_up_to_pos(rows, block_rows, arena, storage_ctx, conj_scratch, br_start, br_end, 0u32, true, prover_pool)
+                        false ->
+                            assume_block_rows_up_to_pos(places, rows, block_rows, arena, storage_ctx, conj_scratch, br_start, br_end, 0u32, true, prover_pool)
                     }
                 }
             }
@@ -5021,6 +5031,7 @@ machine assume_block_entry_knowledge_into_prover(
     outcome
 
     machine assume_edge_rows_step(
+        places: @|lp_bind|::PlaceTable,
         rows: @[|kis|::SymbolicIndexedRow],
         edge_rows: @[u32],
         arena: @|sa|::SymbolicPropArena,
@@ -5043,9 +5054,18 @@ machine assume_block_entry_knowledge_into_prover(
                     false -> {
                         let irow: |kis|::SymbolicIndexedRow = rows[ridx];
                         let is_axiom: bool8 = (irow.flags & |kis|::SYM_ROW_FLAG_IS_AXIOM) != 0u8;
-                        match !assume_prop_write_invariant_into_prover(arena, storage_ctx, conj_scratch, irow.knowledge_id, irow.prop_id, is_axiom, prover_pool) {
+                        match !assume_prop_write_invariant_into_prover(
+                                places,
+                                arena,
+                                storage_ctx,
+                                conj_scratch,
+                                irow.knowledge_id,
+                                irow.prop_id,
+                                is_axiom,
+                                prover_pool
+                            ) {
                             true -> false,
-                            false -> assume_edge_rows_step(rows, edge_rows, arena, storage_ctx, conj_scratch, cursor + 1u64, end_idx, prover_pool)
+                            false -> assume_edge_rows_step(places, rows, edge_rows, arena, storage_ctx, conj_scratch, cursor + 1u64, end_idx, prover_pool)
                         }
                     }
                 }
@@ -5056,6 +5076,7 @@ machine assume_block_entry_knowledge_into_prover(
 }
 
 machine assume_block_rows_up_to_pos(
+    places: @|lp_bind|::PlaceTable,
     rows: @[|kis|::SymbolicIndexedRow],
     block_rows: @[|kis|::SymbolicBlockKnowledgeRow],
     arena: @|sa|::SymbolicPropArena,
@@ -5087,13 +5108,23 @@ machine assume_block_rows_up_to_pos(
                         false -> true,
                         true -> {
                             let is_axiom: bool8 = (irow.flags & |kis|::SYM_ROW_FLAG_IS_AXIOM) != 0u8;
-                            assume_prop_write_invariant_into_prover(arena, storage_ctx, conj_scratch, irow.knowledge_id, irow.prop_id, is_axiom, prover_pool)
+                            assume_prop_write_invariant_into_prover(
+                                places,
+                                arena,
+                                storage_ctx,
+                                conj_scratch,
+                                irow.knowledge_id,
+                                irow.prop_id,
+                                is_axiom,
+                                prover_pool
+                            )
                         }
                     };
                     match !step_ok {
                         true -> false,
                         false ->
                             assume_block_rows_up_to_pos(
+                                places,
                                 rows,
                                 block_rows,
                                 arena,
@@ -5114,6 +5145,7 @@ machine assume_block_rows_up_to_pos(
 }
 
 machine assume_block_rows_in_range(
+    places: @|lp_bind|::PlaceTable,
     kindex: @|kis|::SymbolicKnowledgeIndex,
     arena: @|sa|::SymbolicPropArena,
     storage_ctx: @mutable |sr_mach|::MachineStorageContext,
@@ -5136,13 +5168,14 @@ machine assume_block_rows_in_range(
             let br_end: u64 = blk.block_rows_end as u64;
             match br_start <= br_end && br_end <= block_rows.length {
                 false -> false,
-                true -> walk(rows, block_rows, arena, storage_ctx, conj_scratch, br_start, br_end, min_exclusive_pos, max_inclusive_pos, prover_pool)
+                true -> walk(places, rows, block_rows, arena, storage_ctx, conj_scratch, br_start, br_end, min_exclusive_pos, max_inclusive_pos, prover_pool)
             }
         }
     };
     outcome
 
     machine walk(
+        places: @|lp_bind|::PlaceTable,
         rows: @[|kis|::SymbolicIndexedRow],
         block_rows: @[|kis|::SymbolicBlockKnowledgeRow],
         arena: @|sa|::SymbolicPropArena,
@@ -5171,6 +5204,7 @@ machine assume_block_rows_in_range(
                             true -> {
                                 let is_axiom: bool8 = (irow.flags & |kis|::SYM_ROW_FLAG_IS_AXIOM) != 0u8;
                                 assume_prop_write_invariant_into_prover(
+                                    places,
                                     arena,
                                     storage_ctx,
                                     conj_scratch,
@@ -5183,7 +5217,7 @@ machine assume_block_rows_in_range(
                         };
                         match !step_ok {
                             true -> false,
-                            false -> walk(rows, block_rows, arena, storage_ctx, conj_scratch, cursor + 1u64, end_idx, min_excl, max_incl, prover_pool)
+                            false -> walk(places, rows, block_rows, arena, storage_ctx, conj_scratch, cursor + 1u64, end_idx, min_excl, max_incl, prover_pool)
                         }
                     }
                 }
@@ -5711,6 +5745,7 @@ machine discharge_block_obligations_single_path(
             true -> {
                 // Before descending to dominated child blocks, assume any remaining op rows in `block_slot`.
                 let rem_ok: bool8 = assume_block_rows_in_range(
+                    @program.wave_tables.places,
                     @prepared.knowledge_index,
                     @$work_arena,
                     storage_ctx,
@@ -5803,6 +5838,7 @@ machine discharge_block_obligations_single_path(
                                     false -> true,
                                     true ->
                                         assume_block_rows_in_range(
+                                            @program.wave_tables.places,
                                             @prepared.knowledge_index,
                                             @$work_arena,
                                             storage_ctx,
@@ -6510,6 +6546,7 @@ machine run_dominator_dfs_discharge(
                             saved_extra_axiom_len: saved_extra
                         };
                         let assumed_ok: bool8 = assume_block_entry_knowledge_into_prover(
+                            @program.wave_tables.places,
                             @prepared.knowledge_index,
                             @prepared.join_plan,
                             @$work_arena,

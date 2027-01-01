@@ -1273,18 +1273,18 @@ machine run_context_case(
         assert_read(!|sr_mach|::prop_storage_unchanged_at(@$program, @$work_arena, ctx, prop_whole_gt0, entry_pt, end_pt));
         assert_read(!|sr_mach|::prop_storage_unchanged_at(@$program, @$work_arena, ctx, prop_old_eq_cur, entry_pt, end_pt));
         assert_read(|sr_mach|::prop_storage_unchanged_at(@$program, @$work_arena, ctx, prop_old_ax_gt0, entry_pt, end_pt));
-        assert_read(|sr_mach|::prop_is_write_invariant_in_machine(@$work_arena, ctx, prop_old_ax_gt0));
-        assert_read(!|sr_mach|::prop_is_write_invariant_in_machine(@$work_arena, ctx, prop_ax_gt0));
+        assert_read(|sr_mach|::prop_is_write_invariant_in_machine(@program.wave_tables.places, @$work_arena, ctx, prop_old_ax_gt0));
+        assert_read(!|sr_mach|::prop_is_write_invariant_in_machine(@program.wave_tables.places, @$work_arena, ctx, prop_ax_gt0));
         match m == 0u8 {
             true -> {
                 // Direct write to `a.x` preserves disjoint sibling `a.y`!
                 assert_read(|sr_mach|::prop_storage_unchanged_at(@$program, @$work_arena, ctx, prop_ay_gt0, entry_pt, end_pt));
-                assert_read(|sr_mach|::prop_is_write_invariant_in_machine(@$work_arena, ctx, prop_ay_gt0));
+                assert_read(|sr_mach|::prop_is_write_invariant_in_machine(@program.wave_tables.places, @$work_arena, ctx, prop_ay_gt0));
             },
             false -> {
                 // `@mutable a` call or `$alias = ...` write invalidates BOTH `a.x` AND `a.y`!
                 assert_read(!|sr_mach|::prop_storage_unchanged_at(@$program, @$work_arena, ctx, prop_ay_gt0, entry_pt, end_pt));
-                assert_read(!|sr_mach|::prop_is_write_invariant_in_machine(@$work_arena, ctx, prop_ay_gt0));
+                assert_read(!|sr_mach|::prop_is_write_invariant_in_machine(@program.wave_tables.places, @$work_arena, ctx, prop_ay_gt0));
             }
         };
     }
@@ -1490,11 +1490,11 @@ public machine test_view_extent_survives_element_and_slice_call_writes_twins()
             true -> {
                 assert_read(!ctx.has_unknown_write);
                 assert_read(|sr_mach|::prop_storage_unchanged_at(@$program, @$work_arena, ctx, prop_ext_gt0, entry_pt, end_pt));
-                assert_read(|sr_mach|::prop_is_write_invariant_in_machine(@$work_arena, ctx, prop_ext_gt0));
+                assert_read(|sr_mach|::prop_is_write_invariant_in_machine(@program.wave_tables.places, @$work_arena, ctx, prop_ext_gt0));
             },
             false -> {
                 assert_read(!|sr_mach|::prop_storage_unchanged_at(@$program, @$work_arena, ctx, prop_ext_gt0, entry_pt, end_pt));
-                assert_read(!|sr_mach|::prop_is_write_invariant_in_machine(@$work_arena, ctx, prop_ext_gt0));
+                assert_read(!|sr_mach|::prop_is_write_invariant_in_machine(@program.wave_tables.places, @$work_arena, ctx, prop_ext_gt0));
             }
         };
     }
@@ -1663,9 +1663,176 @@ public machine test_nonmonotonic_block_inst_span_tracks_call_and_preserves_exten
 
         // Positive: `VIEW_EXTENT(destination)` survives across `b_true` call into `b_merge`.
         assert_read(|sr_mach|::prop_storage_unchanged_at(@$program, @$work_arena, ctx, prop_ext_gt0, entry_pt, merge_end));
-        assert_read(|sr_mach|::prop_is_write_invariant_in_machine(@$work_arena, ctx, prop_ext_gt0));
+        assert_read(|sr_mach|::prop_is_write_invariant_in_machine(@program.wave_tables.places, @$work_arena, ctx, prop_ext_gt0));
 
         // Fail-closed negative twin: `destination[0]` MUST be invalidated at `b_merge`.
         assert_read(!|sr_mach|::prop_storage_unchanged_at(@$program, @$work_arena, ctx, prop_elem0_gt0, entry_pt, merge_end));
+    }
+}
+
+// Regression twins for `PlaceId` vs `local_id` canonicalization in `machine_storage.omg`:
+// Stage 05 interns `PlaceTable` entries (`PlaceId`) across the wave, so Machine 1's `output_line`
+// (`local 2`) can get `PlaceId = 3` while `capacity` (`local 3`) gets `PlaceId = 4` whenever
+// Machine 0 interned an extra referent place (`@mutable u64`).
+// - POSITIVE: `OP_STORE_LOCAL(local 3 = capacity)` MUST NOT collide with `VIEW_EXTENT(PlaceId 3 = output_line)`.
+// - NEGATIVE (fail-closed): `OP_FIELD_WRITE(local 2, field 1)` MUST invalidate `INTEGER_FIELD(PlaceId 3, field 1)`
+//   even though `PlaceId(3) != local_id(2)`.
+machine test_place_id_canonicalization_prevents_collision_and_catches_write_twins()
+    satisfies StorageReadsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lp_ir|::lowered_program_create() {
+        |lp_ir|::LoweredProgramCreateOutcome::Failed -> assert_read(false),
+        |lp_ir|::LoweredProgramCreateOutcome::Ok { program as p_init } -> run_with_prog(move p_init)
+    };
+
+    machine run_with_prog(
+        p_init: |lp_ir|::LoweredProgram
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable program: |lp_ir|::LoweredProgram = move p_init;
+        match |sa|::symbolic_arena_create() {
+            |sa|::SymbolicPropArenaCreateOutcome::Failed -> assert_read(false),
+            |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as a_init } -> run_with_arena(@mutable program, move a_init)
+        };
+        |lp_ir|::lowered_program_release(move program);
+    }
+
+    machine run_with_arena(
+        program: @mutable |lp_ir|::LoweredProgram,
+        a_init: |sa|::SymbolicPropArena
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable work_arena: |sa|::SymbolicPropArena = move a_init;
+        match |sr_mach|::machine_storage_context_create() {
+            |sr_mach|::MachineStorageContextCreateOutcome::Failed -> assert_read(false),
+            |sr_mach|::MachineStorageContextCreateOutcome::Ok { ctx as c_init } -> run_body(program, @mutable work_arena, move c_init)
+        };
+        |sa|::symbolic_arena_release(move work_arena);
+    }
+
+    machine run_body(
+        program: @mutable |lp_ir|::LoweredProgram,
+        work_arena: @mutable |sa|::SymbolicPropArena,
+        c_init: |sr_mach|::MachineStorageContext
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable ctx: |sr_mach|::MachineStorageContext = move c_init;
+        run_case(program, work_arena, @mutable ctx);
+        |sr_mach|::machine_storage_context_release(move ctx);
+    }
+
+    machine run_case(
+        program: @mutable |lp_ir|::LoweredProgram,
+        work_arena: @mutable |sa|::SymbolicPropArena,
+        ctx: @mutable |sr_mach|::MachineStorageContext
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        |lp_ir|::init_lowered_program(program);
+        let l_unused: u32 = |lp_ir|::append_local(program, 1u32, |lp_ty|::TYPE_U64, true, false);
+        let b0: u32 = |lp_ir|::append_block(program);
+        |lp_ir|::begin_block_insts(program, b0);
+        |lp_ir|::set_block_terminator(program, b0, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+        _ = |lp_ir|::append_machine(
+            program,
+            |lp_ir|::LoweredMachine {
+                sym_id: 901u32,
+                spec_id: 901u32,
+                param_start: 0u32,
+                param_count: 1u32,
+                return_type: |lp_ty|::TYPE_UNIT,
+                entry_block: b0,
+                block_start: 0u32,
+                block_count: 1u32,
+                local_start: 0u32,
+                local_count: 1u32,
+                assembly_verbatim: false
+            }
+        );
+
+        let l_out: u32 = |lp_ir|::append_local(program, 2u32, |lp_ty|::TYPE_U64, true, false);
+        let l_cap: u32 = |lp_ir|::append_local(program, 3u32, |lp_ty|::TYPE_U64, false, true);
+        let b1: u32 = |lp_ir|::append_block(program);
+        |lp_ir|::begin_block_insts(program, b1);
+        let op_zero: u32 = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, 0u64);
+        _ = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_STORE_LOCAL, |lp_ty|::TYPE_U64, l_cap, op_zero, 0u64);
+        let op_load_out: u32 = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_LOAD_LOCAL, |lp_ty|::TYPE_U64, l_out, 0u32, 0u64);
+        _ = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_FIELD_WRITE, |lp_ty|::TYPE_UNIT, op_load_out, op_zero, 1u64);
+        |lp_ir|::set_block_terminator(program, b1, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+        _ = |lp_ir|::append_machine(
+            program,
+            |lp_ir|::LoweredMachine {
+                sym_id: 902u32,
+                spec_id: 902u32,
+                param_start: 1u32,
+                param_count: 1u32,
+                return_type: |lp_ty|::TYPE_UNIT,
+                entry_block: b1,
+                block_start: 1u32,
+                block_count: 1u32,
+                local_start: 1u32,
+                local_count: 2u32,
+                assembly_verbatim: false
+            }
+        );
+
+        let p_unused: u32 = |lp_bind|::place_table_intern_root(@mutable program.wave_tables.places, l_unused);
+        let p_unused_ref: u32 = |lp_bind|::place_table_intern_projection(
+            @mutable program.wave_tables.places,
+            p_unused,
+            |lp_bind|::PlaceSegment { kind: |lp_bind|::SEG_REFERENT, value: 0u64 }
+        );
+        let p_out: u32 = |lp_bind|::place_table_intern_root(@mutable program.wave_tables.places, l_out);
+        let p_cap: u32 = |lp_bind|::place_table_intern_root(@mutable program.wave_tables.places, l_cap);
+        assert_read(p_unused == 1u32 && p_unused_ref == 2u32 && p_out == 3u32 && p_cap == 4u32);
+        assert_read(l_out == 2u32 && l_cap == 3u32);
+
+        let u64_ity: u32 = |sb_terms|::int_id(work_arena, |sb_terms|::unsigned(64u16));
+        let lit0: u32 = |sa|::symbolic_arena_intern_scalar_int(work_arena, u64_ity, 0u64, false);
+        let empty_segs: [|sa|::PathSegmentRow; 0] = [];
+        let ext_out: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+            work_arena,
+            |st|::SCALAR_KIND_VIEW_EXTENT,
+            |st|::PLACE_VERSION_CURRENT,
+            0u8,
+            p_out as u64,
+            u64_ity,
+            @empty_segs[..]
+        );
+        let f1_segs: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 1u64 }];
+        let field_out: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+            work_arena,
+            |st|::SCALAR_KIND_INTEGER_FIELD,
+            |st|::PLACE_VERSION_CURRENT,
+            0u8,
+            p_out as u64,
+            u64_ity,
+            @f1_segs[..]
+        );
+        let prop_ext_gt0: u32 = |sb_terms|::relation(work_arena, |sa|::PROP_NODE_LESS_THAN, lit0, ext_out);
+        let prop_f1_gt0: u32 = |sb_terms|::relation(work_arena, |sa|::PROP_NODE_LESS_THAN, lit0, field_out);
+        assert_read(prop_ext_gt0 != 0u32 && prop_f1_gt0 != 0u32);
+
+        let wave_span: |sym_tables|::MachineWaveSpan = |sym_tables|::MachineWaveSpan { machine_id: 2u32, .. };
+        assert_read(|sr_mach|::machine_storage_context_build(@$program, 1u64, wave_span, work_arena, ctx));
+        let entry_pt: |sr_flow|::Point = |sr_flow|::point(b1, 0u64);
+        let end_pt: |sr_flow|::Point = |sr_mach|::block_end_point(@$program, @$ctx, 1u32);
+
+        // POSITIVE: `OP_STORE_LOCAL(l_cap = 3)` MUST NOT falsely collide with `VIEW_EXTENT(p_out = 3 -> local 2)`!
+        assert_read(|sr_mach|::prop_storage_unchanged_at(@$program, @$work_arena, ctx, prop_ext_gt0, entry_pt, end_pt));
+        assert_read(|sr_mach|::prop_is_write_invariant_in_machine(@program.wave_tables.places, @$work_arena, ctx, prop_ext_gt0));
+
+        // NEGATIVE (fail-closed): `OP_FIELD_WRITE(l_out = 2, field 1)` MUST invalidate `INTEGER_FIELD(p_out = 3 -> local 2, field 1)`!
+        assert_read(!|sr_mach|::prop_storage_unchanged_at(@$program, @$work_arena, ctx, prop_f1_gt0, entry_pt, end_pt));
+        assert_read(!|sr_mach|::prop_is_write_invariant_in_machine(@program.wave_tables.places, @$work_arena, ctx, prop_f1_gt0));
     }
 }
