@@ -7887,3 +7887,214 @@ public machine test_p2_posix_kind21_post_call_mutation_negative()
 {
     run_posix_kind21_twin(3u8, false);
 }
+
+// Positive + fail-closed negative twins for `setup_and_wait` (`kind=13` `CHECK_REFUSAL_LOAN_CONFLICT`):
+// - Mode 0 (POSITIVE): diamond CFG where Branch A never initializes local `r: @mutable T`,
+//   Branch B initializes `r` (without moving its referent out), then merges and returns -> ADMITTED.
+// - Mode 1 (NEGATIVE): diamond CFG where Branch A never initializes local `r: @mutable T`,
+//   Branch B initializes `r` AND moves its linear referent out (`OP_DEREF` consumed by `OP_CALL`)
+//   without restoring it, then merges and returns -> REFUSED (`CHECK_REFUSAL_LOAN_CONFLICT`).
+public machine test_branch_local_mut_ref_exit_twins()
+    satisfies EffectsAndSyncGateTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    run_branch_local_mut_ref_case(0u8, true);
+    run_branch_local_mut_ref_case(1u8, false);
+
+    machine run_branch_local_mut_ref_case(
+        mode: u8,
+        expect_ok: bool8
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        match |lp_ir|::lowered_program_create() {
+            |lp_ir|::LoweredProgramCreateOutcome::Failed -> assert_coord(false),
+            |lp_ir|::LoweredProgramCreateOutcome::Ok { program as prog_init } -> {
+                mutable program: |lp_ir|::LoweredProgram = move prog_init;
+                run_inner(@mutable program, mode, expect_ok);
+                |lp_ir|::lowered_program_release(move program);
+            }
+        };
+
+        machine run_inner(
+            program: @mutable |lp_ir|::LoweredProgram,
+            mode: u8,
+            expect_ok: bool8
+        )
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+        {
+            |lp_ir|::init_lowered_program(program);
+            let tok_sym: u32 = 610u32;
+            let ok_pool: bool8 = |lp_ty|::ensure_type_pool_capacity(@mutable program.types.pool, 25u64);
+            let k_s: @mutable [u8] = |lp_ty|::pool_kind_mut_slice(@mutable program.types.pool);
+            match ok_pool && k_s.length >= 25u64 {
+                true -> {
+                    k_s[20u64] = |lp_ty|::TY_KIND_DATA;
+                    k_s[21u64] = |lp_ty|::TY_KIND_REFERENCE;
+                },
+                false -> {}
+            };
+            let da_s: @mutable [u32] = |lp_ty|::pool_data_a_mut_slice(@mutable program.types.pool);
+            match ok_pool && da_s.length >= 25u64 {
+                true -> {
+                    da_s[20u64] = tok_sym;
+                    da_s[21u64] = 21u32;
+                },
+                false -> {}
+            };
+            let db_s: @mutable [u32] = |lp_ty|::pool_data_b_mut_slice(@mutable program.types.pool);
+            match ok_pool && db_s.length >= 25u64 {
+                true -> {
+                    db_s[20u64] = 0u32;
+                    db_s[21u64] = |lp_ty|::REF_ACCESS_MUTABLE;
+                },
+                false -> {}
+            };
+            program.types.pool.count = 22u32;
+            assert_coord(|lp_ty|::ensure_sym_types_capacity(@mutable program.types, 620u64));
+            assert_coord(|publication|::ensure_publication_symbol_capacity(@mutable program.types.publication, 620u64));
+            program.types.symbol_count = 620u64;
+            program.types.publication.symbol_count = 620u32;
+            let mults_b: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable program.types.publication.multiplicity);
+            assert_coord(mults_b.length >= 620u64);
+            mults_b[(tok_sym as u64) - 1u64] = 2u8;
+
+            let tok_ty: u32 = 21u32;
+            let mut_ref_ty: u32 = 22u32;
+            // Local 1: param `p: @mutable Token`
+            // Local 2: branch-local `r: @mutable Token` (NOT a param!)
+            let l_p: u32 = |lp_ir|::append_local(program, 1u32, mut_ref_ty, true, true);
+            let l_r: u32 = |lp_ir|::append_local(program, 2u32, mut_ref_ty, false, true);
+            assert_coord(l_p != 0u32 && l_r != 0u32);
+
+            // b0 (entry): branch to b1 (true) or b2 (false)
+            // b1 (Branch A): never initializes `r`, jumps to b3
+            // b2 (Branch B): initializes `r = p`; in mode 1 also moves `$r` via `OP_DEREF` into `OP_CALL` without restoring; jumps to b3
+            // b3 (merge): TERM_RETURN
+            let b0: u32 = |lp_ir|::append_block(program);
+            let b1: u32 = |lp_ir|::append_block(program);
+            let b2: u32 = |lp_ir|::append_block(program);
+            let b3: u32 = |lp_ir|::append_block(program);
+            let b_cal: u32 = |lp_ir|::append_block(program);
+
+            |lp_ir|::begin_block_insts(program, b0);
+            let op_cond: u32 = |lp_ir|::append_inst(program, b0, |lp_ir|::OP_CONST_BOOL, |lp_ty|::TYPE_BOOL, 0u32, 0u32, 1u64);
+            |lp_ir|::set_block_terminator(program, b0, |lp_ir|::TERM_BRANCH, op_cond, 0u32, b1, b2);
+
+            |lp_ir|::begin_block_insts(program, b1);
+            |lp_ir|::set_block_terminator(program, b1, |lp_ir|::TERM_JUMP, 0u32, 0u32, b3, 0u32);
+
+            |lp_ir|::begin_block_insts(program, b2);
+            let op_p: u32 = |lp_ir|::append_inst(program, b2, |lp_ir|::OP_LOAD_LOCAL, mut_ref_ty, l_p, 0u32, 0u64);
+            _ = |lp_ir|::append_inst(program, b2, |lp_ir|::OP_STORE_LOCAL, mut_ref_ty, l_r, op_p, 0u64);
+            let call_op: u32 = match mode == 1u8 {
+                true -> {
+                    let op_r: u32 = |lp_ir|::append_inst(program, b2, |lp_ir|::OP_LOAD_LOCAL, mut_ref_ty, l_r, 0u32, 0u64);
+                    let op_mv: u32 = |lp_ir|::append_inst(program, b2, |lp_ir|::OP_DEREF, tok_ty, op_r, 0u32, 0u64);
+                    let a_start: u32 = program.arg_count;
+                    assert_coord(|dynamic_buffer|::push_in_place::<u32>(@mutable program.args, op_mv));
+                    program.arg_count = program.arg_count +| 1u32;
+                    |lp_ir|::append_inst(program, b2, |lp_ir|::OP_CALL, |lp_ty|::TYPE_UNIT, 611u32, a_start, 1u64)
+                },
+                false -> 0u32
+            };
+            |lp_ir|::set_block_terminator(program, b2, |lp_ir|::TERM_JUMP, 0u32, 0u32, b3, 0u32);
+
+            |lp_ir|::begin_block_insts(program, b3);
+            |lp_ir|::set_block_terminator(program, b3, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+
+            |lp_ir|::begin_block_insts(program, b_cal);
+            |lp_ir|::set_block_terminator(program, b_cal, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+
+            let m_id: u32 = |lp_ir|::append_machine(
+                program,
+                |lp_ir|::LoweredMachine {
+                    sym_id: 610u32,
+                    spec_id: 610u32,
+                    param_start: 0u32,
+                    param_count: 1u32,
+                    return_type: |lp_ty|::TYPE_UNIT,
+                    entry_block: b0,
+                    block_start: 0u32,
+                    block_count: 4u32,
+                    local_start: 0u32,
+                    local_count: 2u32,
+                    assembly_verbatim: false
+                }
+            );
+            _ = |lp_ir|::append_machine(
+                program,
+                |lp_ir|::LoweredMachine {
+                    sym_id: 611u32,
+                    spec_id: 611u32,
+                    param_start: 0u32,
+                    param_count: 0u32,
+                    return_type: |lp_ty|::TYPE_UNIT,
+                    entry_block: b_cal,
+                    block_start: 4u32,
+                    block_count: 1u32,
+                    local_start: 0u32,
+                    local_count: 0u32,
+                    assembly_verbatim: false
+                }
+            );
+            assert_coord(push_block_edge(@mutable program.wave_tables, b0, b1 as u64) != 0u32);
+            assert_coord(push_block_edge(@mutable program.wave_tables, b0, b2 as u64) != 0u32);
+            assert_coord(push_block_edge(@mutable program.wave_tables, b1, b3 as u64) != 0u32);
+            assert_coord(push_block_edge(@mutable program.wave_tables, b2, b3 as u64) != 0u32);
+            assert_coord(push_return_edge(@mutable program.wave_tables, b3) != 0u32);
+            assert_coord(push_return_edge(@mutable program.wave_tables, b_cal) != 0u32);
+            let empty_acts: [|lp_edges|::Actual; 0] = [];
+            let empty_reqs: [u32; 0] = [];
+            assert_coord(call_op == 0u32 || |lp_edges|::invocation_table_push(
+                @mutable program.wave_tables.invocations,
+                b2,
+                call_op,
+                |lp_edges|::Callee { kind: |lp_edges|::CALLEE_DECLARED, id: 611u64 },
+                @empty_acts[..],
+                @empty_reqs[..],
+                0u32,
+                0u32,
+                false,
+                false
+            ) != 0u32);
+            let inv_len: u32 = match call_op != 0u32 {
+                true -> 1u32,
+                false -> 0u32
+            };
+            assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+                @mutable program.symbolic_catalog.machine_spans,
+                |prep|::empty_machine_contract_span(1u32)
+            ));
+            assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+                @mutable program.symbolic_catalog.machine_spans,
+                |prep|::empty_machine_contract_span(2u32)
+            ));
+            assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
+                @mutable program.wave_tables.machine_spans,
+                |sym_tables|::MachineWaveSpan {
+                    machine_id: m_id,
+                    edge_start: 0u32,
+                    edge_len: 5u32,
+                    invocation_start: 0u32,
+                    invocation_len: inv_len,
+                    ..
+                }
+            ));
+            assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
+                @mutable program.wave_tables.machine_spans,
+                |sym_tables|::MachineWaveSpan { machine_id: 2u32, edge_start: 5u32, edge_len: 1u32, .. }
+            ));
+            program.wave_start = 0u32;
+            program.wave_end = 2u32;
+            let expected_ref: u8 = match expect_ok {
+                true -> |cverdict|::CHECK_REFUSAL_NONE,
+                false -> |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT
+            };
+            run_single_wave_expect(@$program, expect_ok, expected_ref);
+        }
+    }
+}
