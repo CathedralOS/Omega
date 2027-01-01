@@ -16,7 +16,24 @@ public const ASSEMBLY_CONTRACT_DUPLICATE_RANKING: u32 = 2u32;
 public const ASSEMBLY_CONTRACT_REGISTERS_NOT_ALLOWED: u32 = 3u32;
 public const ASSEMBLY_CONTRACT_DUPLICATE_REGISTERS: u32 = 4u32;
 public const ASSEMBLY_CONTRACT_RETIRED_CLOBBERS: u32 = 5u32;
+public const ASSEMBLY_CONTRACT_VERBATIM_NOT_ALLOWED: u32 = 6u32;
 public const ASSEMBLY_CONTRACT_INVALID_DESCENDING_VIEW: u32 = 7u32;
+public const ASSEMBLY_CONTRACT_DUPLICATE_VERBATIM: u32 = 8u32;
+public const ASSEMBLY_CONTRACT_MISSING_TERMINATES_BY: u32 = 9u32;
+public const ASSEMBLY_CONTRACT_LOCAL_MACHINE_NOT_ALLOWED: u32 = 10u32;
+public const ASSEMBLY_CONTRACT_LOCAL_LABEL_NOT_ALLOWED: u32 = 11u32;
+public const ASSEMBLY_CONTRACT_MISSING_SEPARATOR: u32 = 12u32;
+
+public const ASM_BODY_END: u32 = 0u32;
+public const ASM_BODY_NESTED_ASM: u32 = 1u32;
+public const ASM_BODY_TRANSITION: u32 = 2u32;
+public const ASM_BODY_REFUSE_LOCAL_MACHINE: u32 = 3u32;
+public const ASM_BODY_REFUSE_LOCAL_LABEL: u32 = 4u32;
+public const ASM_BODY_INSTRUCTION: u32 = 5u32;
+
+public const CONTEXTUAL_ROLE_OTHER: u32 = 0u32;
+public const CONTEXTUAL_ROLE_VISITOR: u32 = 1u32;
+public const CONTEXTUAL_ROLE_INSPECTOR: u32 = 2u32;
 
 public const ASSEMBLY_TRANSFER_NONE: u32 = 0u32;
 public const ASSEMBLY_TRANSFER_TRANSITION_TARGET: u32 = 1u32;
@@ -238,6 +255,178 @@ public machine assembly_label_starts(
                 5u32 -> true,
                 _ -> false
             }
+    };
+    outcome
+}
+
+// Mirrors `assembly/parse.rs:265-283` `verbatim` clause validation:
+// valid only on an independently entered `asm machine` declaration and at most once.
+public machine validate_assembly_verbatim_clause(
+    allow_registers: bool8,
+    already_verbatim: bool8,
+    clause_word_is_operand: bool8
+) -> u32 {
+    let outcome: u32 = match clause_word_is_operand {
+        true -> ASSEMBLY_CONTRACT_OK,
+        false ->
+            match !allow_registers {
+                true -> ASSEMBLY_CONTRACT_VERBATIM_NOT_ALLOWED,
+                false ->
+                    match already_verbatim {
+                        true -> ASSEMBLY_CONTRACT_DUPLICATE_VERBATIM,
+                        false -> ASSEMBLY_CONTRACT_OK
+                    }
+            }
+    };
+    outcome
+}
+
+// Full assembly contract validation mirroring `assembly/parse.rs:229-387`,
+// including `verbatim`, `terminates by`, `registers`, and retired `clobbers`.
+public machine validate_assembly_contract_full(
+    is_root_block: bool8,
+    allow_registers: bool8,
+    ranking_count: u32,
+    has_terminates_by_keyword: bool8,
+    ranking_view_valid: bool8,
+    registers_clause_count: u32,
+    initial_verbatim: bool8,
+    verbatim_clause_count: u32,
+    has_clobbers: bool8
+) -> u32 {
+    let total_verbatim: u32 = match initial_verbatim {
+        true -> verbatim_clause_count +% 1u32,
+        false -> verbatim_clause_count
+    };
+    let outcome: u32 = match {
+        !allow_registers && verbatim_clause_count > 0u32 -> ASSEMBLY_CONTRACT_VERBATIM_NOT_ALLOWED,
+        total_verbatim > 1u32 -> ASSEMBLY_CONTRACT_DUPLICATE_VERBATIM,
+        ranking_count > 0u32 && !has_terminates_by_keyword -> ASSEMBLY_CONTRACT_MISSING_TERMINATES_BY,
+        _ -> validate_assembly_contract_state(is_root_block, allow_registers, ranking_count, ranking_view_valid, registers_clause_count, has_clobbers)
+    };
+    outcome
+}
+
+// Mirrors `assembly/parse.rs:311` (`terminates by` contextual `by` word check).
+public machine is_assembly_terminates_by_word(
+    word_bytes: @[u8]
+) -> bool8 {
+    let outcome: bool8 = match word_bytes.length == 2u64 {
+        true -> word_bytes[0u64] == 98u8 && word_bytes[1u64] == 121u8,
+        false -> false
+    };
+    outcome
+}
+
+// Mirrors `assembly/parse.rs:200-207`: multiple asm instructions must be separated by `;` or end at `}`.
+public machine validate_assembly_instruction_separator(
+    next_token_kind: u32
+) -> u32 {
+    let outcome: u32 = match is_assembly_instruction_end(next_token_kind) {
+        true -> ASSEMBLY_CONTRACT_OK,
+        false -> ASSEMBLY_CONTRACT_MISSING_SEPARATOR
+    };
+    outcome
+}
+
+// Mirrors `assembly/parse.rs:109-134` block body head classification:
+// distinguishes `}`, nested `asm`, `transition`, refused local `machine`, refused bare label,
+// and ordinary instruction heads.
+public machine classify_assembly_body_head(
+    word_bytes: @[u8],
+    is_machine_keyword: bool8,
+    is_right_brace: bool8,
+    label_starts: bool8
+) -> u32 {
+    let is_asm: bool8 = match word_bytes.length == 3u64 {
+        true -> word_bytes[0u64] == 97u8 && word_bytes[1u64] == 115u8 && word_bytes[2u64] == 109u8,
+        false -> false
+    };
+    let is_transition: bool8 = match word_bytes.length == 10u64 {
+        true ->
+            word_bytes[0u64] == 116u8 && word_bytes[1u64] == 114u8 && word_bytes[2u64] == 97u8 && word_bytes[3u64] == 110u8 && word_bytes[4u64] == 115u8
+                && word_bytes[5u64] == 105u8 && word_bytes[6u64] == 116u8 && word_bytes[7u64] == 105u8 && word_bytes[8u64] == 111u8 && word_bytes[9u64] == 110u8,
+        false -> false
+    };
+    let outcome: u32 = match {
+        is_right_brace -> ASM_BODY_END,
+        is_asm -> ASM_BODY_NESTED_ASM,
+        is_transition -> ASM_BODY_TRANSITION,
+        is_machine_keyword -> ASM_BODY_REFUSE_LOCAL_MACHINE,
+        label_starts -> ASM_BODY_REFUSE_LOCAL_LABEL,
+        _ -> ASM_BODY_INSTRUCTION
+    };
+    outcome
+}
+
+// Mirrors `assembly/parse.rs:408-425` (`parse_asm_mnemonic`):
+// validates base identifier and optional `.condition` suffix (refusing empty base or trailing `.`).
+public machine validate_assembly_mnemonic_parts(
+    base_bytes: @[u8],
+    has_dot: bool8,
+    condition_bytes: @[u8]
+) -> bool8 {
+    let outcome: bool8 = match base_bytes.length == 0u64 {
+        true -> false,
+        false ->
+            match has_dot {
+                true -> condition_bytes.length > 0u64,
+                false -> condition_bytes.length == 0u64
+            }
+    };
+    outcome
+}
+
+// Mirrors `assembly/parse.rs:172-194` & `statements/assembly.omg:583`:
+// dotted mnemonics like `b.eq` always take ordinary expression operands, whereas
+// bare `jmp`/`b` without a condition suffix classify as transition or bare-label transfers.
+public machine classify_assembly_transfer_with_condition(
+    mnemonic_bytes: @[u8],
+    has_dot_condition: bool8,
+    is_bare_identifier_before_end: bool8,
+    is_at_instruction_end: bool8
+) -> u32 {
+    let outcome: u32 = match has_dot_condition {
+        true -> ASSEMBLY_TRANSFER_NONE,
+        false -> classify_assembly_transfer_operands(mnemonic_bytes, is_bare_identifier_before_end, is_at_instruction_end)
+    };
+    outcome
+}
+
+// Contextual `visitor` keyword check (`7` bytes: `visitor`).
+public machine is_visitor_contextual_keyword(
+    word_bytes: @[u8]
+) -> bool8 {
+    let outcome: bool8 = match word_bytes.length == 7u64 {
+        true ->
+            word_bytes[0u64] == 118u8 && word_bytes[1u64] == 105u8 && word_bytes[2u64] == 115u8 && word_bytes[3u64] == 105u8 && word_bytes[4u64] == 116u8
+                && word_bytes[5u64] == 111u8 && word_bytes[6u64] == 114u8,
+        false -> false
+    };
+    outcome
+}
+
+// Contextual `inspector` keyword check (`9` bytes: `inspector`).
+public machine is_inspector_contextual_keyword(
+    word_bytes: @[u8]
+) -> bool8 {
+    let outcome: bool8 = match word_bytes.length == 9u64 {
+        true ->
+            word_bytes[0u64] == 105u8 && word_bytes[1u64] == 110u8 && word_bytes[2u64] == 115u8 && word_bytes[3u64] == 112u8 && word_bytes[4u64] == 101u8
+                && word_bytes[5u64] == 99u8 && word_bytes[6u64] == 116u8 && word_bytes[7u64] == 111u8 && word_bytes[8u64] == 114u8,
+        false -> false
+    };
+    outcome
+}
+
+// Single-pass contextual role keyword classification (`visitor` / `inspector` / other).
+public machine classify_contextual_role_keyword(
+    word_bytes: @[u8]
+) -> u32 {
+    let outcome: u32 = match {
+        is_visitor_contextual_keyword(word_bytes) -> CONTEXTUAL_ROLE_VISITOR,
+        is_inspector_contextual_keyword(word_bytes) -> CONTEXTUAL_ROLE_INSPECTOR,
+        _ -> CONTEXTUAL_ROLE_OTHER
     };
     outcome
 }

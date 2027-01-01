@@ -1,0 +1,80 @@
+use assembly_contracts.omg as asm_rules;
+
+public data Trap {}
+
+public trait Stage01AssemblyContractsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_assembly_contract_verbatim_and_terminates_twins()
+    satisfies Stage01AssemblyContractsTests::run
+    crashes? Trap
+{
+    // Positive twins: valid entry verbatim + registers, valid nested terminates by Nat::Descending.
+    assert_true(|asm_rules|::validate_assembly_verbatim_clause(true, false, false) == |asm_rules|::ASSEMBLY_CONTRACT_OK);
+    assert_true(|asm_rules|::validate_assembly_verbatim_clause(false, true, true) == |asm_rules|::ASSEMBLY_CONTRACT_OK);
+    assert_true(|asm_rules|::validate_assembly_contract_full(true, true, 0u32, false, false, 1u32, false, 1u32, false) == |asm_rules|::ASSEMBLY_CONTRACT_OK);
+    assert_true(|asm_rules|::validate_assembly_contract_full(false, false, 1u32, true, true, 0u32, false, 0u32, false) == |asm_rules|::ASSEMBLY_CONTRACT_OK);
+    assert_true(|asm_rules|::is_assembly_terminates_by_word("by"));
+    assert_true(!|asm_rules|::is_assembly_terminates_by_word("in"));
+    assert_true(|asm_rules|::is_descending_nat_view_tail("|nat|::Nat", "Descending"));
+    assert_true(!|asm_rules|::is_descending_nat_view_tail("|nat|::Nat", "Ascending"));
+
+    // Negative twins: nested verbatim, duplicate verbatim (clause + header), missing `by`, root ranking, retired clobbers.
+    assert_true(|asm_rules|::validate_assembly_verbatim_clause(false, false, false) == |asm_rules|::ASSEMBLY_CONTRACT_VERBATIM_NOT_ALLOWED);
+    assert_true(|asm_rules|::validate_assembly_verbatim_clause(true, true, false) == |asm_rules|::ASSEMBLY_CONTRACT_DUPLICATE_VERBATIM);
+    assert_true(|asm_rules|::validate_assembly_contract_full(false, false, 0u32, false, false, 0u32, false, 1u32, false) == |asm_rules|::ASSEMBLY_CONTRACT_VERBATIM_NOT_ALLOWED);
+    assert_true(|asm_rules|::validate_assembly_contract_full(true, true, 0u32, false, false, 0u32, true, 1u32, false) == |asm_rules|::ASSEMBLY_CONTRACT_DUPLICATE_VERBATIM);
+    assert_true(|asm_rules|::validate_assembly_contract_full(false, false, 1u32, false, true, 0u32, false, 0u32, false) == |asm_rules|::ASSEMBLY_CONTRACT_MISSING_TERMINATES_BY);
+    assert_true(|asm_rules|::validate_assembly_contract_full(true, true, 1u32, true, true, 0u32, false, 0u32, false) == |asm_rules|::ASSEMBLY_CONTRACT_ROOT_RANKING_REFUSED);
+    assert_true(|asm_rules|::validate_assembly_contract_full(true, true, 0u32, false, false, 0u32, false, 0u32, true) == |asm_rules|::ASSEMBLY_CONTRACT_RETIRED_CLOBBERS);
+}
+
+public machine test_assembly_mnemonics_body_and_visitor_twins()
+    satisfies Stage01AssemblyContractsTests::run
+    crashes? Trap
+{
+    // Dotted mnemonic positive/negative twins (`b.eq` vs bare `b`/`jmp` vs malformed trailing dot).
+    assert_true(|asm_rules|::validate_assembly_mnemonic_parts("mov", false, ""));
+    assert_true(|asm_rules|::validate_assembly_mnemonic_parts("b", true, "eq"));
+    assert_true(!|asm_rules|::validate_assembly_mnemonic_parts("b", true, ""));
+    assert_true(!|asm_rules|::validate_assembly_mnemonic_parts("", false, ""));
+    assert_true(|asm_rules|::classify_assembly_transfer_with_condition("b", false, false, false) == |asm_rules|::ASSEMBLY_TRANSFER_TRANSITION_TARGET);
+    assert_true(|asm_rules|::classify_assembly_transfer_with_condition("jmp", false, true, false) == |asm_rules|::ASSEMBLY_TRANSFER_BARE_LABEL_OPERAND);
+    assert_true(|asm_rules|::classify_assembly_transfer_with_condition("b", true, false, false) == |asm_rules|::ASSEMBLY_TRANSFER_NONE);
+
+    // Body head & instruction separator positive/negative twins.
+    assert_true(|asm_rules|::classify_assembly_body_head("", false, true, false) == |asm_rules|::ASM_BODY_END);
+    assert_true(|asm_rules|::classify_assembly_body_head("asm", false, false, false) == |asm_rules|::ASM_BODY_NESTED_ASM);
+    assert_true(|asm_rules|::classify_assembly_body_head("transition", false, false, false) == |asm_rules|::ASM_BODY_TRANSITION);
+    assert_true(|asm_rules|::classify_assembly_body_head("machine", true, false, false) == |asm_rules|::ASM_BODY_REFUSE_LOCAL_MACHINE);
+    assert_true(|asm_rules|::classify_assembly_body_head("loop_head", false, false, true) == |asm_rules|::ASM_BODY_REFUSE_LOCAL_LABEL);
+    assert_true(|asm_rules|::classify_assembly_body_head("add", false, false, false) == |asm_rules|::ASM_BODY_INSTRUCTION);
+    assert_true(|asm_rules|::validate_assembly_instruction_separator(|asm_rules|::ASM_TOK_SEMICOLON) == |asm_rules|::ASSEMBLY_CONTRACT_OK);
+    assert_true(|asm_rules|::validate_assembly_instruction_separator(|asm_rules|::ASM_TOK_RIGHT_BRACE) == |asm_rules|::ASSEMBLY_CONTRACT_OK);
+    assert_true(|asm_rules|::validate_assembly_instruction_separator(|asm_rules|::ASM_TOK_OTHER) == |asm_rules|::ASSEMBLY_CONTRACT_MISSING_SEPARATOR);
+
+    // Contextual `visitor` / `inspector` keyword positive/negative twins.
+    assert_true(|asm_rules|::is_visitor_contextual_keyword("visitor"));
+    assert_true(!|asm_rules|::is_visitor_contextual_keyword("visitors"));
+    assert_true(!|asm_rules|::is_visitor_contextual_keyword("visit"));
+    assert_true(|asm_rules|::is_inspector_contextual_keyword("inspector"));
+    assert_true(!|asm_rules|::is_inspector_contextual_keyword("inspect"));
+    assert_true(|asm_rules|::classify_contextual_role_keyword("visitor") == |asm_rules|::CONTEXTUAL_ROLE_VISITOR);
+    assert_true(|asm_rules|::classify_contextual_role_keyword("inspector") == |asm_rules|::CONTEXTUAL_ROLE_INSPECTOR);
+    assert_true(|asm_rules|::classify_contextual_role_keyword("machine") == |asm_rules|::CONTEXTUAL_ROLE_OTHER);
+}
