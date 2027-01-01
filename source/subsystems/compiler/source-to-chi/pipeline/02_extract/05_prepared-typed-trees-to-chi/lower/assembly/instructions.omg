@@ -341,7 +341,7 @@ machine operation(
         shape == |catalog|::ASM_SHAPE_MEMORY_TRANSFER && count == 2 -> {
             let place: |plan|::Row = |plan|::read(@program.types.assembly, second);
             match {
-                !(|plan|::read(@program.types.assembly, first) in |plan|::Row::Register) || !((place in |plan|::Row::Dereference) || (place in |plan|::Row::Element)) ->
+                !(|plan|::read(@program.types.assembly, first) in |plan|::Row::Register) || !((place in |plan|::Row::Parameter) || (place in |plan|::Row::Field) || (place in |plan|::Row::Dereference) || (place in |plan|::Row::Element)) ->
                     |plan|::Row::Invalid,
                 contract.shape_payload == |catalog|::ASM_MEMORY_TRANSFER_LOAD as u16 -> |plan|::Row::Move { destination: first, source: second },
                 contract.shape_payload == |catalog|::ASM_MEMORY_TRANSFER_STORE as u16 -> |plan|::Row::Move { destination: second, source: first },

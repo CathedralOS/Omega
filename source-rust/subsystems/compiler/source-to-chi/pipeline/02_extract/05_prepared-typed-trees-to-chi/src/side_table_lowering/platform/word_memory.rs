@@ -80,7 +80,20 @@ pub(super) fn transfer(
             narrow(lowerer, registers, access, bits, transfer, source, out)?;
         }
         AsmMemoryTransferKind::Load | AsmMemoryTransferKind::Store => {
-            let memory = tracked_place(lowerer, place, first.bits(), source)?;
+            let memory = match lowerer.context.syntax.expressions.expression(place) {
+                ExpressionNode::Name { .. } | ExpressionNode::Member(_) => {
+                    check_no_zf_write(lowerer, place, source)?;
+                    if view_of(lowerer, place).is_some() {
+                        return Err(invalid());
+                    }
+                    let value = lowerer.lower_expression(place)?;
+                    if value.result != Some(word_type(first.bits())) {
+                        return Err(invalid());
+                    }
+                    value
+                }
+                _ => tracked_place(lowerer, place, first.bits(), source)?,
+            };
             if kind == AsmMemoryTransferKind::Load {
                 out.push(registers.write(first, memory, source));
             } else {
