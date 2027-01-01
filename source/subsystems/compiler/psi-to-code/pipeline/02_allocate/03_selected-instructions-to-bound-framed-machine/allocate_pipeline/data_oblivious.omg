@@ -243,3 +243,152 @@ public machine verify_selected_function_data_oblivious(
         _ -> Admission { status: |bound|::ALLOC_REFUSAL_INVALID_SPAN, site: start }
     }
 }
+
+const SECRET_VREG_LIMIT: u64 = 4096u64;
+
+machine set_secret_bit(
+    words: @mutable [u64; 64],
+    register: u64
+) {
+    match register > 0u64 && register < SECRET_VREG_LIMIT {
+        true -> {
+            let index: u64 = register >> 6u64;
+            words[index] = words[index] | (1u64 << (register & 63u64));
+        },
+        false -> {}
+    };
+}
+
+machine collect_block_secret_registers(
+    instructions: @[|selected|::SelectedInstructionEntry],
+    cursor: u64,
+    end: u64,
+    words: @mutable [u64; 64]
+)
+    requires cursor <= end && end <= instructions.length
+    terminates by end - cursor
+{
+    transition cursor < end {
+        false -> {},
+        true -> step(instructions, cursor, end, words)
+    }
+
+    machine step(
+        insts: @[|selected|::SelectedInstructionEntry],
+        idx: u64,
+        limit: u64,
+        dst_words: @mutable [u64; 64]
+    )
+        requires idx < limit && limit <= insts.length
+        terminates by limit - idx
+    {
+        let row: @|selected|::SelectedInstructionEntry = @insts[idx];
+        match row.defines_secret {
+            true -> {
+                set_secret_bit(dst_words, row.destination_vreg as u64);
+                set_secret_bit(dst_words, row.high_result_vreg as u64);
+            },
+            false -> {}
+        };
+        collect_block_secret_registers(insts, idx + 1u64, limit, dst_words)
+    }
+}
+
+machine collect_function_secret_registers(
+    blocks: @[|selected|::SelectedBlockEntry],
+    instructions: @[|selected|::SelectedInstructionEntry],
+    cursor: u64,
+    end: u64,
+    words: @mutable [u64; 64]
+) -> bool8
+    requires cursor <= end && end <=
+    blocks.length
+    terminates by end - cursor
+{
+    let outcome: bool8 = match cursor < end {
+        false -> true,
+        true -> {
+            let start: u64 = blocks[cursor].instructions_start;
+            let count: u64 = blocks[cursor].instructions_len;
+            match start <= instructions.length && count <= instructions.length - start {
+                false -> false,
+                true -> {
+                    collect_block_secret_registers(instructions, start, start + count, words);
+                    collect_function_secret_registers(blocks, instructions, cursor + 1u64, end, words)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine verify_program_functions_loop(
+    target_arch: u8,
+    functions: @[|selected|::SelectedFunctionEntry],
+    blocks: @[|selected|::SelectedBlockEntry],
+    instructions: @[|selected|::SelectedInstructionEntry],
+    terminators: @[|selected|::SelectedTerminatorEntry],
+    cursor: u64,
+    limit: u64
+) -> Admission
+    requires cursor <= limit && limit <= functions.length
+    terminates by limit - cursor
+{
+    let outcome: Admission = match cursor < limit {
+        false -> Admission { status: |bound|::ALLOC_OK, site: 0u64 },
+        true -> {
+            let function: @|selected|::SelectedFunctionEntry = @functions[cursor];
+            match !function.has_secret_registers {
+                true -> verify_program_functions_loop(target_arch, functions, blocks, instructions, terminators, cursor + 1u64, limit),
+                false -> {
+                    let start: u64 = function.blocks_start;
+                    let count: u64 = function.blocks_len;
+                    let model: |timing|::DataObliviousTimingModel = |timing|::for_architecture(architecture(target_arch));
+                    let unsupported: u32 = |timing|::refusal_code(|timing|::SecretTimingViolationKind::UnsupportedTargetArchitecture);
+                    match {
+                        model in |timing|::DataObliviousTimingModel::Unsupported -> Admission { status: unsupported, site: function.machine_id },
+                        start > blocks.length || count > blocks.length - start || start + count > terminators.length ->
+                            Admission { status: |bound|::ALLOC_REFUSAL_INVALID_SPAN, site: start },
+                        _ -> {
+                            mutable words: [u64; 64];
+                            match collect_function_secret_registers(blocks, instructions, start, start + count, @mutable words) {
+                                false -> Admission { status: |bound|::ALLOC_REFUSAL_INVALID_SPAN, site: start },
+                                true -> {
+                                    let checked: Admission = verify_selected_function_data_oblivious(
+                                        target_arch,
+                                        function,
+                                        blocks,
+                                        instructions,
+                                        terminators,
+                                        @words[..]
+                                    );
+                                    match checked.status == |bound|::ALLOC_OK {
+                                        true -> verify_program_functions_loop(target_arch, functions, blocks, instructions, terminators, cursor + 1u64, limit),
+                                        false -> checked
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine verify_selected_program_data_oblivious(
+    selected: @|selected|::SelectedInstructionProgram,
+    functions: @[|selected|::SelectedFunctionEntry],
+    blocks: @[|selected|::SelectedBlockEntry],
+    instructions: @[|selected|::SelectedInstructionEntry],
+    terminators: @[|selected|::SelectedTerminatorEntry]
+) -> Admission {
+    transition selected.function_count <= functions.length {
+        false -> Admission {
+                status: |bound|::ALLOC_REFUSAL_CAPACITY,
+                site: selected.function_count
+            },
+        true -> verify_program_functions_loop(selected.target_arch, functions, blocks, instructions, terminators, 0u64, selected.function_count)
+    }
+}

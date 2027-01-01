@@ -2693,3 +2693,118 @@ public machine test_spill_slot_lifetime_coloring_twins(
         outcome
     }
 }
+
+public machine test_allocate_enforces_secret_data_oblivious_twins(
+    bufs: @mutable AllocateTestBuffers
+)
+    satisfies AllocatePipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // 1. Positive twin (x86-64 SysV + AArch64 Darwin): secret XOR + CMP_ZERO + CSEL allocates cleanly.
+    seed_add_and_call(bufs, |selected_instruction_program|::SEL_ARCH_X86_64);
+    bufs.selected.function_count = 1u64;
+    bufs.selected.block_count = 1u64;
+    bufs.selected.instruction_count = 3u64;
+    bufs.selected.vreg_count = 6u64;
+    bufs.si_functions[0u64] = |selected_instruction_program|::SelectedFunctionEntry {
+        machine_id: 1u64,
+        entry_block_id: 0u64,
+        parameter_count: 2u64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        has_secret_registers: true,
+        ..
+    };
+    bufs.si_blocks[0u64] = |selected_instruction_program|::SelectedBlockEntry {
+        block_id: 0u64,
+        instructions_start: 0u64,
+        instructions_len: 3u64,
+        ..
+    };
+    bufs.si_instructions[0u64] = |selected_instruction_program|::SelectedInstructionEntry {
+        opcode: |machine_forms|::OP_XOR_RR,
+        register_class: |selected_instruction_program|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 3u16,
+        source_left_vreg: 1u16,
+        source_right_vreg: 2u16,
+        defines_secret: true,
+        ..
+    };
+    bufs.si_instructions[1u64] = |selected_instruction_program|::SelectedInstructionEntry {
+        opcode: |machine_forms|::OP_CMP_ZERO,
+        register_class: |selected_instruction_program|::SEL_REG_CLASS_FLAGS,
+        source_left_vreg: 3u16,
+        writes_flags: true,
+        ..
+    };
+    bufs.si_instructions[2u64] = |selected_instruction_program|::SelectedInstructionEntry {
+        opcode: |machine_forms|::OP_CSEL,
+        register_class: |selected_instruction_program|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 4u16,
+        source_left_vreg: 1u16,
+        source_right_vreg: 2u16,
+        auxiliary_kind: 2u8,
+        reads_flags: true,
+        defines_secret: true,
+        ..
+    };
+    bufs.si_terminators[0u64] = |selected_instruction_program|::SelectedTerminatorEntry {
+        terminator_kind: |selected_instruction_program|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 4u64,
+        ..
+    };
+    |allocate_pipeline_test_support|::require_true(allocate_program(bufs, |frame_protocol|::ABI_SYSV_AMD64) == |bound_framed_machine_program|::ALLOC_OK
+        && bufs.bound.admitted);
+
+    bufs.selected.target_arch = |selected_instruction_program|::SEL_ARCH_AARCH64;
+    |allocate_pipeline_test_support|::require_true(allocate_program(bufs, |frame_protocol|::ABI_DARWIN_AAPCS64) == |bound_framed_machine_program|::ALLOC_OK
+        && bufs.bound.admitted);
+
+    // 2. Negative twin: secret division (OP_DIV_RR) fails closed with REFUSAL_SECRET_DIVISION (313).
+    bufs.selected.target_arch = |selected_instruction_program|::SEL_ARCH_X86_64;
+    bufs.si_instructions[2u64] = |selected_instruction_program|::SelectedInstructionEntry {
+        opcode: |machine_forms|::OP_DIV_RR,
+        register_class: |selected_instruction_program|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 4u16,
+        source_left_vreg: 3u16,
+        source_right_vreg: 2u16,
+        auxiliary_kind: |machine_forms|::DIV_UNSIGNED,
+        defines_secret: true,
+        ..
+    };
+    let div_status: u32 = allocate_program(bufs, |frame_protocol|::ABI_SYSV_AMD64);
+    |allocate_pipeline_test_support|::require_true(div_status == 313u32 && !bufs.bound.admitted);
+
+    // 3. Negative twin: secret branch condition fails closed with REFUSAL_SECRET_BRANCH (310).
+    bufs.si_instructions[2u64] = |selected_instruction_program|::SelectedInstructionEntry {
+        opcode: |machine_forms|::OP_CSEL,
+        register_class: |selected_instruction_program|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 4u16,
+        source_left_vreg: 1u16,
+        source_right_vreg: 2u16,
+        auxiliary_kind: 2u8,
+        reads_flags: true,
+        defines_secret: true,
+        ..
+    };
+    bufs.si_terminators[0u64] = |selected_instruction_program|::SelectedTerminatorEntry {
+        terminator_kind: |selected_instruction_program|::SEL_TERM_COND_BRANCH,
+        condition_vreg: 4u64,
+        taken_target_block: 0u64,
+        fallthrough_target_block: 0u64,
+        ..
+    };
+    let br_status: u32 = allocate_program(bufs, |frame_protocol|::ABI_SYSV_AMD64);
+    |allocate_pipeline_test_support|::require_true(br_status == 310u32 && !bufs.bound.admitted);
+
+    // 4. Negative twin: unsupported target architecture (Alpha) with secret function fails closed (309).
+    bufs.si_terminators[0u64] = |selected_instruction_program|::SelectedTerminatorEntry {
+        terminator_kind: |selected_instruction_program|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 4u64,
+        ..
+    };
+    bufs.selected.target_arch = |selected_instruction_program|::SEL_ARCH_ALPHA;
+    let alpha_status: u32 = allocate_program(bufs, |frame_protocol|::ABI_ALPHA);
+    |allocate_pipeline_test_support|::require_true(alpha_status == 309u32 && !bufs.bound.admitted);
+}
