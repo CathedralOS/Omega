@@ -908,6 +908,30 @@ public machine decode_scalar_applications(
     identity_count: u64,
     parameter_types_scratch: @mutable [u32]
 ) -> |cat_root|::ScalarApplicationsResult {
+    mutable prefix: |cat_root|::ScalarApplicationsResult = application_prefix(bytes, offset);
+    let outcome: |cat_root|::ScalarApplicationsResult = match prefix.status == |codec|::CODEC_OK {
+        false -> prefix,
+        true -> {
+            let scope: |cat_root|::ProofScopeResult = decode_proof_scope(bytes, prefix.next, identity_count, parameter_types_scratch);
+            match scope.status != |codec|::CODEC_OK {
+                true -> |pre_wire|::failed_scalar_applications(scope.status, offset),
+                false -> {
+                    prefix.next = scope.next;
+                    prefix.proof_scope = scope;
+                    prefix
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// The machine-column reader needs only the location of the first scope
+// declaration. Stop before checking any headers, calls or proof evidence.
+public machine application_prefix(
+    bytes: @[u8],
+    offset: u64
+) -> |cat_root|::ScalarApplicationsResult {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
     let app_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1u64);
     let apps_status: u8 = match app_count.status == |codec|::CODEC_OK {
@@ -940,23 +964,16 @@ public machine decode_scalar_applications(
     };
     let outcome: |cat_root|::ScalarApplicationsResult = match completions_status != |codec|::CODEC_OK {
         true -> |pre_wire|::failed_scalar_applications(completions_status, offset),
-        false -> {
-            let scope_offset: u64 = reader.offset;
-            let scope_result: |cat_root|::ProofScopeResult = decode_proof_scope(bytes, scope_offset, identity_count, parameter_types_scratch);
-            match scope_result.status != |codec|::CODEC_OK {
-                true -> |pre_wire|::failed_scalar_applications(scope_result.status, offset),
-                false ->
-                    |cat_root|::ScalarApplicationsResult {
-                        status: |codec|::CODEC_OK,
-                        application_count: app_count.value,
-                        range_condition_count: range_count.value,
-                        predicate_condition_count: predicate_count.value,
-                        completion_condition_count: completion_count.value,
-                        proof_scope: scope_result,
-                        next: scope_result.next
-                    }
+        false ->
+            |cat_root|::ScalarApplicationsResult {
+                status: |codec|::CODEC_OK,
+                application_count: app_count.value,
+                range_condition_count: range_count.value,
+                predicate_condition_count: predicate_count.value,
+                completion_condition_count: completion_count.value,
+                next: reader.offset,
+                ..
             }
-        }
     };
     outcome
 

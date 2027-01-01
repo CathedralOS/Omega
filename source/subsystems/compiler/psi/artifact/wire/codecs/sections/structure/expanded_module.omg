@@ -4,6 +4,8 @@ use {psi_packed_tables}/columns.omg;
 use {wire}/codec_bytes.omg as bytes;
 use codecs/values/semantic_prefix.omg as prefix;
 use codecs/sections/structure/machine_columns.omg as rows;
+use codecs/sections/contracts/prelude_and_proof_scope_catalog.omg as prelude;
+use {psi_declaration_encoding}/error.omg as err;
 use loading_and_sections.omg as loading;
 
 public const CAPACITY: u64 = 134217728;
@@ -18,7 +20,7 @@ public data Storage {
     bytes: [u8; CAPACITY];
 }
 
-// Expands Format 332 semantic columns directly into caller-owned `output_bytes`
+// Expands current semantic columns directly into caller-owned `output_bytes`
 // using caller-supplied `arena` and `page` scratch with zero stack allocation
 // and no fixed 128 MiB `CAPACITY` ceiling. Runs zero-copy table-span inspection
 // upfront so oversized inputs fail closed before touching arena pages.
@@ -44,24 +46,30 @@ public machine open_into_slices(
         false -> {
             mutable tables: |columns|::Columns;
             let result: |prefix|::PrefixResult = |prefix|::open_header(input, arena, @mutable tables, names, work, page);
-            match result in |prefix|::PrefixResult::Decoded {
-                false -> result,
-                true -> {
+            match result {
+                |prefix|::PrefixResult::Decoded { entry, identity_count, identity_start, next } -> {
                     let machines: u64 = tables.machines;
                     let blocks: u64 = tables.blocks;
                     let operations: u64 = tables.operations;
                     let end: u64 = tables.end;
                     match {
-                        tables.proofs >= machines || machines >= blocks || blocks > operations || operations > end || end > arena.length || end > output_bytes.length ->
+                        tables.proofs >= machines || next > tables.proofs || machines >= blocks || blocks > operations || operations > end || end > arena.length || end > output_bytes.length ->
                             |prefix|::PrefixResult::Truncated,
                         !|bytes|::write_bytes(output_bytes, 0, @arena[..machines]).ok -> |prefix|::PrefixResult::ResourceLimit,
                         _ -> {
-                            let length: u64 = |rows|::join(
-                                @arena[machines..blocks],
-                                @arena[blocks..operations],
-                                @arena[operations..end],
-                                @mutable output_bytes[machines..]
-                            );
+                            let scope: |prelude|::SectionCountResult = |prelude|::scope_declarations(@arena[..tables.proofs], next, identity_count);
+                            let length: u64 = match scope.status == |err|::CODEC_OK && scope.next <= tables.proofs {
+                                true ->
+                                    |rows|::join_scoped(
+                                        @arena[machines..blocks],
+                                        @arena[blocks..operations],
+                                        @arena[operations..end],
+                                        @mutable output_bytes[machines..],
+                                        @arena[scope.next..tables.proofs],
+                                        scope.count
+                                    ),
+                                false -> 0u64
+                            };
                             match length == 0 || length > output_bytes.length - machines {
                                 true -> |prefix|::PrefixResult::Truncated,
                                 false -> {
@@ -70,19 +78,29 @@ public machine open_into_slices(
                                         machines: machines,
                                         length: machines + length
                                     };
-                                    result
+                                    |prefix|::PrefixResult::Decoded {
+                                        entry: entry,
+                                        identity_count: identity_count,
+                                        identity_start: identity_start,
+                                        next: next
+                                    }
                                 }
                             }
                         }
                     }
-                }
+                },
+                |prefix|::PrefixResult::InvalidHeader { reason } -> |prefix|::PrefixResult::InvalidHeader { reason: reason },
+                |prefix|::PrefixResult::InvalidEntry -> |prefix|::PrefixResult::InvalidEntry,
+                |prefix|::PrefixResult::InvalidIdentities -> |prefix|::PrefixResult::InvalidIdentities,
+                |prefix|::PrefixResult::Truncated -> |prefix|::PrefixResult::Truncated,
+                |prefix|::PrefixResult::ResourceLimit -> |prefix|::PrefixResult::ResourceLimit
             }
         }
     };
     outcome
 }
 
-// Expands Format 332 semantic columns into caller-owned `Storage` using
+// Expands current semantic columns into caller-owned `Storage` using
 // caller-supplied `arena` and `page` scratch (zero 6.3 MiB stack allocation).
 public machine open_with_page(
     input: @[u8],
@@ -95,7 +113,7 @@ public machine open_with_page(
     open_into_slices(input, @mutable output.bytes[..], @mutable output.layout, arena, names, work, page)
 }
 
-// Expands Format 332 semantic columns directly into caller-owned `output`
+// Expands current semantic columns directly into caller-owned `output`
 // using caller-supplied `arena` scratch (zero 128 MiB stack allocation).
 // Prefer `open_with_page` or `open_into_slices` to avoid stack `PageScratch`.
 public machine open(

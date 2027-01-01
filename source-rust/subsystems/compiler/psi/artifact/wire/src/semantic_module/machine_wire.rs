@@ -20,6 +20,40 @@ mod tests {
         TerminalIdentityIndex, TerminalModule,
     };
 
+    #[test]
+    fn shared_machine_declaration_is_exact_and_required_only_for_equal_rows() {
+        use super::super::contract_wire::Contract;
+        use crate::{CodecError, Reader, Writer};
+        let machine = unit_machine(MachineId::new(1).unwrap());
+        let declaration = machine.contract.declaration.as_ref().unwrap();
+        let mut other = declaration.clone();
+        other.contract[0] ^= 1;
+        let encode = |shared| {
+            let mut writer = Writer::default();
+            Contract::write_with_declaration(&mut writer, &machine.contract, shared).unwrap();
+            writer.finish()
+        };
+        let shared = encode(Some(declaration));
+        let inline = encode(None);
+        assert_eq!(inline, encode(Some(&other)));
+        assert_eq!(
+            inline.len() - shared.len(),
+            59 + declaration.parameter_types.len() * 4
+        );
+        let read =
+            |bytes: &[u8], row| Contract::read_with_declaration(&mut Reader::new(bytes), row);
+        assert_eq!(read(&shared, Some(declaration)).unwrap(), machine.contract);
+        assert_eq!(read(&inline, Some(&other)).unwrap(), machine.contract);
+        assert!(matches!(
+            read(&shared, None),
+            Err(CodecError::NonCanonicalEncoding)
+        ));
+        assert!(matches!(
+            read(&inline, Some(declaration)),
+            Err(CodecError::NonCanonicalEncoding)
+        ));
+    }
+
     fn module() -> TerminalModule {
         let identity = MachineId::new(1).unwrap();
         let mut module = TerminalModule::for_entry(identity);
@@ -329,10 +363,9 @@ wire_enum! {
         3 => CompareExchangeContention,
     }
 }
-crate::columns::split_record! {
-    Machine: TerminalMachine, MACHINES, BLOCKS,
-    write_machine_columns, read_machine_columns, crate::block_wire::write_block_row, crate::block_wire::read_block_row,
-    {
+// Digest encoding remains interleaved and independent of the artifact's scope.
+wire_record! {
+    Machine: TerminalMachine {
         id: Id,
         assembly_target_requirement: AssemblyTarget,
         assembly_verbatim: Flag,
@@ -345,17 +378,18 @@ crate::columns::split_record! {
         content_identity_reshuffles: crate::columns::RangeField<super::content_wire::Reshuffle>,
         content_partition_compositions: crate::columns::RangeField<super::content_wire::PartitionComposition>,
         entry: Id,
-    }
-    blocks: crate::columns::RangeField<BlockRow>,
-    {
+        blocks: crate::columns::RangeField<BlockRow>,
         contract: super::contract_wire::Contract,
     }
 }
+
+type SharedDeclaration<'scope> = Option<&'scope terminal_psi::CheckedMachineDeclaration>;
 
 fn write_machine_parent_fields(
     writer: &mut Writer,
     machine: &TerminalMachine,
     blocks_len: usize,
+    shared: SharedDeclaration<'_>,
 ) -> Result<(), CodecError> {
     Id::write(writer, &machine.id)?;
     AssemblyTarget::write(writer, &machine.assembly_target_requirement)?;
@@ -376,7 +410,7 @@ fn write_machine_parent_fields(
     )?;
     Id::write(writer, &machine.entry)?;
     writer.len("blocks", blocks_len)?;
-    super::contract_wire::Contract::write(writer, &machine.contract)
+    super::contract_wire::Contract::write_with_declaration(writer, &machine.contract, shared)
 }
 
 /// Encodes one machine row into `MACHINES` and its body directly from a packed
@@ -384,31 +418,39 @@ fn write_machine_parent_fields(
 pub(crate) fn write_machine_row_from_slab(
     tables: &mut crate::columns::Tables<Writer>,
     machine: &TerminalMachine,
+    shared: SharedDeclaration<'_>,
     body: (
         &terminal_psi::machines::body_slab::WaveBodySlab,
         terminal_psi::machines::body_slab::MachineBodySpan,
     ),
 ) -> Result<(), CodecError> {
-    let (slab, span) = body;
-    let blocks_len = span.blocks_len as usize;
+    write_machine_parent(tables, machine, body.1.blocks_len as usize, shared)?;
+    crate::EncodedPsiTables::write_body_rows_to_tables(tables, body.0, body.1)
+}
+
+fn write_machine_parent(
+    tables: &mut crate::columns::Tables<Writer>,
+    machine: &TerminalMachine,
+    blocks_len: usize,
+    shared: SharedDeclaration<'_>,
+) -> Result<(), CodecError> {
     let mut measure_parent = Writer::measuring();
-    write_machine_parent_fields(&mut measure_parent, machine, blocks_len)?;
+    write_machine_parent_fields(&mut measure_parent, machine, blocks_len, shared)?;
     let parent_widths = measure_parent.finish_measured_widths();
 
     let writer = &mut tables[crate::columns::MACHINES];
     parent_widths.write_directory(writer);
     writer.set_id_widths(parent_widths);
-    let parent_result = write_machine_parent_fields(writer, machine, blocks_len);
+    let parent_result = write_machine_parent_fields(writer, machine, blocks_len, shared);
     writer.clear_id_widths();
-    parent_result?;
-
-    crate::EncodedPsiTables::write_body_rows_to_tables(tables, slab, span)
+    parent_result
 }
 
 /// Decodes one machine row from `MACHINES` and appends its block/operation rows
 /// directly into `builder` without allocating `Vec<Block>`.
 pub(crate) fn read_machine_row_into_slab(
     tables: &mut crate::columns::Tables<Reader<'_>>,
+    shared: SharedDeclaration<'_>,
     builder: &mut terminal_psi::machines::body_slab::WaveBodyBuilder,
 ) -> Result<
     (
@@ -417,6 +459,15 @@ pub(crate) fn read_machine_row_into_slab(
     ),
     CodecError,
 > {
+    let (machine, count) = read_machine_parent(tables, shared)?;
+    let span = crate::EncodedPsiTables::read_body_rows_from_tables(tables, count, builder)?;
+    Ok((machine, span))
+}
+
+fn read_machine_parent(
+    tables: &mut crate::columns::Tables<Reader<'_>>,
+    shared: SharedDeclaration<'_>,
+) -> Result<(TerminalMachine, usize), CodecError> {
     let reader = &mut tables[crate::columns::MACHINES];
     reader.open_id_widths()?;
     let id = Id::read(reader)?;
@@ -434,9 +485,8 @@ pub(crate) fn read_machine_row_into_slab(
         crate::columns::RangeField::<super::content_wire::PartitionComposition>::read(reader)?;
     let entry = Id::read(reader)?;
     let count = reader.count()? as usize;
-    let contract = super::contract_wire::Contract::read(reader)?;
+    let contract = super::contract_wire::Contract::read_with_declaration(reader, shared)?;
     reader.finish_id_widths()?;
-    let span = crate::EncodedPsiTables::read_body_rows_from_tables(tables, count, builder)?;
     Ok((
         TerminalMachine {
             id,
@@ -454,21 +504,39 @@ pub(crate) fn read_machine_row_into_slab(
             blocks: terminal_psi::SlabRange::default(),
             contract,
         },
-        span,
+        count,
     ))
 }
 
 pub(crate) fn write_machine_row(
     tables: &mut crate::columns::Tables<Writer>,
     machine: &TerminalMachine,
+    shared: SharedDeclaration<'_>,
 ) -> Result<(), CodecError> {
-    write_machine_columns(tables, machine)
+    use crate::block_wire::id_widths::BodyColumns;
+    write_machine_parent(tables, machine, machine.blocks.len(), shared)?;
+    let widths = BodyColumns::measure_blocks(&machine.blocks)?;
+    let mut projections = BodyColumns::start_write(tables, widths);
+    let result = machine
+        .blocks
+        .iter()
+        .try_for_each(|block| crate::block_wire::write_block_row(tables, block, &mut projections));
+    BodyColumns::end_write(tables);
+    result
 }
 
 pub(crate) fn read_machine_row(
     tables: &mut crate::columns::Tables<Reader<'_>>,
+    shared: SharedDeclaration<'_>,
 ) -> Result<TerminalMachine, CodecError> {
-    read_machine_columns(tables)
+    let (mut machine, count) = read_machine_parent(tables, shared)?;
+    let mut projections = crate::block_wire::id_widths::BodyColumns::open_tables(tables)?;
+    machine.blocks = crate::columns::rows(tables, crate::columns::BLOCKS, count, |tables| {
+        crate::block_wire::read_block_row(tables, &mut projections)
+    })?
+    .into();
+    projections.finish_tables(tables)?;
+    Ok(machine)
 }
 
 wire_record! {

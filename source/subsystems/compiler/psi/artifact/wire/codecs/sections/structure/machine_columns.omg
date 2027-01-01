@@ -1,5 +1,6 @@
 // The digest form nests children at the count field. The wire form leaves
 // the count in its parent and concatenates children in encounter order.
+use {psi_callable_encoding}/machine_declarations.omg as decls;
 use {psi_declaration_encoding}/wire.omg as fields;
 use {psi_declaration_encoding}/error.omg as err;
 use {psi_packed_tables}/operations.omg;
@@ -59,6 +60,19 @@ public machine join(
     rows: @[u8],
     output: @mutable [u8]
 ) -> u64 {
+    join_scoped(machines, blocks, rows, output, @machines[..0], 0)
+}
+
+// Advance over the callable prefix once, in parallel with machine rows.
+// A different declaration kind permanently ends positional sharing.
+public machine join_scoped(
+    machines: @[u8],
+    blocks: @[u8],
+    rows: @[u8],
+    output: @mutable [u8],
+    declarations: @[u8],
+    declared: u64
+) -> u64 {
     mutable parents: |fields|::WireReader;
     mutable children: |fields|::WireReader;
     mutable leaves: |fields|::WireReader;
@@ -66,7 +80,7 @@ public machine join(
     let count: |fields|::ReadU32Result = |fields|::read_u32(@mutable parents, machines);
     let outcome: u64 = match {
         count.status != |err|::CODEC_OK || |fields|::write_u32(@mutable destination, output, count.value) != |err|::CODEC_OK -> 0u64,
-        !join_machines(machines, @mutable parents, blocks, @mutable children, rows, @mutable leaves, output, @mutable destination, count.value as u64, 0) ->
+        !join_machines(machines, @mutable parents, blocks, @mutable children, rows, @mutable leaves, output, @mutable destination, count.value as u64, 0, declarations, declared) ->
             0u64,
         parents.offset != machines.length || children.offset != blocks.length || leaves.offset != rows.length -> 0u64,
         _ -> destination.offset
@@ -164,10 +178,11 @@ machine contract(
     input: @[u8],
     reader: @mutable |fields|::WireReader,
     output: @mutable [u8],
-    writer: @mutable |fields|::WireWriter
+    writer: @mutable |fields|::WireWriter,
+    shared: @[u8]
 ) -> bool8 {
     mutable state: |prim|::State = |prim|::expand_state(reader.offset, writer.offset, $directory);
-    let outcome: bool8 = match |parent_codec|::step_machine_contract(@mutable state, input, output) {
+    let outcome: bool8 = match |parent_codec|::step_machine_contract(@mutable state, input, output, shared) {
         true -> {
             reader.offset = state.input_pos;
             writer.offset = state.output_pos;
@@ -229,7 +244,7 @@ machine transcode_kind(
         kind == KIND_STRUCT_CLAIMS -> |prim|::step_claim_bindings(state, input, output),
         kind == KIND_OPERATION_KIND -> |ops|::step_operation_kind(state, input, output),
         kind == KIND_MACHINE_HEADER -> |parent_codec|::step_machine_header(state, input, output).valid,
-        kind == KIND_MACHINE_CONTRACT -> |parent_codec|::step_machine_contract(state, input, output),
+        kind == KIND_MACHINE_CONTRACT -> |parent_codec|::step_machine_contract(state, input, output, @input[..0]),
         _ -> false
     };
     outcome
@@ -1098,13 +1113,34 @@ machine join_machines(
     output: @mutable [u8],
     destination: @mutable |fields|::WireWriter,
     remaining: u64,
-    previous: u64
+    previous: u64,
+    declarations: @[u8],
+    declared: u64
 ) -> bool8
     terminates by remaining
 {
     let outcome: bool8 = match remaining == 0 {
         true -> true,
         false -> {
+            let present: bool8 = declared > 0 && declarations.length > 0 && declarations[0] == 2;
+            let end: u64 = match present {
+                false -> 0u64,
+                true -> {
+                    let row: |decls|::DecodeMachineDeclResult = |decls|::read_machine_declaration(declarations, 1);
+                    match row.status == |decls|::CALLABLE_OK {
+                        true -> row.next_offset,
+                        false -> 0u64
+                    }
+                }
+            };
+            let first: u64 = match present {
+                true -> 1u64,
+                false -> 0u64
+            };
+            let left: u64 = match present && declared > 0 {
+                true -> declared - 1,
+                false -> 0u64
+            };
             let parent_codes: |varint|::Number = |ids|::collect(machines, parents.offset, 0, 1, |ids|::DIRECTORY_BYTES);
             parents.offset = parent_codes.next;
             mutable parent_directory: |ids|::Directory = |ids|::Directory { codes: parent_codes.value, .. };
@@ -1124,9 +1160,24 @@ machine join_machines(
                 !join_blocks(@mutable directory, blocks, children, rows, leaves, output, destination, parent.entry, parent.count, 0, @mutable projection, @mutable sequence) ->
                     false,
                 directory.codes != directory.observed -> false,
-                !contract(@mutable parent_directory, machines, parents, output, destination) -> false,
+                first > end || end > declarations.length -> false,
+                !contract(@mutable parent_directory, machines, parents, output, destination, @declarations[first..end]) -> false,
                 parent_directory.codes != parent_directory.observed -> false,
-                _ -> join_machines(machines, parents, blocks, children, rows, leaves, output, destination, remaining - 1, parent.identity)
+                _ ->
+                    join_machines(
+                        machines,
+                        parents,
+                        blocks,
+                        children,
+                        rows,
+                        leaves,
+                        output,
+                        destination,
+                        remaining - 1,
+                        parent.identity,
+                        @declarations[end..],
+                        left
+                    )
             }
         }
     };
