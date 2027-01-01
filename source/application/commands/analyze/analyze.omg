@@ -32,7 +32,7 @@ use {cli_inspection}/source_lines.omg;
 use {cli_inspection}/control_cycles.omg;
 use {cli_inspection}/metrics/metrics.omg as report_metrics;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
-use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {compiler_source_to_chi}/source_to_chi_envelope.omg as frontend;
 use {omega}/language/core/collections/slice.omg as slice_operations;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg as process;

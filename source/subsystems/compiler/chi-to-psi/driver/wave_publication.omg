@@ -1,0 +1,37 @@
+// A wave is one contiguous range in the frozen declaration catalog. The
+// file and batch drivers restore different input pages but submit the same
+// operand arena to the only checker and publisher.
+use {checked_program}/checked_program_verdict.omg as verdict;
+use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07;
+use {checked_program_to_psi}/production/build_requests.omg;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {lowered_program_to_checked_program}/check_lowered.omg as checking;
+use {compiler_chi_internal}/wave_limits.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public machine next_limit(
+    first: u32,
+    total: u32
+) -> u32 {
+    |wave_limits|::next_limit(first, total)
+}
+
+public machine check_and_append(
+    lowered: @|lowered_program|::LoweredProgram,
+    checker: @mutable |checking|::MachineCheckScratch,
+    checked: @mutable |verdict|::CheckedProgramVerdict,
+    ownership: @|stage07|::CanonicalPublicationCustody,
+    publication: @mutable |stage07|::CanonicalPublishArena,
+    stream: @mutable |stage07|::WaveStream,
+    names: @mutable |build_requests|::CompanionNamePools,
+    terms: u64
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |checking|::check_wave(lowered, checker, terms, lowered.wave_start as u64, lowered.wave_end as u64, checked);
+    let accepted: bool8 = |verdict|::is_ok(checked);
+    transition accepted {
+        false -> |stage07|::CANONICAL_PUB_NOT_ADMITTED,
+        true -> |stage07|::append_wave(lowered, checked, ownership, publication, stream, names)
+    }
+}

@@ -1,5 +1,5 @@
 use {checked_program}/checked_program_verdict.omg as verdict;
-use {compiler_source_to_psi}/source_to_psi_envelope.omg as pipeline;
+use {compiler_source_to_chi}/source_to_chi_envelope.omg as pipeline;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/program_launch.omg as launch;

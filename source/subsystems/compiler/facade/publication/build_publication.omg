@@ -1,6 +1,6 @@
 // The application passes published requests to the Build host without
 // inspecting the publisher's storage or reconstructing the request list.
-use {compiler_source_to_psi}/driver/source_batch/entry/build_publication.omg as driver;
+use {compiler_source_to_chi}/driver/source_batch/entry/build_publication.omg as driver;
 
 public data Sites = |driver|::Sites;
 

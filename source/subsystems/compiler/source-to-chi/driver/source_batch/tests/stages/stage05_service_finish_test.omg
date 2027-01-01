@@ -1,0 +1,708 @@
+// Stage 05 extraction + Stage 00 (`chi_to_lowered_program`) service parent
+// closure, hardware/native-borrow reach seeding, and fixed-point ceiling
+// propagation tests. Hosted in the driver test suite so Stage 05 stays
+// strictly independent of Stage 00 (`chi-to-psi`).
+
+use {chi_to_lowered_program}/chi_to_lowered.omg as chi_lower;
+use {chi_to_lowered_program}/service_ceilings_finish.omg as ceilings_finish;
+use {chi_to_lowered_program}/service_parents.omg;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {prepared_source}/prepared_syntax_side_table.omg;
+use {prepared_typed_trees_to_chi}/lower/lower_syntax.omg as syntax_lowerer;
+use {prepared_typed_trees_to_chi}/lower/lower_test_support.omg as support;
+use {prepared_typed_trees_to_chi}/service_ceilings.omg;
+use {symbol_table}/resolved_syntax_side_table.omg;
+use {syntax_trees_text}/syntax_trees.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {symbol_table}/boundary_primitives.omg as primitives;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
+
+public trait Stage05ServiceFinishTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine finish_lowered_program(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    program: @mutable |lowered_program|::LoweredProgram
+) {
+    |syntax_lowerer|::freeze_extracted_catalog(resolved, typed, program);
+    |chi_lower|::finish_extracted_lowered_program(program);
+}
+
+machine finish_callable_projection(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    program: @mutable |lowered_program|::LoweredProgram
+) {
+    |syntax_lowerer|::freeze_extracted_catalog(resolved, typed, program);
+    |chi_lower|::finish_extracted_callable_projection(program);
+}
+
+machine finish_service_ceilings(
+    roots: |service_parents|::ServiceRoots,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    program: @mutable |lowered_program|::LoweredProgram
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |syntax_lowerer|::freeze_extracted_catalog(resolved, typed, program);
+    |ceilings_finish|::finish_extracted(roots, program);
+}
+
+public machine test_service_ceilings_hw_reach_propagation_twins()
+    satisfies Stage05ServiceFinishTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_program();
+    // --- SG-03 (`service_ceilings.omg`): hardware op reach seeding for unauthored machines + authored `reaches none` preservation ---
+    mutable tables: |syntax_trees|::SyntaxTreeTables = |support|::create_tables();
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
+    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |support|::create_prepared();
+    |lowered_program|::init_lowered_program(@mutable program);
+    // Machine 0 (unauthored): OP_REGISTER_ACCESS with selection = 77
+    let b0: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::begin_block_insts(@mutable program, b0);
+    let hw0: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        b0,
+        |lowered_program|::OP_REGISTER_ACCESS,
+        |typed_syntax_side_table|::TYPE_UNIT,
+        0x0401u32,
+        0u32,
+        0u64
+    );
+    let insts_hw0: @mutable [|lowered_program|::LoweredInst] = |lowered_program|::insts_mut_slice(@mutable program);
+    match hw0 > 0u32 && ((hw0 -| 1u32) as u64) < insts_hw0.length {
+        true -> {
+            insts_hw0[(hw0 -| 1u32) as u64].selection = 77u32;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    |lowered_program|::set_block_terminator(@mutable program, b0, |lowered_program|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+    _ = |lowered_program|::append_machine(
+        @mutable program,
+        |lowered_program|::LoweredMachine {
+            sym_id: 20u32,
+            spec_id: 20u32,
+            param_start: 0u32,
+            param_count: 0u32,
+            return_type: |typed_syntax_side_table|::TYPE_UNIT,
+            entry_block: b0,
+            block_start: b0 -| 1u32,
+            block_count: 1u32,
+            local_start: 0u32,
+            local_count: 0u32,
+            assembly_verbatim: false
+        }
+    );
+    // Machine 1 (unauthored caller): calls Machine 0 (sym_id 20) -> must inherit 77 transitively!
+    let b1: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::begin_block_insts(@mutable program, b1);
+    _ = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_CALL, |typed_syntax_side_table|::TYPE_UNIT, 20u32, 0u32, 0u64);
+    |lowered_program|::set_block_terminator(@mutable program, b1, |lowered_program|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+    _ = |lowered_program|::append_machine(
+        @mutable program,
+        |lowered_program|::LoweredMachine {
+            sym_id: 21u32,
+            spec_id: 21u32,
+            param_start: 0u32,
+            param_count: 0u32,
+            return_type: |typed_syntax_side_table|::TYPE_UNIT,
+            entry_block: b1,
+            block_start: b1 -| 1u32,
+            block_count: 1u32,
+            local_start: 0u32,
+            local_count: 0u32,
+            assembly_verbatim: false
+        }
+    );
+    // Machine 2 (authored `reaches none`): OP_DESCRIPTOR_OP with selection = 88 -> MUST remain empty (0 symbols) so Stage 06 refuses!
+    let b2: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::begin_block_insts(@mutable program, b2);
+    let hw2: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        b2,
+        |lowered_program|::OP_DESCRIPTOR_OP,
+        |typed_syntax_side_table|::TYPE_UNIT,
+        |lowered_program|::pack_descriptor_op_meta(133u8, 0u8, 0u16),
+        0u32,
+        0u64
+    );
+    let insts_hw2: @mutable [|lowered_program|::LoweredInst] = |lowered_program|::insts_mut_slice(@mutable program);
+    match hw2 > 0u32 && ((hw2 -| 1u32) as u64) < insts_hw2.length {
+        true -> {
+            insts_hw2[(hw2 -| 1u32) as u64].selection = 88u32;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    |lowered_program|::set_block_terminator(@mutable program, b2, |lowered_program|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+    _ = |lowered_program|::append_machine(
+        @mutable program,
+        |lowered_program|::LoweredMachine {
+            sym_id: 22u32,
+            spec_id: 22u32,
+            param_start: 0u32,
+            param_count: 0u32,
+            return_type: |typed_syntax_side_table|::TYPE_UNIT,
+            entry_block: b2,
+            block_start: b2 -| 1u32,
+            block_count: 1u32,
+            local_start: 0u32,
+            local_count: 0u32,
+            assembly_verbatim: false
+        }
+    );
+    _ = |lowered_program|::set_service_row_authored(@mutable program.reach, 2u64, true);
+    _ = |lowered_program|::set_service_row_count(@mutable program.reach, 2u64, 0u64);
+
+    |support|::require_ok(|resolved_syntax_side_table|::ensure_symbol_len(@mutable resolved, 100u64));
+    resolved.symbol_count = 100u32;
+    program.summarizing = false;
+    finish_service_ceilings(|service_parents|::ServiceRoots::Callable, @resolved, @typed, @mutable program);
+    |support|::require_ok(|lowered_program|::is_ok(@program));
+    let r0: @[u64] = |lowered_program|::service_row_symbols(@program.reach, 0u64);
+    let r1: @[u64] = |lowered_program|::service_row_symbols(@program.reach, 1u64);
+    let r2: @[u64] = |lowered_program|::service_row_symbols(@program.reach, 2u64);
+    |support|::require_ok(r0.length == 1u64 && r0[0u64] == 77u64);
+    |support|::require_ok(r1.length == 1u64 && r1[0u64] == 77u64);
+    |support|::require_ok(r2.length == 0u64);
+
+    |support|::release_tables_and_program(move tables, move resolved, move typed, move prepared, move program);
+}
+
+// Positive + fail-closed negative twins for summarizing-mode (`program.summarizing == true`)
+// hardware-op reach seeding across wave-cleared machine bodies (`clear_wave` resets
+// `program.inst_count == 0` / `program.arg_count == 0` after each machine):
+// - Unauthored normal Build machine succeeds through `summarize_body` + `finish`.
+// - Unauthored machine with `OP_REGISTER_ACCESS` seeds its hardware service symbol
+//   during `summarize_body` before `clear_wave` and propagates transitively to callers.
+// - Authored `reaches none` machine with `OP_DESCRIPTOR_OP` stays empty (0 symbols)
+//   so Stage 06 still refuses it fail-closed.
+// - Truncated/missing wave blocks during `summarize_body` fail closed.
+public machine test_service_ceilings_summarizing_mode_hw_reach_twins()
+    satisfies Stage05ServiceFinishTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable tables: |syntax_trees|::SyntaxTreeTables = |support|::create_tables();
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
+    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |support|::create_prepared();
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_program();
+    |lowered_program|::init_lowered_program(@mutable program);
+    program.summarizing = true;
+
+    // Machine 0 (normal unauthored Build machine, no HW ops): must succeed after clear_wave.
+    let build_block: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::begin_block_insts(@mutable program, build_block);
+    _ = |lowered_program|::append_inst(@mutable program, build_block, |lowered_program|::OP_CONST_UINT, |typed_syntax_side_table|::TYPE_U64, 0u32, 0u32, 1u64);
+    |lowered_program|::set_block_terminator(@mutable program, build_block, |lowered_program|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+    _ = |lowered_program|::append_machine(
+        @mutable program,
+        |lowered_program|::LoweredMachine {
+            sym_id: 30u32,
+            spec_id: 30u32,
+            param_start: 0u32,
+            param_count: 0u32,
+            return_type: |typed_syntax_side_table|::TYPE_UNIT,
+            entry_block: build_block,
+            block_start: build_block -| 1u32,
+            block_count: 1u32,
+            local_start: 0u32,
+            local_count: 0u32,
+            assembly_verbatim: false
+        }
+    );
+    |service_ceilings|::summarize_body(@typed, @mutable program, 0u64, 0u64);
+    |support|::require_ok(|lowered_program|::is_ok(@program) && program.inst_count == 0u32 && program.arg_count == 0u32);
+
+    // Machine 1 (unauthored HW op): OP_REGISTER_ACCESS with selection = 77 -> seeded before clear_wave.
+    let hw_block: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::begin_block_insts(@mutable program, hw_block);
+    let hw_inst: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        hw_block,
+        |lowered_program|::OP_REGISTER_ACCESS,
+        |typed_syntax_side_table|::TYPE_UNIT,
+        0x0401u32,
+        0u32,
+        0u64
+    );
+    let hw_insts: @mutable [|lowered_program|::LoweredInst] = |lowered_program|::insts_mut_slice(@mutable program);
+    match hw_inst > 0u32 && ((hw_inst -| 1u32) as u64) < hw_insts.length {
+        true -> {
+            hw_insts[(hw_inst -| 1u32) as u64].selection = 77u32;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    |lowered_program|::set_block_terminator(@mutable program, hw_block, |lowered_program|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+    _ = |lowered_program|::append_machine(
+        @mutable program,
+        |lowered_program|::LoweredMachine {
+            sym_id: 31u32,
+            spec_id: 31u32,
+            param_start: 0u32,
+            param_count: 0u32,
+            return_type: |typed_syntax_side_table|::TYPE_UNIT,
+            entry_block: hw_block,
+            block_start: hw_block -| 1u32,
+            block_count: 1u32,
+            local_start: 0u32,
+            local_count: 0u32,
+            assembly_verbatim: false
+        }
+    );
+    |service_ceilings|::summarize_body(@typed, @mutable program, 1u64, 0u64);
+    |support|::require_ok(|lowered_program|::is_ok(@program) && program.inst_count == 0u32 && program.arg_count == 0u32);
+
+    // Machine 2 (unauthored caller): calls Machine 1 (spec_id 31) -> must inherit 77 transitively in finish.
+    let caller_block: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::begin_block_insts(@mutable program, caller_block);
+    _ = |lowered_program|::append_inst(@mutable program, caller_block, |lowered_program|::OP_CALL, |typed_syntax_side_table|::TYPE_UNIT, 31u32, 0u32, 0u64);
+    |lowered_program|::set_block_terminator(@mutable program, caller_block, |lowered_program|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+    _ = |lowered_program|::append_machine(
+        @mutable program,
+        |lowered_program|::LoweredMachine {
+            sym_id: 32u32,
+            spec_id: 32u32,
+            param_start: 0u32,
+            param_count: 0u32,
+            return_type: |typed_syntax_side_table|::TYPE_UNIT,
+            entry_block: caller_block,
+            block_start: caller_block -| 1u32,
+            block_count: 1u32,
+            local_start: 0u32,
+            local_count: 0u32,
+            assembly_verbatim: false
+        }
+    );
+    |service_ceilings|::summarize_body(@typed, @mutable program, 2u64, 0u64);
+    |support|::require_ok(|lowered_program|::is_ok(@program) && program.inst_count == 0u32 && program.arg_count == 0u32);
+
+    // Machine 3 (authored `reaches none` negative twin): OP_DESCRIPTOR_OP with selection = 88 -> MUST stay empty.
+    let denied_block: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::begin_block_insts(@mutable program, denied_block);
+    let denied_inst: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        denied_block,
+        |lowered_program|::OP_DESCRIPTOR_OP,
+        |typed_syntax_side_table|::TYPE_UNIT,
+        |lowered_program|::pack_descriptor_op_meta(133u8, 0u8, 0u16),
+        0u32,
+        0u64
+    );
+    let denied_insts: @mutable [|lowered_program|::LoweredInst] = |lowered_program|::insts_mut_slice(@mutable program);
+    match denied_inst > 0u32 && ((denied_inst -| 1u32) as u64) < denied_insts.length {
+        true -> {
+            denied_insts[(denied_inst -| 1u32) as u64].selection = 88u32;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    |lowered_program|::set_block_terminator(@mutable program, denied_block, |lowered_program|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+    _ = |lowered_program|::append_machine(
+        @mutable program,
+        |lowered_program|::LoweredMachine {
+            sym_id: 33u32,
+            spec_id: 33u32,
+            param_start: 0u32,
+            param_count: 0u32,
+            return_type: |typed_syntax_side_table|::TYPE_UNIT,
+            entry_block: denied_block,
+            block_start: denied_block -| 1u32,
+            block_count: 1u32,
+            local_start: 0u32,
+            local_count: 0u32,
+            assembly_verbatim: false
+        }
+    );
+    _ = |lowered_program|::set_service_row_authored(@mutable program.reach, 3u64, true);
+    _ = |lowered_program|::set_service_row_count(@mutable program.reach, 3u64, 0u64);
+    |service_ceilings|::summarize_body(@typed, @mutable program, 3u64, 0u64);
+    |support|::require_ok(|lowered_program|::is_ok(@program) && program.inst_count == 0u32 && program.arg_count == 0u32);
+
+    // Finish whole program with wave buffers empty (`inst_count == 0`, `arg_count == 0`, `summarizing == true`).
+    |support|::require_ok(|resolved_syntax_side_table|::ensure_symbol_len(@mutable resolved, 100u64));
+    resolved.symbol_count = 100u32;
+    finish_service_ceilings(|service_parents|::ServiceRoots::Callable, @resolved, @typed, @mutable program);
+    |support|::require_ok(|lowered_program|::is_ok(@program));
+
+    let reach_build: @[u64] = |lowered_program|::service_row_symbols(@program.reach, 0u64);
+    let reach_hw: @[u64] = |lowered_program|::service_row_symbols(@program.reach, 1u64);
+    let reach_caller: @[u64] = |lowered_program|::service_row_symbols(@program.reach, 2u64);
+    let reach_denied: @[u64] = |lowered_program|::service_row_symbols(@program.reach, 3u64);
+    |support|::require_ok(reach_build.length == 0u64);
+    |support|::require_ok(reach_hw.length == 1u64 && reach_hw[0u64] == 77u64);
+    |support|::require_ok(reach_caller.length == 1u64 && reach_caller[0u64] == 77u64);
+    |support|::require_ok(reach_denied.length == 0u64);
+
+    // Fail-closed negative twin: summarizing a machine whose claimed wave blocks are absent fails closed.
+    |lowered_program|::init_lowered_program(@mutable program);
+    program.summarizing = true;
+    _ = |lowered_program|::append_machine(
+        @mutable program,
+        |lowered_program|::LoweredMachine {
+            sym_id: 34u32,
+            spec_id: 34u32,
+            param_start: 0u32,
+            param_count: 0u32,
+            return_type: |typed_syntax_side_table|::TYPE_UNIT,
+            entry_block: 1u32,
+            block_start: 0u32,
+            block_count: 1u32,
+            local_start: 0u32,
+            local_count: 0u32,
+            assembly_verbatim: false
+        }
+    );
+    |service_ceilings|::summarize_body(@typed, @mutable program, 0u64, 0u64);
+    |support|::require_ok(!|lowered_program|::is_ok(@program));
+
+    |support|::release_tables_and_program(move tables, move resolved, move typed, move prepared, move program);
+}
+
+public machine test_service_ceilings_reports_missing_callee_caller_symbol()
+    satisfies Stage05ServiceFinishTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
+    resolved.symbol_count = 3u32;
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_program();
+    |lowered_program|::init_lowered_program(@mutable program);
+    let block: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::begin_block_insts(@mutable program, block);
+    _ = |lowered_program|::append_inst(@mutable program, block, |lowered_program|::OP_CALL, |typed_syntax_side_table|::TYPE_UNIT, 99u32, 0u32, 0u64);
+    _ = |support|::set_machine_entry(
+        @mutable program,
+        0,
+        |lowered_program|::LoweredMachine {
+            sym_id: 2u32,
+            spec_id: 1u32,
+            return_type: |typed_syntax_side_table|::TYPE_UNIT,
+            entry_block: block,
+            block_count: 1u32,
+            ..
+        }
+    );
+    program.machine_count = 1u32;
+    _ = |lowered_program|::set_service_row_symbol(@mutable program.reach, 0u64, 0u64, 3u64);
+    _ = |lowered_program|::set_service_row_count(@mutable program.reach, 0u64, 1u64);
+    finish_callable_projection(@resolved, @typed, @mutable program);
+    |support|::require_ok(!|lowered_program|::is_ok(@program) && program.refusal.kind == |lowered_program|::LOWER_REFUSAL_UNRESOLVED_CALL && program.refusal.related_symbol == 2u32);
+    |support|::release_resolved_typed_program(move resolved, move typed, move program);
+}
+
+public machine test_service_parents_catalog_capacity_twins()
+    satisfies Stage05ServiceFinishTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_program();
+
+    // Forty distinct root traits exceed the former service row width.
+    seed_closed_boundary_traits(@mutable resolved, 40u64, 0u64);
+    |lowered_program|::init_lowered_program(@mutable program);
+    finish_lowered_program(@resolved, @typed, @mutable program);
+    |support|::require_ok(|lowered_program|::is_ok(@program) && program.service_closure_count == 40u64);
+
+    // The directory also grows beyond the former 128 service entries.
+    seed_closed_boundary_traits(@mutable resolved, 129u64, 40u64);
+    |lowered_program|::init_lowered_program(@mutable program);
+    finish_lowered_program(@resolved, @typed, @mutable program);
+    |support|::require_ok(|lowered_program|::is_ok(@program) && program.service_closure_count == 129u64);
+
+    |support|::release_resolved_typed_program(move resolved, move typed, move program);
+
+    machine seed_closed_boundary_traits(
+        resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        target: u64,
+        index: u64
+    )
+        requires index <= target && target <= 256u64
+        terminates by target -index
+    {
+        match index == target {
+            true -> {},
+            false -> {
+                let slot: u64 = (resolved.symbol_count as u64);
+                match slot < resolved.symbol_kind.length && slot < 4294967295u64 {
+                    true -> {
+                        |resolved_syntax_side_table|::symbol_kind_set(resolved, slot, |resolved_syntax_side_table|::KIND_TRAIT);
+                        |resolved_syntax_side_table|::symbol_parent_set(resolved, slot, |resolved_syntax_side_table|::ROOT_SYMBOL);
+                        |resolved_syntax_side_table|::symbol_decl_index_set(resolved, slot, index as u32);
+                        |resolved_syntax_side_table|::symbol_is_boundary_trait_set(resolved, slot, true);
+                        resolved.symbol_count = (slot + 1u64) as u32;
+                    },
+                    false -> {}
+                };
+                seed_closed_boundary_traits(resolved, target, index + 1u64)
+            }
+        };
+    }
+}
+
+public machine test_service_parents_sealed_resident_twins()
+    satisfies Stage05ServiceFinishTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
+    resolved.symbol_count = 3u32;
+    |typed_syntax_side_table|::boundary_applications_set(@mutable typed, 0, |typed_syntax_side_table|::BoundaryApplication { symbol: 2u32,.. });
+    typed.boundary_count = 1u64;
+
+    // Positive twin: sealed resident operation (`resident_adopt_zeroed`) with `boundary_owner == 0` succeeds.
+    seed_resident(@mutable resolved.primitives.sealed_primitives);
+    seed_resident(@mutable typed.sealed_primitives);
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_program();
+    |lowered_program|::init_lowered_program(@mutable program);
+    let block: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::begin_block_insts(@mutable program, block);
+    _ = |lowered_program|::append_inst(@mutable program, block, |lowered_program|::OP_BOUNDARY_CALL, |typed_syntax_side_table|::TYPE_UNIT, 1u32, 0u32, 0u64);
+    _ = |support|::set_machine_entry(
+        @mutable program,
+        0,
+        |lowered_program|::LoweredMachine {
+            sym_id: 1u32,
+            spec_id: 1u32,
+            return_type: |typed_syntax_side_table|::TYPE_UNIT,
+            entry_block: block,
+            block_count: 1u32,
+            ..
+        }
+    );
+    program.machine_count = 1u32;
+    finish_callable_projection(@resolved, @typed, @mutable program);
+    |support|::require_ok(|lowered_program|::is_ok(@program));
+
+    // Negative twin: non-sealed boundary call with `boundary_owner == 0` fails closed with `LOWER_REFUSAL_INVALID_HANDLE`.
+    resolved.primitives.sealed_primitives.count = 0u64;
+    typed.sealed_primitives.count = 0u64;
+    |lowered_program|::init_lowered_program(@mutable program);
+    let bad_block: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::begin_block_insts(@mutable program, bad_block);
+    _ = |lowered_program|::append_inst(@mutable program, bad_block, |lowered_program|::OP_BOUNDARY_CALL, |typed_syntax_side_table|::TYPE_UNIT, 1u32, 0u32, 0u64);
+    _ = |support|::set_machine_entry(
+        @mutable program,
+        0,
+        |lowered_program|::LoweredMachine {
+            sym_id: 1u32,
+            spec_id: 1u32,
+            return_type: |typed_syntax_side_table|::TYPE_UNIT,
+            entry_block: bad_block,
+            block_count: 1u32,
+            ..
+        }
+    );
+    program.machine_count = 1u32;
+    finish_callable_projection(@resolved, @typed, @mutable program);
+    |support|::require_ok(!|lowered_program|::is_ok(@program) && program.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE);
+    |support|::release_resolved_typed_program(move resolved, move typed, move program);
+
+    machine seed_resident(
+        primitives: @mutable |primitives|::SealedPrimitiveTable
+    ) {
+        primitives.entries[0] = |primitives|::SealedPrimitiveEntry {
+            symbol: 2u32,
+            kind: |primitives|::PRIMITIVE_KIND_CORE_RESIDENT,
+            op: 12u8
+        };
+        primitives.count = 1u64;
+    }
+}
+
+public machine test_large_call_graph_propagates_and_refuses_missing_target()
+    satisfies Stage05ServiceFinishTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_raw_resolved();
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_raw_typed();
+    |support|::init_test_resolved(@mutable resolved);
+    |support|::init_test_typed(@mutable typed);
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_program();
+    let service: u32 = |support|::declare_trait(@mutable resolved, "Service", 0, 0u64, 0u64);
+    let caller: u32 = |support|::declare_machine(@mutable resolved, "caller", 0, 0u64, 0u64);
+    let block: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::begin_block_insts(@mutable program, block);
+    calls(@mutable program, block, 4097);
+    |support|::require_ok(|lowered_program|::append_machine(
+        @mutable program,
+        |lowered_program|::LoweredMachine {
+            sym_id: caller,
+            spec_id: 1,
+            entry_block: block,
+            block_count: 1,
+            ..
+        }
+    ) == 1);
+    machines_until(@mutable program, caller, 2);
+    |support|::require_ok(|lowered_program|::set_progress(
+        @mutable program,
+        0,
+        |lowered_program|::MachineProgress { derive_termination: true, may_diverge: true, .. }
+    ));
+    |support|::require_ok(|lowered_program|::set_service_row_symbol(@mutable program.reach, 256, 0, service as u64));
+    |support|::require_ok(|lowered_program|::set_service_row_count(@mutable program.reach, 256, 1));
+    finish_callable_projection(@resolved, @typed, @mutable program);
+    |support|::require_ok(|lowered_program|::is_ok(@program) && !|lowered_program|::progress_at(@program, 0).may_diverge);
+    |support|::require_ok(|lowered_program|::service_row_count(@program.reach, 0) == 1);
+    let base: u64 = |lowered_program|::service_row_base(@program.reach, 0);
+    let symbols: @[u64] = |lowered_program|::service_row_symbols_slice(@program.reach);
+    |support|::require_ok(base < symbols.length && symbols[base] == service as u64);
+    let instructions: @mutable [|lowered_program|::LoweredInst] = |lowered_program|::insts_mut_slice(@mutable program);
+    |support|::require_ok(instructions.length > 4096);
+    instructions[4096].arg_a = 258;
+    finish_callable_projection(@resolved, @typed, @mutable program);
+    |support|::require_ok(program.refusal.kind == |lowered_program|::LOWER_REFUSAL_UNRESOLVED_CALL && program.refusal.related_symbol == caller);
+    |support|::release_resolved_typed_program(move resolved, move typed, move program);
+
+    machine calls(
+        program: @mutable |lowered_program|::LoweredProgram,
+        block: u32,
+        remaining: u64
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        terminates by remaining
+    {
+        match remaining == 0 {
+            true -> {},
+            false -> {
+                |support|::require_ok(|lowered_program|::append_inst(
+                    program,
+                    block,
+                    |lowered_program|::OP_CALL,
+                    |typed_syntax_side_table|::TYPE_UNIT,
+                    257,
+                    0,
+                    0
+                ) != 0);
+                calls(program, block, remaining - 1)
+            }
+        };
+    }
+
+    machine machines_until(
+        program: @mutable |lowered_program|::LoweredProgram,
+        caller: u32,
+        next: u32
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        requires next <= 258
+        terminates by 258u32 - next
+    {
+        match next == 258 {
+            true -> {},
+            false -> {
+                |support|::require_ok(|lowered_program|::append_machine(program, |lowered_program|::LoweredMachine { sym_id: caller, spec_id: next,.. }) == next);
+                machines_until(program, caller, next + 1)
+            }
+        };
+    }
+}
+
+public machine test_service_closure_and_propagation_above_inline_width()
+    satisfies Stage05ServiceFinishTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_raw_resolved();
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_raw_typed();
+    |support|::init_test_resolved(@mutable resolved);
+    |support|::init_test_typed(@mutable typed);
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_program();
+    // Service 2 has 39 independent parents. Its closure, the leaf's
+    // declared reach and the caller's inferred reach must agree.
+    resolved.symbol_count = 43u32;
+    |support|::require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<|resolved_syntax_side_table|::BoundaryParent>(@mutable resolved.boundary_parents, 39));
+    parents(|dynamic_buffer|::as_mut_slice::<|resolved_syntax_side_table|::BoundaryParent>(@mutable resolved.boundary_parents), 0);
+    resolved.boundary_parent_count = 39;
+    let block: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::begin_block_insts(@mutable program, block);
+    |support|::require_ok(|lowered_program|::append_inst(@mutable program, block, |lowered_program|::OP_CALL, |typed_syntax_side_table|::TYPE_UNIT, 2, 0, 0) != 0);
+    |support|::require_ok(|lowered_program|::append_machine(
+        @mutable program,
+        |lowered_program|::LoweredMachine {
+            sym_id: 42,
+            spec_id: 1,
+            entry_block: block,
+            block_count: 1,
+            ..
+        }
+    ) == 1);
+    |support|::require_ok(|lowered_program|::append_machine(@mutable program, |lowered_program|::LoweredMachine { sym_id: 43, spec_id: 2,.. }) == 2);
+    |support|::require_ok(|lowered_program|::set_service_row_symbol(@mutable program.reach, 1, 0, 2));
+    |support|::require_ok(|lowered_program|::set_service_row_count(@mutable program.reach, 1, 1));
+    |support|::require_ok(|lowered_program|::set_service_row_authored(@mutable program.reach, 1, true));
+    finish_callable_projection(@resolved, @typed, @mutable program);
+    |support|::require_ok(|lowered_program|::is_ok(@program) && program.service_closure_count == 40);
+    let root: |lowered_program|::ServiceClosure = |lowered_program|::service_closures_at(@program, 0);
+    let closure_symbols: @[u64] = |lowered_program|::service_closure_symbols(@program, root);
+    |support|::require_ok(root.owner == 2 && root.count == 40 && closure_symbols.length == 40);
+    |support|::require_ok(|lowered_program|::service_row_count(@program.reach, 0) == 40 && |lowered_program|::service_row_count(@program.reach, 1) == 40);
+    check_symbols(@program, root, 0);
+    |support|::require_ok(!|lowered_program|::set_service_row_symbol(@mutable program.reach, 1, 4294967294u64, 42));
+    |support|::require_ok(!|lowered_program|::set_service_row_count(@mutable program.reach, 1, 4294967295u64));
+    |support|::require_ok(|lowered_program|::service_row_count(@program.reach, 1) == 40);
+    |support|::release_resolved_typed_program(move resolved, move typed, move program);
+
+    machine parents(
+        entries: @mutable [|resolved_syntax_side_table|::BoundaryParent],
+        index: u64
+    )
+        crashes? Trap
+        requires index <= 39
+        terminates by 39u64 - index
+    {
+        match index == 39 {
+            true -> {},
+            false -> {
+                |support|::require_ok(index < entries.length);
+                entries[index] = |resolved_syntax_side_table|::BoundaryParent { child: 2, parent: (index + 3) as u32 };
+                parents(entries, index + 1)
+            }
+        };
+    }
+
+    machine check_symbols(
+        program: @|lowered_program|::LoweredProgram,
+        root: |lowered_program|::ServiceClosure,
+        index: u64
+    )
+        crashes? Trap
+        requires index <= 40
+        terminates by 40u64 - index
+    {
+        match index == 40 {
+            true -> {},
+            false -> {
+                let caller: u64 = |lowered_program|::service_row_base(@program.reach, 0) +| index;
+                let leaf: u64 = |lowered_program|::service_row_base(@program.reach, 1) +| index;
+                let pool: @[u64] = |lowered_program|::service_row_symbols_slice(@program.reach);
+                |support|::require_ok(caller < pool.length && pool[caller] == index + 2);
+                |support|::require_ok(leaf < pool.length && pool[leaf] == index + 2);
+                let symbols: @[u64] = |lowered_program|::service_closure_symbols(program, root);
+                |support|::require_ok(index < symbols.length && symbols[index] == index + 2);
+                check_symbols(program, root, index + 1)
+            }
+        };
+    }
+}

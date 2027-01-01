@@ -41,7 +41,7 @@ public machine test_retired_generic_bound_paths()
     |source_graph|::source_graph_parse_module_text(
         @mutable graph,
         @mutable retired,
-        "source/subsystems/compiler/source-to-psi/header.omg",
+        "source/subsystems/compiler/source-to-chi/header.omg",
         "data Header { has_conformance_bounds: bool8; }"
     );
     |source_graph|::source_graph_release(move graph);
@@ -159,7 +159,7 @@ machine test_static_tables(
         "simd/simd.omg"
     );
     let rule_matched: bool8 = hardware_denied && |subsystems_rules|::find_subsystem_rule_index("source/subsystems/compiler/facade/mod.omg") == 0i64
-        && |subsystems_rules|::is_build_only_registration("source/subsystems/compiler/source-to-psi/build.omg", "source/subsystems/compiler/psi/artifact/wire");
+        && |subsystems_rules|::is_build_only_registration("source/subsystems/compiler/source-to-chi/build.omg", "source/subsystems/compiler/psi/artifact/wire");
     let source_stage_matched: bool8 = match |linear_pipeline|::source_stage_number("source-rust/subsystems/compiler/source-to-chi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees") {
         |support|::IndexLookup::Found { index } -> index == 3u64,
         |support|::IndexLookup::Missing -> false
@@ -175,11 +175,11 @@ machine test_static_tables(
         "source-rust/subsystems/compiler/source-to-chi/pipeline/00_ingest/00_source-files-to-tokens"
     );
     let source_edge_matched: bool8 = !|source_pipeline|::forbidden_stage_edge(
-        "source/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/build.omg",
-        "source/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/tokens.omg"
+        "source/subsystems/compiler/source-to-chi/pipeline/00_ingest/00_source-files-to-tokens/build.omg",
+        "source/subsystems/compiler/source-to-chi/pipeline/00_ingest/00_source-files-to-tokens/tokens.omg"
     ) && |source_pipeline|::forbidden_stage_edge(
-        "source/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/build.omg",
-        "source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees"
+        "source/subsystems/compiler/source-to-chi/pipeline/00_ingest/00_source-files-to-tokens/build.omg",
+        "source/subsystems/compiler/source-to-chi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees"
     );
     let stage_directories: bool8 = |source_pipeline|::aligned_bucket_allows(11, "constants") && |source_pipeline|::aligned_bucket_allows(11, "lookup")
         && |source_pipeline|::aligned_bucket_allows(11, "prelude") && |source_pipeline|::aligned_bucket_allows(11, "resolve") && |source_pipeline|::aligned_bucket_allows(
@@ -1202,15 +1202,15 @@ public machine stage_representation_boundaries_lock_source_and_native_stages()
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    let stage06: @[u8] = "source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/check.omg";
-    let stage07: @[u8] = "source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/publish.omg";
+    let stage06: @[u8] = "source/subsystems/compiler/chi-to-psi/pipeline/01_check/01_lowered-program-to-checked-program/check.omg";
+    let stage07: @[u8] = "source/subsystems/compiler/chi-to-psi/pipeline/02_publish/02_checked-program-to-psi/publish.omg";
     let native_stage02: @[u8] = "source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/opt.omg";
     let native_stage04: @[u8] = "source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/emit.omg";
 
-    let forbidden_syntax_trees: @[u8] = "source/subsystems/compiler/source-to-psi/representations/syntax-trees";
-    let forbidden_symbol_table: @[u8] = "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table";
-    let forbidden_typed_trees: @[u8] = "source/subsystems/compiler/source-to-psi/representations/typed-trees/type_records/type_system_indices";
-    let forbidden_tokens: @[u8] = "source/subsystems/compiler/source-to-psi/representations/tokens";
+    let forbidden_syntax_trees: @[u8] = "source/subsystems/compiler/source-to-chi/representations/syntax-trees";
+    let forbidden_symbol_table: @[u8] = "source/subsystems/compiler/source-to-chi/representations/symbol-resolved-trees/symbol-table";
+    let forbidden_typed_trees: @[u8] = "source/subsystems/compiler/source-to-chi/representations/typed-trees/type_records/type_system_indices";
+    let forbidden_tokens: @[u8] = "source/subsystems/compiler/source-to-chi/representations/tokens";
 
     mutable source_violations: |text_list|::TextList = |text_list|::text_list_create();
     |source_pipeline|::check_package_import(stage06, 1u64, forbidden_syntax_trees, @mutable source_violations);

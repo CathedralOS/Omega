@@ -50,7 +50,7 @@ public machine bridge_suite_at(
         1u64 ->
             OmegaCompareSuite {
                 label: "optimizer-integer-publication",
-                build_path: "source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/build.omg",
+                build_path: "source/subsystems/compiler/chi-to-psi/pipeline/02_publish/02_checked-program-to-psi/build.omg",
                 primary_group: "PublishCanonicalPsiartTests::integer_evidence",
                 secondary_group: "",
                 filter_group: true

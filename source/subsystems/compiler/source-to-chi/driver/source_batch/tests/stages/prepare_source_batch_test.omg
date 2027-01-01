@@ -1,0 +1,2742 @@
+use driver/source_batch/tests/envelope_test_helpers.omg;
+use driver/source_batch/tests/test_helpers.omg;
+use driver/source_batch/tests/page_rows.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {omega}/language/core/collections/slice.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use driver/source_batch/support/adapter_requests.omg as adapters;
+use driver/source_batch/support/packed_syntax.omg as packed;
+use {omega}/language/core/memory/layout.omg;
+use {prepared_typed_trees_to_chi}/lower/lower_syntax.omg as stage05;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
+use source_to_chi_envelope.omg as envelope;
+use {compiler_foundation}/semantic-records/storage/record_layouts.omg as plans;
+use {compiler_foundation}/semantic-records/proofs/declaration_contracts.omg as catalog;
+use source-syntax/source_syntax.omg as syntax;
+use driver/source_batch/stages/type_source_batch.omg as type_batch;
+use driver/source_batch/stages/prepare_source_batch.omg as prepare;
+use {source_to_psi_compile_time_invocations}/refusals.omg as cti_refusals;
+use {source_to_psi_compile_time_invocations}/side_table/calls.omg as cti_calls;
+use {source_to_psi_compile_time_invocations}/side_table/constants.omg as cti_constants;
+use {source_to_psi_compile_time_invocations}/side_table/domain_access_plans.omg as cti_domain_plans;
+use {source_to_psi_compile_time_invocations}/side_table/side_table.omg as cti_side_table;
+use driver/source_batch/stages/prepare_record_layouts.omg as record_layout_prep;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {prepared_source}/prepared_syntax_side_table.omg as prepared_table;
+use {source_admission}/custody.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
+use {symbol_table}/source_selection.omg as sources;
+use driver/source_batch/stages/parse_source_batch.omg as batch;
+use driver/source_batch/stages/resolve_source_batch.omg as resolve_batch;
+use {syntax_trees_text}/names/machine_declarations.omg as machines;
+use {syntax_trees_text}/storage/relocation.omg;
+use {syntax_trees_text}/expressions/values.omg as expressions;
+
+public trait PrepareSourceBatchTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_forward_initializers_share_one_evaluation_of_their_common_input()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "machine read() -> u8 { result } const result = subtotal + increment; const subtotal = increment; const increment = 2u8 + 3;";
+    mutable parsed: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    |test_helpers|::parse_through_prepare_single(source, @mutable parsed, @mutable resolved, @mutable typed, @mutable prepared);
+    |test_helpers|::require_true(prepared.metrics.const_folded_count == 3);
+    |test_helpers|::require_true(|prepared_table|::expr_const_get(@prepared, 0).kind == |prepared_table|::CONST_UINT);
+    |test_helpers|::require_true(|prepared_table|::expr_const_get(@prepared, 0).u64_val == 10);
+    |syntax|::parsed_text_release(move parsed);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+
+    |types|::typed_syntax_side_table_release(move typed);
+
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+}
+
+public machine test_adapter_uses_its_own_declaration_page()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "machine first() {}trait Cases { machine test() crashes? Trap; } data Action = machine() crashes? Trap; machine wrap<const Test: Action>() crashes? Trap { Test(); } machine second() satisfies Cases::test crashes? Trap {}";
+    let files: [|custody|::SourceFile; 2] = [
+        |test_helpers|::source_file_span(0, 0, 18),
+        |test_helpers|::source_file_span(1, 18, 201)
+    ];
+    mutable pages: |packed|::Block = |test_helpers|::open_packed_block();
+    mutable pages_entry: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable output: |type_batch|::TypedBatch = |test_helpers|::open_typed_batch();
+    |test_helpers|::parse_selected_entry(@files[..], bytes, 5u32, @mutable pages, @mutable pages_entry);
+    |test_helpers|::require_true(|resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    |test_helpers|::expect_type_with_entry(
+        @bytes[..18],
+        @pages_entry.roots,
+        @bindings[0],
+        bytes,
+        @pages,
+        @bindings[1..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable output
+    );
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    mutable facts: |prepare|::PreparedBatch = |test_helpers|::open_prepared_batch();
+    let adapter: u32 = |resolve_batch|::symbol_at(@symbols, bindings[1].root_syms, 2);
+    let test: u32 = |resolve_batch|::symbol_at(@symbols, bindings[1].root_syms, 3);
+    |test_helpers|::require_true(adapter != 0);
+    |test_helpers|::require_true(test != 0);
+    |test_helpers|::require_true(|resolve_batch|::symbol_at(@symbols, bindings[0].root_syms, 0) != 0);
+    let selected: [|adapters|::Request; 1] = [|adapters|::Request { adapter: adapter, test: test }];
+    |test_helpers|::require_true(|prepare|::prepare_with_adapters(
+        @pages_entry.roots,
+        @bindings[0],
+        |packed|::tail(|packed|::view(@pages)),
+        @bindings[1..],
+        @output,
+        @mutable symbols,
+        @mutable typed,
+        @mutable prepared,
+        @mutable facts,
+        @selected[..]
+    ) in |prepare|::ModuleResult::Complete);
+    |test_helpers|::require_true(prepared.expressions_empty);
+    |test_helpers|::require_true(|adapters|::specialization(@prepared, adapter, test) != 0);
+    let mixed: [|adapters|::Request; 1] = [|adapters|::Request { adapter: adapter, test: |resolve_batch|::symbol_at(@symbols, bindings[0].root_syms, 0) }];
+    |test_helpers|::require_true(|prepare|::prepare_with_adapters(
+        @pages_entry.roots,
+        @bindings[0],
+        |packed|::tail(|packed|::view(@pages)),
+        @bindings[1..],
+        @output,
+        @mutable symbols,
+        @mutable typed,
+        @mutable prepared,
+        @mutable facts,
+        @mixed[..]
+    ) in |prepare|::ModuleResult::Refused);
+    |test_helpers|::require_true(!prepared.expressions_empty);
+    |prepare|::release_batch(move facts);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+
+    |type_batch|::release_batch(move output);
+    |types|::typed_syntax_side_table_release(move typed);
+
+    |resolved_table|::resolved_syntax_side_table_release(move symbols);
+
+    |syntax|::parsed_text_release(move pages_entry);
+
+    |packed|::block_release(move pages);
+}
+
+machine prepare_constant_pair(
+    bytes: @[u8],
+    split: u64,
+    roots: @mutable [u32; 3],
+    bindings: @mutable [|resolve_batch|::ResolvedPage],
+    prepared: @mutable |prepared_table|::PreparedSyntaxSideTable,
+    facts: @mutable |prepare|::PreparedBatch
+) -> |prepare|::ModuleResult
+    requires split <= bytes.length && bindings.length == 2
+    crashes? Trap
+{
+    let files: [|custody|::SourceFile; 2] = [
+        |test_helpers|::source_file_span(0, 0, split),
+        |test_helpers|::source_file_span(1, split, bytes.length - split)
+    ];
+    mutable pages: |packed|::Block = |test_helpers|::open_packed_block();
+    mutable pages_entry: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable output: |type_batch|::TypedBatch = |test_helpers|::open_typed_batch();
+    |test_helpers|::parse_selected_entry(@files[..], bytes, 5u32, @mutable pages, @mutable pages_entry);
+    |test_helpers|::require_true(|resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), bindings, @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    |test_helpers|::expect_type_with_entry(
+        @bytes[..split],
+        @pages_entry.roots,
+        @bindings[0],
+        bytes,
+        @pages,
+        @bindings[1..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable output
+    );
+    roots[0] = |resolve_batch|::symbol_at(@symbols, bindings[0].root_syms, 0);
+    roots[1] = |resolve_batch|::symbol_at(@symbols, bindings[0].root_syms, 1);
+    roots[2] = |resolve_batch|::symbol_at(@symbols, bindings[1].root_syms, 0);
+    let _wrap_res_typed: |prepare|::ModuleResult = |prepare|::prepare_with_entry(
+        @pages_entry.roots,
+        @bindings[0],
+        |packed|::tail(|packed|::view(@pages)),
+        @bindings[1..],
+        @output,
+        @mutable symbols,
+        @mutable typed,
+        prepared,
+        facts
+    );
+    |type_batch|::release_batch(move output);
+    |types|::typed_syntax_side_table_release(move typed);
+    |resolved_table|::resolved_syntax_side_table_release(move symbols);
+    |syntax|::parsed_text_release(move pages_entry);
+    |packed|::block_release(move pages);
+    _wrap_res_typed
+}
+
+// The entry file owns 807 declarations. Both pages reference its final
+// constant, so dropping the tail breaks resolution, typing or preparation.
+public machine test_root_symbols_grow_across_pages()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    let first: @[u8] = "const HEAD: u32 = LAST; ";
+    let item: @[u8] = "data D000 {} ";
+    let last: @[u8] = "const LAST: u32 = 42u32; ";
+    let other: @[u8] = "const COPY: u32 = LAST;";
+    mutable bytes: [u8; 11000];
+    |test_helpers|::require_true(|slice|::copy_range::<u8>(first, @mutable bytes[..], 0, 0, first.length));
+    let end: u64 = declarations(@mutable bytes[..], item, first.length, 0);
+    |test_helpers|::require_true(|slice|::copy_range::<u8>(last, @mutable bytes[..], 0, end, last.length));
+    let split: u64 = end +| last.length;
+    |test_helpers|::require_true(|slice|::copy_range::<u8>(other, @mutable bytes[..], 0, split, other.length));
+    let used: u64 = split +| other.length;
+    |test_helpers|::require_true(used <= bytes.length);
+    let input: @[u8] = @bytes[..used];
+    |test_helpers|::require_true(split <= input.length);
+    mutable roots: [u32; 3];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable facts: |prepare|::PreparedBatch = |test_helpers|::open_prepared_batch();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    |test_helpers|::require_true(prepare_constant_pair(input, split, @mutable roots, @mutable bindings[..], @mutable prepared, @mutable facts) in |prepare|::ModuleResult::Complete);
+    |test_helpers|::require_true(bindings[0].root_syms.length == 807);
+    |test_helpers|::require_true(|prepared_table|::get_sym_const(@prepared, roots[0]).u64_val == 42);
+    |test_helpers|::require_true(|prepared_table|::get_sym_const(@prepared, roots[2]).u64_val == 42);
+    |prepare|::release_batch(move facts);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+
+    machine declarations(
+        bytes: @mutable [u8],
+        item: @[u8],
+        start: u64,
+        index: u64
+    ) -> u64
+        requires index <= 805
+        terminates by 805 - index
+        crashes? Trap
+    {
+        let outcome: u64 = match index == 805 {
+            true -> start,
+            false -> {
+                |test_helpers|::require_true(|slice|::copy_range::<u8>(item, bytes, 0, start, item.length));
+                |test_helpers|::require_true(start <= bytes.length);
+                let row: @mutable [u8] = @mutable bytes[start..];
+                |test_helpers|::require_true(row.length >= 9);
+                row[6] = (48 + index / 100) as u8;
+                row[7] = (48 + index / 10 % 10) as u8;
+                row[8] = (48 + index % 10) as u8;
+                declarations(bytes, item, start +| item.length, index + 1)
+            }
+        };
+        outcome
+    }
+}
+
+public machine test_constants_cross_pages_in_both_directions()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "const TOTAL: u8 = OFFSET + COUNT; const COUNT: u8 = KW_COUNT; const OFFSET: u8 = 5u8; machine read() -> u8 { TOTAL }const KW_COUNT: u8 = OFFSET + 23u8;";
+    mutable roots: [u32; 3];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    mutable facts: |prepare|::PreparedBatch = |test_helpers|::open_prepared_batch();
+    let result: |prepare|::ModuleResult = prepare_constant_pair(bytes, 116, @mutable roots, @mutable bindings[..], @mutable prepared, @mutable facts);
+    |test_helpers|::require_true(result in |prepare|::ModuleResult::Complete);
+    |test_helpers|::require_true(prepared.metrics.const_folded_count == 4);
+    |test_helpers|::require_true(|prepared_table|::get_sym_const(@prepared, roots[0]).u64_val == 33);
+    |test_helpers|::require_true(|prepared_table|::get_sym_const(@prepared, roots[1]).u64_val == 28);
+    |test_helpers|::require_true(|prepared_table|::get_sym_const(@prepared, roots[2]).u64_val == 28);
+    let first_page: |prepare|::PreparedPage = |prepare|::page_at(@facts, 0);
+    let other_page: |prepare|::PreparedPage = |prepare|::page_at(@facts, 1);
+    |test_helpers|::require_true(first_page.valid && other_page.valid);
+    |test_helpers|::require_true(|page_rows|::at::<|prepared_table|::ConstValue>(first_page.expr_const, 0).u64_val == 5);
+    |test_helpers|::require_true(|page_rows|::at::<|prepared_table|::ConstValue>(first_page.expr_const, 1).u64_val == 28);
+    |test_helpers|::require_true(|page_rows|::at::<|prepared_table|::ConstValue>(other_page.expr_const, 0).u64_val == 5);
+    |prepare|::release_batch(move facts);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+}
+
+public machine test_constant_retry_keeps_the_prepared_call()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "const TOTAL: u8 = helper() + INPUT;const INPUT: u8 = 1u8; machine helper() -> u8 { 2u8 }";
+    mutable roots: [u32; 3];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    mutable facts: |prepare|::PreparedBatch = |test_helpers|::open_prepared_batch();
+    let result: |prepare|::ModuleResult = prepare_constant_pair(bytes, 35, @mutable roots, @mutable bindings[..], @mutable prepared, @mutable facts);
+    |test_helpers|::require_true(result in |prepare|::ModuleResult::Complete);
+    |test_helpers|::require_true(prepared.metrics.const_folded_count == 1);
+    |test_helpers|::require_true(|prepared_table|::get_sym_const(@prepared, roots[0]).kind == |prepared_table|::CONST_DEFERRED_CALL);
+    |test_helpers|::require_true(prepared.metrics.call_sites_bound_count == 1);
+    |prepare|::release_batch(move facts);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+}
+
+public machine test_constant_retry_preserves_overflow()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "const A: u8 = B + 1u8;const B: u8 = 255u8;";
+    mutable roots: [u32; 3];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    mutable facts: |prepare|::PreparedBatch = |test_helpers|::open_prepared_batch();
+    let result: |prepare|::ModuleResult = prepare_constant_pair(bytes, 22, @mutable roots, @mutable bindings[..], @mutable prepared, @mutable facts);
+    match result {
+        |prepare|::ModuleResult::Refused { source_id, refusal } ->
+            |test_helpers|::require_true(source_id == 0 && refusal.kind == |prepared_table|::PREP_REFUSAL_CONST_OVERFLOW),
+        _ -> {
+            crash Trap;
+        }
+    };
+    |prepare|::release_batch(move facts);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+}
+
+public machine test_i128_const_accepts_u64_range_positive_values_twins()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    let ok_bytes: @[u8] = "const BIAS: i128 = 9223372036854775808i128; const UMAX: i128 = 18446744073709551615i128;machine main() {}";
+    mutable roots: [u32; 3];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    mutable facts: |prepare|::PreparedBatch = |test_helpers|::open_prepared_batch();
+    let ok_result: |prepare|::ModuleResult = prepare_constant_pair(ok_bytes, 88, @mutable roots, @mutable bindings[..], @mutable prepared, @mutable facts);
+    |test_helpers|::require_true(ok_result in |prepare|::ModuleResult::Complete);
+    |test_helpers|::require_true(|prepared_table|::get_sym_const(@prepared, roots[0]).u64_val == 9223372036854775808u64);
+    |test_helpers|::require_true(|prepared_table|::get_sym_const(@prepared, roots[1]).u64_val == 18446744073709551615u64);
+
+    // Negative twin: 2^63 still overflows an i64 constant.
+    let bad_bytes: @[u8] = "const BAD: i64 = 9223372036854775808i64;machine main() {}";
+    let bad_result: |prepare|::ModuleResult = prepare_constant_pair(bad_bytes, 40, @mutable roots, @mutable bindings[..], @mutable prepared, @mutable facts);
+    match bad_result {
+        |prepare|::ModuleResult::Refused { source_id, refusal } ->
+            |test_helpers|::require_true(source_id == 0 && refusal.kind == |prepared_table|::PREP_REFUSAL_CONST_OVERFLOW),
+        _ -> {
+            crash Trap;
+        }
+    };
+    |prepare|::release_batch(move facts);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+}
+
+public machine test_prepare_calls_across_pages()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "const A: u64 = 3u64; machine f() -> u64 { g() }const B: u64 = 7u64; machine g() -> u64 { h() } machine h() -> u64 { 9u64 }";
+    let files: [|custody|::SourceFile; 2] = [
+        |test_helpers|::source_file_span(0, 0, 47),
+        |test_helpers|::source_file_span(1, 47, 75)
+    ];
+    mutable pages: |packed|::Block = |test_helpers|::open_packed_block();
+    mutable pages_entry: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable output: |type_batch|::TypedBatch = |test_helpers|::open_typed_batch();
+    |test_helpers|::parse_selected_entry(@files[..], bytes, 5u32, @mutable pages, @mutable pages_entry);
+    |test_helpers|::require_true(|resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    |test_helpers|::expect_type_with_entry(
+        @bytes[..47],
+        @pages_entry.roots,
+        @bindings[0],
+        bytes,
+        @pages,
+        @bindings[1..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable output
+    );
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    mutable facts: |prepare|::PreparedBatch = |test_helpers|::open_prepared_batch();
+    let ranges_5: @mutable [|type_batch|::TypedRange] = |dynamic_buffer|::as_mut_slice::<|type_batch|::TypedRange>(@mutable output.ranges);
+    |test_helpers|::require_true(ranges_5.length == 2);
+    ranges_5[1].generation = 5;
+    |test_helpers|::require_true(|prepare|::prepare_with_entry(
+        @pages_entry.roots,
+        @bindings[0],
+        |packed|::tail(|packed|::view(@pages)),
+        @bindings[1..],
+        @output,
+        @mutable symbols,
+        @mutable typed,
+        @mutable prepared,
+        @mutable facts
+    ) in |prepare|::ModuleResult::InvalidPage);
+    |test_helpers|::require_true(|resolved_table|::expr_syms_get(@symbols, 0) == |resolved_table|::SYMBOL_NONE);
+    |test_helpers|::require_true(|types|::expr_types_get(@typed, 0) == |types|::TYPE_NONE);
+    let ranges_6: @mutable [|type_batch|::TypedRange] = |dynamic_buffer|::as_mut_slice::<|type_batch|::TypedRange>(@mutable output.ranges);
+    |test_helpers|::require_true(ranges_6.length == 2);
+    ranges_6[1].generation = 6;
+    |test_helpers|::expect_prepare_with_entry(
+        @pages_entry.roots,
+        @bindings[0],
+        @pages,
+        @bindings[1..],
+        @output,
+        @mutable symbols,
+        @mutable typed,
+        @mutable prepared,
+        @mutable facts
+    );
+    let first_page: |prepare|::PreparedPage = |prepare|::page_at(@facts, 0);
+    let other_page: |prepare|::PreparedPage = |prepare|::page_at(@facts, 1);
+    |test_helpers|::require_true(first_page.valid && other_page.valid);
+    |test_helpers|::require_true(first_page.generation == 5);
+    |test_helpers|::require_true(other_page.generation == 6);
+    |test_helpers|::require_true(first_page.source_id == 0);
+    |test_helpers|::require_true(other_page.source_id == 1);
+    |test_helpers|::require_true(|page_rows|::at::<|prepared_table|::ConstValue>(first_page.expr_const, 0).u64_val == 3);
+    |test_helpers|::require_true(|page_rows|::at::<|prepared_table|::ConstValue>(other_page.expr_const, 0).u64_val == 7);
+    let group: u32 = |prepared_table|::find_monomorphic_spec(@prepared.specs, |resolve_batch|::symbol_at(@symbols, bindings[1].root_syms, 1));
+    let handle: u32 = |prepared_table|::find_monomorphic_spec(@prepared.specs, |resolve_batch|::symbol_at(@symbols, bindings[1].root_syms, 2));
+    |test_helpers|::require_true(group != 0);
+    |test_helpers|::require_true(handle != 0);
+    |test_helpers|::require_true(group != handle);
+    |test_helpers|::require_true(calls(@first_page, group, 0));
+    |test_helpers|::require_true(calls(@other_page, handle, 0));
+    |test_helpers|::require_true(!calls(@first_page, handle, 0));
+    |test_helpers|::require_true(!calls(@other_page, group, 0));
+    |test_helpers|::require_true(|resolved_table|::expr_syms_get(@symbols, 0) == |resolved_table|::SYMBOL_NONE);
+    |test_helpers|::require_true(|types|::expr_types_get(@typed, 0) == |types|::TYPE_NONE);
+    |test_helpers|::require_true(|prepared_table|::expr_const_get(@prepared, 0).kind == |prepared_table|::CONST_NONE);
+
+    |prepare|::release_batch(move facts);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+
+    |type_batch|::release_batch(move output);
+    |types|::typed_syntax_side_table_release(move typed);
+
+    |resolved_table|::resolved_syntax_side_table_release(move symbols);
+
+    |syntax|::parsed_text_release(move pages_entry);
+
+    |packed|::block_release(move pages);
+
+    machine calls(
+        page: @|prepare|::PreparedPage,
+        spec: u32,
+        index: u64
+    ) -> bool8
+        requires index <= page.calls.length
+        terminates by page.calls.length - index
+    {
+        let outcome: bool8 = match index < page.calls.length {
+            false -> false,
+            true ->
+                match |prepared_table|::machine_spec(page.calls[index]) == spec {
+                    true -> true,
+                    false -> calls(page, spec, index + 1)
+                }
+        };
+        outcome
+    }
+}
+
+public machine test_prepare_machine_preconditions_on_their_own_pages()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "machine f(x: u64) requires x <= 10u64 + 1u64 requires x in AtMost::<11> {}machine g(x: u64) requires x <= 20u64 + 2u64 {} domain<const Bound: u64> u64::AtMost<Bound>;";
+    let files: [|custody|::SourceFile; 2] = [
+        |test_helpers|::source_file_span(0, 0, 74),
+        |test_helpers|::source_file_span(1, 74, 92)
+    ];
+    mutable pages: |packed|::Block = |test_helpers|::open_packed_block();
+    mutable pages_entry: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable output: |type_batch|::TypedBatch = |test_helpers|::open_typed_batch();
+    |test_helpers|::parse_selected_entry(@files[..], bytes, 5u32, @mutable pages, @mutable pages_entry);
+    |test_helpers|::require_true(|resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    |test_helpers|::expect_type_with_entry(
+        @bytes[..74],
+        @pages_entry.roots,
+        @bindings[0],
+        bytes,
+        @pages,
+        @bindings[1..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable output
+    );
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    mutable facts: |prepare|::PreparedBatch = |test_helpers|::open_prepared_batch();
+    let typed_entry: |type_batch|::TypedPage = |type_batch|::page_at(@output, 0);
+    let typed_import: |type_batch|::TypedPage = |type_batch|::page_at(@output, 1);
+    |test_helpers|::require_true(typed_entry.valid && typed_import.valid);
+    |test_helpers|::require_true(|page_rows|::at::<|relocation|::PageHandleSpan>(typed_entry.fact_indices, 1).count == 1);
+    |test_helpers|::require_true(|page_rows|::at::<|relocation|::PageHandleSpan>(typed_entry.fact_indices, 1).start.generation == 5);
+    |test_helpers|::require_true(|page_rows|::at::<|relocation|::PageHandleSpan>(typed_import.fact_indices, 1).count == 0);
+    |test_helpers|::require_true(|types|::fact_indices_get(@typed, 1).count == 0);
+    |test_helpers|::expect_prepare_with_entry(
+        @pages_entry.roots,
+        @bindings[0],
+        @pages,
+        @bindings[1..],
+        @output,
+        @mutable symbols,
+        @mutable typed,
+        @mutable prepared,
+        @mutable facts
+    );
+    let first_page: |prepare|::PreparedPage = |prepare|::page_at(@facts, 0);
+    let other_page: |prepare|::PreparedPage = |prepare|::page_at(@facts, 1);
+    |test_helpers|::require_true(first_page.valid && other_page.valid);
+    |test_helpers|::require_true(|page_rows|::at::<|prepared_table|::ConstValue>(first_page.expr_const, 3).kind == |prepared_table|::CONST_UINT);
+    |test_helpers|::require_true(|page_rows|::at::<|prepared_table|::ConstValue>(first_page.expr_const, 3).u64_val == 11);
+    |test_helpers|::require_true(|page_rows|::at::<|prepared_table|::ConstValue>(other_page.expr_const, 3).kind == |prepared_table|::CONST_UINT);
+    |test_helpers|::require_true(|page_rows|::at::<|prepared_table|::ConstValue>(other_page.expr_const, 3).u64_val == 22);
+    |test_helpers|::require_true(|types|::fact_indices_get(@typed, 1).count == 0);
+    |test_helpers|::require_true(|prepared_table|::expr_const_get(@prepared, 3).kind == |prepared_table|::CONST_NONE);
+    |prepare|::release_batch(move facts);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+
+    |type_batch|::release_batch(move output);
+    |types|::typed_syntax_side_table_release(move typed);
+
+    |resolved_table|::resolved_syntax_side_table_release(move symbols);
+
+    |syntax|::parsed_text_release(move pages_entry);
+
+    |packed|::block_release(move pages);
+}
+
+public machine test_default_domain_fields_and_subject_are_local_to_the_declaration()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    // Each predicate needs fields declared later in the file.
+    let source: @[u8] = "data Outer [copy] requires self.middle.cell.value <= 20 { middle: Middle; } data Middle [copy] requires cell.value <= 60 { cell: Cell; } data Cell [copy] { value: i32; }";
+    mutable parsed: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    |test_helpers|::parse_resolve_and_type_single(source, @mutable parsed, @mutable resolved, @mutable typed);
+    |test_helpers|::require_true(|types|::fact_values_get(@typed, 0).arena_index != 0);
+    |test_helpers|::require_true(|types|::fact_values_get(@typed, 1).arena_index != 0);
+
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    |prepare|::prepare_typed_file(@parsed.roots, @resolved, @mutable typed, @mutable prepared);
+    |test_helpers|::require_true(|prepared_table|::is_ok(@prepared));
+
+    let impossible: @[u8] = "data Never requires false {}";
+    |test_helpers|::parse_through_prepare_single(impossible, @mutable parsed, @mutable resolved, @mutable typed, @mutable prepared);
+    |test_helpers|::require_true(|prepared_table|::expr_const_get(@prepared, 0).kind == |prepared_table|::CONST_BOOL);
+    |test_helpers|::require_true(!|prepared_table|::expr_const_get(@prepared, 0).bool_val);
+
+    let non_bool: @[u8] = "data Limit requires self.value { value: u64; }";
+    |test_helpers|::parse_and_resolve_single(non_bool, @mutable parsed, @mutable resolved);
+    |type_batch|::type_resolved_file(non_bool, @parsed.roots, @resolved, @mutable typed);
+    |test_helpers|::require_true(typed.refusal.kind == |types|::TYPE_REFUSAL_NON_BOOL_CONDITION);
+    |test_helpers|::require_true(typed.refusal.found_type == |types|::TYPE_U64);
+
+    let missing: @[u8] = "data Limit requires ready { ready: bool8; } data Other requires ready { value: u64; }";
+    |test_helpers|::require_true(|syntax|::parse_text(missing, @mutable parsed) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(missing, @parsed.roots, @mutable resolved);
+    |test_helpers|::require_true(resolved.refusal.kind == |resolved_table|::REFUSAL_UNDECLARED_IDENTIFIER);
+    |syntax|::parsed_text_release(move parsed);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+
+    |types|::typed_syntax_side_table_release(move typed);
+
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+}
+
+public machine test_default_domain_subject_retains_generic_arguments()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "data Item<T> requires self.ready { value: T; ready: bool8; }";
+    mutable parsed: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    |test_helpers|::parse_resolve_and_type_single(source, @mutable parsed, @mutable resolved, @mutable typed);
+    let owner: u32 = |resolved_table|::find_child_by_decl_and_kind(@resolved, |resolved_table|::ROOT_SYMBOL, 0, |resolved_table|::KIND_DATA);
+    let receiver: u32 = |resolved_table|::find_child_by_decl_and_kind(@resolved, owner, 0, |resolved_table|::KIND_PARAMETER);
+    |test_helpers|::require_true(receiver > 0);
+    |test_helpers|::require_true((receiver as u64) <= typed.sym_types.length);
+    let subject: u32 = |types|::sym_types_get(@typed, (receiver - 1) as u64);
+    |test_helpers|::require_true(|types|::type_kind(@typed.pool, subject) == |types|::TY_KIND_GENERIC_INSTANCE);
+    |test_helpers|::require_true(|types|::type_data_a(@typed.pool, subject) == owner);
+    |test_helpers|::require_true(|types|::type_data_c(@typed.pool, subject) == 1);
+    |syntax|::parsed_text_release(move parsed);
+    |types|::typed_syntax_side_table_release(move typed);
+
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+}
+
+public machine test_requires_facts_bind_before_machine_locals()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "machine f(x: u64) requires x >= 10 && x <= 100 {} machine g(x: u64) requires x < 20 requires x > 0 {}";
+    mutable file: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    |test_helpers|::parse_and_resolve_single(source, @mutable file, @mutable symbols);
+    let first_value: u32 = |resolved_table|::lookup_name_id(@symbols.names, "x");
+    let left: u32 = |resolved_table|::lookup_lexical(
+        @symbols,
+        |resolved_table|::lookup_lexical(
+            @symbols,
+            |resolved_table|::ROOT_SYMBOL,
+            |resolved_table|::lookup_name_id(@symbols.names, "f"),
+            |resolved_table|::NS_VALUE
+        ),
+        first_value,
+        |resolved_table|::NS_VALUE
+    );
+    let right: u32 = |resolved_table|::lookup_lexical(
+        @symbols,
+        |resolved_table|::lookup_lexical(
+            @symbols,
+            |resolved_table|::ROOT_SYMBOL,
+            |resolved_table|::lookup_name_id(@symbols.names, "g"),
+            |resolved_table|::NS_VALUE
+        ),
+        first_value,
+        |resolved_table|::NS_VALUE
+    );
+    |test_helpers|::require_true(left != 0);
+    |test_helpers|::require_true(right != 0);
+    |test_helpers|::require_true(left != right);
+    |test_helpers|::require_true(|resolved_table|::expr_syms_get(@symbols, 0) == left);
+    |test_helpers|::require_true(|resolved_table|::expr_syms_get(@symbols, 3) == left);
+    |test_helpers|::require_true(|resolved_table|::expr_syms_get(@symbols, 7) == right);
+    |test_helpers|::require_true(|resolved_table|::expr_syms_get(@symbols, 10) == right);
+
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    |type_batch|::type_resolved_file(source, @file.roots, @symbols, @mutable typed);
+    |test_helpers|::require_true(|types|::is_ok(@typed));
+    |test_helpers|::require_true(|types|::expr_types_get(@typed, 0) == |types|::TYPE_U64);
+    |test_helpers|::require_true(|types|::expr_types_get(@typed, 6) == |types|::TYPE_BOOL);
+    |test_helpers|::require_true(|types|::fact_values_get(@typed, 0).arena_index == 7);
+    |test_helpers|::require_true(|types|::fact_values_get(@typed, 1).arena_index == 10);
+    |test_helpers|::require_true(|types|::fact_values_get(@typed, 2).arena_index == 13);
+
+    mutable updated_entry_0: |machines|::OperationalClause = |machines|::clause_items_get(@file.roots.clauses, 0);
+    updated_entry_0.facts.start.generation = 0;
+    |machines|::clause_items_set(@mutable file.roots.clauses, 0, updated_entry_0);
+    |resolve_batch|::resolve_parsed_file(source, @file.roots, @mutable symbols);
+    |test_helpers|::require_true(symbols.refusal.kind == |resolved_table|::REFUSAL_INVALID_HANDLE);
+    let later_source: @[u8] = "machine f() requires later > 0 { let later: u64 = 1; }";
+    |test_helpers|::require_true(|syntax|::parse_text(later_source, @mutable file) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(later_source, @file.roots, @mutable symbols);
+    |test_helpers|::require_true(symbols.refusal.kind == |resolved_table|::REFUSAL_UNDECLARED_IDENTIFIER);
+    file.roots.clauses.used = 0;
+    |resolve_batch|::resolve_parsed_file(later_source, @file.roots, @mutable symbols);
+    |test_helpers|::require_true(symbols.refusal.kind == |resolved_table|::REFUSAL_INVALID_HANDLE);
+
+    let invalid: @[u8] = "machine outer() { machine inner(x: u64) requires x {} }";
+    |test_helpers|::parse_and_resolve_single(invalid, @mutable file, @mutable symbols);
+    |type_batch|::type_resolved_file(invalid, @file.roots, @symbols, @mutable typed);
+    |test_helpers|::require_true(typed.refusal.kind == |types|::TYPE_REFUSAL_NON_BOOL_CONDITION);
+    |syntax|::parsed_text_release(move file);
+    |types|::typed_syntax_side_table_release(move typed);
+
+    |resolved_table|::resolved_syntax_side_table_release(move symbols);
+}
+
+public machine test_measure_fields_follow_their_source_page()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    // Only the second file defines the first subject's field.
+    let bytes: @[u8] = "measure Counter::Rank(c: Counter) -> u64 { c.value }data Counter { value: u64; } measure Other(x: bool8) -> bool8 { x }";
+    let files: [|custody|::SourceFile; 2] = [
+        |test_helpers|::source_file_span(0, 0, 52),
+        |test_helpers|::source_file_span(1, 52, 67)
+    ];
+    mutable pages: |packed|::Block = |test_helpers|::open_packed_block();
+    mutable pages_entry: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable output: |type_batch|::TypedBatch = |test_helpers|::open_typed_batch();
+    |test_helpers|::parse_selected_entry(@files[..], bytes, 5u32, @mutable pages, @mutable pages_entry);
+    |test_helpers|::require_true(|resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    |test_helpers|::expect_type_with_entry(
+        @bytes[..52],
+        @pages_entry.roots,
+        @bindings[0],
+        bytes,
+        @pages,
+        @bindings[1..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable output
+    );
+    let field: u32 = |resolved_table|::find_child_by_name_and_kind(
+        @symbols,
+        |resolve_batch|::symbol_at(@symbols, bindings[1].root_syms, 0),
+        |resolved_table|::lookup_name_id(@symbols.names, "value"),
+        |resolved_table|::KIND_FIELD
+    );
+    |test_helpers|::require_true(field != 0);
+    let typed_entry: |type_batch|::TypedPage = |type_batch|::page_at(@output, 0);
+    let typed_import: |type_batch|::TypedPage = |type_batch|::page_at(@output, 1);
+    |test_helpers|::require_true(typed_entry.valid && typed_import.valid);
+    |test_helpers|::require_true(|page_rows|::at::<u32>(typed_entry.member_fields, 1) == field);
+    |test_helpers|::require_true(|page_rows|::at::<u32>(typed_entry.expr_types, 1) == |types|::TYPE_U64);
+    |test_helpers|::require_true(|page_rows|::at::<u32>(typed_import.expr_types, 0) == |types|::find_boolean(@typed.pool, 8));
+    |test_helpers|::require_true(|page_rows|::at::<u32>(typed_import.member_fields, 1) == 0);
+    |test_helpers|::require_true(|types|::member_fields_get(@typed, 1) == 0);
+    |type_batch|::load_page(@typed_entry, @mutable typed);
+    |test_helpers|::require_true(|types|::member_fields_get(@typed, 1) == field);
+    |type_batch|::load_page(@typed_import, @mutable typed);
+    |test_helpers|::require_true(|types|::member_fields_get(@typed, 1) == 0);
+
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    mutable facts: |prepare|::PreparedBatch = |test_helpers|::open_prepared_batch();
+    match |prepare|::prepare_with_entry(
+            @pages_entry.roots,
+            @bindings[0],
+            |packed|::tail(|packed|::view(@pages)),
+            @bindings[1..],
+            @output,
+            @mutable symbols,
+            @mutable typed,
+            @mutable prepared,
+            @mutable facts
+        ) {
+        |prepare|::ModuleResult::Refused { source_id, refusal } ->
+            |test_helpers|::require_true(source_id == 0 && refusal.span_start == 17 && refusal.kind == |prepared_table|::PREP_REFUSAL_UNSUPPORTED_MEASURE
+                && refusal.related_symbol == |resolve_batch|::symbol_at(@symbols, bindings[0].root_syms, 0)),
+        _ -> {
+            crash Trap;
+        }
+    };
+    |test_helpers|::require_true(prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_UNSUPPORTED_MEASURE);
+    |test_helpers|::require_true(prepared.refusal.related_symbol == |resolve_batch|::symbol_at(@symbols, bindings[0].root_syms, 0));
+    |test_helpers|::require_true(prepared.refusal.span_end == 21);
+    |prepare|::release_batch(move facts);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+
+    |type_batch|::release_batch(move output);
+    |types|::typed_syntax_side_table_release(move typed);
+
+    |resolved_table|::resolved_syntax_side_table_release(move symbols);
+
+    |syntax|::parsed_text_release(move pages_entry);
+
+    |packed|::block_release(move pages);
+}
+
+// A lexicographic measure names projections rather than an expression
+// body. Typing retains its signature before preparation checks support.
+public machine test_lexicographic_measure_reaches_preparation()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "measure Counter::Order lexicographic { value }";
+    mutable file: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    |test_helpers|::parse_and_resolve_single(source, @mutable file, @mutable symbols);
+    let name: u32 = |resolved_table|::lookup_name_id(@symbols.names, "Counter::Order");
+    let owner: u32 = |resolved_table|::lookup_lexical(@symbols, |resolved_table|::ROOT_SYMBOL, name, |resolved_table|::NS_MEASURE);
+    |type_batch|::type_resolved_file(source, @file.roots, @symbols, @mutable typed);
+    |test_helpers|::require_true(|types|::is_ok(@typed));
+    |test_helpers|::require_true(owner > 0);
+    |test_helpers|::require_true((owner as u64) <= typed.sym_types.length);
+    |test_helpers|::require_true(|types|::sym_types_get(@typed, (owner - 1) as u64) == |types|::TYPE_U64);
+    |prepare|::prepare_typed_file(@file.roots, @symbols, @mutable typed, @mutable prepared);
+    |test_helpers|::require_true(prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_UNSUPPORTED_MEASURE);
+    |test_helpers|::require_true(prepared.refusal.related_symbol == owner);
+    |test_helpers|::require_true(prepared.refusal.span_start == 17);
+    |test_helpers|::require_true(prepared.refusal.span_end == 22);
+    |syntax|::parsed_text_release(move file);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+
+    |types|::typed_syntax_side_table_release(move typed);
+
+    |resolved_table|::resolved_syntax_side_table_release(move symbols);
+}
+
+public machine test_measure_body_diagnostics_precede_preparation()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    check_type("machine walk(xs: @[u8]) terminates by xs.Length {}", |types|::TYPE_REFUSAL_UNKNOWN_FIELD);
+    check_type("data Counter { value: u64; } machine walk(c: Counter) terminates by c.missing {}", |types|::TYPE_REFUSAL_UNKNOWN_FIELD);
+    check_type("data Counter { value: u64; } measure Bad(c: Counter) -> u64 { c.missing }", |types|::TYPE_REFUSAL_UNKNOWN_FIELD);
+    check_type("const Wrong: bool8 = 1u64;", |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+    check_type("measure Counter::Rank(x: u64) -> u64 { x + 1u64 }", |types|::TYPE_REFUSAL_NONE);
+
+    machine check_type(
+        source: @[u8],
+        expected: u8
+    )
+        crashes? Trap
+    {
+        mutable file: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+        mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+        mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+        |test_helpers|::parse_and_resolve_single(source, @mutable file, @mutable symbols);
+        |type_batch|::type_resolved_file(source, @file.roots, @symbols, @mutable typed);
+        |test_helpers|::require_true(typed.refusal.kind == expected);
+        maybe_check_unsupported_measure(expected, @file, @symbols, @mutable typed);
+        |syntax|::parsed_text_release(move file);
+        |types|::typed_syntax_side_table_release(move typed);
+
+        |resolved_table|::resolved_syntax_side_table_release(move symbols);
+    }
+
+    machine maybe_check_unsupported_measure(
+        expected: u8,
+        file: @|syntax|::ParsedText,
+        symbols: @|resolved_table|::ResolvedSyntaxSideTable,
+        typed: @mutable |types|::TypedSyntaxSideTable
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        match expected == |types|::TYPE_REFUSAL_NONE {
+            false -> {},
+            true -> {
+                |test_helpers|::require_true(|types|::expr_types_get(typed, 2) == |types|::TYPE_U64);
+                mutable prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+                |prepare|::prepare_typed_file(@file.roots, symbols, typed, @mutable prepared);
+                |test_helpers|::require_true(prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_UNSUPPORTED_MEASURE);
+                |test_helpers|::require_true(prepared.refusal.span_start == 17);
+                |test_helpers|::require_true(prepared.refusal.span_end == 21);
+                |prepared_table|::prepared_syntax_side_table_release(move prepared);
+            }
+        };
+    }
+}
+
+public machine test_ranking_defaults_follow_the_typed_subject()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    let natural: u32 = |catalog|::RANKING_VIEW_NAT_DESCENDING;
+    let collection: u32 = |catalog|::RANKING_VIEW_SLICE_LENGTH;
+    let none: u32 = |catalog|::RANKING_VIEW_NULL;
+
+    // No declaration interns the name of the builtin observation.
+    let source: @[u8] = "machine count(xs: @@[u8]) terminates by xs.length {} machine slice(xs: @[u8]) terminates by xs {} machine fixed(xs: [u8; 4]) terminates by xs {} machine written(xs: @[u8]) terminates by xs -> Slice::Length {}";
+    type_file(source, @mutable file, @mutable symbols, @mutable typed);
+    expect(@symbols, @typed, "count", natural);
+    expect(@symbols, @typed, "slice", collection);
+    expect(@symbols, @typed, "fixed", collection);
+    match view(@symbols, @typed, "written") {
+        |resolved_table|::RankingViewSelection::Builtin { view_id } -> |test_helpers|::require_true(view_id == collection),
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    let values: @[u8] = "data Counter { length: i32; remaining: u64; } machine signed(c: @Counter) terminates by c.length {} machine field(c: Counter) terminates by c.remaining {} machine called(n: u64) terminates by later(n) {} machine later(n: u64) -> u64 { n } machine addr(n: address) terminates by n {} machine borrowed(n: @u64) terminates by n {}";
+    type_file(values, @mutable file, @mutable symbols, @mutable typed);
+    expect(@symbols, @typed, "signed", none);
+    expect(@symbols, @typed, "field", natural);
+    expect(@symbols, @typed, "called", natural);
+    expect(@symbols, @typed, "addr", natural);
+    expect(@symbols, @typed, "borrowed", natural);
+
+    let forms: @[u8] = "machine pair(n: u64, m: u64) terminates by (n, m) {} machine explicit(n: u64) terminates by n -> Unknown {} machine comparison(n: u64) terminates by n < 4u64 {} machine bounded(n: u64) terminates by n in 0..=n {}";
+    type_file(forms, @mutable file, @mutable symbols, @mutable typed);
+    expect(@symbols, @typed, "pair", none);
+    expect(@symbols, @typed, "explicit", none);
+    expect(@symbols, @typed, "comparison", none);
+    expect(@symbols, @typed, "bounded", natural);
+
+    |syntax|::parsed_text_release(move file);
+    |types|::typed_syntax_side_table_release(move typed);
+
+    |resolved_table|::resolved_syntax_side_table_release(move symbols);
+
+    machine type_file(
+        source: @[u8],
+        file: @mutable |syntax|::ParsedText,
+        symbols: @mutable |resolved_table|::ResolvedSyntaxSideTable,
+        typed: @mutable |types|::TypedSyntaxSideTable
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        |test_helpers|::require_true(|syntax|::parse_text(source, file) in |syntax|::ParseResult::Complete);
+        |resolve_batch|::resolve_parsed_file(source, @file.roots, symbols);
+        |test_helpers|::require_true(|resolved_table|::is_ok(symbols));
+        |type_batch|::type_resolved_file(source, @file.roots, symbols, typed);
+        |test_helpers|::require_true(|types|::is_ok(typed));
+    }
+
+    machine view(
+        symbols: @|resolved_table|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        name: @[u8]
+    ) -> |resolved_table|::RankingViewSelection
+        crashes? Trap
+    {
+        let owner: u64 = |resolved_table|::lookup_lexical(
+            symbols,
+            |resolved_table|::ROOT_SYMBOL,
+            |resolved_table|::lookup_name_id(@symbols.names, name),
+            |resolved_table|::NS_VALUE
+        ) as u64;
+        |test_helpers|::require_true(owner > 0);
+        |test_helpers|::require_true(owner <= typed.ranking_expression_custody.length);
+        |test_helpers|::require_true(|types|::ranking_expression_custody_get(typed, owner - 1).subjects.count > 0);
+        |types|::ranking_expression_custody_get(typed, owner - 1).view
+    }
+
+    machine expect(
+        symbols: @|resolved_table|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        name: @[u8],
+        expected: u32
+    )
+        crashes? Trap
+    {
+        match view(symbols, typed, name) {
+            |resolved_table|::RankingViewSelection::CanonicalDefault { view_id } ->
+                |test_helpers|::require_true(view_id == expected && expected != |catalog|::RANKING_VIEW_NULL),
+            |resolved_table|::RankingViewSelection::Unresolved -> |test_helpers|::require_true(expected == |catalog|::RANKING_VIEW_NULL),
+            _ -> {
+                crash Trap;
+            }
+        };
+    }
+}
+
+public machine test_ranking_expressions_follow_their_machine_and_page()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "machine walk<T>(c: Counter) terminates by c.value -> Rank {}data Counter { value: u64; } machine Rank() { machine child(flag: bool8) terminates by flag {} }";
+    let files: [|custody|::SourceFile; 2] = [
+        |test_helpers|::source_file_span(0, 0, 60),
+        |test_helpers|::source_file_span(1, 60, 96)
+    ];
+    mutable pages: |packed|::Block = |test_helpers|::open_packed_block();
+    mutable pages_entry: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable output: |type_batch|::TypedBatch = |test_helpers|::open_typed_batch();
+    |test_helpers|::parse_selected_entry(@files[..], bytes, 5u32, @mutable pages, @mutable pages_entry);
+    |test_helpers|::require_true(|resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    |test_helpers|::expect_type_with_entry(
+        @bytes[..60],
+        @pages_entry.roots,
+        @bindings[0],
+        bytes,
+        @pages,
+        @bindings[1..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable output
+    );
+    let field: u32 = |resolved_table|::find_child_by_name_and_kind(
+        @symbols,
+        |resolve_batch|::symbol_at(@symbols, bindings[1].root_syms, 0),
+        |resolved_table|::lookup_name_id(@symbols.names, "value"),
+        |resolved_table|::KIND_FIELD
+    );
+    |test_helpers|::require_true(field != 0);
+    let typed_entry: |type_batch|::TypedPage = |type_batch|::page_at(@output, 0);
+    let typed_import: |type_batch|::TypedPage = |type_batch|::page_at(@output, 1);
+    |test_helpers|::require_true(typed_entry.valid && typed_import.valid);
+    |test_helpers|::require_true(|page_rows|::at::<u32>(typed_entry.member_fields, 1) == field);
+    |test_helpers|::require_true(|page_rows|::at::<u32>(typed_entry.expr_types, 1) == |types|::TYPE_U64);
+    |test_helpers|::require_true(|page_rows|::at::<u32>(typed_import.expr_types, 0) == |types|::find_boolean(@typed.pool, 8));
+    let walk: u64 = |resolve_batch|::symbol_at(@symbols, bindings[0].root_syms, 0) as u64;
+    let rank: u32 = |resolve_batch|::symbol_at(@symbols, bindings[1].root_syms, 1);
+    let child: u64 = |resolved_table|::find_child_by_name_and_kind(
+        @symbols,
+        rank,
+        |resolved_table|::lookup_name_id(@symbols.names, "child"),
+        |resolved_table|::KIND_STATE
+    ) as u64;
+    |test_helpers|::require_true(walk > 0);
+    |test_helpers|::require_true(walk <= typed.ranking_expression_custody.length);
+    |test_helpers|::require_true(child > 0);
+    |test_helpers|::require_true(child <= typed.ranking_expression_custody.length);
+    |test_helpers|::require_true(|types|::ranking_expression_custody_get(@typed, walk - 1).subjects.count == 1);
+    |test_helpers|::require_true(|types|::ranking_expression_custody_get(@typed, child - 1).subjects.count == 1);
+    match |types|::ranking_expression_custody_get(@typed, walk - 1).view {
+        |resolved_table|::RankingViewSelection::Declaration { symbol } -> |test_helpers|::require_true(symbol == rank),
+        _ -> {
+            crash Trap;
+        }
+    };
+    |test_helpers|::require_true(|types|::ranking_expression_custody_get(@typed, child - 1).view in |resolved_table|::RankingViewSelection::Unresolved);
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    mutable facts: |prepare|::PreparedBatch = |test_helpers|::open_prepared_batch();
+    |test_helpers|::expect_prepare_with_entry(
+        @pages_entry.roots,
+        @bindings[0],
+        @pages,
+        @bindings[1..],
+        @output,
+        @mutable symbols,
+        @mutable typed,
+        @mutable prepared,
+        @mutable facts
+    );
+    |prepare|::release_batch(move facts);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+
+    |type_batch|::release_batch(move output);
+    |types|::typed_syntax_side_table_release(move typed);
+
+    |resolved_table|::resolved_syntax_side_table_release(move symbols);
+
+    |syntax|::parsed_text_release(move pages_entry);
+
+    |packed|::block_release(move pages);
+}
+
+public machine test_ranking_arguments_and_bounds_reach_template_validation()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "machine walk<T>(i: u64, limit: u64) terminates by (i, limit) -> Order(limit, i) in i..=limit {}";
+    mutable file: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    |test_helpers|::parse_resolve_and_type_single(source, @mutable file, @mutable symbols, @mutable typed);
+    let walk: u32 = |resolved_table|::lookup_lexical(
+        @symbols,
+        |resolved_table|::ROOT_SYMBOL,
+        |resolved_table|::lookup_name_id(@symbols.names, "walk"),
+        |resolved_table|::NS_VALUE
+    );
+    |test_helpers|::require_true(walk > 0);
+    |test_helpers|::require_true((walk as u64) <= typed.ranking_expression_custody.length);
+    let slot: u64 = (walk - 1) as u64;
+    let inputs: |types|::RankingExpressionCustody = |types|::ranking_expression_custody_get(@typed, slot);
+    |test_helpers|::require_true(inputs.subjects.count == 2);
+    |test_helpers|::require_true(inputs.view_arguments.count == 2);
+    |test_helpers|::require_true(inputs.rank_range.arena_index == 7);
+    |test_helpers|::require_true(|types|::expr_types_get(@typed, 0) == |types|::TYPE_U64);
+    |test_helpers|::require_true(|types|::expr_types_get(@typed, 1) == |types|::TYPE_U64);
+    |test_helpers|::require_true(|types|::expr_types_get(@typed, 2) == |types|::TYPE_U64);
+    |test_helpers|::require_true(|types|::expr_types_get(@typed, 3) == |types|::TYPE_U64);
+    |test_helpers|::require_true(|types|::expr_types_get(@typed, 4) == |types|::TYPE_U64);
+    |test_helpers|::require_true(|types|::expr_types_get(@typed, 5) == |types|::TYPE_U64);
+    |test_helpers|::require_true(|types|::expr_types_get(@typed, 6) == |types|::TYPE_UNIT);
+    |prepare|::prepare_typed_file(@file.roots, @symbols, @mutable typed, @mutable prepared);
+    |test_helpers|::require_true(|prepared_table|::is_ok(@prepared));
+    mutable updated_entry_1: |types|::RankingExpressionCustody = |types|::ranking_expression_custody_get(@typed, slot);
+    updated_entry_1.view_arguments.count = 1;
+    |types|::ranking_expression_custody_set(@mutable typed, slot, updated_entry_1);
+    |prepare|::prepare_typed_file(@file.roots, @symbols, @mutable typed, @mutable prepared);
+    |test_helpers|::require_true(prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_TEMPLATE_INVALID);
+    |test_helpers|::require_true(prepared.refusal.related_symbol == walk);
+    |types|::ranking_expression_custody_set(@mutable typed, slot, inputs);
+    mutable updated_entry_2: |types|::RankingExpressionCustody = |types|::ranking_expression_custody_get(@typed, slot);
+    updated_entry_2.rank_range.arena_index = 0;
+    |types|::ranking_expression_custody_set(@mutable typed, slot, updated_entry_2);
+    |prepare|::prepare_typed_file(@file.roots, @symbols, @mutable typed, @mutable prepared);
+    |test_helpers|::require_true(prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_TEMPLATE_INVALID);
+    |test_helpers|::require_true(prepared.refusal.related_symbol == walk);
+    mutable h_row: |relocation|::PageHandle = |expressions|::expr_expression_handles_get(@file.roots.tables.expressions, 2);
+    h_row.generation = 2;
+    |expressions|::expr_expression_handles_set(@mutable file.roots.tables.expressions, 2, h_row);
+    |type_batch|::type_resolved_file(source, @file.roots, @symbols, @mutable typed);
+    |test_helpers|::require_true(typed.refusal.kind == |types|::TYPE_REFUSAL_INVALID_HANDLE);
+    |test_helpers|::require_true(|types|::ranking_expression_custody_get(@typed, slot).subjects.count == 0);
+    |syntax|::parsed_text_release(move file);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+
+    |types|::typed_syntax_side_table_release(move typed);
+
+    |resolved_table|::resolved_syntax_side_table_release(move symbols);
+}
+
+public machine test_specialization_uses_checked_termination_and_closed_names()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "machine identity<T>(value: T) -> T { value } machine run() -> bool8 { identity::<bool8>(true) } machine other() -> u64 { identity::<u64>(4u64) } machine again() -> bool8 { identity::<bool8>(false) }";
+    mutable file: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    |test_helpers|::parse_resolve_and_type_single(source, @mutable file, @mutable symbols, @mutable typed);
+    let identity: u32 = |resolved_table|::lookup_lexical(
+        @symbols,
+        |resolved_table|::ROOT_SYMBOL,
+        |resolved_table|::lookup_name_id(@symbols.names, "identity"),
+        |resolved_table|::NS_VALUE
+    );
+    |test_helpers|::require_true(identity > 0);
+    |test_helpers|::require_true((identity as u64) <= symbols.checked_termination_kind.length);
+    let slot: u64 = (identity - 1) as u64;
+    |test_helpers|::require_true(|resolved_table|::without_checked_termination(@symbols, identity));
+    |prepare|::prepare_typed_file(@file.roots, @symbols, @mutable typed, @mutable prepared);
+    |test_helpers|::require_true(|prepared_table|::is_ok(@prepared));
+    |test_helpers|::require_true(prepared.metrics.generic_specs_count == 3);
+    |test_helpers|::require_true(prepared.specs.type_args_count == 2);
+    |test_helpers|::require_true(|resolved_table|::static_syms_get(@symbols, 0) != |resolved_table|::static_syms_get(@symbols, 1));
+    |test_helpers|::require_true(|resolved_table|::static_syms_get(@symbols, 0) == |resolved_table|::static_syms_get(@symbols, 2));
+    |test_helpers|::require_true(|prepared_table|::spec_type_args_get(@prepared.specs, 0) == |resolved_table|::static_syms_get(@symbols, 0));
+    |test_helpers|::require_true(|prepared_table|::spec_type_args_get(@prepared.specs, 1) == |resolved_table|::static_syms_get(@symbols, 1));
+
+    // A checked Terminates result belongs to the original body only.
+    let fresh: u8 = |resolved_table|::checked_termination_kind_get(@symbols, slot);
+    |resolved_table|::checked_termination_kind_set(@mutable symbols, slot, |resolved_table|::CHECKED_TERMINATES);
+    |prepare|::prepare_typed_file(@file.roots, @symbols, @mutable typed, @mutable prepared);
+    |test_helpers|::require_true(prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_TEMPLATE_INVALID);
+    |test_helpers|::require_true(prepared.refusal.related_symbol == identity);
+    |resolved_table|::checked_termination_kind_set(@mutable symbols, slot, fresh);
+    |resolved_table|::static_syms_set(@mutable symbols, 0, identity);
+    |prepare|::prepare_typed_file(@file.roots, @symbols, @mutable typed, @mutable prepared);
+    |test_helpers|::require_true(prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
+    |syntax|::parsed_text_release(move file);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+
+    |types|::typed_syntax_side_table_release(move typed);
+
+    |resolved_table|::resolved_syntax_side_table_release(move symbols);
+}
+
+public machine test_machine_locals_and_parameters_are_runtime_operands()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    verify_value_call(
+        "data Read = machine(x: i32) -> i32 reaches none; machine read(x: i32) -> i32 { x } machine fetch() -> i32 { let op: Read = read; op(7) }",
+        |resolved_table|::KIND_LOCAL
+    );
+    verify_value_call("data Read = machine(x: i32) -> i32 reaches none; machine fetch(op: Read, x: i32) -> i32 { op(x) }", |resolved_table|::KIND_PARAMETER);
+}
+
+machine verify_value_call(
+    source: @[u8],
+    kind: u8
+)
+    crashes? Trap
+{
+    mutable page: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    |test_helpers|::parse_through_prepare_single(source, @mutable page, @mutable symbols, @mutable typed, @mutable prepared);
+    let count: u64 = page.roots.tables.expressions.count;
+    |test_helpers|::require_true(count > 0);
+    |test_helpers|::require_true(count <= prepared.calls.length);
+    let call: |prepared_table|::PreparedCall = |prepared_table|::calls_get(@prepared, count - 1);
+    |test_helpers|::require_true(|prepared_table|::machine_spec(call) == |prepared_table|::SPEC_NONE);
+    |test_helpers|::require_true(prepared.open_count == 0);
+    match call.target {
+        |prepared_table|::CallTarget::Value { symbol, signature } -> {
+            let entry_id: u64 = symbol as u64;
+            |test_helpers|::require_true(entry_id > 0);
+            |test_helpers|::require_true(entry_id <= symbols.symbol_kind.length);
+            |test_helpers|::require_true(entry_id <= typed.sym_types.length);
+            |test_helpers|::require_true(|resolved_table|::symbol_kind_get(@symbols, entry_id - 1) == kind);
+            |test_helpers|::require_true(|types|::sym_types_get(@typed, entry_id - 1) == signature);
+            |test_helpers|::require_true(|types|::type_kind(@typed.pool, signature) == |types|::TY_KIND_MACHINE);
+            |test_helpers|::require_true(|types|::type_data_b(@typed.pool, signature) == 1);
+            |test_helpers|::require_true(|types|::type_data_c(@typed.pool, signature) == |types|::TYPE_I32);
+            |test_helpers|::require_true(|prepared_table|::find_monomorphic_spec(@prepared.specs, symbol) == |prepared_table|::SPEC_NONE);
+            |types|::sym_types_set(@mutable typed, entry_id - 1, |types|::TYPE_BOOL);
+            |prepare|::prepare_typed_file(@page.roots, @symbols, @mutable typed, @mutable prepared);
+            |test_helpers|::require_true(prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    |syntax|::parsed_text_release(move page);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+
+    |types|::typed_syntax_side_table_release(move typed);
+
+    |resolved_table|::resolved_syntax_side_table_release(move symbols);
+}
+
+public machine test_boundary_call_does_not_invent_a_machine_specialization()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "public boundary trait Reader { machine read(x: bool8) -> bool8 reaches none; machine read(x: u64) -> u64 reaches none; } machine fetch(x: u64) -> u64 reaches Reader invokes Reader { Reader::read(x) }";
+    mutable page: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    |test_helpers|::parse_resolve_and_type_single(source, @mutable page, @mutable symbols, @mutable typed);
+    let owner: u32 = |resolved_table|::find_child_by_name_and_kind(
+        @symbols,
+        |resolved_table|::ROOT_SYMBOL,
+        |resolved_table|::lookup_name_id(@symbols.names, "Reader"),
+        |resolved_table|::KIND_TRAIT
+    );
+    let member: u32 = |resolved_table|::find_child_by_decl_and_kind(@symbols, owner, 1, |resolved_table|::KIND_STATE);
+    |test_helpers|::require_true(owner != 0);
+    |test_helpers|::require_true(member != 0);
+    |test_helpers|::require_true(|types|::boundary_signature(@typed, member) != |types|::TYPE_NONE);
+    |prepare|::prepare_typed_file(@page.roots, @symbols, @mutable typed, @mutable prepared);
+    |test_helpers|::require_true(|prepared_table|::is_ok(@prepared));
+    let count: u64 = page.roots.tables.expressions.count;
+    |test_helpers|::require_true(count > 0);
+    |test_helpers|::require_true(count <= prepared.calls.length);
+    let call: |prepared_table|::PreparedCall = |prepared_table|::calls_get(@prepared, count - 1);
+    |test_helpers|::require_true(|prepared_table|::machine_spec(call) == |prepared_table|::SPEC_NONE);
+    |test_helpers|::require_true(|prepared_table|::find_monomorphic_spec(@prepared.specs, member) == |prepared_table|::SPEC_NONE);
+    match call.target {
+        |prepared_table|::CallTarget::Boundary { application } ->
+            |test_helpers|::require_true(application == 1 && typed.boundary_count == 1 && |types|::boundary_applications_get(@typed, 0).symbol == member),
+        _ -> {
+            crash Trap;
+        }
+    };
+    |syntax|::parsed_text_release(move page);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+
+    |types|::typed_syntax_side_table_release(move typed);
+
+    |resolved_table|::resolved_syntax_side_table_release(move symbols);
+}
+
+public machine test_applied_boundary_retains_the_trait_even_for_equal_signatures()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "boundary trait Source<Role> { machine read(x: u64) -> u64 reaches none; } machine read_a(x: u64) -> u64 { Source::<bool8>::read(x) } machine read_b(x: u64) -> u64 { Source::<u64>::read(x) } machine again(x: u64) -> u64 { Source::<bool8>::read(x) }";
+    mutable page: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    |test_helpers|::parse_resolve_and_type_single(source, @mutable page, @mutable symbols, @mutable typed);
+    |test_helpers|::require_true(typed.boundary_count == 2);
+    let first: |types|::BoundaryApplication = |types|::boundary_applications_get(@typed, 0);
+    let second: |types|::BoundaryApplication = |types|::boundary_applications_get(@typed, 1);
+    |test_helpers|::require_true(first.receiver != 0);
+    |test_helpers|::require_true(second.receiver != 0);
+    |test_helpers|::require_true(first.receiver != second.receiver);
+    |test_helpers|::require_true(first.symbol == second.symbol);
+    |test_helpers|::require_true(first.signature == second.signature);
+    |prepare|::prepare_typed_file(@page.roots, @symbols, @mutable typed, @mutable prepared);
+    |test_helpers|::require_true(|prepared_table|::is_ok(@prepared));
+    let count: u64 = page.roots.tables.expressions.count;
+    |test_helpers|::require_true(count > 0);
+    |test_helpers|::require_true(count <= prepared.calls.length);
+    match |prepared_table|::calls_get(@prepared, count - 1).target {
+        |prepared_table|::CallTarget::Boundary { application } -> |test_helpers|::require_true(application == 1),
+        _ -> {
+            crash Trap;
+        }
+    };
+    |syntax|::parsed_text_release(move page);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+
+    |types|::typed_syntax_side_table_release(move typed);
+
+    |resolved_table|::resolved_syntax_side_table_release(move symbols);
+}
+
+public machine test_predicate_calls_keep_their_declaration_binders()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "machine accepts<T>() -> bool8 { true } domain<U> U::Allowed requires accepts::<U>(); machine relay<V>(v: V) -> V requires accepts::<V>() { v } machine run() -> bool8 { relay::<bool8>(true) }";
+    mutable file: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    |test_helpers|::parse_through_prepare_single(source, @mutable file, @mutable symbols, @mutable typed, @mutable prepared);
+    // The domain has no concrete copy. Only the machine call can close.
+    |test_helpers|::require_true(prepared.open_count == 2);
+    |test_helpers|::require_true(prepared.closed_count == 1);
+    let domain: u64 = |prepared_table|::open_calls_get(@prepared, 0).caller as u64;
+    let relay: u64 = |prepared_table|::open_calls_get(@prepared, 1).caller as u64;
+    |test_helpers|::require_true(domain > 0);
+    |test_helpers|::require_true(domain <= symbols.symbol_kind.length);
+    |test_helpers|::require_true(|resolved_table|::symbol_kind_get(@symbols, domain - 1) == |resolved_table|::KIND_DOMAIN);
+    |test_helpers|::require_true(relay > 0);
+    |test_helpers|::require_true(relay <= symbols.symbol_kind.length);
+    |test_helpers|::require_true(|resolved_table|::symbol_kind_get(@symbols, relay - 1) == |resolved_table|::KIND_MACHINE);
+    |test_helpers|::require_true(|prepared_table|::closed_calls_get(@prepared, 0).site == |prepared_table|::open_calls_get(@prepared, 1).site);
+    |test_helpers|::require_true(|prepared_table|::closed_calls_get(@prepared, 0).target in |prepared_table|::CallTarget::Machine);
+    |syntax|::parsed_text_release(move file);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+
+    |types|::typed_syntax_side_table_release(move typed);
+
+    |resolved_table|::resolved_syntax_side_table_release(move symbols);
+}
+
+public machine test_forwarded_type_arguments_close_per_copy()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "machine identity<T>(v: T) -> T { v } machine relay<U>(v: U) -> U { identity::<U>(v) } machine run() -> bool8 { relay::<bool8>(true) } machine other() -> u64 { relay::<u64>(4u64) }";
+    mutable file: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    |test_helpers|::parse_through_prepare_single(source, @mutable file, @mutable symbols, @mutable typed, @mutable prepared);
+    |test_helpers|::require_true(prepared.open_count == 1);
+    |test_helpers|::require_true(prepared.closed_count == 2);
+    |test_helpers|::require_true(prepared.specs.type_args_count == 4);
+    let app: |prepared_table|::OpenCall = |prepared_table|::open_calls_get(@prepared, 0);
+    let slot: u64 = app.site as u64;
+    |test_helpers|::require_true(slot < prepared.calls.length);
+    |test_helpers|::require_true(|prepared_table|::calls_get(@prepared, slot).target in |prepared_table|::CallTarget::Missing);
+    let first: |prepared_table|::ClosedCall = |prepared_table|::closed_calls_get(@prepared, 0);
+    let second: |prepared_table|::ClosedCall = |prepared_table|::closed_calls_get(@prepared, 1);
+    |test_helpers|::require_true(first.site == app.site);
+    |test_helpers|::require_true(second.site == app.site);
+    |test_helpers|::require_true(first.caller_spec != second.caller_spec);
+    let left: u32 = selected(first.target);
+    let right: u32 = selected(second.target);
+    |test_helpers|::require_true(left != right);
+    |test_helpers|::require_true(left > 0);
+    |test_helpers|::require_true(right > 0);
+    |test_helpers|::require_true(selected(|prepared_table|::closed_call_target(@prepared, first.caller_spec, slot)) == left);
+    |test_helpers|::require_true(selected(|prepared_table|::closed_call_target(@prepared, second.caller_spec, slot)) == right);
+    |test_helpers|::require_true(|prepared_table|::closed_call_target(@prepared, |prepared_table|::SPEC_NONE, slot) in |prepared_table|::CallTarget::Missing);
+    |test_helpers|::require_true(|prepared_table|::spec_type_args_get(@prepared.specs, 0) != |prepared_table|::spec_type_args_get(@prepared.specs, 1));
+    |test_helpers|::require_true(|prepared_table|::spec_type_args_get(@prepared.specs, 2) == |prepared_table|::spec_type_args_get(@prepared.specs, 0));
+    |test_helpers|::require_true(|prepared_table|::spec_type_args_get(@prepared.specs, 3) == |prepared_table|::spec_type_args_get(@prepared.specs, 1));
+
+    let reordered: @[u8] = "machine first<T, U>(v: T, w: U) -> T { v } machine relay<X, Y>(v: X, w: Y) -> Y { first::<Y, X>(w, v) } machine run() -> bool8 { relay::<u64, bool8>(4u64, true) }";
+    |test_helpers|::parse_through_prepare_single(reordered, @mutable file, @mutable symbols, @mutable typed, @mutable prepared);
+    |test_helpers|::require_true(prepared.open_count == 1);
+    |test_helpers|::require_true(prepared.closed_count == 1);
+    |test_helpers|::require_true(prepared.specs.type_args_count == 4);
+    |test_helpers|::require_true(|prepared_table|::spec_type_args_get(@prepared.specs, 0) != |prepared_table|::spec_type_args_get(@prepared.specs, 1));
+    |test_helpers|::require_true(|prepared_table|::spec_type_args_get(@prepared.specs, 2) == |prepared_table|::spec_type_args_get(@prepared.specs, 1));
+    |test_helpers|::require_true(|prepared_table|::spec_type_args_get(@prepared.specs, 3) == |prepared_table|::spec_type_args_get(@prepared.specs, 0));
+
+    |syntax|::parsed_text_release(move file);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+
+    |types|::typed_syntax_side_table_release(move typed);
+
+    |resolved_table|::resolved_syntax_side_table_release(move symbols);
+
+    machine selected(
+        target: |prepared_table|::CallTarget
+    ) -> u32 {
+        transition target {
+            |prepared_table|::CallTarget::Machine { spec } -> spec,
+            _ -> 0
+        }
+    }
+}
+
+public machine test_named_conformance_member_machines_prepare_and_close_dispatch()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "trait Arithmetic<Value> { machine combine(left: Value, right: Value) -> Value; } Selected satisfies Arithmetic<i32> { machine combine(left: i32, right: i32) -> i32 { left + right } } machine main() -> i32 { Selected::combine(20, 22) }";
+    mutable file: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    |test_helpers|::parse_through_prepare_single(source, @mutable file, @mutable symbols, @mutable typed, @mutable prepared);
+    let conf_sym: u32 = |resolved_table|::find_child_by_name_and_kind(
+        @symbols,
+        |resolved_table|::ROOT_SYMBOL,
+        |resolved_table|::lookup_name_id(@symbols.names, "Selected"),
+        |resolved_table|::KIND_CONFORMANCE
+    );
+    let member_sym: u32 = |resolved_table|::find_child_by_name_and_kind(
+        @symbols,
+        conf_sym,
+        |resolved_table|::lookup_name_id(@symbols.names, "combine"),
+        |resolved_table|::KIND_MACHINE
+    );
+    let member_spec: u32 = |prepared_table|::find_monomorphic_spec(@prepared.specs, member_sym);
+    |test_helpers|::require_true(conf_sym != 0);
+    |test_helpers|::require_true(member_sym != 0);
+    |test_helpers|::require_true(member_spec != |prepared_table|::SPEC_NONE);
+    let call_count: u64 = file.roots.tables.expressions.count;
+    |test_helpers|::require_true(call_count > 0);
+    |test_helpers|::require_true(call_count <= prepared.calls.length);
+    let bound_spec: u32 = match |prepared_table|::calls_get(@prepared, call_count - 1).target {
+        |prepared_table|::CallTarget::Machine { spec } -> spec,
+        _ -> 0
+    };
+    |test_helpers|::require_true(bound_spec == member_spec);
+
+    // Fail-closed negative twin: a conformance that omits `combine` must refuse
+    // resolution rather than binding a missing member.
+    let missing_member: @[u8] = "trait Arithmetic { machine combine(left: i32, right: i32) -> i32; } Empty satisfies Arithmetic {} machine main() -> i32 { Empty::combine(20, 22) }";
+    |test_helpers|::require_true(|syntax|::parse_text(missing_member, @mutable file) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(missing_member, @file.roots, @mutable symbols);
+    |test_helpers|::require_true(symbols.refusal.kind == |resolved_table|::REFUSAL_UNDECLARED_IDENTIFIER);
+    |syntax|::parsed_text_release(move file);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+
+    |types|::typed_syntax_side_table_release(move typed);
+
+    |resolved_table|::resolved_syntax_side_table_release(move symbols);
+}
+
+public machine test_reflect_scalar_record_schema()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "data Flags { retired #7; #9 present: bool1; #2 mode: u3; retired #4; #5 ptr: address; } data Short { value: bool8; }";
+    mutable work: |envelope|::Stage04Workspace = |envelope_test_helpers|::open_stage04_workspace();
+    |envelope_test_helpers|::expect_stage04_ok(@mutable work, source);
+    let owner: u32 = |resolved_table|::find_child_by_decl_and_kind(@work.resolved, |resolved_table|::ROOT_SYMBOL, 0, |resolved_table|::KIND_DATA);
+    let next: u32 = |resolved_table|::find_child_by_decl_and_kind(@work.resolved, |resolved_table|::ROOT_SYMBOL, 1, |resolved_table|::KIND_DATA);
+    |test_helpers|::require_true(owner > 0);
+    |test_helpers|::require_true(owner <= work.typed.sym_types.length);
+    |test_helpers|::require_true(next > 0);
+    |test_helpers|::require_true(next <= work.typed.sym_types.length);
+    let flags: u32 = |types|::sym_types_get(@work.typed, (owner - 1) as u64);
+    let short: u32 = |types|::sym_types_get(@work.typed, (next - 1) as u64);
+    mutable target: |plans|::Target = |plans|::Target {
+        name: |resolved_table|::intern_name(@mutable work.resolved.names, "linux_x86_64"),
+        pointer_size: 8,
+        pointer_alignment: 8,
+        case_tag_size: 4,
+        case_tag_alignment: 4,
+        little_endian: true
+    };
+    mutable schema: |envelope|::ScalarRecordSchema;
+    let direct: [u32; 0] = [];
+    |test_helpers|::require_true(|envelope|::reflect_scalar_record(@work.parsed.roots, @direct[..], @work.resolved, @work.typed, flags, target, @mutable schema));
+    |test_helpers|::require_true(schema.subject == flags);
+    |test_helpers|::require_true(schema.count == 3);
+    |test_helpers|::require_true(schema.retired_count == 2);
+    |test_helpers|::require_true(schema.retired[0] == 4);
+    |test_helpers|::require_true(schema.retired[1] == 7);
+    |test_helpers|::require_true(schema.fields[0].identity == 2);
+    |test_helpers|::require_true(schema.fields[0].key == 2);
+    |test_helpers|::require_true(schema.positions[0] == 1);
+    |test_helpers|::require_true(schema.fields[1].identity == 5);
+    |test_helpers|::require_true(schema.fields[1].key == 3);
+    |test_helpers|::require_true(schema.positions[1] == 2);
+    |test_helpers|::require_true(schema.fields[2].identity == 9);
+    |test_helpers|::require_true(schema.fields[2].key == 1);
+    |test_helpers|::require_true(schema.positions[2] == 0);
+    |test_helpers|::require_true(schema.fields[1].size == 8);
+    |test_helpers|::require_true(schema.fields[1].align == 8);
+    |test_helpers|::require_true(schema.declarations[0].value_bits == 1);
+    |test_helpers|::require_true(schema.declarations[1].value_bits == 3);
+    check_returned_layout(@mutable work, @schema);
+    target.name = |resolved_table|::intern_name(@mutable work.resolved.names, "wasm32");
+    target.pointer_size = 4;
+    target.pointer_alignment = 4;
+    |test_helpers|::require_true(|envelope|::reflect_scalar_record(@work.parsed.roots, @direct[..], @work.resolved, @work.typed, flags, target, @mutable schema));
+    |test_helpers|::require_true(schema.fields[1].size == 4);
+    |test_helpers|::require_true(schema.fields[1].align == 4);
+    |test_helpers|::require_true(schema.target.name == target.name);
+    |test_helpers|::require_true(|envelope|::reflect_scalar_record(@work.parsed.roots, @direct[..], @work.resolved, @work.typed, short, target, @mutable schema));
+    |test_helpers|::require_true(schema.count == 1);
+    |test_helpers|::require_true(schema.retired_count == 0);
+    |test_helpers|::require_true(schema.retired[0] == 0);
+    |test_helpers|::require_true(schema.fields[0].key == 1);
+    |test_helpers|::require_true(!schema.fields[0].has_identity);
+    |test_helpers|::require_true(schema.declarations[0].value_bits == 8);
+    |test_helpers|::require_true(schema.fields[1].key == 0);
+    |test_helpers|::require_true(schema.fields[1].size == 0);
+    |test_helpers|::require_true(schema.fields[1].align == 1);
+    |test_helpers|::require_true(!|envelope|::reflect_scalar_record(
+        @work.parsed.roots,
+        @direct[..],
+        @work.resolved,
+        @work.typed,
+        |types|::TYPE_U8,
+        target,
+        @mutable schema
+    ));
+    |test_helpers|::require_true(schema.subject == 0);
+    |test_helpers|::require_true(schema.count == 0);
+    |test_helpers|::require_true(schema.retired_count == 0);
+    |envelope|::stage04_workspace_release(move work);
+}
+
+// The record and its fields came from parsed source. Supply an installed
+// LayoutStorage application and the decoded return of a layout policy.
+machine check_returned_layout(
+    work: @mutable |envelope|::Stage04Workspace,
+    schema: @|envelope|::ScalarRecordSchema
+)
+    crashes? Trap
+{
+    let storage_name: u32 = |resolved_table|::intern_name(@mutable work.resolved.names, "LayoutStorage");
+    let storage: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable work.resolved,
+        |resolved_table|::KIND_DATA,
+        |resolved_table|::ROOT_SYMBOL,
+        storage_name,
+        true,
+        2,
+        0,
+        1
+    );
+    let layout: u32 = |resolved_table|::intern_name(@mutable work.resolved.names, "Layout");
+    let requirement: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable work.resolved,
+        |resolved_table|::KIND_TRAIT,
+        |resolved_table|::ROOT_SYMBOL,
+        layout,
+        true,
+        3,
+        0,
+        1
+    );
+    let policy_name: u32 = |resolved_table|::intern_name(@mutable work.resolved.names, "Packed");
+    let provider: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable work.resolved,
+        |resolved_table|::KIND_CONFORMANCE,
+        |resolved_table|::ROOT_SYMBOL,
+        policy_name,
+        true,
+        4,
+        0,
+        1
+    );
+    |test_helpers|::require_true(provider > 0);
+    |test_helpers|::require_true(provider <= work.resolved.implementation_heads.length);
+    mutable ih_row: |resolved_table|::ImplementationHead = |resolved_table|::implementation_heads_get(@work.resolved, (provider - 1) as u64);
+    ih_row.selected_trait = requirement;
+    |resolved_table|::implementation_heads_set(@mutable work.resolved, (provider - 1) as u64, ih_row);
+    let leaf: u32 = |resolved_table|::intern_name(@mutable work.resolved.names, "plan");
+    let member: u32 = |resolved_table|::insert_symbol_raw(@mutable work.resolved, |resolved_table|::KIND_MACHINE, provider, leaf, true, 0, 0, 1);
+    |test_helpers|::require_true(member != 0);
+    let policy: u32 = |types|::intern_type(@mutable work.typed.pool, |types|::TY_KIND_CONST_IMPLEMENTATION, provider, requirement, schema.subject);
+    let args: u32 = work.typed.pool.args_count;
+    |test_helpers|::require_true(|types|::append_type_arg(@mutable work.typed.pool, schema.subject));
+    |test_helpers|::require_true(|types|::append_type_arg(@mutable work.typed.pool, policy));
+    let app: |plans|::Application = |plans|::Application {
+        record_type: |types|::intern_type(@mutable work.typed.pool, |types|::TY_KIND_GENERIC_INSTANCE, storage, args, 2),
+        schema_type: schema.subject,
+        record_name: |resolved_table|::intern_name(@mutable work.resolved.names, "PackedFlags"),
+        policy_name: policy_name,
+        plan_name: |resolved_table|::intern_name(@mutable work.resolved.names, "Packed::plan")
+    };
+    mutable returned: |layout|::LayoutPlan;
+    returned.size_fixed = 16;
+    returned.align = 8;
+    returned.entry_count = 3;
+    returned.entries[0].key = schema.fields[2].key;
+    returned.entries[0].representation = |layout|::FieldPlan::Bits {
+        container: 0,
+        container_width: 8,
+        destination_lsb: 0,
+        source_lsb: 0,
+        width: 1
+    };
+    returned.entries[1].key = schema.fields[1].key;
+    returned.entries[1].representation = |layout|::FieldPlan::At { offset: 8 };
+    returned.entries[2].key = schema.fields[0].key;
+    returned.entries[2].representation = mode(3);
+    returned.entries[3].representation = |layout|::FieldPlan::Varint { tag: 9 };
+    mutable spans: [|envelope|::LayoutBitSpan; 3];
+    mutable result: |envelope|::RecordLayoutOutcome = apply(work, app, schema, @returned, @mutable spans[..]);
+    |test_helpers|::require_true(result.status == |envelope|::LAYOUT_INVALID);
+    |test_helpers|::require_true(work.prepared.record_plans.count == 0);
+    |test_helpers|::require_true(storage > 0);
+    |test_helpers|::require_true(storage <= work.resolved.layout_types.length);
+    |resolved_table|::layout_types_set(@mutable work.resolved, (storage - 1) as u64, |resolved_table|::LAYOUT_STORAGE);
+    returned.entry_count = 65;
+    |test_helpers|::require_true(apply(work, app, schema, @returned, @mutable spans[..]).status == |envelope|::LAYOUT_INVALID);
+    returned.entry_count = 3;
+    returned.entries[2].representation = |layout|::FieldPlan::LengthPrefixed { tag: 1 };
+    |test_helpers|::require_true(apply(work, app, schema, @returned, @mutable spans[..]).status == |envelope|::LAYOUT_INVALID);
+    returned.entries[2].representation = mode(2);
+    result = apply(work, app, schema, @returned, @mutable spans[..]);
+    |test_helpers|::require_true(result.status == |envelope|::LAYOUT_INVALID);
+    |test_helpers|::require_true(result.first_key == schema.fields[0].key);
+    |test_helpers|::require_true(work.prepared.record_plans.field_count == 0);
+    returned.entries[2].representation = mode(3);
+    result = apply(work, app, schema, @returned, @mutable spans[..2]);
+    |test_helpers|::require_true(result.status == |envelope|::LAYOUT_FULL);
+    |test_helpers|::require_true(work.prepared.record_plans.count == 0);
+    result = apply(work, app, schema, @returned, @mutable spans[..]);
+    |test_helpers|::require_true(result.status == |envelope|::LAYOUT_OK);
+    |test_helpers|::require_true(work.prepared.record_plans.count == 1);
+    result = apply(work, app, schema, @returned, @mutable spans[..]);
+    |test_helpers|::require_true(result.status == |envelope|::LAYOUT_INVALID);
+    |test_helpers|::require_true(work.prepared.record_plans.count == 1);
+    returned.entries[2].representation = mode(1);
+    mutable program: |lowered_ir|::LoweredProgram = |envelope_test_helpers|::open_lowered_program();
+    |stage05|::begin_prepared_program(@work.resolved, @work.typed, @work.prepared, @mutable program);
+    |test_helpers|::require_true(|lowered_ir|::is_ok(@program));
+    |test_helpers|::require_true(program.record_plans.count == 1);
+    |test_helpers|::require_true(program.record_plans.field_count == 3);
+    verify_lowered_retained_plan(@program.record_plans, app.record_type, schema.target.name);
+
+    |lowered_ir|::lowered_program_release(move program);
+
+    machine verify_lowered_retained_plan(
+        plans: @|lowered_ir|::RecordPlans,
+        record_type: u32,
+        target_name: u32
+    )
+        crashes? Trap
+    {
+        let lowered_plans: |plans|::PlansView = |lowered_ir|::record_plans_view(plans);
+        |test_helpers|::require_true(lowered_plans.entries.length >= 1 && lowered_plans.declaration_order.length >= 3 && lowered_plans.retired.length >= 2
+            && lowered_plans.placements.length >= 1);
+        |test_helpers|::require_true(lowered_plans.entries[0].application.record_type == record_type);
+        |test_helpers|::require_true(lowered_plans.entries[0].target.name == target_name);
+        |test_helpers|::require_true(lowered_plans.declaration_order[0] == 2);
+        |test_helpers|::require_true(lowered_plans.declaration_order[1] == 0);
+        |test_helpers|::require_true(lowered_plans.declaration_order[2] == 1);
+        |test_helpers|::require_true(lowered_plans.retired_count == 2);
+        |test_helpers|::require_true(lowered_plans.retired[0] == 4);
+        |test_helpers|::require_true(lowered_plans.retired[1] == 7);
+        let first_placement: |plans|::Placement = lowered_plans.placements[0];
+        |test_helpers|::require_true(
+            match first_placement {
+                |plans|::Placement::Bits { destination_lsb, width,.. } -> destination_lsb == 1 && width == 3,
+                _ -> false
+            }
+        );
+    }
+
+    machine mode(
+        width: u64
+    ) -> |layout|::FieldPlan {
+        |layout|::FieldPlan::Bits {
+            container: 0,
+            container_width: 8,
+            destination_lsb: 1,
+            source_lsb: 0,
+            width: width
+        }
+    }
+
+    machine apply(
+        work: @mutable |envelope|::Stage04Workspace,
+        app: |plans|::Application,
+        schema: @|envelope|::ScalarRecordSchema,
+        returned: @|envelope|::ReturnedRecordLayout,
+        spans: @mutable [|envelope|::LayoutBitSpan]
+    ) -> |envelope|::RecordLayoutOutcome {
+        |envelope|::prepare_record_result(@work.resolved, @work.typed, app, schema, returned, spans, @mutable work.prepared)
+    }
+}
+
+public machine test_prepared_range_crosses_block_boundary()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    |test_helpers|::require_true(|batch|::block_count(1) == 1);
+    |test_helpers|::require_true(|batch|::block_count(33) == 2);
+    |test_helpers|::require_true(|batch|::block_count(34) == 3);
+    mutable storage: |prepare|::PreparedBatch = |test_helpers|::open_prepared_batch();
+    let last: u64 = 131072u64 - 1;
+    |test_helpers|::require_true(|dynamic_buffer|::resize_zeroed_in_place::<|prepare|::PreparedRange>(@mutable storage.ranges, 3));
+    |test_helpers|::require_true(|dynamic_buffer|::resize_zeroed_in_place::<|prepared_table|::ConstValue>(@mutable storage.expr_const, last + 2));
+    |test_helpers|::require_true(|dynamic_buffer|::resize_zeroed_in_place::<|prepared_table|::PreparedCall>(@mutable storage.calls, last + 1));
+    let ranges: @mutable [|prepare|::PreparedRange] = |dynamic_buffer|::as_mut_slice::<|prepare|::PreparedRange>(@mutable storage.ranges);
+    |test_helpers|::require_true(ranges.length == 3);
+    ranges[1].len = last;
+    ranges[2] = |prepare|::PreparedRange {
+        source_id: 7,
+        generation: 11,
+        module_scope: 19,
+        start: last,
+        len: 2,
+        ..
+    };
+    |test_helpers|::require_true(!|prepare|::matches_additional(@storage, 1, last, 2));
+    |test_helpers|::require_true(|dynamic_buffer|::resize_zeroed_in_place::<|prepared_table|::PreparedCall>(@mutable storage.calls, last + 2));
+    let constants: @mutable [|prepared_table|::ConstValue] = |dynamic_buffer|::as_mut_slice::<|prepared_table|::ConstValue>(@mutable storage.expr_const);
+    let calls: @mutable [|prepared_table|::PreparedCall] = |dynamic_buffer|::as_mut_slice::<|prepared_table|::PreparedCall>(@mutable storage.calls);
+    |test_helpers|::require_true(last + 1 < constants.length && last + 1 < calls.length);
+    constants[last] = |prepared_table|::const_uint(47);
+    constants[last + 1] = |prepared_table|::const_uint(53);
+    calls[last + 1].first_value = 17;
+    |test_helpers|::require_true(!|prepare|::matches_additional(@storage, 1, last, 1));
+    |test_helpers|::require_true(!|prepare|::matches_additional(@storage, 1, 0, 2));
+    |test_helpers|::require_true(|prepare|::matches_additional(@storage, 1, last, 2));
+    verify_page(|prepare|::page_at(@storage, 2));
+    let shorter: @mutable [|prepare|::PreparedRange] = |dynamic_buffer|::as_mut_slice::<|prepare|::PreparedRange>(@mutable storage.ranges);
+    |test_helpers|::require_true(shorter.length == 3);
+    shorter[2].len = 1;
+    verify_prefix(|prepare|::page_at(@storage, 2));
+    let empty: @mutable [|prepare|::PreparedRange] = |dynamic_buffer|::as_mut_slice::<|prepare|::PreparedRange>(@mutable storage.ranges);
+    |test_helpers|::require_true(empty.length == 3);
+    empty[2].len = 0;
+    verify_cleared(|prepare|::page_at(@storage, 2));
+    |prepare|::release_batch(move storage);
+
+    machine verify_page(
+        page: |prepare|::PreparedPage
+    )
+        crashes? Trap
+    {
+        |test_helpers|::require_true(page.source_id == 7 && page.generation == 11 && page.module_scope == 19);
+        |test_helpers|::require_true(page.expr_count == 2 && page.expr_const.length == 2 && page.calls.length == 2);
+        |test_helpers|::require_true(page.expr_const[0].u64_val == 47 && page.expr_const[1].u64_val == 53);
+        |test_helpers|::require_true(page.calls[1].first_value == 17);
+    }
+
+    machine verify_prefix(
+        prefix: |prepare|::PreparedPage
+    )
+        crashes? Trap
+    {
+        |test_helpers|::require_true(prefix.expr_count == 1 && prefix.expr_const.length == 1 && prefix.calls.length == 1);
+        |test_helpers|::require_true(prefix.expr_const[0].u64_val == 47);
+    }
+
+    machine verify_cleared(
+        cleared: |prepare|::PreparedPage
+    )
+        crashes? Trap
+    {
+        |test_helpers|::require_true(cleared.valid && cleared.expr_count == 0 && cleared.expr_const.length == 0 && cleared.calls.length == 0);
+    }
+}
+
+public machine test_cross_page_forward_constants_resolve_after_declarations()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "const first: u64 = base + 1; const derived: u64 = first * 2; machine read() -> u64 { derived }const base: u64 = 40u64;";
+    let files: [|custody|::SourceFile; 2] = [
+        |test_helpers|::source_file_span(0, 0, 94),
+        |test_helpers|::source_file_span(1, 94, 24)
+    ];
+    mutable pages: |packed|::Block = |test_helpers|::open_packed_block();
+    mutable pages_entry: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable output: |type_batch|::TypedBatch = |test_helpers|::open_typed_batch();
+    |test_helpers|::parse_selected_entry(@files[..], bytes, 5u32, @mutable pages, @mutable pages_entry);
+    |test_helpers|::require_true(|resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    |test_helpers|::expect_type_with_entry(
+        @bytes[..94],
+        @pages_entry.roots,
+        @bindings[0],
+        bytes,
+        @pages,
+        @bindings[1..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable output
+    );
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    mutable facts: |prepare|::PreparedBatch = |test_helpers|::open_prepared_batch();
+    |test_helpers|::expect_prepare_with_entry(
+        @pages_entry.roots,
+        @bindings[0],
+        @pages,
+        @bindings[1..],
+        @output,
+        @mutable symbols,
+        @mutable typed,
+        @mutable prepared,
+        @mutable facts
+    );
+    let first: |prepared_table|::ConstValue = |prepared_table|::get_sym_const(@prepared, |resolve_batch|::symbol_at(@symbols, bindings[0].root_syms, 0));
+    let derived: |prepared_table|::ConstValue = |prepared_table|::get_sym_const(@prepared, |resolve_batch|::symbol_at(@symbols, bindings[0].root_syms, 1));
+    let base: |prepared_table|::ConstValue = |prepared_table|::get_sym_const(@prepared, |resolve_batch|::symbol_at(@symbols, bindings[1].root_syms, 0));
+    |test_helpers|::require_true(first.kind == |prepared_table|::CONST_UINT);
+    |test_helpers|::require_true(first.u64_val == 41);
+    |test_helpers|::require_true(derived.kind == |prepared_table|::CONST_UINT);
+    |test_helpers|::require_true(derived.u64_val == 82);
+    |test_helpers|::require_true(base.kind == |prepared_table|::CONST_UINT);
+    |test_helpers|::require_true(base.u64_val == 40);
+    |prepare|::release_batch(move facts);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+
+    |type_batch|::release_batch(move output);
+    |types|::typed_syntax_side_table_release(move typed);
+
+    |resolved_table|::resolved_syntax_side_table_release(move symbols);
+
+    |syntax|::parsed_text_release(move pages_entry);
+
+    |packed|::block_release(move pages);
+}
+
+public machine test_cross_page_constant_cycle_and_div_by_zero_refuse()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    let cycle_bytes: @[u8] = "const first: u64 = second + 1;const second: u64 = first + 1;";
+    let cycle_files: [|custody|::SourceFile; 2] = [
+        |test_helpers|::source_file_span(0, 0, 30),
+        |test_helpers|::source_file_span(1, 30, 30)
+    ];
+    mutable pages: |packed|::Block = |test_helpers|::open_packed_block();
+    mutable pages_entry: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable output: |type_batch|::TypedBatch = |test_helpers|::open_typed_batch();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    mutable facts: |prepare|::PreparedBatch = |test_helpers|::open_prepared_batch();
+    |test_helpers|::parse_selected_entry(@cycle_files[..], cycle_bytes, 5u32, @mutable pages, @mutable pages_entry);
+    |test_helpers|::require_true(|resolve_batch|::resolve_module_pages(cycle_bytes, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    |test_helpers|::expect_type_with_entry(
+        @cycle_bytes[..30],
+        @pages_entry.roots,
+        @bindings[0],
+        cycle_bytes,
+        @pages,
+        @bindings[1..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable output
+    );
+    let cycle_result: |prepare|::ModuleResult = |prepare|::prepare_with_entry(
+        @pages_entry.roots,
+        @bindings[0],
+        |packed|::tail(|packed|::view(@pages)),
+        @bindings[1..],
+        @output,
+        @mutable symbols,
+        @mutable typed,
+        @mutable prepared,
+        @mutable facts
+    );
+    |test_helpers|::require_true(
+        match cycle_result {
+            |prepare|::ModuleResult::Refused { refusal,.. } -> refusal.kind == |prepared_table|::PREP_REFUSAL_NON_CONST_EXPR,
+            _ -> false
+        }
+    );
+
+    let div_bytes: @[u8] = "const first: u64 = second + 1;const second: u64 = 1u64 / 0u64;";
+    let div_files: [|custody|::SourceFile; 2] = [
+        |test_helpers|::source_file_span(0, 0, 30),
+        |test_helpers|::source_file_span(1, 30, 32)
+    ];
+    |test_helpers|::parse_selected_entry(@div_files[..], div_bytes, 5u32, @mutable pages, @mutable pages_entry);
+    |test_helpers|::require_true(|resolve_batch|::resolve_module_pages(div_bytes, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    |test_helpers|::expect_type_with_entry(
+        @div_bytes[..30],
+        @pages_entry.roots,
+        @bindings[0],
+        div_bytes,
+        @pages,
+        @bindings[1..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable output
+    );
+    let div_result: |prepare|::ModuleResult = |prepare|::prepare_with_entry(
+        @pages_entry.roots,
+        @bindings[0],
+        |packed|::tail(|packed|::view(@pages)),
+        @bindings[1..],
+        @output,
+        @mutable symbols,
+        @mutable typed,
+        @mutable prepared,
+        @mutable facts
+    );
+    |test_helpers|::require_true(
+        match div_result {
+            |prepare|::ModuleResult::Refused { refusal,.. } -> refusal.kind == |prepared_table|::PREP_REFUSAL_DIV_BY_ZERO,
+            _ -> false
+        }
+    );
+    |prepare|::release_batch(move facts);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+
+    |type_batch|::release_batch(move output);
+    |types|::typed_syntax_side_table_release(move typed);
+
+    |resolved_table|::resolved_syntax_side_table_release(move symbols);
+
+    |syntax|::parsed_text_release(move pages_entry);
+
+    |packed|::block_release(move pages);
+}
+
+public trait GenericConformancePrepareTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_generic_conformance_member_inherits_enclosing_generics_and_refuses_unknown_local()
+    satisfies GenericConformancePrepareTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "trait Policy { machine plan() -> u64; } GenericPolicy<Element, const Width: u64> satisfies Policy { machine plan() -> u64 { helper() machine helper() -> u64 { Width } } } ConcretePolicy satisfies Policy { machine plan() -> u64 { 8u64 } }";
+    mutable parsed: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    |test_helpers|::parse_through_prepare_single(source, @mutable parsed, @mutable resolved, @mutable typed, @mutable prepared);
+
+    let generic_conf: u32 = |resolved_table|::find_child_by_decl_and_kind(@resolved, |resolved_table|::ROOT_SYMBOL, 1u32, |resolved_table|::KIND_CONFORMANCE);
+    let concrete_conf: u32 = |resolved_table|::find_child_by_decl_and_kind(@resolved, |resolved_table|::ROOT_SYMBOL, 2u32, |resolved_table|::KIND_CONFORMANCE);
+    let plan_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "plan");
+    let helper_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "helper");
+    let generic_plan: u32 = |resolved_table|::find_child_by_name_and_kind(@resolved, generic_conf, plan_name, |resolved_table|::KIND_MACHINE);
+    let generic_helper: u32 = |resolved_table|::find_child_by_name_and_kind(@resolved, generic_plan, helper_name, |resolved_table|::KIND_STATE);
+    let concrete_plan: u32 = |resolved_table|::find_child_by_name_and_kind(@resolved, concrete_conf, plan_name, |resolved_table|::KIND_MACHINE);
+    |test_helpers|::require_true(generic_plan != 0u32 && generic_helper != 0u32 && concrete_plan != 0u32);
+    |test_helpers|::require_true(|prepared_table|::get_sym_enclosing_generic_param_count(@prepared, generic_plan) == 2u32);
+    |test_helpers|::require_true(|prepared_table|::get_sym_enclosing_generic_param_count(@prepared, generic_helper) == 2u32);
+    |test_helpers|::require_true(|prepared_table|::get_sym_enclosing_generic_param_count(@prepared, concrete_plan) == 0u32);
+    // Only ConcretePolicy::plan registers a closed monomorphic spec; GenericPolicy::plan and its nested helper stay generic templates.
+    |test_helpers|::require_true(prepared.specs.count == 1u32);
+
+    // Fail-closed negative twin: concrete conformance referencing undeclared Width is refused in resolution.
+    let bad_source: @[u8] = "trait Policy { machine plan() -> u64; } BadPolicy satisfies Policy { machine plan() -> u64 { Width } }";
+    |test_helpers|::require_true(|syntax|::parse_text(bad_source, @mutable parsed) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(bad_source, @parsed.roots, @mutable resolved);
+    |test_helpers|::require_true(resolved.refusal.kind == |resolved_table|::REFUSAL_UNDECLARED_IDENTIFIER);
+
+    |syntax|::parsed_text_release(move parsed);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+    |types|::typed_syntax_side_table_release(move typed);
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+}
+
+public trait RetainedStorageTests {
+    machine run()
+        crashes? Trap;
+}
+
+// Include the resolution arena even though it lives with the shared
+// symbol table. Model one static, reference and contract row per expression.
+public machine test_retained_storage_budget()
+    satisfies RetainedStorageTests::run
+    crashes? Trap
+{
+    let files: u64 = 2432;
+    let syntax_bytes: u64 = |packed|::blocks_for(files) *| size_of::<|batch|::ParsedSource>();
+    let resolution_bytes: u64 = files *| size_of::<|resolve_batch|::ResolvedPage>() +| (|resolved_table|::RETAINED_EXPRESSIONS *| (8 +| size_of::<|resolved_table|::CallRoute>()));
+    let expression_bytes: u64 = 8 *| size_of::<u32>() +| 2 *| size_of::<u8>();
+    let syntax_row_bytes: u64 = 3 *| size_of::<u32>() +| size_of::<|relocation|::PageHandleSpan>() +| size_of::<|relocation|::PageHandle>();
+    let typing_bytes: u64 = size_of::<|type_batch|::TypedBatch>() +| files *| size_of::<|type_batch|::TypedRange>() +| |resolved_table|::RETAINED_EXPRESSIONS *| (expression_bytes +| syntax_row_bytes);
+    let preparation_bytes: u64 = size_of::<|prepare|::PreparedBatch>() +| files *| size_of::<|prepare|::PreparedRange>() +| |resolved_table|::RETAINED_EXPRESSIONS *| (size_of::<|prepared_table|::ConstValue>() +| size_of::<|prepared_table|::PreparedCall>());
+    |test_helpers|::require_true(syntax_bytes > 0);
+    |test_helpers|::require_true(resolution_bytes > 0);
+    |test_helpers|::require_true(typing_bytes > 0);
+    |test_helpers|::require_true(preparation_bytes > 0);
+    // Alpha's with_pages and with_publication use separate native frames.
+    // Keep each below the signed displacement limit. Both remain live, so
+    // also bound the total, including the retained token spelling pools.
+    let pages: u64 = syntax_bytes +| resolution_bytes;
+    let publication: u64 = typing_bytes +| preparation_bytes;
+    |test_helpers|::require_true(pages < 2000000000u64);
+    |test_helpers|::require_true(publication < 2000000000u64);
+    |test_helpers|::require_true(pages +| publication < 2400000000u64);
+}
+
+public trait Stage04PrepFixesTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_stage04_layout_code_layout_member_invoke_and_trait_receiver_twins()
+    satisfies Stage04PrepFixesTests::run
+    crashes? Trap
+{
+    // Combined positive program exercising all fixes end-to-end through Stages 01-04:
+    //  1) compound layout queries (`[u64; 4]`, `@[u8]`, `Pair<u64>`),
+    //  2) `code_layout::<selected>()`,
+    //  3) member-expression `invoke holder.step(holder.value)` (plain & `some S` package),
+    //  4) qualified static trait receiver path `Reading::floor::<Reader>()`,
+    //  5) concrete conformance calling a generic trait default method `ChosenBox::size()`.
+    let positive_source: @[u8] = "data Pair<T> [copy] { left: T; right: T; } data Counter [copy] { value: u32; } data StepFn<S> = machine(state: @mutable S) -> u32 reaches none; data Stepper<'a, some S> { state: @'a mutable S; step: StepFn<S>; } trait Reading { machine floor() -> u64; } Seven satisfies Reading { machine floor() -> u64 { 7u64 } } trait Boxed<T> { machine size() -> u64 { size_of::<T>() } } ChosenBox satisfies Boxed<u64> {} machine selected(value: u64) -> u64 { value } machine read_counter(count: @mutable Counter) -> u32 { count.value } machine run_stepper(slice: @mutable Stepper) -> u32 { invoke slice.step(slice.state) } machine call_floor<const Reader: Reading>() -> u64 { Reading::floor::<Reader>() } machine main() -> u64 { _ = code_layout::<selected>(); mutable counter: Counter = Counter { value: 42 }; mutable stepper: Stepper = Stepper { state: @mutable counter, step: read_counter }; let stepped: u32 = run_stepper(@mutable stepper); (stepped as u64) + size_of::<[u64; 4]>() + align_of::<[u64; 4]>() + size_of::<@[u8]>() + align_of::<Pair<u64>>() + call_floor::<Seven>() + ChosenBox::size() }";
+    mutable parsed: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    |test_helpers|::parse_through_prepare_single(positive_source, @mutable parsed, @mutable resolved, @mutable typed, @mutable prepared);
+    |syntax|::parsed_text_release(move parsed);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+    |types|::typed_syntax_side_table_release(move typed);
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+
+    // Fail-closed negative twin 1: `code_layout::<NotMachine>()` refuses with PREP_REFUSAL_UNRESOLVED_CALL_TARGET.
+    let bad_code_layout: @[u8] = "data NotMachine [copy] { value: u64; } machine main() { _ = code_layout::<NotMachine>(); }";
+    mutable bad1_parsed: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable bad1_resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable bad1_typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable bad1_prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    |test_helpers|::parse_resolve_and_type_single(bad_code_layout, @mutable bad1_parsed, @mutable bad1_resolved, @mutable bad1_typed);
+    |prepare|::prepare_typed_file(@bad1_parsed.roots, @bad1_resolved, @mutable bad1_typed, @mutable bad1_prepared);
+    |test_helpers|::require_true(!|prepared_table|::is_ok(@bad1_prepared) && bad1_prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
+    |syntax|::parsed_text_release(move bad1_parsed);
+    |prepared_table|::prepared_syntax_side_table_release(move bad1_prepared);
+    |types|::typed_syntax_side_table_release(move bad1_typed);
+    |resolved_table|::resolved_syntax_side_table_release(move bad1_resolved);
+
+    // Fail-closed negative twin 2: `invoke holder.value(1u64)` on a non-callable field refuses in Stage 03 typing.
+    let bad_invoke: @[u8] = "data Holder { value: u64; } machine run_holder(holder: @Holder) -> u64 { invoke holder.value(1u64) }";
+    mutable bad2_parsed: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable bad2_resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable bad2_typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    |test_helpers|::require_true(|syntax|::parse_text(bad_invoke, @mutable bad2_parsed) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(bad_invoke, @bad2_parsed.roots, @mutable bad2_resolved);
+    |test_helpers|::require_true(|resolved_table|::is_ok(@bad2_resolved));
+    |type_batch|::type_resolved_file(bad_invoke, @bad2_parsed.roots, @bad2_resolved, @mutable bad2_typed);
+    |test_helpers|::require_true(!|types|::is_ok(@bad2_typed));
+    |syntax|::parsed_text_release(move bad2_parsed);
+    |types|::typed_syntax_side_table_release(move bad2_typed);
+    |resolved_table|::resolved_syntax_side_table_release(move bad2_resolved);
+
+    // Fail-closed negative twin 3: `Reading::floor::<Reader>()` where `Reader: Loose` refuses with PREP_REFUSAL_STATIC_ARITY_MISMATCH.
+    let bad_trait_path: @[u8] = "trait Reading { machine floor() -> u64; } trait Loose { machine floor() -> u64; } Other satisfies Loose { machine floor() -> u64 { 6u64 } } machine call_floor<const Reader: Loose>() -> u64 { Reading::floor::<Reader>() } machine main() -> u64 { call_floor::<Other>() }";
+    mutable bad3_parsed: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable bad3_resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable bad3_typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable bad3_prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    |test_helpers|::parse_resolve_and_type_single(bad_trait_path, @mutable bad3_parsed, @mutable bad3_resolved, @mutable bad3_typed);
+    |prepare|::prepare_typed_file(@bad3_parsed.roots, @bad3_resolved, @mutable bad3_typed, @mutable bad3_prepared);
+    |test_helpers|::require_true(!|prepared_table|::is_ok(@bad3_prepared) && bad3_prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_STATIC_ARITY_MISMATCH);
+    |syntax|::parsed_text_release(move bad3_parsed);
+    |prepared_table|::prepared_syntax_side_table_release(move bad3_prepared);
+    |types|::typed_syntax_side_table_release(move bad3_typed);
+    |resolved_table|::resolved_syntax_side_table_release(move bad3_resolved);
+}
+
+public machine test_populate_record_plans_c_abi_twins()
+    satisfies Stage04PrepFixesTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    |resolved_table|::begin_page(@mutable resolved, 64u64, |resolved_table|::syntax_extent(64u64, 64u64, 64u64, 64u64));
+    |test_helpers|::require_true(|resolved_table|::ensure_symbol_len(@mutable resolved, 64u64));
+    |test_helpers|::require_true(|resolved_table|::ensure_file_len(@mutable resolved, 8u64));
+    |types|::init_typed_side_table(@mutable typed);
+    |test_helpers|::require_true(|types|::ensure_symbol_len(@mutable typed, 64u64));
+    |prepared_table|::record_plans_reset(@mutable prepared.record_plans);
+
+    let root_scope: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_MODULE,
+        0u32,
+        |resolved_table|::intern_name(@mutable resolved.names, "root"),
+        true,
+        0u32,
+        0u64,
+        1u64
+    );
+    let core_mod: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_MODULE,
+        root_scope,
+        |resolved_table|::intern_name(@mutable resolved.names, "c_layout"),
+        true,
+        0u32,
+        0u64,
+        1u64
+    );
+    let user_mod: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_MODULE,
+        root_scope,
+        |resolved_table|::intern_name(@mutable resolved.names, "user_layout"),
+        true,
+        0u32,
+        0u64,
+        1u64
+    );
+    resolved.imported_file_count = 2u64;
+    |resolved_table|::imported_files_set(
+        @mutable resolved,
+        0u64,
+        |resolved_table|::ModuleFile {
+            scope: core_mod,
+            filename: |resolved_table|::intern_name(@mutable resolved.names, "memory/c_layout.omg"),
+            owner: |resolved_table|::FileOwner::Toolchain { revision: zero_value::<[u8; 32]>() }
+        }
+    );
+    |resolved_table|::imported_files_set(
+        @mutable resolved,
+        1u64,
+        |resolved_table|::ModuleFile {
+            scope: user_mod,
+            filename: |resolved_table|::intern_name(@mutable resolved.names, "user.omg"),
+            owner: |resolved_table|::FileOwner::Package { key: resolved.product_package }
+        }
+    );
+
+    let storage_sym: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_DATA,
+        core_mod,
+        |resolved_table|::intern_name(@mutable resolved.names, "LayoutStorage"),
+        true,
+        0u32,
+        0u64,
+        1u64
+    );
+    |test_helpers|::require_true(storage_sym > 0u32);
+    |resolved_table|::layout_types_set(@mutable resolved, (storage_sym - 1u32) as u64, |resolved_table|::LAYOUT_STORAGE);
+
+    let trait_sym: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_TRAIT,
+        core_mod,
+        |resolved_table|::intern_name(@mutable resolved.names, "Layout"),
+        true,
+        0u32,
+        0u64,
+        1u64
+    );
+    let policy_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "CAbiPolicy");
+    let plan_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "plan");
+    let core_provider: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_CONFORMANCE,
+        core_mod,
+        policy_name,
+        true,
+        0u32,
+        0u64,
+        1u64
+    );
+    |test_helpers|::require_true(core_provider > 0u32);
+    |resolved_table|::implementation_heads_set(
+        @mutable resolved,
+        (core_provider - 1u32) as u64,
+        |resolved_table|::ImplementationHead { selected_trait: trait_sym, .. }
+    );
+    let core_plan: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_MACHINE,
+        core_provider,
+        plan_name,
+        true,
+        0u32,
+        0u64,
+        1u64
+    );
+
+    let user_provider: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_CONFORMANCE,
+        user_mod,
+        policy_name,
+        true,
+        0u32,
+        0u64,
+        1u64
+    );
+    |test_helpers|::require_true(user_provider > 0u32);
+    |resolved_table|::implementation_heads_set(
+        @mutable resolved,
+        (user_provider - 1u32) as u64,
+        |resolved_table|::ImplementationHead { selected_trait: trait_sym, .. }
+    );
+    let user_plan: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_MACHINE,
+        user_provider,
+        plan_name,
+        true,
+        0u32,
+        0u64,
+        1u64
+    );
+    |test_helpers|::require_true(core_plan != 0u32 && user_plan != 0u32);
+
+    // Schema 1: Inner { seconds: i64; nanoseconds: i64 } -> 16B, align 8.
+    let inner_sym: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_DATA,
+        user_mod,
+        |resolved_table|::intern_name(@mutable resolved.names, "Inner"),
+        true,
+        0u32,
+        0u64,
+        1u64
+    );
+    let f_sec: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_FIELD,
+        inner_sym,
+        |resolved_table|::intern_name(@mutable resolved.names, "seconds"),
+        true,
+        0u32,
+        0u64,
+        1u64
+    );
+    let f_nsec: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_FIELD,
+        inner_sym,
+        |resolved_table|::intern_name(@mutable resolved.names, "nanoseconds"),
+        true,
+        1u32,
+        0u64,
+        1u64
+    );
+    |test_helpers|::require_true(f_sec > 0u32 && f_nsec > 0u32);
+    |types|::sym_types_set(@mutable typed, (f_sec - 1u32) as u64, |types|::TYPE_I64);
+    |types|::sym_types_set(@mutable typed, (f_nsec - 1u32) as u64, |types|::TYPE_I64);
+    let inner_schema_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, inner_sym, 0u32, 0u32);
+
+    let inner_policy_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_CONST_IMPLEMENTATION, core_provider, trait_sym, inner_schema_ty);
+    let inner_args: u32 = typed.pool.args_count;
+    |test_helpers|::require_true(|types|::append_type_arg(@mutable typed.pool, inner_schema_ty));
+    |test_helpers|::require_true(|types|::append_type_arg(@mutable typed.pool, inner_policy_ty));
+    let inner_layout_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_INSTANCE, storage_sym, inner_args, 2u32);
+
+    // Negative twin: user-owned (non-toolchain) policy on Inner must NOT be auto-planned.
+    let bad_policy_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_CONST_IMPLEMENTATION, user_provider, trait_sym, inner_schema_ty);
+    let bad_args: u32 = typed.pool.args_count;
+    |test_helpers|::require_true(|types|::append_type_arg(@mutable typed.pool, inner_schema_ty));
+    |test_helpers|::require_true(|types|::append_type_arg(@mutable typed.pool, bad_policy_ty));
+    let bad_layout_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_INSTANCE, storage_sym, bad_args, 2u32);
+
+    // Schema 2: Outer { dev: i32; stamp: CLayout<Inner>; spare: [i64; 2] } -> offsets 0, 8, 24; size 40, align 8.
+    let outer_sym: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_DATA,
+        user_mod,
+        |resolved_table|::intern_name(@mutable resolved.names, "Outer"),
+        true,
+        1u32,
+        0u64,
+        1u64
+    );
+    let f_dev: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_FIELD,
+        outer_sym,
+        |resolved_table|::intern_name(@mutable resolved.names, "dev"),
+        true,
+        0u32,
+        0u64,
+        1u64
+    );
+    let f_stamp: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_FIELD,
+        outer_sym,
+        |resolved_table|::intern_name(@mutable resolved.names, "stamp"),
+        true,
+        1u32,
+        0u64,
+        1u64
+    );
+    let f_spare: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_FIELD,
+        outer_sym,
+        |resolved_table|::intern_name(@mutable resolved.names, "spare"),
+        true,
+        2u32,
+        0u64,
+        1u64
+    );
+    |test_helpers|::require_true(|types|::ensure_pool_lengths(@mutable typed.pool, 1u64));
+    typed.pool.length_count = 1u32;
+    |types|::pool_lengths_set(@mutable typed.pool, 0u64, |types|::FixedArrayLength::Literal { value: 2u64 });
+    let arr_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_ARRAY, |types|::TYPE_I64, 1u32, 0u32);
+    |test_helpers|::require_true(f_dev > 0u32 && f_stamp > 0u32 && f_spare > 0u32);
+    |types|::sym_types_set(@mutable typed, (f_dev - 1u32) as u64, |types|::TYPE_I32);
+    |types|::sym_types_set(@mutable typed, (f_stamp - 1u32) as u64, inner_layout_ty);
+    |types|::sym_types_set(@mutable typed, (f_spare - 1u32) as u64, arr_ty);
+    let outer_schema_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, outer_sym, 0u32, 0u32);
+
+    let outer_policy_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_CONST_IMPLEMENTATION, core_provider, trait_sym, outer_schema_ty);
+    let outer_args: u32 = typed.pool.args_count;
+    |test_helpers|::require_true(|types|::append_type_arg(@mutable typed.pool, outer_schema_ty));
+    |test_helpers|::require_true(|types|::append_type_arg(@mutable typed.pool, outer_policy_ty));
+    let outer_layout_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_INSTANCE, storage_sym, outer_args, 2u32);
+
+    |record_layout_prep|::populate_record_plans(@mutable resolved, @typed, @mutable prepared);
+
+    // Expect 12 plans total (6 hosted targets for Inner + 6 for Outer; 0 for user-owned bad_layout_ty).
+    verify_populated_plans(@resolved, @typed.pool, @prepared.record_plans, inner_layout_ty, outer_layout_ty, bad_layout_ty);
+
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+    |types|::typed_syntax_side_table_release(move typed);
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+
+    machine verify_populated_plans(
+        resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+        pool: @|types|::TypePool,
+        plans_storage: @|prepared_table|::RecordPlans,
+        inner_layout_ty: u32,
+        outer_layout_ty: u32,
+        bad_layout_ty: u32
+    )
+        crashes? Trap
+    {
+        let record_plans: |plans|::PlansView = |prepared_table|::record_plans_view(plans_storage);
+        |test_helpers|::require_true(record_plans.count == 12u64 && record_plans.entries.length >= 12u64);
+        let inner_plan: |plans|::Plan = record_plans.entries[0];
+        |test_helpers|::require_true(inner_plan.application.record_type == inner_layout_ty && inner_plan.byte_size == 16u64 && inner_plan.byte_alignment == 8u64
+            && inner_plan.field_count == 2u64);
+        |test_helpers|::require_true(|types|::bound_record_layout(resolved, pool, inner_plan.application, inner_plan.target.name));
+
+        let outer_plan: |plans|::Plan = record_plans.entries[6];
+        |test_helpers|::require_true(outer_plan.application.record_type == outer_layout_ty && outer_plan.byte_size == 40u64 && outer_plan.byte_alignment == 8u64
+            && outer_plan.field_count == 3u64);
+        |test_helpers|::require_true(|types|::bound_record_layout(resolved, pool, outer_plan.application, outer_plan.target.name));
+        let first_f: u64 = outer_plan.first_field;
+        |test_helpers|::require_true(first_f <= record_plans.fields.length && record_plans.fields.length - first_f >= 3u64);
+        let f0: |plans|::Field = record_plans.fields[first_f];
+        let f1: |plans|::Field = record_plans.fields[first_f + 1u64];
+        let f2: |plans|::Field = record_plans.fields[first_f + 2u64];
+        |test_helpers|::require_true(f0.kind == 0u8 && f0.layout_source == 1u8 && f0.byte_size == 4u64 && f0.byte_alignment == 4u64);
+        |test_helpers|::require_true(f1.kind == 1u8 && f1.layout_source == 2u8 && f1.byte_size == 16u64 && f1.byte_alignment == 8u64);
+        |test_helpers|::require_true(f2.kind == 2u8 && f2.layout_source == 1u8 && f2.byte_size == 16u64 && f2.byte_alignment == 8u64);
+        let p0: u64 = f0.first_placement;
+        let p1: u64 = f1.first_placement;
+        let p2: u64 = f2.first_placement;
+        |test_helpers|::require_true(p0 < record_plans.placements.length && p1 < record_plans.placements.length && p2 < record_plans.placements.length);
+        let pl0: |plans|::Placement = record_plans.placements[p0];
+        let pl1: |plans|::Placement = record_plans.placements[p1];
+        let pl2: |plans|::Placement = record_plans.placements[p2];
+        let off0_ok: bool8 = match pl0 {
+            |plans|::Placement::Direct { byte_offset } -> byte_offset == 0u64,
+            _ -> false
+        };
+        let off1_ok: bool8 = match pl1 {
+            |plans|::Placement::Direct { byte_offset } -> byte_offset == 8u64,
+            _ -> false
+        };
+        let off2_ok: bool8 = match pl2 {
+            |plans|::Placement::Direct { byte_offset } -> byte_offset == 24u64,
+            _ -> false
+        };
+        |test_helpers|::require_true(off0_ok && off1_ok && off2_ok);
+        |test_helpers|::require_true(outer_plan.application.record_type != bad_layout_ty && inner_plan.application.record_type != bad_layout_ty);
+    }
+}
+
+public trait Stage04PrepBucketTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_stage04_trait_predicate_boundary_binder_and_lifetime_conformance_twins()
+    satisfies Stage04PrepBucketTests::run
+    crashes? Trap
+{
+    // Combined positive program exercising all Stage 03/04 bucket fixes end-to-end:
+    //  1) non-boundary bodyless trait requirements with contracts (`RepresentationModel::unique`, `RepresentationEncoding::inspect`)
+    //     and a generic trait default method whose `requires` predicate calls a sibling requirement (`CheckedModel<T>::check_ok`),
+    //  2) generic boundary trait (`Identity<Value>`) + generic boundary member (`paired<Element>`),
+    //  3) positional implementation binder on non-plain trait (`Chosen satisfies Carrier<u64, Seven, i32> {}` -> `Chosen::floor()`),
+    //  4) lifetime-parameterized conformance (`WriteFirst<'buffer>`) passed as static const implementation operand,
+    //  5) const-parameterized conformance (`FirstReading<T, const Tag: u64> satisfies ReadingConst<Tag>`),
+    //  6) generic boundary requirement with `KIND_MACHINE` callback argument (`ThreadIo::spawn::<WorkerEntry::run>`).
+    let positive_source: @[u8] = "trait RepresentationModel<Value, Frame> { machine valid<'view>(frame: @'view Frame) -> bool8 reaches none; machine represents<'view, 'value>(frame: @'view Frame, value: @'value Value) -> bool8 reaches none; machine unique<'view, 'left, 'right>(frame: @'view Frame, left: @'left Value, right: @'right Value) reaches none requires represents(frame, left) requires represents(frame, right); } trait RepresentationEncoding<Value, Frame, const Model: RepresentationModel<Value, Frame>> { machine inspect<'view>(frame: @'view Frame) -> bool8 reaches none requires Model::valid(frame); } trait CheckedModel<T> { machine represents(frame: u64) -> bool8 reaches none; machine check_ok(frame: u64) -> u64 reaches none requires represents(frame) { frame } } CheckedImpl satisfies CheckedModel<u64> { machine represents(frame: u64) -> bool8 reaches none { frame == 0u64 } } data Payload { value: u64; } domain<Outer, Inner> Payload::Pair<Outer, Inner>; data Word {} data Other {} boundary trait Identity<Value> { machine paired<Element>(value: Payload in Pair<Value, Element>) -> Payload in Pair<Value, Element> reaches none; } machine forward_pair<Outer, Inner>(value: Payload in Pair<Outer, Inner>) -> Payload in Pair<Outer, Inner> reaches Identity<Outer> { Identity::<Outer>::paired::<Inner>(Identity::<Outer>::paired::<Inner>(value)) } trait Reading { machine floor() -> u64 ensures result >= 7; } Seven satisfies Reading { machine floor() -> u64 ensures result >= 7 { 7 } } trait Carrier<Mark, const Reader: Reading, Tag> { machine floor() -> u64 ensures result >= 7 { Reading::floor::<Reader>() } } Chosen satisfies Carrier<u64, Seven, i32> {} boundary trait ReadingConst<const Tag: u64> { machine total() -> u64 reaches none; } FirstReading<T, const Tag: u64> satisfies ReadingConst<Tag> { machine total() -> u64 { Tag } } boundary trait WorkerEntrySpec { machine run(arg: u64) -> u64 reaches none; } WorkerEntry satisfies WorkerEntrySpec { machine run(arg: u64) -> u64 { arg } } boundary trait ThreadIo { machine spawn<const Entry: WorkerEntrySpec::run>(arg: u64) -> u64 reaches none; } data Frame<'buffer> { output: @'buffer mutable [u8]; } trait Encode<'buffer> { machine encode(frame: Frame<'buffer>) -> u64; } WriteFirst<'buffer> satisfies Encode<'buffer> { machine encode(frame: Frame<'buffer>) -> u64 { frame.output.length } } machine call_encode<'buffer, const Selected: Encode<'buffer>>(frame: Frame<'buffer>) -> u64 { Selected::encode(frame) } machine observe<'buffer>(output: @'buffer mutable [u8]) -> u64 { call_encode::<WriteFirst<'buffer>>(Frame { output: output }) } machine main() reaches Identity<Word> + ThreadIo { _ = CheckedImpl::check_ok(0u64); let value: Payload in Pair<Word, Other> = Payload { value: 43 } as + Pair<Word, Other>; _ = forward_pair::<Word, Other>(value); _ = Chosen::floor(); _ = ThreadIo::spawn::<WorkerEntry::run>(1u64); mutable storage: [u8; 3] = [1u8, 2u8, 3u8]; _ = observe(@mutable storage[..]); }";
+    mutable pos_parsed: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable pos_resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable pos_typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable pos_prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    |test_helpers|::parse_through_prepare_single(positive_source, @mutable pos_parsed, @mutable pos_resolved, @mutable pos_typed, @mutable pos_prepared);
+    |syntax|::parsed_text_release(move pos_parsed);
+    |prepared_table|::prepared_syntax_side_table_release(move pos_prepared);
+    |types|::typed_syntax_side_table_release(move pos_typed);
+    |resolved_table|::resolved_syntax_side_table_release(move pos_resolved);
+
+    // Fail-closed negative 1: calling a sibling bodyless trait requirement inside a runtime body
+    // (not a `requires`/`ensures` predicate) refuses with PREP_REFUSAL_UNRESOLVED_CALL_TARGET.
+    let trait_runtime_bad: @[u8] = "trait RepresentationModel { machine represents(frame: u64) -> bool8 reaches none; machine check(frame: u64) -> bool8 reaches none { represents(frame) } } Impl satisfies RepresentationModel { machine represents(frame: u64) -> bool8 reaches none { frame == 0u64 } } machine main() -> bool8 { Impl::check(0u64) }";
+    mutable n1_parsed: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable n1_resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable n1_typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable n1_prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    |test_helpers|::parse_resolve_and_type_single(trait_runtime_bad, @mutable n1_parsed, @mutable n1_resolved, @mutable n1_typed);
+    |prepare|::prepare_typed_file(@n1_parsed.roots, @n1_resolved, @mutable n1_typed, @mutable n1_prepared);
+    |test_helpers|::require_true(!|prepared_table|::is_ok(@n1_prepared) && n1_prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
+    |syntax|::parsed_text_release(move n1_parsed);
+    |prepared_table|::prepared_syntax_side_table_release(move n1_prepared);
+    |types|::typed_syntax_side_table_release(move n1_typed);
+    |resolved_table|::resolved_syntax_side_table_release(move n1_resolved);
+
+    // Fail-closed negative 2a: wrong trait conformance (`Other satisfies Loose`) in `Carrier<u64, Other, i32>` refuses in Stage 03.
+    let binder_wrong_trait: @[u8] = "trait Reading { machine floor() -> u64 ensures result >= 7; } trait Loose { machine floor() -> u64 ensures result >= 6; } Other satisfies Loose { machine floor() -> u64 ensures result >= 6 { 6 } } trait Carrier<Mark, const Reader: Reading, Tag> { machine floor() -> u64 ensures result >= 7 { Reading::floor::<Reader>() } } Chosen satisfies Carrier<u64, Other, i32> {} machine main() -> u64 { Chosen::floor() }";
+    mutable n3a_parsed: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable n3a_resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable n3a_typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    |test_helpers|::require_true(|syntax|::parse_text(binder_wrong_trait, @mutable n3a_parsed) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(binder_wrong_trait, @n3a_parsed.roots, @mutable n3a_resolved);
+    |test_helpers|::require_true(|resolved_table|::is_ok(@n3a_resolved));
+    |type_batch|::type_resolved_file(binder_wrong_trait, @n3a_parsed.roots, @n3a_resolved, @mutable n3a_typed);
+    |test_helpers|::require_true(!|types|::is_ok(@n3a_typed) && n3a_typed.refusal.kind == |types|::TYPE_REFUSAL_CONTRACT_MISMATCH);
+    |syntax|::parsed_text_release(move n3a_parsed);
+    |types|::typed_syntax_side_table_release(move n3a_typed);
+    |resolved_table|::resolved_syntax_side_table_release(move n3a_resolved);
+
+    // Fail-closed negative 2b: non-conformance type (`u64`) passed for `const Reader: Reading` refuses in Stage 02.
+    let binder_non_conf: @[u8] = "trait Reading { machine floor() -> u64 ensures result >= 7; } trait Carrier<Mark, const Reader: Reading, Tag> { machine floor() -> u64 ensures result >= 7 { Reading::floor::<Reader>() } } Chosen satisfies Carrier<u64, u64, i32> {} machine main() -> u64 { Chosen::floor() }";
+    mutable n3b_parsed: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable n3b_resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    |test_helpers|::require_true(|syntax|::parse_text(binder_non_conf, @mutable n3b_parsed) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(binder_non_conf, @n3b_parsed.roots, @mutable n3b_resolved);
+    |test_helpers|::require_true(!|resolved_table|::is_ok(@n3b_resolved) && n3b_resolved.refusal.kind == |resolved_table|::REFUSAL_UNDECLARED_TYPE);
+    |syntax|::parsed_text_release(move n3b_parsed);
+    |resolved_table|::resolved_syntax_side_table_release(move n3b_resolved);
+
+    // Fail-closed negative 3: mismatched lifetime argument count on conformance (`WriteFirst<'buffer, 'buffer>`) refuses in Stage 04.
+    let lifetime_conf_bad: @[u8] = "data Frame<'buffer> { output: @'buffer mutable [u8]; } trait Encode<'buffer> { machine encode(frame: Frame<'buffer>) -> u64; } WriteFirst<'buffer> satisfies Encode<'buffer> { machine encode(frame: Frame<'buffer>) -> u64 { frame.output.length } } machine call_encode<'buffer, const Selected: Encode<'buffer>>(frame: Frame<'buffer>) -> u64 { Selected::encode(frame) } machine observe<'buffer>(output: @'buffer mutable [u8]) -> u64 { call_encode::<WriteFirst<'buffer, 'buffer>>(Frame { output: output }) } machine main() -> u64 { mutable storage: [u8; 3] = [1u8, 2u8, 3u8]; observe(@mutable storage[..]) }";
+    mutable n4_parsed: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable n4_resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable n4_typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable n4_prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    |test_helpers|::parse_resolve_and_type_single(lifetime_conf_bad, @mutable n4_parsed, @mutable n4_resolved, @mutable n4_typed);
+    |prepare|::prepare_typed_file(@n4_parsed.roots, @n4_resolved, @mutable n4_typed, @mutable n4_prepared);
+    |test_helpers|::require_true(!|prepared_table|::is_ok(@n4_prepared) && n4_prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
+    |syntax|::parsed_text_release(move n4_parsed);
+    |prepared_table|::prepared_syntax_side_table_release(move n4_prepared);
+    |types|::typed_syntax_side_table_release(move n4_typed);
+    |resolved_table|::resolved_syntax_side_table_release(move n4_resolved);
+}
+
+machine find_root_symbol_by_name_and_kind(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    name: @[u8],
+    expected_kind: u8
+) -> u32 {
+    let name_id: u32 = |resolved_table|::lookup_name_id(@resolved.names, name);
+    let outcome: u32 = match name_id == 0u32 {
+        true -> 0u32,
+        false -> scan_symbols(resolved, name_id, expected_kind, 0u64, resolved.symbol_count as u64)
+    };
+    outcome
+
+    machine scan_symbols(
+        res_table: @|resolved_table|::ResolvedSyntaxSideTable,
+        target_name_id: u32,
+        kind: u8,
+        slot: u64,
+        limit: u64
+    ) -> u32
+        requires slot <= limit && limit <= 0xffff_ffffu64
+        terminates by limit - slot
+    {
+        let found: u32 = match slot == limit || slot >= res_table.symbol_name.length || slot >= res_table.symbol_kind.length {
+            true -> 0u32,
+            false ->
+                match |resolved_table|::symbol_name_get(res_table, slot) == target_name_id && |resolved_table|::symbol_kind_get(res_table, slot) == kind {
+                    true -> (slot + 1u64) as u32,
+                    false -> scan_symbols(res_table, target_name_id, kind, slot + 1u64, limit)
+                }
+        };
+        found
+    }
+}
+
+public machine test_cti_side_table_const_chain_and_settlement_twins()
+    satisfies Stage04PrepFixesTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let empty_symbols: [u32; 0] = [];
+    let chain_src: @[u8] = "machine compute() -> u64 { 21u64 } const BASE: u64 = compute(); const DOUBLE: u64 = BASE + BASE; const ARRAY_LEN: u64 = 4u64; data Holder { items: [u8; ARRAY_LEN]; }";
+    mutable parsed: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    |test_helpers|::parse_resolve_and_type_single(chain_src, @mutable parsed, @mutable resolved, @mutable typed);
+    |prepare|::prepare_typed_file(@parsed.roots, @resolved, @mutable typed, @mutable prepared);
+    |test_helpers|::require_true(|prepared_table|::is_ok(@prepared));
+    |test_helpers|::require_true(parsed.roots.count <= parsed.roots.items.length);
+
+    let summary: |prepare|::PageCtiSummary = |prepare|::inspect_page_cti_demands(@parsed.roots, @resolved, @typed, @empty_symbols[..], @prepared);
+    |test_helpers|::require_true(summary.ok);
+    |test_helpers|::require_true(summary.const_count == 3u64);
+    |test_helpers|::require_true(summary.demand_count == 2u64);
+    |test_helpers|::require_true(summary.deferred_call_count == 2u64);
+    |test_helpers|::require_true(summary.schedule_round_count == 2u64);
+
+    let base_sym: u32 = find_root_symbol_by_name_and_kind(@resolved, "BASE", |resolved_table|::KIND_CONSTANT);
+    let double_sym: u32 = find_root_symbol_by_name_and_kind(@resolved, "DOUBLE", |resolved_table|::KIND_CONSTANT);
+    let array_len_sym: u32 = find_root_symbol_by_name_and_kind(@resolved, "ARRAY_LEN", |resolved_table|::KIND_CONSTANT);
+    |test_helpers|::require_true(base_sym != 0u32 && double_sym != 0u32 && array_len_sym != 0u32);
+    let array_type: u32 = |types|::intern_array(@mutable typed.pool, |types|::TYPE_U8, |types|::FixedArrayLength::ConstParameter { symbol: array_len_sym });
+    let extent: |cti_constants|::ArrayExtentResolution = |cti_constants|::resolve_array_extent_from_side_tables(@typed, @prepared, array_type);
+    |test_helpers|::require_true(extent.resolved && extent.length == 4u64);
+
+    let reqs: [|cti_side_table|::SideTableExecutionRequest; 2] = [
+        |cti_side_table|::SideTableExecutionRequest {
+            kind: |cti_side_table|::REQUEST_KIND_INITIALIZER,
+            holder_symbol: base_sym,
+            ..
+        },
+        |cti_side_table|::SideTableExecutionRequest {
+            kind: |cti_side_table|::REQUEST_KIND_INITIALIZER,
+            holder_symbol: double_sym,
+            ..
+        }
+    ];
+    let vals: [|cti_side_table|::SideTableMaterializedValue; 2] = [
+        |cti_side_table|::SideTableMaterializedValue { kind: |cti_side_table|::VALUE_KIND_UINT, u64_val: 21u64, .. },
+        |cti_side_table|::SideTableMaterializedValue { kind: |cti_side_table|::VALUE_KIND_UINT, u64_val: 42u64, .. }
+    ];
+    let ordered: [u32; 2] = [0u32, 1u32];
+    let rounds: [|cti_side_table|::DemandRoundRecord; 2] = [
+        |cti_side_table|::DemandRoundRecord { round_index: 0u64, item_start: 0u64, item_count: 1u64 },
+        |cti_side_table|::DemandRoundRecord { round_index: 1u64, item_start: 1u64, item_count: 1u64 }
+    ];
+    let settled: |cti_side_table|::SideTableSettlementOutcome = |cti_side_table|::settle_scheduled_rounds_into_prepared(
+        @mutable prepared,
+        @reqs[..],
+        @vals[..],
+        @ordered[..],
+        @rounds[..],
+        2u64
+    );
+    |test_helpers|::require_true(|cti_refusals|::refusal_is_ok(settled.refusal) && settled.settled_count == 2u64 && settled.evaluated_const_count == 2u64);
+    |test_helpers|::require_true(|prepared_table|::get_sym_const(@prepared, base_sym).kind == |prepared_table|::CONST_UINT);
+    |test_helpers|::require_true(|prepared_table|::get_sym_const(@prepared, base_sym).u64_val == 21u64);
+    |test_helpers|::require_true(|prepared_table|::get_sym_const(@prepared, double_sym).u64_val == 42u64);
+
+    |syntax|::parsed_text_release(move parsed);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+    |types|::typed_syntax_side_table_release(move typed);
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+}
+
+public machine test_cti_side_table_const_carrier_refusal_twin()
+    satisfies Stage04PrepFixesTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let empty_symbols: [u32; 0] = [];
+    let carrier_src: @[u8] = "const VALUE: u64 = 7u64;";
+    mutable parsed: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    |test_helpers|::parse_resolve_and_type_single(carrier_src, @mutable parsed, @mutable resolved, @mutable typed);
+    |prepare|::prepare_typed_file(@parsed.roots, @resolved, @mutable typed, @mutable prepared);
+    |test_helpers|::require_true(|prepared_table|::is_ok(@prepared) && parsed.roots.count <= parsed.roots.items.length);
+
+    let val_sym: u32 = find_root_symbol_by_name_and_kind(@resolved, "VALUE", |resolved_table|::KIND_CONSTANT);
+    |test_helpers|::require_true(val_sym != 0u32);
+    let ref_type: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_REFERENCE, |types|::TYPE_U64, 0u32, 0u32);
+    |test_helpers|::require_true(!|cti_constants|::type_is_unrestricted_const_carrier(@typed, ref_type));
+    |types|::sym_types_set(@mutable typed, (val_sym - 1u32) as u64, ref_type);
+    let bad_carrier_summary: |prepare|::PageCtiSummary = |prepare|::inspect_page_cti_demands(@parsed.roots, @resolved, @typed, @empty_symbols[..], @prepared);
+    |test_helpers|::require_true(!bad_carrier_summary.ok && bad_carrier_summary.refusal_code == |cti_refusals|::CTI_ERR_CONST_CARRIER_UNSUPPORTED);
+    |prepare|::validate_and_schedule_page_cti(@parsed.roots, @resolved, @typed, @empty_symbols[..], @mutable prepared);
+    |test_helpers|::require_true(!|prepared_table|::is_ok(@prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_NON_CONST_EXPR);
+
+    |syntax|::parsed_text_release(move parsed);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+    |types|::typed_syntax_side_table_release(move typed);
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+}
+
+public machine test_cti_side_table_const_cycle_refusal_twin()
+    satisfies Stage04PrepFixesTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let cycle_src: @[u8] = "const CYCLE_A: u64 = CYCLE_B + 1u64; const CYCLE_B: u64 = CYCLE_A + 1u64;";
+    mutable cyc_parsed: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable cyc_resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable cyc_typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable cyc_prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    |test_helpers|::parse_resolve_and_type_single(cycle_src, @mutable cyc_parsed, @mutable cyc_resolved, @mutable cyc_typed);
+    |prepare|::prepare_typed_file(@cyc_parsed.roots, @cyc_resolved, @mutable cyc_typed, @mutable cyc_prepared);
+    |test_helpers|::require_true(!|prepared_table|::is_ok(@cyc_prepared) && cyc_prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_CONST_CYCLE);
+
+    |syntax|::parsed_text_release(move cyc_parsed);
+    |prepared_table|::prepared_syntax_side_table_release(move cyc_prepared);
+    |types|::typed_syntax_side_table_release(move cyc_typed);
+    |resolved_table|::resolved_syntax_side_table_release(move cyc_resolved);
+}
+
+public machine test_cti_side_table_const_domain_issuance_twins()
+    satisfies Stage04PrepFixesTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let empty_symbols: [u32; 0] = [];
+    let dom_src: @[u8] = "data Block { size: u64; } domain Block::Guarded; const GUARDED_VAL: Block in Guarded = Block { size: 5u64 } as +Guarded;";
+    mutable dom_parsed: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable dom_resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable dom_typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable dom_prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    |test_helpers|::parse_resolve_and_type_single(dom_src, @mutable dom_parsed, @mutable dom_resolved, @mutable dom_typed);
+    |prepare|::prepare_typed_file(@dom_parsed.roots, @dom_resolved, @mutable dom_typed, @mutable dom_prepared);
+    |test_helpers|::require_true(|prepared_table|::is_ok(@dom_prepared));
+    |test_helpers|::require_true(dom_parsed.roots.count <= dom_parsed.roots.items.length);
+
+    let dom_sym: u32 = |resolved_table|::domain_at(@dom_resolved, 0u64).symbol;
+    |test_helpers|::require_true(dom_sym != 0u32);
+    let open_plan: |cti_domain_plans|::SideTableDomainAccessPlan = |cti_domain_plans|::SideTableDomainAccessPlan {
+        domain_symbol_id: dom_sym,
+        issuance_kind: |cti_domain_plans|::ISSUANCE_RULE_UNRESTRICTED,
+        route_count: 0u64,
+        allows_direct_read: true,
+        allows_direct_write: false
+    };
+    |test_helpers|::require_true(|cti_domain_plans|::sync_domain_access_plan_to_prepared(@mutable dom_prepared, open_plan));
+    let open_summary: |prepare|::PageCtiSummary = |prepare|::inspect_page_cti_demands(
+        @dom_parsed.roots,
+        @dom_resolved,
+        @dom_typed,
+        @empty_symbols[..],
+        @dom_prepared
+    );
+    |test_helpers|::require_true(open_summary.ok);
+
+    let deny_all_plan: |cti_domain_plans|::SideTableDomainAccessPlan = |cti_domain_plans|::SideTableDomainAccessPlan {
+        domain_symbol_id: dom_sym,
+        issuance_kind: |cti_domain_plans|::ISSUANCE_RULE_ONLY,
+        route_count: 0u64,
+        allows_direct_read: true,
+        allows_direct_write: false
+    };
+    |test_helpers|::require_true(|cti_domain_plans|::sync_domain_access_plan_to_prepared(@mutable dom_prepared, deny_all_plan));
+    |prepare|::validate_and_schedule_page_cti(@dom_parsed.roots, @dom_resolved, @dom_typed, @empty_symbols[..], @mutable dom_prepared);
+    |test_helpers|::require_true(!|prepared_table|::is_ok(@dom_prepared) && dom_prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_DOMAIN_APPLICATION);
+
+    |syntax|::parsed_text_release(move dom_parsed);
+    |prepared_table|::prepared_syntax_side_table_release(move dom_prepared);
+    |types|::typed_syntax_side_table_release(move dom_typed);
+    |resolved_table|::resolved_syntax_side_table_release(move dom_resolved);
+}
+
+public machine test_cti_side_table_domain_access_and_pure_call_twins()
+    satisfies Stage04PrepFixesTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Real parsed/resolved/typed/prepared pure machine with monomorphic specialization.
+    let pure_src: @[u8] = "machine pure_answer() -> u64 { 42u64 } machine main() -> u64 { pure_answer() }";
+    mutable parsed: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    |test_helpers|::parse_resolve_and_type_single(pure_src, @mutable parsed, @mutable resolved, @mutable typed);
+    |prepare|::prepare_typed_file(@parsed.roots, @resolved, @mutable typed, @mutable prepared);
+    |test_helpers|::require_true(|prepared_table|::is_ok(@prepared));
+
+    let callee_sym: u32 = find_root_symbol_by_name_and_kind(@resolved, "pure_answer", |resolved_table|::KIND_MACHINE);
+    |test_helpers|::require_true(callee_sym != 0u32);
+    let spec_id: u32 = |prepared_table|::find_monomorphic_spec(@prepared.specs, callee_sym);
+    |test_helpers|::require_true(spec_id != 0u32);
+
+    let limits: |cti_calls|::PureInvocationLimits = |cti_calls|::default_pure_invocation_limits();
+    let empty_specs: [|cti_calls|::ScalarIntSpec; 0] = [];
+    let empty_args: [i64; 0] = [];
+    let crash_free: [bool8; 1] = [false];
+    let can_crash: [bool8; 1] = [true];
+
+    // Positive twin: crash-free, pure, bounded invocation plan admitted.
+    let ok_plan: |cti_calls|::PureCallAdmissionPlan = |cti_calls|::plan_pure_side_table_invocation(
+        @resolved,
+        @prepared,
+        spec_id,
+        limits,
+        0u64,
+        @empty_specs[..],
+        @empty_args[..],
+        @crash_free[..],
+        1u64,
+        false
+    );
+    |test_helpers|::require_true(ok_plan.status == |cti_calls|::CALL_ADMISSION_OK && |cti_refusals|::refusal_is_ok(ok_plan.refusal));
+    |test_helpers|::require_true(ok_plan.work_budget == |cti_calls|::PURE_PSI_WORK_BUDGET && ok_plan.template_symbol == callee_sym);
+
+    // Negative twin 1: crash-route closure refused fail-closed.
+    let crash_plan: |cti_calls|::PureCallAdmissionPlan = |cti_calls|::plan_pure_side_table_invocation(
+        @resolved,
+        @prepared,
+        spec_id,
+        limits,
+        0u64,
+        @empty_specs[..],
+        @empty_args[..],
+        @can_crash[..],
+        1u64,
+        false
+    );
+    |test_helpers|::require_true(crash_plan.status == |cti_calls|::CALL_ADMISSION_CRASH_ROUTE && !|cti_refusals|::refusal_is_ok(crash_plan.refusal));
+
+    // Negative twin 2: host effect refused fail-closed.
+    let impure_plan: |cti_calls|::PureCallAdmissionPlan = |cti_calls|::plan_pure_side_table_invocation(
+        @resolved,
+        @prepared,
+        spec_id,
+        limits,
+        0u64,
+        @empty_specs[..],
+        @empty_args[..],
+        @crash_free[..],
+        1u64,
+        true
+    );
+    |test_helpers|::require_true(impure_plan.status == |cti_calls|::CALL_ADMISSION_IMPURE_EFFECT);
+
+    // Negative twin 3: invalid work budget refused fail-closed.
+    mutable zero_limits: |cti_calls|::PureInvocationLimits = limits;
+    zero_limits.work_budget = 0u64;
+    let bad_budget: |cti_calls|::PureCallAdmissionPlan = |cti_calls|::plan_pure_side_table_invocation(
+        @resolved,
+        @prepared,
+        spec_id,
+        zero_limits,
+        0u64,
+        @empty_specs[..],
+        @empty_args[..],
+        @crash_free[..],
+        1u64,
+        false
+    );
+    |test_helpers|::require_true(bad_budget.status == |cti_calls|::CALL_ADMISSION_BUDGET_INVALID);
+
+    // Negative twin 4: missing specialization refused fail-closed.
+    let missing_spec: |cti_calls|::PureCallAdmissionPlan = |cti_calls|::plan_pure_side_table_invocation(
+        @resolved,
+        @prepared,
+        0u32,
+        limits,
+        0u64,
+        @empty_specs[..],
+        @empty_args[..],
+        @crash_free[..],
+        1u64,
+        false
+    );
+    |test_helpers|::require_true(missing_spec.status == |cti_calls|::CALL_ADMISSION_MISSING_SPEC);
+
+    // Negative twin 5: arity mismatch refused fail-closed.
+    let bad_arity: |cti_calls|::PureCallAdmissionPlan = |cti_calls|::plan_pure_side_table_invocation(
+        @resolved,
+        @prepared,
+        spec_id,
+        limits,
+        1u64,
+        @empty_specs[..],
+        @empty_args[..],
+        @crash_free[..],
+        1u64,
+        false
+    );
+    |test_helpers|::require_true(bad_arity.status == |cti_calls|::CALL_ADMISSION_ARITY_MISMATCH);
+
+    |syntax|::parsed_text_release(move parsed);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+    |types|::typed_syntax_side_table_release(move typed);
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+}

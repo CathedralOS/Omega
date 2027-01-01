@@ -185,7 +185,7 @@ public machine kernel_summary(
     terminates?
 {
     transition kernel_index {
-        0 -> "real Wave 6 Omega compiler SIMD lexer (source-to-psi cursor) on frozen compiler_snapshot",
+        0 -> "real Wave 6 Omega compiler SIMD lexer (source-to-chi cursor) on frozen compiler_snapshot",
         1 -> "coupled IEEE-754 f64 + wrapping u64 arithmetic loop (256 steps/iter)",
         2 -> "256-record Particle traversal & mutation (SROA / forwarding / bounds checks)",
         3 -> "4-state dispatcher + 6-deep acyclic helper call chain (inlining / frames)",

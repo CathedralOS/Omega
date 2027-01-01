@@ -1,0 +1,683 @@
+// Positive and fail-closed negative twin tests for the wire-free Stages 00-05
+// multi-file lowering driver (`driver/source_batch/multi_file_lower.omg`).
+
+use {omega}/language/core/cryptography/blake3_portable.omg as blake3;
+use driver/source_batch/multi_file_lower.omg as multi_lower;
+use driver/source_batch/tests/test_helpers.omg as checks;
+use {compiler_chi_internal}/wave_limits.omg;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {omega}/language/core/collections/slice.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public trait MultiFileLowerTests {
+    machine run()
+        crashes? Trap;
+}
+
+data SpanCursor [copy] {
+    start: u64;
+    len: u64;
+}
+
+machine append_bytes(
+    arena: @mutable [u8],
+    cursor: @mutable u64,
+    text: @[u8]
+) -> SpanCursor
+    crashes? Trap
+{
+    let start_offset: u64 = $cursor;
+    let end_offset: u64 = start_offset +| text.length;
+    |checks|::require_true(start_offset <= end_offset && end_offset <= arena.length && end_offset - start_offset == text.length);
+    |checks|::require_true(|slice|::copy_bytes_range(text, arena, 0u64, start_offset, text.length));
+    $cursor = end_offset;
+    SpanCursor { start: start_offset, len: text.length }
+}
+
+machine append_manifest_span(
+    pool: @mutable [u8],
+    cursor: @mutable u64,
+    text: @[u8]
+) -> |multi_lower|::ManifestTextSpan
+    crashes? Trap
+{
+    let span: SpanCursor = append_bytes(pool, cursor, text);
+    |checks|::require_true(span.start <= 4294967295u64 && span.len <= 4294967295u64);
+    |multi_lower|::ManifestTextSpan { start: span.start as u32, len: span.len as u32 }
+}
+
+machine append_file_entry(
+    arena: @mutable [u8],
+    cursor: @mutable u64,
+    package_index: u32,
+    path_text: @[u8],
+    source_text: @[u8]
+) -> |multi_lower|::MultiLowerEntry
+    crashes? Trap
+{
+    let path_span: SpanCursor = append_bytes(arena, cursor, path_text);
+    let source_span: SpanCursor = append_bytes(arena, cursor, source_text);
+    |multi_lower|::MultiLowerEntry {
+        package_index: package_index,
+        path_start: path_span.start,
+        path_len: path_span.len,
+        source_start: source_span.start,
+        source_len: source_span.len
+    }
+}
+
+machine append_product_edge(
+    arena: @mutable [u8],
+    cursor: @mutable u64,
+    requester_package: u32,
+    alias_text: @[u8],
+    target_package: u32
+) -> |multi_lower|::MultiLowerProductEdge
+    crashes? Trap
+{
+    let alias_span: SpanCursor = append_bytes(arena, cursor, alias_text);
+    |multi_lower|::MultiLowerProductEdge {
+        requester_package: requester_package,
+        alias_start: alias_span.start,
+        alias_len: alias_span.len,
+        target_package: target_package
+    }
+}
+
+machine make_package_key(
+    seed: u8
+) -> |blake3|::Digest32
+    reaches none
+{
+    mutable digest: [u8; 32];
+    digest[0] = seed;
+    digest[31] = seed +% 1u8;
+    |blake3|::Digest32 { bytes: digest }
+}
+
+machine open_lower_workspace(
+) -> |multi_lower|::MultiFileLowerWorkspace
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |multi_lower|::MultiFileLowerWorkspaceCreateOutcome = |multi_lower|::multi_file_lower_workspace_create();
+    transition outcome {
+        |multi_lower|::MultiFileLowerWorkspaceCreateOutcome::Ok { workspace } -> move workspace,
+        |multi_lower|::MultiFileLowerWorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
+machine open_lowered_program(
+) -> |lowered_program|::LoweredProgram
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |lowered_program|::LoweredProgramCreateOutcome = |lowered_program|::lowered_program_create();
+    transition outcome {
+        |lowered_program|::LoweredProgramCreateOutcome::Ok { program } -> move program,
+        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
+// Single test entry runs all positive and fail-closed negative twins on one
+// reused `MultiFileLowerWorkspace` + `LoweredProgram` so CI compiles the
+// Stage 00-05 lowering closure once while verifying clean workspace reuse.
+public machine test_multi_file_lower_suite()
+    satisfies MultiFileLowerTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |checks|::require_true(|wave_limits|::WAVE_MACHINES == 256u32);
+    |checks|::require_true(|wave_limits|::next_limit(0u32, 300u32) == 256u32);
+    |checks|::require_true(|wave_limits|::next_limit(256u32, 300u32) == 300u32);
+    |checks|::require_true(|wave_limits|::next_limit(0u32, 10u32) == 10u32);
+
+    mutable workspace: |multi_lower|::MultiFileLowerWorkspace = open_lower_workspace();
+    mutable lowered: |lowered_program|::LoweredProgram = open_lowered_program();
+
+    check_cross_package_prepare_and_wave_lower(@mutable workspace, @mutable lowered);
+    check_provider_selection_and_native_binding_injection(@mutable workspace, @mutable lowered);
+    check_generic_provider_type_args_twins(@mutable workspace, @mutable lowered);
+    check_negative_imported_main_rejected(@mutable workspace, @mutable lowered);
+    check_negative_nonzero_arity_root_main_rejected(@mutable workspace, @mutable lowered);
+    check_negative_missing_product_edge_rejected(@mutable workspace, @mutable lowered);
+    check_negative_provider_and_native_binding_failures(@mutable workspace, @mutable lowered);
+
+    |lowered_program|::lowered_program_release(move lowered);
+    |multi_lower|::multi_file_lower_workspace_release(move workspace);
+}
+
+// 1. Positive multi-file cross-package lowering with unused malformed dependency
+// skipped demand-driven, plus streaming wave lowering and invalid wave bounds twin.
+machine check_cross_package_prepare_and_wave_lower(
+    workspace: @mutable |multi_lower|::MultiFileLowerWorkspace,
+    lowered: @mutable |lowered_program|::LoweredProgram
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable arena: [u8; 4096];
+    mutable cursor: u64 = 0u64;
+    let files: [|multi_lower|::MultiLowerEntry; 3] = [
+        append_file_entry(
+            @mutable arena[..],
+            @mutable cursor,
+            0u32,
+            "main.omg",
+            "use {dep}/helper.omg as helper; machine main() -> u64 { |helper|::add_ten(32u64) }"
+        ),
+        append_file_entry(@mutable arena[..], @mutable cursor, 1u32, "helper.omg", "public machine add_ten(value: u64) -> u64 { value +% 10u64 }"),
+        append_file_entry(@mutable arena[..], @mutable cursor, 1u32, "unused.omg", "not valid omega syntax @@@")
+    ];
+    let edges: [|multi_lower|::MultiLowerProductEdge; 1] = [append_product_edge(@mutable arena[..], @mutable cursor, 0u32, "dep", 1u32)];
+    let keys: [|blake3|::Digest32; 2] = [make_package_key(1u8), make_package_key(2u8)];
+    let empty_providers: [|multi_lower|::ManifestProviderSelection; 0] = [];
+    let empty_type_args: [|multi_lower|::ManifestTypeArg; 0] = [];
+    let empty_natives: [|multi_lower|::ManifestNativeBinding; 0] = [];
+    let empty_pool: [u8; 0] = [];
+
+    |checks|::require_true(cursor <= arena.length);
+    let summary: |multi_lower|::MultiFileLowerSummary = |multi_lower|::prepare_multi_file_lowered(
+        |multi_lower|::CorePackage { .. },
+        @arena[..cursor],
+        @files[..],
+        @keys[..],
+        @edges[..],
+        0u64,
+        "main",
+        @empty_providers[..],
+        @empty_type_args[..],
+        @empty_natives[..],
+        @empty_pool[..],
+        workspace,
+        lowered
+    );
+    |checks|::require_true(summary.status == |multi_lower|::MULTI_LOWER_OK);
+    |checks|::require_true(summary.entry_machine_id > 0u64);
+    |checks|::require_true(summary.total_machines >= 2u32);
+    |checks|::require_true(summary.loaded_file_count == 2u64);
+    |checks|::require_true(summary.import_count == 1u64);
+    |checks|::require_true(lowered.machine_count >= 2u32);
+    |checks|::require_true(lowered.machine_count == summary.total_machines);
+
+    let wave_status: u8 = |multi_lower|::lower_multi_file_wave(@arena[..cursor], workspace, lowered, 0u32, summary.total_machines);
+    |checks|::require_true(wave_status == |multi_lower|::MULTI_LOWER_OK);
+    |checks|::require_true(lowered.wave_start == 0u32);
+    |checks|::require_true(lowered.wave_end == summary.total_machines);
+    |checks|::require_true(lowered.block_count > 0u32);
+    |checks|::require_true(lowered.inst_count > 0u32);
+
+    // Negative wave-bounds twin: empty/exhausted range fails closed.
+    let bad_wave: u8 = |multi_lower|::lower_multi_file_wave(@arena[..cursor], workspace, lowered, summary.total_machines, summary.total_machines);
+    |checks|::require_true(bad_wave == |multi_lower|::MULTI_LOWER_ERR_LOWER);
+}
+
+// 2. Positive provider selection + native binding injection, including demand-driven
+// loading of the provider file and skipping unused providers/natives on unloaded files.
+machine check_provider_selection_and_native_binding_injection(
+    workspace: @mutable |multi_lower|::MultiFileLowerWorkspace,
+    lowered: @mutable |lowered_program|::LoweredProgram
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable arena: [u8; 8192];
+    mutable cursor: u64 = 0u64;
+    let files: [|multi_lower|::MultiLowerEntry; 6] = [
+        append_file_entry(
+            @mutable arena[..],
+            @mutable cursor,
+            0u32,
+            "main.omg",
+            "use {svc}/clock.omg as clock; use {sys}/sys_call.omg as sys_call; machine main() -> u64 { let tick: u64 = |clock|::Clock::now(); |sys_call|::NativeProbe::probe(tick) }"
+        ),
+        append_file_entry(@mutable arena[..], @mutable cursor, 1u32, "clock.omg", "public boundary trait Clock { machine now() -> u64 reaches none; }"),
+        append_file_entry(
+            @mutable arena[..],
+            @mutable cursor,
+            1u32,
+            "mock_clock.omg",
+            "use clock.omg as clock; public MockClock satisfies |clock|::Clock { machine now() -> u64 reaches none { 42u64 } }"
+        ),
+        append_file_entry(
+            @mutable arena[..],
+            @mutable cursor,
+            2u32,
+            "sys_call.omg",
+            "public boundary trait NativeProbe { machine probe(code: u64) -> u64 reaches none; }"
+        ),
+        append_file_entry(@mutable arena[..], @mutable cursor, 2u32, "unused_trait.omg", "not valid omega syntax @@@"),
+        append_file_entry(@mutable arena[..], @mutable cursor, 2u32, "unused_provider.omg", "also not valid omega syntax @@@")
+    ];
+    let edges: [|multi_lower|::MultiLowerProductEdge; 2] = [
+        append_product_edge(@mutable arena[..], @mutable cursor, 0u32, "svc", 1u32),
+        append_product_edge(@mutable arena[..], @mutable cursor, 0u32, "sys", 2u32)
+    ];
+    let keys: [|blake3|::Digest32; 3] = [
+        make_package_key(10u8),
+        make_package_key(11u8),
+        make_package_key(12u8)
+    ];
+
+    mutable pool: [u8; 512];
+    mutable pool_cursor: u64 = 0u64;
+    let clock_trait_span: |multi_lower|::ManifestTextSpan = append_manifest_span(@mutable pool[..], @mutable pool_cursor, "Clock");
+    let mock_clock_span: |multi_lower|::ManifestTextSpan = append_manifest_span(@mutable pool[..], @mutable pool_cursor, "MockClock");
+    let unused_trait_span: |multi_lower|::ManifestTextSpan = append_manifest_span(@mutable pool[..], @mutable pool_cursor, "UnusedTrait");
+    let unused_impl_span: |multi_lower|::ManifestTextSpan = append_manifest_span(@mutable pool[..], @mutable pool_cursor, "MissingImpl");
+    let host_trait_span: |multi_lower|::ManifestTextSpan = append_manifest_span(@mutable pool[..], @mutable pool_cursor, "NativeProbe");
+    let probe_member_span: |multi_lower|::ManifestTextSpan = append_manifest_span(@mutable pool[..], @mutable pool_cursor, "probe");
+    let empty_span: |multi_lower|::ManifestTextSpan = |multi_lower|::ManifestTextSpan { start: 0u32, len: 0u32 };
+
+    let providers: [|multi_lower|::ManifestProviderSelection; 2] = [
+        |multi_lower|::ManifestProviderSelection {
+            owner_package: 0u32,
+            subject_file_index: 1u32,
+            subject_trait_name: clock_trait_span,
+            subject_arg_start: 0u32,
+            subject_arg_count: 0u32,
+            provider_file_index: 2u32,
+            provider_name: mock_clock_span
+        },
+        // Unloaded subject file (index 4): must be skipped cleanly without loading file 5.
+        |multi_lower|::ManifestProviderSelection {
+            owner_package: 0u32,
+            subject_file_index: 4u32,
+            subject_trait_name: unused_trait_span,
+            subject_arg_start: 0u32,
+            subject_arg_count: 0u32,
+            provider_file_index: 5u32,
+            provider_name: unused_impl_span
+        }
+    ];
+    let empty_type_args: [|multi_lower|::ManifestTypeArg; 0] = [];
+    let natives: [|multi_lower|::ManifestNativeBinding; 2] = [
+        |multi_lower|::ManifestNativeBinding {
+            owner_package: 2u32,
+            file_index: 3u32,
+            trait_name: host_trait_span,
+            member_name: probe_member_span,
+            target_profile: 1u8,
+            binding_kind: |lowered_program|::NATIVE_BINDING_SYSCALL,
+            import_kind: 0u8,
+            ordinal: 0u16,
+            syscall_number: 60u64,
+            object_name: empty_span,
+            symbol_name: empty_span,
+            version_name: empty_span
+        },
+        // Unloaded file (index 4): must be skipped cleanly.
+        |multi_lower|::ManifestNativeBinding {
+            owner_package: 2u32,
+            file_index: 4u32,
+            trait_name: unused_trait_span,
+            member_name: unused_impl_span,
+            target_profile: 1u8,
+            binding_kind: |lowered_program|::NATIVE_BINDING_SYSCALL,
+            import_kind: 0u8,
+            ordinal: 0u16,
+            syscall_number: 99u64,
+            object_name: empty_span,
+            symbol_name: empty_span,
+            version_name: empty_span
+        }
+    ];
+
+    |checks|::require_true(cursor <= arena.length);
+    |checks|::require_true(pool_cursor <= pool.length);
+    let summary: |multi_lower|::MultiFileLowerSummary = |multi_lower|::prepare_multi_file_lowered(
+        |multi_lower|::CorePackage { .. },
+        @arena[..cursor],
+        @files[..],
+        @keys[..],
+        @edges[..],
+        0u64,
+        "main",
+        @providers[..],
+        @empty_type_args[..],
+        @natives[..],
+        @pool[..pool_cursor],
+        workspace,
+        lowered
+    );
+    |checks|::require_true(summary.status == |multi_lower|::MULTI_LOWER_OK);
+    |checks|::require_true(summary.entry_machine_id > 0u64);
+    |checks|::require_true(summary.loaded_file_count == 4u64);
+    |checks|::require_true(lowered.boundary_provider_selection_count == 1u64);
+    |checks|::require_true(lowered.native_binding_count == 1u64);
+
+    let wave_status: u8 = |multi_lower|::lower_multi_file_wave(@arena[..cursor], workspace, lowered, 0u32, summary.total_machines);
+    |checks|::require_true(wave_status == |multi_lower|::MULTI_LOWER_OK);
+    |checks|::require_true(lowered.block_count > 0u32 && lowered.inst_count > 0u32);
+}
+
+// 3. Generic provider selection with ManifestTypeArg positive & negative twins.
+machine check_generic_provider_type_args_twins(
+    workspace: @mutable |multi_lower|::MultiFileLowerWorkspace,
+    lowered: @mutable |lowered_program|::LoweredProgram
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable arena: [u8; 4096];
+    mutable cursor: u64 = 0u64;
+    let files: [|multi_lower|::MultiLowerEntry; 3] = [
+        append_file_entry(
+            @mutable arena[..],
+            @mutable cursor,
+            0u32,
+            "main.omg",
+            "use box.omg as box_mod; machine main() -> u64 { |box_mod|::Boxed::<u64>::get() }"
+        ),
+        append_file_entry(@mutable arena[..], @mutable cursor, 0u32, "box.omg", "public boundary trait Boxed<T> { machine get() -> T reaches none; }"),
+        append_file_entry(
+            @mutable arena[..],
+            @mutable cursor,
+            0u32,
+            "u64_box.omg",
+            "use box.omg as box_mod; public U64Box satisfies |box_mod|::Boxed<u64> { machine get() -> u64 reaches none { 7u64 } }"
+        )
+    ];
+    let empty_edges: [|multi_lower|::MultiLowerProductEdge; 0] = [];
+    let keys: [|blake3|::Digest32; 1] = [make_package_key(20u8)];
+    let empty_natives: [|multi_lower|::ManifestNativeBinding; 0] = [];
+
+    mutable pool: [u8; 256];
+    mutable pool_cursor: u64 = 0u64;
+    let boxed_span: |multi_lower|::ManifestTextSpan = append_manifest_span(@mutable pool[..], @mutable pool_cursor, "Boxed");
+    let impl_span: |multi_lower|::ManifestTextSpan = append_manifest_span(@mutable pool[..], @mutable pool_cursor, "U64Box");
+    let u64_span: |multi_lower|::ManifestTextSpan = append_manifest_span(@mutable pool[..], @mutable pool_cursor, "u64");
+    let u8_span: |multi_lower|::ManifestTextSpan = append_manifest_span(@mutable pool[..], @mutable pool_cursor, "u8");
+
+    let providers: [|multi_lower|::ManifestProviderSelection; 1] = [|multi_lower|::ManifestProviderSelection { owner_package: 0u32, subject_file_index: 1u32, subject_trait_name: boxed_span, subject_arg_start: 0u32, subject_arg_count: 1u32, provider_file_index: 2u32, provider_name: impl_span }];
+    let good_args: [|multi_lower|::ManifestTypeArg; 1] = [|multi_lower|::ManifestTypeArg { is_primitive: true, file_index: 0u32, type_name: u64_span }];
+    let bad_args: [|multi_lower|::ManifestTypeArg; 1] = [|multi_lower|::ManifestTypeArg { is_primitive: true, file_index: 0u32, type_name: u8_span }];
+
+    |checks|::require_true(cursor <= arena.length);
+    |checks|::require_true(pool_cursor <= pool.length);
+    let good: |multi_lower|::MultiFileLowerSummary = |multi_lower|::prepare_multi_file_lowered(
+        |multi_lower|::CorePackage { .. },
+        @arena[..cursor],
+        @files[..],
+        @keys[..],
+        @empty_edges[..],
+        0u64,
+        "main",
+        @providers[..],
+        @good_args[..],
+        @empty_natives[..],
+        @pool[..pool_cursor],
+        workspace,
+        lowered
+    );
+    |checks|::require_true(good.status == |multi_lower|::MULTI_LOWER_OK);
+    |checks|::require_true(lowered.boundary_provider_selection_count == 1u64);
+
+    let mismatched: |multi_lower|::MultiFileLowerSummary = |multi_lower|::prepare_multi_file_lowered(
+        |multi_lower|::CorePackage { .. },
+        @arena[..cursor],
+        @files[..],
+        @keys[..],
+        @empty_edges[..],
+        0u64,
+        "main",
+        @providers[..],
+        @bad_args[..],
+        @empty_natives[..],
+        @pool[..pool_cursor],
+        workspace,
+        lowered
+    );
+    |checks|::require_true(mismatched.status == |multi_lower|::MULTI_LOWER_ERR_PROVIDER);
+    |checks|::require_true(mismatched.entry_machine_id == 0u64);
+}
+
+// 4. Negative twin: imported `main` (root file has no `main`, only imported file has `main`)
+// must fail closed with MULTI_LOWER_ERR_ENTRY.
+machine check_negative_imported_main_rejected(
+    workspace: @mutable |multi_lower|::MultiFileLowerWorkspace,
+    lowered: @mutable |lowered_program|::LoweredProgram
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable arena: [u8; 2048];
+    mutable cursor: u64 = 0u64;
+    let files: [|multi_lower|::MultiLowerEntry; 2] = [
+        append_file_entry(@mutable arena[..], @mutable cursor, 0u32, "main.omg", "use lib.omg as lib; machine other() -> u8 { |lib|::main() }"),
+        append_file_entry(@mutable arena[..], @mutable cursor, 0u32, "lib.omg", "public machine main() -> u8 { 42u8 }")
+    ];
+    let empty_edges: [|multi_lower|::MultiLowerProductEdge; 0] = [];
+    let keys: [|blake3|::Digest32; 1] = [make_package_key(30u8)];
+    let empty_providers: [|multi_lower|::ManifestProviderSelection; 0] = [];
+    let empty_type_args: [|multi_lower|::ManifestTypeArg; 0] = [];
+    let empty_natives: [|multi_lower|::ManifestNativeBinding; 0] = [];
+    let empty_pool: [u8; 0] = [];
+
+    |checks|::require_true(cursor <= arena.length);
+    let summary: |multi_lower|::MultiFileLowerSummary = |multi_lower|::prepare_multi_file_lowered(
+        |multi_lower|::CorePackage { .. },
+        @arena[..cursor],
+        @files[..],
+        @keys[..],
+        @empty_edges[..],
+        0u64,
+        "main",
+        @empty_providers[..],
+        @empty_type_args[..],
+        @empty_natives[..],
+        @empty_pool[..],
+        workspace,
+        lowered
+    );
+    |checks|::require_true(summary.status == |multi_lower|::MULTI_LOWER_ERR_ENTRY);
+    |checks|::require_true(summary.entry_machine_id == 0u64);
+}
+
+// 5. Negative twin: root `main(value: u8)` with non-zero arity must fail closed
+// with MULTI_LOWER_ERR_ENTRY.
+machine check_negative_nonzero_arity_root_main_rejected(
+    workspace: @mutable |multi_lower|::MultiFileLowerWorkspace,
+    lowered: @mutable |lowered_program|::LoweredProgram
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable arena: [u8; 1024];
+    mutable cursor: u64 = 0u64;
+    let files: [|multi_lower|::MultiLowerEntry; 1] = [append_file_entry(@mutable arena[..], @mutable cursor, 0u32, "main.omg", "machine main(value: u8) -> u8 { value }")];
+    let empty_edges: [|multi_lower|::MultiLowerProductEdge; 0] = [];
+    let keys: [|blake3|::Digest32; 1] = [make_package_key(40u8)];
+    let empty_providers: [|multi_lower|::ManifestProviderSelection; 0] = [];
+    let empty_type_args: [|multi_lower|::ManifestTypeArg; 0] = [];
+    let empty_natives: [|multi_lower|::ManifestNativeBinding; 0] = [];
+    let empty_pool: [u8; 0] = [];
+
+    |checks|::require_true(cursor <= arena.length);
+    let summary: |multi_lower|::MultiFileLowerSummary = |multi_lower|::prepare_multi_file_lowered(
+        |multi_lower|::CorePackage { .. },
+        @arena[..cursor],
+        @files[..],
+        @keys[..],
+        @empty_edges[..],
+        0u64,
+        "main",
+        @empty_providers[..],
+        @empty_type_args[..],
+        @empty_natives[..],
+        @empty_pool[..],
+        workspace,
+        lowered
+    );
+    |checks|::require_true(summary.status == |multi_lower|::MULTI_LOWER_ERR_ENTRY);
+    |checks|::require_true(summary.entry_machine_id == 0u64);
+}
+
+// 6. Negative twin: missing / unresolved product import edge must fail closed
+// with MULTI_LOWER_ERR_IMPORT.
+machine check_negative_missing_product_edge_rejected(
+    workspace: @mutable |multi_lower|::MultiFileLowerWorkspace,
+    lowered: @mutable |lowered_program|::LoweredProgram
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable arena: [u8; 2048];
+    mutable cursor: u64 = 0u64;
+    let files: [|multi_lower|::MultiLowerEntry; 2] = [
+        append_file_entry(
+            @mutable arena[..],
+            @mutable cursor,
+            0u32,
+            "main.omg",
+            "use {missing_dep}/helper.omg as helper; machine main() -> u64 { |helper|::value() }"
+        ),
+        append_file_entry(@mutable arena[..], @mutable cursor, 1u32, "helper.omg", "public machine value() -> u64 { 1u64 }")
+    ];
+    let empty_edges: [|multi_lower|::MultiLowerProductEdge; 0] = [];
+    let keys: [|blake3|::Digest32; 2] = [make_package_key(50u8), make_package_key(51u8)];
+    let empty_providers: [|multi_lower|::ManifestProviderSelection; 0] = [];
+    let empty_type_args: [|multi_lower|::ManifestTypeArg; 0] = [];
+    let empty_natives: [|multi_lower|::ManifestNativeBinding; 0] = [];
+    let empty_pool: [u8; 0] = [];
+
+    |checks|::require_true(cursor <= arena.length);
+    let summary: |multi_lower|::MultiFileLowerSummary = |multi_lower|::prepare_multi_file_lowered(
+        |multi_lower|::CorePackage { .. },
+        @arena[..cursor],
+        @files[..],
+        @keys[..],
+        @empty_edges[..],
+        0u64,
+        "main",
+        @empty_providers[..],
+        @empty_type_args[..],
+        @empty_natives[..],
+        @empty_pool[..],
+        workspace,
+        lowered
+    );
+    |checks|::require_true(summary.status == |multi_lower|::MULTI_LOWER_ERR_IMPORT);
+    |checks|::require_true(summary.entry_machine_id == 0u64);
+}
+
+// 7. Negative twins: bad/missing provider symbol, conflicting duplicate provider,
+// and missing native binding member fail closed with exact error codes.
+machine check_negative_provider_and_native_binding_failures(
+    workspace: @mutable |multi_lower|::MultiFileLowerWorkspace,
+    lowered: @mutable |lowered_program|::LoweredProgram
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable arena: [u8; 4096];
+    mutable cursor: u64 = 0u64;
+    let files: [|multi_lower|::MultiLowerEntry; 3] = [
+        append_file_entry(@mutable arena[..], @mutable cursor, 0u32, "main.omg", "use clock.omg as clock; machine main() -> u64 { |clock|::Clock::now() }"),
+        append_file_entry(@mutable arena[..], @mutable cursor, 0u32, "clock.omg", "public boundary trait Clock { machine now() -> u64 reaches none; }"),
+        append_file_entry(
+            @mutable arena[..],
+            @mutable cursor,
+            0u32,
+            "providers.omg",
+            "use clock.omg as clock; public ClockA satisfies |clock|::Clock { machine now() -> u64 reaches none { 1u64 } } public ClockB satisfies |clock|::Clock { machine now() -> u64 reaches none { 2u64 } }"
+        )
+    ];
+    let empty_edges: [|multi_lower|::MultiLowerProductEdge; 0] = [];
+    let keys: [|blake3|::Digest32; 1] = [make_package_key(60u8)];
+    let empty_type_args: [|multi_lower|::ManifestTypeArg; 0] = [];
+    let empty_natives: [|multi_lower|::ManifestNativeBinding; 0] = [];
+
+    mutable pool: [u8; 256];
+    mutable pool_cursor: u64 = 0u64;
+    let clock_span: |multi_lower|::ManifestTextSpan = append_manifest_span(@mutable pool[..], @mutable pool_cursor, "Clock");
+    let missing_impl_span: |multi_lower|::ManifestTextSpan = append_manifest_span(@mutable pool[..], @mutable pool_cursor, "NoSuchProvider");
+    let clock_a_span: |multi_lower|::ManifestTextSpan = append_manifest_span(@mutable pool[..], @mutable pool_cursor, "ClockA");
+    let clock_b_span: |multi_lower|::ManifestTextSpan = append_manifest_span(@mutable pool[..], @mutable pool_cursor, "ClockB");
+    let missing_member_span: |multi_lower|::ManifestTextSpan = append_manifest_span(@mutable pool[..], @mutable pool_cursor, "no_such_member");
+    let empty_span: |multi_lower|::ManifestTextSpan = |multi_lower|::ManifestTextSpan { start: 0u32, len: 0u32 };
+
+    |checks|::require_true(cursor <= arena.length);
+    |checks|::require_true(pool_cursor <= pool.length);
+
+    // Missing provider conformance symbol -> MULTI_LOWER_ERR_PROVIDER.
+    let bad_provider: [|multi_lower|::ManifestProviderSelection; 1] = [|multi_lower|::ManifestProviderSelection { owner_package: 0u32, subject_file_index: 1u32, subject_trait_name: clock_span, subject_arg_start: 0u32, subject_arg_count: 0u32, provider_file_index: 2u32, provider_name: missing_impl_span }];
+    let missing_prov_res: |multi_lower|::MultiFileLowerSummary = |multi_lower|::prepare_multi_file_lowered(
+        |multi_lower|::CorePackage { .. },
+        @arena[..cursor],
+        @files[..],
+        @keys[..],
+        @empty_edges[..],
+        0u64,
+        "main",
+        @bad_provider[..],
+        @empty_type_args[..],
+        @empty_natives[..],
+        @pool[..pool_cursor],
+        workspace,
+        lowered
+    );
+    |checks|::require_true(missing_prov_res.status == |multi_lower|::MULTI_LOWER_ERR_PROVIDER);
+
+    // Duplicate conflicting provider selections -> MULTI_LOWER_ERR_PROVIDER.
+    let conflicting_providers: [|multi_lower|::ManifestProviderSelection; 2] = [
+        |multi_lower|::ManifestProviderSelection {
+            owner_package: 0u32,
+            subject_file_index: 1u32,
+            subject_trait_name: clock_span,
+            subject_arg_start: 0u32,
+            subject_arg_count: 0u32,
+            provider_file_index: 2u32,
+            provider_name: clock_a_span
+        },
+        |multi_lower|::ManifestProviderSelection {
+            owner_package: 0u32,
+            subject_file_index: 1u32,
+            subject_trait_name: clock_span,
+            subject_arg_start: 0u32,
+            subject_arg_count: 0u32,
+            provider_file_index: 2u32,
+            provider_name: clock_b_span
+        }
+    ];
+    let conflict_res: |multi_lower|::MultiFileLowerSummary = |multi_lower|::prepare_multi_file_lowered(
+        |multi_lower|::CorePackage { .. },
+        @arena[..cursor],
+        @files[..],
+        @keys[..],
+        @empty_edges[..],
+        0u64,
+        "main",
+        @conflicting_providers[..],
+        @empty_type_args[..],
+        @empty_natives[..],
+        @pool[..pool_cursor],
+        workspace,
+        lowered
+    );
+    |checks|::require_true(conflict_res.status == |multi_lower|::MULTI_LOWER_ERR_PROVIDER);
+
+    // Bad/missing native binding member -> MULTI_LOWER_ERR_NATIVE_BINDING.
+    let empty_providers: [|multi_lower|::ManifestProviderSelection; 0] = [];
+    let bad_natives: [|multi_lower|::ManifestNativeBinding; 1] = [|multi_lower|::ManifestNativeBinding { owner_package: 0u32, file_index: 1u32, trait_name: clock_span, member_name: missing_member_span, target_profile: 1u8, binding_kind: |lowered_program|::NATIVE_BINDING_SYSCALL, import_kind: 0u8, ordinal: 0u16, syscall_number: 1u64, object_name: empty_span, symbol_name: empty_span, version_name: empty_span }];
+    let bad_native_res: |multi_lower|::MultiFileLowerSummary = |multi_lower|::prepare_multi_file_lowered(
+        |multi_lower|::CorePackage { .. },
+        @arena[..cursor],
+        @files[..],
+        @keys[..],
+        @empty_edges[..],
+        0u64,
+        "main",
+        @empty_providers[..],
+        @empty_type_args[..],
+        @bad_natives[..],
+        @pool[..pool_cursor],
+        workspace,
+        lowered
+    );
+    |checks|::require_true(bad_native_res.status == |multi_lower|::MULTI_LOWER_ERR_NATIVE_BINDING);
+}

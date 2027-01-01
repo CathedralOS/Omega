@@ -1,0 +1,423 @@
+// read/supply/services/envelopes.rs. A private opt-out can recover a
+// guarantee only when neither an unranked cycle nor an open public
+// contract is reachable. Stage 06 still checks every authored promise.
+use {chi_lowering_components}/graph.omg;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public machine needed(
+    meta: @[|lowered_program|::MachineContractRow],
+    n: u64
+) -> bool8
+    terminates by n
+{
+    transition {
+        n == 0 || n > meta.length -> false,
+        meta[n - 1].progress.derive_termination -> true,
+        _ -> needed(meta, n - 1)
+    }
+}
+
+public machine settle(
+    meta: @mutable [|lowered_program|::MachineContractRow],
+    offsets: @[u32],
+    targets: @[u32]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let entry_count: u64 = meta.length;
+    transition {
+        entry_count > 4294967294u64 || offsets.length != entry_count + 1 || targets.length > 4294967294u64 -> false,
+        offsets[0] != 0 || (offsets[entry_count] as u64) != targets.length -> false,
+        _ -> settle_dynamic(meta, offsets, targets, entry_count)
+    }
+}
+
+data SettleDynamicPartA [linear] {
+    ranks: |dynamic_buffer|::DynamicBuffer<|graph|::RankInput>;
+    reverse: |dynamic_buffer|::DynamicBuffer<u32>;
+    sites: |dynamic_buffer|::DynamicBuffer<|graph|::ReverseCallSite>;
+    owners: |dynamic_buffer|::DynamicBuffer<u32>;
+    components: |dynamic_buffer|::DynamicBuffer<|graph|::ComponentMeta>;
+}
+
+data SettleDynamicPartACreate {
+    case Ok(part: SettleDynamicPartA);
+    case Failed;
+}
+
+data SettleDynamicPartB [linear] {
+    members: |dynamic_buffer|::DynamicBuffer<u32>;
+    visited: |dynamic_buffer|::DynamicBuffer<bool8>;
+    finished: |dynamic_buffer|::DynamicBuffer<u32>;
+    stack: |dynamic_buffer|::DynamicBuffer<|graph|::DfsFrame>;
+    work: |dynamic_buffer|::DynamicBuffer<u32>;
+    slots: |dynamic_buffer|::DynamicBuffer<u32>;
+}
+
+data SettleDynamicPartBCreate {
+    case Ok(part: SettleDynamicPartB);
+    case Failed;
+}
+
+machine settle_part_a_step2(
+    ranks: |dynamic_buffer|::DynamicBuffer<|graph|::RankInput>,
+    reverse: |dynamic_buffer|::DynamicBuffer<u32>,
+    sites: |dynamic_buffer|::DynamicBuffer<|graph|::ReverseCallSite>,
+    n: u64
+) -> SettleDynamicPartACreate
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: SettleDynamicPartACreate = match |dynamic_buffer|::allocate_zeroed::<u32>(n) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<|graph|::ReverseCallSite>(move sites);
+            |dynamic_buffer|::release::<u32>(move reverse);
+            |dynamic_buffer|::release::<|graph|::RankInput>(move ranks);
+            SettleDynamicPartACreate::Failed
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as owners } ->
+            match |dynamic_buffer|::allocate_zeroed::<|graph|::ComponentMeta>(n) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move owners);
+                    |dynamic_buffer|::release::<|graph|::ReverseCallSite>(move sites);
+                    |dynamic_buffer|::release::<u32>(move reverse);
+                    |dynamic_buffer|::release::<|graph|::RankInput>(move ranks);
+                    SettleDynamicPartACreate::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as components } ->
+                    SettleDynamicPartACreate::Ok {
+                        part: SettleDynamicPartA {
+                            ranks: move ranks,
+                            reverse: move reverse,
+                            sites: move sites,
+                            owners: move owners,
+                            components: move components
+                        }
+                    }
+            }
+    };
+    outcome
+}
+
+machine settle_part_a_create(
+    n: u64,
+    edge_count: u64
+) -> SettleDynamicPartACreate
+    reaches |virtual_memory|::OsPageMemory
+    requires n <= 4294967294u64
+{
+    let outcome: SettleDynamicPartACreate = match |dynamic_buffer|::allocate_zeroed::<|graph|::RankInput>(n) {
+        |dynamic_buffer|::CreateOutcome::Failed -> SettleDynamicPartACreate::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ranks } ->
+            match |dynamic_buffer|::allocate_zeroed::<u32>(n + 1u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|graph|::RankInput>(move ranks);
+                    SettleDynamicPartACreate::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as reverse } ->
+                    match |dynamic_buffer|::allocate_zeroed::<|graph|::ReverseCallSite>(edge_count) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move reverse);
+                            |dynamic_buffer|::release::<|graph|::RankInput>(move ranks);
+                            SettleDynamicPartACreate::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as sites } -> settle_part_a_step2(move ranks, move reverse, move sites, n)
+                    }
+            }
+    };
+    outcome
+}
+
+machine settle_part_a_release(
+    part: SettleDynamicPartA
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { ranks, reverse, sites, owners, components } = move part;
+    |dynamic_buffer|::release::<|graph|::ComponentMeta>(move components);
+    |dynamic_buffer|::release::<u32>(move owners);
+    |dynamic_buffer|::release::<|graph|::ReverseCallSite>(move sites);
+    |dynamic_buffer|::release::<u32>(move reverse);
+    |dynamic_buffer|::release::<|graph|::RankInput>(move ranks);
+}
+
+machine settle_part_b_step2(
+    members: |dynamic_buffer|::DynamicBuffer<u32>,
+    visited: |dynamic_buffer|::DynamicBuffer<bool8>,
+    finished: |dynamic_buffer|::DynamicBuffer<u32>,
+    n: u64
+) -> SettleDynamicPartBCreate
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: SettleDynamicPartBCreate = match |dynamic_buffer|::allocate_zeroed::<|graph|::DfsFrame>(n) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<u32>(move finished);
+            |dynamic_buffer|::release::<bool8>(move visited);
+            |dynamic_buffer|::release::<u32>(move members);
+            SettleDynamicPartBCreate::Failed
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as stack } ->
+            match |dynamic_buffer|::allocate_zeroed::<u32>(n) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|graph|::DfsFrame>(move stack);
+                    |dynamic_buffer|::release::<u32>(move finished);
+                    |dynamic_buffer|::release::<bool8>(move visited);
+                    |dynamic_buffer|::release::<u32>(move members);
+                    SettleDynamicPartBCreate::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as work } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u32>(n) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move work);
+                            |dynamic_buffer|::release::<|graph|::DfsFrame>(move stack);
+                            |dynamic_buffer|::release::<u32>(move finished);
+                            |dynamic_buffer|::release::<bool8>(move visited);
+                            |dynamic_buffer|::release::<u32>(move members);
+                            SettleDynamicPartBCreate::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as slots } ->
+                            SettleDynamicPartBCreate::Ok {
+                                part: SettleDynamicPartB {
+                                    members: move members,
+                                    visited: move visited,
+                                    finished: move finished,
+                                    stack: move stack,
+                                    work: move work,
+                                    slots: move slots
+                                }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine settle_part_b_create(
+    n: u64
+) -> SettleDynamicPartBCreate
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: SettleDynamicPartBCreate = match |dynamic_buffer|::allocate_zeroed::<u32>(n) {
+        |dynamic_buffer|::CreateOutcome::Failed -> SettleDynamicPartBCreate::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as members } ->
+            match |dynamic_buffer|::allocate_zeroed::<bool8>(n) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move members);
+                    SettleDynamicPartBCreate::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as visited } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u32>(n) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<bool8>(move visited);
+                            |dynamic_buffer|::release::<u32>(move members);
+                            SettleDynamicPartBCreate::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as finished } -> settle_part_b_step2(move members, move visited, move finished, n)
+                    }
+            }
+    };
+    outcome
+}
+
+machine settle_part_b_release(
+    part: SettleDynamicPartB
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { members, visited, finished, stack, work, slots } = move part;
+    |dynamic_buffer|::release::<u32>(move slots);
+    |dynamic_buffer|::release::<u32>(move work);
+    |dynamic_buffer|::release::<|graph|::DfsFrame>(move stack);
+    |dynamic_buffer|::release::<u32>(move finished);
+    |dynamic_buffer|::release::<bool8>(move visited);
+    |dynamic_buffer|::release::<u32>(move members);
+}
+
+machine run_settle_dynamic(
+    meta: @mutable [|lowered_program|::MachineContractRow],
+    offsets: @[u32],
+    targets: @[u32],
+    n: u64,
+    part_a: @mutable SettleDynamicPartA,
+    part_b: @mutable SettleDynamicPartB
+) -> bool8
+    requires n <= 4294967294u64 && n == meta.length && offsets.length == n + 1 && targets.length <= 4294967294u64
+{
+    let outcome: bool8 = match part_a.ranks.length != n || part_a.reverse.length < n + 1 || part_a.sites.length < targets.length || part_a.owners.length < n
+            || part_a.components.length < n || part_b.members.length < n || part_b.visited.length < n || part_b.finished.length < n || part_b.stack.length < n
+            || part_b.work.length < n || part_b.slots.length < n {
+        true -> false,
+        false -> {
+            match !prepare(meta, offsets, |dynamic_buffer|::as_mut_slice::<|graph|::RankInput>(@mutable part_a.ranks), n) {
+                true -> false,
+                false ->
+                    settle_with_buffers(
+                        meta,
+                        offsets,
+                        targets,
+                        n,
+                        |dynamic_buffer|::as_slice::<|graph|::RankInput>(@part_a.ranks),
+                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable part_a.reverse),
+                        |dynamic_buffer|::as_mut_slice::<|graph|::ReverseCallSite>(@mutable part_a.sites),
+                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable part_a.owners),
+                        |dynamic_buffer|::as_mut_slice::<|graph|::ComponentMeta>(@mutable part_a.components),
+                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable part_b.members),
+                        |dynamic_buffer|::as_mut_slice::<bool8>(@mutable part_b.visited),
+                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable part_b.finished),
+                        |dynamic_buffer|::as_mut_slice::<|graph|::DfsFrame>(@mutable part_b.stack),
+                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable part_b.work),
+                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable part_b.slots)
+                    )
+            }
+        }
+    };
+    outcome
+}
+
+machine settle_dynamic(
+    meta: @mutable [|lowered_program|::MachineContractRow],
+    offsets: @[u32],
+    targets: @[u32],
+    n: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    requires n <= 4294967294u64 && n == meta.length && offsets.length == n + 1 && targets.length <= 4294967294u64
+{
+    let outcome: bool8 = match settle_part_a_create(n, targets.length) {
+        SettleDynamicPartACreate::Failed -> false,
+        SettleDynamicPartACreate::Ok { part as created_a } -> {
+            mutable part_a: SettleDynamicPartA = move created_a;
+            match settle_part_b_create(n) {
+                SettleDynamicPartBCreate::Failed -> {
+                    settle_part_a_release(move part_a);
+                    false
+                },
+                SettleDynamicPartBCreate::Ok { part as created_b } -> {
+                    mutable part_b: SettleDynamicPartB = move created_b;
+                    let run_settle_dynamic_succeeded: bool8 = run_settle_dynamic(meta, offsets, targets, n, @mutable part_a, @mutable part_b);
+                    settle_part_b_release(move part_b);
+                    settle_part_a_release(move part_a);
+                    run_settle_dynamic_succeeded
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine settle_with_buffers(
+    meta: @mutable [|lowered_program|::MachineContractRow],
+    offsets: @[u32],
+    targets: @[u32],
+    n: u64,
+    ranks: @[|graph|::RankInput],
+    reverse: @mutable [u32],
+    sites: @mutable [|graph|::ReverseCallSite],
+    owners: @mutable [u32],
+    components: @mutable [|graph|::ComponentMeta],
+    members: @mutable [u32],
+    visited: @mutable [bool8],
+    finished: @mutable [u32],
+    stack: @mutable [|graph|::DfsFrame],
+    work: @mutable [u32],
+    slots: @mutable [u32]
+) -> bool8
+    requires n <= 4294967294u64
+        && n == meta.length
+        && n == ranks.length
+        && offsets.length == n + 1
+        && targets.length <= 4294967294u64
+        && reverse.length >= n + 1
+        && sites.length >= targets.length
+        && owners.length >= n
+        && components.length >= n
+        && members.length >= n
+        && visited.length >= n
+        && finished.length >= n
+        && stack.length >= n
+        && work.length >= n
+        && slots.length >= n
+{
+    let summary: |graph|::DiscoverySummary = |graph|::discover_components(
+        n,
+        targets.length,
+        offsets,
+        targets,
+        reverse,
+        sites,
+        owners,
+        components,
+        members,
+        visited,
+        finished,
+        stack,
+        work,
+        slots
+    );
+    let count: u64 = summary.component_count as u64;
+    let outcome: bool8 = match !summary.ok || count > n || n > owners.length || n > members.length || count > components.length || !|graph|::rank_components(
+            offsets,
+            targets,
+            @owners[..n],
+            @members[..n],
+            ranks,
+            @mutable components[..count]
+        ) {
+        true -> false,
+        false -> {
+            publish(meta, @owners[..n], @components[..count], n);
+            true
+        }
+    };
+    outcome
+}
+
+machine prepare(
+    meta: @[|lowered_program|::MachineContractRow],
+    offsets: @[u32],
+    ranks: @mutable [|graph|::RankInput],
+    n: u64
+) -> bool8
+    requires n < offsets.length && n <= meta.length && n <= ranks.length
+    terminates by n
+{
+    let outcome: bool8 = match {
+        n == 0 -> true,
+        offsets[n - 1] > offsets[n] -> false,
+        _ -> {
+            let row: |lowered_program|::MachineProgress = meta[n - 1].progress;
+            ranks[n - 1] = |graph|::RankInput {
+                witnessed: row.rank_count != 0,
+                open_contract: row.may_diverge && !row.derive_termination
+            };
+            prepare(meta, offsets, ranks, n - 1)
+        }
+    };
+    outcome
+}
+
+machine publish(
+    meta: @mutable [|lowered_program|::MachineContractRow],
+    owners: @[u32],
+    components: @[|graph|::ComponentMeta],
+    n: u64
+)
+    requires n <= meta.length && n <= owners.length
+    terminates by n
+{
+    match n != 0 {
+        true -> {
+            let owner: u64 = owners[n - 1] as u64;
+            match meta[n - 1].progress.derive_termination && owner < components.length {
+                true -> {
+                    let component: |graph|::ComponentMeta = components[owner];
+                    meta[n - 1].progress.may_diverge = component.reaches_unranked_cycle || component.reaches_open_contract;
+                },
+                false -> {}
+            };
+            publish(meta, owners, components, n - 1)
+        },
+        false -> {}
+    };
+}

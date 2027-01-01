@@ -54,23 +54,24 @@ public machine representation_root_at(
     }
 }
 
-public const RETIRED_COUNT: u64 = 7u64;
+public const RETIRED_COUNT: u64 = 8u64;
 
 public machine retired_path_at(
     index: u64
 ) -> @[u8]
     reaches none
 {
-    let items: [@[u8]; 7] = [
+    let items: [@[u8]; 8] = [
         "source-rust/subsystems/compiler/psi-to-code/saved-inputs",
         "omega-rust/omega/compilation/pipeline/07_native-layout",
         "omega-rust/omega/compilation/backend",
         "omega-rust/omega/compilation/realization",
         "omega-rust/omega/foundation",
         "source-rust/subsystems/compiler/source-to-psi",
-        "source-rust/subsystems/compiler/source-to-chi/driver/resolve_and_type"
+        "source-rust/subsystems/compiler/source-to-chi/driver/resolve_and_type",
+        "source/subsystems/compiler/source-to-psi"
     ];
-    transition index < 7u64 {
+    transition index < 8u64 {
         true -> items[index],
         false -> ""
     }

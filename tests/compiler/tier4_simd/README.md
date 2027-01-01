@@ -15,15 +15,15 @@ encoders run on the host. The tests inspect the bytes they emit for x86-64 and A
 
 ## Where the reference operations live
 
-[Token indexing](../../../source/subsystems/compiler/source-to-psi/representations/tokens/structural.omg)
+[Token indexing](../../../source/subsystems/compiler/source-to-chi/representations/tokens/structural.omg)
 runs after lexical fixups. Omega retains trivia, so the next start and final source
-length supply the exact exclusive ends. The [token package](../../../source/subsystems/compiler/source-to-psi/representations/tokens/build.omg)
+length supply the exact exclusive ends. The [token package](../../../source/subsystems/compiler/source-to-chi/representations/tokens/build.omg)
 also checks every possible token byte against the structural vocabulary.
 
-[Proof search](../../../source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/proofs/search/translation.omg)
+[Proof search](../../../source/subsystems/compiler/chi-to-psi/pipeline/01_check/01_lowered-program-to-checked-program/proofs/search/translation.omg)
 works on checked subject identities and exact signed displacements. It groups active
 relations once per closure. A dependency on a pending destination forces publication
-before the next read. The [lane operations](../../../source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/proofs/search/simd_kernels.omg)
+before the next read. The [lane operations](../../../source/subsystems/compiler/chi-to-psi/pipeline/01_check/01_lowered-program-to-checked-program/proofs/search/simd_kernels.omg)
 test strict succession, signed overflow, and unsigned subtraction bounds before
 publishing a witness. Opaque arithmetic stays opaque.
 

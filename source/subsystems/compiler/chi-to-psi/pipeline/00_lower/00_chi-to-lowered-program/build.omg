@@ -1,0 +1,23 @@
+// Stage 00 (`chi-to-psi`): frontend-free lowering from extracted Chi handoff
+// into checked-ready `LoweredProgram` (service parent closure, service ceiling
+// propagation, private progress derivation, local store indexing, and wave
+// checking-table construction). Zero syntax, symbol-table, typed-tree, or
+// prepared-source dependencies.
+use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use private_progress_test.omg as private_progress_tests;
+use wave_obligations/wave_obligations_test.omg as wave_obligations_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "chi_to_lowered_program" };
+    let vm_reach: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @vm_reach[..]);
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../chi/internal" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../representations/lowered-program" }), @vm_reach[..]);
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "components" }));
+    _ = builder.tests.group::<|private_progress_tests|::PrivateProgressTests::run>();
+    _ = builder.tests.group::<|wave_obligations_tests|::WaveObligationsTests::run>();
+}

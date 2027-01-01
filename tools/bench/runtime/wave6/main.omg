@@ -8,7 +8,7 @@
 // Exit codes: 2 = bad arguments or NUL in path, 3 = read failed or >= 384 KiB,
 // 4 = scanner error during warmup or measurement.
 use {psi_tokens}/ingest.omg as ing;
-use {compiler_source_to_psi}/pipeline/00_ingest/00_source-files-to-tokens/cursor.omg as wave;
+use {compiler_source_to_chi}/pipeline/00_ingest/00_source-files-to-tokens/cursor.omg as wave;
 use {bench_runtime_harness}/harness.omg as h;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/authority/process_authority.omg as proc;

@@ -1,0 +1,28 @@
+// Ordered application values of one unsigned finite-family binder.
+// A zero count denotes an unsupported or malformed roster.
+public data FiniteFamilyRoster {
+    count: u64;
+    values: [u64; 31];
+}
+
+public machine contains(
+    roster: @FiniteFamilyRoster,
+    wanted: u64
+) -> bool8 {
+    contains_from(roster, wanted, 0u64)
+}
+
+machine contains_from(
+    roster: @FiniteFamilyRoster,
+    wanted: u64,
+    row_index: u64
+) -> bool8
+    requires row_index <= 31u64
+    terminates by 31u64 - row_index
+{
+    transition {
+        row_index >= roster.count || row_index >= 31u64 -> false,
+        roster.values[row_index] == wanted -> true,
+        _ -> contains_from(roster, wanted, row_index + 1u64)
+    }
+}

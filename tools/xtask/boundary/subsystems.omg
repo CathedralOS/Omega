@@ -332,9 +332,14 @@ public machine facade_driver(
         false -> false,
         true ->
             match {
-                |byte_buffer|::bytes_equal(provider, "source/subsystems/compiler/source-to-psi") && |byte_buffer|::bytes_equal(name, "compiler_source_to_psi") ->
+                |byte_buffer|::bytes_equal(provider, "source/subsystems/compiler/source-to-chi") && |byte_buffer|::bytes_equal(name, "compiler_source_to_chi") ->
                     !has_imported || |support|::pipe_contains(
-                        "|driver/source_batch/inspection.omg|driver/source_batch/complexity.omg|driver/source_batch/machine_selection.omg|driver/source_batch/parse_diagnostics.omg|driver/source_batch/source_declarations.omg|driver/source_batch/source_imports.omg|driver/source_batch/build_edit.omg|driver/source_batch/entry/installed_publication.omg|driver/source_batch/entry/build_publication.omg|driver/source_batch/entry/test_entry.omg|driver/source_batch/multi_file_compile.omg|driver/source_batch/multi_file_lower.omg|driver/source_batch/wave_limits.omg|",
+                        "|driver/source_batch/inspection.omg|driver/source_batch/machine_selection.omg|driver/source_batch/parse_diagnostics.omg|driver/source_batch/source_declarations.omg|driver/source_batch/source_imports.omg|driver/source_batch/build_edit.omg|driver/source_batch/entry/installed_publication.omg|driver/source_batch/entry/build_publication.omg|driver/source_batch/entry/test_entry.omg|driver/source_batch/multi_file_compile.omg|driver/source_batch/multi_file_lower.omg|",
+                        imported
+                    ),
+                |byte_buffer|::bytes_equal(provider, "source/subsystems/compiler/chi-to-psi") && |byte_buffer|::bytes_equal(name, "compiler_chi_to_psi") ->
+                    !has_imported || |support|::pipe_contains(
+                        "|driver/complexity.omg|driver/extracted_handoff.omg|driver/handoff_publication.omg|driver/program_waves.omg|driver/wave_publication.omg|",
                         imported
                     ),
                 |byte_buffer|::bytes_equal(provider, "source/subsystems/compiler/psi-to-code/driver/alpha_native_pipeline") && |byte_buffer|::bytes_equal(name, "alpha_native_pipeline") ->
@@ -523,10 +528,11 @@ public machine check_application_boundaries_in_memory(
     ) -> bool8
         reaches none
     {
-        |support|::under(relative, "source-to-psi/pipeline") || |support|::under(relative, "psi-to-code/pipeline") || |support|::under(
+        |support|::under(relative, "source-to-chi/pipeline") || |support|::under(relative, "chi-to-psi/pipeline") || |support|::under(
             relative,
-            "psi-to-code/driver/canonical_native_pipeline"
-        ) || (|support|::under(relative, "source-to-psi/representations") && !|support|::under(relative, "source-to-psi/representations/source-files"))
+            "psi-to-code/pipeline"
+        ) || |support|::under(relative, "psi-to-code/driver/canonical_native_pipeline") || (|support|::under(relative, "source-to-chi/representations")
+            && !|support|::under(relative, "source-to-chi/representations/source-files")) || |support|::under(relative, "chi-to-psi/representations")
     }
 
     machine is_internal_compiler_directory(
@@ -565,12 +571,16 @@ public machine check_application_boundaries_in_memory(
             |byte_buffer|::bytes_equal(directory, "source/subsystems/compiler") -> is_internal_compiler_relative(import_path),
             directory.length > compiler_prefix.length && |byte_buffer|::bytes_starts_with(directory, compiler_prefix) -> {
                 let rel: @[u8] = @directory[compiler_prefix.length..directory.length];
-                joined_relative_under(rel, import_path, "source-to-psi/pipeline") || joined_relative_under(rel, import_path, "psi-to-code/pipeline")
-                    || joined_relative_under(rel, import_path, "psi-to-code/driver/canonical_native_pipeline") || (joined_relative_under(
+                joined_relative_under(rel, import_path, "source-to-chi/pipeline") || joined_relative_under(rel, import_path, "chi-to-psi/pipeline")
+                    || joined_relative_under(rel, import_path, "psi-to-code/pipeline") || joined_relative_under(
                     rel,
                     import_path,
-                    "source-to-psi/representations"
-                ) && !joined_relative_under(rel, import_path, "source-to-psi/representations/source-files"))
+                    "psi-to-code/driver/canonical_native_pipeline"
+                ) || (joined_relative_under(rel, import_path, "source-to-chi/representations") && !joined_relative_under(
+                    rel,
+                    import_path,
+                    "source-to-chi/representations/source-files"
+                )) || joined_relative_under(rel, import_path, "chi-to-psi/representations")
             },
             _ -> false
         };
@@ -584,18 +594,19 @@ public machine check_application_boundaries_in_memory(
     ) -> bool8
         reaches none
     {
-        let private_roots: [@[u8]; 7] = [
-            "source/subsystems/compiler/source-to-psi/pipeline/00_ingest",
-            "source/subsystems/compiler/source-to-psi/pipeline/01_analyze",
-            "source/subsystems/compiler/source-to-psi/pipeline/02_lower",
-            "source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program",
-            "source/subsystems/compiler/source-to-psi/representations/tokens",
+        let private_roots: [@[u8]; 8] = [
+            "source/subsystems/compiler/source-to-chi/pipeline/00_ingest",
+            "source/subsystems/compiler/source-to-chi/pipeline/01_analyze",
+            "source/subsystems/compiler/source-to-chi/pipeline/02_extract",
+            "source/subsystems/compiler/chi-to-psi/pipeline/00_lower",
+            "source/subsystems/compiler/chi-to-psi/pipeline/01_check/01_lowered-program-to-checked-program",
+            "source/subsystems/compiler/source-to-chi/representations/tokens",
             "source/subsystems/compiler/psi-to-code/pipeline",
             "source/subsystems/compiler/psi-to-code/driver/canonical_native_pipeline"
         ];
         |support|::under_any(directory, @private_roots[..]) || (!pending_stage07_entry && |support|::under(
             directory,
-            "source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi"
+            "source/subsystems/compiler/chi-to-psi/pipeline/02_publish/02_checked-program-to-psi"
         )) || (facade_only && is_internal_compiler_directory(directory))
     }
 

@@ -1,0 +1,1029 @@
+use driver/source_batch/tests/envelope_test_helpers.omg;
+use driver/source_batch/tests/test_helpers.omg;
+use {compiler_chi_to_psi}/driver/complexity.omg;
+use driver/source_batch/inspection.omg;
+use source_to_chi_envelope.omg as frontend;
+use {checked_program_to_psi}/publish_canonical_psiart.omg as stage;
+use {checked_program_to_psi}/retained_program_test.omg as verify;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
+use {checked_program}/checked_program_verdict.omg as verdict;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_table;
+
+public trait RetainedProgramTests {
+    machine run(
+        work: @mutable |frontend|::Stage06Workspace
+    )
+        crashes? Trap;
+}
+
+public data RetainedProgramTest = machine(work: @mutable |frontend|::Stage06Workspace) crashes? Trap;
+
+public trait CheckedCallTests {
+    machine run(
+        work: @mutable |frontend|::Stage06Workspace
+    )
+        crashes? Trap;
+}
+
+machine check_source(
+    work: @mutable |frontend|::Stage06Workspace,
+    source: @[u8],
+    expected: u8
+)
+    crashes? Trap
+{
+    |envelope_test_helpers|::expect_stage06_case(work, source, expected);
+    |test_helpers|::require_true(work.verdict.admitted == (expected == |verdict|::CHECK_REFUSAL_NONE));
+    |test_helpers|::require_true(!work.verdict.admitted || work.verdict.unproved_obligations == 0);
+}
+
+public machine guarded_indexed_requirement(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies CheckedCallTests::run
+    crashes? Trap
+{
+    check_source(
+        work,
+        "boundary trait Device { machine open(handle: @mutable u64, name: @[u8; 8], stream: i32, mode: i32) -> i32 reaches none requires stream == 0 && mode == 0 && name[7] == 0; } machine device_name(input: [u8; 8]) -> [u8; 8] { input } machine attempt(input: [u8; 8], ready: bool8) -> i32 reaches Device invokes Device { let name: [u8; 8] = device_name(input); mutable handle: u64; let status: i32 = match ready && name[7] == 0 { true -> Device::open(@mutable handle, @name, 0, 0), false -> -1 }; status }",
+        |verdict|::CHECK_REFUSAL_NONE
+    );
+}
+
+public machine different_index_does_not_prove_requirement(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies CheckedCallTests::run
+    crashes? Trap
+{
+    check_source(
+        work,
+        "boundary trait Device { machine open(handle: @mutable u64, name: @[u8; 8], stream: i32, mode: i32) -> i32 reaches none requires stream == 0 && mode == 0 && name[7] == 0; } machine device_name(input: [u8; 8]) -> [u8; 8] { input } machine attempt(input: [u8; 8], ready: bool8) -> i32 reaches Device invokes Device { let name: [u8; 8] = device_name(input); mutable handle: u64; let status: i32 = match ready && name[6] == 0 { true -> Device::open(@mutable handle, @name, 0, 0), false -> -1 }; status }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION
+    );
+}
+
+public machine fixed_element_guards_follow_the_argument(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies CheckedCallTests::run
+    crashes? Trap
+{
+    check_source(
+        work,
+        "boundary trait Channel { machine send(bytes: @[u8; 4]) reaches none requires 0 == bytes[3]; } machine snapshot(input: [u8; 4]) -> [u8; 4] { input } machine send(input: [u8; 4]) reaches Channel invokes Channel { let bytes: [u8; 4] = snapshot(input); match bytes[3] == 0 { true -> Channel::send(@bytes), false -> {} }; }",
+        |verdict|::CHECK_REFUSAL_NONE
+    );
+    check_source(
+        work,
+        "boundary trait Channel { machine send(bytes: @[u8; 4]) reaches none requires 0 == bytes[3]; } machine snapshot(input: [u8; 4]) -> [u8; 4] { input } machine send(input: [u8; 4], other: [u8; 4]) reaches Channel invokes Channel { let bytes: [u8; 4] = snapshot(input); match bytes[3] == 0 { true -> Channel::send(@other), false -> {} }; }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION
+    );
+    check_source(
+        work,
+        "boundary trait Channel { machine send(bytes: @[u8; 4]) reaches none requires 0 == bytes[3]; } machine send(input: [u8; 4]) reaches Channel invokes Channel { mutable bytes: [u8; 4] = input; match bytes[3] == 0 { true -> { bytes[3] = 1; Channel::send(@bytes); }, false -> {} }; }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION
+    );
+}
+
+public machine element_bounds_require_a_dominating_test(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies CheckedCallTests::run
+    crashes? Trap
+{
+    check_source(
+        work,
+        "boundary trait Port { machine send(bytes: @[u8; 4]) reaches none requires bytes[3] == 0; } machine send(bytes: [u8; 4]) reaches Port invokes Port { match (bytes[3] as u64) != 0 { true -> {}, false -> Port::send(@bytes) }; }",
+        |verdict|::CHECK_REFUSAL_NONE
+    );
+    check_source(
+        work,
+        "boundary trait Port { machine send(bytes: @[u8; 4]) reaches none requires bytes[3] == 0; } machine send(bytes: [u8; 4]) reaches Port invokes Port { match (bytes[3] as u64) != 0 { true -> Port::send(@bytes), false -> {} }; }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION
+    );
+    check_source(
+        work,
+        "boundary trait Port { machine send(bytes: @[u8; 4]) reaches none requires bytes[3] == 0; } machine send(bytes: [u8; 4]) reaches Port invokes Port { let marker: u64 = match bytes[3] == 0 { true -> 1, false -> 2 }; Port::send(@bytes); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION
+    );
+    check_source(
+        work,
+        "machine score(flags:@[bool16])->u8 {transition flags.length==3 && flags[0] && !flags[1] && flags[2] {true->42,false->7}} machine main()->u8 {let flags:[bool16;3]=[true,false,true];score(@flags[..])}",
+        |verdict|::CHECK_REFUSAL_NONE
+    );
+    check_source(
+        work,
+        "machine score(flags:@[bool16])->u8 {transition flags.length==3 && flags[0] && !flags[1] && flags[3] {true->42,false->7}} machine main()->u8 {let flags:[bool16;3]=[true,false,true];score(@flags[..])}",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS
+    );
+    check_source(
+        work,
+        "data Row { tag: u64; values: [u64; 3]; } machine read(values: @[u64]) -> u8 { transition values.length == 3 && values[1] == 8 { true -> 42, false -> 7 } } machine main() -> u8 { mutable row: Row = Row { .. }; row.values[1] = 8; read(@row.values[..]) }",
+        |verdict|::CHECK_REFUSAL_NONE
+    );
+    check_source(
+        work,
+        "data Row { tag: u64; values: [u64; 3]; } machine read(values: @[u64]) -> u8 { transition values.length == 3 && values[3] == 8 { true -> 42, false -> 7 } } machine main() -> u8 { mutable row: Row = Row { .. }; row.values[1] = 8; read(@row.values[..]) }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS
+    );
+}
+
+public machine boundary_length_uses_the_callers_branch(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies CheckedCallTests::run
+    crashes? Trap
+{
+    check_source(
+        work,
+        "boundary trait Port { machine send(bytes: @[u8]) reaches none requires bytes.length >= 2; } machine earlier() {} machine write(bytes: @[u8]) reaches Port invokes Port { match bytes.length >= 2 { true -> Port::send(bytes), false -> {} }; }",
+        |verdict|::CHECK_REFUSAL_NONE
+    );
+    check_source(
+        work,
+        "boundary trait Port { machine send(bytes: @[u8]) reaches none requires bytes.length >= 2; } machine earlier() {} machine write(bytes: @[u8]) reaches Port invokes Port { match bytes.length >= 2 { true -> {}, false -> Port::send(bytes) }; }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION
+    );
+}
+
+machine stage_entry(
+    work: @mutable |frontend|::Stage06Workspace,
+    source: @[u8]
+)
+    crashes? Trap
+{
+    check_source(work, source, |verdict|::CHECK_REFUSAL_NONE);
+    mutable publication: |stage|::CanonicalPublishArena = |envelope_test_helpers|::open_canonical_psiart_workspace();
+    let custody: |stage|::CanonicalPublicationCustody = |stage|::default_portable_publication_custody();
+    let frozen: |stage|::OptionalPublishArena = |stage|::OptionalPublishArena::Absent;
+    let staged: |stage|::CanonicalPsiPublishResult = |stage|::stage_for_entry(@work.lowered, @work.verdict, @custody, "main", @frozen, @mutable publication);
+    |test_helpers|::require_true(staged.ok && staged.entry_machine_id != 0 && staged.machine_count == (work.lowered.machine_count as u64));
+    |test_helpers|::require_true(publication.admission in |stage|::Admission::Bound);
+    |stage|::release_optional_arena(move frozen);
+    |stage|::release_arena(move publication);
+}
+
+public machine borrowed_integer_uses_the_formal_carrier(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies CheckedCallTests::run
+    crashes? Trap
+{
+    stage_entry(work, "machine take(value: @u8) -> u8 { $value } machine main() { let byte: u8 = take(@255); }");
+    let refused: |frontend|::ParseThroughCheckResult = |frontend|::parse_through_check_text(
+        "machine take(value: @u8) -> u8 { $value } machine main() { let byte: u8 = take(@256); }",
+        work
+    );
+    |test_helpers|::require_true(
+        match refused {
+            |frontend|::ParseThroughCheckResult::TypeRefused { refusal } -> refusal.kind == |typed_table|::TYPE_REFUSAL_TYPE_MISMATCH,
+            _ -> false
+        }
+    );
+}
+
+public machine checked_masked_narrowing(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies CheckedCallTests::run
+    crashes? Trap
+{
+    check_source(
+        work,
+        "machine low_byte(value: i32) -> u8 { (value & 0xFF) as u8 } machine main() { let byte: u8 = low_byte(-1); }",
+        |verdict|::CHECK_REFUSAL_NONE
+    );
+    mutable storage: Storage = open_storage();
+    publish_checked_entry(work, @mutable storage);
+    release_storage(move storage);
+}
+
+public machine excess_mask_bit_is_refused(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies CheckedCallTests::run
+    crashes? Trap
+{
+    check_source(
+        work,
+        "machine low_byte(value: i32) -> u8 { (value & 0x1FF) as u8 } machine main() { let byte: u8 = low_byte(-1); }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW
+    );
+}
+
+public machine guarded_unsigned_successor(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies CheckedCallTests::run
+    crashes? Trap
+{
+    stage_entry(
+        work,
+        "machine step(slot: u64) -> u64 { let next: u64 = match slot < 16 || slot == 31 { true -> slot + 1, false -> 0 }; next } machine main() { let result_value: u64 = step(31); }"
+    );
+    check_source(
+        work,
+        "machine step(slot: u64) -> u64 { let next: u64 = match slot < 16 || slot == 18446744073709551615u64 { true -> slot + 1, false -> 0 }; next } machine main() { let result_value: u64 = step(31); }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW
+    );
+    check_source(
+        work,
+        "machine consume(bytes: @[u8], end: u64) -> u8 requires end <= bytes.length { transition end == 3 { true -> 42, false -> 0 } } machine window(bytes: @[u8], start: u64, count: u64) -> u8 requires start <= bytes.length requires count <= bytes.length - start { consume(bytes, start + count) } machine main() -> u8 { let bytes: [u8; 4] = [0, 0, 0, 0]; window(@bytes[..], 1, 2) }",
+        |verdict|::CHECK_REFUSAL_NONE
+    );
+    check_source(
+        work,
+        "machine consume(bytes: @[u8], end: u64) -> u8 requires end <= bytes.length { transition end == 3 { true -> 42, false -> 0 } } machine window(bytes: @[u8], start: u64, count: u64) -> u8 requires start <= bytes.length requires count <= bytes.length - start { consume(bytes, start + count + 1) } machine main() -> u8 { let bytes: [u8; 4] = [0, 0, 0, 0]; window(@bytes[..], 1, 2) }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW
+    );
+}
+
+public machine checked_indexed_field_write_and_successor(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies CheckedCallTests::run
+    crashes? Trap
+{
+    stage_entry(
+        work,
+        "data Slot { key: u64; value: u64; tag: u64; } data Table { slots: [Slot; 16]; } machine wipe(table: @mutable Table, key: @u64, value: @u64, slot: u64) terminates by slot -> Nat::IncreasingTo(16) requires slot < 16 { table.slots[slot].key = $key; table.slots[slot].value = $value; table.slots[slot].tag = 0; transition slot + 1 < 16 { true -> wipe(table, key, value, slot + 1), _ -> {} } } machine main() { mutable table: Table; let key: u64 = 1; let value: u64 = 2; wipe(@mutable table, @key, @value, 0); }"
+    );
+}
+
+public machine unchecked_indexed_field_write_is_refused(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies CheckedCallTests::run
+    crashes? Trap
+{
+    check_source(
+        work,
+        "data Slot { key: u64; value: u64; tag: u64; } data Table { slots: [Slot; 16]; } machine wipe(table: @mutable Table, key: @u64, value: @u64, slot: u64) terminates by slot -> Nat::IncreasingTo(16) requires slot <= 16 { table.slots[slot].key = $key; table.slots[slot].value = $value; table.slots[slot].tag = 0; transition slot + 1 < 16 { true -> wipe(table, key, value, slot + 1), _ -> {} } } machine main() { mutable table: Table; let key: u64 = 1; let value: u64 = 2; wipe(@mutable table, @key, @value, 0); }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS
+    );
+    check_source(
+        work,
+        "data Counts { start: u64; end: u64; } data Table { rows: [Counts; 3]; } machine bump(row: @mutable Counts) { row.start = row.start +% 1; } machine update(table: @mutable Table) { bump(@mutable table.rows[1]); } machine main() -> u64 { mutable table: Table = Table { rows: [Counts { .. }, Counts { start: 31, end: 10 }, Counts { .. }] }; update(@mutable table); table.rows[1].end +% table.rows[1].start }",
+        |verdict|::CHECK_REFUSAL_NONE
+    );
+    check_source(
+        work,
+        "data Counts { start: u64; end: u64; } data Table { rows: [Counts; 3]; } machine bump(row: @mutable Counts) { row.start = row.start +% 1; } machine update(table: @Table) { bump(@mutable table.rows[1]); } machine main() -> u64 { let table: Table = Table { rows: [Counts { .. }, Counts { start: 31, end: 10 }, Counts { .. }] }; update(@table); table.rows[1].end +% table.rows[1].start }",
+        |verdict|::CHECK_REFUSAL_IMMUTABLE_STORE
+    );
+}
+
+public machine publishes_integer_and_array_key_specializations(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies CheckedCallTests::run
+    crashes? Trap
+{
+    stage_entry(
+        work,
+        "data Slot<K, V> { key: K; value: V; tag: u64; } data Table<K, V> { slots: [Slot<K, V>; 16]; } machine blank<K [copy], V [copy]>(table: @mutable Table<K, V>, key: @K, value: @V) { transition { _ -> wipe(table, key, value, 0) } machine wipe(table: @mutable Table<K, V>, key: @K, value: @V, slot: u64) terminates by slot -> Nat::IncreasingTo(16) requires slot < 16 { table.slots[slot].key = $key; table.slots[slot].value = $value; table.slots[slot].tag = 0; transition slot + 1 < 16 { true -> wipe(table, key, value, slot + 1), _ -> {} } } } machine main() { mutable ints: Table<u64, u64>; blank(@mutable ints, @0, @0); mutable bytes: Table<[u8; 8], u64>; blank(@mutable bytes, @[0, 0, 0, 0, 0, 0, 0, 0], @0); }"
+    );
+}
+
+// The publisher seals and reopens the selected entry. Keep the output
+// slice borrowed from the test workspace for the entire publication.
+machine publish_checked_entry(
+    work: @|frontend|::Stage06Workspace,
+    storage: @mutable Storage
+)
+    crashes? Trap
+{
+    let custody: |stage|::CanonicalPublicationCustody = |stage|::default_portable_publication_custody();
+    let frozen: |stage|::OptionalPublishArena = |stage|::OptionalPublishArena::Absent;
+    let published: |stage|::CanonicalPsiCustodyPublishResult = |stage|::publish_for_entry(
+        @work.lowered,
+        @work.verdict,
+        @custody,
+        "main",
+        @frozen,
+        @mutable storage.application.publication,
+        @mutable storage.bytes[..]
+    );
+    |test_helpers|::require_true(published.result.ok && published.result.entry_machine_id != 0 && published.result.machine_count == (work.lowered.machine_count as u64));
+    |test_helpers|::require_true(published.result.written > 0 && published.result.written <= storage.bytes.length);
+    |stage|::release_optional_arena(move frozen);
+}
+
+// The checked source and its publication must coexist. Put them in separate
+// frames so each stays within the native backend's displacement range.
+public machine with_checked_source<const Test: RetainedProgramTest>()
+    crashes? Trap
+{
+    mutable work: |frontend|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+    Test(@mutable work);
+    |frontend|::stage06_workspace_release(move work);
+}
+
+data Storage [linear] {
+    application: |frontend|::ApplicationPublicationWorkspace;
+    bytes: [u8; 32768];
+}
+
+machine open_storage(
+) -> Storage
+    crashes? Trap
+{
+    mutable bytes: [u8; 32768];
+    Storage {
+        application: |envelope_test_helpers|::open_application_publication_workspace(),
+        bytes: bytes
+    }
+}
+
+machine release_storage(
+    storage: Storage
+) {
+    let { application, .. } = move storage;
+    |frontend|::application_publication_workspace_release(move application);
+}
+
+public machine test_complexity_extraction_reuses_only_the_current_program(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    |frontend|::request_complexity(work);
+    inspect("machine step() {} machine main() { step(); }", work);
+    let previous: u64 = work.analysis.graph.machines.length;
+    |test_helpers|::require_true(|frontend|::parse_through_check_text("machine", work) in |frontend|::ParseThroughCheckResult::ParseFailed);
+    |test_helpers|::require_true(|frontend|::complexity_result(work) in |complexity|::Extraction::Invalid);
+    inspect("machine main() {}", work);
+    |test_helpers|::require_true(work.analysis.graph.machines.length < previous);
+
+    machine inspect(
+        source: @[u8],
+        work: @mutable |frontend|::Stage06Workspace
+    )
+        crashes? Trap
+    {
+        |test_helpers|::require_true(|frontend|::parse_through_check_text(source, work) in |frontend|::ParseThroughCheckResult::Complete);
+        |test_helpers|::require_true(|complexity|::collect_wave(@work.lowered, @mutable work.analysis));
+        match work.analysis.state {
+            |complexity|::Extraction::Ready { count } -> {
+                |test_helpers|::require_true(count > 0 && count == work.lowered.machine_count as u64);
+                |test_helpers|::require_true(work.analysis.graph.machines.length == count && work.analysis.names.machine_ids.length == count);
+                |test_helpers|::require_true(work.analysis.names.name_starts.length == count && work.analysis.names.name_lengths.length == count);
+                |test_helpers|::require_true(work.analysis.graph.blocks.length == work.lowered.block_count as u64);
+                |test_helpers|::require_true(work.analysis.graph.operations.length == work.lowered.inst_count as u64);
+            },
+            _ -> {
+                crash Trap;
+            }
+        };
+    }
+}
+
+public machine test_application_publication_uses_the_selected_package(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    mutable storage: Storage = open_storage();
+    let entry: @[u8] = "machine main() {}";
+    |test_helpers|::require_true(|frontend|::parse_through_check_text(entry, work) in |frontend|::ParseThroughCheckResult::Complete);
+    |test_helpers|::require_true(publish(work, @mutable storage));
+    let original: u8 = |envelope_test_helpers|::pub_machine(@storage.application.publication, 0).package_key[0];
+
+    // The resolver can already be working on another package. Application
+    // publication and inspection must use the owner frozen during lowering.
+    work.resolved.has_file_selection = true;
+    work.resolved.product_package.digest[0] = 19;
+    work.lowered.types.publication.product_package.digest[0] = 17;
+    |test_helpers|::require_true(publish(work, @mutable storage));
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine(@storage.application.publication, 0).package_key[0] == 17);
+    let request: |inspection|::InspectionRequest = |inspection|::bound_request(work, 2);
+    |test_helpers|::require_true(request.target == 2 && request.package_key[0] == 17);
+    let result: |inspection|::InspectionArtifact = |inspection|::publish_for_inspection(
+        work,
+        request,
+        |inspection|::InspectionSubject::Program,
+        @mutable storage.application,
+        @mutable storage.bytes[..]
+    );
+    |test_helpers|::require_true(result.ok && |envelope_test_helpers|::pub_machine(@storage.application.publication, 0).package_key[0] == 17);
+    work.lowered.types.publication.product_package.digest[0] = 18;
+    |test_helpers|::require_true(publish(work, @mutable storage));
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine(@storage.application.publication, 0).package_key[0] == 18);
+
+    |test_helpers|::require_true(|frontend|::parse_through_check_text(entry, work) in |frontend|::ParseThroughCheckResult::Complete);
+    |test_helpers|::require_true(publish(work, @mutable storage));
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine(@storage.application.publication, 0).package_key[0] == original);
+
+    release_storage(move storage);
+
+    machine publish(
+        work: @mutable |frontend|::Stage06Workspace,
+        storage: @mutable Storage
+    ) -> bool8
+        crashes? Trap
+    {
+        |frontend|::publish_checked_application("main", 2, work, @mutable storage.application, @mutable storage.bytes[..]).ok
+    }
+}
+
+// Local machine 1 belongs to a different program on each side.
+machine prepare(
+    work: @mutable |frontend|::Stage06Workspace,
+    storage: @mutable Storage,
+    retained: @[u8]
+)
+    crashes? Trap
+{
+    |test_helpers|::require_true(|frontend|::parse_through_check_text("machine main() {}", work) in |frontend|::ParseThroughCheckResult::Complete);
+    let first: |frontend|::ApplicationPublication = |frontend|::publish_checked_application(
+        "main",
+        2,
+        work,
+        @mutable storage.application,
+        @mutable storage.bytes[..]
+    );
+    |test_helpers|::require_true(first.ok && first.entry_machine_id == 1);
+    |test_helpers|::require_true(|frontend|::parse_through_check_text(retained, work) in |frontend|::ParseThroughCheckResult::Complete);
+    |test_helpers|::require_true(work.lowered.machine_count == 2);
+}
+
+machine append(
+    work: @mutable |frontend|::Stage06Workspace,
+    storage: @mutable Storage,
+    target: u32,
+    symbol: u32
+) -> |stage|::RetainedCallable {
+    mutable custody: |stage|::CanonicalPublicationCustody = |stage|::default_portable_publication_custody();
+    custody.requested_target_id = target;
+    custody.selection_target_id = target;
+    |stage|::append_checked_callable(@work.lowered, @work.verdict, @custody, 2, symbol, @mutable storage.application.publication)
+}
+
+public machine preserves_entry_and_local_call_graph(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    mutable storage: Storage = open_storage();
+    let program: @[u8] = "machine echo(n: u64) -> u64 { n } machine forward(n: u64) -> u64 { echo(n) }";
+    prepare(work, @mutable storage, program);
+    let symbol: u32 = |lowered_ir|::machines_at(@work.lowered, 1).sym_id;
+    let other: u32 = |lowered_ir|::machines_at(@work.lowered, 0).sym_id;
+    |test_helpers|::require_true(append(work, @mutable storage, 3, symbol) in |stage|::RetainedCallable::Refused);
+    |test_helpers|::require_true(append(work, @mutable storage, 2, other) in |stage|::RetainedCallable::Refused);
+    work.verdict.checked_machine_count = 1;
+    |test_helpers|::require_true(append(work, @mutable storage, 2, symbol) in |stage|::RetainedCallable::Refused);
+    work.verdict.checked_machine_count = 2;
+    match append(work, @mutable storage, 2, symbol) {
+        |stage|::RetainedCallable::Appended { machine_id } -> |test_helpers|::require_true(machine_id == 3),
+        _ -> |test_helpers|::require_true(false)
+    };
+    |verify|::verify_scalar(@mutable storage.application.publication, @mutable storage.bytes[..]);
+
+    // A late failure in the second body must not leave the first one publishable.
+    prepare(work, @mutable storage, program);
+    mutable updated_entry_0: |lowered_ir|::LoweredMachine = |lowered_ir|::machines_at(@work.lowered, 1);
+    updated_entry_0.entry_block = 0;
+    _ = |lowered_ir|::set_machines_at(@mutable work.lowered, 1, updated_entry_0);
+    |test_helpers|::require_true(append(work, @mutable storage, 2, symbol) in |stage|::RetainedCallable::Refused);
+    |test_helpers|::require_true(storage.application.publication.input.state.machine_count == 0 && storage.application.publication.input.state.op_count == 0);
+    |test_helpers|::require_true(append(work, @mutable storage, 2, symbol) in |stage|::RetainedCallable::Refused);
+    release_storage(move storage);
+}
+
+public machine recursive_site_follows_the_ordinary_call(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    mutable storage: Storage = open_storage();
+    let program: @[u8] = "machine step() {} machine fill(remaining: u64) terminates by remaining { step(); transition remaining > 0 { true -> fill(remaining - 1), false -> {} } }";
+    prepare(work, @mutable storage, program);
+    let symbol: u32 = |lowered_ir|::machines_at(@work.lowered, 1).sym_id;
+    |test_helpers|::require_true(append(work, @mutable storage, 2, symbol) in |stage|::RetainedCallable::Appended);
+    // One component, zero conditions, member 3 and call 3[1] -> 3.
+    let expected: [u8; 8] = [1, 0, 1, 3, 1, 3, 1, 3];
+    |verify|::verify_progress(@mutable storage.application.publication, @mutable storage.bytes[..], @expected[..]);
+
+    // Sealing consumes the column tails. Append twice to an open application
+    // to ensure reusing local component IDs yields distinct components.
+    prepare(work, @mutable storage, program);
+    |test_helpers|::require_true(append(work, @mutable storage, 2, symbol) in |stage|::RetainedCallable::Appended);
+    |test_helpers|::require_true(append(work, @mutable storage, 2, symbol) in |stage|::RetainedCallable::Appended);
+    |test_helpers|::require_true(storage.application.publication.input.state.rec_component_count == 2 && storage.application.publication.input.state.rec_call_count == 2);
+    // A stale callee cannot certify another body.
+    change_target(work, 0);
+    |test_helpers|::require_true(append(work, @mutable storage, 2, symbol) in |stage|::RetainedCallable::Refused);
+    |test_helpers|::require_true(storage.application.publication.input.state.rec_component_count == 0 && storage.application.publication.input.state.machine_count == 0);
+
+    release_storage(move storage);
+
+    machine change_target(
+        work: @mutable |frontend|::Stage06Workspace,
+        slot: u64
+    )
+        requires slot <= work.verdict.progress_calls.count
+        terminates by work.verdict.progress_calls.count - slot
+        crashes? Trap
+    {
+        match {
+            slot == work.verdict.progress_calls.count || slot >= |verdict|::progress_calls_count(@work.verdict) -> {
+                crash Trap;
+            },
+            |verdict|::progress_call_entry_at(@work.verdict, slot).component != 0u32 -> {
+                mutable updated_call: |verdict|::ProgressCall = |verdict|::progress_call_entry_at(@work.verdict, slot);
+                updated_call.callee = 1u32;
+                _ = |verdict|::set_progress_call_entry(@mutable work.verdict, slot, updated_call);
+            },
+            _ -> change_target(work, slot + 1u64)
+        };
+    }
+}
+
+public machine preserves_mutual_progress_and_clears_opt_out(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    mutable storage: Storage = open_storage();
+    prepare(
+        work,
+        @mutable storage,
+        "machine first(count: u64) -> u64 terminates by count { second(count) } machine second(count: u64) -> u64 terminates by count { transition count > 0 { true -> first(count - 1), false -> 0 } }"
+    );
+    let symbol: u32 = |lowered_ir|::machines_at(@work.lowered, 1).sym_id;
+    |test_helpers|::require_true(append(work, @mutable storage, 2, symbol) in |stage|::RetainedCallable::Appended);
+    // The preserving and decreasing edges belong to one component.
+    let expected: [u8; 12] = [1, 0, 2, 2, 3, 2, 2, 0, 3, 3, 0, 2];
+    |verify|::verify_progress(@mutable storage.application.publication, @mutable storage.bytes[..], @expected[..]);
+    prepare(work, @mutable storage, "machine first() terminates? { second(); } machine second() terminates? { first(); }");
+    let second: u32 = |lowered_ir|::machines_at(@work.lowered, 1).sym_id;
+    |test_helpers|::require_true(append(work, @mutable storage, 2, second) in |stage|::RetainedCallable::Appended);
+    let empty: [u8; 2] = [0, 0];
+    |verify|::verify_progress(@mutable storage.application.publication, @mutable storage.bytes[..], @empty[..]);
+    release_storage(move storage);
+}
+
+public machine preserves_structural_call_target(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    mutable storage: Storage = open_storage();
+    prepare(work, @mutable storage, "data Record { marker: u64; } machine read(r: @Record) -> u64 { r.marker } machine forward(r: @Record) -> u64 { read(r) }");
+    let symbol: u32 = |lowered_ir|::machines_at(@work.lowered, 1).sym_id;
+    |test_helpers|::require_true(append(work, @mutable storage, 2, symbol) in |stage|::RetainedCallable::Appended);
+    |verify|::verify_structural(@mutable storage.application.publication, @mutable storage.bytes[..]);
+    release_storage(move storage);
+}
+
+public machine appends_guarantee_to_its_own_machine(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    mutable storage: Storage = open_storage();
+    let program: @[u8] = "machine pick() -> u8 ensures result <= 4u8 { 4u8 } machine read() -> u8 { pick() }";
+    prepare(work, @mutable storage, program);
+    let symbol: u32 = |lowered_ir|::machines_at(@work.lowered, 1).sym_id;
+    |test_helpers|::require_true(append(work, @mutable storage, 2, symbol) in |stage|::RetainedCallable::Appended);
+    |verify|::verify_appended_guarantee(@mutable storage.application.publication, @mutable storage.bytes[..]);
+
+    // The encoder checks the guarantee while the producer's wave is live.
+    // A changed producer must fail before the first bad row can be retired.
+    prepare(work, @mutable storage, program);
+    mutable literal: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(@work.lowered, 0);
+    |test_helpers|::require_true(literal.op == |lowered_ir|::OP_CONST_UINT && literal.imm_u64 == 4);
+    literal.imm_u64 = 5;
+    |test_helpers|::require_true(|lowered_ir|::set_insts_at(@mutable work.lowered, 0, literal));
+    match append(work, @mutable storage, 2, symbol) {
+        |stage|::RetainedCallable::Refused { status } -> |test_helpers|::require_true(status == |stage|::CANONICAL_PUB_ENCODE_FAILED),
+        |stage|::RetainedCallable::Appended { machine_id } -> |test_helpers|::require_true(false)
+    };
+    |test_helpers|::require_true(storage.application.publication.input.state.machine_count == 0);
+    release_storage(move storage);
+}
+
+// Direct publication has no selected imports. Exercise the saturating
+// operator here. Policy-domain casts require an installed source batch.
+public machine publishes_saturating_arithmetic_with_a_local_conformance(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    mutable storage: Storage = open_storage();
+    let text: @[u8] = "trait T { machine f() reaches none; } S satisfies T { machine f() reaches none {} } machine add_sat(lhs: u8, rhs: u8) -> u8 { lhs +| rhs } machine main() { let r: u8 = add_sat(240u8, 32u8); transition r == 255u8 { true -> pass(), _ -> fail() } machine pass() {} machine fail() {} }";
+    |test_helpers|::require_true(|frontend|::parse_through_check_text(text, work) in |frontend|::ParseThroughCheckResult::Complete);
+    let result: |frontend|::ApplicationPublication = |frontend|::publish_checked_application(
+        "main",
+        2,
+        work,
+        @mutable storage.application,
+        @mutable storage.bytes[..]
+    );
+    |test_helpers|::require_true(result.ok && result.written > 0 && result.entry_machine_id != 0);
+    release_storage(move storage);
+}
+
+public machine publishes_float_comparison_application(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    mutable storage: Storage = open_storage();
+    let float_src: @[u8] = "machine main() crashes? Trap { mutable a: f64 = 1.0; mutable b: f64 = 2.0; transition a < b { true -> done(), _ -> bad() } machine done() {} machine bad() crashes Trap { crash Trap; } }";
+    |test_helpers|::require_true(|frontend|::parse_through_check_text(float_src, work) in |frontend|::ParseThroughCheckResult::Complete);
+    |test_helpers|::require_true(|frontend|::publish_checked_application("main", 3, work, @mutable storage.application, @mutable storage.bytes[..]).ok);
+    |test_helpers|::require_true(!|frontend|::publish_checked_application("missing_entry", 3, work, @mutable storage.application, @mutable storage.bytes[..]).ok);
+    release_storage(move storage);
+}
+
+public machine publishes_nested_2d_array_application(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    mutable storage: Storage = open_storage();
+    let array2d_src: @[u8] = "machine pair(a: [u64; 2], b: [u64; 2]) -> [[u64; 2]; 2] { [a, b] } machine main() crashes? Trap { let m: [[u64; 2]; 2] = pair([1u64, 2u64], [3u64, 4u64]); transition m[1][0] == 3u64 { true -> done(), _ -> bad() } machine done() {} machine bad() crashes Trap { crash Trap; } }";
+    |test_helpers|::require_true(|frontend|::parse_through_check_text(array2d_src, work) in |frontend|::ParseThroughCheckResult::Complete);
+    |test_helpers|::require_true(|frontend|::publish_checked_application("main", 3, work, @mutable storage.application, @mutable storage.bytes[..]).ok);
+    release_storage(move storage);
+}
+
+public machine publishes_bounded_case_application(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    mutable storage: Storage = open_storage();
+    let case_src: @[u8] = "data Outcome [copy] requires (self in Outcome::Empty) || ((self in Outcome::Ready) && (self.value <= 50)) { case Empty; case Ready(value: u64); } machine eval(outcome: Outcome) -> u64 ensures result <= 60 { transition outcome { Outcome::Ready { value } -> (value + 10), Outcome::Empty {} -> 0 } } machine main() crashes? Trap { let a: Outcome = Outcome::Ready { value: 32 }; let selected_subject: bool8 = eval(a) == 42; transition selected_subject { true -> done(), _ -> bad() } machine done() {} machine bad() crashes Trap { crash Trap; } }";
+    |test_helpers|::require_true(|frontend|::parse_through_check_text(case_src, work) in |frontend|::ParseThroughCheckResult::Complete);
+    |test_helpers|::require_true(|frontend|::publish_checked_application("main", 3, work, @mutable storage.application, @mutable storage.bytes[..]).ok);
+    release_storage(move storage);
+}
+
+public machine publishes_nested_field_store_application(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    mutable storage: Storage = open_storage();
+    let nested_store_src: @[u8] = "data Cell [copy] { value: i32; } data Box [copy] { cell: Cell; } machine set(b: @mutable Box) { b.cell.value = 7; } machine main() { mutable b: Box = Box { cell: Cell { value: 0 } }; set(@mutable b); }";
+    |test_helpers|::require_true(|frontend|::parse_through_check_text(nested_store_src, work) in |frontend|::ParseThroughCheckResult::Complete);
+    |test_helpers|::require_true(|frontend|::publish_checked_application("main", 3, work, @mutable storage.application, @mutable storage.bytes[..]).ok);
+    release_storage(move storage);
+}
+
+public machine publishes_bounded_multi_field_record_and_zero_field_marker(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    mutable storage: Storage = open_storage();
+    let bounded_src: @[u8] = "data Known {} data Cell [copy] { value: i32; } data Counter [copy] requires self.cell.value <= 60 && self.peer <= 60 { cell: Cell; peer: i32; } machine produce(v: i32) -> Counter requires v <= 60 { mutable c: Counter = Counter { cell: Cell { value: 0 }, peer: 13 }; c.cell.value = 61; c.cell.value = v; c } machine main() crashes? Trap { let c: Counter = produce(40); transition c.cell.value == 40 { true -> done(), _ -> bad() } machine done() {} machine bad() crashes Trap { crash Trap; } }";
+    |test_helpers|::require_true(|frontend|::parse_through_check_text(bounded_src, work) in |frontend|::ParseThroughCheckResult::Complete);
+    |test_helpers|::require_true(|frontend|::publish_checked_application("main", 3, work, @mutable storage.application, @mutable storage.bytes[..]).ok);
+    release_storage(move storage);
+}
+
+machine publish_application(
+    work: @mutable |frontend|::Stage06Workspace,
+    storage: @mutable Storage,
+    source: @[u8],
+    verify_scalar: bool8
+)
+    crashes? Trap
+{
+    |test_helpers|::require_true(|frontend|::parse_through_check_text(source, work) in |frontend|::ParseThroughCheckResult::Complete);
+    let published: |frontend|::ApplicationPublication = |frontend|::publish_checked_application(
+        "main",
+        3,
+        work,
+        @mutable storage.application,
+        @mutable storage.bytes[..]
+    );
+    |test_helpers|::require_true(published.ok && published.entry_machine_id != 0 && published.written > 0 && published.written <= storage.bytes.length);
+    match verify_scalar && published.written <= storage.bytes.length {
+        true ->
+            |test_helpers|::require_true(|frontend|::verify_canonical_psiart_v4_bytes(@storage.bytes[..published.written]) == work.lowered.machine_count as u64),
+        false -> {}
+    };
+}
+
+data Refusal [copy] {
+    case Frontend;
+    case Check;
+    case Publication;
+}
+
+machine refuse_application(
+    work: @mutable |frontend|::Stage06Workspace,
+    storage: @mutable Storage,
+    source: @[u8],
+    phase: Refusal
+)
+    crashes? Trap
+{
+    let result: |frontend|::ParseThroughCheckResult = |frontend|::parse_through_check_text(source, work);
+    |test_helpers|::require_true(
+        match phase {
+            Refusal::Check -> result in |frontend|::ParseThroughCheckResult::CheckRefused,
+            Refusal::Publication -> result in |frontend|::ParseThroughCheckResult::Complete,
+            Refusal::Frontend -> !(result in |frontend|::ParseThroughCheckResult::Complete)
+        }
+    );
+    let refused: |frontend|::ApplicationPublication = |frontend|::publish_checked_application(
+        "main",
+        3,
+        work,
+        @mutable storage.application,
+        @mutable storage.bytes[..]
+    );
+    |test_helpers|::require_true(!refused.ok && refused.written == 0 && refused.entry_machine_id == 0);
+}
+
+public machine record_domain_is_consumed_by_a_write(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    mutable storage: Storage = open_storage();
+    publish_application(
+        work,
+        @mutable storage,
+        "data Cell { value: u32; } domain Cell::Before requires self.value == 0; machine overwrite(cell: @write Cell) requires cell in Before { cell.value = 73; } machine main() { mutable cell: Cell = Cell { value: 0 }; overwrite(@write cell); }",
+        false
+    );
+    refuse_application(
+        work,
+        @mutable storage,
+        "data Cell { value: u32; } domain Cell::Before requires self.value == 0; machine overwrite(cell: @write Cell) requires cell in Before ensures cell in Before { cell.value = 73; } machine main() { mutable cell: Cell = Cell { value: 0 }; overwrite(@write cell); }",
+        Refusal::Frontend
+    );
+    release_storage(move storage);
+}
+
+public machine abort_requires_the_matching_trait_ceiling(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    mutable storage: Storage = open_storage();
+    publish_application(
+        work,
+        @mutable storage,
+        "machine halt() -> u32 crashes Abort { crash Abort; } trait Gate { machine verify(ready: bool8) -> u32 crashes? Abort; } Check satisfies Gate { machine verify(ready: bool8) -> u32 crashes? Abort { transition ready { true -> pass(), false -> halt() } machine pass() -> u32 { 42 } } } machine run_check<const Provider: Gate>(ready: bool8) -> u32 crashes? Abort { Provider::verify(ready) } machine main() crashes? Abort { let answer: u32 = run_check::<Check>(true); }",
+        true
+    );
+    refuse_application(
+        work,
+        @mutable storage,
+        "machine halt() -> u32 crashes Abort { crash Abort; } trait Gate { machine verify(ready: bool8) -> u32; } Check satisfies Gate { machine verify(ready: bool8) -> u32 crashes? Abort { transition ready { true -> pass(), false -> halt() } machine pass() -> u32 { 42 } } } machine run_check<const Provider: Gate>(ready: bool8) -> u32 crashes? Abort { Provider::verify(ready) } machine main() crashes? Abort { let answer: u32 = run_check::<Check>(true); }",
+        Refusal::Check
+    );
+    release_storage(move storage);
+}
+
+public machine static_callback_preserves_termination(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    mutable storage: Storage = open_storage();
+    publish_application(
+        work,
+        @mutable storage,
+        "data Step = machine(value: u32) -> u32 requires value <= 42 reaches none terminates?; machine apply<const Callback: Step>(value: u32) -> u32 requires value <= 42 terminates? { Callback(value) } machine step(value: u32) -> u32 requires value <= 42 { value } machine main() { let result: u32 = apply::<step>(41); }",
+        true
+    );
+    refuse_application(
+        work,
+        @mutable storage,
+        "data Step = machine(value: u32) -> u32 requires value <= 42 reaches none terminates?; machine apply<const Callback: Step>(value: u32) -> u32 requires value <= 42 terminates? { Callback(value) } machine step(value: u32) -> u32 requires value <= 42 terminates? { transition value < 42 { true -> step(value + 1), false -> value } } machine main() { let result: u32 = apply::<step>(41); }",
+        Refusal::Frontend
+    );
+    release_storage(move storage);
+}
+
+public machine runtime_callback_checks_both_abort_ceilings(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    mutable storage: Storage = open_storage();
+    publish_application(
+        work,
+        @mutable storage,
+        "machine halt() -> u32 crashes Abort { crash Abort; } data Step = machine(ready: bool8) -> u32 reaches none crashes? Abort; machine step(ready: bool8) -> u32 crashes? Abort { transition ready { true -> 42, false -> halt() } } machine invoke(callback: Step, ready: bool8) -> u32 crashes? Abort { invoke callback(ready) } machine main() crashes? Abort { let local: Step = step; let result: u32 = invoke(local, true); }",
+        false
+    );
+    refuse_application(
+        work,
+        @mutable storage,
+        "machine halt() -> u32 crashes Abort { crash Abort; } data Step = machine(ready: bool8) -> u32 reaches none; machine step(ready: bool8) -> u32 crashes? Abort { transition ready { true -> 42, false -> halt() } } machine invoke(callback: Step, ready: bool8) -> u32 crashes? Abort { invoke callback(ready) } machine main() crashes? Abort { let local: Step = step; let result: u32 = invoke(local, true); }",
+        Refusal::Check
+    );
+    refuse_application(
+        work,
+        @mutable storage,
+        "machine halt() -> u32 crashes Abort { crash Abort; } data Step = machine(ready: bool8) -> u32 reaches none; machine step(ready: bool8) -> u32 crashes? Abort { transition ready { true -> 42, false -> halt() } } machine invoke(callback: Step, ready: bool8) -> u32 crashes? Abort { invoke callback(ready) } machine main() crashes? Abort { let result: u32 = invoke(step, true); }",
+        Refusal::Publication
+    );
+    release_storage(move storage);
+}
+
+public machine checked_record_alternatives_cover_the_call(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    mutable storage: Storage = open_storage();
+    publish_application(
+        work,
+        @mutable storage,
+        "data Pair [copy] requires self.left <= 60 || self.right <= 60 { left: u8; right: u8; } machine accept(left: u8, right: u8) requires left <= 60 || right <= 60 {} machine forward(pair: Pair) { accept(pair.left, pair.right); } machine main() { forward(Pair { left: 100, right: 60 }); }",
+        false
+    );
+    refuse_application(
+        work,
+        @mutable storage,
+        "data Pair [copy] requires self.left <= 61 || self.right <= 60 { left: u8; right: u8; } machine accept(left: u8, right: u8) requires left <= 60 || right <= 60 {} machine forward(pair: Pair) { accept(pair.left, pair.right); } machine main() { forward(Pair { left: 100, right: 60 }); }",
+        Refusal::Frontend
+    );
+    release_storage(move storage);
+}
+
+public machine ordered_fields_retain_their_ieee_width(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    mutable storage: Storage = open_storage();
+    publish_application(
+        work,
+        @mutable storage,
+        "data Reading [copy] requires value >= 0.0 && value <= 0.25 { value: f64; } machine accept(value: f64) requires value >= 0.0 && value <= 0.5 {} machine forward(reading: Reading) { accept(reading.value); } machine main() { forward(Reading { value: 0.25 }); }",
+        false
+    );
+    refuse_application(
+        work,
+        @mutable storage,
+        "data Reading [copy] requires value >= 0.0 { value: f64; } machine accept(value: f64) requires value >= 0.0 && value <= 0.5 {} machine forward(reading: Reading) { accept(reading.value); } machine main() { forward(Reading { value: 0.25 }); }",
+        Refusal::Frontend
+    );
+    publish_application(
+        work,
+        @mutable storage,
+        "data Reading [copy] requires value >= 1.25f32 && value <= 2.75f32 { value: f32; } machine accept(value: f32) requires value >= 1.0f32 && value <= 3.0f32 {} machine forward(reading: Reading) { accept(reading.value); } machine main() { forward(Reading { value: 2.0f32 }); }",
+        false
+    );
+    refuse_application(
+        work,
+        @mutable storage,
+        "data Reading [copy] requires value >= 1.25f32 && value <= 3.75f32 { value: f32; } machine accept(value: f32) requires value >= 1.0f32 && value <= 3.0f32 {} machine forward(reading: Reading) { accept(reading.value); } machine main() { forward(Reading { value: 2.0f32 }); }",
+        Refusal::Frontend
+    );
+    release_storage(move storage);
+}
+
+public machine boundary_abort_requires_its_own_ceiling(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    mutable storage: Storage = open_storage();
+    publish_application(
+        work,
+        @mutable storage,
+        "machine halt() -> u32 crashes Abort { crash Abort; } boundary trait Gate { machine verify(ready: bool8) -> u32 reaches none crashes? Abort; } Check satisfies Gate { machine verify(ready: bool8) -> u32 crashes? Abort { transition ready { true -> pass(), false -> halt() } machine pass() -> u32 { 42 } } } machine main() {}",
+        false
+    );
+    refuse_application(
+        work,
+        @mutable storage,
+        "machine halt() -> u32 crashes Abort { crash Abort; } boundary trait Gate { machine verify(ready: bool8) -> u32 reaches none; } Check satisfies Gate { machine verify(ready: bool8) -> u32 crashes? Abort { transition ready { true -> pass(), false -> halt() } machine pass() -> u32 { 42 } } } machine main() {}",
+        Refusal::Check
+    );
+    release_storage(move storage);
+}
+
+public machine mutable_result_preserves_only_disjoint_bounds(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    mutable storage: Storage = open_storage();
+    publish_application(
+        work,
+        @mutable storage,
+        "machine pick<'scope>(left: @'scope mutable u64, right: @'scope mutable u64, first: bool8) -> @'scope mutable u64 { transition first { true -> left, false -> right } } machine set(slot: @mutable u64) { $slot = 9; } machine main() { mutable left: u64 = 0; mutable right: u64 = 1; let items: [u8; 2] = [4, 7]; set(pick(@mutable left, @mutable right, true)); let item: u8 = items[right]; }",
+        false
+    );
+    refuse_application(
+        work,
+        @mutable storage,
+        "machine pick<'scope>(left: @'scope mutable u64, right: @'scope mutable u64, first: bool8) -> @'scope mutable u64 { transition first { true -> left, false -> right } } machine set(slot: @mutable u64) { $slot = 9; } machine main() { mutable left: u64 = 0; mutable right: u64 = 1; let items: [u8; 2] = [4, 7]; set(pick(@mutable left, @mutable right, false)); let item: u8 = items[right]; }",
+        Refusal::Check
+    );
+    refuse_application(
+        work,
+        @mutable storage,
+        "machine pick<'scope>(left: @'scope mutable u64, right: @mutable u64) -> @'scope mutable u64 { right } machine set(slot: @mutable u64) { $slot = 9; } machine main() { mutable left: u64 = 0; mutable right: u64 = 1; set(pick(@mutable left, @mutable right)); }",
+        Refusal::Check
+    );
+    refuse_application(
+        work,
+        @mutable storage,
+        "machine set(slot: @mutable u64) { $slot = 9; } machine main() { let value: u64 = 1; set(@mutable value); }",
+        Refusal::Frontend
+    );
+    release_storage(move storage);
+}
+
+public machine returned_bytes_must_outlive_the_caller(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    mutable storage: Storage = open_storage();
+    publish_application(
+        work,
+        @mutable storage,
+        "machine label<'name>(ignored: @u32) -> @'name [u8] { transition $ignored == 1 { true -> \"ok\", false -> \"no\" } } machine main() { let value: u32 = 1; let text: @[u8] = label(@value); }",
+        false
+    );
+    refuse_application(
+        work,
+        @mutable storage,
+        "machine label<'name>(text: @[u8]) -> @'name [u8] { text } machine main() { let value: @[u8] = \"ok\"; let text: @[u8] = label(value); }",
+        Refusal::Check
+    );
+    release_storage(move storage);
+}
+
+public machine returned_write_borrow_allows_replacement_only(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    mutable storage: Storage = open_storage();
+    publish_application(
+        work,
+        @mutable storage,
+        "machine lend(slot: @write i32) -> @write i32 { slot } machine main() { mutable value: i32 = 7; let destination: @write i32 = lend(@write value); $destination = 42; }",
+        false
+    );
+    refuse_application(
+        work,
+        @mutable storage,
+        "machine lend(slot: @write i32) -> @write i32 { slot } machine main() { mutable value: i32 = 7; let destination: @write i32 = lend(@write value); $destination = $destination; }",
+        Refusal::Check
+    );
+    release_storage(move storage);
+}
+
+public machine replacing_a_case_field_requires_an_owned_payload(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    mutable storage: Storage = open_storage();
+    publish_application(
+        work,
+        @mutable storage,
+        "data Pair [copy] { left: u64; right: u64; } data Choice { case Some(value: Pair); case Empty; } data Box { choice: Choice; } machine take(box: @mutable Box) -> bool8 { transition box.choice { Choice::Some { value } -> clear(box, value), Choice::Empty -> false } machine clear(box: @mutable Box, captured: Pair) -> bool8 { box.choice = Choice::Empty; captured.left == 17 } } machine main() { mutable box: Box = Box { choice: Choice::Some { value: Pair { left: 17, right: 25 } } }; let result: bool8 = take(@mutable box); }",
+        false
+    );
+    refuse_application(
+        work,
+        @mutable storage,
+        "data Pair { left: u64; right: u64; } data Choice { case Some(value: Pair); case Empty; } data Box { choice: Choice; } machine take(box: @mutable Box) -> bool8 { transition box.choice { Choice::Some { value } -> clear(box, value), Choice::Empty -> false } machine clear(box: @mutable Box, captured: Pair) -> bool8 { box.choice = Choice::Empty; captured.left == 17 } } machine main() { mutable box: Box = Box { choice: Choice::Some { value: Pair { left: 17, right: 25 } } }; let result: bool8 = take(@mutable box); }",
+        Refusal::Frontend
+    );
+    release_storage(move storage);
+}

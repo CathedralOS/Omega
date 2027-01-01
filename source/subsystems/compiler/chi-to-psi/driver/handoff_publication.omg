@@ -1,0 +1,835 @@
+// Frontend-free Stage 01/02 checking and canonical PSIART v4 + Mode A Section 6
+// publication over a sealed `ExtractedChiHandoff`.
+// Zero syntax, token, symbol-table, typed-tree, or prepared-source imports.
+
+use driver/extracted_handoff.omg;
+use driver/program_waves.omg;
+use {checked_program}/checked_program_verdict.omg as verdict;
+use {checked_program_to_psi}/production/build_requests.omg;
+use {checked_program_to_psi}/production/machines/machine_order.omg as stage07_order;
+use {checked_program_to_psi}/proof_ledger_publication.omg as stage07_ledger;
+use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07;
+use {lowered_program_to_checked_program}/check_lowered.omg as checking;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public const HANDOFF_PUBLISH_OK: u8 = 0u8;
+public const HANDOFF_PUBLISH_ERR_CHECK: u8 = 3u8;
+public const HANDOFF_PUBLISH_ERR_CAPACITY: u8 = 4u8;
+public const HANDOFF_PUBLISH_ERR_PUBLISH: u8 = 5u8;
+
+public data HandoffPublishResult [copy] {
+    status: u8;
+    written: u64;
+    entry_machine_id: u64;
+    loaded_file_count: u64;
+    import_count: u64;
+}
+
+public data ExternalProofMachineInput [copy] {
+    compiler_binary_identity: [u8; 32];
+    source_digest: [u8; 32];
+    identity_hash: [u8; 32];
+    abi_hash: [u8; 32];
+    content_sha256: [u8; 32];
+    ledger_slot: u32;
+    external_machine_id: u32;
+    seal_start: u32;
+    seal_count: u32;
+}
+
+public data ExternalProofSealInput [copy] {
+    obligation_id: u32;
+    evidence_identity: u64;
+    payload_offset: u64;
+    payload_len: u64;
+}
+
+public data HandoffProofReuseResult [copy] {
+    compile: HandoffPublishResult;
+    reused_machines: u64;
+    verified_certificates: u64;
+    stdlib_reused: u64;
+    dependency_reused: u64;
+    ledger_appended: bool8;
+}
+
+machine failed_result(
+    status: u8
+) -> HandoffPublishResult
+    reaches none
+{
+    HandoffPublishResult {
+        status: status,
+        written: 0u64,
+        entry_machine_id: 0u64,
+        loaded_file_count: 0u64,
+        import_count: 0u64
+    }
+}
+
+machine failed_proof_reuse_result(
+    status: u8
+) -> HandoffProofReuseResult
+    reaches none
+{
+    HandoffProofReuseResult {
+        compile: failed_result(status),
+        reused_machines: 0u64,
+        verified_certificates: 0u64,
+        stdlib_reused: 0u64,
+        dependency_reused: 0u64,
+        ledger_appended: false
+    }
+}
+
+// Phase 2 (frontend-free check & publication): takes ONLY `ExtractedChiHandoff`
+// (zero syntax trees, zero Stage 02-04 side-tables) and runs Stage 01/02.
+public machine publish_extracted_handoff(
+    handoff: @mutable |extracted_handoff|::ExtractedChiHandoff,
+    output: @mutable [u8]
+) -> HandoffPublishResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let selected: u64 = handoff.entry_machine_id;
+    let outcome: HandoffPublishResult = match selected == 0u64 || selected > handoff.program.machine_count as u64 || selected > handoff.program.machines.length
+            || !handoff.program.extracted_waves.sealed {
+        true -> failed_result(HANDOFF_PUBLISH_ERR_CHECK),
+        false ->
+            match |checking|::machine_check_scratch_create() {
+                |checking|::MachineCheckScratchCreateOutcome::Failed -> failed_result(HANDOFF_PUBLISH_ERR_CAPACITY),
+                |checking|::MachineCheckScratchCreateOutcome::Ok { scratch as initial } -> {
+                    mutable checker: |checking|::MachineCheckScratch = move initial;
+                    let result: HandoffPublishResult = match |verdict|::verdict_create() {
+                        |verdict|::VerdictCreateOutcome::Failed -> failed_result(HANDOFF_PUBLISH_ERR_CAPACITY),
+                        |verdict|::VerdictCreateOutcome::Ok { verdict as created } -> {
+                            mutable checked: |verdict|::CheckedProgramVerdict = move created;
+                            let written: HandoffPublishResult = publish_handoff_with_verdict(handoff, @mutable checker, @mutable checked, output);
+                            |verdict|::verdict_release(move checked);
+                            written
+                        }
+                    };
+                    |checking|::machine_check_scratch_release(move checker);
+                    result
+                }
+            }
+    };
+    outcome
+}
+
+machine publish_handoff_with_verdict(
+    handoff: @mutable |extracted_handoff|::ExtractedChiHandoff,
+    checker: @mutable |checking|::MachineCheckScratch,
+    checked: @mutable |verdict|::CheckedProgramVerdict,
+    output: @mutable [u8]
+) -> HandoffPublishResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable ownership: |stage07|::CanonicalPublicationCustody = |stage07|::default_portable_publication_custody();
+    ownership.package_key = handoff.program.types.publication.product_package.digest;
+    let outcome: HandoffPublishResult = match |stage07|::create_arena() {
+        |stage07|::CreateArenaOutcome::Failed -> failed_result(HANDOFF_PUBLISH_ERR_CAPACITY),
+        |stage07|::CreateArenaOutcome::Ok { arena } -> {
+            mutable publication: |stage07|::CanonicalPublishArena = move arena;
+            let result_outcome: HandoffPublishResult = match |build_requests|::companion_name_pools_create() {
+                |build_requests|::CompanionNamePoolsOutcome::Failed -> failed_result(HANDOFF_PUBLISH_ERR_CAPACITY),
+                |build_requests|::CompanionNamePoolsOutcome::Ok { pools } -> {
+                    mutable names: |build_requests|::CompanionNamePools = move pools;
+                    let result: |program_waves|::ExtractedOutcome = |program_waves|::publish_handoff(
+                        handoff,
+                        checker,
+                        checked,
+                        @ownership,
+                        @mutable publication,
+                        @mutable names,
+                        output
+                    );
+                    |build_requests|::companion_name_pools_release(move names);
+                    match result {
+                        |program_waves|::ExtractedOutcome::WaveLoadFailed -> failed_result(HANDOFF_PUBLISH_ERR_CHECK),
+                        |program_waves|::ExtractedOutcome::VerificationFailed -> failed_result(HANDOFF_PUBLISH_ERR_CHECK),
+                        |program_waves|::ExtractedOutcome::Refused { status as _ } -> failed_result(HANDOFF_PUBLISH_ERR_PUBLISH),
+                        |program_waves|::ExtractedOutcome::Published { artifact } ->
+                            HandoffPublishResult {
+                                status: HANDOFF_PUBLISH_OK,
+                                written: artifact.result.written,
+                                entry_machine_id: artifact.result.entry_machine_id,
+                                loaded_file_count: handoff.loaded_file_count,
+                                import_count: handoff.import_count
+                            }
+                    }
+                }
+            };
+            |stage07|::release_arena(move publication);
+            result_outcome
+        }
+    };
+    outcome
+}
+
+// Frontend-free Stage 01/02 publication + Mode A Section 6 emission over
+// `ExtractedChiHandoff`. Takes zero syntax trees or Stage 02-04 side-tables.
+public machine publish_extracted_handoff_with_proof_ledgers(
+    handoff: @mutable |extracted_handoff|::ExtractedChiHandoff,
+    compiler_identity: @[u8; 32],
+    external_machines: @[ExternalProofMachineInput],
+    external_seals: @[ExternalProofSealInput],
+    external_seal_payloads: @[u8],
+    output: @mutable [u8]
+) -> HandoffProofReuseResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let selected: u64 = handoff.entry_machine_id;
+    let outcome: HandoffProofReuseResult = match selected == 0u64 || selected > handoff.program.machine_count as u64 || selected > handoff.program.machines.length
+            || !handoff.program.extracted_waves.sealed {
+        true -> failed_proof_reuse_result(HANDOFF_PUBLISH_ERR_CHECK),
+        false ->
+            match |checking|::machine_check_scratch_create() {
+                |checking|::MachineCheckScratchCreateOutcome::Failed -> failed_proof_reuse_result(HANDOFF_PUBLISH_ERR_CAPACITY),
+                |checking|::MachineCheckScratchCreateOutcome::Ok { scratch as initial } -> {
+                    mutable checker: |checking|::MachineCheckScratch = move initial;
+                    let result: HandoffProofReuseResult = match |verdict|::verdict_create() {
+                        |verdict|::VerdictCreateOutcome::Failed -> failed_proof_reuse_result(HANDOFF_PUBLISH_ERR_CAPACITY),
+                        |verdict|::VerdictCreateOutcome::Ok { verdict as created } -> {
+                            mutable checked: |verdict|::CheckedProgramVerdict = move created;
+                            let written: HandoffProofReuseResult = prepare_handoff_publication_with_proof_ledgers(
+                                handoff,
+                                compiler_identity,
+                                external_machines,
+                                external_seals,
+                                external_seal_payloads,
+                                @mutable checker,
+                                @mutable checked,
+                                output
+                            );
+                            |verdict|::verdict_release(move checked);
+                            written
+                        }
+                    };
+                    |checking|::machine_check_scratch_release(move checker);
+                    result
+                }
+            }
+    };
+    outcome
+}
+
+machine prepare_handoff_publication_with_proof_ledgers(
+    handoff: @mutable |extracted_handoff|::ExtractedChiHandoff,
+    compiler_identity: @[u8; 32],
+    external_machines: @[ExternalProofMachineInput],
+    external_seals: @[ExternalProofSealInput],
+    external_seal_payloads: @[u8],
+    checker: @mutable |checking|::MachineCheckScratch,
+    checked: @mutable |verdict|::CheckedProgramVerdict,
+    output: @mutable [u8]
+) -> HandoffProofReuseResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable ownership: |stage07|::CanonicalPublicationCustody = |stage07|::default_portable_publication_custody();
+    ownership.package_key = handoff.program.types.publication.product_package.digest;
+    let outcome: HandoffProofReuseResult = match |stage07|::create_arena() {
+        |stage07|::CreateArenaOutcome::Failed -> failed_proof_reuse_result(HANDOFF_PUBLISH_ERR_CAPACITY),
+        |stage07|::CreateArenaOutcome::Ok { arena } -> {
+            mutable publication: |stage07|::CanonicalPublishArena = move arena;
+            let result_outcome: HandoffProofReuseResult = match |build_requests|::companion_name_pools_create() {
+                |build_requests|::CompanionNamePoolsOutcome::Failed -> failed_proof_reuse_result(HANDOFF_PUBLISH_ERR_CAPACITY),
+                |build_requests|::CompanionNamePoolsOutcome::Ok { pools } -> {
+                    mutable names: |build_requests|::CompanionNamePools = move pools;
+                    let result: |program_waves|::ExtractedOutcome = |program_waves|::publish_handoff(
+                        handoff,
+                        checker,
+                        checked,
+                        @ownership,
+                        @mutable publication,
+                        @mutable names,
+                        output
+                    );
+                    |build_requests|::companion_name_pools_release(move names);
+                    match result {
+                        |program_waves|::ExtractedOutcome::WaveLoadFailed -> failed_proof_reuse_result(HANDOFF_PUBLISH_ERR_CHECK),
+                        |program_waves|::ExtractedOutcome::VerificationFailed -> failed_proof_reuse_result(HANDOFF_PUBLISH_ERR_CHECK),
+                        |program_waves|::ExtractedOutcome::Refused { status as _ } -> failed_proof_reuse_result(HANDOFF_PUBLISH_ERR_PUBLISH),
+                        |program_waves|::ExtractedOutcome::Published { artifact } ->
+                            run_stage06_reuse_and_append_section6(
+                                @mutable publication,
+                                checked,
+                                artifact.result.written,
+                                artifact.result.entry_machine_id,
+                                handoff.loaded_file_count,
+                                handoff.import_count,
+                                compiler_identity,
+                                external_machines,
+                                external_seals,
+                                external_seal_payloads,
+                                output
+                            )
+                    }
+                }
+            };
+            |stage07|::release_arena(move publication);
+            result_outcome
+        }
+    };
+    outcome
+}
+
+machine run_stage06_reuse_and_append_section6(
+    publication: @mutable |stage07|::CanonicalPublishArena,
+    checked: @|verdict|::CheckedProgramVerdict,
+    prefix_written: u64,
+    entry_machine_id: u64,
+    loaded_file_count: u64,
+    import_count: u64,
+    compiler_identity: @[u8; 32],
+    external_machines: @[ExternalProofMachineInput],
+    external_seals: @[ExternalProofSealInput],
+    external_seal_payloads: @[u8],
+    output: @mutable [u8]
+) -> HandoffProofReuseResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let machine_count: u64 = |stage07_ledger|::published_machine_count(publication);
+    let outcome: HandoffProofReuseResult = match {
+        prefix_written < 35u64 || prefix_written > output.length -> failed_proof_reuse_result(HANDOFF_PUBLISH_ERR_PUBLISH),
+        machine_count == 0u64 || machine_count > 4294967295u64 -> failed_proof_reuse_result(HANDOFF_PUBLISH_ERR_PUBLISH),
+        _ ->
+            s6_with_keys(
+                publication,
+                checked,
+                machine_count,
+                prefix_written,
+                entry_machine_id,
+                loaded_file_count,
+                import_count,
+                compiler_identity,
+                external_machines,
+                external_seals,
+                external_seal_payloads,
+                output
+            )
+    };
+    outcome
+
+    machine s6_with_keys(
+        publication: @mutable |stage07|::CanonicalPublishArena,
+        checked: @|verdict|::CheckedProgramVerdict,
+        machine_count: u64,
+        prefix_written: u64,
+        entry_machine_id: u64,
+        loaded_file_count: u64,
+        import_count: u64,
+        compiler_identity: @[u8; 32],
+        external_machines: @[ExternalProofMachineInput],
+        external_seals: @[ExternalProofSealInput],
+        external_seal_payloads: @[u8],
+        output: @mutable [u8]
+    ) -> HandoffProofReuseResult
+        requires machine_count > 0u64 && machine_count <= 4294967295u64 && prefix_written <= output.length
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: HandoffProofReuseResult = match |dynamic_buffer|::allocate_zeroed::<|stage07_ledger|::PublishedMachineKey>(machine_count) {
+            |dynamic_buffer|::CreateOutcome::<|stage07_ledger|::PublishedMachineKey>::Failed -> failed_proof_reuse_result(HANDOFF_PUBLISH_ERR_CAPACITY),
+            |dynamic_buffer|::CreateOutcome::<|stage07_ledger|::PublishedMachineKey>::Ok { buffer as keys_in } -> {
+                mutable keys_buf: |dynamic_buffer|::DynamicBuffer<|stage07_ledger|::PublishedMachineKey> = move keys_in;
+                let res: HandoffProofReuseResult = s6_with_mask(
+                    publication,
+                    checked,
+                    machine_count,
+                    prefix_written,
+                    entry_machine_id,
+                    loaded_file_count,
+                    import_count,
+                    compiler_identity,
+                    external_machines,
+                    external_seals,
+                    external_seal_payloads,
+                    |dynamic_buffer|::as_mut_slice::<|stage07_ledger|::PublishedMachineKey>(@mutable keys_buf),
+                    output
+                );
+                |dynamic_buffer|::release::<|stage07_ledger|::PublishedMachineKey>(move keys_buf);
+                res
+            }
+        };
+        outcome
+    }
+
+    machine s6_with_mask(
+        publication: @mutable |stage07|::CanonicalPublishArena,
+        checked: @|verdict|::CheckedProgramVerdict,
+        machine_count: u64,
+        prefix_written: u64,
+        entry_machine_id: u64,
+        loaded_file_count: u64,
+        import_count: u64,
+        compiler_identity: @[u8; 32],
+        external_machines: @[ExternalProofMachineInput],
+        external_seals: @[ExternalProofSealInput],
+        external_seal_payloads: @[u8],
+        keys_mut: @mutable [|stage07_ledger|::PublishedMachineKey],
+        output: @mutable [u8]
+    ) -> HandoffProofReuseResult
+        requires machine_count > 0u64 && machine_count <= 4294967295u64 && prefix_written <= output.length
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: HandoffProofReuseResult = match |dynamic_buffer|::allocate_zeroed::<u8>(machine_count) {
+            |dynamic_buffer|::CreateOutcome::<u8>::Failed -> failed_proof_reuse_result(HANDOFF_PUBLISH_ERR_CAPACITY),
+            |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as mask_in } -> {
+                mutable mask_buf: |dynamic_buffer|::DynamicBuffer<u8> = move mask_in;
+                let res: HandoffProofReuseResult = s6_with_matched(
+                    publication,
+                    checked,
+                    machine_count,
+                    prefix_written,
+                    entry_machine_id,
+                    loaded_file_count,
+                    import_count,
+                    compiler_identity,
+                    external_machines,
+                    external_seals,
+                    external_seal_payloads,
+                    keys_mut,
+                    |dynamic_buffer|::as_mut_slice::<u8>(@mutable mask_buf),
+                    output
+                );
+                |dynamic_buffer|::release::<u8>(move mask_buf);
+                res
+            }
+        };
+        outcome
+    }
+
+    machine s6_with_matched(
+        publication: @mutable |stage07|::CanonicalPublishArena,
+        checked: @|verdict|::CheckedProgramVerdict,
+        machine_count: u64,
+        prefix_written: u64,
+        entry_machine_id: u64,
+        loaded_file_count: u64,
+        import_count: u64,
+        compiler_identity: @[u8; 32],
+        external_machines: @[ExternalProofMachineInput],
+        external_seals: @[ExternalProofSealInput],
+        external_seal_payloads: @[u8],
+        keys_mut: @mutable [|stage07_ledger|::PublishedMachineKey],
+        mask_mut: @mutable [u8],
+        output: @mutable [u8]
+    ) -> HandoffProofReuseResult
+        requires machine_count > 0u64 && machine_count <= 4294967295u64 && prefix_written <= output.length
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: HandoffProofReuseResult = match |dynamic_buffer|::allocate_zeroed::<u32>(machine_count) {
+            |dynamic_buffer|::CreateOutcome::<u32>::Failed -> failed_proof_reuse_result(HANDOFF_PUBLISH_ERR_CAPACITY),
+            |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as matched_in } -> {
+                mutable matched_buf: |dynamic_buffer|::DynamicBuffer<u32> = move matched_in;
+                let res: HandoffProofReuseResult = finish_section6_with_slices(
+                    publication,
+                    checked,
+                    machine_count,
+                    prefix_written,
+                    entry_machine_id,
+                    loaded_file_count,
+                    import_count,
+                    compiler_identity,
+                    external_machines,
+                    external_seals,
+                    external_seal_payloads,
+                    keys_mut,
+                    mask_mut,
+                    |dynamic_buffer|::as_mut_slice::<u32>(@mutable matched_buf),
+                    output
+                );
+                |dynamic_buffer|::release::<u32>(move matched_buf);
+                res
+            }
+        };
+        outcome
+    }
+
+    machine finish_section6_with_slices(
+        publication: @mutable |stage07|::CanonicalPublishArena,
+        checked: @|verdict|::CheckedProgramVerdict,
+        machine_count: u64,
+        prefix_written: u64,
+        entry_machine_id: u64,
+        loaded_file_count: u64,
+        import_count: u64,
+        compiler_identity: @[u8; 32],
+        external_machines: @[ExternalProofMachineInput],
+        external_seals: @[ExternalProofSealInput],
+        external_seal_payloads: @[u8],
+        keys_mut: @mutable [|stage07_ledger|::PublishedMachineKey],
+        mask_mut: @mutable [u8],
+        matched_mut: @mutable [u32],
+        output: @mutable [u8]
+    ) -> HandoffProofReuseResult
+        requires machine_count > 0u64 && machine_count <= 4294967295u64 && prefix_written <= output.length
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let slices_ok: bool8 = machine_count <= keys_mut.length && machine_count <= mask_mut.length && machine_count <= matched_mut.length;
+        let outcome: HandoffProofReuseResult = match !slices_ok {
+            true -> failed_proof_reuse_result(HANDOFF_PUBLISH_ERR_CAPACITY),
+            false -> {
+                let numbering: |stage07_order|::Numbering = |stage07_order|::Numbering { base: 0u64, first: 0u64 };
+                let computed: u64 = |stage07_ledger|::compute_published_machine_keys_with_verdict(publication, checked, numbering, keys_mut);
+                match computed != machine_count {
+                    true -> failed_proof_reuse_result(HANDOFF_PUBLISH_ERR_PUBLISH),
+                    false -> {
+                        let reuse_summary: |checking|::Stage06ProofReuseSummary = verify_external_machines_stage06(
+                            compiler_identity,
+                            @keys_mut[..machine_count],
+                            external_machines,
+                            external_seals,
+                            external_seal_payloads,
+                            mask_mut,
+                            matched_mut
+                        );
+                        append_stage07_ledger(
+                            prefix_written,
+                            entry_machine_id,
+                            loaded_file_count,
+                            import_count,
+                            compiler_identity,
+                            @keys_mut[..machine_count],
+                            @mask_mut[..machine_count],
+                            @matched_mut[..machine_count],
+                            external_seals,
+                            external_seal_payloads,
+                            reuse_summary,
+                            output
+                        )
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine append_stage07_ledger(
+        prefix_written: u64,
+        entry_machine_id: u64,
+        loaded_file_count: u64,
+        import_count: u64,
+        compiler_identity: @[u8; 32],
+        machine_keys: @[|stage07_ledger|::PublishedMachineKey],
+        reused_mask: @[u8],
+        matched_seal_index: @[u32],
+        external_seals: @[ExternalProofSealInput],
+        external_seal_payloads: @[u8],
+        reuse_summary: |checking|::Stage06ProofReuseSummary,
+        output: @mutable [u8]
+    ) -> HandoffProofReuseResult
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: HandoffProofReuseResult = match |dynamic_buffer|::allocate::<|stage07_ledger|::PublishedExternalSeal>(0u64) {
+            |dynamic_buffer|::CreateOutcome::<|stage07_ledger|::PublishedExternalSeal>::Failed -> failed_proof_reuse_result(HANDOFF_PUBLISH_ERR_CAPACITY),
+            |dynamic_buffer|::CreateOutcome::<|stage07_ledger|::PublishedExternalSeal>::Ok { buffer as ext_seals_in } -> {
+                mutable ext_seals_buf: |dynamic_buffer|::DynamicBuffer<|stage07_ledger|::PublishedExternalSeal> = move ext_seals_in;
+                let packed_ok: bool8 = pack_stage07_seals(external_seals, @mutable ext_seals_buf, 0u64);
+                let appended: |stage07_ledger|::ModeALedgerAppendResult = match !packed_ok {
+                    true -> |stage07_ledger|::ModeALedgerAppendResult { ok: false, written: 0u64 },
+                    false ->
+                        |stage07_ledger|::append_mode_a_proof_ledger_with_reuse(
+                            prefix_written,
+                            compiler_identity,
+                            machine_keys,
+                            reused_mask,
+                            matched_seal_index,
+                            |dynamic_buffer|::as_slice::<|stage07_ledger|::PublishedExternalSeal>(@ext_seals_buf),
+                            external_seal_payloads,
+                            output
+                        )
+                };
+                |dynamic_buffer|::release::<|stage07_ledger|::PublishedExternalSeal>(move ext_seals_buf);
+                match !appended.ok {
+                    true -> failed_proof_reuse_result(HANDOFF_PUBLISH_ERR_PUBLISH),
+                    false ->
+                        HandoffProofReuseResult {
+                            compile: HandoffPublishResult {
+                                status: HANDOFF_PUBLISH_OK,
+                                written: appended.written,
+                                entry_machine_id: entry_machine_id,
+                                loaded_file_count: loaded_file_count,
+                                import_count: import_count
+                            },
+                            reused_machines: reuse_summary.reused_machines,
+                            verified_certificates: reuse_summary.verified_certificates,
+                            stdlib_reused: reuse_summary.stdlib_reused,
+                            dependency_reused: reuse_summary.dependency_reused,
+                            ledger_appended: true
+                        }
+                }
+            }
+        };
+        outcome
+
+        machine pack_stage07_seals(
+            source_seals: @[ExternalProofSealInput],
+            destination: @mutable |dynamic_buffer|::DynamicBuffer<|stage07_ledger|::PublishedExternalSeal>,
+            cursor: u64
+        ) -> bool8
+            requires cursor <= source_seals.length
+            reaches |virtual_memory|::OsPageMemory
+            terminates by source_seals.length - cursor
+        {
+            let outcome: bool8 = match cursor == source_seals.length {
+                true -> true,
+                false -> {
+                    let row: ExternalProofSealInput = source_seals[cursor];
+                    match |dynamic_buffer|::push_in_place::<|stage07_ledger|::PublishedExternalSeal>(
+                            destination,
+                            |stage07_ledger|::PublishedExternalSeal {
+                                obligation_id: row.obligation_id,
+                                evidence_identity: row.evidence_identity,
+                                payload_offset: row.payload_offset,
+                                payload_len: row.payload_len
+                            }
+                        ) {
+                        false -> false,
+                        true -> pack_stage07_seals(source_seals, destination, cursor + 1u64)
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
+    machine verify_external_machines_stage06(
+        compiler_identity: @[u8; 32],
+        current_keys: @[|stage07_ledger|::PublishedMachineKey],
+        external_machines: @[ExternalProofMachineInput],
+        external_seals: @[ExternalProofSealInput],
+        external_seal_payloads: @[u8],
+        out_reused_mask: @mutable [u8],
+        out_matched_seal_index: @mutable [u32]
+    ) -> |checking|::Stage06ProofReuseSummary
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let empty: |checking|::Stage06ProofReuseSummary = |checking|::Stage06ProofReuseSummary { .. };
+        let outcome: |checking|::Stage06ProofReuseSummary = match external_machines.length == 0u64 || external_seals.length == 0u64 {
+            true -> empty,
+            false ->
+                match |dynamic_buffer|::allocate::<|checking|::ExternalMachineRecord>(0u64) {
+                    |dynamic_buffer|::CreateOutcome::<|checking|::ExternalMachineRecord>::Failed -> empty,
+                    |dynamic_buffer|::CreateOutcome::<|checking|::ExternalMachineRecord>::Ok { buffer as rec_m_in } -> {
+                        mutable rec_m: |dynamic_buffer|::DynamicBuffer<|checking|::ExternalMachineRecord> = move rec_m_in;
+                        let m_ok: bool8 = pack_machines(external_machines, @mutable rec_m, 0u64);
+                        let res: |checking|::Stage06ProofReuseSummary = s06_with_rec_s(
+                            m_ok,
+                            compiler_identity,
+                            current_keys,
+                            |dynamic_buffer|::as_slice::<|checking|::ExternalMachineRecord>(@rec_m),
+                            external_seals,
+                            external_seal_payloads,
+                            out_reused_mask,
+                            out_matched_seal_index
+                        );
+                        |dynamic_buffer|::release::<|checking|::ExternalMachineRecord>(move rec_m);
+                        res
+                    }
+                }
+        };
+        outcome
+
+        machine s06_with_rec_s(
+            prev_ok: bool8,
+            compiler_identity: @[u8; 32],
+            current_keys: @[|stage07_ledger|::PublishedMachineKey],
+            rec_m_slice: @[|checking|::ExternalMachineRecord],
+            external_seals: @[ExternalProofSealInput],
+            external_seal_payloads: @[u8],
+            out_reused_mask: @mutable [u8],
+            out_matched_seal_index: @mutable [u32]
+        ) -> |checking|::Stage06ProofReuseSummary
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let empty: |checking|::Stage06ProofReuseSummary = |checking|::Stage06ProofReuseSummary { .. };
+            let outcome: |checking|::Stage06ProofReuseSummary = match !prev_ok {
+                true -> empty,
+                false ->
+                    match |dynamic_buffer|::allocate::<|checking|::ExternalSealRecord>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::<|checking|::ExternalSealRecord>::Failed -> empty,
+                        |dynamic_buffer|::CreateOutcome::<|checking|::ExternalSealRecord>::Ok { buffer as rec_s_in } -> {
+                            mutable rec_s: |dynamic_buffer|::DynamicBuffer<|checking|::ExternalSealRecord> = move rec_s_in;
+                            let s_ok: bool8 = pack_seals(external_seals, @mutable rec_s, 0u64);
+                            let res: |checking|::Stage06ProofReuseSummary = s06_with_rec_k(
+                                s_ok,
+                                compiler_identity,
+                                current_keys,
+                                rec_m_slice,
+                                |dynamic_buffer|::as_slice::<|checking|::ExternalSealRecord>(@rec_s),
+                                external_seal_payloads,
+                                out_reused_mask,
+                                out_matched_seal_index
+                            );
+                            |dynamic_buffer|::release::<|checking|::ExternalSealRecord>(move rec_s);
+                            res
+                        }
+                    }
+            };
+            outcome
+        }
+
+        machine s06_with_rec_k(
+            prev_ok: bool8,
+            compiler_identity: @[u8; 32],
+            current_keys: @[|stage07_ledger|::PublishedMachineKey],
+            rec_m_slice: @[|checking|::ExternalMachineRecord],
+            rec_s_slice: @[|checking|::ExternalSealRecord],
+            external_seal_payloads: @[u8],
+            out_reused_mask: @mutable [u8],
+            out_matched_seal_index: @mutable [u32]
+        ) -> |checking|::Stage06ProofReuseSummary
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let empty: |checking|::Stage06ProofReuseSummary = |checking|::Stage06ProofReuseSummary { .. };
+            let outcome: |checking|::Stage06ProofReuseSummary = match !prev_ok {
+                true -> empty,
+                false ->
+                    match |dynamic_buffer|::allocate::<|checking|::CurrentMachineKey>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::<|checking|::CurrentMachineKey>::Failed -> empty,
+                        |dynamic_buffer|::CreateOutcome::<|checking|::CurrentMachineKey>::Ok { buffer as rec_k_in } -> {
+                            mutable rec_k: |dynamic_buffer|::DynamicBuffer<|checking|::CurrentMachineKey> = move rec_k_in;
+                            let k_ok: bool8 = pack_keys(current_keys, @mutable rec_k, 0u64);
+                            let res: |checking|::Stage06ProofReuseSummary = invoke_stage06_verify(
+                                k_ok,
+                                compiler_identity,
+                                |dynamic_buffer|::as_slice::<|checking|::CurrentMachineKey>(@rec_k),
+                                rec_m_slice,
+                                rec_s_slice,
+                                external_seal_payloads,
+                                out_reused_mask,
+                                out_matched_seal_index
+                            );
+                            |dynamic_buffer|::release::<|checking|::CurrentMachineKey>(move rec_k);
+                            res
+                        }
+                    }
+            };
+            outcome
+        }
+
+        machine invoke_stage06_verify(
+            copied: bool8,
+            compiler_identity: @[u8; 32],
+            rec_k_slice: @[|checking|::CurrentMachineKey],
+            rec_m_slice: @[|checking|::ExternalMachineRecord],
+            rec_s_slice: @[|checking|::ExternalSealRecord],
+            external_seal_payloads: @[u8],
+            out_reused_mask: @mutable [u8],
+            out_matched_seal_index: @mutable [u32]
+        ) -> |checking|::Stage06ProofReuseSummary
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let empty: |checking|::Stage06ProofReuseSummary = |checking|::Stage06ProofReuseSummary { .. };
+            let res: |checking|::Stage06ProofReuseSummary = match !copied {
+                true -> empty,
+                false ->
+                    |checking|::verify_machines_with_external_proof_session(
+                        compiler_identity,
+                        rec_k_slice,
+                        rec_m_slice,
+                        rec_s_slice,
+                        external_seal_payloads,
+                        out_reused_mask,
+                        out_matched_seal_index
+                    )
+            };
+            res
+        }
+
+        machine pack_keys(
+            source_keys: @[|stage07_ledger|::PublishedMachineKey],
+            destination: @mutable |dynamic_buffer|::DynamicBuffer<|checking|::CurrentMachineKey>,
+            cursor: u64
+        ) -> bool8
+            requires cursor <= source_keys.length
+            reaches |virtual_memory|::OsPageMemory
+            terminates by source_keys.length - cursor
+        {
+            let outcome: bool8 = match cursor == source_keys.length {
+                true -> true,
+                false -> {
+                    let row: |stage07_ledger|::PublishedMachineKey = source_keys[cursor];
+                    match |dynamic_buffer|::push_in_place::<|checking|::CurrentMachineKey>(
+                            destination,
+                            |checking|::CurrentMachineKey {
+                                abi_hash: row.abi_hash,
+                                content_sha256: row.content_sha256,
+                                identity_hash: row.identity_hash
+                            }
+                        ) {
+                        false -> false,
+                        true -> pack_keys(source_keys, destination, cursor + 1u64)
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine pack_machines(
+            source_machines: @[ExternalProofMachineInput],
+            destination: @mutable |dynamic_buffer|::DynamicBuffer<|checking|::ExternalMachineRecord>,
+            cursor: u64
+        ) -> bool8
+            requires cursor <= source_machines.length
+            reaches |virtual_memory|::OsPageMemory
+            terminates by source_machines.length - cursor
+        {
+            let outcome: bool8 = match cursor == source_machines.length {
+                true -> true,
+                false -> {
+                    let row: ExternalProofMachineInput = source_machines[cursor];
+                    match |dynamic_buffer|::push_in_place::<|checking|::ExternalMachineRecord>(
+                            destination,
+                            |checking|::ExternalMachineRecord {
+                                compiler_binary_identity: row.compiler_binary_identity,
+                                source_digest: row.source_digest,
+                                identity_hash: row.identity_hash,
+                                abi_hash: row.abi_hash,
+                                content_sha256: row.content_sha256,
+                                ledger_slot: row.ledger_slot,
+                                external_machine_id: row.external_machine_id,
+                                seal_start: row.seal_start,
+                                seal_count: row.seal_count
+                            }
+                        ) {
+                        false -> false,
+                        true -> pack_machines(source_machines, destination, cursor + 1u64)
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine pack_seals(
+            source_seals: @[ExternalProofSealInput],
+            destination: @mutable |dynamic_buffer|::DynamicBuffer<|checking|::ExternalSealRecord>,
+            cursor: u64
+        ) -> bool8
+            requires cursor <= source_seals.length
+            reaches |virtual_memory|::OsPageMemory
+            terminates by source_seals.length - cursor
+        {
+            let outcome: bool8 = match cursor == source_seals.length {
+                true -> true,
+                false -> {
+                    let row: ExternalProofSealInput = source_seals[cursor];
+                    match |dynamic_buffer|::push_in_place::<|checking|::ExternalSealRecord>(
+                            destination,
+                            |checking|::ExternalSealRecord {
+                                obligation_id: row.obligation_id,
+                                evidence_identity: row.evidence_identity,
+                                payload_offset: row.payload_offset,
+                                payload_len: row.payload_len
+                            }
+                        ) {
+                        false -> false,
+                        true -> pack_seals(source_seals, destination, cursor + 1u64)
+                    }
+                }
+            };
+            outcome
+        }
+    }
+}

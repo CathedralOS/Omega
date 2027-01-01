@@ -10,7 +10,7 @@ use {backend_target}/target_profile.omg as targets;
 use filesystem_error.omg as errors;
 use parsed_file.omg as parsed;
 use read_file.omg as input;
-use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
+use {compiler_source_to_chi}/source-syntax/source_syntax.omg as syntax;
 use {cli_options}/subcommands.omg as tokens;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg as process;

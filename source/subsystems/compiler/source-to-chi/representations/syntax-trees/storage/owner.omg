@@ -1,0 +1,454 @@
+// Retained syntax source ownership ported 1:1 from
+// `source-rust/subsystems/compiler/source-to-chi/representations/syntax-trees/text/owner.rs`.
+//
+// Maintains retained source handles in strictly increasing generation order,
+// merges independent owners in O(n + m) with an append fast path, and resolves
+// handles with an O(1) last-source fast path plus O(log n) binary search.
+// `sources[0]` mirrors the primary entry inline for O(1) single-file access,
+// while `overflow` is a growable `DynamicBuffer<RetainedSourceEntry>` holding
+// all `0..count` entries with no arbitrary fixed-capacity limit.
+
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public const RETAINED_SOURCE_ARENA_INDEX: u32 = 1u32;
+const INITIAL_RETAINED_SOURCES: u64 = 32u64;
+// A retained entry has a unique nonzero u32 generation.
+const MAX_U32_AS_U64: u64 = 4294967295u64;
+
+public data RetainedSourceHandle [copy] {
+    arena_index: u32;
+    generation: u32;
+}
+
+public data RetainedSourceEntry [copy] {
+    generation: u32;
+    text_offset: u32;
+    text_len: u32;
+}
+
+public data SyntaxTextOwner [linear] {
+    count: u64;
+    sources: [RetainedSourceEntry; 1];
+    overflow: |dynamic_buffer|::DynamicBuffer<RetainedSourceEntry>;
+}
+
+public data SyntaxTextOwnerCreateOutcome {
+    case Ok(owner: SyntaxTextOwner);
+    case Failed;
+}
+
+public machine owner_create(
+) -> SyntaxTextOwnerCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: SyntaxTextOwnerCreateOutcome = match |dynamic_buffer|::allocate::<RetainedSourceEntry>(INITIAL_RETAINED_SOURCES) {
+        |dynamic_buffer|::CreateOutcome::Failed -> SyntaxTextOwnerCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } ->
+            SyntaxTextOwnerCreateOutcome::Ok {
+                owner: SyntaxTextOwner {
+                    count: 0u64,
+                    sources: zero_value::<[RetainedSourceEntry; 1]>(),
+                    overflow: move buffer
+                }
+            }
+    };
+    outcome
+}
+
+public machine owner_release(
+    owner: SyntaxTextOwner
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { count as _, sources as _, overflow } = move owner;
+    |dynamic_buffer|::release::<RetainedSourceEntry>(move overflow);
+}
+
+public machine owner_init(
+    owner: @mutable SyntaxTextOwner
+)
+    ensures owner.count == 0u64
+    reaches none
+{
+    owner.count = 0u64;
+    owner.sources[0u64] = RetainedSourceEntry { .. };
+    |dynamic_buffer|::clear::<RetainedSourceEntry>(@mutable owner.overflow);
+}
+
+public machine owner_entry_at(
+    owner: @SyntaxTextOwner,
+    index: u64
+) -> RetainedSourceEntry
+    reaches none
+{
+    let outcome: RetainedSourceEntry = match {
+        index >= owner.count -> RetainedSourceEntry { .. },
+        index == 0u64 -> owner.sources[0u64],
+        _ -> {
+            let entries: @[RetainedSourceEntry] = |dynamic_buffer|::as_slice::<RetainedSourceEntry>(@owner.overflow);
+            match index < entries.length {
+                true -> entries[index],
+                false -> RetainedSourceEntry { .. }
+            }
+        }
+    };
+    outcome
+}
+
+// Appends a newly retained source with a strictly increasing nonzero generation.
+// Returns `RetainedSourceHandle { arena_index: 0, generation: 0 }` on
+// non-monotonic generation or allocation failure.
+public machine owner_retain(
+    owner: @mutable SyntaxTextOwner,
+    generation: u32,
+    text_offset: u32,
+    text_len: u32
+) -> RetainedSourceHandle
+    reaches |virtual_memory|::OsPageMemory
+{
+    let count: u64 = owner.count;
+    let entries: @[RetainedSourceEntry] = |dynamic_buffer|::as_slice::<RetainedSourceEntry>(@owner.overflow);
+    let outcome: RetainedSourceHandle = match {
+        generation == 0u32 || count > entries.length || count >= MAX_U32_AS_U64 -> RetainedSourceHandle { .. },
+        count > 0u64 && entries[count - 1u64].generation >= generation -> RetainedSourceHandle { .. },
+        _ -> {
+            let entry: RetainedSourceEntry = RetainedSourceEntry {
+                generation: generation,
+                text_offset: text_offset,
+                text_len: text_len
+            };
+            let next_count: u64 = count + 1u64;
+            match |dynamic_buffer|::ensure_len_zeroed_in_place::<RetainedSourceEntry>(@mutable owner.overflow, next_count) {
+                false -> RetainedSourceHandle { .. },
+                true -> {
+                    let writable: @mutable [RetainedSourceEntry] = |dynamic_buffer|::as_mut_slice::<RetainedSourceEntry>(@mutable owner.overflow);
+                    writable[count] = entry;
+                    match count == 0u64 {
+                        true -> {
+                            owner.sources[0u64] = entry;
+                        },
+                        false -> {}
+                    };
+                    owner.count = next_count;
+                    RetainedSourceHandle {
+                        arena_index: RETAINED_SOURCE_ARENA_INDEX,
+                        generation: generation
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine search_generation(
+    sources: @[RetainedSourceEntry],
+    low_index: u64,
+    remaining_span: u64,
+    generation: u32
+) -> u64
+    requires low_index <= sources.length && remaining_span <= sources.length - low_index
+    reaches none
+    terminates by remaining_span
+{
+    let half_span: u64 = remaining_span / 2u64;
+    transition {
+        remaining_span == 0u64 || half_span >= remaining_span || half_span >= sources.length - low_index -> sources.length,
+        _ -> compare_generation(sources, low_index, remaining_span, generation, half_span)
+    }
+
+    machine compare_generation(
+        sources: @[RetainedSourceEntry],
+        low_index: u64,
+        remaining_span: u64,
+        generation: u32,
+        half_span: u64
+    ) -> u64
+        requires low_index <= sources.length && remaining_span <= sources.length - low_index
+        requires half_span < remaining_span && half_span < sources.length - low_index
+        reaches none
+        terminates by remaining_span
+    {
+        let mid_index: u64 = low_index + half_span;
+        let entry_generation: u32 = sources[mid_index].generation;
+        transition {
+            entry_generation == generation -> mid_index,
+            entry_generation < generation -> search_generation(sources, mid_index + 1u64, remaining_span - half_span - 1u64, generation),
+            _ -> search_generation(sources, low_index, half_span, generation)
+        }
+    }
+}
+
+// Generation zero means missing, even when an empty source at offset zero is valid.
+// Probe the last source first, then search only earlier generations.
+public machine owner_lookup(
+    owner: @SyntaxTextOwner,
+    handle: RetainedSourceHandle
+) -> RetainedSourceEntry
+    reaches none
+{
+    let count: u64 = owner.count;
+    let outcome: RetainedSourceEntry = match {
+        handle.arena_index != RETAINED_SOURCE_ARENA_INDEX || handle.generation == 0u32 || count == 0u64 -> RetainedSourceEntry { .. },
+        count == 1u64 ->
+            match owner.sources[0u64].generation == handle.generation {
+                true -> owner.sources[0u64],
+                false -> RetainedSourceEntry { .. }
+            },
+        _ -> {
+            let entries: @[RetainedSourceEntry] = |dynamic_buffer|::as_slice::<RetainedSourceEntry>(@owner.overflow);
+            match {
+                count > entries.length -> RetainedSourceEntry { .. },
+                entries[count - 1u64].generation == handle.generation -> entries[count - 1u64],
+                _ -> {
+                    let index: u64 = search_generation(@entries[..count], 0u64, count - 1u64, handle.generation);
+                    match index < count {
+                        true -> entries[index],
+                        false -> RetainedSourceEntry { .. }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Copy disjoint runs directly, including either empty owner.
+machine copy_entries(
+    entries: @[RetainedSourceEntry],
+    destination: @mutable [RetainedSourceEntry],
+    index: u64
+)
+    requires entries.length <= destination.length, index <= entries.length
+    reaches none
+    terminates by entries.length - index
+{
+    transition index < entries.length {
+        true -> copy_entries_advance(entries, destination, index),
+        false -> {}
+    }
+
+    machine copy_entries_advance(
+        entries: @[RetainedSourceEntry],
+        destination: @mutable [RetainedSourceEntry],
+        index: u64
+    )
+        requires entries.length <= destination.length, index <= entries.length
+        reaches none
+        terminates by entries.length - index
+        requires index < entries.length
+    {
+        destination[index] = entries[index];
+        copy_entries(entries, destination, index + 1u64)
+    }
+}
+
+machine count_merged_entries(
+    left: @[RetainedSourceEntry],
+    right: @[RetainedSourceEntry],
+    left_index: u64,
+    right_index: u64,
+    count: u64
+) -> u64
+    requires left_index <= left.length
+        && right_index <= right.length
+        && left.length <= MAX_U32_AS_U64
+        && right.length <= MAX_U32_AS_U64
+        && count <= MAX_U32_AS_U64
+    reaches none
+    terminates by left.length - left_index + (right.length - right_index)
+{
+    transition {
+        left_index == left.length && right_index == right.length -> count,
+        count == MAX_U32_AS_U64 -> MAX_U32_AS_U64 + 1u64,
+        left_index < left.length && right_index < right.length && left[left_index].generation == right[right_index].generation ->
+            count_merged_entries(left, right, left_index + 1u64, right_index + 1u64, count + 1u64),
+        left_index < left.length && (right_index == right.length || left[left_index].generation < right[right_index].generation) ->
+            count_merged_entries(left, right, left_index + 1u64, right_index, count + 1u64),
+        _ -> count_merged_entries(left, right, left_index, right_index + 1u64, count + 1u64)
+    }
+}
+
+machine write_merged_entries(
+    left: @[RetainedSourceEntry],
+    right: @[RetainedSourceEntry],
+    destination: @mutable [RetainedSourceEntry],
+    left_index: u64,
+    right_index: u64,
+    written: u64
+) -> u64
+    requires left_index <= left.length
+        && right_index <= right.length
+        && left.length <= MAX_U32_AS_U64
+        && right.length <= MAX_U32_AS_U64
+        && written <= destination.length
+    reaches none
+    terminates by left.length - left_index + (right.length - right_index)
+{
+    transition {
+        left_index == left.length && right_index == right.length -> written,
+        written >= destination.length -> written,
+        left_index < left.length && (right_index == right.length || left[left_index].generation <= right[right_index].generation) ->
+            write_left(left, right, destination, left_index, right_index, written),
+        _ -> write_right(left, right, destination, left_index, right_index, written)
+    }
+
+    machine write_left(
+        left: @[RetainedSourceEntry],
+        right: @[RetainedSourceEntry],
+        destination: @mutable [RetainedSourceEntry],
+        left_index: u64,
+        right_index: u64,
+        written: u64
+    ) -> u64
+        requires left_index < left.length
+            && right_index <= right.length
+            && left.length <= MAX_U32_AS_U64
+            && right.length <= MAX_U32_AS_U64
+            && written < destination.length
+        reaches none
+        terminates by left.length - left_index + (right.length - right_index)
+    {
+        destination[written] = left[left_index];
+        transition right_index < right.length && left[left_index].generation == right[right_index].generation {
+            true -> write_merged_entries(left, right, destination, left_index + 1u64, right_index + 1u64, written + 1u64),
+            false -> write_merged_entries(left, right, destination, left_index + 1u64, right_index, written + 1u64)
+        }
+    }
+
+    machine write_right(
+        left: @[RetainedSourceEntry],
+        right: @[RetainedSourceEntry],
+        destination: @mutable [RetainedSourceEntry],
+        left_index: u64,
+        right_index: u64,
+        written: u64
+    ) -> u64
+        requires left_index <= left.length
+            && right_index < right.length
+            && left.length <= MAX_U32_AS_U64
+            && right.length <= MAX_U32_AS_U64
+            && written < destination.length
+        reaches none
+        terminates by left.length - left_index + (right.length - right_index)
+    {
+        destination[written] = right[right_index];
+        write_merged_entries(left, right, destination, left_index, right_index + 1u64, written + 1u64)
+    }
+}
+
+// Merge sorted generations with the left entry winning ties. Grows `out`
+// dynamically to fit the union; on allocation failure leaves previous `out`
+// and all its handles intact.
+public machine owner_merge_into(
+    left: @SyntaxTextOwner,
+    right: @SyntaxTextOwner,
+    out: @mutable SyntaxTextOwner
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let left_count: u64 = left.count;
+    let right_count: u64 = right.count;
+    let left_all: @[RetainedSourceEntry] = |dynamic_buffer|::as_slice::<RetainedSourceEntry>(@left.overflow);
+    let right_all: @[RetainedSourceEntry] = |dynamic_buffer|::as_slice::<RetainedSourceEntry>(@right.overflow);
+    let outcome: bool8 = match {
+        left_count > left_all.length || right_count > right_all.length -> false,
+        left_count > MAX_U32_AS_U64 || right_count > MAX_U32_AS_U64 -> false,
+        _ -> {
+            let first: @[RetainedSourceEntry] = @left_all[..left_count];
+            let second: @[RetainedSourceEntry] = @right_all[..right_count];
+            match left_count == 0u64 || right_count == 0u64 || first[left_count - 1u64].generation < second[0u64].generation {
+                true -> {
+                    match right_count > MAX_U32_AS_U64 - left_count {
+                        true -> false,
+                        false -> {
+                            let total: u64 = left_count + right_count;
+                            match |dynamic_buffer|::ensure_len_zeroed_in_place::<RetainedSourceEntry>(@mutable out.overflow, total) {
+                                false -> false,
+                                true -> {
+                                    let destination: @mutable [RetainedSourceEntry] = |dynamic_buffer|::as_mut_slice::<RetainedSourceEntry>(@mutable out.overflow);
+                                    copy_entries(first, @mutable destination[..left_count], 0u64);
+                                    copy_entries(second, @mutable destination[left_count..total], 0u64);
+                                    out.sources[0u64] = match total > 0u64 {
+                                        true -> destination[0u64],
+                                        false -> RetainedSourceEntry { .. }
+                                    };
+                                    out.count = total;
+                                    true
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let needed: u64 = count_merged_entries(first, second, 0u64, 0u64, 0u64);
+                    match needed > MAX_U32_AS_U64 {
+                        true -> false,
+                        false -> {
+                            match |dynamic_buffer|::ensure_len_zeroed_in_place::<RetainedSourceEntry>(@mutable out.overflow, needed) {
+                                false -> false,
+                                true -> {
+                                    let destination: @mutable [RetainedSourceEntry] = |dynamic_buffer|::as_mut_slice::<RetainedSourceEntry>(@mutable out.overflow);
+                                    let written: u64 = write_merged_entries(first, second, @mutable destination[..needed], 0u64, 0u64, 0u64);
+                                    out.sources[0u64] = match written > 0u64 && needed > 0u64 {
+                                        true -> destination[0u64],
+                                        false -> RetainedSourceEntry { .. }
+                                    };
+                                    out.count = written;
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Validates deserialized original generations are strictly increasing and nonzero.
+public machine validate_strict_generations(
+    gens: @[u32],
+    count: u64
+) -> bool8
+    requires count <= gens.length
+    reaches none
+{
+    check(gens, 0u64, count, 0u32)
+
+    machine check(
+        gens: @[u32],
+        generation_index: u64,
+        count: u64,
+        previous_generation: u32
+    ) -> bool8
+        requires generation_index <= count && count <= gens.length
+        reaches none
+        terminates by count - generation_index
+    {
+        transition generation_index < count {
+            true -> check_advance(gens, generation_index, count, previous_generation),
+            false -> true
+        }
+
+        machine check_advance(
+            gens: @[u32],
+            generation_index: u64,
+            count: u64,
+            previous_generation: u32
+        ) -> bool8
+            requires generation_index <= count && count <= gens.length
+            reaches none
+            terminates by count - generation_index
+            requires generation_index < count
+        {
+            let current_generation: u32 = gens[generation_index];
+            transition current_generation <= previous_generation {
+                true -> false,
+                _ -> check(gens, generation_index + 1u64, count, current_generation)
+            }
+        }
+    }
+}

@@ -1,6 +1,6 @@
 # Portable Psi
 
-[Source publication](../source-to-psi/pipeline/03_check/07_checked-program-to-psi/publish_canonical_psiart.omg)
+[Source publication](../chi-to-psi/pipeline/02_publish/02_checked-program-to-psi/publish_canonical_psiart.omg)
 hands a program to the [interpreter](../../interpreter/README.md) or
 [native compiler](../psi-to-code/README.md). A saved artifact crosses the
 [wire boundary](artifact/wire/README.md) before a receiving host can use it.
@@ -9,7 +9,7 @@ hands a program to the [interpreter](../../interpreter/README.md) or
 | --- | --- |
 | A machine or operation | [Calls](machines/calls) and [effect contracts](machines/effect-contracts) |
 | A required call before normal return | [Invocation analysis](required_invocation.omg) over ordered direct calls and successors |
-| A prior proof artifact | [Admission and machine reuse](proof_reuse.omg), then [Stage 06 discharge](../source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/discharge/ledger.omg) |
+| A prior proof artifact | [Admission and machine reuse](proof_reuse.omg), then [Stage 06 discharge](../chi-to-psi/pipeline/01_check/01_lowered-program-to-checked-program/discharge/ledger.omg) |
 | A block argument changing qualification | [Receipt lookup](qualification_changes.omg) on the published edge |
 | An entry point | [Execution inputs](execution-inputs) |
 | A value or reference | [Types](types), [layouts](layouts) and [access](access) |

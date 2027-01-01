@@ -1,0 +1,1214 @@
+// End-to-end Stages 01-06 positive and fail-closed negative twins for all six
+// pure-Omega Stage 2 frontend soundness families (8 real false-accepts):
+//   A. Reflection callback `requires` type-condition validation
+//   B. Structural domain `IssuedBy`/`IssuedByAny` establishment-route authorization on `as + Domain`
+//   C. Record/generic-instance call argument domain qualification checks
+//   D. Left-to-right call argument use-after-move on owned affine locals
+//   E. Runtime use of `[erased]` parameter / local bindings
+//   F1. Behavioral subtyping on trait requirements without `requires` clauses (including unselected conformances)
+
+use driver/source_batch/tests/envelope_test_helpers.omg;
+use driver/source_batch/tests/test_helpers.omg;
+use driver/source_batch/support/packed_syntax.omg as packed;
+use driver/source_batch/stages/resolve_source_batch.omg as resolve_batch;
+use driver/source_batch/stages/type_source_batch.omg as type_batch;
+use driver/source_batch/stages/prepare_source_batch.omg as preparation;
+use driver/source_batch/stages/lower_source_batch.omg as lowering;
+use source-syntax/source_syntax.omg as syntax;
+use source_to_chi_envelope.omg as pipeline;
+use {checked_program}/checked_program_verdict.omg as verdict;
+use {lowered_program_to_checked_program}/check_lowered.omg as stage06_check;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
+use {prepared_source}/prepared_syntax_side_table.omg as prepared_table;
+use {source_admission}/custody.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
+use {symbol_table}/source_selection.omg as sources;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_table;
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
+use {wire}/codec_bytes.omg;
+
+public trait Stage2SoundnessTwinsTests {
+    machine run(
+        workspace: @mutable |pipeline|::Stage06Workspace
+    )
+        crashes? Trap;
+}
+
+machine expect_complete(
+    source: @[u8],
+    workspace: @mutable |pipeline|::Stage06Workspace
+)
+    crashes? Trap
+{
+    let result: |pipeline|::ParseThroughCheckResult = |pipeline|::parse_through_check_text(source, workspace);
+    let ok: bool8 = result in |pipeline|::ParseThroughCheckResult::Complete;
+    |test_helpers|::require_true(ok);
+}
+
+machine expect_type_refusal(
+    source: @[u8],
+    expected_kind: u8,
+    workspace: @mutable |pipeline|::Stage06Workspace
+)
+    crashes? Trap
+{
+    let result: |pipeline|::ParseThroughCheckResult = |pipeline|::parse_through_check_text(source, workspace);
+    let ok: bool8 = match result {
+        |pipeline|::ParseThroughCheckResult::TypeRefused { refusal } -> refusal.kind == expected_kind,
+        _ -> false
+    };
+    |test_helpers|::require_true(ok);
+}
+
+machine expect_prepare_refusal(
+    source: @[u8],
+    expected_kind: u8,
+    workspace: @mutable |pipeline|::Stage06Workspace
+)
+    crashes? Trap
+{
+    let result: |pipeline|::ParseThroughCheckResult = |pipeline|::parse_through_check_text(source, workspace);
+    let ok: bool8 = match result {
+        |pipeline|::ParseThroughCheckResult::PrepareRefused { refusal } -> refusal.kind == expected_kind,
+        _ -> false
+    };
+    |test_helpers|::require_true(ok);
+}
+
+machine expect_lower_refusal(
+    source: @[u8],
+    expected_kind: u8,
+    workspace: @mutable |pipeline|::Stage06Workspace
+)
+    crashes? Trap
+{
+    let result: |pipeline|::ParseThroughCheckResult = |pipeline|::parse_through_check_text(source, workspace);
+    let ok: bool8 = match result {
+        |pipeline|::ParseThroughCheckResult::LowerRefused { refusal } -> refusal.kind == expected_kind,
+        _ -> false
+    };
+    |test_helpers|::require_true(ok);
+}
+
+machine expect_check_refusal(
+    source: @[u8],
+    expected_kind: u8,
+    workspace: @mutable |pipeline|::Stage06Workspace
+)
+    crashes? Trap
+{
+    let result: |pipeline|::ParseThroughCheckResult = |pipeline|::parse_through_check_text(source, workspace);
+    let ok: bool8 = match result {
+        |pipeline|::ParseThroughCheckResult::CheckRefused { refusal } -> refusal.kind == expected_kind,
+        _ -> false
+    };
+    |test_helpers|::require_true(ok);
+}
+
+public machine test_all_six_soundness_families_twins(
+    workspace: @mutable |pipeline|::Stage06Workspace
+)
+    satisfies Stage2SoundnessTwinsTests::run
+    crashes? Trap
+{
+    // --- Family C: record/generic-instance call argument domain qualification (`task_activation_surface`) ---
+    expect_complete(
+        "data Task<T> { id: u64; } domain<T> Task<T>::Live<T>; boundary trait Lifecycle { machine finish<T>(task: Task<T> in Live<T>) -> u64 reaches none; } machine settle<T>(task: Task<T> in Live<T>) -> u64 reaches Lifecycle invokes Lifecycle { Lifecycle::finish::<T>(task) } machine main() {}",
+        workspace
+    );
+    expect_type_refusal(
+        "data Task<T> { id: u64; } domain<T> Task<T>::Live<T>; boundary trait Lifecycle { machine finish<T>(task: Task<T> in Live<T>) -> u64 reaches none; } machine settle<T>(task: Task<T>) -> u64 reaches Lifecycle invokes Lifecycle { Lifecycle::finish::<T>(task) } machine main() {}",
+        |typed_table|::TYPE_REFUSAL_DOMAIN_CONSTRAINT,
+        workspace
+    );
+
+    // --- Family B: structural domain `IssuedBy`/`IssuedByAny` establishment-route authorization on `as + Domain` ---
+    expect_complete(
+        "data Token { value: u64; } domain Token::Issued access IssuedBy<callable(Issuer::issue)>; trait OtherIssuer { machine issue(value: u64) -> Token in Issued; } trait Issuer { machine issue(value: u64) -> Token in Issued; } Factory satisfies Issuer { machine issue(value: u64) -> Token in Issued { Token { value: value } as + Issued } } machine issue<const I: Issuer>(value: u64) -> Token in Issued { Issuer::issue::<I>(value) } machine main() -> u64 { let t: Token in Issued = issue::<Factory>(17u64); t.value }",
+        workspace
+    );
+    expect_lower_refusal(
+        "data Token { value: u64; } domain Token::Issued access IssuedBy<callable(OtherIssuer::issue)>; trait OtherIssuer { machine issue(value: u64) -> Token in Issued; } trait Issuer { machine issue(value: u64) -> Token in Issued; } Factory satisfies Issuer { machine issue(value: u64) -> Token in Issued { Token { value: value } as + Issued } } machine issue<const I: Issuer>(value: u64) -> Token in Issued { Issuer::issue::<I>(value) } machine main() -> u64 { let t: Token in Issued = issue::<Factory>(17u64); t.value }",
+        |lowered_ir|::LOWER_REFUSAL_INVALID_POLICY,
+        workspace
+    );
+    expect_complete(
+        "data Token { value: u64; } domain Token::Issued access IssuedBy<callable(mint)>; machine mint(v: u64) -> Token in Issued { Token { value: v } as + Issued } machine main() -> u64 { let t: Token in Issued = mint(9u64); t.value }",
+        workspace
+    );
+    expect_lower_refusal(
+        "data Token { value: u64; } domain Token::Issued access IssuedBy<callable(mint)>; machine mint(v: u64) -> Token in Issued { Token { value: v } as + Issued } machine forge(v: u64) -> Token in Issued { Token { value: v } as + Issued } machine main() -> u64 { let t: Token in Issued = forge(9u64); t.value }",
+        |lowered_ir|::LOWER_REFUSAL_INVALID_POLICY,
+        workspace
+    );
+    expect_complete(
+        "data Token { value: u64; } domain Token::Issued access IssuedByAny<2, [callable(mint_a), callable(mint_b)]>; machine mint_a(v: u64) -> Token in Issued { Token { value: v } as + Issued } machine mint_b(v: u64) -> Token in Issued { Token { value: v } as + Issued } machine main() -> u64 { let t: Token in Issued = mint_b(9u64); t.value }",
+        workspace
+    );
+    expect_lower_refusal(
+        "data Token { value: u64; } domain Token::Issued access IssuedByAny<2, [callable(mint_a), callable(mint_b)]>; machine mint_a(v: u64) -> Token in Issued { Token { value: v } as + Issued } machine mint_b(v: u64) -> Token in Issued { Token { value: v } as + Issued } machine forge(v: u64) -> Token in Issued { Token { value: v } as + Issued } machine main() -> u64 { let t: Token in Issued = forge(9u64); t.value }",
+        |lowered_ir|::LOWER_REFUSAL_INVALID_POLICY,
+        workspace
+    );
+
+    // --- Family E: runtime read of `[erased]` parameter fails closed; erased forwarding passes ---
+    expect_complete(
+        "data Proof { tag: i32; table: [i32; 2]; } machine relay(witness [erased]: Proof, count: i32, table [erased]: [i32; 2]) -> i32 { count } machine keep(count: i32, witness [erased]: Proof) -> i32 { relay(witness, count, [7, 8]) } machine main() -> i32 { keep(70, Proof { tag: 1, table: [7, 8] }) }",
+        workspace
+    );
+    expect_lower_refusal(
+        "data Proof { tag: i32; table: [i32; 2]; } machine relay(witness [erased]: Proof, count: i32, table [erased]: [i32; 2]) -> i32 { witness.tag } machine keep(count: i32, witness [erased]: Proof) -> i32 { relay(witness, count, [7, 8]) } machine main() -> i32 { keep(70, Proof { tag: 1, table: [7, 8] }) }",
+        |lowered_ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+        workspace
+    );
+    expect_lower_refusal(
+        "machine leak(witness [erased]: i32, count: i32) -> i32 { witness } machine main() -> i32 { leak(1, 70) }",
+        |lowered_ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+        workspace
+    );
+    expect_lower_refusal(
+        "machine sink(value: i32) -> i32 { value } machine relay(witness [erased]: i32) -> i32 { sink(witness) } machine main() -> i32 { relay(5) }",
+        |lowered_ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+        workspace
+    );
+
+    // --- Family D: left-to-right call argument use-after-move (`descriptor_replacement_order`) ---
+    expect_complete(
+        "data Cell { value: i64; } data Views<'storage> { first: @'storage Cell; second: @'storage Cell; } data Bundle<'storage> { entries: [Views<'storage>; 1]; } machine replace<'storage>(bundle: Bundle<'storage>, intermediate: @'storage Cell, incoming: @'storage Cell) -> i64 { bundle.entries[0].first.value } machine main() -> i64 { let old: Cell = Cell { value: 17 }; let intermediate: Cell = Cell { value: 31 }; let fresh: Cell = Cell { value: 41 }; let sibling: Cell = Cell { value: 19 }; let bundle: Bundle = Bundle { entries: [Views { first: @old, second: @sibling }] }; let selected: Bundle = bundle; replace(selected, @intermediate, @fresh) }",
+        workspace
+    );
+    expect_check_refusal(
+        "data Cell { value: i64; } data Views<'storage> { first: @'storage Cell; second: @'storage Cell; } data Bundle<'storage> { entries: [Views<'storage>; 1]; } machine replace<'storage>(bundle: Bundle<'storage>, intermediate: @'storage Cell, incoming: @'storage Cell) -> i64 { bundle.entries[0].first.value } machine main() -> i64 { let old: Cell = Cell { value: 17 }; let intermediate: Cell = Cell { value: 31 }; let sibling: Cell = Cell { value: 19 }; let bundle: Bundle = Bundle { entries: [Views { first: @old, second: @sibling }] }; let selected: Bundle = bundle; replace(selected, @intermediate, selected.entries[0].first) }",
+        |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL,
+        workspace
+    );
+
+    // --- Family F1: unselected conformance stronger `requires` (`unselected_stronger_contract`) ---
+    expect_complete(
+        "boundary trait ValuePlan { machine plan(width: u64) -> u64 reaches none; } GoodPlan satisfies ValuePlan { machine plan(width: u64) -> u64 { width } } UnselectedGood satisfies ValuePlan { machine plan(width: u64) -> u64 { 0u64 } } machine main() {}",
+        workspace
+    );
+    expect_prepare_refusal(
+        "boundary trait ValuePlan { machine plan(width: u64) -> u64 reaches none; } GoodPlan satisfies ValuePlan { machine plan(width: u64) -> u64 { width } } UnselectedBad satisfies ValuePlan { machine plan(width: u64) -> u64 requires width == 4 { 0u64 } } machine main() {}",
+        |prepared_table|::PREP_REFUSAL_CONFORMANCE_MISMATCH,
+        workspace
+    );
+    expect_prepare_refusal(
+        "UnselectedBad satisfies ValuePlan { machine plan(width: u64) -> u64 requires width == 4 { 0u64 } } boundary trait ValuePlan { machine plan(width: u64) -> u64 reaches none; } machine main() {}",
+        |prepared_table|::PREP_REFUSAL_CONFORMANCE_MISMATCH,
+        workspace
+    );
+
+    // --- Family A: reflection callback `requires` type-condition validation ---
+    expect_complete(
+        "data FieldInfo {} data RecordFieldInspector<Context> = machine<Kind>(context: @mutable Context, field: @FieldInfo); machine inspect_record_fields<T, const Visitor: RecordFieldInspector<Context>, Context>(context: @mutable Context) {} data Subject { first: u64; second: bool8; proof [erased]: u64; } machine describe<Kind>(counts: @mutable u64, field: @FieldInfo) requires Kind == u64 || Kind == bool8 {} machine main() { mutable c: u64 = 0u64; inspect_record_fields::<Subject, describe>(@mutable c); }",
+        workspace
+    );
+    expect_prepare_refusal(
+        "data FieldInfo {} data RecordFieldInspector<Context> = machine<Kind>(context: @mutable Context, field: @FieldInfo); machine inspect_record_fields<T, const Visitor: RecordFieldInspector<Context>, Context>(context: @mutable Context) {} data Subject { first: u64; second: bool8; proof [erased]: u64; } machine describe<Kind>(counts: @mutable u64, field: @FieldInfo) requires Kind == u64 {} machine main() { mutable c: u64 = 0u64; inspect_record_fields::<Subject, describe>(@mutable c); }",
+        |prepared_table|::PREP_REFUSAL_CONFORMANCE_MISMATCH,
+        workspace
+    );
+    expect_prepare_refusal(
+        "data FieldInfo {} data RuntimeFieldVisitor<Context> = machine<Kind>(context: @mutable Context, field: @FieldInfo, value: @Kind); machine visit_runtime_fields<T, const Visitor: RuntimeFieldVisitor<Context>, Context>(value: @T, context: @mutable Context) {} data Mix { a: u8; b: u16; c: u32; d: u64; e: bool8; } machine observe<Kind>(context: @mutable u64, field: @FieldInfo, value: @Kind) requires Kind == u16 || Kind == u32 || Kind == u64 || Kind == bool8 {} machine main() { let s: Mix = Mix { a: 1u8, b: 2u16, c: 3u32, d: 4u64, e: true }; mutable c: u64 = 0u64; visit_runtime_fields::<Mix, observe>(@s, @mutable c); }",
+        |prepared_table|::PREP_REFUSAL_CONFORMANCE_MISMATCH,
+        workspace
+    );
+    expect_complete(
+        "data FieldInfo {} data RuntimeFieldVisitor<Context> = machine<Kind>(context: @mutable Context, field: @FieldInfo, value: @Kind); machine visit_runtime_fields<T, const Visitor: RuntimeFieldVisitor<Context>, Context>(value: @T, context: @mutable Context) {} data WithErased { a: u64; hidden [erased]: u8; } machine observe<Kind>(context: @mutable u64, field: @FieldInfo, value: @Kind) requires Kind == u64 {} machine main() { let s: WithErased = WithErased { a: 1u64, hidden: 2u8 }; mutable c: u64 = 0u64; visit_runtime_fields::<WithErased, observe>(@s, @mutable c); }",
+        workspace
+    );
+    expect_prepare_refusal(
+        "data FieldInfo {} data RuntimeFieldVisitorMut<Context> = machine<Kind>(context: @mutable Context, field: @FieldInfo, value: @mutable Kind); machine visit_runtime_fields_mut<T, const Visitor: RuntimeFieldVisitorMut<Context>, Context>(value: @mutable T, context: @mutable Context) {} data Subject { first: u64; second: u64; } machine increment<Kind>(count: @mutable u64, info: @FieldInfo, value: @mutable Kind) requires Kind == u32 {} machine main() { mutable s: Subject = Subject { first: 1u64, second: 2u64 }; mutable c: u64 = 0u64; visit_runtime_fields_mut::<Subject, increment>(@mutable s, @mutable c); }",
+        |prepared_table|::PREP_REFUSAL_CONFORMANCE_MISMATCH,
+        workspace
+    );
+}
+
+data MultifileVerdict [copy] {
+    case Admitted;
+    case ResolveRefused(kind: u8);
+    case TypeRefused(kind: u8);
+    case PrepareRefused(kind: u8);
+    case LowerRefused(kind: u8);
+    case CheckRefused;
+    case Other;
+}
+
+machine run_multifile_with_pages(
+    entry_src: @[u8],
+    files: @[|custody|::SourceFile],
+    bytes: @[u8],
+    first_page: u32,
+    imports: @[|sources|::SourceImportBinding],
+    deferred: |sources|::DeferredBodies,
+    bindings: @mutable [|resolve_batch|::ResolvedPage],
+    pages: @mutable |packed|::Block
+) -> MultifileVerdict
+    requires files.length > 0u64
+    crashes? Trap
+{
+    mutable pages_entry: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    |test_helpers|::parse_selected_entry(files, bytes, first_page, pages, @mutable pages_entry);
+    let outcome: MultifileVerdict = run_multifile_on_view(
+        entry_src,
+        files[0u64],
+        bytes,
+        @pages_entry,
+        |packed|::tail(|packed|::view(pages)),
+        imports,
+        deferred,
+        bindings,
+        @mutable symbols
+    );
+    |resolved_table|::resolved_syntax_side_table_release(move symbols);
+    |syntax|::parsed_text_release(move pages_entry);
+    outcome
+
+    machine run_multifile_on_view(
+        entry_src: @[u8],
+        entry_file: |custody|::SourceFile,
+        bytes: @[u8],
+        pages_entry: @|syntax|::ParsedText,
+        tail: |packed|::View,
+        imports: @[|sources|::SourceImportBinding],
+        deferred: |sources|::DeferredBodies,
+        bindings: @mutable [|resolve_batch|::ResolvedPage],
+        symbols: @mutable |resolved_table|::ResolvedSyntaxSideTable
+    ) -> MultifileVerdict
+        crashes? Trap
+    {
+        mutable first: |resolve_batch|::ResolvedPage;
+        let resolution_result: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_with_entry(
+            entry_src,
+            entry_file,
+            @pages_entry.roots,
+            bytes,
+            tail,
+            |sources|::SourceRoots { deferred_bodies: deferred, .. },
+            imports,
+            @mutable first,
+            bindings,
+            symbols
+        );
+        finish_multifile_pipeline(resolution_result, entry_src, bytes, pages_entry, @first, tail, @bindings[..], symbols)
+    }
+}
+
+machine run_multifile_three(
+    entry_src: @[u8],
+    file1_src: @[u8],
+    file2_src: @[u8],
+    imports: @[|sources|::SourceImportBinding],
+    deferred: |sources|::DeferredBodies
+) -> MultifileVerdict
+    crashes? Trap
+{
+    mutable storage: [u8; 4096];
+    let off1: u64 = entry_src.length;
+    let off2: u64 = off1 +| file1_src.length;
+    let limit: u64 = off2 +| file2_src.length;
+    |test_helpers|::require_true(limit <= storage.length);
+    _ = |codec_bytes|::write_bytes(@mutable storage[..], 0u64, entry_src);
+    _ = |codec_bytes|::write_bytes(@mutable storage[..], off1, file1_src);
+    _ = |codec_bytes|::write_bytes(@mutable storage[..], off2, file2_src);
+    let files: [|custody|::SourceFile; 3] = [
+        |test_helpers|::source_file_span(0u64, 0u64, entry_src.length),
+        |test_helpers|::source_file_span(1u64, off1, file1_src.length),
+        |test_helpers|::source_file_span(2u64, off2, file2_src.length)
+    ];
+    let bytes: @[u8] = @storage[..limit];
+    mutable pages: |packed|::Block = |test_helpers|::open_packed_block();
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    let outcome: MultifileVerdict = run_multifile_with_pages(entry_src, @files[..], bytes, 7u32, imports, deferred, @mutable bindings[..], @mutable pages);
+    |packed|::block_release(move pages);
+    outcome
+}
+
+machine run_multifile_four(
+    entry_src: @[u8],
+    file1_src: @[u8],
+    file2_src: @[u8],
+    file3_src: @[u8],
+    imports: @[|sources|::SourceImportBinding],
+    deferred: |sources|::DeferredBodies
+) -> MultifileVerdict
+    crashes? Trap
+{
+    mutable storage: [u8; 4096];
+    let off1: u64 = entry_src.length;
+    let off2: u64 = off1 +| file1_src.length;
+    let off3: u64 = off2 +| file2_src.length;
+    let limit: u64 = off3 +| file3_src.length;
+    |test_helpers|::require_true(limit <= storage.length);
+    _ = |codec_bytes|::write_bytes(@mutable storage[..], 0u64, entry_src);
+    _ = |codec_bytes|::write_bytes(@mutable storage[..], off1, file1_src);
+    _ = |codec_bytes|::write_bytes(@mutable storage[..], off2, file2_src);
+    _ = |codec_bytes|::write_bytes(@mutable storage[..], off3, file3_src);
+    let files: [|custody|::SourceFile; 4] = [
+        |test_helpers|::source_file_span(0u64, 0u64, entry_src.length),
+        |test_helpers|::source_file_span(1u64, off1, file1_src.length),
+        |test_helpers|::source_file_span(2u64, off2, file2_src.length),
+        |test_helpers|::source_file_span(3u64, off3, file3_src.length)
+    ];
+    let bytes: @[u8] = @storage[..limit];
+    mutable pages: |packed|::Block = |test_helpers|::open_packed_block();
+    mutable bindings: [|resolve_batch|::ResolvedPage; 3];
+    let outcome: MultifileVerdict = run_multifile_with_pages(entry_src, @files[..], bytes, 11u32, imports, deferred, @mutable bindings[..], @mutable pages);
+    |packed|::block_release(move pages);
+    outcome
+}
+
+machine run_multifile_six(
+    entry_src: @[u8],
+    file1_src: @[u8],
+    file2_src: @[u8],
+    file3_src: @[u8],
+    file4_src: @[u8],
+    file5_src: @[u8],
+    imports: @[|sources|::SourceImportBinding],
+    deferred: |sources|::DeferredBodies
+) -> MultifileVerdict
+    crashes? Trap
+{
+    mutable storage: [u8; 4096];
+    let off1: u64 = entry_src.length;
+    let off2: u64 = off1 +| file1_src.length;
+    let off3: u64 = off2 +| file2_src.length;
+    let off4: u64 = off3 +| file3_src.length;
+    let off5: u64 = off4 +| file4_src.length;
+    let limit: u64 = off5 +| file5_src.length;
+    |test_helpers|::require_true(limit <= storage.length);
+    _ = |codec_bytes|::write_bytes(@mutable storage[..], 0u64, entry_src);
+    _ = |codec_bytes|::write_bytes(@mutable storage[..], off1, file1_src);
+    _ = |codec_bytes|::write_bytes(@mutable storage[..], off2, file2_src);
+    _ = |codec_bytes|::write_bytes(@mutable storage[..], off3, file3_src);
+    _ = |codec_bytes|::write_bytes(@mutable storage[..], off4, file4_src);
+    _ = |codec_bytes|::write_bytes(@mutable storage[..], off5, file5_src);
+    let files: [|custody|::SourceFile; 6] = [
+        |test_helpers|::source_file_span(0u64, 0u64, entry_src.length),
+        |test_helpers|::source_file_span(1u64, off1, file1_src.length),
+        |test_helpers|::source_file_span(2u64, off2, file2_src.length),
+        |test_helpers|::source_file_span(3u64, off3, file3_src.length),
+        |test_helpers|::source_file_span(4u64, off4, file4_src.length),
+        |test_helpers|::source_file_span(5u64, off5, file5_src.length)
+    ];
+    let bytes: @[u8] = @storage[..limit];
+    mutable pages: |packed|::Block = |test_helpers|::open_packed_block();
+    mutable bindings: [|resolve_batch|::ResolvedPage; 5];
+    let outcome: MultifileVerdict = run_multifile_with_pages(entry_src, @files[..], bytes, 19u32, imports, deferred, @mutable bindings[..], @mutable pages);
+    |packed|::block_release(move pages);
+    outcome
+}
+
+machine finish_multifile_pipeline(
+    resolution_result: |resolve_batch|::ModuleResult,
+    entry_src: @[u8],
+    bytes: @[u8],
+    entry_page: @|syntax|::ParsedText,
+    first: @|resolve_batch|::ResolvedPage,
+    tail: |packed|::View,
+    bindings: @[|resolve_batch|::ResolvedPage],
+    symbols: @mutable |resolved_table|::ResolvedSyntaxSideTable
+) -> MultifileVerdict
+    crashes? Trap
+{
+    let outcome: MultifileVerdict = match resolution_result {
+        |resolve_batch|::ModuleResult::Refused { refusal,.. } -> MultifileVerdict::ResolveRefused { kind: refusal.kind },
+        |resolve_batch|::ModuleResult::Complete -> {
+            mutable typed: |typed_table|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+            mutable typed_batch: |type_batch|::TypedBatch = |test_helpers|::open_typed_batch();
+            let type_res: |type_batch|::ModuleResult = |type_batch|::type_with_entry(
+                entry_src,
+                @entry_page.roots,
+                first,
+                bytes,
+                tail,
+                bindings,
+                symbols,
+                @mutable typed,
+                @mutable typed_batch
+            );
+            let inner: MultifileVerdict = match type_res {
+                |type_batch|::ModuleResult::Refused { refusal,.. } -> MultifileVerdict::TypeRefused { kind: refusal.kind },
+                |type_batch|::ModuleResult::Complete -> {
+                    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+                    mutable prepared_batch: |preparation|::PreparedBatch = |test_helpers|::open_prepared_batch();
+                    let prep_res: |preparation|::ModuleResult = |preparation|::prepare_with_entry(
+                        @entry_page.roots,
+                        first,
+                        tail,
+                        bindings,
+                        @typed_batch,
+                        symbols,
+                        @mutable typed,
+                        @mutable prepared,
+                        @mutable prepared_batch
+                    );
+                    let lowered_outcome: MultifileVerdict = match prep_res {
+                        |preparation|::ModuleResult::Complete -> {
+                            mutable program: |lowered_ir|::LoweredProgram = |envelope_test_helpers|::open_lowered_program();
+                            let lower_res: |lowering|::ModuleResult = |lowering|::lower_with_entry(
+                                entry_src,
+                                entry_page,
+                                first,
+                                bytes,
+                                tail,
+                                bindings,
+                                @typed_batch,
+                                @prepared_batch,
+                                symbols,
+                                @mutable typed,
+                                @mutable prepared,
+                                @mutable program
+                            );
+                            let checked_outcome: MultifileVerdict = match lower_res {
+                                |lowering|::ModuleResult::Refused { refusal,.. } -> MultifileVerdict::LowerRefused { kind: refusal.kind },
+                                |lowering|::ModuleResult::Complete -> {
+                                    mutable checked: |verdict|::CheckedProgramVerdict = |envelope_test_helpers|::open_checked_verdict();
+                                    |stage06_check|::check_lowered_program(@program, @mutable checked);
+                                    let is_admitted: bool8 = checked.admitted;
+                                    |verdict|::verdict_release(move checked);
+                                    match is_admitted {
+                                        true -> MultifileVerdict::Admitted,
+                                        false -> MultifileVerdict::CheckRefused
+                                    }
+                                },
+                                _ -> MultifileVerdict::Other
+                            };
+                            |lowered_ir|::lowered_program_release(move program);
+                            checked_outcome
+                        },
+                        |preparation|::ModuleResult::Refused { refusal,.. } -> MultifileVerdict::PrepareRefused { kind: refusal.kind },
+                        _ -> MultifileVerdict::Other
+                    };
+                    |preparation|::release_batch(move prepared_batch);
+                    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+                    lowered_outcome
+                },
+                _ -> MultifileVerdict::Other
+            };
+            |typed_table|::typed_syntax_side_table_release(move typed);
+            |type_batch|::release_batch(move typed_batch);
+            inner
+        },
+        _ -> MultifileVerdict::Other
+    };
+    outcome
+}
+
+machine reflect_mod_source(
+) -> @[u8] {
+    "public data CallableInfo [copy] { tag: u8; } public machine callable(declaration: ()) -> CallableInfo { CallableInfo { tag: 0u8 } }"
+}
+
+machine layout_mod_source(
+) -> @[u8] {
+    "use reflect.omg as reflect; public data Issuance [copy] { case Unrestricted; case Only(routes: [|reflect|::CallableInfo; 1]); } public data AccessPlan [copy] { issuance: Issuance; } public trait AccessPolicy { machine plan() -> AccessPlan reaches none; } public IssuedBy<const R: |reflect|::CallableInfo> satisfies AccessPolicy { machine plan() -> AccessPlan { AccessPlan { issuance: Issuance::Only { routes: [R] } } } } public IssuedByAny<const N: u64, const Routes: [|reflect|::CallableInfo; N]> satisfies AccessPolicy { machine plan() -> AccessPlan { AccessPlan { issuance: Issuance::Only { routes: [|reflect|::CallableInfo { tag: 0u8 }] } } } } public ConsumedBy<const R: |reflect|::CallableInfo> satisfies AccessPolicy { machine plan() -> AccessPlan { AccessPlan { issuance: Issuance::Unrestricted } } }"
+}
+
+// 1a. Multi-file `virtual_memory.omg:24-27` positive twin:
+//     `access |layout|::IssuedByAny<2, [|reflect|::callable(grant_zeroed_mapping), |reflect|::callable(grant_unknown_mapping)]>`
+public machine test_multifile_issued_by_any_vm_admitted(
+    workspace: @mutable |pipeline|::Stage06Workspace
+)
+    satisfies Stage2SoundnessTwinsTests::run
+    crashes? Trap
+{
+    workspace.product_ready = false;
+    let vm_valid: @[u8] = "use layout.omg as layout; use reflect.omg as reflect; public data OsPageToken [copy] { id: u64; } public domain OsPageToken::Issued access |layout|::IssuedByAny<2, [|reflect|::callable(grant_zeroed_mapping), |reflect|::callable(grant_unknown_mapping)]>; public machine grant_zeroed_mapping(v: u64) -> OsPageToken in OsPageToken::Issued { OsPageToken { id: v } as + OsPageToken::Issued } public machine grant_unknown_mapping(v: u64) -> OsPageToken in OsPageToken::Issued { OsPageToken { id: v } as + OsPageToken::Issued }";
+    let entry_vm_valid: @[u8] = "use vm.omg as vm; machine main() -> u64 { let a: |vm|::OsPageToken in |vm|::OsPageToken::Issued = |vm|::grant_zeroed_mapping(3u64); let b: |vm|::OsPageToken in |vm|::OsPageToken::Issued = |vm|::grant_unknown_mapping(4u64); a.id +| b.id }";
+    let vm_imports: [|sources|::SourceImportBinding; 4] = [
+        |sources|::SourceImportBinding {
+            importer_source_id: 0u64,
+            import_ordinal: 0u64,
+            declaration_source_id: 3u64
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 2u64,
+            import_ordinal: 0u64,
+            declaration_source_id: 1u64
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 3u64,
+            import_ordinal: 0u64,
+            declaration_source_id: 2u64
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 3u64,
+            import_ordinal: 1u64,
+            declaration_source_id: 1u64
+        }
+    ];
+    |test_helpers|::require_true(run_multifile_four(
+        entry_vm_valid,
+        reflect_mod_source(),
+        layout_mod_source(),
+        vm_valid,
+        @vm_imports[..],
+        |sources|::DeferredBodies::Imported
+    ) in MultifileVerdict::Admitted);
+}
+
+// 1b + 1c. Multi-file `virtual_memory.omg` negative twins:
+//          same-file non-listed machine AND cross-file forge with colliding `ConsumedBy` at entry `static_syms[0]`.
+public machine test_multifile_issued_by_any_vm_forged_refused(
+    workspace: @mutable |pipeline|::Stage06Workspace
+)
+    satisfies Stage2SoundnessTwinsTests::run
+    crashes? Trap
+{
+    workspace.product_ready = false;
+    let vm_forged: @[u8] = "use layout.omg as layout; use reflect.omg as reflect; public data OsPageToken [copy] { id: u64; } public domain OsPageToken::Issued access |layout|::IssuedByAny<2, [|reflect|::callable(grant_zeroed_mapping), |reflect|::callable(grant_unknown_mapping)]>; public machine grant_zeroed_mapping(v: u64) -> OsPageToken in OsPageToken::Issued { OsPageToken { id: v } as + OsPageToken::Issued } public machine grant_unknown_mapping(v: u64) -> OsPageToken in OsPageToken::Issued { OsPageToken { id: v } as + OsPageToken::Issued } public machine forge_mapping(v: u64) -> OsPageToken in OsPageToken::Issued { OsPageToken { id: v } as + OsPageToken::Issued }";
+    let entry_vm_forged: @[u8] = "use vm.omg as vm; machine main() -> u64 { let bad: |vm|::OsPageToken in |vm|::OsPageToken::Issued = |vm|::forge_mapping(5u64); bad.id }";
+    let vm_imports: [|sources|::SourceImportBinding; 4] = [
+        |sources|::SourceImportBinding {
+            importer_source_id: 0u64,
+            import_ordinal: 0u64,
+            declaration_source_id: 3u64
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 2u64,
+            import_ordinal: 0u64,
+            declaration_source_id: 1u64
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 3u64,
+            import_ordinal: 0u64,
+            declaration_source_id: 2u64
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 3u64,
+            import_ordinal: 1u64,
+            declaration_source_id: 1u64
+        }
+    ];
+    let vm_forged_res: MultifileVerdict = run_multifile_four(
+        entry_vm_forged,
+        reflect_mod_source(),
+        layout_mod_source(),
+        vm_forged,
+        @vm_imports[..],
+        |sources|::DeferredBodies::Imported
+    );
+    |test_helpers|::require_true(
+        match vm_forged_res {
+            MultifileVerdict::LowerRefused { kind } -> kind == |lowered_ir|::LOWER_REFUSAL_INVALID_POLICY,
+            _ -> false
+        }
+    );
+
+    let vm_valid: @[u8] = "use layout.omg as layout; use reflect.omg as reflect; public data OsPageToken [copy] { id: u64; } public domain OsPageToken::Issued access |layout|::IssuedByAny<2, [|reflect|::callable(grant_zeroed_mapping), |reflect|::callable(grant_unknown_mapping)]>; public machine grant_zeroed_mapping(v: u64) -> OsPageToken in OsPageToken::Issued { OsPageToken { id: v } as + OsPageToken::Issued } public machine grant_unknown_mapping(v: u64) -> OsPageToken in OsPageToken::Issued { OsPageToken { id: v } as + OsPageToken::Issued }";
+    let entry_cross_forge: @[u8] = "use layout.omg as layout; use reflect.omg as reflect; use vm.omg as vm; data Local [copy] { v: u64; } domain Local::Open access |layout|::ConsumedBy<|reflect|::callable(close_local)>; machine close_local(x: Local) {} machine steal(v: u64) -> |vm|::OsPageToken in |vm|::OsPageToken::Issued { |vm|::OsPageToken { id: v } as + |vm|::OsPageToken::Issued } machine main() -> u64 { let t: |vm|::OsPageToken in |vm|::OsPageToken::Issued = steal(7u64); t.id }";
+    let cross_forge_imports: [|sources|::SourceImportBinding; 6] = [
+        |sources|::SourceImportBinding {
+            importer_source_id: 0u64,
+            import_ordinal: 0u64,
+            declaration_source_id: 2u64
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 0u64,
+            import_ordinal: 1u64,
+            declaration_source_id: 1u64
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 0u64,
+            import_ordinal: 2u64,
+            declaration_source_id: 3u64
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 2u64,
+            import_ordinal: 0u64,
+            declaration_source_id: 1u64
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 3u64,
+            import_ordinal: 0u64,
+            declaration_source_id: 2u64
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 3u64,
+            import_ordinal: 1u64,
+            declaration_source_id: 1u64
+        }
+    ];
+    let cross_forge_res: MultifileVerdict = run_multifile_four(
+        entry_cross_forge,
+        reflect_mod_source(),
+        layout_mod_source(),
+        vm_valid,
+        @cross_forge_imports[..],
+        |sources|::DeferredBodies::Imported
+    );
+    |test_helpers|::require_true(
+        match cross_forge_res {
+            MultifileVerdict::LowerRefused { kind } -> kind == |lowered_ir|::LOWER_REFUSAL_INVALID_POLICY,
+            _ -> false
+        }
+    );
+}
+
+// 2a. Multi-file `region.omg:48-89` positive twin:
+//     2-segment `|resident|::move_out` AND 3-segment `|backing|::BackingAcquisition::acquire`.
+public machine test_multifile_issued_by_any_region_admitted(
+    workspace: @mutable |pipeline|::Stage06Workspace
+)
+    satisfies Stage2SoundnessTwinsTests::run
+    crashes? Trap
+{
+    workspace.product_ready = false;
+    let backing_mod: @[u8] = "use region.omg as region; public trait BackingAcquisition { machine acquire(v: u64) -> |region|::Region in |region|::Region::Backed reaches none; }";
+    let resident_mod: @[u8] = "use region.omg as region; public machine move_out(v: u64) -> |region|::Region in |region|::Region::Backed { |region|::Region { id: v } as + |region|::Region::Backed }";
+    let region_mod: @[u8] = "use layout.omg as layout; use reflect.omg as reflect; use backing.omg as backing; use resident.omg as resident; public data Region [copy] { id: u64; } public domain Region::Backed access |layout|::IssuedByAny<2, [|reflect|::callable(|backing|::BackingAcquisition::acquire), |reflect|::callable(|resident|::move_out)]>;";
+    let region_imports: [|sources|::SourceImportBinding; 10] = [
+        |sources|::SourceImportBinding {
+            importer_source_id: 0u64,
+            import_ordinal: 0u64,
+            declaration_source_id: 3u64
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 0u64,
+            import_ordinal: 1u64,
+            declaration_source_id: 4u64
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 0u64,
+            import_ordinal: 2u64,
+            declaration_source_id: 5u64
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 2u64,
+            import_ordinal: 0u64,
+            declaration_source_id: 1u64
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 3u64,
+            import_ordinal: 0u64,
+            declaration_source_id: 5u64
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 4u64,
+            import_ordinal: 0u64,
+            declaration_source_id: 5u64
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 5u64,
+            import_ordinal: 0u64,
+            declaration_source_id: 2u64
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 5u64,
+            import_ordinal: 1u64,
+            declaration_source_id: 1u64
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 5u64,
+            import_ordinal: 2u64,
+            declaration_source_id: 3u64
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 5u64,
+            import_ordinal: 3u64,
+            declaration_source_id: 4u64
+        }
+    ];
+    let entry_region_valid: @[u8] = "use backing.omg as backing; use resident.omg as resident; use region.omg as region; SystemBacking satisfies |backing|::BackingAcquisition { machine acquire(v: u64) -> |region|::Region in |region|::Region::Backed { |region|::Region { id: v } as + |region|::Region::Backed } } machine run_acquire<const B: |backing|::BackingAcquisition>(v: u64) -> |region|::Region in |region|::Region::Backed { |backing|::BackingAcquisition::acquire::<B>(v) } machine main() -> u64 { let a: |region|::Region in |region|::Region::Backed = run_acquire::<SystemBacking>(10u64); let b: |region|::Region in |region|::Region::Backed = |resident|::move_out(20u64); a.id +| b.id }";
+    |test_helpers|::require_true(run_multifile_six(
+        entry_region_valid,
+        reflect_mod_source(),
+        layout_mod_source(),
+        backing_mod,
+        resident_mod,
+        region_mod,
+        @region_imports[..],
+        |sources|::DeferredBodies::Imported
+    ) in MultifileVerdict::Admitted);
+}
+
+// 2b + 2c. Multi-file `region.omg` negative twins:
+//          unrelated trait `FakeBacking::acquire` and same-named `move_out` in entry module MUST fail closed.
+public machine test_multifile_issued_by_any_region_wrong_route_refused(
+    workspace: @mutable |pipeline|::Stage06Workspace
+)
+    satisfies Stage2SoundnessTwinsTests::run
+    crashes? Trap
+{
+    workspace.product_ready = false;
+    let backing_mod: @[u8] = "use region.omg as region; public trait BackingAcquisition { machine acquire(v: u64) -> |region|::Region in |region|::Region::Backed reaches none; }";
+    let resident_mod: @[u8] = "use region.omg as region; public machine move_out(v: u64) -> |region|::Region in |region|::Region::Backed { |region|::Region { id: v } as + |region|::Region::Backed }";
+    let region_mod: @[u8] = "use layout.omg as layout; use reflect.omg as reflect; use backing.omg as backing; use resident.omg as resident; public data Region [copy] { id: u64; } public domain Region::Backed access |layout|::IssuedByAny<2, [|reflect|::callable(|backing|::BackingAcquisition::acquire), |reflect|::callable(|resident|::move_out)]>;";
+    let region_imports: [|sources|::SourceImportBinding; 10] = [
+        |sources|::SourceImportBinding {
+            importer_source_id: 0u64,
+            import_ordinal: 0u64,
+            declaration_source_id: 3u64
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 0u64,
+            import_ordinal: 1u64,
+            declaration_source_id: 4u64
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 0u64,
+            import_ordinal: 2u64,
+            declaration_source_id: 5u64
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 2u64,
+            import_ordinal: 0u64,
+            declaration_source_id: 1u64
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 3u64,
+            import_ordinal: 0u64,
+            declaration_source_id: 5u64
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 4u64,
+            import_ordinal: 0u64,
+            declaration_source_id: 5u64
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 5u64,
+            import_ordinal: 0u64,
+            declaration_source_id: 2u64
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 5u64,
+            import_ordinal: 1u64,
+            declaration_source_id: 1u64
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 5u64,
+            import_ordinal: 2u64,
+            declaration_source_id: 3u64
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 5u64,
+            import_ordinal: 3u64,
+            declaration_source_id: 4u64
+        }
+    ];
+    let entry_wrong_trait: @[u8] = "use backing.omg as backing; use resident.omg as resident; use region.omg as region; trait FakeBacking { machine acquire(v: u64) -> |region|::Region in |region|::Region::Backed reaches none; } FakeImpl satisfies FakeBacking { machine acquire(v: u64) -> |region|::Region in |region|::Region::Backed { |region|::Region { id: v } as + |region|::Region::Backed } } machine run_fake<const B: FakeBacking>(v: u64) -> |region|::Region in |region|::Region::Backed { FakeBacking::acquire::<B>(v) } machine main() -> u64 { let bad: |region|::Region in |region|::Region::Backed = run_fake::<FakeImpl>(10u64); bad.id }";
+    let wrong_trait_res: MultifileVerdict = run_multifile_six(
+        entry_wrong_trait,
+        reflect_mod_source(),
+        layout_mod_source(),
+        backing_mod,
+        resident_mod,
+        region_mod,
+        @region_imports[..],
+        |sources|::DeferredBodies::Imported
+    );
+    |test_helpers|::require_true(
+        match wrong_trait_res {
+            MultifileVerdict::LowerRefused { kind } -> kind == |lowered_ir|::LOWER_REFUSAL_INVALID_POLICY,
+            _ -> false
+        }
+    );
+
+    let entry_wrong_module: @[u8] = "use backing.omg as backing; use resident.omg as resident; use region.omg as region; machine move_out(v: u64) -> |region|::Region in |region|::Region::Backed { |region|::Region { id: v } as + |region|::Region::Backed } machine main() -> u64 { let bad: |region|::Region in |region|::Region::Backed = move_out(10u64); bad.id }";
+    let wrong_module_res: MultifileVerdict = run_multifile_six(
+        entry_wrong_module,
+        reflect_mod_source(),
+        layout_mod_source(),
+        backing_mod,
+        resident_mod,
+        region_mod,
+        @region_imports[..],
+        |sources|::DeferredBodies::Imported
+    );
+    |test_helpers|::require_true(
+        match wrong_module_res {
+            MultifileVerdict::LowerRefused { kind } -> kind == |lowered_ir|::LOWER_REFUSAL_INVALID_POLICY,
+            _ -> false
+        }
+    );
+}
+
+// 3. Multi-file Windows `transfer_native.omg` shape:
+//    Earlier file carries a 1-statement generic forwarder (`KIND_GENERIC_FORWARDER`)
+//    so `Pass::Declarations` loads it with `MASK_ALL` and populates `tables.expressions.nodes`
+//    with `EXPR_TRUE` literals; the next file declares a `boundary trait` with non-trivial
+//    `requires` and a matching conformance loaded under `MASK_NO_EXPR_NO_FLOW`.
+public machine test_multifile_windows_transfer_requires_twins(
+    workspace: @mutable |pipeline|::Stage06Workspace
+)
+    satisfies Stage2SoundnessTwinsTests::run
+    crashes? Trap
+{
+    workspace.product_ready = false;
+    let bool_filler_mod: @[u8] = "public machine id<T>(x: T) -> T { x } public machine flags() -> bool8 { let a: bool8 = true; let b: bool8 = true; let c: bool8 = true; let d: bool8 = true; let e: bool8 = true; let f: bool8 = true; let g: bool8 = true; let h: bool8 = true; a && b && c && d && e && f && g && h }";
+    let transfer_valid_mod: @[u8] = "public boundary trait TransferIo { machine write_file(handle: i64, count: u64) -> i32 requires handle != 0 && count <= 1024 reaches none; } public TransferImpl satisfies TransferIo { machine write_file(handle: i64, count: u64) -> i32 requires handle != 0 && count <= 1024 reaches none { 0i32 } }";
+    let transfer_strengthened_mod: @[u8] = "public boundary trait TransferIo { machine write_file(handle: i64, count: u64) -> i32 requires true reaches none; } public TransferImpl satisfies TransferIo { machine write_file(handle: i64, count: u64) -> i32 requires handle != 0 && count <= 1024 reaches none { 0i32 } }";
+    let entry_transfer: @[u8] = "use filler.omg as filler; use transfer.omg as transfer; machine main() -> bool8 { let v: u64 = |filler|::id::<u64>(1u64); v == 1u64 && |filler|::flags() }";
+    let transfer_imports: [|sources|::SourceImportBinding; 2] = [
+        |sources|::SourceImportBinding {
+            importer_source_id: 0u64,
+            import_ordinal: 0u64,
+            declaration_source_id: 1u64
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 0u64,
+            import_ordinal: 1u64,
+            declaration_source_id: 2u64
+        }
+    ];
+    |test_helpers|::require_true(run_multifile_three(
+        entry_transfer,
+        bool_filler_mod,
+        transfer_valid_mod,
+        @transfer_imports[..],
+        |sources|::DeferredBodies::None
+    ) in MultifileVerdict::Admitted);
+    let transfer_bad_res: MultifileVerdict = run_multifile_three(
+        entry_transfer,
+        bool_filler_mod,
+        transfer_strengthened_mod,
+        @transfer_imports[..],
+        |sources|::DeferredBodies::None
+    );
+    |test_helpers|::require_true(
+        match transfer_bad_res {
+            MultifileVerdict::PrepareRefused { kind } -> kind == |prepared_table|::PREP_REFUSAL_CONFORMANCE_MISMATCH,
+            _ -> false
+        }
+    );
+}
+
+// 4. `WD-FC-54`: `ensures result in Domain`, immutable call-local provenance,
+//    free-machine `satisfies Trait::req` realizations, and content-conservation laws.
+//    Positive twins pass end-to-end Stages 01-06; forged literals, rogue
+//    non-issuer `ensures result in Domain` machines, missing `satisfies`, and
+//    unconserved domains fail closed with `LOWER_REFUSAL_INVALID_POLICY`.
+public machine test_wdfc54_policy_issuance_twins(
+    workspace: @mutable |pipeline|::Stage06Workspace
+)
+    satisfies Stage2SoundnessTwinsTests::run
+    crashes? Trap
+{
+    // 4a. Direct boundary-trait call with `ensures result in Domain` + immutable call-local (`foreign_nested_record_backing` shape)
+    expect_complete(
+        "data Capacity [copy] { id: u64; } data Pending [copy] { id: u64; } domain Capacity::Available access IssuedByAny<2, [callable(Writer::acquire), callable(Writer::complete)]>; domain Pending::Retained access IssuedBy<callable(Writer::register)>; boundary trait Writer { machine acquire() -> Capacity reaches none ensures result in Capacity::Available; machine register(cap: Capacity in Capacity::Available) -> Pending reaches none ensures result in Pending::Retained; machine complete(pending: Pending in Pending::Retained) -> Capacity reaches none ensures result in Capacity::Available; } machine run() -> u64 reaches Writer invokes Writer { let cap: Capacity in Capacity::Available = Writer::acquire() as + Capacity::Available; let pending: Pending = Writer::register(cap); let ret: Capacity in Capacity::Available = Writer::complete(pending as + Pending::Retained) as + Capacity::Available; ret.id } machine main() {}",
+        workspace
+    );
+
+    // 4b. Negative twin: forging raw literal into `Capacity::Available` fails closed
+    expect_lower_refusal(
+        "data Capacity [copy] { id: u64; } domain Capacity::Available access IssuedByAny<2, [callable(Writer::acquire), callable(Writer::complete)]>; boundary trait Writer { machine acquire() -> Capacity reaches none ensures result in Capacity::Available; machine complete(cap: Capacity in Capacity::Available) -> Capacity reaches none ensures result in Capacity::Available; } machine main() -> u64 { let forged: Capacity in Capacity::Available = Capacity { id: 1u64 } as + Capacity::Available; forged.id }",
+        |lowered_ir|::LOWER_REFUSAL_INVALID_POLICY,
+        workspace
+    );
+
+    // 4c. Negative twin: immutable local initialized from raw literal fails closed
+    expect_lower_refusal(
+        "data Pending [copy] { id: u64; } domain Pending::Retained access IssuedBy<callable(Writer::register)>; boundary trait Writer { machine register() -> Pending reaches none ensures result in Pending::Retained; } machine main() -> u64 { let raw: Pending = Pending { id: 7u64 }; let forged: Pending in Pending::Retained = raw as + Pending::Retained; forged.id }",
+        |lowered_ir|::LOWER_REFUSAL_INVALID_POLICY,
+        workspace
+    );
+
+    // 4d. Negative twin: rogue non-issuer machine declaring `ensures result in Domain` cannot forge direct call or call-local `as + Domain`
+    expect_lower_refusal(
+        "data Token [copy] { value: u64; } domain Token::Issued access IssuedBy<callable(mint)>; machine mint(v: u64) -> Token in Issued { Token { value: v } as + Issued } machine rogue(v: u64) -> Token ensures result in Token::Issued { Token { value: v } } machine main() -> u64 { let forged: Token in Issued = rogue(9u64) as + Issued; forged.value }",
+        |lowered_ir|::LOWER_REFUSAL_INVALID_POLICY,
+        workspace
+    );
+    expect_lower_refusal(
+        "data Token [copy] { value: u64; } domain Token::Issued access IssuedBy<callable(mint)>; machine mint(v: u64) -> Token in Issued { Token { value: v } as + Issued } machine rogue(v: u64) -> Token ensures result in Token::Issued { Token { value: v } } machine main() -> u64 { let raw: Token = rogue(9u64); let forged: Token in Issued = raw as + Issued; forged.value }",
+        |lowered_ir|::LOWER_REFUSAL_INVALID_POLICY,
+        workspace
+    );
+
+    // 4e. Free machine `satisfies Trait::req` realization (`domain_erasure_established` shape) vs missing `satisfies`
+    expect_complete(
+        "data Token [copy] { value: u64; } domain Token::Issued access IssuedBy<callable(TokenIssuer::issue)>; trait TokenIssuer { machine issue(v: u64) -> Token in Issued reaches none; } machine issue(v: u64) -> Token in Issued satisfies TokenIssuer::issue { Token { value: v } as + Issued } machine main() -> u64 { let t: Token in Issued = issue(42u64); t.value }",
+        workspace
+    );
+    expect_lower_refusal(
+        "data Token [copy] { value: u64; } domain Token::Issued access IssuedBy<callable(TokenIssuer::issue)>; trait TokenIssuer { machine issue(v: u64) -> Token in Issued reaches none; } machine issue(v: u64) -> Token in Issued { Token { value: v } as + Issued } machine main() -> u64 { let t: Token in Issued = issue(42u64); t.value }",
+        |lowered_ir|::LOWER_REFUSAL_INVALID_POLICY,
+        workspace
+    );
+
+    // 4f. Content-conservation law (`Identity(...First::content(old(@whole))...)`):
+    //     conserved domain clears Stage 05 policy lowering; unconserved sibling domain fails closed with `LOWER_REFUSAL_INVALID_POLICY`
+    let conserved_res: |pipeline|::ParseThroughCheckResult = |pipeline|::parse_through_check_text(
+        "data Region [copy] { length: u64; } domain Region::First access IssuedBy<callable(RegionRoots::grant)>; boundary trait RegionRoots { machine grant(root: Region) -> Region reaches none ensures result in First; } machine Identity<T>(left: T, right: T) -> bool8 { left == right } machine First::content(r: @Region) -> u64 { r.length } machine split(whole: Region in First) -> Region in First ensures Identity::<u64>(First::content(old(@whole)), First::content(@result)) { Region { length: whole.length } as + First } machine run() -> u64 reaches RegionRoots invokes RegionRoots { let granted: Region in First = RegionRoots::grant(Region { length: 10u64 }) as + First; let part: Region in First = split(granted); part.length } machine main() {}",
+        workspace
+    );
+    let conserved_policy_ok: bool8 = match conserved_res {
+        |pipeline|::ParseThroughCheckResult::Complete -> true,
+        |pipeline|::ParseThroughCheckResult::CheckRefused { .. } -> true,
+        _ -> false
+    };
+    |test_helpers|::require_true(conserved_policy_ok);
+    expect_lower_refusal(
+        "data Region [copy] { length: u64; } domain Region::First access IssuedBy<callable(RegionRoots::grant)>; domain Region::Second access IssuedBy<callable(RegionRoots::grant)>; boundary trait RegionRoots { machine grant(root: Region) -> Region reaches none ensures result in First, result in Second; } machine Identity<T>(left: T, right: T) -> bool8 { left == right } machine First::content(r: @Region) -> u64 { r.length } machine split(whole: Region in First) -> Region in Second ensures Identity::<u64>(First::content(old(@whole)), First::content(@result)) { Region { length: whole.length } as + Second } machine run() -> u64 reaches RegionRoots invokes RegionRoots { let granted: Region in First = RegionRoots::grant(Region { length: 10u64 }) as + First; let bad: Region in Second = split(granted); bad.length } machine main() {}",
+        |lowered_ir|::LOWER_REFUSAL_INVALID_POLICY,
+        workspace
+    );
+}
+
+machine tag_access_policy_vocabulary(
+    symbols: @mutable |resolved_table|::ResolvedSyntaxSideTable,
+    slot: u64,
+    limit: u64
+)
+    requires slot <= limit
+    terminates by limit - slot
+{
+    match slot == limit || slot >= symbols.symbol_kind.length || slot >= symbols.symbol_name.length || slot >= symbols.core_vocabulary.length {
+        true -> {},
+        false -> {
+            let is_access_policy_trait: bool8 = |resolved_table|::symbol_kind_get(symbols, slot) == |resolved_table|::KIND_TRAIT && |resolved_table|::name_equals(
+                @symbols.names,
+                |resolved_table|::symbol_name_get(symbols, slot),
+                "AccessPolicy"
+            );
+            match is_access_policy_trait {
+                true -> {
+                    |resolved_table|::mark_cold(symbols, |resolved_table|::COLD_CORE_VOCABULARY, slot);
+                    |resolved_table|::core_vocabulary_set(
+                        symbols,
+                        slot,
+                        |vocabulary|::CoreVocabularyResult {
+                            found: true,
+                            vocab: |vocabulary|::CoreVocabulary { tag: |vocabulary|::CV_ACCESS_POLICY, .. }
+                        }
+                    );
+                },
+                false -> {}
+            };
+            tag_access_policy_vocabulary(symbols, slot + 1u64, limit)
+        }
+    };
+}
+
+machine run_multifile_with_pages_access_policy(
+    entry_src: @[u8],
+    files: @[|custody|::SourceFile],
+    bytes: @[u8],
+    first_page: u32,
+    imports: @[|sources|::SourceImportBinding],
+    deferred: |sources|::DeferredBodies,
+    bindings: @mutable [|resolve_batch|::ResolvedPage],
+    pages: @mutable |packed|::Block
+) -> MultifileVerdict
+    requires files.length > 0u64
+    crashes? Trap
+{
+    mutable pages_entry: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    |test_helpers|::parse_selected_entry(files, bytes, first_page, pages, @mutable pages_entry);
+    let outcome: MultifileVerdict = run_tagged(
+        entry_src,
+        files[0u64],
+        bytes,
+        @pages_entry,
+        |packed|::tail(|packed|::view(pages)),
+        imports,
+        deferred,
+        bindings,
+        @mutable symbols
+    );
+    |resolved_table|::resolved_syntax_side_table_release(move symbols);
+    |syntax|::parsed_text_release(move pages_entry);
+    outcome
+
+    machine run_tagged(
+        entry_src: @[u8],
+        entry_file: |custody|::SourceFile,
+        bytes: @[u8],
+        pages_entry: @|syntax|::ParsedText,
+        tail: |packed|::View,
+        imports: @[|sources|::SourceImportBinding],
+        deferred: |sources|::DeferredBodies,
+        bindings: @mutable [|resolve_batch|::ResolvedPage],
+        symbols: @mutable |resolved_table|::ResolvedSyntaxSideTable
+    ) -> MultifileVerdict
+        crashes? Trap
+    {
+        mutable first: |resolve_batch|::ResolvedPage;
+        let resolution_result: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_with_entry(
+            entry_src,
+            entry_file,
+            @pages_entry.roots,
+            bytes,
+            tail,
+            |sources|::SourceRoots { deferred_bodies: deferred, .. },
+            imports,
+            @mutable first,
+            bindings,
+            symbols
+        );
+        tag_access_policy_vocabulary(symbols, 0u64, symbols.symbol_count as u64);
+        finish_multifile_pipeline(resolution_result, entry_src, bytes, pages_entry, @first, tail, @bindings[..], symbols)
+    }
+}
+
+machine run_multifile_five_with_access_policy(
+    entry_src: @[u8],
+    file1_src: @[u8],
+    file2_src: @[u8],
+    file3_src: @[u8],
+    file4_src: @[u8],
+    imports: @[|sources|::SourceImportBinding],
+    deferred: |sources|::DeferredBodies
+) -> MultifileVerdict
+    crashes? Trap
+{
+    mutable storage: [u8; 4096];
+    let off1: u64 = entry_src.length;
+    let off2: u64 = off1 +| file1_src.length;
+    let off3: u64 = off2 +| file2_src.length;
+    let off4: u64 = off3 +| file3_src.length;
+    let limit: u64 = off4 +| file4_src.length;
+    |test_helpers|::require_true(limit <= storage.length);
+    _ = |codec_bytes|::write_bytes(@mutable storage[..], 0u64, entry_src);
+    _ = |codec_bytes|::write_bytes(@mutable storage[..], off1, file1_src);
+    _ = |codec_bytes|::write_bytes(@mutable storage[..], off2, file2_src);
+    _ = |codec_bytes|::write_bytes(@mutable storage[..], off3, file3_src);
+    _ = |codec_bytes|::write_bytes(@mutable storage[..], off4, file4_src);
+    let files: [|custody|::SourceFile; 5] = [
+        |test_helpers|::source_file_span(0u64, 0u64, entry_src.length),
+        |test_helpers|::source_file_span(1u64, off1, file1_src.length),
+        |test_helpers|::source_file_span(2u64, off2, file2_src.length),
+        |test_helpers|::source_file_span(3u64, off3, file3_src.length),
+        |test_helpers|::source_file_span(4u64, off4, file4_src.length)
+    ];
+    let bytes: @[u8] = @storage[..limit];
+    mutable pages: |packed|::Block = |test_helpers|::open_packed_block();
+    mutable bindings: [|resolve_batch|::ResolvedPage; 4];
+    let outcome: MultifileVerdict = run_multifile_with_pages_access_policy(
+        entry_src,
+        @files[..],
+        bytes,
+        23u32,
+        imports,
+        deferred,
+        @mutable bindings[..],
+        @mutable pages
+    );
+    |packed|::block_release(move pages);
+    outcome
+}
+
+// 5. Multi-file `#838`/`#839` `DirectoryCursorAccess` / `Filesystem::open_dir` twins:
+//    `filesystem.omg` declares BOTH `public trait Filesystem` (forcing
+//    `MASK_NO_EXPR_NO_FLOW` in `Pass::Declarations`) AND custom `DirectoryCursorAccess
+//    satisfies |layout|::AccessPolicy` whose `plan` body is `MachineBody::Deferred`
+//    under `DeferredBodies::Imported`. Stage 04 `Pass::Bodies` (`MASK_ALL`) MUST
+//    classify `DirectoryCursorAccess` and extract `Filesystem::open_dir` so valid
+//    `Filesystem` conformances succeed while wrong-trait / free-machine casts fail closed.
+public machine test_multifile_deferred_access_policy_directory_cursor_twins(
+    workspace: @mutable |pipeline|::Stage06Workspace
+)
+    satisfies Stage2SoundnessTwinsTests::run
+    crashes? Trap
+{
+    workspace.product_ready = false;
+    let access_mod: @[u8] = "use layout.omg as layout; public machine new_plan(schema: u64, issuance: |layout|::Issuance) -> |layout|::AccessPlan { |layout|::AccessPlan { issuance: issuance } }";
+    let fs_mod: @[u8] = "use reflect.omg as reflect; use layout.omg as layout; use access.omg as access; public data DirectoryCursor [copy] { handle: u64; } public domain DirectoryCursor::Open access DirectoryCursorAccess; DirectoryCursorAccess satisfies |layout|::AccessPolicy { machine plan() -> |layout|::AccessPlan reaches none { mutable plan: |layout|::AccessPlan = |access|::new_plan(0u64, |layout|::Issuance::Only { routes: [|reflect|::callable(Filesystem::open_dir)] }); plan } } public trait Filesystem { machine open_dir(handle: u64) -> DirectoryCursor in DirectoryCursor::Open reaches none; }";
+    let fs_imports: [|sources|::SourceImportBinding; 6] = [
+        |sources|::SourceImportBinding {
+            importer_source_id: 0u64,
+            import_ordinal: 0u64,
+            declaration_source_id: 4u64
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 2u64,
+            import_ordinal: 0u64,
+            declaration_source_id: 1u64
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 3u64,
+            import_ordinal: 0u64,
+            declaration_source_id: 2u64
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 4u64,
+            import_ordinal: 0u64,
+            declaration_source_id: 1u64
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 4u64,
+            import_ordinal: 1u64,
+            declaration_source_id: 2u64
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 4u64,
+            import_ordinal: 2u64,
+            declaration_source_id: 3u64
+        }
+    ];
+
+    // 5a. Positive twin: `PosixFs satisfies |fs|::Filesystem { machine open_dir(...) { ... as + |fs|::DirectoryCursor::Open } }`
+    let entry_valid: @[u8] = "use fs.omg as fs; PosixFs satisfies |fs|::Filesystem { machine open_dir(handle: u64) -> |fs|::DirectoryCursor in |fs|::DirectoryCursor::Open { |fs|::DirectoryCursor { handle: handle } as + |fs|::DirectoryCursor::Open } } machine run_open<const F: |fs|::Filesystem>(handle: u64) -> |fs|::DirectoryCursor in |fs|::DirectoryCursor::Open { |fs|::Filesystem::open_dir::<F>(handle) } machine main() -> u64 { let cur: |fs|::DirectoryCursor in |fs|::DirectoryCursor::Open = run_open::<PosixFs>(7u64); cur.handle }";
+    |test_helpers|::require_true(run_multifile_five_with_access_policy(
+        entry_valid,
+        reflect_mod_source(),
+        layout_mod_source(),
+        access_mod,
+        fs_mod,
+        @fs_imports[..],
+        |sources|::DeferredBodies::Imported
+    ) in MultifileVerdict::Admitted);
+
+    // 5b. Negative twin: wrong trait `FakeFs` implementing `open_dir` fails closed
+    let entry_wrong_trait: @[u8] = "use fs.omg as fs; trait FakeFs { machine open_dir(handle: u64) -> |fs|::DirectoryCursor in |fs|::DirectoryCursor::Open reaches none; } WrongFs satisfies FakeFs { machine open_dir(handle: u64) -> |fs|::DirectoryCursor in |fs|::DirectoryCursor::Open { |fs|::DirectoryCursor { handle: handle } as + |fs|::DirectoryCursor::Open } } machine run_fake<const F: FakeFs>(handle: u64) -> |fs|::DirectoryCursor in |fs|::DirectoryCursor::Open { FakeFs::open_dir::<F>(handle) } machine main() -> u64 { let cur: |fs|::DirectoryCursor in |fs|::DirectoryCursor::Open = run_fake::<WrongFs>(7u64); cur.handle }";
+    let wrong_trait_res: MultifileVerdict = run_multifile_five_with_access_policy(
+        entry_wrong_trait,
+        reflect_mod_source(),
+        layout_mod_source(),
+        access_mod,
+        fs_mod,
+        @fs_imports[..],
+        |sources|::DeferredBodies::Imported
+    );
+    |test_helpers|::require_true(
+        match wrong_trait_res {
+            MultifileVerdict::LowerRefused { kind } -> kind == |lowered_ir|::LOWER_REFUSAL_INVALID_POLICY,
+            _ -> false
+        }
+    );
+
+    // 5c. Negative twin: unrelated free machine forging `as + |fs|::DirectoryCursor::Open` fails closed
+    let entry_forged: @[u8] = "use fs.omg as fs; machine forge_dir(handle: u64) -> |fs|::DirectoryCursor in |fs|::DirectoryCursor::Open { |fs|::DirectoryCursor { handle: handle } as + |fs|::DirectoryCursor::Open } machine main() -> u64 { let cur: |fs|::DirectoryCursor in |fs|::DirectoryCursor::Open = forge_dir(7u64); cur.handle }";
+    let forged_res: MultifileVerdict = run_multifile_five_with_access_policy(
+        entry_forged,
+        reflect_mod_source(),
+        layout_mod_source(),
+        access_mod,
+        fs_mod,
+        @fs_imports[..],
+        |sources|::DeferredBodies::Imported
+    );
+    |test_helpers|::require_true(
+        match forged_res {
+            MultifileVerdict::LowerRefused { kind } -> kind == |lowered_ir|::LOWER_REFUSAL_INVALID_POLICY,
+            _ -> false
+        }
+    );
+}
+
+// Generic `data ... requires` layout queries (`size_of::<T>()`, `align_of::<T>()`)
+// instantiated across concrete `TY_KIND_GENERIC_INSTANCE` types (`u8`, `u64`).
+public machine test_generic_data_layout_invariant_and_align_of_twins(
+    workspace: @mutable |pipeline|::Stage06Workspace
+)
+    satisfies Stage2SoundnessTwinsTests::run
+    crashes? Trap
+{
+    // 1. Positive twin: MappedEnvBuffer<T>-shaped generic data invariant instantiated at u8 and u64.
+    let positive_src: @[u8] = "data Buf<T> requires self.base != 0, embed(self.stride) == embed(size_of::<T>()), embed(self.byte_length) == embed(self.count) * embed(self.stride), embed(self.base) % embed(align_of::<T>()) == 0, embed(self.base) + embed(self.byte_length) <= address::Bound { base: address; count: u64; stride: u64; byte_length: u64; } machine mk_u8(base_u64: u64, length: u64) -> u64 requires base_u64 > 0u64 && length >= 2u64 && base_u64 <= 18446744073709551615u64 - length { let base: address = base_u64 as address; let s: u64 = size_of::<u8>(); let a: u64 = align_of::<u8>(); let out: u64 = match s == 1u64 && a == 1u64 && base != 0 && base_u64 % a == 0u64 { true -> { let b: Buf<u8> = Buf::<u8> { base: base, count: length, stride: 1u64, byte_length: length }; b.count }, false -> 0u64 }; out } machine mk_u64(base_u64: u64, length: u64) -> u64 requires base_u64 > 0u64 && length >= 8u64 && base_u64 <= 18446744073709551615u64 - length { let base: address = base_u64 as address; let s: u64 = size_of::<u64>(); let a: u64 = align_of::<u64>(); let count: u64 = length / 8u64; let out: u64 = match s == 8u64 && a > 0u64 && base != 0 && base_u64 % a == 0u64 && count * 8u64 == length { true -> { let b: Buf<u64> = Buf::<u64> { base: base, count: count, stride: 8u64, byte_length: length }; b.count }, false -> 0u64 }; out }";
+    expect_complete(positive_src, workspace);
+
+    // 2. Negative twin: wrong stride for Buf<u64> (4 instead of 8) MUST refuse with CHECK_REFUSAL_DOMAIN_RESTORATION.
+    let bad_stride_src: @[u8] = "data Buf<T> requires self.base != 0, embed(self.stride) == embed(size_of::<T>()), embed(self.byte_length) == embed(self.count) * embed(self.stride), embed(self.base) % embed(align_of::<T>()) == 0 { base: address; count: u64; stride: u64; byte_length: u64; } machine mk_bad(base_u64: u64, length: u64) -> u64 requires base_u64 > 0u64 && length >= 8u64 { let base: address = base_u64 as address; let a: u64 = align_of::<u64>(); let count: u64 = length / 4u64; let out: u64 = match a > 0u64 && base != 0 && base_u64 % a == 0u64 && count * 4u64 == length { true -> { let b: Buf<u64> = Buf::<u64> { base: base, count: count, stride: 4u64, byte_length: length }; b.count }, false -> 0u64 }; out }";
+    expect_check_refusal(bad_stride_src, |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION, workspace);
+
+    // 3. Negative twin: missing alignment guard for Buf<u64> MUST refuse with CHECK_REFUSAL_DOMAIN_RESTORATION.
+    let bad_align_src: @[u8] = "data Buf<T> requires self.base != 0, embed(self.stride) == embed(size_of::<T>()), embed(self.byte_length) == embed(self.count) * embed(self.stride), embed(self.base) % embed(align_of::<T>()) == 0 { base: address; count: u64; stride: u64; byte_length: u64; } machine mk_bad_align(base_u64: u64, length: u64) -> u64 requires base_u64 > 0u64 && length >= 8u64 { let base: address = base_u64 as address; let count: u64 = length / 8u64; let out: u64 = match base != 0 && count * 8u64 == length { true -> { let b: Buf<u64> = Buf::<u64> { base: base, count: count, stride: 8u64, byte_length: length }; b.count }, false -> 0u64 }; out }";
+    expect_check_refusal(bad_align_src, |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION, workspace);
+}

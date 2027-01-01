@@ -19,10 +19,10 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../source/import-resolution" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../source/source-consumption" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../source-to-psi/representations/source-files/custody" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../source-to-chi/representations/source-files/custody" }));
     _ = Build::dependency(
         builder,
-        |dependency|::from_source(Source::Path { location: "../../../../source-to-psi/representations/source-files/bundled-declarations" })
+        |dependency|::from_source(Source::Path { location: "../../../../source-to-chi/representations/source-files/bundled-declarations" })
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../facade/build_inputs" }));
     _ = builder.tests.group::<|locals|::LocalSourceTests::run>();

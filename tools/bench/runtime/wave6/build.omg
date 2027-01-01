@@ -1,5 +1,5 @@
 // Build manifest for the `bench_wave6` single-file lexer microbenchmark,
-// linking `source/subsystems/compiler/source-to-psi` and `bench_runtime_harness`
+// linking `source/subsystems/compiler/source-to-chi` and `bench_runtime_harness`
 // with filesystem, process, and clock authority across all six hosted targets.
 
 use main.omg as app;
@@ -28,10 +28,10 @@ machine build(
     let harness: DependencyDescription = |dependency|::from_source(Source::Path { location: "../harness" });
     _ = |dependency|::add(builder, harness);
     let tokens: DependencyDescription = |dependency|::from_source(Source::Path {
-        location: "../../../../source/subsystems/compiler/source-to-psi/representations/tokens"
+        location: "../../../../source/subsystems/compiler/source-to-chi/representations/tokens"
     });
     _ = |dependency|::add(builder, tokens);
-    let compiler: DependencyDescription = |dependency|::from_source(Source::Path { location: "../../../../source/subsystems/compiler/source-to-psi" });
+    let compiler: DependencyDescription = |dependency|::from_source(Source::Path { location: "../../../../source/subsystems/compiler/source-to-chi" });
     _ = |dependency|::add(builder, compiler);
 
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);

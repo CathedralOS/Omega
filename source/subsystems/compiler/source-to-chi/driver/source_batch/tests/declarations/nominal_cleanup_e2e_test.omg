@@ -1,0 +1,201 @@
+// End-to-end Stages 01-07 tests for `data ... access <Policy>` nominal cleanup:
+// - Positive twin 1: `DroppedBy<callable(drop_ticket)>` on `[linear]` record emits
+//   `has_nominal_cleanup`, raw `nominal(...)` identity, `DecomposeStructuralValue` (140),
+//   and `RetireHome` (4) in dropper.
+// - Positive twin 2: `DroppedBy<callable(drop_resource)>` on affine record auto-drops
+//   via `InvokeOwnedCleanup` (6) and passes full canonical PSIART publication.
+// - Positive twin 3: `IssuedBy` (issuance-only) does NOT mark nominal cleanup.
+// - Positive twin 4: `ConsumedByAny` records sorted authorized consumers.
+// - Positive control 5: plain record without `access` still allows default-init local.
+// - Fail-closed negative twins: unconsumed affine/linear `ConsumedBy`, and default-init
+//   of `access`-policy local, fixed array, and nested record field.
+
+use source_to_chi_envelope.omg as envelope;
+use {checked_program_to_psi}/publish_arena.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public trait NominalCleanupE2ETests {
+    machine run(
+        publication: @mutable |envelope|::CanonicalPsiartWorkspace
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+public data NominalCleanupE2ETest = machine(publication: @mutable |envelope|::CanonicalPsiartWorkspace) reaches |virtual_memory|::OsPageMemory crashes? Trap;
+
+public machine with_nominal_cleanup_pub<const Test: NominalCleanupE2ETest>()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |envelope|::canonical_psiart_workspace_create() {
+        |envelope|::CanonicalPsiartWorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |envelope|::CanonicalPsiartWorkspaceCreateOutcome::Ok { workspace as created_publication } -> {
+            mutable publication: |envelope|::CanonicalPsiartWorkspace = move created_publication;
+            Test(@mutable publication);
+            |envelope|::canonical_psiart_workspace_release(move publication);
+        }
+    };
+}
+
+machine check(
+    ok: bool8
+)
+    crashes? Trap
+    ensures ok
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine has_nominal_cleanup_type(
+    arena: @|publish_arena|::InputArena
+) -> bool8 {
+    |publish_arena|::input_arena_has_nominal_cleanup_type(arena)
+}
+
+machine has_auto_cleanup_type(
+    arena: @|publish_arena|::InputArena
+) -> bool8 {
+    |publish_arena|::input_arena_has_auto_cleanup_type(arena)
+}
+
+machine check_through_stage06_complete(
+    source: @[u8],
+    workspace: @mutable |envelope|::Stage06Workspace
+)
+    crashes? Trap
+{
+    let outcome: |envelope|::ParseThroughCheckResult = |envelope|::parse_through_check_text(source, workspace);
+    check(outcome in |envelope|::ParseThroughCheckResult::Complete);
+}
+
+machine check_through_stage06_refused(
+    source: @[u8],
+    workspace: @mutable |envelope|::Stage06Workspace
+)
+    crashes? Trap
+{
+    let outcome: |envelope|::ParseThroughCheckResult = |envelope|::parse_through_check_text(source, workspace);
+    check(!(outcome in |envelope|::ParseThroughCheckResult::Complete));
+}
+
+machine compile_must_fail(
+    source: @[u8],
+    workspace: @mutable |envelope|::Stage06Workspace,
+    publication: @mutable |envelope|::CanonicalPsiartWorkspace,
+    bytes: @mutable [u8]
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(source, workspace, publication, bytes);
+    check(!result.ok);
+}
+
+public machine test_nominal_cleanup_linear_affine_custom_policy_and_refusal_twins(
+    publication: @mutable |envelope|::CanonicalPsiartWorkspace
+)
+    satisfies NominalCleanupE2ETests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable bytes: [u8; 32768];
+    match |envelope|::stage06_workspace_create() {
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as created_workspace } -> {
+            mutable workspace: |envelope|::Stage06Workspace = move created_workspace;
+
+            // Positive twin 1: Linear DroppedBy<callable(drop_ticket)> (round_robin_jobs pattern).
+            let src_linear: @[u8] = "data Ticket [linear] access DroppedBy<callable(drop_ticket)> { value: u64; } machine drop_ticket(ticket: Ticket) { let { value as _ } = move ticket; } machine main() -> u64 { let ticket: Ticket = Ticket { value: 42u64 }; let out: u64 = ticket.value; drop_ticket(move ticket); out }";
+            let linear_result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+                src_linear,
+                @mutable workspace,
+                publication,
+                @mutable bytes[..]
+            );
+            check(linear_result.ok && linear_result.written > 0u64);
+            check(has_nominal_cleanup_type(@publication.input));
+            check(publication.input.state.structural_cleanup_consumer_count >= 1u64);
+
+            // Positive twin 2: Affine DroppedBy<callable(drop_resource)> auto-dropped at return -> InvokeOwnedCleanup!
+            let src_affine: @[u8] = "data Resource access DroppedBy<callable(drop_resource)> { tag: u64; } machine drop_resource(resource: Resource) { let { tag as _ } = move resource; } machine main() -> u64 { let res: Resource = Resource { tag: 7u64 }; res.tag }";
+            let affine_result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+                src_affine,
+                @mutable workspace,
+                publication,
+                @mutable bytes[..]
+            );
+            check(affine_result.ok && affine_result.written > 0u64);
+            check(has_nominal_cleanup_type(@publication.input));
+            check(has_auto_cleanup_type(@publication.input));
+            check(publication.scratch.state.calls_count >= 1u64);
+
+            // Positive twin 3: Issuance-only `IssuedBy` does NOT mark nominal cleanup.
+            let src_issued: @[u8] = "data Badge [copy] access IssuedBy<callable(mint)> { id: u64; } machine mint() -> Badge { Badge { id: 9u64 } } machine main() -> u64 { let badge: Badge = mint(); badge.id }";
+            let issued_result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+                src_issued,
+                @mutable workspace,
+                publication,
+                @mutable bytes[..]
+            );
+            check(issued_result.ok && issued_result.written > 0u64);
+            check(!has_nominal_cleanup_type(@publication.input));
+
+            // Positive twin 4: ConsumedByAny with multiple authorized consumers (linear handle explicitly consumed).
+            let src_consumed_any: @[u8] = "data Handle [linear] access ConsumedByAny<2u64, [callable(drop_custom), callable(consume_custom)]> { code: u64; } machine drop_custom(handle: Handle) { let { code as _ } = move handle; } machine consume_custom(handle: Handle) -> u64 { let { code } = move handle; code } machine main() -> u64 { let first: Handle = Handle { code: 11u64 }; let second: Handle = Handle { code: 31u64 }; drop_custom(move first); consume_custom(move second) }";
+            let consumed_any_result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+                src_consumed_any,
+                @mutable workspace,
+                publication,
+                @mutable bytes[..]
+            );
+            check(consumed_any_result.ok && consumed_any_result.written > 0u64);
+            check(has_nominal_cleanup_type(@publication.input));
+            check(!has_auto_cleanup_type(@publication.input));
+            check(publication.input.state.structural_cleanup_consumer_count >= 2u64);
+
+            // Positive control 5: plain record without access policy still admits default-initialized local.
+            check_through_stage06_complete("data Plain { value: u64; } machine main() -> u64 { mutable plain: Plain; plain.value }", @mutable workspace);
+
+            // Fail-closed negative twins:
+            // 1. Unconsumed affine ConsumedBy (no auto-cleanup machine) is refused at Stage 07 cleanup.
+            compile_must_fail(
+                "data BadHandle access ConsumedBy<callable(consume_only)> { code: u64; } machine consume_only(handle: BadHandle) { let { code as _ } = move handle; } machine main() -> u64 { let handle: BadHandle = BadHandle { code: 5u64 }; handle.code }",
+                @mutable workspace,
+                publication,
+                @mutable bytes[..]
+            );
+            // 2. Unconsumed linear ConsumedBy is refused at Stage 06.
+            check_through_stage06_refused(
+                "data LinearHandle [linear] access ConsumedBy<callable(drop_handle)> { code: u64; } machine drop_handle(handle: LinearHandle) { let { code as _ } = move handle; } machine main() -> u64 { let handle: LinearHandle = LinearHandle { code: 5u64 }; handle.code }",
+                @mutable workspace
+            );
+            // 3. Default-initialized local of an access-policy record is refused at Stage 05.
+            check_through_stage06_refused(
+                "data Guarded access DroppedBy<callable(drop_guarded)> { value: u64; } machine drop_guarded(guarded: Guarded) { let { value as _ } = move guarded; } machine main() -> u64 { mutable guarded: Guarded; guarded.value }",
+                @mutable workspace
+            );
+            // 4. Default-initialized fixed array of an access-policy record is refused at Stage 05.
+            check_through_stage06_refused(
+                "data Guarded access DroppedBy<callable(drop_guarded)> { value: u64; } machine drop_guarded(guarded: Guarded) { let { value as _ } = move guarded; } machine main() -> u64 { mutable items: [Guarded; 2]; items[0].value }",
+                @mutable workspace
+            );
+            // 5. Default-filled nested field of an access-policy record (`Outer { other: 1, .. }`) is refused at Stage 05.
+            check_through_stage06_refused(
+                "data Guarded access DroppedBy<callable(drop_guarded)> { value: u64; } data Outer { inner: Guarded; other: u64; } machine drop_guarded(guarded: Guarded) { let { value as _ } = move guarded; } machine main() -> u64 { let outer: Outer = Outer { other: 1u64, .. }; outer.other }",
+                @mutable workspace
+            );
+
+            |envelope|::stage06_workspace_release(move workspace);
+        }
+    };
+}

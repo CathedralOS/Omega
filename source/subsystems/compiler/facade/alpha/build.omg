@@ -10,10 +10,11 @@ machine build(
     let system_allowed: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @system_allowed[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../foundation" }));
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../source-to-psi" }), @system_allowed[..]);
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../chi/internal" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../source-to-chi" }), @system_allowed[..]);
     _ = |dependency|::add(
         builder,
-        |dependency|::from_source(Source::Path { location: "../../source-to-psi/representations/lowered-program" }),
+        |dependency|::from_source(Source::Path { location: "../../chi-to-psi/representations/lowered-program" }),
         @system_allowed[..]
     );
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../lowered_to_admitted_input" }), @system_allowed[..]);

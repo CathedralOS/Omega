@@ -1,7 +1,7 @@
 // Check one file for `omega source parse` and render diagnostics with global `--verbose` parity.
 use {cli_options}/compile.omg;
 use {compiler_facade}/source/parse_diagnostics.omg;
-use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
+use {compiler_source_to_chi}/source-syntax/source_syntax.omg as syntax;
 use filesystem_error.omg as errors;
 use read_file.omg as input;
 use {omega}/language/core/authority/filesystem_authority.omg;

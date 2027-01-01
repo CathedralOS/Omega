@@ -443,7 +443,7 @@ public machine lex_use_digit_prefixed_segments(
     satisfies LexerTests::run
     crashes? Trap
 {
-    require_true(|bounded_lexer|::lex_slice("use {compiler_source_to_psi}/pipeline/03_check/06_lowered/check.omg as c; 1u8", ts) && ts.ok && ts.count > 0
+    require_true(|bounded_lexer|::lex_slice("use {compiler_source_to_chi}/pipeline/03_check/06_lowered/check.omg as c; 1u8", ts) && ts.ok && ts.count > 0
         && ts.count < 4096 && ts.tokens[1].kind == |vocabulary|::TOK_USE && ts.tokens[ts.count].kind == |vocabulary|::TOK_INT);
     require_true(|bounded_lexer|::lex_slice("use 03/helper.omg as h;", ts) && ts.ok && ts.count == 9 && ts.tokens[1].kind == |vocabulary|::TOK_USE
         && ts.tokens[2].kind == |vocabulary|::TOK_IDENT && ts.tokens[8].kind == |vocabulary|::TOK_IDENT && ts.tokens[9].kind == |vocabulary|::TOK_SEMI);

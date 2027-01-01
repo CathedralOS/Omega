@@ -423,7 +423,8 @@ public machine forbidden_path(
 {
     let psi_root: @[u8] = "source/subsystems/compiler/psi";
     let native_root: @[u8] = "source/subsystems/compiler/psi-to-code";
-    let frontend_root: @[u8] = "source/subsystems/compiler/source-to-psi";
+    let frontend_root: @[u8] = "source/subsystems/compiler/source-to-chi";
+    let chi_to_psi_root: @[u8] = "source/subsystems/compiler/chi-to-psi";
     let source_root: @[u8] = "source/subsystems/source";
     let pm_root: @[u8] = "source/subsystems/package-manager";
     let interp_root: @[u8] = "source/subsystems/interpreter";
@@ -432,25 +433,30 @@ public machine forbidden_path(
             |support|::under(consumer, psi_root) ->
                 |support|::pipe_under_any(
                     provider,
-                    "|source/subsystems/source|source/subsystems/compiler/source-to-psi|source/subsystems/compiler/psi-to-code|source/subsystems/interpreter|source/subsystems/package-manager|"
+                    "|source/subsystems/source|source/subsystems/compiler/source-to-chi|source/subsystems/compiler/chi-to-psi|source/subsystems/compiler/psi-to-code|source/subsystems/interpreter|source/subsystems/package-manager|"
                 ),
             |support|::under(consumer, native_root) ->
                 |support|::pipe_under_any(
                     provider,
-                    "|source/subsystems/source|source/subsystems/compiler/source-to-psi|source/subsystems/interpreter|source/subsystems/package-manager|"
+                    "|source/subsystems/source|source/subsystems/compiler/source-to-chi|source/subsystems/compiler/chi-to-psi|source/subsystems/interpreter|source/subsystems/package-manager|"
                 ),
             |support|::under(consumer, frontend_root) ->
                 |support|::pipe_under_any(provider, "|source/subsystems/compiler/psi-to-code|source/subsystems/interpreter|source/subsystems/package-manager|"),
+            |support|::under(consumer, chi_to_psi_root) ->
+                |support|::pipe_under_any(
+                    provider,
+                    "|source/subsystems/compiler/psi-to-code|source/subsystems/interpreter|source/subsystems/package-manager|source/subsystems/compiler/source-to-chi/pipeline|source/subsystems/compiler/source-to-chi/representations/tokens|source/subsystems/compiler/source-to-chi/representations/syntax-trees|source/subsystems/compiler/source-to-chi/representations/symbol-resolved-trees/symbol-table|source/subsystems/compiler/source-to-chi/representations/typed-trees|source/subsystems/compiler/source-to-chi/representations/prepared-source|"
+                ),
             |support|::under(consumer, source_root) -> !|support|::under(provider, source_root),
             |support|::under(consumer, pm_root) ->
                 |support|::pipe_under_any(
                     provider,
-                    "|source/subsystems/source|source/subsystems/compiler/source-to-psi|source/subsystems/compiler/psi-to-code|source/subsystems/interpreter|"
+                    "|source/subsystems/source|source/subsystems/compiler/source-to-chi|source/subsystems/compiler/chi-to-psi|source/subsystems/compiler/psi-to-code|source/subsystems/interpreter|"
                 ),
             |support|::under(consumer, interp_root) ->
                 |support|::pipe_under_any(
                     provider,
-                    "|source/subsystems/source|source/subsystems/compiler/source-to-psi|source/subsystems/compiler/psi-to-code|"
+                    "|source/subsystems/source|source/subsystems/compiler/source-to-chi|source/subsystems/compiler/chi-to-psi|source/subsystems/compiler/psi-to-code|"
                 ),
             _ -> false
         }
@@ -467,13 +473,13 @@ machine shared_input_permits(
         |byte_buffer|::bytes_equal(dependency, "source/subsystems/compiler/psi/semantics/proofs/mathematical/term/arena") ->
             |support|::under(file_path, "source/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic"),
         |byte_buffer|::bytes_equal(dependency, "source/subsystems/compiler/psi/layouts/geometry") ->
-            |support|::pipe_under_any(file_path, "|source/subsystems/compiler/source-to-psi|source/subsystems/compiler/psi-to-code|"),
+            |support|::pipe_under_any(file_path, "|source/subsystems/compiler/source-to-chi|source/subsystems/compiler/chi-to-psi|source/subsystems/compiler/psi-to-code|"),
         |byte_buffer|::bytes_equal(dependency, "source/subsystems/compiler/psi/semantics/default-integer-layouts") ->
             |support|::pipe_under_any(
                 file_path,
-                "|source/subsystems/compiler/source-to-psi/representations/typed-trees/type_records/type_system_indices|source/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts/reflection|source/subsystems/compiler/psi-to-code/targets/calling-conventions|"
+                "|source/subsystems/compiler/source-to-chi/representations/typed-trees/type_records/type_system_indices|source/subsystems/compiler/source-to-chi/compile_time_invocations/fixed_layouts/reflection|source/subsystems/compiler/psi-to-code/targets/calling-conventions|"
             ),
-        |support|::pipe_contains("|source/subsystems/compiler/source-to-psi/representations/source-files/custody|source/subsystems/compiler/psi|", dependency) ->
+        |support|::pipe_contains("|source/subsystems/compiler/source-to-chi/representations/source-files/custody|source/subsystems/compiler/psi|", dependency) ->
             |support|::under(file_path, "source/subsystems/compiler/build/evaluation/host/requests"),
         |support|::pipe_contains("|source/subsystems/compiler/psi-to-code/targets/target|source/subsystems/compiler/psi/execution-inputs/target-layouts|", dependency) ->
             |support|::under(file_path, "source/subsystems/compiler/build"),
@@ -484,7 +490,7 @@ machine shared_input_permits(
         |byte_buffer|::bytes_equal(dependency, "source/subsystems/source/lexer-literals") ->
             |support|::pipe_under_any(
                 file_path,
-                "|source/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens|source/subsystems/compiler/source-to-psi/source-syntax|"
+                "|source/subsystems/compiler/source-to-chi/pipeline/00_ingest/00_source-files-to-tokens|source/subsystems/compiler/source-to-chi/source-syntax|"
             ),
         _ -> false
     };

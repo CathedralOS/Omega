@@ -1,0 +1,30 @@
+// Frontend-free Chi-to-Psi compiler pipeline (`compiler_chi_to_psi`):
+// Stage 00 (`00_chi-to-lowered-program`), Stage 01
+// (`01_lowered-program-to-checked-program`), Stage 02
+// (`02_checked-program-to-psi`), their representations, and the frontend-free
+// handoff / wave-publication / complexity drivers.
+use driver/extracted_handoff_test.omg as handoff_tests;
+use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_chi_to_psi" };
+    let vm_reach: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @vm_reach[..]);
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../chi/internal" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../source/complexity" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "representations/lowered-program" }), @vm_reach[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "representations/checked-program" }), @vm_reach[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_lower/00_chi-to-lowered-program" }), @vm_reach[..]);
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/01_check/01_lowered-program-to-checked-program" }),
+        @vm_reach[..]
+    );
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "pipeline/02_publish/02_checked-program-to-psi" }), @vm_reach[..]);
+    _ = builder.tests.group::<|handoff_tests|::ExtractedHandoffContractTests::run>();
+}

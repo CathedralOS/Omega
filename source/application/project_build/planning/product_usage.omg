@@ -2,8 +2,8 @@
 // machine called only by another unused machine is itself unused.
 use project_build/planning/bound_product.omg as bound;
 use {source_admission}/custody.omg;
-use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {compiler_source_to_chi}/source_to_chi_envelope.omg as frontend;
+use {compiler_source_to_chi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;

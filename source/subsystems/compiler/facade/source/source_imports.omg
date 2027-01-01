@@ -1,5 +1,5 @@
 // Keep the source driver's borrowed import rows opaque to Build clients.
-use {compiler_source_to_psi}/driver/source_batch/source_imports.omg as driver;
+use {compiler_source_to_chi}/driver/source_batch/source_imports.omg as driver;
 
 public data Row = |driver|::Row;
 public data Name = |driver|::Name;

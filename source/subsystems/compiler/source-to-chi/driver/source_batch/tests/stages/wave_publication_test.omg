@@ -1,0 +1,558 @@
+use {checked_program}/checked_program_verdict.omg as verdict;
+use {checked_program_to_psi}/production/build_requests.omg;
+use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07;
+use {lowered_program_to_checked_program}/check_lowered.omg as checking;
+use {compiler_chi_to_psi}/driver/extracted_handoff.omg;
+use driver/source_batch/program_waves.omg;
+use driver/source_batch/stages/lower_source_batch.omg as lower_batch;
+use driver/source_batch/stages/prepare_source_batch.omg as prepare_batch;
+use driver/source_batch/tests/envelope_test_helpers.omg as fixtures;
+use driver/source_batch/tests/test_helpers.omg as checks;
+use source-syntax/scalar_syntax.omg as syntax;
+use source_to_chi_envelope.omg as frontend;
+
+public trait WavePublicationTests {
+    machine run(
+        publication: @mutable |frontend|::CanonicalPsiartWorkspace
+    )
+        crashes? Trap;
+}
+
+// Every caller in the first wave depends on the last declaration. Reuse
+// the same two workspaces for a refusal in the second wave.
+public machine test_forward_calls_and_late_refusal(
+    publication: @mutable |frontend|::CanonicalPsiartWorkspace
+)
+    satisfies WavePublicationTests::run
+    crashes? Trap
+{
+    mutable source: [u8; 16384];
+    mutable output: [u8; 65536];
+    mutable workspace: |frontend|::Stage06Workspace = |fixtures|::open_stage06_workspace();
+    let prefix: u64 = callers(@mutable source[..], 0, 0);
+    let positive: u64 = append(@mutable source[..], prefix, "machine m256(divisor: u64) -> u64 { divisor }", 0);
+    match positive > 0 && positive <= source.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let result: |frontend|::CanonicalPsiartResult = |frontend|::compile_source_to_canonical_psiart_v4(
+                @source[..positive],
+                @mutable workspace,
+                publication,
+                @mutable output[..]
+            );
+            |checks|::require_true(result.ok && result.written > 0 && result.machine_count == 257);
+            |checks|::require_true(|frontend|::admitted(@workspace));
+            |checks|::require_true(workspace.lowered.wave_start == 256 && workspace.lowered.wave_end == 257);
+            |checks|::require_true(workspace.lowered.total_instructions > workspace.lowered.inst_count as u64);
+            |checks|::require_true(workspace.verdict.wave_instruction_base >= 256);
+            |checks|::require_true(publication.input.state.retired_machines == 257 && publication.input.state.op_count == 0 && publication.input.state.blocks_count == 0);
+        }
+    };
+    // A closed division would be refused in preparation before any wave.
+    let negative: u64 = append(@mutable source[..], prefix, "machine m256(divisor: u64) -> u64 { 1u64 / divisor }", 0);
+    match negative > 0 && negative <= source.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let refused: |frontend|::CanonicalPsiartResult = |frontend|::compile_source_to_canonical_psiart_v4(
+                @source[..negative],
+                @mutable workspace,
+                publication,
+                @mutable output[..]
+            );
+            |checks|::require_true(!refused.ok && refused.written == 0 && !|frontend|::admitted(@workspace));
+            |checks|::require_true(workspace.verdict.refusal.kind == |frontend|::STAGE06_REFUSAL_DIV_BY_ZERO && workspace.verdict.refusal.machine_index == 257);
+            |checks|::require_true(publication.input.state.retired_machines == 256);
+        }
+    };
+    |frontend|::stage06_workspace_release(move workspace);
+}
+
+// Second-wave (`machine >= 256`, `wave_instruction_base > 0`) exact arithmetic
+// must project wave-local `exact_arithmetic_proved` hints cleanly for Stage 07,
+// while unguarded second-wave division must remain rejected fail-closed.
+public machine test_second_wave_exact_arithmetic_and_div_twins(
+    publication: @mutable |frontend|::CanonicalPsiartWorkspace
+)
+    satisfies WavePublicationTests::run
+    crashes? Trap
+{
+    mutable source: [u8; 16384];
+    mutable output: [u8; 1048576];
+    mutable workspace: |frontend|::Stage06Workspace = |fixtures|::open_stage06_workspace();
+    let prefix: u64 = callers(@mutable source[..], 0, 0);
+    let positive: u64 = append(
+        @mutable source[..],
+        prefix,
+        "machine m256(divisor: u64) -> u64 requires divisor > 0u64 && divisor <= 100u64 { (divisor + 1u64) / divisor }",
+        0
+    );
+    match positive > 0 && positive <= source.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let result: |frontend|::CanonicalPsiartResult = |frontend|::compile_source_to_canonical_psiart_v4(
+                @source[..positive],
+                @mutable workspace,
+                publication,
+                @mutable output[..]
+            );
+            |checks|::require_true(result.ok && result.written > 0 && result.machine_count == 257);
+            |checks|::require_true(|frontend|::admitted(@workspace));
+            |checks|::require_true(workspace.lowered.wave_start == 256 && workspace.lowered.wave_end == 257);
+            |checks|::require_true(workspace.verdict.wave_instruction_base >= 256);
+        }
+    };
+    let negative: u64 = append(@mutable source[..], prefix, "machine m256(divisor: u64) -> u64 { (divisor + 1u64) / divisor }", 0);
+    match negative > 0 && negative <= source.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let refused: |frontend|::CanonicalPsiartResult = |frontend|::compile_source_to_canonical_psiart_v4(
+                @source[..negative],
+                @mutable workspace,
+                publication,
+                @mutable output[..]
+            );
+            |checks|::require_true(!refused.ok && refused.written == 0 && !|frontend|::admitted(@workspace));
+        }
+    };
+    |frontend|::stage06_workspace_release(move workspace);
+}
+
+// Branch-guarded exact shifts (`(accumulator << 4u64) | (nibble as u64)` under
+// `let valid_step = ... && accumulator <= 1152921504606846975u64; match valid_step`)
+// must publish cleanly through Stage 07, while unguarded or out-of-range shifts
+// remain rejected fail-closed at Stage 06.
+public machine test_branch_guarded_exact_shift_left_and_right_twins(
+    publication: @mutable |frontend|::CanonicalPsiartWorkspace
+)
+    satisfies WavePublicationTests::run
+    crashes? Trap
+{
+    mutable output: [u8; 1048576];
+    mutable workspace: |frontend|::Stage06Workspace = |fixtures|::open_stage06_workspace();
+    let positive: @[u8] = "public machine accumulate_hex_step(nibble: i8, accumulator: u64) -> u64 { let valid_step: bool8 = nibble >= 0i8 && nibble < 16i8 && accumulator <= 1152921504606846975u64; let next_acc: u64 = match valid_step { true -> (accumulator << 4u64) | (nibble as u64), false -> accumulator }; next_acc } public machine signed_shift_step(value: i64) -> i64 { let ok: bool8 = value >= -576460752303423488i64 && value <= 576460752303423487i64; transition ok { true -> value << 4i64, false -> value } } public machine guarded_shr(value: u64, shift: u64) -> u64 { transition shift < 64u64 { true -> value >> shift, false -> 0u64 } } public machine entry() -> u64 { let _: i64 = signed_shift_step(2i64); accumulate_hex_step(10i8, 16u64) +| guarded_shr(64u64, 2u64) }";
+    let ok_res: |frontend|::CanonicalPsiartResult = |frontend|::compile_source_to_canonical_psiart_v4(
+        positive,
+        @mutable workspace,
+        publication,
+        @mutable output[..]
+    );
+    |checks|::require_true(ok_res.ok && ok_res.written > 0 && |frontend|::admitted(@workspace));
+
+    let neg_overflow: @[u8] = "public machine bad_shl(accumulator: u64) -> u64 { accumulator << 4u64 }";
+    let bad1: |frontend|::CanonicalPsiartResult = |frontend|::compile_source_to_canonical_psiart_v4(
+        neg_overflow,
+        @mutable workspace,
+        publication,
+        @mutable output[..]
+    );
+    |checks|::require_true(!bad1.ok && bad1.written == 0 && !|frontend|::admitted(@workspace));
+
+    let neg_count: @[u8] = "public machine bad_count(accumulator: u64) -> u64 requires accumulator <= 1u64 { accumulator << 64u64 }";
+    let bad2: |frontend|::CanonicalPsiartResult = |frontend|::compile_source_to_canonical_psiart_v4(
+        neg_count,
+        @mutable workspace,
+        publication,
+        @mutable output[..]
+    );
+    |checks|::require_true(!bad2.ok && bad2.written == 0 && !|frontend|::admitted(@workspace));
+
+    |frontend|::stage06_workspace_release(move workspace);
+}
+
+// Branch-guarded exact ADD, SUB, MUL, DIV, REM, and CAST (including the
+// `alpha_forge::apply_relative_fixup` and `linux_pack_inherited_with_pointers`
+// patterns) must publish cleanly through Stage 07, while unguarded exact ops
+// remain rejected fail-closed at Stage 06.
+public machine test_branch_guarded_exact_arithmetic_all_ops_twins(
+    publication: @mutable |frontend|::CanonicalPsiartWorkspace
+)
+    satisfies WavePublicationTests::run
+    crashes? Trap
+{
+    mutable output: [u8; 65536];
+    mutable workspace: |frontend|::Stage06Workspace = |fixtures|::open_stage06_workspace();
+    let positive: @[u8] = "public machine apply_rel_step(target_rva: u64, site_rva: u64, is_rel8: bool8) -> u32 { let out: u32 = match target_rva <= 4294967295u64 && site_rva <= 4294967295u64 { false -> 0u32, true -> { let disp_w: i64 = match is_rel8 { true -> 1i64, false -> 4i64 }; let disp: i64 = (target_rva as i64) - ((site_rva as i64) + disp_w); match disp >= -128i64 && disp <= 127i64 { false -> 0u32, true -> match disp >= 0i64 { true -> (disp as u8) as u32, false -> ((256i64 + disp) as u8) as u32 } } } }; out } public machine pack_mul_step(entry_count: u64) -> u64 { let pointer_slots: u64 = match entry_count < 2305843009213693951u64 { true -> entry_count + 1u64, false -> 0u64 }; let out: u64 = match pointer_slots > 0u64 { true -> pointer_slots * 8u64, false -> 0u64 }; out } public machine guarded_div_rem(a: u64, b: u64, sa: i64, sb: i64) -> u64 { let uq: u64 = match b > 0u64 { true -> (a / b) +| (a % b), false -> 0u64 }; let sq: i64 = match sb > 0i64 { true -> sa / sb, false -> 0i64 }; let _: i64 = sq; uq } public machine entry() -> u64 { (apply_rel_step(100u64, 90u64, true) as u64) +| pack_mul_step(10u64) +| guarded_div_rem(20u64, 3u64, 20i64, 3i64) }";
+    let ok_res: |frontend|::CanonicalPsiartResult = |frontend|::compile_source_to_canonical_psiart_v4(
+        positive,
+        @mutable workspace,
+        publication,
+        @mutable output[..]
+    );
+    |checks|::require_true(ok_res.ok && ok_res.written > 0 && |frontend|::admitted(@workspace));
+
+    let neg_add: @[u8] = "public machine bad_add(a: i64, b: i64) -> i64 { a + b }";
+    let r_add: |frontend|::CanonicalPsiartResult = |frontend|::compile_source_to_canonical_psiart_v4(
+        neg_add,
+        @mutable workspace,
+        publication,
+        @mutable output[..]
+    );
+    |checks|::require_true(!r_add.ok && r_add.written == 0 && !|frontend|::admitted(@workspace));
+
+    let neg_mul: @[u8] = "public machine bad_mul(a: u64) -> u64 { a * 8u64 }";
+    let r_mul: |frontend|::CanonicalPsiartResult = |frontend|::compile_source_to_canonical_psiart_v4(
+        neg_mul,
+        @mutable workspace,
+        publication,
+        @mutable output[..]
+    );
+    |checks|::require_true(!r_mul.ok && r_mul.written == 0 && !|frontend|::admitted(@workspace));
+
+    let neg_div: @[u8] = "public machine bad_div(a: i64, b: i64) -> i64 { a / b }";
+    let r_div: |frontend|::CanonicalPsiartResult = |frontend|::compile_source_to_canonical_psiart_v4(
+        neg_div,
+        @mutable workspace,
+        publication,
+        @mutable output[..]
+    );
+    |checks|::require_true(!r_div.ok && r_div.written == 0 && !|frontend|::admitted(@workspace));
+
+    let neg_cast: @[u8] = "public machine bad_cast(a: u64) -> i64 { a as i64 }";
+    let r_cast: |frontend|::CanonicalPsiartResult = |frontend|::compile_source_to_canonical_psiart_v4(
+        neg_cast,
+        @mutable workspace,
+        publication,
+        @mutable output[..]
+    );
+    |checks|::require_true(!r_cast.ok && r_cast.written == 0 && !|frontend|::admitted(@workspace));
+
+    |frontend|::stage06_workspace_release(move workspace);
+}
+
+machine callers(
+    source: @mutable [u8],
+    offset: u64,
+    index: u64
+) -> u64
+    requires index <= 256
+    terminates by 256 - index
+{
+    let outcome: u64 = match {
+        index == 256 -> offset,
+        _ -> {
+            let digits: [u8; 3] = [
+                (48u64 +| (index / 100)) as u8,
+                (48u64 +| ((index / 10) % 10)) as u8,
+                (48u64 +| (index % 10)) as u8
+            ];
+            let name: u64 = append(source, offset, "machine m", 0);
+            let suffix: u64 = append(source, name, @digits[..], 0);
+            let end: u64 = append(source, suffix, "() -> u64 { m256(1u64) } ", 0);
+            match name == 0 || suffix == 0 || end == 0 {
+                true -> 0,
+                false -> callers(source, end, index + 1)
+            }
+        }
+    };
+    outcome
+}
+
+machine append(
+    source: @mutable [u8],
+    offset: u64,
+    text: @[u8],
+    index: u64
+) -> u64
+    requires index <= text.length
+    terminates by text.length - index
+{
+    let outcome: u64 = match {
+        index == text.length -> offset,
+        offset >= source.length -> 0,
+        _ -> {
+            source[offset] = text[index];
+            append(source, offset + 1, text, index + 1)
+        }
+    };
+    outcome
+}
+
+// Cross-block computed indices and block parameters feeding byte reads/writes
+// must validate cleanly in Stage 07 canonical publication, while unguarded
+// cross-block indexing remains rejected fail-closed at Stage 06.
+public machine test_cross_block_byte_read_and_write_publish_cleanly(
+    publication: @mutable |frontend|::CanonicalPsiartWorkspace
+)
+    satisfies WavePublicationTests::run
+    crashes? Trap
+{
+    mutable output: [u8; 1048576];
+    mutable workspace: |frontend|::Stage06Workspace = |fixtures|::open_stage06_workspace();
+    let positive: @[u8] = "public machine read_cross_block(bytes: @[u8], offset: u64, pick: bool8) -> u64 { let r: u64 = match offset < 1007u64 { false -> 0u64, true -> { let high: u64 = offset + 17u64; let selected: u64 = match pick { true -> high, false -> offset }; match selected < bytes.length { false -> 0u64, true -> bytes[selected] as u64 } } }; r } public machine write_cross_block(bytes: @mutable [u8], offset: u64, value: u8) { match offset < 1007u64 { false -> {}, true -> { let high: u64 = offset + 17u64; match high < bytes.length { false -> {}, true -> { bytes[high] = value; } } } }; } public machine entry() -> u64 { mutable buf: [u8; 32]; write_cross_block(@mutable buf[..], 0u64, 7u8); read_cross_block(@buf[..], 0u64, true) }";
+    let result: |frontend|::CanonicalPsiartResult = |frontend|::compile_source_to_canonical_psiart_v4(
+        positive,
+        @mutable workspace,
+        publication,
+        @mutable output[..]
+    );
+    |checks|::require_true(result.ok && result.written > 0u64 && |frontend|::admitted(@workspace));
+    let negative: @[u8] = "public machine bad_cross_block(bytes: @[u8], offset: u64) -> u64 { let r: u64 = match offset < 1007u64 { false -> 0u64, true -> { let high: u64 = offset + 17u64; bytes[high] as u64 } }; r } public machine entry() -> u64 { mutable buf: [u8; 32]; bad_cross_block(@buf[..], 0u64) }";
+    let refused: |frontend|::CanonicalPsiartResult = |frontend|::compile_source_to_canonical_psiart_v4(
+        negative,
+        @mutable workspace,
+        publication,
+        @mutable output[..]
+    );
+    |checks|::require_true(!refused.ok && refused.written == 0u64 && !|frontend|::admitted(@workspace));
+    |frontend|::stage06_workspace_release(move workspace);
+}
+
+// Multi-wave (257-machine) ranked call-graph reachability twins (`S3-UNRANKED-CYCLE`):
+// - Positive A (`order_dependencies` / `collect_all_packages` topology): Wave 0 ranked
+//   `m000` (`terminates by limit - head`) calls Wave 0 ranked `m001` (`terminates by rem`)
+//   which calls Wave 1 `m256` (whose 25-instruction Phase-1 `blk.inst_start..inst_count`
+//   aliases Wave 0's `program.insts` containing `OP_CALL m000`). MUST admit cleanly without
+//   fabricating a phantom cycle through stale `program.insts`.
+// - Positive B (true cross-wave mutual recursion): Wave 0 ranked `m000` and Wave 1 ranked
+//   `m256` call each other with strict rank descent. MUST admit via persistent `service_edges`.
+// - Negative C (fail-closed cross-wave non-decreasing mutual recursion): Wave 0 `m000(n)`
+//   calls Wave 1 `m256(n)` and `m256(n)` calls `m000(n)` without descent. MUST refuse with
+//   `CHECK_REFUSAL_UNRANKED_CYCLE` (kind 14).
+public machine test_cross_wave_ranked_call_graph_and_mutual_recursion_twins(
+    publication: @mutable |frontend|::CanonicalPsiartWorkspace
+)
+    satisfies WavePublicationTests::run
+    crashes? Trap
+{
+    mutable source: [u8; 32768];
+    mutable output: [u8; 1048576];
+    mutable workspace: |frontend|::Stage06Workspace = |fixtures|::open_stage06_workspace();
+
+    // Positive A: Wave 0 ranked m000 -> Wave 0 ranked m001 -> Wave 1 25-inst m256 (non-cyclic!).
+    let p_a0: u64 = append(
+        @mutable source[..],
+        0u64,
+        "machine m000(head: u64, limit: u64, acc: u64) -> u64 requires head <= limit terminates by limit - head { let out: u64 = match head == limit { true -> acc, false -> { let s: u64 = m001(2u64); m000(head + 1u64, limit, acc +| s) } }; out } ",
+        0u64
+    );
+    let p_a1: u64 = append(
+        @mutable source[..],
+        p_a0,
+        "machine m001(rem: u64) -> u64 terminates by rem { transition rem == 0u64 { true -> m256(1u64), false -> m001(rem - 1u64) } } ",
+        0u64
+    );
+    let p_a2: u64 = callers(@mutable source[..], p_a1, 2u64);
+    let p_a3: u64 = append(
+        @mutable source[..],
+        p_a2,
+        "machine m256(v: u64) -> u64 { let x0: u64 = v +| 0u64; let x1: u64 = v +| 1u64; let x2: u64 = v +| 2u64; let x3: u64 = v +| 3u64; let x4: u64 = v +| 4u64; let x5: u64 = v +| 5u64; let x6: u64 = v +| 6u64; let x7: u64 = v +| 7u64; let x8: u64 = v +| 8u64; let x9: u64 = v +| 9u64; let x10: u64 = v +| 10u64; let x11: u64 = v +| 11u64; let x12: u64 = v +| 12u64; let x13: u64 = v +| 13u64; let x14: u64 = v +| 14u64; let x15: u64 = v +| 15u64; let x16: u64 = v +| 16u64; let x17: u64 = v +| 17u64; let x18: u64 = v +| 18u64; let x19: u64 = v +| 19u64; let x20: u64 = v +| 20u64; let x21: u64 = v +| 21u64; let x22: u64 = v +| 22u64; let x23: u64 = v +| 23u64; let x24: u64 = v +| 24u64; x24 }",
+        0u64
+    );
+    match p_a0 > 0u64 && p_a1 > 0u64 && p_a2 > 0u64 && p_a3 > 0u64 && p_a3 <= source.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let res_a: |frontend|::CanonicalPsiartResult = |frontend|::compile_source_to_canonical_psiart_v4(
+                @source[..p_a3],
+                @mutable workspace,
+                publication,
+                @mutable output[..]
+            );
+            |checks|::require_true(res_a.ok && res_a.written > 0u64 && res_a.machine_count == 257u32 && |frontend|::admitted(@workspace));
+        }
+    };
+
+    // Positive B: True cross-wave mutual recursion (Wave 0 m000 <-> Wave 1 m256) with strict descent.
+    let p_b0: u64 = append(
+        @mutable source[..],
+        0u64,
+        "machine m000(n: u64) -> u64 terminates by n { transition n == 0u64 { true -> 0u64, false -> m256(n - 1u64) } } ",
+        0u64
+    );
+    let p_b1: u64 = callers(@mutable source[..], p_b0, 1u64);
+    let p_b2: u64 = append(
+        @mutable source[..],
+        p_b1,
+        "machine m256(n: u64) -> u64 terminates by n { transition n == 0u64 { true -> 1u64, false -> m000(n - 1u64) } }",
+        0u64
+    );
+    match p_b0 > 0u64 && p_b1 > 0u64 && p_b2 > 0u64 && p_b2 <= source.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let res_b: |frontend|::CanonicalPsiartResult = |frontend|::compile_source_to_canonical_psiart_v4(
+                @source[..p_b2],
+                @mutable workspace,
+                publication,
+                @mutable output[..]
+            );
+            |checks|::require_true(res_b.ok && res_b.written > 0u64 && res_b.machine_count == 257u32 && |frontend|::admitted(@workspace));
+        }
+    };
+
+    // Negative C: Fail-closed cross-wave non-decreasing mutual recursion (Wave 0 m000 <-> Wave 1 m256).
+    let p_c0: u64 = append(
+        @mutable source[..],
+        0u64,
+        "machine m000(n: u64) -> u64 terminates by n { transition n == 0u64 { true -> 0u64, false -> m256(n) } } ",
+        0u64
+    );
+    let p_c1: u64 = callers(@mutable source[..], p_c0, 1u64);
+    let p_c2: u64 = append(
+        @mutable source[..],
+        p_c1,
+        "machine m256(n: u64) -> u64 terminates by n { transition n == 0u64 { true -> 1u64, false -> m000(n) } }",
+        0u64
+    );
+    match p_c0 > 0u64 && p_c1 > 0u64 && p_c2 > 0u64 && p_c2 <= source.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let res_c: |frontend|::CanonicalPsiartResult = |frontend|::compile_source_to_canonical_psiart_v4(
+                @source[..p_c2],
+                @mutable workspace,
+                publication,
+                @mutable output[..]
+            );
+            |checks|::require_true(!res_c.ok && res_c.written == 0u64 && !|frontend|::admitted(@workspace));
+            |checks|::require_true(workspace.verdict.refusal.kind == 14u8);
+        }
+    };
+
+    |frontend|::stage06_workspace_release(move workspace);
+}
+
+// Verifies Stage 05 frontend detachment end-to-end:
+// 1. Runs Stages 00-05 single-pass extraction into `ExtractedChiHandoff`.
+// 2. Releases the entire `Stage06Workspace` (syntax tree + Stage 02-04 side-tables)
+//    BEFORE Stage 06 checking and Stage 07 publication begin.
+// 3. Publishes solely from `ExtractedChiHandoff` via `program_waves::publish_handoff`.
+// 4. Verifies fail-closed rejection on out-of-range wave index and unsealed handoff.
+public trait ExtractedHandoffTests {
+    machine run(
+        publication: @mutable |frontend|::CanonicalPsiartWorkspace
+    )
+        crashes? Trap;
+}
+
+public machine test_extracted_handoff_frontend_free_publication_and_fail_closed_twins(
+    publication: @mutable |frontend|::CanonicalPsiartWorkspace
+)
+    satisfies ExtractedHandoffTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "public machine helper(value: u64) -> u64 requires value < 1000u64 { value + 1u64 } public machine main() -> u64 { helper(41u64) }";
+    match |extracted_handoff|::extracted_chi_handoff_create() {
+        |extracted_handoff|::ExtractedChiHandoffCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |extracted_handoff|::ExtractedChiHandoffCreateOutcome::Ok { handoff as created_handoff } -> {
+            mutable handoff: |extracted_handoff|::ExtractedChiHandoff = move created_handoff;
+            // Phase 1: frontend extraction inside a short-lived Stage06Workspace.
+            mutable frontend_workspace: |frontend|::Stage06Workspace = |fixtures|::open_stage06_workspace();
+            let parsed: |syntax|::ParseResult = |syntax|::parse_scalar_text(source, @mutable frontend_workspace.parsed);
+            |checks|::require_true(parsed in |syntax|::ParseResult::Complete);
+            |frontend|::resolve_parsed_file(source, @frontend_workspace.parsed.roots, @mutable frontend_workspace.resolved);
+            |frontend|::type_resolved_file(source, @frontend_workspace.parsed.roots, @frontend_workspace.resolved, @mutable frontend_workspace.typed);
+            |prepare_batch|::prepare_typed_file(
+                @frontend_workspace.parsed.roots,
+                @frontend_workspace.resolved,
+                @mutable frontend_workspace.typed,
+                @mutable frontend_workspace.prepared
+            );
+            |lower_batch|::extract_prepared_file(
+                source,
+                @frontend_workspace.parsed,
+                @frontend_workspace.resolved,
+                @frontend_workspace.typed,
+                @frontend_workspace.prepared,
+                @mutable handoff.program
+            );
+            |checks|::require_true(handoff.program.extracted_waves.sealed);
+            |checks|::require_true(|extracted_handoff|::extracted_chi_handoff_wave_count(@handoff) == 1u64);
+            |checks|::require_true(|extracted_handoff|::extracted_chi_handoff_machine_count(@handoff) == 2u32);
+            handoff.entry_machine_id = |stage07|::select_entry(@handoff.program, "main");
+            handoff.receiver_type = 0u32;
+            handoff.loaded_file_count = 1u64;
+            handoff.import_count = 0u64;
+            |checks|::require_true(handoff.entry_machine_id != 0u64);
+            // Release all frontend syntax and Stage 02-04 side-table storage BEFORE Stage 06/07.
+            |frontend|::stage06_workspace_release(move frontend_workspace);
+
+            // Phase 2: frontend-free Stage 06 checking and Stage 07 publication.
+            mutable output: [u8; 65536];
+            match |checking|::machine_check_scratch_create() {
+                |checking|::MachineCheckScratchCreateOutcome::Failed -> {
+                    |extracted_handoff|::extracted_chi_handoff_release(move handoff);
+                    crash Trap;
+                },
+                |checking|::MachineCheckScratchCreateOutcome::Ok { scratch as initial_checker } -> {
+                    mutable checker: |checking|::MachineCheckScratch = move initial_checker;
+                    match |verdict|::verdict_create() {
+                        |verdict|::VerdictCreateOutcome::Failed -> {
+                            |checking|::machine_check_scratch_release(move checker);
+                            |extracted_handoff|::extracted_chi_handoff_release(move handoff);
+                            crash Trap;
+                        },
+                        |verdict|::VerdictCreateOutcome::Ok { verdict as initial_checked } -> {
+                            mutable checked: |verdict|::CheckedProgramVerdict = move initial_checked;
+                            match |build_requests|::companion_name_pools_create() {
+                                |build_requests|::CompanionNamePoolsOutcome::Failed -> {
+                                    |verdict|::verdict_release(move checked);
+                                    |checking|::machine_check_scratch_release(move checker);
+                                    |extracted_handoff|::extracted_chi_handoff_release(move handoff);
+                                    crash Trap;
+                                },
+                                |build_requests|::CompanionNamePoolsOutcome::Ok { pools as initial_names } -> {
+                                    mutable names: |build_requests|::CompanionNamePools = move initial_names;
+                                    let ownership: |stage07|::CanonicalPublicationCustody = |stage07|::default_portable_publication_custody();
+                                    let published: |program_waves|::Outcome = |program_waves|::publish_handoff(
+                                        @mutable handoff,
+                                        @mutable checker,
+                                        @mutable checked,
+                                        @ownership,
+                                        publication,
+                                        @mutable names,
+                                        @mutable output[..]
+                                    );
+                                    let positive_ok: bool8 = match published {
+                                        |program_waves|::Outcome::Published { artifact } ->
+                                            artifact.result.ok && artifact.result.written > 0u64 && artifact.result.machine_count == 2u64,
+                                        |program_waves|::Outcome::Lowering { .. } -> false,
+                                        |program_waves|::Outcome::VerificationFailed -> false,
+                                        |program_waves|::Outcome::Refused { .. } -> false
+                                    };
+                                    |checks|::require_true(positive_ok && |checking|::is_admitted(@checked));
+
+                                    // Fail-closed negative twin 1: out-of-range wave index must fail closed.
+                                    |checks|::require_true(!|extracted_handoff|::load_wave_for_checking(@mutable handoff.program, 1u64));
+
+                                    // Fail-closed negative twin 2: unsealed handoff must fail closed in both
+                                    // `load_wave_for_checking` and `program_waves::publish_handoff`.
+                                    handoff.program.extracted_waves.sealed = false;
+                                    |checks|::require_true(!|extracted_handoff|::load_wave_for_checking(@mutable handoff.program, 0u64));
+                                    let refused: |program_waves|::Outcome = |program_waves|::publish_handoff(
+                                        @mutable handoff,
+                                        @mutable checker,
+                                        @mutable checked,
+                                        @ownership,
+                                        publication,
+                                        @mutable names,
+                                        @mutable output[..]
+                                    );
+                                    |checks|::require_true(refused in |program_waves|::Outcome::Refused);
+
+                                    |build_requests|::companion_name_pools_release(move names);
+                                }
+                            };
+                            |verdict|::verdict_release(move checked);
+                        }
+                    };
+                    |checking|::machine_check_scratch_release(move checker);
+                }
+            };
+            |extracted_handoff|::extracted_chi_handoff_release(move handoff);
+        }
+    };
+}

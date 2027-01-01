@@ -16,7 +16,7 @@ This tree also ships the [libraries](library/README.md) that programs import.
 | --- | --- | --- |
 | Which command did the user request? | [Parse](application/arguments/arguments.omg) and [dispatch](application/application.omg) | [Parse](../source-rust/application/src/arguments/arguments.rs) and [dispatch](../source-rust/application/src/main.rs) |
 | What project and dependencies are available? | [Project build](application/project_build/project_build.omg) and [package manager](subsystems/package-manager/README.md) | [Project build](../source-rust/application/src/project_build/project_build.rs) and [package manager](../source-rust/subsystems/package-manager/README.md) |
-| How does source become Psi? | [Source stages](subsystems/compiler/source-to-psi/README.md) | [Source stages](../source-rust/subsystems/compiler/source-to-psi/pipeline/README.md) |
+| How does source become Psi? | [Source stages](subsystems/compiler/source-to-chi/README.md) | [Source stages](../source-rust/subsystems/compiler/source-to-chi/pipeline/README.md) |
 | What does the program mean? | [Psi semantics](subsystems/compiler/psi/semantics/README.md) | [Psi semantics](../source-rust/subsystems/compiler/psi/semantics/src/lib.rs) |
 | How does the host run it? | [Interpreter](subsystems/interpreter/README.md) or [native pipeline](subsystems/compiler/psi-to-code/README.md) | [Interpreter](../source-rust/subsystems/interpreter/README.md) or [native pipeline](../source-rust/subsystems/compiler/psi-to-code/README.md) |
 
@@ -66,7 +66,7 @@ Omega and are not restricted to that subset.
 | [subsystems/source](subsystems/source) | Source lexer and lexical tests (`omega_source`). |
 | [subsystems/compiler/foundation](subsystems/compiler/foundation) | Shared compiler arenas, handles, and foundation primitives (`compiler_foundation`). |
 | [subsystems/compiler/psi](subsystems/compiler/psi) | Portable machine and type records, storage geometry, semantic checks and artifact codecs (`compiler_psi`). |
-| [subsystems/compiler/source-to-psi](subsystems/compiler/source-to-psi) | The [batch path](subsystems/compiler/source-to-psi/driver/source_batch) parses, resolves, types, prepares and lowers source (`compiler_source_to_psi`). |
+| [subsystems/compiler/source-to-chi](subsystems/compiler/source-to-chi) | The [batch path](subsystems/compiler/source-to-chi/driver/source_batch) parses, resolves, types, prepares and lowers source (`compiler_source_to_chi`). |
 | [subsystems/compiler/psi-to-code](subsystems/compiler/psi-to-code) | The [native driver](subsystems/compiler/psi-to-code/driver/psi_to_native.omg) selects the x86-64 or ARM64 emitter and patches calls. PE32+, ELF64 and Mach-O64 writers produce the image (`compiler_psi_to_code`). |
 | [subsystems/interpreter](subsystems/interpreter) | Execute source and saved Psi through the interpreter (`omega_interpreter`). |
 | [subsystems/package-manager](subsystems/package-manager) | Dependency graphs, package identities, lockfiles, snapshots and build-action review (`omega_package_manager`). |

@@ -1,0 +1,207 @@
+/*
+source-to-chi/driver/entry_targets_and_contracts/entry_shapes.omg:
+1:1 Omega port of bound program entry calling-shape projection from:
+- `source-rust/subsystems/compiler/source-to-chi/driver/compile_product/entries/entry_shapes.rs`
+
+Zero `terminates?`: every traversal carries a proved `terminates by` bound.
+*/
+
+use source_targets.omg as targets;
+
+public const SHAPE_OK: u8 = 0u8;
+public const SHAPE_SLOT_UNQUALIFIED: u8 = 1u8;
+public const SHAPE_UNKNOWN_OWNER: u8 = 2u8;
+public const SHAPE_UNSUPPORTED_SLOT: u8 = 3u8;
+public const SHAPE_REQUIREMENT_MISSING: u8 = 4u8;
+public const SHAPE_PARAMETER_OUT_OF_RANGE: u8 = 5u8;
+public const SHAPE_OUTPUT_CAPACITY_EXCEEDED: u8 = 6u8;
+
+public const ARRIVAL_DESCRIPTION_HOSTED_NONE: u8 = 0u8;
+public const ARRIVAL_DESCRIPTION_INSTALLED_SUPPLIED: u8 = 1u8;
+
+public data ArrivalRequirementDescriptor [copy] {
+    requirement_id: u64;
+    is_target_physical: bool8;
+    target_name_id: u64;
+    schema_symbol_id: u64;
+    requirement_symbol_id: u64;
+    parameter_count: u64;
+    parameter_symbol_ids: [u64; 8];
+}
+
+public data BoundEntryShapeInput [copy] {
+    is_target_qualified: bool8;
+    owner_id: u64;
+    slot_name_id: u64;
+    implementation_symbol_id: u64;
+}
+
+public data ProjectedEntryShapeHeader [copy] {
+    status: u8;
+    arrival_description_kind: u8;
+    implementation_symbol_id: u64;
+    semantic_schema_symbol_id: u64;
+    requirement_symbol_id: u64;
+    visible_parameter_count: u64;
+    has_address_model: bool8;
+    address_model_id: u64;
+}
+
+machine find_arrival_requirement(
+    requirements: @[ArrivalRequirementDescriptor],
+    requirement_id: u64,
+    needs_target_physical: bool8,
+    target_name_id: u64
+) -> u64
+    reaches none
+    ensures result <= requirements.length
+{
+    scan(requirements, requirement_id, needs_target_physical, target_name_id, 0u64)
+
+    machine scan(
+        requirements: @[ArrivalRequirementDescriptor],
+        requirement_id: u64,
+        needs_target_physical: bool8,
+        target_name_id: u64,
+        requirement_index: u64
+    ) -> u64
+        reaches none
+        requires requirement_index <= requirements.length
+        ensures result <= requirements.length
+        terminates by requirements.length - requirement_index
+    {
+        let outcome: u64 = match requirement_index == requirements.length {
+            true -> requirements.length,
+            false -> {
+                let candidate: ArrivalRequirementDescriptor = requirements[requirement_index];
+                let matches_kind: bool8 = candidate.requirement_id == requirement_id && candidate.is_target_physical == needs_target_physical
+                    && (!needs_target_physical || candidate.target_name_id == target_name_id);
+                match matches_kind {
+                    true -> requirement_index,
+                    false -> scan(requirements, requirement_id, needs_target_physical, target_name_id, requirement_index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Unbounded slice-backed visible-parameter projection. Fails closed with
+// `SHAPE_OUTPUT_CAPACITY_EXCEEDED` if caller output slices are too short or
+// `SHAPE_PARAMETER_OUT_OF_RANGE` if any ordinal exceeds `requirement_parameter_symbols.length`.
+public machine project_visible_parameters_into(
+    visible_parameter_ordinals: @[u64],
+    requirement_parameter_symbols: @[u64],
+    out_ordinals: @mutable [u64],
+    out_symbols: @mutable [u64]
+) -> u8
+    reaches none
+{
+    transition visible_parameter_ordinals.length > out_ordinals.length || visible_parameter_ordinals.length > out_symbols.length {
+        true -> SHAPE_OUTPUT_CAPACITY_EXCEEDED,
+        false -> walk(visible_parameter_ordinals, requirement_parameter_symbols, out_ordinals, out_symbols, 0u64)
+    }
+
+    machine walk(
+        visible_parameter_ordinals: @[u64],
+        requirement_parameter_symbols: @[u64],
+        out_ordinals: @mutable [u64],
+        out_symbols: @mutable [u64],
+        visible_index: u64
+    ) -> u8
+        reaches none
+        requires visible_parameter_ordinals.length <= out_ordinals.length
+        requires visible_parameter_ordinals.length <= out_symbols.length
+        requires visible_index <= visible_parameter_ordinals.length
+        terminates by visible_parameter_ordinals.length - visible_index
+    {
+        let outcome: u8 = match visible_index == visible_parameter_ordinals.length {
+            true -> SHAPE_OK,
+            false -> {
+                let ordinal: u64 = visible_parameter_ordinals[visible_index];
+                match ordinal >= requirement_parameter_symbols.length {
+                    true -> SHAPE_PARAMETER_OUT_OF_RANGE,
+                    false -> {
+                        out_ordinals[visible_index] = ordinal;
+                        out_symbols[visible_index] = requirement_parameter_symbols[ordinal];
+                        walk(visible_parameter_ordinals, requirement_parameter_symbols, out_ordinals, out_symbols, visible_index + 1u64)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Unbounded slice-backed bound entry shape projection supporting >4 alternate slots
+// and >8 visible/requirement parameters via caller-owned slices.
+public machine project_bound_entry_shape_into(
+    binding: BoundEntryShapeInput,
+    profile: |targets|::SourceTargetProfile,
+    alternate_slots: @[|targets|::SourceEntrySlotDescriptor],
+    requirements: @[ArrivalRequirementDescriptor],
+    visible_parameter_ordinals: @[u64],
+    requirement_parameter_symbols: @[u64],
+    out_ordinals: @mutable [u64],
+    out_symbols: @mutable [u64]
+) -> ProjectedEntryShapeHeader
+    reaches none
+{
+    let outcome: ProjectedEntryShapeHeader = match !binding.is_target_qualified {
+        true -> ProjectedEntryShapeHeader { status: SHAPE_SLOT_UNQUALIFIED, .. },
+        false ->
+            match binding.owner_id != profile.primary_slot.owner_id {
+                true -> ProjectedEntryShapeHeader { status: SHAPE_UNKNOWN_OWNER, .. },
+                false -> {
+                    let slot_lookup: |targets|::SlotLookupResult = |targets|::target_entry_slot_named_in_slice(
+                        profile.primary_slot,
+                        alternate_slots,
+                        binding.slot_name_id
+                    );
+                    match !slot_lookup.found {
+                        true -> ProjectedEntryShapeHeader { status: SHAPE_UNSUPPORTED_SLOT, .. },
+                        false -> {
+                            let slot: |targets|::SourceEntrySlotDescriptor = slot_lookup.slot;
+                            let needs_target_physical: bool8 = |targets|::entry_schema_uses_target_arrival(slot.schema_kind);
+                            let requirement_index: u64 = find_arrival_requirement(
+                                requirements,
+                                slot.semantic_requirement_id,
+                                needs_target_physical,
+                                profile.target_name_id
+                            );
+                            match requirement_index >= requirements.length {
+                                true -> ProjectedEntryShapeHeader { status: SHAPE_REQUIREMENT_MISSING, .. },
+                                false -> {
+                                    let requirement: ArrivalRequirementDescriptor = requirements[requirement_index];
+                                    let parameter_status: u8 = project_visible_parameters_into(
+                                        visible_parameter_ordinals,
+                                        requirement_parameter_symbols,
+                                        out_ordinals,
+                                        out_symbols
+                                    );
+                                    match parameter_status != SHAPE_OK {
+                                        true -> ProjectedEntryShapeHeader { status: parameter_status, .. },
+                                        false ->
+                                            ProjectedEntryShapeHeader {
+                                                status: SHAPE_OK,
+                                                arrival_description_kind: match visible_parameter_ordinals.length == 0u64 {
+                                                    true -> ARRIVAL_DESCRIPTION_HOSTED_NONE,
+                                                    false -> ARRIVAL_DESCRIPTION_INSTALLED_SUPPLIED
+                                                },
+                                                implementation_symbol_id: binding.implementation_symbol_id,
+                                                semantic_schema_symbol_id: requirement.schema_symbol_id,
+                                                requirement_symbol_id: requirement.requirement_symbol_id,
+                                                visible_parameter_count: visible_parameter_ordinals.length,
+                                                has_address_model: profile.has_address_model,
+                                                address_model_id: profile.address_model_id
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}

@@ -7,6 +7,6 @@ machine build(
     builder.product = BuildProduct::Package { name: "compiler_facade_test_support" };
     let vm_reach: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @vm_reach[..]);
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../source-to-psi" }), @vm_reach[..]);
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../source-to-psi/representations/checked-program" }), @vm_reach[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../source-to-chi" }), @vm_reach[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../chi-to-psi/representations/checked-program" }), @vm_reach[..]);
 }

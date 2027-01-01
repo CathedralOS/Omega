@@ -1,0 +1,11 @@
+// Lean, wire-free internal handoff helpers shared between `source-to-chi` and
+// `chi-to-psi`. Never imports `{wire}` or public `{compiler_chi}` so the
+// freestanding `alpha_main.omg` closure remains minimal.
+use publication_test.omg as pub_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_chi_internal" };
+    _ = builder.tests.group::<|pub_tests|::Stage05PublicationTests::run>();
+}

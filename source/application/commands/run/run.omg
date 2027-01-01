@@ -64,7 +64,7 @@ use project_build/planning/project_plan.omg;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {compiler_facade}/compiler.omg as facade;
 use read_file.omg as input;
-use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {compiler_source_to_chi}/source_to_chi_envelope.omg as frontend;
 
 public const DEFAULT_PSI_WORK_BUDGET: u64 = |exec_policy|::DEFAULT_PSI_WORK_ALLOWANCE;
 const RUN_ARTIFACT_INITIAL_BYTES: u64 = |executable|::INITIAL_ARTIFACT_BYTES;

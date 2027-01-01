@@ -6,7 +6,7 @@
 use project_build/planning/layout_policy_check.omg as layout_policies;
 use {backend_target}/target_profile.omg as targets;
 use {compiler_foundation}/semantic-records/storage/record_layouts.omg;
-use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {compiler_source_to_chi}/source_to_chi_envelope.omg as frontend;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 use {prepared_source}/prepared_syntax_side_table.omg as prepared_table;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;

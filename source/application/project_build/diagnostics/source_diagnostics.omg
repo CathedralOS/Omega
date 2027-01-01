@@ -2,7 +2,7 @@ use {checked_program}/checked_program_verdict.omg as verdict;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
-use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {compiler_source_to_chi}/source_to_chi_envelope.omg as frontend;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {omega_source}/source.omg as source_tools;
 // Render each complete diagnostic once so the path and reason share the same
