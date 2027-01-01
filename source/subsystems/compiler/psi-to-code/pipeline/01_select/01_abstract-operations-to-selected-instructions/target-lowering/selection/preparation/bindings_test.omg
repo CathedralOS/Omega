@@ -1,0 +1,74 @@
+use {compiler_foundation}/language-core/machine/native_arch.omg as arch;
+use {backend_target}/target_profile.omg as profile;
+use {backend_calling_conventions}/vocabulary.omg as abi;
+use native_geometry_and_bindings.omg as bindings;
+public trait BindingTests {
+    machine run()
+        crashes? Trap;
+}
+public data BindingTest = machine() crashes? Trap;
+
+public machine run_binding_test<const Test: BindingTest>()
+    crashes? Trap
+{
+    Test();
+}
+
+machine check(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine validate_dispatch(
+    dispatch: |bindings|::TableDispatch,
+    operand: @[|abi|::ValueLocation],
+    parameters: @[|abi|::ValueLocation],
+    results: @[|abi|::ValueLocation]
+) -> u8 {
+    mutable callbacks: [|bindings|::CallbackRosterRow; 1];
+    mutable calls: [|bindings|::ForeignCallSiteRow; 1];
+    mutable destinations: [u32; 1];
+    |bindings|::validate_normalized_foreign_callbacks(
+        dispatch,
+        operand,
+        parameters,
+        results,
+        @callbacks[..],
+        0u64,
+        @calls[..],
+        0u64,
+        1u32,
+        2u32,
+        3u64,
+        @destinations[..],
+        0u64,
+        8u32,
+        8u16
+    )
+}
+
+public machine test_scratch_lifetime()
+    satisfies BindingTests::run
+    crashes? Trap
+{
+    let dispatch: |bindings|::TableDispatch = |bindings|::TableDispatch {
+        architecture: |profile|::ARCH_AARCH64,
+        present: true,
+        dispatch_only: true,
+        ..
+    };
+    let base: [|abi|::ValueLocation; 1] = [|abi|::loc_register(|arch|::reg_aarch64_x(0u8), 0u32, 8u32)];
+    let direct: [|abi|::ValueLocation; 1] = [|abi|::loc_register(|arch|::reg_aarch64_x(16u8), 0u32, 8u32)];
+    let indirect: [|abi|::ValueLocation; 1] = [|abi|::loc_indirect_register(|arch|::reg_aarch64_x(17u8), false, 0u32, 8u32, 8u16)];
+    check(validate_dispatch(dispatch, @base[..], @base[..], @direct[..]) == |bindings|::AUDIT_OK);
+    check(validate_dispatch(dispatch, @base[..], @direct[..], @base[..]) == |bindings|::AUDIT_CALLBACK_SHAPE_OR_THUNK_INVALID);
+    check(validate_dispatch(dispatch, @base[..], @base[..], @indirect[..]) == |bindings|::AUDIT_CALLBACK_SHAPE_OR_THUNK_INVALID);
+}

@@ -447,17 +447,12 @@ public machine x86_64_fixed_register_view(
 public machine x86_64_preservation_convention_index_for_target(
     target: |target_profile|::NativeTarget
 ) -> OptConventionIndex {
-    let outcome: OptConventionIndex = match |target_profile|::native_target_eq(target, |target_profile|::target_linux_x64()) || |target_profile|::native_target_eq(
-            target,
-            |target_profile|::target_macos_x64()
-        ) {
-        true -> OptConventionIndex { some: true, index: CONV_INDEX_SYSTEM_V },
-        false -> {
-            match |target_profile|::native_target_eq(target, |target_profile|::target_windows_x64()) {
-                true -> OptConventionIndex { some: true, index: CONV_INDEX_MICROSOFT_X64 },
-                false -> OptConventionIndex { some: false, index: 0u64 }
-            }
-        }
+    let outcome: OptConventionIndex = match {
+        target.architecture != |target_profile|::ARCH_X86_64 -> OptConventionIndex { some: false, index: 0u64 },
+        target.object_format == |target_profile|::FMT_ELF || target.object_format == |target_profile|::FMT_MACHO ->
+            OptConventionIndex { some: true, index: CONV_INDEX_SYSTEM_V },
+        target.object_format == |target_profile|::FMT_COFF -> OptConventionIndex { some: true, index: CONV_INDEX_MICROSOFT_X64 },
+        _ -> OptConventionIndex { some: false, index: 0u64 }
     };
     outcome
 }

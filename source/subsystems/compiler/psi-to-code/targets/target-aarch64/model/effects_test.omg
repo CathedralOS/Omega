@@ -1,0 +1,55 @@
+use {backend_target}/target_profile.omg as profile;
+use {compiler_foundation}/language-core/machine/native_arch.omg as arch;
+use model/physical_model.omg as physical;
+use model/form_effects.omg as effects;
+public trait EffectTests {
+    machine run()
+        crashes? Trap;
+}
+public data EffectTest = machine() crashes? Trap;
+
+public machine run_effect_test<const Test: EffectTest>()
+    crashes? Trap
+{
+    Test();
+}
+
+machine check(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_atomic_and_abi_constraints()
+    satisfies EffectTests::run
+    crashes? Trap
+{
+    let platform: |physical|::OptConventionIndex = |physical|::aarch64_preservation_convention_index_for_target(|profile|::target_windows_arm64());
+    let other: |physical|::OptConventionIndex = |physical|::aarch64_preservation_convention_index_for_target(|profile|::target_linux_x64());
+    check(platform.some && platform.index == 1u64 && !other.some);
+    let narrow: |effects|::AtomicEffects = |effects|::atomic_effects(8u8, 2u8);
+    let wide: |effects|::AtomicEffects = |effects|::atomic_effects(8u8, 16u8);
+    let once: |effects|::AtomicEffects = |effects|::atomic_effects(9u8, 4u8);
+    let update: |effects|::AtomicEffects = |effects|::atomic_effects(7u8, 8u8);
+    check(narrow.retry && narrow.clobbers_flags && narrow.exact_bytes == 40u16);
+    check(wide.retry && wide.clobbers_flags && wide.exact_bytes == 44u16);
+    check(!once.retry && once.clobbers_flags && once.exact_bytes == 40u16);
+    check(update.retry && !update.clobbers_flags && update.exact_bytes == 24u16);
+}
+
+public machine test_table_call_scratch_and_address()
+    satisfies EffectTests::run
+    crashes? Trap
+{
+    let valid: |effects|::TableAddressResult = |effects|::aarch64_table_address(|arch|::reg_aarch64_x(30u8), 4294967295u32, false, true, false);
+    let scratch: |effects|::TableAddressResult = |effects|::aarch64_table_address(|arch|::reg_aarch64_x(17u8), 0u32, false, false, false);
+    let dispatch: |effects|::TableAddressResult = |effects|::aarch64_table_address(|arch|::reg_aarch64_x(0u8), 0u32, true, true, false);
+    check(valid.some && valid.byte_offset == 4294967295u32 && !scratch.some && !dispatch.some);
+}

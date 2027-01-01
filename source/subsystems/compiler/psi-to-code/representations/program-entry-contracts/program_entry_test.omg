@@ -1,0 +1,105 @@
+use {compiler_foundation}/language-core/machine/native_arch.omg as arch;
+use {backend_target}/target_profile.omg as profile;
+use {backend_calling_conventions}/vocabulary.omg as abi;
+use program_entry.omg as entry;
+public trait EntryTests {
+    machine run()
+        crashes? Trap;
+}
+public data EntryTest = machine() crashes? Trap;
+
+public machine run_entry_test<const Test: EntryTest>()
+    crashes? Trap
+{
+    Test();
+}
+
+machine check(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_entry_contracts()
+    satisfies EntryTests::run
+    crashes? Trap
+{
+    let slot: |profile|::EntrySlotInfo = |profile|::profile_program_entry_slot(|profile|::PROFILE_LINUX_X64);
+    let method: |entry|::ArrivalMethod = |entry|::ArrivalMethod { requirement: 3u32, owner: 1u32, method: 2u32 };
+    let methods: [|entry|::ArrivalMethod; 2] = [method, method];
+    let arrival: @[u8] = |profile|::entry_slot_semantic_arrival_requirement(slot);
+    let schema: @[u8] = |profile|::entry_slot_boundary_schema(slot);
+    check(|entry|::storage_binding_matches(slot, schema, arrival, method, @methods[..1u64], slot));
+    check(!|entry|::storage_binding_matches(slot, schema, arrival, method, @methods[..], slot));
+    check(!|entry|::storage_binding_matches(
+        slot,
+        schema,
+        arrival,
+        method,
+        @methods[..1u64],
+        |profile|::profile_program_entry_slot(|profile|::PROFILE_WINDOWS_X64)
+    ));
+    check(!|entry|::storage_binding_matches(slot, schema, "Other::enter", method, @methods[..1u64], slot));
+    let fifth: |entry|::ReceiverPointer = |entry|::receiver_pointer(|profile|::PROFILE_WINDOWS_X64, 4u64);
+    let sixth: |entry|::ReceiverPointer = |entry|::receiver_pointer(|profile|::PROFILE_WINDOWS_X64, 5u64);
+    check(fifth.valid && fifth.stack && fifth.stack_offset == 32u32 && !sixth.valid);
+    let binding: |entry|::ProgramEntryBinding = |entry|::ProgramEntryBinding {
+        present: true,
+        boundary_identifier: 3u32,
+        entry_machine: 5u32,
+        source_signature_hash: 7u64
+    };
+    let shape: |abi|::ValueShape = |abi|::shape_borrowed_reference(16u32, 8u16);
+    let argument: |entry|::ReceiverArgument = |entry|::ReceiverArgument {
+        shape: shape,
+        placement: shape,
+        actual_place: 7u32,
+        formal_place: 7u32,
+        formal_type: 9u32,
+        actual_type: 9u32,
+        location: |abi|::loc_indirect_register(|arch|::reg_x86_gpr(7u8), false, 0u32, 16u32, 8u16),
+        ..
+    };
+    let parameters: [|entry|::ReceiverArgument; 1] = [argument];
+    mutable recipes: [|entry|::EntryRam; 1];
+    recipes[0u64] = |entry|::EntryRam {
+        terminal: 22u64,
+        profile_id: slot.owner,
+        machine_id: 5u32,
+        place: 7u32,
+        type_id: 9u32,
+        alignment: 8u64,
+        contents_length: 16u64,
+        ..
+    };
+    let plan: |entry|::EntryPlan = |entry|::EntryPlan {
+        binding: binding,
+        slot: slot,
+        physical_slot: slot,
+        requirement: method,
+        policy: |abi|::POLICY_SYSTEM_V_AMD64
+    };
+    check(|entry|::valid_plan(plan, 22u64, schema, arrival, @methods[..1u64], @parameters[..], @recipes[..]));
+    recipes[0u64].runtime_position = 1u32;
+    check(!|entry|::valid_plan(plan, 22u64, schema, arrival, @methods[..1u64], @parameters[..], @recipes[..]));
+    check(|entry|::matches_call(binding, 3u32, true, 3u32, 7u64, 5u32, true, 5u32));
+    check(!|entry|::matches_call(binding, 3u32, true, 4u32, 7u64, 5u32, true, 5u32));
+}
+
+public machine test_receiver_custody()
+    satisfies EntryTests::run
+    crashes? Trap
+{
+    let shape: |abi|::ValueShape = |abi|::shape_borrowed_reference(16u32, 8u16);
+    let stack: [|abi|::ValueLocation; 1] = [|abi|::loc_indirect_stack(32u32, 8u16, false, 0u32, 16u32, 8u16)];
+    check(|entry|::receiver_matches(|profile|::PROFILE_WINDOWS_X64, 4u64, shape, shape, @stack[..]));
+    check(!|entry|::receiver_matches(|profile|::PROFILE_WINDOWS_X64, 3u64, shape, shape, @stack[..]));
+    check(!|entry|::receiver_matches(|profile|::PROFILE_MACOS_X64, 4u64, shape, shape, @stack[..]));
+}

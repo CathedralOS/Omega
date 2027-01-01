@@ -1,0 +1,269 @@
+// The selected machine, source signature and boundary travel together.
+// Selection checks the call against this record before accepting its origin.
+use {backend_calling_conventions}/vocabulary.omg as abi;
+use {compiler_foundation}/language-core/machine/native_arch.omg as arch;
+use {backend_target}/target_profile.omg as profile;
+
+public data ProgramEntryBinding [copy] {
+    present: bool8;
+    boundary_identifier: u32;
+    entry_machine: u32;
+    source_signature_hash: u64;
+}
+
+public machine matches_call(
+    binding: ProgramEntryBinding,
+    boundary: u32,
+    external_completion: bool8,
+    origin_boundary: u32,
+    signature: u64,
+    expected: u32,
+    is_machine: bool8,
+    actual: u32
+) -> bool8 {
+    binding.present && (!external_completion || origin_boundary == boundary) && binding.boundary_identifier == boundary && binding.entry_machine == expected
+        && binding.source_signature_hash == signature && is_machine && actual == expected
+}
+
+// Method identities are indices in the declaration's identity table. Zero
+// is absent. Compare the exact requirement before inspecting its spelling.
+public data ArrivalMethod [copy] {
+    requirement: u32;
+    owner: u32;
+    method: u32;
+}
+
+machine unique_arrival(
+    methods: @[ArrivalMethod],
+    required: ArrivalMethod,
+    remaining: u64,
+    found: bool8
+) -> bool8
+    requires remaining <= methods.length
+    terminates by remaining
+{
+    let valid: bool8 = match remaining == 0u64 {
+        true -> found,
+        false -> {
+            let row: ArrivalMethod = methods[remaining - 1u64];
+            match row.requirement == required.requirement {
+                false -> unique_arrival(methods, required, remaining - 1u64, found),
+                true ->
+                    match !found && row.owner == required.owner && row.method == required.method {
+                        false -> false,
+                        true -> unique_arrival(methods, required, remaining - 1u64, true)
+                    }
+            }
+        }
+    };
+    valid
+}
+
+// The semantic arrival spelling belongs to the target slot. The owner
+// and method IDs above name its resolved declaration in the same table.
+public machine storage_binding_matches(
+    slot: |profile|::EntrySlotInfo,
+    schema: @[u8],
+    arrival: @[u8],
+    required: ArrivalMethod,
+    methods: @[ArrivalMethod],
+    physical: |profile|::EntrySlotInfo
+) -> bool8 {
+    let expected: @[u8] = |profile|::entry_slot_boundary_schema(slot);
+    |profile|::profile_recognizes_entry_slot(slot.owner, slot) && arrival.length > 0u64 && |profile|::bytes_eq(
+        arrival,
+        |profile|::entry_slot_semantic_arrival_requirement(slot)
+    ) && expected.length > 0u64 && |profile|::bytes_eq(expected, schema) && required.requirement != 0u32 && required.owner != 0u32 && required.method != 0u32
+        && unique_arrival(methods, required, methods.length, false) && (!physical.exists || |profile|::entry_slot_eq(slot, physical))
+}
+
+// Encodings are architectural GPR numbers. Microsoft x64 places argument
+// five immediately after its four home slots.
+public data ReceiverPointer [copy] {
+    valid: bool8;
+    stack: bool8;
+    register_number: u8;
+    stack_offset: u32;
+}
+
+public machine receiver_pointer(
+    owner: u8,
+    ordinal: u64
+) -> ReceiverPointer {
+    let arm: bool8 = owner == |profile|::PROFILE_LINUX_ARM64 || owner == |profile|::PROFILE_MACOS_ARM64 || owner == |profile|::PROFILE_WINDOWS_ARM64
+        || |profile|::profile_is_ios(owner);
+    let linux: [u8; 6] = [7u8, 6u8, 2u8, 1u8, 8u8, 9u8];
+    let windows: [u8; 4] = [1u8, 2u8, 8u8, 9u8];
+    let pointer: ReceiverPointer = match {
+        arm && ordinal < 8u64 -> ReceiverPointer { valid: true, register_number: ordinal as u8, .. },
+        owner == |profile|::PROFILE_LINUX_X64 && ordinal < 6u64 -> ReceiverPointer { valid: true, register_number: linux[ordinal], .. },
+        owner == |profile|::PROFILE_WINDOWS_X64 && ordinal < 4u64 -> ReceiverPointer { valid: true, register_number: windows[ordinal], .. },
+        owner == |profile|::PROFILE_WINDOWS_X64 && ordinal == 4u64 -> ReceiverPointer { valid: true, stack: true, stack_offset: 32u32, .. },
+        _ -> ReceiverPointer { valid: false, .. }
+    };
+    pointer
+}
+
+// Compare the legalized borrowed reference with its physical placement.
+// In a stack placement value_byte_offset carries the pointer alignment.
+public machine receiver_matches(
+    owner: u8,
+    ordinal: u64,
+    shape: |abi|::ValueShape,
+    placement: |abi|::ValueShape,
+    locations: @[|abi|::ValueLocation]
+) -> bool8 {
+    let pointer: ReceiverPointer = receiver_pointer(owner, ordinal);
+    let valid: bool8 = match pointer.valid && locations.length == 1u64 && shape.class_kind == |abi|::VAL_CLASS_BORROWED_REF && shape.alignment > 0u16
+            && (shape.alignment & (shape.alignment - 1u16)) == 0u16 && |abi|::shape_eq(shape, placement) {
+        false -> false,
+        true -> {
+            let actual: |abi|::ValueLocation = locations[0u64];
+            let address_matches: bool8 = match pointer.stack {
+                true -> actual.pointer_kind == |abi|::INDIR_PTR_STACK && actual.stack_byte_offset == pointer.stack_offset && actual.value_byte_offset == 8u32,
+                false -> {
+                    let bank: u8 = match owner == |profile|::PROFILE_WINDOWS_X64 || owner == |profile|::PROFILE_LINUX_X64 {
+                        true -> |arch|::REG_CLASS_X86_GPR,
+                        false -> |arch|::REG_CLASS_AARCH64_X
+                    };
+                    actual.pointer_kind == |abi|::INDIR_PTR_REGISTER && actual.register.wire_class == bank && actual.register.index == pointer.register_number
+                }
+            };
+            actual.kind == |abi|::LOC_INDIRECT && !actual.has_copy_stack_offset && actual.byte_size == shape.byte_size && actual.alignment == shape.alignment
+                && address_matches
+        }
+    };
+    valid
+}
+
+// Dense declaration and place identities are shared with the authenticated
+// signature. Parameters arrive in runtime order, recipes in declaration order.
+public data ReceiverArgument [copy] {
+    formal_place: u32;
+    actual_place: u32;
+    formal_type: u32;
+    actual_type: u32;
+    formal_access: u8;
+    actual_access: u8;
+    shape: |abi|::ValueShape;
+    placement: |abi|::ValueShape;
+    location: |abi|::ValueLocation;
+}
+
+public data EntryRam [copy] {
+    runtime_position: u32;
+    terminal: u64;
+    machine_id: u32;
+    profile_id: u8;
+    place: u32;
+    type_id: u32;
+    access: u8;
+    contents_length: u64;
+    alignment: u64;
+}
+
+machine validate_arguments(
+    binding: ProgramEntryBinding,
+    terminal: u64,
+    owner: u8,
+    parameters: @[ReceiverArgument],
+    recipes: @[EntryRam],
+    ordinal: u64
+) -> bool8
+    requires ordinal <= parameters.length
+    terminates by parameters.length - ordinal
+{
+    let valid: bool8 = match ordinal == parameters.length {
+        true -> true,
+        false -> {
+            let parameter: ReceiverArgument = parameters[ordinal];
+            let locations: [|abi|::ValueLocation; 1] = [parameter.location];
+            let agrees: bool8 = parameter.formal_place == parameter.actual_place && parameter.formal_type == parameter.actual_type && parameter.formal_access == parameter.actual_access
+                && receiver_matches(owner, ordinal, parameter.shape, parameter.placement, @locations[..]);
+            match {
+                !agrees -> false,
+                recipes.length == 0u64 -> parameters.length == 1u64 && parameter.formal_access == 1u8,
+                _ -> {
+                    let index: u64 = recipe_index(recipes, ordinal, 0u64);
+                    match index < recipes.length {
+                        false -> false,
+                        true -> {
+                            let recipe: EntryRam = recipes[index];
+                            match recipe.terminal == terminal && recipe.profile_id == owner && recipe.machine_id == binding.entry_machine && recipe.place == parameter.formal_place
+                                    && recipe.type_id == parameter.formal_type && recipe.access == parameter.formal_access && recipe.contents_length == (parameter.shape.byte_size as u64)
+                                    && recipe.alignment <= (parameter.shape.alignment as u64) {
+                                false -> false,
+                                true -> validate_arguments(binding, terminal, owner, parameters, recipes, ordinal + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    valid
+
+    machine recipe_index(
+        entries: @[EntryRam],
+        position: u64,
+        cursor: u64
+    ) -> u64
+        requires cursor <= entries.length
+        terminates by entries.length - cursor
+    {
+        let index: u64 = match cursor == entries.length || (entries[cursor].runtime_position as u64) == position {
+            true -> cursor,
+            false -> recipe_index(entries, position, cursor + 1u64)
+        };
+        index
+    }
+}
+
+public machine hosted_arguments_match(
+    binding: ProgramEntryBinding,
+    terminal: u64,
+    slot: |profile|::EntrySlotInfo,
+    policy: u8,
+    parameters: @[ReceiverArgument],
+    recipes: @[EntryRam]
+) -> bool8 {
+    let target: |profile|::NativeTarget = |profile|::profile_native_target(slot.owner, |profile|::target_invalid());
+    let shape_ok: bool8 = match slot.schema == |profile|::ENTRY_SCHEMA_LINUX_CLI_APP {
+        true ->
+            recipes.length == 0u64 && parameters.length == 1u64 && slot.visible_param_count == 1u8 && slot.visible_param_roles[0u64] == |profile|::ROOT_ROLE_PROCESS_ARGUMENTS,
+        false -> slot.visible_param_count == 0u8 && recipes.length > 0u64 && recipes.length == parameters.length
+    };
+    binding.present && shape_ok && |profile|::profile_recognizes_entry_slot(slot.owner, slot) && policy != |abi|::POLICY_NONE && policy == |abi|::policy_native_for_target(target)
+        && validate_arguments(binding, terminal, slot.owner, parameters, recipes, 0u64)
+}
+
+public data EntryPlan [copy] {
+    binding: ProgramEntryBinding;
+    slot: |profile|::EntrySlotInfo;
+    physical_slot: |profile|::EntrySlotInfo;
+    requirement: ArrivalMethod;
+    policy: u8;
+}
+
+// Validate once before the call-origin walk. The call loop subsequently
+// needs only the small binding, independent of the schema and RAM extents.
+public machine valid_plan(
+    plan: EntryPlan,
+    terminal: u64,
+    schema: @[u8],
+    arrival: @[u8],
+    methods: @[ArrivalMethod],
+    parameters: @[ReceiverArgument],
+    recipes: @[EntryRam]
+) -> bool8 {
+    let valid: bool8 = match {
+        !plan.binding.present ->
+            !plan.slot.exists && !plan.physical_slot.exists && schema.length == 0u64 && arrival.length == 0u64 && methods.length == 0u64 && parameters.length == 0u64
+                && recipes.length == 0u64,
+        !storage_binding_matches(plan.slot, schema, arrival, plan.requirement, methods, plan.physical_slot) -> false,
+        plan.slot.schema == |profile|::ENTRY_SCHEMA_LINUX_CLI_APP || recipes.length != 0u64 ->
+            hosted_arguments_match(plan.binding, terminal, plan.slot, plan.policy, parameters, recipes),
+        _ -> parameters.length == 0u64
+    };
+    valid
+}

@@ -19,7 +19,8 @@ use passes/trailing_branches_and_cfg.omg as branch_cfg;
 use passes/dead_store_and_overwrite.omg;
 use {native_selected_instructions}/conditions.omg;
 use aegraph.omg;
-use pressure_order.omg;
+use {selected_pressure_order}/pressure_order.omg;
+use {compiler_foundation}/optimization-selections/catalog.omg as pressure_catalog;
 use function_registers.omg as fresh;
 use block_values.omg as values;
 use pack_selected_blocks.omg as packing;
@@ -5951,7 +5952,42 @@ public machine rewrite_with_buffers(
                 bufs
             )
     };
-    outcome
+    let registers: u64 = program.vreg_count;
+    let status: u32 = match outcome == |selected_ir|::REWRITE_OK && !alpha && |selections|::opt_selections_contains(
+            selections,
+            |pressure_catalog|::OPT_SELECTED_PRESSURE_AWARE_SCHEDULING
+        ) {
+        false -> outcome,
+        true ->
+            match functions <= si_functions.length && |dynamic_buffer|::resize_zeroed_in_place::<u16>(@mutable bufs.tables.counts.uc_dirty, registers) {
+                false ->
+                    |ctrack|::record_rewrite_refusal(
+                        program,
+                        si_functions,
+                        si_blocks,
+                        si_instructions,
+                        si_terminators,
+                        si_trapping,
+                        si_arg_vregs,
+                        si_arg_param_bits,
+                        |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN,
+                        registers
+                    ),
+                true -> {
+                    |pressure_order|::schedule_functions(
+                        @si_functions[..],
+                        @si_blocks[..],
+                        @si_terminators[..],
+                        si_instructions,
+                        |dynamic_buffer|::as_mut_slice::<u16>(@mutable bufs.tables.counts.uc_dirty),
+                        arch,
+                        functions
+                    );
+                    outcome
+                }
+            }
+    };
+    status
 }
 
 public machine rewrite_with_workspace(
@@ -6323,13 +6359,4 @@ public machine run_aegraph_block_pass(
     length: u64
 ) -> |aegraph|::AegraphBlockSummary {
     |aegraph|::aegraph_optimize_block(target_arch, instructions, start, length)
-}
-
-public machine run_pressure_order_window_pass(
-    instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
-    start: u64,
-    length: u64,
-    live_out_vreg: u16
-) -> |pressure_order|::PressureOrderResult {
-    |pressure_order|::pressure_order_pure_window(instructions, start, length, live_out_vreg)
 }

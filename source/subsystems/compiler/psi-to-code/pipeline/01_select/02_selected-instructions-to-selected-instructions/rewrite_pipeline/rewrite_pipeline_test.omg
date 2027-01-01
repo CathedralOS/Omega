@@ -1,5 +1,6 @@
+use {selected_pressure_order}/pressure_order_test.omg as pressure_fixture;
 use aegraph.omg;
-use pressure_order.omg;
+use {selected_pressure_order}/pressure_order.omg;
 use {native_selected_instructions}/conditions.omg;
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
@@ -5473,6 +5474,24 @@ public machine test_aegraph_known_bits_and_dp_extraction_twins(
     |support|::require_true(neg_summary.rewritten_count == 0u64 && buffers.si_instructions[3u64].opcode == |selected_ir|::SEL_OP_MUL_RI);
 }
 
+public machine test_pressure_selection_and_high_registers(
+    buffers: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    seed_single_block_with_parameters(buffers, |selected_ir|::SEL_ARCH_X86_64, 0u64, 31u64);
+    buffers.selected_program.vreg_count = 1055u64;
+    |pressure_fixture|::seed_pressure_inputs(@mutable buffers.si_instructions[..31u64], 0u64);
+    buffers.si_terminators[0u64] = |support|::return_register(1054u64);
+    |support|::require_true(rewrite_program(buffers, |selections|::opt_selections_empty()) == |selected_ir|::REWRITE_OK);
+    |support|::require_true(buffers.si_instructions[2u64].destination_vreg == 1026u16);
+    let scheduling: |selections|::OptimizationSelections = |support|::single_optimization_selection(|catalog|::OPT_SELECTED_PRESSURE_AWARE_SCHEDULING);
+    |support|::require_true(rewrite_program(buffers, scheduling) == |selected_ir|::REWRITE_OK);
+    |support|::require_true(buffers.si_instructions[2u64].destination_vreg == 1040u16 && buffers.si_instructions[30u64].destination_vreg == 1054u16);
+}
+
 public machine test_pressure_order_dag_scheduling_twins(
     buffers: @mutable RewriteTestBufs
 )
@@ -5529,18 +5548,12 @@ public machine test_pressure_order_dag_scheduling_twins(
         source_right_vreg: 6u16,
         ..
     };
-    let res: |pressure_order|::PressureOrderResult = |pressure_order|::pressure_order_pure_window(@mutable buffers.si_instructions[..], 0u64, 7u64, 7u16);
-    |support|::require_true(res.reordered && res.peak_pressure_after < res.peak_pressure_before);
-
-    // 2. Negative twin: memory load barrier inside window refuses reordering (fail-closed, untouched).
+    mutable counts: [u16; 8];
+    |support|::require_true(!|pressure_order|::schedule(@mutable buffers.si_instructions[..7u64], @mutable counts[..], 7u16, 4u32));
+    |support|::require_true(|pressure_order|::schedule(@mutable buffers.si_instructions[..7u64], @mutable counts[..], 7u16, 3u32));
+    |support|::require_true(buffers.si_instructions[2u64].destination_vreg == 5u16 && buffers.si_instructions[6u64].destination_vreg == 7u16);
     buffers.si_instructions[2u64] = |support|::load_gpr64(3u16, 1u16, 0u32);
-    let barrier_res: |pressure_order|::PressureOrderResult = |pressure_order|::pressure_order_pure_window(
-        @mutable buffers.si_instructions[..],
-        0u64,
-        7u64,
-        7u16
-    );
-    |support|::require_true(!barrier_res.reordered);
+    |support|::require_true(!|pressure_order|::schedule(@mutable buffers.si_instructions[..7u64], @mutable counts[..], 7u16, 1u32));
 }
 
 public machine test_preserves_secret_function_instructions_and_defines_secret_twins(

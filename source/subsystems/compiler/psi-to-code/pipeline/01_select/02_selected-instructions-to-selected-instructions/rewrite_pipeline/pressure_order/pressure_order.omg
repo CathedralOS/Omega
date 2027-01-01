@@ -1,0 +1,545 @@
+// Register-pressure-aware DAG instruction scheduling (`pressure_order`).
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/pressure_order/`.
+
+use {native_machine_forms}/opcodes.omg as forms;
+use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+
+// Same planning horizon as pressure_order/dag.rs. Scratch holds row indices,
+// never copies of the instruction arena.
+const WIDTH: u64 = 256u64;
+
+data Cost [copy] {
+    peak: u32;
+    broken: u32;
+}
+
+public machine is_schedulable_pure_instruction(
+    inst: |selected_ir|::SelectedInstructionEntry
+) -> bool8 {
+    let opc: u8 = inst.opcode;
+    let pure_opc: bool8 = opc == |selected_ir|::SEL_OP_MOV_IMM64 || opc == |selected_ir|::SEL_OP_COPY_I64 || opc == |selected_ir|::SEL_OP_ADD_RR
+        || opc == |selected_ir|::SEL_OP_ADD_RI || opc == |selected_ir|::SEL_OP_SUB_RR || opc == |selected_ir|::SEL_OP_SUB_RI || opc == |selected_ir|::SEL_OP_MUL_RR
+        || opc == |selected_ir|::SEL_OP_MUL_RI || opc == |selected_ir|::SEL_OP_AND_RR || opc == |selected_ir|::SEL_OP_AND_RI || opc == |selected_ir|::SEL_OP_OR_RR
+        || opc == |selected_ir|::SEL_OP_OR_RI || opc == |selected_ir|::SEL_OP_XOR_RR || opc == |selected_ir|::SEL_OP_XOR_RI || opc == |selected_ir|::SEL_OP_SHL_RR
+        || opc == |selected_ir|::SEL_OP_SHL_RI || opc == |selected_ir|::SEL_OP_SHR_U_RR || opc == |selected_ir|::SEL_OP_SHR_U_RI || opc == |selected_ir|::SEL_OP_SHR_S_RR
+        || opc == |selected_ir|::SEL_OP_SHR_S_RI || opc == |selected_ir|::SEL_OP_ZEXT_U8 || opc == |selected_ir|::SEL_OP_ZEXT_U16 || opc == |selected_ir|::SEL_OP_ZEXT_U32
+        || opc == |selected_ir|::SEL_OP_SEXT_I8 || opc == |selected_ir|::SEL_OP_SEXT_I16 || opc == |selected_ir|::SEL_OP_SEXT_I32 || opc == |selected_ir|::SEL_OP_NEG;
+    let scalar: bool8 = inst.register_class == |selected_ir|::SEL_REG_CLASS_GPR64 && (pure_opc || opc == |selected_ir|::SEL_OP_SHIFTED_ALU_RR
+        || opc == |selected_ir|::SEL_OP_MUL_ADD_SHIFTED || opc == |selected_ir|::SEL_OP_MNEG);
+    let packed: bool8 = inst.register_class == |selected_ir|::SEL_REG_CLASS_VEC128 && (opc == |selected_ir|::SEL_OP_PACKED_INTEGER_UNARY || opc == |selected_ir|::SEL_OP_PACKED_INTEGER_BINARY
+        || opc == |selected_ir|::SEL_OP_PACKED_INTEGER_TERNARY) && |forms|::valid_packed_selector(opc, inst.auxiliary_kind, inst.immediate_value);
+    (scalar || packed) && !inst.reads_flags && !inst.writes_flags && !inst.defines_secret && !inst.memory_observable && inst.psi_obligation == 0u32
+        && inst.trapping_index == 0u16 && inst.high_result_vreg == 0u16 && inst.destination_vreg != 0u16 && inst.result_storage_bytes == 0u16
+}
+
+machine inst_uses_vreg(
+    inst: |selected_ir|::SelectedInstructionEntry,
+    vreg: u16
+) -> bool8 {
+    vreg != 0u16 && (inst.source_left_vreg == vreg || inst.source_right_vreg == vreg || inst.source_third_vreg == vreg)
+}
+
+machine has_dependency(
+    earlier: |selected_ir|::SelectedInstructionEntry,
+    later: |selected_ir|::SelectedInstructionEntry
+) -> bool8 {
+    let raw: bool8 = inst_uses_vreg(later, earlier.destination_vreg);
+    let war: bool8 = inst_uses_vreg(earlier, later.destination_vreg);
+    let waw: bool8 = earlier.destination_vreg != 0u16 && earlier.destination_vreg == later.destination_vreg;
+    raw || war || waw
+}
+
+// Clear only touched entries. A rejected plan never changes instruction rows.
+machine prepare(
+    rows: @[|selected_ir|::SelectedInstructionEntry],
+    counts: @mutable [u16],
+    order: @mutable [u16],
+    cursor: u64
+) -> bool8
+    requires cursor <= rows.length && rows.length <= WIDTH && order.length == WIDTH
+    terminates by rows.length - cursor
+{
+    let result_ok: bool8 = match cursor == rows.length {
+        true -> true,
+        false -> {
+            let row: |selected_ir|::SelectedInstructionEntry = rows[cursor];
+            match is_schedulable_pure_instruction(row) && row.register_class == rows[0u64].register_class && (row.destination_vreg as u64) < counts.length
+                    && (row.source_left_vreg as u64) < counts.length && (row.source_right_vreg as u64) < counts.length && (row.source_third_vreg as u64) < counts.length {
+                false -> false,
+                true -> {
+                    counts[row.destination_vreg as u64] = 0u16;
+                    counts[row.source_left_vreg as u64] = 0u16;
+                    counts[row.source_right_vreg as u64] = 0u16;
+                    counts[row.source_third_vreg as u64] = 0u16;
+                    order[cursor] = cursor as u16;
+                    prepare(rows, counts, order, cursor + 1u64)
+                }
+            }
+        }
+    };
+    result_ok
+}
+
+machine note_use(
+    counts: @mutable [u16],
+    register: u16
+) -> u32 {
+    let index: u64 = register as u64;
+    let increase: u32 = match index > 0u64 && index < counts.length {
+        false -> 0u32,
+        true -> {
+            let previous: u16 = counts[index];
+            counts[index] = previous +| 1u16;
+            match previous == 0u16 {
+                true -> 1u32,
+                false -> 0u32
+            }
+        }
+    };
+    increase
+}
+
+machine measure(
+    rows: @[|selected_ir|::SelectedInstructionEntry],
+    counts: @mutable [u16],
+    order: @[u16],
+    remaining: u64,
+    live: u32,
+    cost: Cost
+) -> Cost
+    requires remaining <= order.length
+    terminates by remaining
+{
+    let measured: Cost = match remaining == 0u64 {
+        true -> cost,
+        false -> {
+            let index: u64 = order[remaining - 1u64] as u64;
+            match index >= rows.length {
+                true -> Cost { peak: 4294967295u32, broken: 4294967295u32 },
+                false -> {
+                    let row: |selected_ir|::SelectedInstructionEntry = rows[index];
+                    let destination: u64 = row.destination_vreg as u64;
+                    let source: u64 = row.source_left_vreg as u64;
+                    let broken: u32 = match row.opcode == |selected_ir|::SEL_OP_COPY_I64 && source < counts.length && counts[source] != 0u16 {
+                        true -> cost.broken +| 1u32,
+                        false -> cost.broken
+                    };
+                    let killed: u32 = match destination < counts.length && counts[destination] != 0u16 {
+                        true -> {
+                            counts[destination] = 0u16;
+                            1u32
+                        },
+                        false -> 0u32
+                    };
+                    let left: u32 = note_use(counts, row.source_left_vreg);
+                    let right: u32 = note_use(counts, row.source_right_vreg);
+                    let third: u32 = note_use(counts, row.source_third_vreg);
+                    let next_live: u32 = (live -| killed) +| left +| right +| third;
+                    let peak: u32 = match next_live > cost.peak {
+                        true -> next_live,
+                        false -> cost.peak
+                    };
+                    measure(rows, counts, order, remaining - 1u64, next_live, Cost { peak: peak, broken: broken })
+                }
+            }
+        }
+    };
+    measured
+}
+
+machine predecessors(
+    rows: @[|selected_ir|::SelectedInstructionEntry],
+    index: u64,
+    cursor: u64,
+    total: u16
+) -> u16
+    requires cursor <= index && index < rows.length
+    terminates by index - cursor
+{
+    let count: u16 = match cursor == index {
+        true -> total,
+        false -> {
+            let extra: u16 = match has_dependency(rows[cursor], rows[index]) {
+                true -> 1u16,
+                false -> 0u16
+            };
+            predecessors(rows, index, cursor + 1u64, total +| extra)
+        }
+    };
+    count
+}
+
+machine build_dag(
+    rows: @[|selected_ir|::SelectedInstructionEntry],
+    counts: @mutable [u16],
+    pending: @mutable [u16],
+    cursor: u64
+)
+    requires cursor <= rows.length && rows.length <= pending.length
+    terminates by rows.length - cursor
+{
+    match cursor < rows.length {
+        false -> {},
+        true -> {
+            let row: |selected_ir|::SelectedInstructionEntry = rows[cursor];
+            pending[cursor] = predecessors(rows, cursor, 0u64, 0u16);
+            _ = note_use(counts, row.source_left_vreg);
+            _ = note_use(counts, row.source_right_vreg);
+            _ = note_use(counts, row.source_third_vreg);
+            build_dag(rows, counts, pending, cursor + 1u64)
+        }
+    };
+}
+
+machine last_use(
+    counts: @[u16],
+    register: u16,
+    other: u16,
+    third: u16
+) -> u16 {
+    let twice: u16 = match register == other {
+        true -> 1u16,
+        false -> 0u16
+    };
+    let again: u16 = match register == third {
+        true -> 1u16,
+        false -> 0u16
+    };
+    let score: u16 = match register != 0u16 && (register as u64) < counts.length && counts[register as u64] == 1u16 + twice + again {
+        true -> 1u16,
+        false -> 0u16
+    };
+    score
+}
+
+machine pick(
+    rows: @[|selected_ir|::SelectedInstructionEntry],
+    counts: @[u16],
+    pending: @[u16],
+    cursor: u64,
+    best: u64,
+    score: u16
+) -> u64
+    requires cursor <= rows.length && rows.length <= pending.length
+    terminates by rows.length - cursor
+{
+    let chosen: u64 = match {
+        cursor == rows.length -> best,
+        pending[cursor] != 0u16 -> pick(rows, counts, pending, cursor + 1u64, best, score),
+        _ -> {
+            let row: |selected_ir|::SelectedInstructionEntry = rows[cursor];
+            let left: u16 = row.source_left_vreg;
+            let right: u16 = row.source_right_vreg;
+            let third: u16 = row.source_third_vreg;
+            let first_score: u16 = last_use(counts, left, right, third);
+            let second_score: u16 = match right != left {
+                true -> last_use(counts, right, left, third),
+                false -> 0u16
+            };
+            let third_score: u16 = match third != left && third != right {
+                true -> last_use(counts, third, left, right),
+                false -> 0u16
+            };
+            let candidate: u16 = first_score +| second_score +| third_score;
+            match best == rows.length || candidate > score {
+                true -> pick(rows, counts, pending, cursor + 1u64, cursor, candidate),
+                false -> pick(rows, counts, pending, cursor + 1u64, best, score)
+            }
+        }
+    };
+    chosen
+}
+
+machine release_edges(
+    rows: @[|selected_ir|::SelectedInstructionEntry],
+    pending: @mutable [u16],
+    index: u64,
+    cursor: u64
+)
+    requires index < rows.length && cursor <= rows.length && rows.length <= pending.length
+    terminates by rows.length - cursor
+{
+    match cursor < rows.length {
+        false -> {},
+        true -> {
+            match has_dependency(rows[index], rows[cursor]) {
+                true -> {
+                    pending[cursor] = pending[cursor] -| 1u16;
+                },
+                false -> {}
+            };
+            release_edges(rows, pending, index, cursor + 1u64)
+        }
+    };
+}
+
+machine consume(
+    counts: @mutable [u16],
+    register: u16
+) {
+    match register != 0u16 && (register as u64) < counts.length {
+        true -> {
+            counts[register as u64] = counts[register as u64] -| 1u16;
+        },
+        false -> {}
+    };
+}
+
+machine plan(
+    rows: @[|selected_ir|::SelectedInstructionEntry],
+    counts: @mutable [u16],
+    pending: @mutable [u16],
+    order: @mutable [u16],
+    cursor: u64
+) -> bool8
+    requires cursor <= rows.length && rows.length <= pending.length && rows.length <= order.length && rows.length <= WIDTH
+    terminates by rows.length - cursor
+{
+    let planned: bool8 = match cursor == rows.length {
+        true -> true,
+        false -> {
+            let index: u64 = pick(rows, @counts[..], @pending[..], 0u64, rows.length, 0u16);
+            match index < rows.length {
+                false -> false,
+                true -> {
+                    let row: |selected_ir|::SelectedInstructionEntry = rows[index];
+                    order[cursor] = index as u16;
+                    pending[index] = 65535u16;
+                    consume(counts, row.source_left_vreg);
+                    consume(counts, row.source_right_vreg);
+                    consume(counts, row.source_third_vreg);
+                    release_edges(rows, pending, index, index + 1u64);
+                    plan(rows, counts, pending, order, cursor + 1u64)
+                }
+            }
+        }
+    };
+    planned
+}
+
+// Validate the permutation independently of the ready counts. Every
+// inversion must be free of true, anti and output dependencies.
+machine independent_prefix(
+    rows: @[|selected_ir|::SelectedInstructionEntry],
+    order: @[u16],
+    index: u64,
+    remaining: u64
+) -> bool8
+    requires index < rows.length && remaining <= order.length
+    terminates by remaining
+{
+    let valid: bool8 = match remaining == 0u64 {
+        true -> true,
+        false -> {
+            let earlier: u64 = order[remaining - 1u64] as u64;
+            match earlier < rows.length && earlier != index && (earlier < index || !has_dependency(rows[index], rows[earlier])) {
+                false -> false,
+                true -> independent_prefix(rows, order, index, remaining - 1u64)
+            }
+        }
+    };
+    valid
+}
+
+machine certify(
+    rows: @[|selected_ir|::SelectedInstructionEntry],
+    order: @[u16],
+    remaining: u64
+) -> bool8
+    requires remaining <= rows.length && rows.length <= order.length && rows.length <= WIDTH
+    terminates by remaining
+{
+    let valid: bool8 = match remaining == 0u64 {
+        true -> true,
+        false -> {
+            let index: u64 = order[remaining - 1u64] as u64;
+            match index < rows.length && independent_prefix(rows, order, index, remaining - 1u64) {
+                false -> false,
+                true -> certify(rows, order, remaining - 1u64)
+            }
+        }
+    };
+    valid
+}
+
+// Rotate each permutation cycle with one saved row. Mark visited slots by
+// restoring the identity permutation.
+machine rotate(
+    rows: @mutable [|selected_ir|::SelectedInstructionEntry],
+    order: @mutable [u16],
+    start: u64,
+    cursor: u64,
+    saved: |selected_ir|::SelectedInstructionEntry,
+    remaining: u64
+)
+    requires cursor < rows.length && rows.length <= order.length && rows.length <= WIDTH
+    terminates by remaining
+{
+    let source: u64 = order[cursor] as u64;
+    order[cursor] = cursor as u16;
+    match source == start || source >= rows.length || remaining == 0u64 {
+        true -> {
+            rows[cursor] = saved;
+        },
+        false -> {
+            rows[cursor] = rows[source];
+            rotate(rows, order, start, source, saved, remaining - 1u64)
+        }
+    };
+}
+
+machine commit(
+    rows: @mutable [|selected_ir|::SelectedInstructionEntry],
+    order: @mutable [u16],
+    cursor: u64
+)
+    requires cursor <= rows.length && rows.length <= order.length && rows.length <= WIDTH
+    terminates by rows.length - cursor
+{
+    match cursor < rows.length {
+        false -> {},
+        true -> {
+            let saved: |selected_ir|::SelectedInstructionEntry = rows[cursor];
+            match (order[cursor] as u64) != cursor {
+                true -> rotate(rows, order, cursor, cursor, saved, rows.length),
+                false -> {}
+            };
+            commit(rows, order, cursor + 1u64)
+        }
+    };
+}
+
+public machine schedule(
+    rows: @mutable [|selected_ir|::SelectedInstructionEntry],
+    counts: @mutable [u16],
+    live_out: u16,
+    capacity: u32
+) -> bool8 {
+    mutable order: [u16; 256];
+    mutable pending: [u16; 256];
+    let length: u64 = rows.length;
+    let output: u64 = live_out as u64;
+    let changed: bool8 = match length >= 3u64 && length <= WIDTH && output < counts.length && prepare(@rows[..], counts, @mutable order[..], 0u64) {
+        false -> false,
+        true -> {
+            counts[output] = 0u16;
+            let live: u32 = note_use(counts, live_out);
+            let initial: Cost = Cost { peak: live, broken: 0u32 };
+            let old: Cost = measure(@rows[..], counts, @order[..], length, live, initial);
+            match old.peak > capacity && prepare(@rows[..], counts, @mutable order[..], 0u64) {
+                false -> false,
+                true -> {
+                    counts[output] = 0u16;
+                    _ = note_use(counts, live_out);
+                    build_dag(@rows[..], counts, @mutable pending[..], 0u64);
+                    match plan(@rows[..], counts, @mutable pending[..], @mutable order[..], 0u64) && certify(@rows[..], @order[..], length) {
+                        false -> false,
+                        true -> {
+                            let candidate: Cost = measure(@rows[..], counts, @order[..], length, live, initial);
+                            match candidate.peak < old.peak && candidate.broken <= old.broken {
+                                false -> false,
+                                true -> {
+                                    commit(rows, @mutable order[..], 0u64);
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    changed
+}
+
+machine suffix(
+    rows: @[|selected_ir|::SelectedInstructionEntry],
+    end: u64,
+    bank: u8,
+    remaining: u64
+) -> u64
+    requires end <= rows.length
+    ensures result <= end
+    terminates by remaining
+{
+    let start: u64 = match end > 0u64 && remaining > 0u64 && rows[end - 1u64].register_class == bank && is_schedulable_pure_instruction(rows[end - 1u64]) {
+        false -> end,
+        true -> suffix(rows, end - 1u64, bank, remaining - 1u64)
+    };
+    start
+}
+
+// Return blocks have an exact exit set independent of CFG successors.
+// Keep each window in one register bank so a gain cannot hide spills in
+// the other bank. Floating point and implicit-state operations stay pinned.
+machine schedule_blocks(
+    blocks: @[|selected_ir|::SelectedBlockEntry],
+    terms: @[|selected_ir|::SelectedTerminatorEntry],
+    instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    counts: @mutable [u16],
+    scalar_limit: u32,
+    vector_limit: u32,
+    cursor: u64,
+    end: u64
+)
+    requires cursor <= end && end <=
+    blocks.length && end <= terms.length
+    terminates by end - cursor
+{
+    match cursor < end {
+        false -> {},
+        true -> {
+            let block: |selected_ir|::SelectedBlockEntry = blocks[cursor];
+            let term: |selected_ir|::SelectedTerminatorEntry = terms[cursor];
+            let start: u64 = block.instructions_start;
+            let length: u64 = block.instructions_len;
+            let returns: bool8 = term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE || term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_UNIT;
+            match start <= instructions.length && length <= instructions.length - start && length >= 3u64 && returns && term.high_result_vreg == 0u64
+                    && term.condition_vreg < |selected_ir|::VREG_ID_END {
+                false -> {},
+                true -> {
+                    let bank: u8 = instructions[start + (length - 1u64)].register_class;
+                    let limit: u32 = match bank == |selected_ir|::SEL_REG_CLASS_VEC128 {
+                        true -> vector_limit,
+                        false -> scalar_limit
+                    };
+                    let first: u64 = suffix(@instructions[start..start + length], length, bank, WIDTH);
+                    _ = schedule(@mutable instructions[start + first..start + length], counts, term.condition_vreg as u16, limit);
+                }
+            };
+            schedule_blocks(blocks, terms, instructions, counts, scalar_limit, vector_limit, cursor + 1u64, end)
+        }
+    };
+}
+
+public machine schedule_functions(
+    functions: @[|selected_ir|::SelectedFunctionEntry],
+    blocks: @[|selected_ir|::SelectedBlockEntry],
+    terms: @[|selected_ir|::SelectedTerminatorEntry],
+    instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    counts: @mutable [u16],
+    architecture: u8,
+    remaining: u64
+)
+    requires remaining <= functions.length
+    terminates by remaining
+{
+    match remaining > 0u64 {
+        false -> {},
+        true -> {
+            let function: |selected_ir|::SelectedFunctionEntry = functions[remaining - 1u64];
+            let slot: u64 = function.blocks_start;
+            let extent: u64 = function.blocks_len;
+            match (architecture == |selected_ir|::SEL_ARCH_X86_64 || architecture == |selected_ir|::SEL_ARCH_AARCH64) && !function.assembly_verbatim
+                    && !function.has_secret_registers && slot <= blocks.length && extent <= blocks.length - slot && slot + extent <= terms.length {
+                false -> {},
+                true ->
+                    match architecture == |selected_ir|::SEL_ARCH_X86_64 {
+                        true -> schedule_blocks(blocks, terms, instructions, counts, 14u32, 14u32, slot, slot + extent),
+                        false -> schedule_blocks(blocks, terms, instructions, counts, 28u32, 30u32, slot, slot + extent)
+                    }
+            };
+            schedule_functions(functions, blocks, terms, instructions, counts, architecture, remaining - 1u64)
+        }
+    };
+}

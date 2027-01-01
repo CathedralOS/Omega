@@ -1,3 +1,9 @@
+use {backend_target_aarch64}/model/form_effects.omg as arm;
+use {backend_target_x86_64}/model/form_effects.omg as x86;
+use {backend_target}/target_profile.omg as profile;
+use {backend_calling_conventions}/vocabulary.omg as abi;
+use {compiler_foundation}/language-core/machine/native_arch.omg as arch;
+use {program_entry_contracts}/program_entry.omg as entry_contract;
 use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
 // Native geometry closed-module ownership, obligation fact lookup, runtime
 // index resolution, callable binding/invocation sealing, boundary call-origin
@@ -95,13 +101,6 @@ public data PlanHeaderIdentity [copy] {
     schedule_hash: u64;
     entry_machine: u32;
     function_count: u64;
-}
-
-public data ProgramEntryBinding [copy] {
-    present: bool8;
-    boundary_identifier: u32;
-    entry_machine: u32;
-    source_signature_hash: u64;
 }
 
 public data BoundaryCallRow [copy] {
@@ -998,7 +997,7 @@ public machine validate_qualified_numeric_executions(
 }
 
 machine validate_boundary_calls_loop(
-    program_entry: ProgramEntryBinding,
+    program_entry: |entry_contract|::ProgramEntryBinding,
     installed_providers: @[InstalledProviderRow],
     installed_count: u64,
     calls: @[BoundaryCallRow],
@@ -1022,13 +1021,16 @@ machine validate_boundary_calls_loop(
                 false ->
                     match call_row.origin_kind == CALL_ORIGIN_PROGRAM_ENTRY {
                         true -> {
-                            let boundaries_agree: bool8 = match call_row.is_external_completion {
-                                true -> call_row.origin_boundary_identifier == call_row.boundary_identifier,
-                                false -> true
-                            };
-                            let entry_matches: bool8 = program_entry.present && boundaries_agree && program_entry.boundary_identifier == call_row.boundary_identifier
-                                && program_entry.entry_machine == call_row.expected_callee && program_entry.source_signature_hash == call_row.source_signature_hash
-                                && call_row.callee_is_machine && call_row.actual_callee == call_row.expected_callee;
+                            let entry_matches: bool8 = |entry_contract|::matches_call(
+                                program_entry,
+                                call_row.boundary_identifier,
+                                call_row.is_external_completion,
+                                call_row.origin_boundary_identifier,
+                                call_row.source_signature_hash,
+                                call_row.expected_callee,
+                                call_row.callee_is_machine,
+                                call_row.actual_callee
+                            );
                             match entry_matches {
                                 false -> AUDIT_INVALID_CALL_ORIGIN,
                                 _ -> validate_boundary_calls_loop(program_entry, installed_providers, installed_count, calls, call_count, cursor + 1u64)
@@ -1096,7 +1098,12 @@ public machine validate_boundary_origins(
     profile_realizes_target: bool8,
     has_installation: bool8,
     installation_psi_hash: u64,
-    program_entry: ProgramEntryBinding,
+    plan: |entry_contract|::EntryPlan,
+    schema: @[u8],
+    arrival: @[u8],
+    methods: @[|entry_contract|::ArrivalMethod],
+    parameters: @[|entry_contract|::ReceiverArgument],
+    recipes: @[|entry_contract|::EntryRam],
     installed_providers: @[InstalledProviderRow],
     installed_count: u64,
     calls: @[BoundaryCallRow],
@@ -1104,10 +1111,12 @@ public machine validate_boundary_origins(
 ) -> u8
     requires installed_count <= installed_providers.length && call_count <= calls.length
 {
+    let program_entry: |entry_contract|::ProgramEntryBinding = plan.binding;
     let context_valid: bool8 = profile_matches_native && profile_realizes_target && (!has_target_context || context_psi_hash == target_psi_hash)
         && (!has_installation || installation_psi_hash == target_psi_hash);
-    let outcome: u8 = match context_valid {
-        false -> AUDIT_PROFILE_OR_PSI_MISMATCH,
+    let outcome: u8 = match {
+        !context_valid -> AUDIT_PROFILE_OR_PSI_MISMATCH,
+        !|entry_contract|::valid_plan(plan, target_psi_hash, schema, arrival, methods, parameters, recipes) -> AUDIT_INVALID_CALL_ORIGIN,
         _ -> {
             let effective_installed_count: u64 = match has_installation {
                 true -> installed_count,
@@ -1608,7 +1617,91 @@ machine validate_site_callbacks_loop(
 }
 
 // Exact port of `normalized_foreign.rs::{validate_native_callback_roster, native_callbacks_at}`.
+// Parameters and indirect results survive until the table load. Direct
+// results are written after dispatch and may occupy a scratch register.
+machine uses_scratch(
+    locations: @[|abi|::ValueLocation],
+    results: bool8,
+    bank: u8,
+    number: u8,
+    remaining: u64
+) -> bool8
+    requires remaining <= locations.length
+    terminates by remaining
+{
+    let used: bool8 = match remaining == 0u64 {
+        true -> false,
+        false -> {
+            let location: |abi|::ValueLocation = locations[remaining - 1u64];
+            let direct: |abi|::OptMachineRegister = |abi|::loc_direct_register(location);
+            match ((!results || location.kind == |abi|::LOC_INDIRECT) && direct.some && direct.reg.wire_class == bank && direct.reg.index == number) {
+                true -> true,
+                false -> uses_scratch(locations, results, bank, number, remaining - 1u64)
+            }
+        }
+    };
+    used
+}
+
+public data TableDispatch [copy] {
+    present: bool8;
+    dispatch_only: bool8;
+    architecture: u8;
+    byte_offset: u32;
+}
+
+machine valid_dispatch(
+    dispatch: TableDispatch,
+    operand: @[|abi|::ValueLocation],
+    parameters: @[|abi|::ValueLocation],
+    results: @[|abi|::ValueLocation],
+    callbacks: u64
+) -> bool8 {
+    let valid: bool8 = match {
+        !dispatch.present -> operand.length == 0u64,
+        callbacks != 0u64 || operand.length != 1u64 -> false,
+        operand[0u64].kind != |abi|::LOC_REGISTER || operand[0u64].byte_size != 8u32 || operand[0u64].value_byte_offset != 0u32 -> false,
+        dispatch.architecture == |profile|::ARCH_X86_64 -> {
+            let address: |x86|::TableAddressResult = |x86|::x86_64_table_address(
+                dispatch.present,
+                dispatch.byte_offset,
+                false,
+                uses_scratch(parameters, false, |arch|::REG_CLASS_X86_GPR, 11u8, parameters.length),
+                uses_scratch(results, true, |arch|::REG_CLASS_X86_GPR, 11u8, results.length),
+                true,
+                operand[0u64].register
+            );
+            address.some
+        },
+        dispatch.architecture == |profile|::ARCH_AARCH64 -> {
+            let uses_x16: bool8 = dispatch.dispatch_only && (uses_scratch(parameters, false, |arch|::REG_CLASS_AARCH64_X, 16u8, parameters.length)
+                || uses_scratch(results, true, |arch|::REG_CLASS_AARCH64_X, 16u8, results.length));
+            let uses_x17: bool8 = uses_scratch(parameters, false, |arch|::REG_CLASS_AARCH64_X, 17u8, parameters.length) || uses_scratch(
+                results,
+                true,
+                |arch|::REG_CLASS_AARCH64_X,
+                17u8,
+                results.length
+            );
+            let address: |arm|::TableAddressResult = |arm|::aarch64_table_address(
+                operand[0u64].register,
+                dispatch.byte_offset,
+                dispatch.dispatch_only,
+                uses_x16,
+                uses_x17
+            );
+            address.some
+        },
+        _ -> false
+    };
+    valid
+}
+
 public machine validate_normalized_foreign_callbacks(
+    dispatch: TableDispatch,
+    table_operand: @[|abi|::ValueLocation],
+    parameters: @[|abi|::ValueLocation],
+    results: @[|abi|::ValueLocation],
     callbacks: @[CallbackRosterRow],
     callback_count: u64,
     foreign_calls: @[ForeignCallSiteRow],
@@ -1625,7 +1718,7 @@ public machine validate_normalized_foreign_callbacks(
     requires foreign_count <= foreign_calls.length
     requires materialization_count <= materialization_destinations.length
 {
-    let outcome: u8 = match pointer_bytes > 65535u32 {
+    let outcome: u8 = match pointer_bytes > 65535u32 || !valid_dispatch(dispatch, table_operand, parameters, results, materialization_count) {
         true -> AUDIT_CALLBACK_SHAPE_OR_THUNK_INVALID,
         _ -> {
             let roster_status: u8 = validate_callback_roster_loop(callbacks, callback_count, foreign_calls, foreign_count, 0u64);

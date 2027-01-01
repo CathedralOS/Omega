@@ -230,17 +230,12 @@ public machine aarch64_fixed_vector128_register_view(
 public machine aarch64_preservation_convention_index_for_target(
     target: |target_profile|::NativeTarget
 ) -> OptConventionIndex {
-    let outcome: OptConventionIndex = match |target_profile|::native_target_eq(target, |target_profile|::target_linux_arm64()) {
-        true -> OptConventionIndex { some: true, index: CONV_INDEX_AAPCS64 },
-        false -> {
-            match |target_profile|::native_target_eq(target, |target_profile|::target_macos_arm64()) || |target_profile|::native_target_eq(
-                    target,
-                    |target_profile|::target_windows_arm64()
-                ) {
-                true -> OptConventionIndex { some: true, index: CONV_INDEX_DARWIN_AAPCS64 },
-                false -> OptConventionIndex { some: false, index: 0u64 }
-            }
-        }
+    let outcome: OptConventionIndex = match {
+        target.architecture != |target_profile|::ARCH_AARCH64 -> OptConventionIndex { some: false, index: 0u64 },
+        target.object_format == |target_profile|::FMT_ELF -> OptConventionIndex { some: true, index: CONV_INDEX_AAPCS64 },
+        target.object_format == |target_profile|::FMT_COFF || target.object_format == |target_profile|::FMT_MACHO ->
+            OptConventionIndex { some: true, index: CONV_INDEX_DARWIN_AAPCS64 },
+        _ -> OptConventionIndex { some: false, index: 0u64 }
     };
     outcome
 }
