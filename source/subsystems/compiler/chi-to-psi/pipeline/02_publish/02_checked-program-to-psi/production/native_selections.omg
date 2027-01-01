@@ -9,6 +9,93 @@ use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as wire;
 use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
 use production/storage_types.omg as storage;
+use {compiler_foundation}/native_bindings.omg as native;
+use {psi_publication_records}/machine_provenance.omg as provenance;
+use {psi_publication_records}/published_entry.omg as publication;
+use {psi_publication_records}/metadata_arena.omg;
+use {system}/virtual_memory/dynamic_buffer.omg as buffers;
+use {system}/virtual_memory/virtual_memory.omg as memory;
+
+// Preserve request order separately from the canonical declaration order
+// used by the portable metadata codec. Both borrow the same payload pool.
+public machine publish_exports(
+    rows: @[|native|::Export],
+    pool: @[u8],
+    machine_count: u64,
+    requests: @mutable |buffers|::DynamicBuffer<|native|::Export>,
+    records: @mutable |metadata_arena|::MetadataArena
+) -> bool8
+    reaches |memory|::OsPageMemory
+{
+    |buffers|::clear::<|native|::Export>(requests);
+    |buffers|::clear::<|publication|::ExportedMachine>(@mutable records.exported_machines);
+    |buffers|::clear::<|publication|::ExportedDataObject>(@mutable records.exported_data);
+    |buffers|::clear::<|publication|::ExportedDataRelocation>(@mutable records.relocs);
+    |buffers|::clear::<u8>(@mutable records.pool);
+    let accepted: bool8 = match {
+        rows.length == 0 -> pool.length == 0,
+        pool.length > 4294967295u64 || !|buffers|::extend_bytes_in_place(@mutable records.pool, pool) -> false,
+        !project(rows, pool, machine_count, records, 0) -> false,
+        _ -> |buffers|::extend_from_slice_in_place::<|native|::Export>(requests, rows)
+    };
+    accepted
+}
+
+machine span(
+    range: |native|::Span
+) -> |provenance|::TextSpan
+    requires range.start <= range.end && range.end <= 4294967295u64
+{
+    |provenance|::TextSpan {
+        start: range.start as u32,
+        len: (range.end -| range.start) as u32
+    }
+}
+
+machine project(
+    rows: @[|native|::Export],
+    pool: @[u8],
+    machine_count: u64,
+    records: @mutable |metadata_arena|::MetadataArena,
+    index: u64
+) -> bool8
+    reaches |memory|::OsPageMemory
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    let ok: bool8 = match index == rows.length {
+        true -> true,
+        false -> {
+            let row: |native|::Export = rows[index];
+            let recorded: bool8 = match {
+                pool.length > 4294967295u64 || !|native|::valid_export_ranges(row, pool.length) || row.machine_id > machine_count -> false,
+                row.machine_id != 0 ->
+                    row.initializer.start == row.initializer.end && row.alignment == 0 && |buffers|::push_in_place::<|publication|::ExportedMachine>(
+                        @mutable records.exported_machines,
+                        |publication|::ExportedMachine {
+                            target: span(row.target),
+                            declaration_path: span(row.declaration),
+                            machine: row.machine_id
+                        }
+                    ),
+                row.initializer.start >= row.initializer.end || row.initializer.end > pool.length || row.alignment == 0 -> false,
+                _ ->
+                    |buffers|::push_in_place::<|publication|::ExportedDataObject>(
+                        @mutable records.exported_data,
+                        |publication|::ExportedDataObject {
+                            target: span(row.target),
+                            declaration_path: span(row.declaration),
+                            bytes: span(row.initializer),
+                            align: row.alignment,
+                            ..
+                        }
+                    )
+            };
+            recorded && project(rows, pool, machine_count, records, index + 1)
+        }
+    };
+    ok
+}
 
 public data Locator [copy] {
     case Invalid;

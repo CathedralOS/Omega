@@ -10,6 +10,7 @@ use {build_inputs}/dependency_graph.omg as graph;
 use {build_entry}/activation/returned_providers.omg as providers;
 use {build_entry}/activation/returned_native.omg as native;
 use {build_entry}/host/native/native_requests.omg;
+use {compiler_source_to_chi}/driver/compile_product/native_exports.omg;
 use {build_entry}/product/product_imports.omg as deferred;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {backend_target}/target_profile.omg as targets;
@@ -77,6 +78,8 @@ public data ChildProvider [copy] {
 }
 
 public data ChildNative [copy] {
+    exporting: bool8;
+    section_span: |views|::FieldSpan;
     package_key: |provenance|::PackageKeyIdentity;
     file: File;
     trait_name: |views|::FieldSpan;
@@ -1417,6 +1420,92 @@ public machine capture_root_applied_providers(
     }
 }
 
+// Exports retain their source paths during Build execution. Reserve each
+// local page once, without synthesizing a ProgramEntry import occurrence.
+public machine capture_export_imports(
+    retained: @Retained,
+    first: u64,
+    output: @mutable |authored|::EntryImports
+) -> bool8 {
+    |authored|::reset(output);
+    let rows: @[ChildNative] = |dynamic_buffer|::as_slice::<ChildNative>(@retained.natives);
+    first <= rows.length && collect(retained, rows, output, first)
+
+    machine collect(
+        retained: @Retained,
+        rows: @[ChildNative],
+        output: @mutable |authored|::EntryImports,
+        index: u64
+    ) -> bool8
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match {
+            index == rows.length -> output.local_count != 0,
+            !rows[index].exporting -> collect(retained, rows, output, index + 1),
+            !(rows[index].file.owner in Owner::Local) -> false,
+            _ -> {
+                let path: @[u8] = span_bytes(retained, rows[index].file.path);
+                match path.length > 4 {
+                    false -> false,
+                    true -> {
+                        let slot: u64 = |authored|::enqueue_local(@path[..path.length - 4], output);
+                        slot < output.local_count && collect(retained, rows, output, index + 1)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// The Build source-entry convention assigns unqualified Product declarations
+// to main.omg. Qualified declarations still require their exact import.
+machine export_operand(
+    inputs: @|sources|::Workspace,
+    pool: @[u8],
+    additional: @|packed|::Block,
+    restored: @mutable |syntax|::ParsedText,
+    roots: @|parser|::ParsedRootItems,
+    source_id: u64,
+    operand: |types|::ProductOperand,
+    names: @|retained_inputs|::CompanionNames,
+    retained: @mutable Retained,
+    output: @mutable Operand
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let result: bool8 = match {
+        operand.applied || source_id >= inputs.retained || source_id >= inputs.files.length -> false,
+        _ -> {
+            let source: |custody|::TextSpan = inputs.files[source_id].source;
+            match {
+                source.start > pool.length || source.len > pool.length - source.start -> false,
+                _ -> {
+                    let bytes: @[u8] = @pool[source.start..source.start + source.len];
+                    let name: @[u8] = |deferred|::text(bytes, |deferred|::spelling(bytes, operand, names));
+                    match {
+                        name.length == 0 -> false,
+                        find_double_colon(name, 0) != name.length ->
+                            resolve_operand_path_with_additional(inputs, pool, additional, restored, roots, source_id, operand, names, retained, output),
+                        _ -> {
+                            let path: |views|::FieldSpan = store_text(retained, "main.omg");
+                            let member: |views|::FieldSpan = store_text(retained, name);
+                            $output = Operand {
+                                file: File { owner: Owner::Local, path: path },
+                                member: member,
+                                ..
+                            };
+                            span_ok(retained, path) && span_ok(retained, member)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    result
+}
+
 public machine capture_root_natives(
     package_key: |provenance|::PackageKeyIdentity,
     target_profile: u8,
@@ -1500,6 +1589,66 @@ machine capture_natives(
                     ),
                 false -> {
                     match row.locator {
+                        |native_requests|::Locator::Export { value, end } -> {
+                            mutable declaration: Operand;
+                            let source_id: u64 = row.declaration.operand.source_span.source_id as u64;
+                            match {
+                                end > executed.pool.used || executed.pool.used > executed_pool.length || value.symbol.len == 0 -> false,
+                                !export_operand(inputs, inputs_pool, additional, restored, root_parsed, source_id, row.declaration.operand.subject, executed_names, retained, @mutable declaration) ->
+                                    false,
+                                declaration.arg_count != 0 || declaration.member.length == 0 -> false,
+                                _ -> {
+                                    let pool: @[u8] = @executed_pool[..end];
+                                    let symbol: |views|::FieldSpan = copy_locator_part(pool, value.symbol.offset, value.symbol.len, retained);
+                                    match !span_ok(retained, symbol) {
+                                        true -> false,
+                                        false -> {
+                                            let version: |views|::FieldSpan = copy_locator_part(pool, value.version.offset, value.version.len, retained);
+                                            match !span_ok(retained, version) {
+                                                true -> false,
+                                                false -> {
+                                                    let section: |views|::FieldSpan = copy_locator_part(pool, value.section.offset, value.section.len, retained);
+                                                    let export: ChildNative = ChildNative {
+                                                        exporting: true,
+                                                        package_key: package_key,
+                                                        file: declaration.file,
+                                                        member_name: declaration.member,
+                                                        target: row.target,
+                                                        ordinal: value.ordinal,
+                                                        symbol_span: symbol,
+                                                        version_span: version,
+                                                        section_span: section,
+                                                        ..
+                                                    };
+                                                    match span_ok(retained, section) && |dynamic_buffer|::push_in_place::<ChildNative>(
+                                                            @mutable retained.natives,
+                                                            export
+                                                        ) {
+                                                        false -> false,
+                                                        true ->
+                                                            capture_natives(
+                                                                package_key,
+                                                                catalog_target,
+                                                                inputs,
+                                                                inputs_pool,
+                                                                additional,
+                                                                restored,
+                                                                root_parsed,
+                                                                executed,
+                                                                executed_names,
+                                                                executed_rows,
+                                                                executed_pool,
+                                                                retained,
+                                                                row_index + 1
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
                         |native_requests|::Locator::Import { value } -> {
                             match executed.pool.used > executed_pool.length {
                                 true -> false,
@@ -1565,6 +1714,8 @@ machine capture_natives(
                                                             match |dynamic_buffer|::push_in_place::<ChildNative>(
                                                                     @mutable retained.natives,
                                                                     ChildNative {
+                                                                        exporting: false,
+                                                                        section_span: |views|::FieldSpan { .. },
                                                                         package_key: package_key,
                                                                         file: declaration.file,
                                                                         trait_name: trait_span,
@@ -1669,6 +1820,8 @@ machine capture_natives(
                                                             match |dynamic_buffer|::push_in_place::<ChildNative>(
                                                                     @mutable retained.natives,
                                                                     ChildNative {
+                                                                        exporting: false,
+                                                                        section_span: |views|::FieldSpan { .. },
                                                                         package_key: package_key,
                                                                         file: declaration.file,
                                                                         trait_name: trait_span,
@@ -2053,6 +2206,70 @@ public const BIND_ERR_PROVIDER_SUBJECT: u8 = 2u8;
 // Request the bodies of every target-selected child provider conformance whose
 // subject and provider pages are loaded, so deferred dependency packages only
 // resolve, type, prepare, and lower the providers selected for this target.
+machine request_body(
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+    slot: u64
+) {
+    |symbols|::call_demanded_set(resolved, slot, false);
+    match |symbols|::machine_bodies_get(resolved, slot) in |symbols|::MachineBody::Deferred {
+        true -> {
+            |symbols|::machine_bodies_set(resolved, slot, |symbols|::MachineBody::Requested);
+            resolved.outstanding_bodies = resolved.outstanding_bodies +| 1u64;
+        },
+        false -> {}
+    };
+}
+
+// Export operands are Build roots even when no Product machine calls them.
+public machine request_exports(
+    retained: @Retained,
+    pages: |sources|::ProductView,
+    packages: @|packages|::ClosureBuffers,
+    additional: @[|resolution|::ResolvedPage],
+    pool: @[u8],
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable
+) -> bool8 {
+    let rows: @[ChildNative] = |dynamic_buffer|::as_slice::<ChildNative>(@retained.natives);
+    visit(retained, rows, pages, packages, additional, pool, resolved, 0)
+
+    machine visit(
+        retained: @Retained,
+        rows: @[ChildNative],
+        pages: |sources|::ProductView,
+        packages: @|packages|::ClosureBuffers,
+        additional: @[|resolution|::ResolvedPage],
+        pool: @[u8],
+        resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+        index: u64
+    ) -> bool8
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        let ok: bool8 = match {
+            index == rows.length -> true,
+            !rows[index].exporting -> visit(retained, rows, pages, packages, additional, pool, resolved, index + 1),
+            _ -> {
+                let row: ChildNative = rows[index];
+                let limit: u64 = total_pages(pages);
+                let page: u64 = operand_page(pages, packages, pool, limit, retained, row.package_key, row.file);
+                let name: @[u8] = span_bytes(retained, row.member_name);
+                let function: u32 = lookup_root_symbol(pages, additional, limit, page, resolved, name, |symbols|::KIND_MACHINE);
+                let slot: u64 = (function as u64) -| 1;
+                let requested: bool8 = match {
+                    function == 0 -> lookup_root_symbol(pages, additional, limit, page, resolved, name, |symbols|::KIND_CONSTANT) != 0,
+                    slot >= resolved.machine_bodies.length -> false,
+                    _ -> {
+                        request_body(resolved, slot);
+                        true
+                    }
+                };
+                requested && visit(retained, rows, pages, packages, additional, pool, resolved, index + 1)
+            }
+        };
+        ok
+    }
+}
+
 public machine request_providers(
     retained: @Retained,
     pages: |sources|::ProductView,
@@ -2127,14 +2344,7 @@ public machine request_providers(
             _ -> {
                 match |symbols|::symbol_kind_get(resolved, slot) == |symbols|::KIND_MACHINE {
                     true -> {
-                        |symbols|::call_demanded_set(resolved, slot, false);
-                        match |symbols|::machine_bodies_get(resolved, slot) in |symbols|::MachineBody::Deferred {
-                            true -> {
-                                |symbols|::machine_bodies_set(resolved, slot, |symbols|::MachineBody::Requested);
-                                resolved.outstanding_bodies = resolved.outstanding_bodies +| 1u64;
-                            },
-                            false -> {}
-                        };
+                        request_body(resolved, slot);
                     },
                     false -> {}
                 };
@@ -5266,7 +5476,9 @@ public machine bind_status_with_prepared(
     typed: @|types|::TypedSyntaxSideTable,
     prepared: @|prepared_table|::PreparedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram
-) -> u8 {
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
     let provider_rows: @[ChildProvider] = |dynamic_buffer|::as_slice::<ChildProvider>(@retained.providers);
     let native_rows: @[ChildNative] = |dynamic_buffer|::as_slice::<ChildNative>(@retained.natives);
     let outcome: u8 = match {
@@ -5289,7 +5501,7 @@ public machine bind_status_with_prepared(
             );
             match prov == BIND_OK {
                 false -> prov,
-                true -> bind_natives(retained, native_rows, pages, packages_bufs, additional_bindings, product_pool, resolved, program, 0u64)
+                true -> bind_natives(retained, native_rows, pages, packages_bufs, additional_bindings, product_pool, resolved, typed, prepared, program, 0u64)
             }
         }
     };
@@ -5306,7 +5518,9 @@ public machine bind_with_prepared(
     typed: @|types|::TypedSyntaxSideTable,
     prepared: @|prepared_table|::PreparedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram
-) -> bool8 {
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
     bind_status_with_prepared(retained, pages, packages_bufs, additional_bindings, product_pool, resolved, typed, prepared, program) == BIND_OK
 }
 
@@ -5372,9 +5586,12 @@ machine bind_natives(
     additional_bindings: @[|resolution|::ResolvedPage],
     product_pool: @[u8],
     resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    prepared: @|prepared_table|::PreparedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram,
     row_index: u64
 ) -> u8
+    reaches |virtual_memory|::OsPageMemory
     requires row_index <= native_rows.length
     terminates by native_rows.length - row_index
 {
@@ -5384,9 +5601,47 @@ machine bind_natives(
             let limit: u64 = total_pages(pages);
             let row: ChildNative = native_rows[row_index];
             let file_page: u64 = operand_page(pages, package_buffers, @product_pool[..], limit, retained, row.package_key, row.file);
-            match file_page >= limit {
-                true -> bind_natives(retained, native_rows, pages, package_buffers, additional_bindings, product_pool, resolved, program, row_index + 1u64),
-                false -> {
+            match {
+                row.exporting && file_page >= limit -> BIND_ERR_NATIVE_SYMBOL,
+                row.exporting -> {
+                    let name: @[u8] = span_bytes(retained, row.member_name);
+                    let function: u32 = lookup_root_symbol(pages, additional_bindings, limit, file_page, resolved, name, |symbols|::KIND_MACHINE);
+                    let constant: u32 = lookup_root_symbol(pages, additional_bindings, limit, file_page, resolved, name, |symbols|::KIND_CONSTANT);
+                    match {
+                        (function == 0) == (constant == 0) -> BIND_ERR_NATIVE_SYMBOL,
+                        row.ordinal != 0 || !|native_exports|::bind(resolved, typed, prepared, program, row.target, function, constant, name, span_bytes(retained, row.symbol_span), span_bytes(retained, row.version_span), span_bytes(retained, row.section_span)) ->
+                            BIND_ERR_NATIVE_RECORD,
+                        _ ->
+                            bind_natives(
+                                retained,
+                                native_rows,
+                                pages,
+                                package_buffers,
+                                additional_bindings,
+                                product_pool,
+                                resolved,
+                                typed,
+                                prepared,
+                                program,
+                                row_index + 1
+                            )
+                    }
+                },
+                file_page >= limit ->
+                    bind_natives(
+                        retained,
+                        native_rows,
+                        pages,
+                        package_buffers,
+                        additional_bindings,
+                        product_pool,
+                        resolved,
+                        typed,
+                        prepared,
+                        program,
+                        row_index + 1u64
+                    ),
+                _ -> {
                     let trait_symbol: u32 = lookup_root_symbol(
                         pages,
                         additional_bindings,
@@ -5437,6 +5692,8 @@ machine bind_natives(
                                         additional_bindings,
                                         product_pool,
                                         resolved,
+                                        typed,
+                                        prepared,
                                         program,
                                         row_index + 1u64
                                     ),

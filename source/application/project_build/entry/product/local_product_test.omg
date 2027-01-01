@@ -17,6 +17,9 @@ use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {build_evaluation_activation}/project_and_providers.omg as role;
 use activation/receiver_inputs.omg as receiver;
 use activation/returned_product.omg as product;
+use activation/returned_native.omg;
+use host/native/native_requests.omg;
+use {build_host_native_bindings}/locator_decoder.omg as decoder;
 use activation/returned_settings.omg;
 use product/local_product.omg as local;
 use product/declarations/provider_declarations.omg as declarations;
@@ -507,6 +510,61 @@ public machine test_local_application_admits_authenticated_native_bindings_and_r
         @mutable policy_buffers,
         @mutable selected
     ) in |local|::Admission::UnsupportedProofLimit);
+    // Keep the activation and native ticket. Only SharedLibrary can
+    // replace the executable binding with an ELF export.
+    let library: |receiver|::Invocation = |receiver|::Invocation::Completed {
+        receiver_type: 12,
+        root_id: 41,
+        proof: 64,
+        destination: |product|::Destination::Named { variant: |role|::PRODUCT_VARIANT_SHARED_LIBRARY, length: 4 },
+        optimizations: |build_settings|::default_evaluated_optimizations(),
+        tests_disabled: true,
+        settings: |returned_settings|::Settings { application_intent: 1, subsystem: 3, .. }
+    };
+    |dynamic_buffer|::clear::<u8>(@mutable storage.session_buffers.returned_native.pool_bytes);
+    |fixture|::check(|dynamic_buffer|::extend_bytes_in_place(@mutable storage.session_buffers.returned_native.pool_bytes, "api"));
+    storage.session.native.pool.used = 3;
+    |fixture|::check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|returned_native|::Binding>(@mutable storage.session_buffers.returned_native.rows, 1));
+    let bindings: @mutable [|returned_native|::Binding] = |returned_native|::rows_mut_slice(@mutable storage.session_buffers.returned_native);
+    |fixture|::check(bindings.length != 0);
+    bindings[0] = |returned_native|::Binding {
+        target: |catalog|::TARGET_LINUX_X86_64,
+        locator: |native_requests|::Locator::Export {
+            value: |decoder|::DecodedExportLocator {
+                status: |decoder|::LOC_OK,
+                export_kind: |decoder|::EXPORT_ELF_VERSIONED,
+                symbol: |decoder|::LocatorSpan { offset: 0, len: 3 },
+                ..
+            },
+            end: 3
+        },
+        ..
+    };
+    |fixture|::check(|local|::admit(
+        app_result,
+        @storage.session,
+        @mutable storage.session_buffers,
+        "demo",
+        @storage.companion,
+        |targets|::PROFILE_LINUX_X64,
+        @mutable policy,
+        @mutable policy_buffers,
+        @mutable selected
+    ) in |local|::Admission::UnsupportedRequests);
+    storage.session.host.roots.committed = 0;
+    storage.session.host.roots.issued = 2;
+    storage.session.host.roots.consumed = 2;
+    |fixture|::check(|local|::admit(
+        library,
+        @storage.session,
+        @mutable storage.session_buffers,
+        "demo",
+        @storage.companion,
+        |targets|::PROFILE_LINUX_X64,
+        @mutable policy,
+        @mutable policy_buffers,
+        @mutable selected
+    ) in |local|::Admission::Accepted);
     |providers|::release_buffers(move policy_buffers);
 }
 

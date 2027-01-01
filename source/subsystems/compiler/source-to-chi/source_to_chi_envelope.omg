@@ -6248,6 +6248,45 @@ public machine publish_checked_cli_application(
     outcome
 }
 
+public machine shared_entry(
+    program: @|lowered_program|::LoweredProgram
+) -> u64 {
+    |stage07_canonical|::shared_entry(program)
+}
+
+public machine stage_checked_library(
+    expected: u64,
+    target: u8,
+    workspace: @Stage06Workspace,
+    publication: @mutable ApplicationPublicationWorkspace
+) -> ApplicationPublication
+    reaches |vmem|::OsPageMemory
+    crashes? Trap
+{
+    let entries: [|tests|::Entry; 0] = [];
+    publication.preflight = direct_application(0, @entries[..], @workspace.parsed.roots, workspace, 0);
+    let outcome: ApplicationPublication = match {
+        target == 0 || !(publication.preflight in ApplicationPreflight::Ready) -> ApplicationPublication { .. },
+        _ -> {
+            let custody: |stage07_canonical|::CanonicalPublicationCustody = application_custody(@workspace.lowered, target);
+            let staged: |stage07_canonical|::CanonicalPsiPublishResult = |stage07_canonical|::stage_library(
+                @workspace.lowered,
+                @workspace.verdict,
+                @custody,
+                expected,
+                product_columns(workspace),
+                @mutable publication.publication
+            );
+            ApplicationPublication {
+                ok: staged.ok && staged.entry_machine_id == expected,
+                entry_machine_id: staged.entry_machine_id,
+                ..
+            }
+        }
+    };
+    outcome
+}
+
 public machine stage_checked_application(
     entry_name: @[u8],
     target: u8,

@@ -333,6 +333,8 @@ machine finish_provider_bodies(
 {
     let outcome: ProductPass = match {
         !(result in |resolver|::ModuleResult::Complete) -> resolved_pass(result),
+        retained_children.natives.length != 0 && !|child_selections|::request_exports(retained_children, |build_sources|::product_view(inputs, @scratch.sources), package_buffers, |vm_pages|::as_slice::<|resolver|::ResolvedPage>(@$additional_bindings), product_pool, resolved) ->
+            provider_failure(resolved),
         retained_children.providers.length != 0 && !|child_selections|::request_providers(retained_children, |build_sources|::product_view(inputs, @scratch.sources), package_buffers, |vm_pages|::as_slice::<|resolver|::ResolvedPage>(@$additional_bindings), product_pool, resolved) ->
             provider_failure(resolved),
         _ -> {

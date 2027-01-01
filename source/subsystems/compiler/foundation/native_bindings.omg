@@ -17,8 +17,35 @@ public data Locator [copy] {
     case Invalid;
 }
 
+// Spans index the selection owner's pool. A machine has no initializer;
+// a data object has no machine ID. Application publication preserves checked machine IDs.
+public data Export [copy] {
+    target: Span;
+    declaration: Span;
+    symbol: Span;
+    version: Span;
+    section: Span;
+    initializer: Span;
+    alignment: u64;
+
+    machine_id: u64;
+}
+
+public machine valid_export_ranges(
+    row: Export,
+    size: u64
+) -> bool8
+    ensures !result
+        || (row.declaration.start < row.declaration.end && row.declaration.end <= size && row.target.start < row.target.end && row.target.end <= size && row.symbol.start < row.symbol.end && row.symbol.end <= size && row.section.start <= row.section.end && row.section.end <= size && row.initializer.start <= row.initializer.end && row.initializer.end <= size)
+{
+    row.target.start < row.target.end && row.target.end <= size && row.declaration.start < row.declaration.end && row.declaration.end <= size
+        && row.symbol.start < row.symbol.end && row.symbol.end <= size && row.version.start <= row.version.end && row.version.end <= size && row.section.start <= row.section.end
+        && row.section.end <= size && row.initializer.start <= row.initializer.end && row.initializer.end <= size
+}
+
 // The publisher has already resolved a concrete boundary application.
 // Like recovered bindings, these rows borrow the owner's locator bytes.
+
 public data Published [copy] {
     boundary_id: u64;
     target: u8;

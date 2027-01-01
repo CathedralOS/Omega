@@ -1,0 +1,127 @@
+use {compiler_foundation}/semantic-records/storage/record_layouts.omg as layouts;
+
+// The layout owner supplies logical bit positions. Convert to physical byte
+// offsets only here. Occupancy is independent of the bits written, so even
+// overlapping zero-valued fragments are rejected.
+public data Scalar [copy] {
+    raw: u64;
+    width: u64;
+}
+
+public machine write_field(
+    placements: @[|layouts|::Placement],
+    little_endian: bool8,
+    value: Scalar,
+    bytes: @mutable [u8],
+    occupied: @mutable [u8]
+) -> bool8 {
+    transition {
+        occupied.length != bytes.length || placements.length == 0 || value.width == 0 || value.width > 64 -> false,
+        _ -> write_placements(placements, little_endian, value, bytes, occupied, 0, 0)
+    }
+}
+
+machine write_placements(
+    placements: @[|layouts|::Placement],
+    little_endian: bool8,
+    value: Scalar,
+    bytes: @mutable [u8],
+    occupied: @mutable [u8],
+    index: u64,
+    next_source: u64
+) -> bool8
+    requires index <= placements.length
+    terminates by placements.length - index
+{
+    let outcome: bool8 = match index == placements.length {
+        true -> next_source == value.width,
+        false ->
+            match placements[index] {
+                |layouts|::Placement::Direct { byte_offset } ->
+                    placements.length == 1 && write_piece(bytes, occupied, value, little_endian, byte_offset, value.width, 0, 0, value.width),
+                |layouts|::Placement::Bits { container, container_width, destination_lsb, source_lsb, width } ->
+                    match source_lsb == next_source && write_piece(
+                            bytes,
+                            occupied,
+                            value,
+                            little_endian,
+                            container,
+                            container_width,
+                            destination_lsb,
+                            source_lsb,
+                            width
+                        ) {
+                        false -> false,
+                        true -> write_placements(placements, little_endian, value, bytes, occupied, index + 1, source_lsb +| width)
+                    }
+            }
+    };
+    outcome
+}
+
+machine write_piece(
+    bytes: @mutable [u8],
+    occupied: @mutable [u8],
+    value: Scalar,
+    little_endian: bool8,
+    container: u64,
+    container_width: u64,
+    destination: u64,
+    source: u64,
+    width: u64
+) -> bool8 {
+    let size: u64 = container_width / 8;
+    transition {
+        size == 0 || container_width % 8 != 0 || width == 0 -> false,
+        container > bytes.length || size > bytes.length - container -> false,
+        destination > container_width || width > container_width - destination -> false,
+        source > value.width || width > value.width - source -> false,
+        _ -> write_bytes(bytes, occupied, value.raw, little_endian, container, size, destination, source, width)
+    }
+}
+
+machine write_bytes(
+    bytes: @mutable [u8],
+    occupied: @mutable [u8],
+    raw: u64,
+    little_endian: bool8,
+    container: u64,
+    size: u64,
+    destination: u64,
+    source: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let logical: u64 = destination / 8;
+    let shift: u64 = destination % 8;
+    let room: u64 = 8 -| shift;
+    let width: u64 = match remaining < room {
+        true -> remaining,
+        false -> room
+    };
+    let physical: u64 = match little_endian {
+        true -> logical,
+        false -> size -| logical -| 1
+    };
+    let offset: u64 = container +| physical;
+    let outcome: bool8 = match {
+        remaining == 0 -> true,
+        width == 0 || width > remaining || width > 8 || source >= 64 || shift >= 8 -> false,
+        logical >= size || offset >= bytes.length || offset >= occupied.length -> false,
+        _ -> {
+            let low_mask: u64 = (1u64 << (width as u32)) -| 1u64;
+            let mask: u8 = ((low_mask << (shift as u32)) & 255u64) as u8;
+            match (occupied[offset] & mask) != 0 {
+                true -> false,
+                false -> {
+                    let payload: u8 = ((((raw >>(source as u32)) & 255u64) << (shift as u32)) & 255u64) as u8;
+                    occupied[offset] = occupied[offset] | mask;
+                    bytes[offset] = bytes[offset] | (payload & mask);
+                    write_bytes(bytes, occupied, raw, little_endian, container, size, destination +| width, source +| width, remaining - width)
+                }
+            }
+        }
+    };
+    outcome
+}

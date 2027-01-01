@@ -568,20 +568,17 @@ public machine write_owners(
         !collect_policies(@interfaces.calling, calling, metadata, interfaces.calling.request_count) -> false,
         _ -> {
             mutable calling_locations: [|publication|::CallingLocationRow; 0] = [];
-            mutable exported_data: [|publication|::ExportedDataObject; 0] = [];
-            mutable exported_machines: [|publication|::ExportedMachine; 0] = [];
-            mutable relocs: [|publication|::ExportedDataRelocation; 0] = [];
-            mutable pool: [u8; 0] = [];
+
             mutable location_order: [u64; 0] = [];
             |publication|::pub_canonicalize_slices(
                 @mutable metadata.header,
                 @mutable metadata.entry_custody[..],
                 @mutable metadata.calling_custody[..],
                 @mutable calling_locations[..],
-                @mutable exported_data[..],
-                @mutable exported_machines[..],
-                @mutable relocs[..],
-                @pool[..],
+                @mutable metadata.exported_data[..],
+                @mutable metadata.exported_machines[..],
+                @mutable metadata.relocs[..],
+                @metadata.pool[..],
                 @mutable location_order[..]
             );
             true

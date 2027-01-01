@@ -8,6 +8,7 @@
 // sets and service closures use contiguous ranges in their own columns.
 use {compiler_foundation}/semantic-records/storage/record_layouts.omg;
 use lowered_types.omg;
+use {compiler_foundation}/native_bindings.omg as native;
 use {omega}/language/core/collections/slice.omg as slice_operations;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
@@ -2766,6 +2767,8 @@ public data LoweredProgram [linear] {
     boundary_provider_selections: |dynamic_buffer|::DynamicBuffer<BoundaryProviderSelection>;
     boundary_provider_selection_count: u64;
     native_bindings: |dynamic_buffer|::DynamicBuffer<NativeBinding>;
+    native_exports: |dynamic_buffer|::DynamicBuffer<|native|::Export>;
+    native_export_bytes: |dynamic_buffer|::DynamicBuffer<u8>;
     native_binding_count: u64;
     native_binding_bytes: |dynamic_buffer|::DynamicBuffer<u8>;
     native_binding_bytes_used: u64;
@@ -3514,7 +3517,7 @@ data LoweredBuffersC [linear] {
     quad0: BufferQuad<PredicateSummary, PredicateElementConjunct, ResultUpperBound, ResultSumBound>;
     quad1: BufferQuad<ResultBoolGuard, ResultLowerBound, BoundaryResultRange, RankingComponent>;
     quad2: BufferQuad<FieldPath, RecordCandidate, LoweredMachine, u64>;
-    clauses: BufferPair<TraitCrashTemplate, OrderArm>;
+    clauses: BufferQuad<TraitCrashTemplate, OrderArm, |native|::Export, u8>;
     payloads: BufferQuad<u64, u32, EmbedMonomial, EmbedMonomial>;
 }
 
@@ -3543,17 +3546,17 @@ machine allocate_lowered_buffers_c(
                     LoweredBuffersCOutcome::Failed
                 },
                 BufferQuadOutcome::Ok { quad as quad2 } ->
-                    match allocate_buffer_pair::<TraitCrashTemplate,
-                OrderArm>() {
-                    BufferPairOutcome::Failed -> {
+                    match allocate_buffer_quad::<TraitCrashTemplate,
+                OrderArm, |native|::Export, u8>() {
+                    BufferQuadOutcome::Failed -> {
                         release_buffer_quad::<FieldPath, RecordCandidate, LoweredMachine, u64>(move quad2);
                         release_buffer_quad::<ResultBoolGuard, ResultLowerBound, BoundaryResultRange, RankingComponent>(move quad1);
                         release_buffer_quad::<PredicateSummary, PredicateElementConjunct, ResultUpperBound, ResultSumBound>(move quad0);
                         LoweredBuffersCOutcome::Failed
                     },
-                    BufferPairOutcome::Ok { pair as clauses } -> match allocate_buffer_quad::<u64, u32, EmbedMonomial, EmbedMonomial>() {
+                    BufferQuadOutcome::Ok { quad as clauses } -> match allocate_buffer_quad::<u64, u32, EmbedMonomial, EmbedMonomial>() {
                         BufferQuadOutcome::Failed -> {
-                            release_buffer_pair::<TraitCrashTemplate, OrderArm>(move clauses);
+                            release_buffer_quad::<TraitCrashTemplate, OrderArm, |native|::Export, u8>(move clauses);
                             release_buffer_quad::<FieldPath, RecordCandidate, LoweredMachine, u64>(move quad2);
                             release_buffer_quad::<ResultBoolGuard, ResultLowerBound, BoundaryResultRange, RankingComponent>(move quad1);
                             release_buffer_quad::<PredicateSummary, PredicateElementConjunct, ResultUpperBound, ResultSumBound>(move quad0);
@@ -3584,7 +3587,7 @@ machine release_lowered_buffers_c(
 {
     let { quad0, quad1, quad2, clauses, payloads } = move group;
     release_buffer_quad::<u64, u32, EmbedMonomial, EmbedMonomial>(move payloads);
-    release_buffer_pair::<TraitCrashTemplate, OrderArm>(move clauses);
+    release_buffer_quad::<TraitCrashTemplate, OrderArm, |native|::Export, u8>(move clauses);
     release_buffer_quad::<FieldPath, RecordCandidate, LoweredMachine, u64>(move quad2);
     release_buffer_quad::<ResultBoolGuard, ResultLowerBound, BoundaryResultRange, RankingComponent>(move quad1);
     release_buffer_quad::<PredicateSummary, PredicateElementConjunct, ResultUpperBound, ResultSumBound>(move quad0);
@@ -3926,7 +3929,12 @@ public machine lowered_program_create(
                                                                                         clauses,
                                                                                         payloads
                                                                                     } = move buffers_c;
-                                                                                    let { first as trait_crash_templates, second as order_arms } = move clauses;
+                                                                                    let {
+                                                                                        first as trait_crash_templates,
+                                                                                        second as order_arms,
+                                                                                        third as native_exports,
+                                                                                        fourth as native_export_bytes
+                                                                                    } = move clauses;
                                                                                     let {
                                                                                         first as service_closure_symbols,
                                                                                         second as result_case_variants,
@@ -4016,6 +4024,8 @@ public machine lowered_program_create(
                                                                                             order_arms: move order_arms,
                                                                                             case_type_equations: move case_type_equations,
                                                                                             boundary_provider_selections: move boundary_provider_selections,
+                                                                                            native_exports: move native_exports,
+                                                                                            native_export_bytes: move native_export_bytes,
                                                                                             native_bindings: move native_bindings,
                                                                                             native_binding_bytes: move native_binding_bytes,
                                                                                             callback_delegations: move callback_delegations,
@@ -4123,6 +4133,8 @@ public machine lowered_program_release(
         order_arms,
         case_type_equations,
         boundary_provider_selections,
+        native_exports,
+        native_export_bytes,
         native_bindings,
         native_binding_bytes,
         callback_delegations,
@@ -4233,6 +4245,8 @@ public machine lowered_program_release(
     |dynamic_buffer|::release::<LoweredKernelAssumption>(move kernel_assumptions);
     |dynamic_buffer|::release::<LoweredCallbackDelegation>(move callback_delegations);
     |dynamic_buffer|::release::<u8>(move native_binding_bytes);
+    |dynamic_buffer|::release::<|native|::Export>(move native_exports);
+    |dynamic_buffer|::release::<u8>(move native_export_bytes);
     |dynamic_buffer|::release::<NativeBinding>(move native_bindings);
     |dynamic_buffer|::release::<BoundaryProviderSelection>(move boundary_provider_selections);
     |dynamic_buffer|::release::<CaseTypeEquation>(move case_type_equations);
@@ -6562,6 +6576,8 @@ machine init_lowered_program_with_extents(
     program.case_type_equation_count = 0u64;
     |dynamic_buffer|::clear::<BoundaryProviderSelection>(@mutable program.boundary_provider_selections);
     program.boundary_provider_selection_count = 0u64;
+    |dynamic_buffer|::clear::<|native|::Export>(@mutable program.native_exports);
+    |dynamic_buffer|::clear::<u8>(@mutable program.native_export_bytes);
     |dynamic_buffer|::clear::<NativeBinding>(@mutable program.native_bindings);
     program.native_binding_count = 0u64;
     |dynamic_buffer|::clear::<u8>(@mutable program.native_binding_bytes);

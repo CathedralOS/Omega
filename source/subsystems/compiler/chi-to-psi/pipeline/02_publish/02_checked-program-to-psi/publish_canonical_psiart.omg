@@ -20,6 +20,7 @@ use production/publication/structure/machines.omg;
 use production/publication/translation_arenas.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use production/machines/machine_order.omg;
+use production/native_selections.omg;
 use production/boundary_calls.omg;
 use production/build_requests.omg;
 use production/providers/provider_candidates.omg;
@@ -1037,6 +1038,114 @@ public machine publish_canonical_psiart_with_custody(
 // Stage an application entry into `arena.input` without encoding or
 // reopening wire bytes. Callers that immediately extend the publication with
 // an installed policy (or encode once directly) avoid redundant sealing.
+// Library publication needs a checked machine identity, but never a process
+// entry adapter. Preserve the first function in Build request order.
+public machine shared_entry(
+    program: @|lowered_ir|::LoweredProgram
+) -> u64 {
+    let rows: @[|build_bindings|::Export] = |dynamic_buffer|::as_slice::<|build_bindings|::Export>(@program.native_exports);
+    transition {
+        rows.length == 0 || program.machine_count == 0 || program.machine_count > program.machines.length -> 0,
+        _ -> select_function(rows, program, 0)
+    }
+
+    machine select_function(
+        rows: @[|build_bindings|::Export],
+        program: @|lowered_ir|::LoweredProgram,
+        index: u64
+    ) -> u64
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        transition {
+            index == rows.length -> anchor(program, 0),
+            rows[index].machine_id != 0 -> rows[index].machine_id,
+            _ -> select_function(rows, program, index + 1)
+        }
+    }
+
+    machine anchor(
+        program: @|lowered_ir|::LoweredProgram,
+        index: u64
+    ) -> u64
+        requires index <= program.machines.length
+        terminates by program.machines.length - index
+    {
+        let accepted: u64 = match {
+            index >= program.machine_count || index == program.machines.length -> 1,
+            |lowered_ir|::machines_at(program, index).param_count == 0 && |lowered_ir|::machines_at(program, index).return_type == |typed_table|::TYPE_UNIT ->
+                index + 1,
+            _ -> anchor(program, index + 1)
+        };
+        accepted
+    }
+}
+
+public machine stage_library(
+    program: @|lowered_ir|::LoweredProgram,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    custody: @CanonicalPublicationCustody,
+    expected: u64,
+    frozen: @OptionalPublishArena,
+    arena: @mutable CanonicalPublishArena
+) -> CanonicalPsiPublishResult
+    reaches |vmem|::OsPageMemory
+{
+    clear_application_request(arena);
+    arena.admission = Admission::Unbound;
+    let entry: u64 = shared_entry(program);
+    let rows: @[|build_bindings|::Export] = |dynamic_buffer|::as_slice::<|build_bindings|::Export>(@program.native_exports);
+    let accepted: CanonicalPsiPublishResult = match {
+        entry == 0 || entry != expected || !callable(program, verdict, entry) || !valid_exports(program, verdict, rows, 0) ->
+            failed_publish_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0),
+        _ ->
+            stage_selected_arena(
+                @program.types.publication,
+                @program.types,
+                program,
+                verdict,
+                custody,
+                entry,
+                |typed_table|::TYPE_NONE,
+                CallablePurpose::Application,
+                frozen,
+                arena
+            )
+    };
+    accepted
+
+    machine callable(
+        program: @|lowered_ir|::LoweredProgram,
+        verdict: @|checked_verdict|::CheckedProgramVerdict,
+        id: u64
+    ) -> bool8 {
+        id != 0 && id <= program.machines.length && id <= 4294967295u64 && check_callable(
+            @program.types.publication,
+            program,
+            verdict,
+            id as u32,
+            |lowered_ir|::machines_at(program, id - 1).sym_id
+        ) == CANONICAL_PUB_OK
+    }
+
+    machine valid_exports(
+        program: @|lowered_ir|::LoweredProgram,
+        verdict: @|checked_verdict|::CheckedProgramVerdict,
+        rows: @[|build_bindings|::Export],
+        index: u64
+    ) -> bool8
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        let accepted: bool8 = match {
+            index == rows.length -> true,
+            rows[index].machine_id != 0 && !callable(program, verdict, rows[index].machine_id) -> false,
+            _ -> valid_exports(program, verdict, rows, index + 1)
+        };
+        accepted
+    }
+}
+
 public machine stage_for_entry(
     program: @|lowered_ir|::LoweredProgram,
     verdict: @|checked_verdict|::CheckedProgramVerdict,
@@ -2927,7 +3036,17 @@ machine stage_selected_with_names_arena(
                     }
             }
     };
-    outcome
+    let projected: bool8 = outcome.ok && |native_selections|::publish_exports(
+        |dynamic_buffer|::as_slice::<|build_bindings|::Export>(@program.native_exports),
+        |dynamic_buffer|::as_slice::<u8>(@program.native_export_bytes),
+        outcome.machine_count,
+        @mutable arena.scratch.metadata.exports,
+        @mutable arena.scratch.metadata.records
+    );
+    transition {
+        !outcome.ok || projected -> outcome,
+        _ -> failed_publish_result(CANONICAL_PUB_ENCODE_FAILED, 0, 0)
+    }
 
     machine try_stage_single(
         program: @|lowered_ir|::LoweredProgram,
