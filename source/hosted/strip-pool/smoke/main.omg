@@ -1,0 +1,52 @@
+use {strip_pool}/strip_pool.omg as pool;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+use {system}/virtual_memory/virtual_memory.omg as memory;
+
+public machine main()
+    blocks?
+    terminates?
+    reaches |core_wait|::WaitWake + |memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable workers: |pool|::StripPool = |pool|::create_pool();
+    let input: [u8; 5] = [0u8, 1u8, 2u8, 3u8, 4u8];
+    let params: [u64; 16] = [
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
+    ];
+    mutable serial: [u8; 5] = [0u8, 0u8, 0u8, 0u8, 0u8];
+    mutable parallel: [u8; 5] = [0u8, 0u8, 0u8, 0u8, 0u8];
+    let one: |pool|::StripBatchSummary = blocks? |pool|::dispatch_strips(
+        @mutable workers,
+        @input[..],
+        @mutable serial[..],
+        5u64,
+        1u64,
+        1u64,
+        1u64,
+        false,
+        0u64,
+        params
+    );
+    let three: |pool|::StripBatchSummary = blocks? |pool|::dispatch_strips(
+        @mutable workers,
+        @input[..],
+        @mutable parallel[..],
+        5u64,
+        1u64,
+        1u64,
+        3u64,
+        false,
+        0u64,
+        params
+    );
+    |pool|::destroy_pool(move workers);
+    match one.spawned_threads == 0u64 && three.spawned_threads == 2u64 && one.status == 0u64 && three.status == 0u64 && one.strip_count == 1u64
+            && three.strip_count == 3u64 && one.total_result_len == 5u64 && three.total_result_len == 5u64 && serial[0] == 255u8 && serial[1] == 254u8
+            && serial[2] == 253u8 && serial[3] == 252u8 && serial[4] == 251u8 && serial[0] == parallel[0] && serial[1] == parallel[1] && serial[2] == parallel[2]
+            && serial[3] == parallel[3] && serial[4] == parallel[4] {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}

@@ -1,10 +1,14 @@
 use {omega}/build/dependency.omg;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
-use {system}/thread/bindings.omg as thread_bindings;
+use {omega}/language/core/process/external_binding.omg as native;
+use strip_pool_test.omg as tests;
+use strip_pool_state.omg as strip_state;
 use start.omg;
 use {system}/virtual_memory/virtual_memory.omg as memory;
 
-machine build(builder: @mutable BuildPlan) {
+public machine configure(
+    builder: @mutable BuildPlan
+) {
     builder.product = BuildProduct::Package { name: "strip_pool" };
     let services: [BoundaryServiceReference; 2] = [
         Build::service::<|core_wait|::WaitWake>(builder),
@@ -12,12 +16,51 @@ machine build(builder: @mutable BuildPlan) {
     ];
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @services[..]);
 
-    Build::bind_native::<|start|::StripRegistration::posix < |start|::PosixStrip::run >>(builder, linux_x86_64, |thread_bindings|::linux_create());
-    Build::bind_native::<|start|::StripRegistration::posix < |start|::PosixStrip::run >>(builder, linux_arm64, |thread_bindings|::linux_create());
-    Build::bind_native::<|start|::StripRegistration::posix < |start|::PosixStrip::run >>(builder, macos_x86_64, |thread_bindings|::darwin_create());
-    Build::bind_native::<|start|::StripRegistration::posix < |start|::PosixStrip::run >>(builder, macos_arm64, |thread_bindings|::darwin_create());
-    Build::bind_native::<|start|::StripRegistration::posix < |start|::PosixStrip::run >>(builder, ios_arm64, |thread_bindings|::darwin_create());
-    Build::bind_native::<|start|::StripRegistration::posix < |start|::PosixStrip::run >>(builder, ios_arm64_simulator, |thread_bindings|::darwin_create());
-    Build::bind_native::<|start|::StripRegistration::windows < |start|::WindowsStrip::run >>(builder, windows_x86_64, |thread_bindings|::windows_create());
-    Build::bind_native::<|start|::StripRegistration::windows < |start|::WindowsStrip::run >>(builder, windows_arm64, |thread_bindings|::windows_create());
+    Build::bind_native::<|start|::StripRegistration::posix < |start|::PosixStrip::run >>(builder, linux_x86_64, linux_create());
+    Build::bind_native::<|start|::StripRegistration::posix < |start|::PosixStrip::run >>(builder, linux_arm64, linux_create());
+    Build::bind_native::<|start|::StripRegistration::posix < |start|::PosixStrip::run >>(builder, macos_x86_64, darwin_create());
+    Build::bind_native::<|start|::StripRegistration::posix < |start|::PosixStrip::run >>(builder, macos_arm64, darwin_create());
+    Build::bind_native::<|start|::StripRegistration::posix < |start|::PosixStrip::run >>(builder, ios_arm64, darwin_create());
+    Build::bind_native::<|start|::StripRegistration::posix < |start|::PosixStrip::run >>(builder, ios_arm64_simulator, darwin_create());
+    Build::bind_native::<|start|::StripRegistration::windows < |start|::WindowsStrip::run >>(builder, windows_x86_64, windows_create());
+    Build::bind_native::<|start|::StripRegistration::windows < |start|::WindowsStrip::run >>(builder, windows_arm64, windows_create());
+
+    let cases: TestGroup = builder.tests.group::<|tests|::StripTests::run>();
+    Build::select_provider::<|strip_state|::StripWorkerTask, |tests|::PageTask>(builder, linux_x86_64, cases);
+    Build::select_provider::<|strip_state|::StripWorkerTask, |tests|::PageTask>(builder, linux_arm64, cases);
+    Build::select_provider::<|strip_state|::StripWorkerTask, |tests|::PageTask>(builder, macos_arm64, cases);
+    Build::select_provider::<|strip_state|::StripWorkerTask, |tests|::PageTask>(builder, macos_x86_64, cases);
+    Build::select_provider::<|strip_state|::StripWorkerTask, |tests|::PageTask>(builder, windows_x86_64, cases);
+    Build::select_provider::<|strip_state|::StripWorkerTask, |tests|::PageTask>(builder, windows_arm64, cases);
+}
+
+// The initial Build owns these native registrations. The system dependency
+// becomes available to the product after this Build, so keep these imports
+// in sync with system/thread/bindings.omg.
+machine linux_create(
+) -> |native|::ForeignBinding<9, 14, 10> {
+    |native|::ForeignBinding::DllImport {
+        import: |native|::DllImport::ElfVersioned {
+            object: "libc.so.6",
+            symbol: "pthread_create",
+            version: "GLIBC_2.34"
+        }
+    }
+}
+
+machine darwin_create(
+) -> |native|::ForeignBinding<26, 15, 0> {
+    |native|::ForeignBinding::DllImport {
+        import: |native|::DllImport::MachODylibSymbol {
+            install_name: "/usr/lib/libSystem.B.dylib",
+            symbol: "_pthread_create"
+        }
+    }
+}
+
+machine windows_create(
+) -> |native|::ForeignBinding<12, 12, 0> {
+    |native|::ForeignBinding::DllImport {
+        import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CreateThread" }
+    }
 }

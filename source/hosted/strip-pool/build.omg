@@ -1,8 +1,7 @@
-use {omega}/build/dependency.omg;
+use configure.omg;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }));
-    builder.product = BuildProduct::InterpretedBuild { entry: "configure.omg" };
+    |configure|::configure(builder);
 }

@@ -1,0 +1,30 @@
+use {omega}/build/dependency.omg;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+use {system}/virtual_memory/virtual_memory.omg as memory;
+use {strip_pool}/strip_pool_state.omg as strip_state;
+use {strip_pool}/strip_pool_test.omg as cases;
+use main.omg as app;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "strip_test" };
+    let services: [BoundaryServiceReference; 2] = [
+        Build::service::<|core_wait|::WaitWake>(builder),
+        Build::service::<|memory|::OsPageMemory>(builder)
+    ];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: ".." }), @services[..]);
+    Build::select_provider::<|strip_state|::StripWorkerTask, |cases|::PageTask>(builder, linux_x86_64);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::select_provider::<|strip_state|::StripWorkerTask, |cases|::PageTask>(builder, linux_arm64);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::select_provider::<|strip_state|::StripWorkerTask, |cases|::PageTask>(builder, macos_arm64);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::select_provider::<|strip_state|::StripWorkerTask, |cases|::PageTask>(builder, macos_x86_64);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
+    Build::select_provider::<|strip_state|::StripWorkerTask, |cases|::PageTask>(builder, windows_x86_64);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::select_provider::<|strip_state|::StripWorkerTask, |cases|::PageTask>(builder, windows_arm64);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
+}

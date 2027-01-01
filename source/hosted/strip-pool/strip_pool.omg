@@ -41,6 +41,7 @@ public data StripBatchSummary {
     strip_result_lens: [u64; 8];
     strip_out_offsets: [u64; 8];
     strip_count: u64;
+    spawned_threads: u64;
     total_result_len: u64;
     status: u64;
 }
@@ -169,13 +170,7 @@ public machine dispatch_strips(
     run_slot_inline(sl0, 0u64, workers, starts[0u64], counts[0u64], input, in_stride, out_stride, job_kind, params);
 
     // Join all spawned worker threads before reading their outputs.
-    blocks? |thread|::ThreadHost::join(handles[1u64]);
-    blocks? |thread|::ThreadHost::join(handles[2u64]);
-    blocks? |thread|::ThreadHost::join(handles[3u64]);
-    blocks? |thread|::ThreadHost::join(handles[4u64]);
-    blocks? |thread|::ThreadHost::join(handles[5u64]);
-    blocks? |thread|::ThreadHost::join(handles[6u64]);
-    blocks? |thread|::ThreadHost::join(handles[7u64]);
+    let spawned: u64 = blocks? join_workers(@handles, 1u64, 0u64);
 
     // Gather outputs back into caller's `output` slice.
     mutable lens: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
@@ -196,8 +191,46 @@ public machine dispatch_strips(
         strip_result_lens: lens,
         strip_out_offsets: offs,
         strip_count: workers,
+        spawned_threads: spawned,
         total_result_len: cursor,
         status: status
+    }
+
+    machine join_workers(
+        handles: @[u64; 8],
+        index: u64,
+        joined: u64
+    ) -> u64
+        requires index <= 8u64, joined <= index
+        blocks?
+        reaches |core_wait|::WaitWake
+        terminates by 2 * (8 - index) + 1
+    {
+        transition index == 8u64 {
+            true -> joined,
+            false -> blocks? join_next(handles, index, joined)
+        }
+
+        machine join_next(
+            handles: @[u64; 8],
+            index: u64,
+            joined: u64
+        ) -> u64
+            requires index < 8u64, joined <= index
+            blocks?
+            reaches |core_wait|::WaitWake
+            terminates by 2 * (8 - index)
+        {
+            let handle: u64 = handles[index];
+            let count: u64 = match handle == 0u64 {
+                true -> joined,
+                false -> {
+                    blocks? |thread|::ThreadHost::join(handle);
+                    joined + 1u64
+                }
+            };
+            blocks? join_workers(handles, index + 1u64, count)
+        }
     }
 
     machine clamp_workers(
