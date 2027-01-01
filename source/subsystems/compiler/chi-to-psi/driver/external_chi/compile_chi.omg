@@ -33,6 +33,7 @@ public const CHI_COMPILE_ERR_STAGE06_REFUSED: u8 = 5u8;
 public const CHI_COMPILE_ERR_STAGE07_PUBLISH: u8 = 6u8;
 public const CHI_COMPILE_ERR_CAPACITY: u8 = 7u8;
 public const CHI_COMPILE_ERR_OUTPUT_TOO_SMALL: u8 = 8u8;
+public const CHI_COMPILE_ERR_STUB_MISMATCH: u8 = 9u8;
 
 // Canonical `PSIART\0\0` v5 envelope header length when `has_debug == 0`:
 // 8 (magic) + 2 (version) + 8 (semantic_len) + 8 (opt_len) + 1 (has_debug)
@@ -54,7 +55,7 @@ public data ChiCompileOutcome [copy] {
     tag_len: u64;
 }
 
-machine empty_outcome(
+public machine empty_outcome(
     status: u8
 ) -> ChiCompileOutcome
     reaches none
@@ -93,7 +94,7 @@ machine copy_bytes_slice(
     outcome
 }
 
-machine copy_tag_clamped(
+public machine copy_tag_clamped(
     tag_output: @mutable [u8],
     source: @[u8]
 ) -> u64
@@ -199,7 +200,7 @@ machine compile_admitted_chi_core(
                                 tag_len: copied_tag
                             }
                         },
-                        false -> run_stage06_and_stage07(@mutable handoff, @origins, output, tag_output, extract_psiterm)
+                        false -> publish_checked_handoff_to_psi_outcome(@mutable handoff, @origins, output, tag_output, extract_psiterm)
                     };
                     |handoff_mod|::extracted_chi_handoff_release(move handoff);
                     compiled
@@ -210,48 +211,52 @@ machine compile_admitted_chi_core(
         }
     };
     outcome
+}
 
-    machine run_stage06_and_stage07(
-        handoff: @mutable |handoff_mod|::ExtractedChiHandoff,
-        origins: @|ext_origins|::ChiOriginTable,
-        out_bytes: @mutable [u8],
-        tag_out: @mutable [u8],
-        extract_semantic: bool8
-    ) -> ChiCompileOutcome
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let scratch_len: u64 = match out_bytes.length +| 1024u64 > PSIART_INITIAL_SCRATCH_BYTES {
-            true -> out_bytes.length +| 1024u64,
-            false -> PSIART_INITIAL_SCRATCH_BYTES
-        };
-        let outcome: ChiCompileOutcome = match |checking|::machine_check_scratch_create() {
-            |checking|::MachineCheckScratchCreateOutcome::Failed -> empty_outcome(CHI_COMPILE_ERR_CAPACITY),
-            |checking|::MachineCheckScratchCreateOutcome::Ok { scratch as initial_checker } -> {
-                mutable checker: |checking|::MachineCheckScratch = move initial_checker;
-                let res: ChiCompileOutcome = match |cverdict|::verdict_create() {
-                    |cverdict|::VerdictCreateOutcome::Failed -> empty_outcome(CHI_COMPILE_ERR_CAPACITY),
-                    |cverdict|::VerdictCreateOutcome::Ok { verdict as initial_verdict } -> {
-                        mutable checked: |cverdict|::CheckedProgramVerdict = move initial_verdict;
-                        let pub_res: ChiCompileOutcome = publish_with_arenas(
-                            handoff,
-                            origins,
-                            @mutable checker,
-                            @mutable checked,
-                            out_bytes,
-                            tag_out,
-                            extract_semantic,
-                            scratch_len
-                        );
-                        |cverdict|::verdict_release(move checked);
-                        pub_res
-                    }
-                };
-                |checking|::machine_check_scratch_release(move checker);
-                res
-            }
-        };
-        outcome
-    }
+// Runs Omega Stage 06 (sole soundness checker) and Stage 07 over a sealed
+// `ExtractedChiHandoff` (standalone external Chi or mixed Source + Chi) and
+// writes canonical `PSITERM\0` (`extract_semantic == true`) or `PSIART\0\0` v5
+// (`extract_semantic == false`) bytes into `out_bytes`.
+public machine publish_checked_handoff_to_psi_outcome(
+    handoff: @mutable |handoff_mod|::ExtractedChiHandoff,
+    origins: @|ext_origins|::ChiOriginTable,
+    out_bytes: @mutable [u8],
+    tag_out: @mutable [u8],
+    extract_semantic: bool8
+) -> ChiCompileOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let scratch_len: u64 = match out_bytes.length +| 1024u64 > PSIART_INITIAL_SCRATCH_BYTES {
+        true -> out_bytes.length +| 1024u64,
+        false -> PSIART_INITIAL_SCRATCH_BYTES
+    };
+    let outcome: ChiCompileOutcome = match |checking|::machine_check_scratch_create() {
+        |checking|::MachineCheckScratchCreateOutcome::Failed -> empty_outcome(CHI_COMPILE_ERR_CAPACITY),
+        |checking|::MachineCheckScratchCreateOutcome::Ok { scratch as initial_checker } -> {
+            mutable checker: |checking|::MachineCheckScratch = move initial_checker;
+            let res: ChiCompileOutcome = match |cverdict|::verdict_create() {
+                |cverdict|::VerdictCreateOutcome::Failed -> empty_outcome(CHI_COMPILE_ERR_CAPACITY),
+                |cverdict|::VerdictCreateOutcome::Ok { verdict as initial_verdict } -> {
+                    mutable checked: |cverdict|::CheckedProgramVerdict = move initial_verdict;
+                    let pub_res: ChiCompileOutcome = publish_with_arenas(
+                        handoff,
+                        origins,
+                        @mutable checker,
+                        @mutable checked,
+                        out_bytes,
+                        tag_out,
+                        extract_semantic,
+                        scratch_len
+                    );
+                    |cverdict|::verdict_release(move checked);
+                    pub_res
+                }
+            };
+            |checking|::machine_check_scratch_release(move checker);
+            res
+        }
+    };
+    outcome
 
     machine publish_with_arenas(
         handoff: @mutable |handoff_mod|::ExtractedChiHandoff,

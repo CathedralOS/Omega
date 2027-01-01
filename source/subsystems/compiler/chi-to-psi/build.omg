@@ -4,6 +4,7 @@
 // (`02_checked-program-to-psi`), their representations, and the frontend-free
 // handoff / wave-publication / complexity drivers.
 use driver/external_chi/external_chi_test.omg as external_chi_tests;
+use driver/external_chi/mixed_composition_test.omg as mixed_composition_tests;
 use driver/extracted_handoff_test.omg as handoff_tests;
 use {omega}/build/dependency.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
@@ -30,4 +31,5 @@ machine build(
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "pipeline/02_publish/02_checked-program-to-psi" }), @vm_reach[..]);
     _ = builder.tests.group::<|handoff_tests|::ExtractedHandoffContractTests::run>();
     _ = builder.tests.group::<|external_chi_tests|::ExternalChiTests::run>();
+    _ = builder.tests.group::<|mixed_composition_tests|::MixedCompositionTests::run>();
 }
