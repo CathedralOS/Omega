@@ -1,6 +1,8 @@
 use {alpha_entry}/alpha_entry.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
+use {system}/console/console.omg;
+use {system}/filesystem/filesystem.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 machine entry_start()
@@ -11,33 +13,35 @@ machine entry_start()
     terminates?
 {
     // Demand-zeroed OS page buffers keep 193 MiB request + 128 MiB response off the stack.
-    match |alpha_entry|::allocate_byte_buffer(|alpha_entry|::ALPHA_REQUEST_STAGING_CAPACITY) {
+    let exit_code: i32 = match |alpha_entry|::allocate_byte_buffer(|alpha_entry|::ALPHA_REQUEST_STAGING_CAPACITY) {
         |alpha_entry|::AlphaByteBufferOutcome::Failed -> {
-            |process_exit|::ProcessExit::exit_process(|alpha_entry|::ALPHA_EXIT_INTERNAL_FAILURE);
+            |alpha_entry|::ALPHA_EXIT_INTERNAL_FAILURE
         },
         |alpha_entry|::AlphaByteBufferOutcome::Ok { buffer as owned_request } -> {
             match |alpha_entry|::allocate_byte_buffer(|alpha_entry|::ALPHA_RESPONSE_CAPACITY) {
                 |alpha_entry|::AlphaByteBufferOutcome::Failed -> {
                     |alpha_entry|::release_byte_buffer(move owned_request);
-                    |process_exit|::ProcessExit::exit_process(|alpha_entry|::ALPHA_EXIT_INTERNAL_FAILURE);
+                    |alpha_entry|::ALPHA_EXIT_INTERNAL_FAILURE
                 },
                 |alpha_entry|::AlphaByteBufferOutcome::Ok { buffer as owned_response } -> {
                     mutable request_buffer: |alpha_entry|::AlphaByteBuffer = move owned_request;
                     mutable response_buffer: |alpha_entry|::AlphaByteBuffer = move owned_response;
-                    blocks? run_entry_with_buffers(@mutable request_buffer, @mutable response_buffer);
+                    let status: i32 = blocks? run_entry_with_buffers(@mutable request_buffer, @mutable response_buffer);
                     |alpha_entry|::release_byte_buffer(move response_buffer);
                     |alpha_entry|::release_byte_buffer(move request_buffer);
+                    status
                 }
             }
         }
     };
+    |process_exit|::ProcessExit::exit_process(exit_code);
 }
 
 machine run_entry_with_buffers(
     request_buffer: @mutable |alpha_entry|::AlphaByteBuffer,
     response_buffer: @mutable |alpha_entry|::AlphaByteBuffer
-)
-    reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit + |virtual_memory|::OsPageMemory
+) -> i32
+    reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |virtual_memory|::OsPageMemory
     blocks?
     crashes? Trap
     crashes? Abort
@@ -45,9 +49,9 @@ machine run_entry_with_buffers(
 {
     let request: @mutable [u8] = |alpha_entry|::byte_buffer_mut_slice(request_buffer);
     let response: @mutable [u8] = |alpha_entry|::byte_buffer_mut_slice(response_buffer);
-    match request.length == |alpha_entry|::ALPHA_REQUEST_STAGING_CAPACITY && response.length >= |alpha_entry|::ALPHA_RESPONSE_CAPACITY {
+    let status: i32 = match request.length == |alpha_entry|::ALPHA_REQUEST_STAGING_CAPACITY && response.length >= |alpha_entry|::ALPHA_RESPONSE_CAPACITY {
         false -> {
-            |process_exit|::ProcessExit::exit_process(|alpha_entry|::ALPHA_EXIT_INTERNAL_FAILURE);
+            |alpha_entry|::ALPHA_EXIT_INTERNAL_FAILURE
         },
         true -> {
             let read: |alpha_entry|::RequestReadOutcome = blocks? |alpha_entry|::read_request(request);
@@ -55,9 +59,24 @@ machine run_entry_with_buffers(
                 false -> |alpha_entry|::StandaloneDispatchOutcome { .. },
                 true -> compile_request(@request[..read.bytes_read], read.truncated, response)
             };
-            |alpha_entry|::respond(response, outcome);
+            let ready: |alpha_entry|::StandaloneDispatchOutcome = |alpha_entry|::prepare_response(response, outcome);
+            match ready.encoded && ready.response_length <= response.length {
+                false -> |alpha_entry|::ALPHA_EXIT_INTERNAL_FAILURE,
+                true -> {
+                    let written: |filesystem|::IoResult = |console|::Console::write_stdout_bytes(@response[..ready.response_length]);
+                    match written {
+                        |filesystem|::IoResult::Error { kind as _ } -> |alpha_entry|::ALPHA_EXIT_INTERNAL_FAILURE,
+                        |filesystem|::IoResult::Ok { count } ->
+                            match count == ready.response_length {
+                                true -> ready.exit_code,
+                                false -> |alpha_entry|::ALPHA_EXIT_INTERNAL_FAILURE
+                            }
+                    }
+                }
+            }
         }
     };
+    status
 }
 
 // Keep the stream buffers in the caller. Both default and authored requests

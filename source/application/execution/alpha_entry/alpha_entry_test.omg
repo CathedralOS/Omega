@@ -1799,3 +1799,34 @@ public machine test_alpha_entry_e2e_compile_and_fail_closed()
         }
     };
 }
+
+public machine test_alpha_response_prefix()
+    satisfies AlphaEntryTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable response: [u8; 41];
+    response[0] = 17u8;
+    response[40] = 99u8;
+    let complete: |entry|::StandaloneDispatchOutcome = |entry|::StandaloneDispatchOutcome {
+        encoded: true,
+        response_length: 1u64,
+        exit_code: |entry|::ALPHA_EXIT_COMPLETE
+    };
+    let valid: |entry|::StandaloneDispatchOutcome = |entry|::prepare_response(@mutable response[..], complete);
+    require_ok(valid.encoded && valid.response_length == 1u64 && valid.exit_code == |entry|::ALPHA_EXIT_COMPLETE);
+    require_ok(response[0] == 17u8);
+
+    let oversized: |entry|::StandaloneDispatchOutcome = |entry|::StandaloneDispatchOutcome {
+        encoded: true,
+        response_length: 42u64,
+        exit_code: |entry|::ALPHA_EXIT_COMPLETE
+    };
+    let failure: |entry|::StandaloneDispatchOutcome = |entry|::prepare_response(@mutable response[..], oversized);
+    require_ok(failure.encoded && failure.response_length == |standalone|::OCOUT_BASE_FRAME_BYTES && failure.exit_code == |entry|::ALPHA_EXIT_INTERNAL_FAILURE);
+    require_ok(response[8] == |standalone|::HALT_INTERNAL_FAILURE && response[9] == |standalone|::SPACE_INTERNAL_ROW && response[40] == 99u8);
+
+    let missing: |entry|::StandaloneDispatchOutcome = |entry|::StandaloneDispatchOutcome { .. };
+    let short: |entry|::StandaloneDispatchOutcome = |entry|::prepare_response(@mutable response[..39], missing);
+    require_ok(!short.encoded && short.response_length == 0u64 && short.exit_code == |entry|::ALPHA_EXIT_INTERNAL_FAILURE);
+}
