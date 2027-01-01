@@ -1,0 +1,276 @@
+use {system}/thread/thread.omg;
+use {lowered_program_names}/lowered_program_ir.omg as lowered;
+use {checked_program}/checked_program_verdict.omg as verdict;
+use {stage06_discharge_knowledge_index}/discharge.omg;
+use {stage06_discharge_knowledge_index}/machine.omg as checking;
+use {system}/virtual_memory/virtual_memory.omg as memory;
+use {lowered_program_to_checked_program}/check_lowered.omg as stage;
+use {strip_pool}/strip_pool.omg as pool;
+use {omega}/language/core/concurrency/wait_wake.omg as wait;
+use worker.omg;
+use start.omg;
+
+public data Team [linear] {
+    second: |worker|::Worker;
+    third: |worker|::Worker;
+    fourth: |worker|::Worker;
+}
+
+public data Allocation {
+    case Failed;
+    case Ready(team: Team);
+}
+
+public machine create(
+) -> Allocation
+    reaches |memory|::OsPageMemory
+{
+    let result: Allocation = match |worker|::create() {
+        |worker|::Allocation::Failed -> {
+            Allocation::Failed
+        },
+        |worker|::Allocation::Ready { worker as second } ->
+            match |worker|::create() {
+                |worker|::Allocation::Failed -> {
+                    |worker|::release(move second);
+                    Allocation::Failed
+                },
+                |worker|::Allocation::Ready { worker as third } ->
+                    match |worker|::create() {
+                        |worker|::Allocation::Failed -> {
+                            |worker|::release(move second);
+                            |worker|::release(move third);
+                            Allocation::Failed
+                        },
+                        |worker|::Allocation::Ready { worker as fourth } ->
+                            Allocation::Ready {
+                                team: Team { second: move second, third: move third, fourth: move fourth }
+                            }
+                    }
+            }
+    };
+    move result
+}
+
+public machine release(
+    team: Team
+)
+    reaches |memory|::OsPageMemory
+{
+    let { second, third, fourth } = move team;
+    |worker|::release(move second);
+    |worker|::release(move third);
+    |worker|::release(move fourth);
+}
+
+public machine check(
+    team: @mutable Team,
+    program: @|lowered|::LoweredProgram,
+    checker: @mutable |stage|::MachineCheckScratch,
+    terms: u64,
+    checked: @mutable |verdict|::CheckedProgramVerdict
+) -> bool8
+    blocks?
+    terminates?
+    reaches |memory|::OsPageMemory + |wait|::WaitWake
+{
+    checker.session.dispatch = |discharge|::WaveDispatch::Prepare;
+    |stage|::check_wave(program, checker, terms, program.wave_start as u64, program.wave_end as u64, checked);
+    let dispatch: |discharge|::WaveDispatch = checker.session.dispatch;
+    checker.session.dispatch = |discharge|::WaveDispatch::Serial;
+    let ok: bool8 = match dispatch {
+        |discharge|::WaveDispatch::Serial -> false,
+        |discharge|::WaveDispatch::Prepare -> false,
+        |discharge|::WaveDispatch::Ready { policy } -> blocks? run(team, program, checker, terms, checked, policy)
+    };
+    match !ok && |verdict|::is_ok(@$checked) {
+        true -> |verdict|::record_refusal(checked, |verdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
+        false -> {}
+    };
+    ok
+}
+
+machine run(
+    team: @mutable Team,
+    program: @|lowered|::LoweredProgram,
+    checker: @mutable |stage|::MachineCheckScratch,
+    terms: u64,
+    checked: @mutable |verdict|::CheckedProgramVerdict,
+    policy: |checking|::MachineCheckPolicy
+) -> bool8
+    blocks?
+    terminates?
+    reaches |memory|::OsPageMemory + |wait|::WaitWake
+{
+    let first: u64 = program.wave_start as u64;
+    let limit: u64 = program.wave_end as u64;
+    let outcome: bool8 = match first < limit && limit <= (program.machine_count as u64) {
+        false -> false,
+        true -> {
+            let count: u64 = limit - first;
+            let workers: u64 = |pool|::clamp_workers(4u64, count);
+            mutable starts: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+            mutable counts: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+            |pool|::fill_ranges(@mutable starts, @mutable counts, workers, count / workers, count % workers, 0u64, 0u64);
+            mutable handles: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+            mutable second: |worker|::StripWorkerSlot<'_> = |worker|::StripWorkerSlot {
+                program: program,
+                worker: @mutable team.second,
+                policy: policy,
+                terms: terms,
+                first: first +| starts[1],
+                limit: first +| starts[1] +| counts[1],
+                result: |discharge|::StripCheckOutcome { .. }
+            };
+            handles[1] = |thread|::ThreadStart::spawn_exclusive::<|worker|::StripWorkerSlot<'_>, |start|::StripStart>(@mutable second);
+            mutable third: |worker|::StripWorkerSlot<'_> = |worker|::StripWorkerSlot {
+                program: program,
+                worker: @mutable team.third,
+                policy: policy,
+                terms: terms,
+                first: first +| starts[2],
+                limit: first +| starts[2] +| counts[2],
+                result: |discharge|::StripCheckOutcome { .. }
+            };
+            handles[2] = |thread|::ThreadStart::spawn_exclusive::<|worker|::StripWorkerSlot<'_>, |start|::StripStart>(@mutable third);
+            mutable fourth: |worker|::StripWorkerSlot<'_> = |worker|::StripWorkerSlot {
+                program: program,
+                worker: @mutable team.fourth,
+                policy: policy,
+                terms: terms,
+                first: first +| starts[3],
+                limit: first +| starts[3] +| counts[3],
+                result: |discharge|::StripCheckOutcome { .. }
+            };
+            handles[3] = |thread|::ThreadStart::spawn_exclusive::<|worker|::StripWorkerSlot<'_>, |start|::StripStart>(@mutable fourth);
+            let inline_end: u64 = first +| counts[0];
+            mutable rows: [|checking|::MachineCheckOutcome; 0] = [];
+            let prefix: |discharge|::StripCheckOutcome = match first <= inline_end && inline_end <= (program.machine_count as u64) {
+                true -> |discharge|::check_strip_symbolic(program, @mutable checker.session, policy, checked, first, inline_end, @mutable rows[..]),
+                false -> |discharge|::StripCheckOutcome { .. }
+            };
+            let joined: u64 = blocks? |pool|::join_workers(@handles, 1u64, 0u64);
+            let second_first: u64 = second.first;
+            let second_limit: u64 = second.limit;
+            let second_result: |discharge|::StripCheckOutcome = second.result;
+            let third_first: u64 = third.first;
+            let third_limit: u64 = third.limit;
+            let third_result: |discharge|::StripCheckOutcome = third.result;
+            let fourth_first: u64 = fourth.first;
+            let fourth_limit: u64 = fourth.limit;
+            let fourth_result: |discharge|::StripCheckOutcome = fourth.result;
+            let committed: bool8 = joined == 3u64 && reduce(
+                team,
+                program,
+                checker,
+                checked,
+                prefix,
+                second_first,
+                second_limit,
+                second_result,
+                third_first,
+                third_limit,
+                third_result,
+                fourth_first,
+                fourth_limit,
+                fourth_result
+            );
+            committed
+        }
+    };
+    outcome
+}
+
+// All worker borrows have ended here. The first refusal closes the prefix.
+public machine reduce(
+    team: @mutable Team,
+    program: @|lowered|::LoweredProgram,
+    checker: @mutable |stage|::MachineCheckScratch,
+    checked: @mutable |verdict|::CheckedProgramVerdict,
+    inline_result: |discharge|::StripCheckOutcome,
+    second_first: u64,
+    second_limit: u64,
+    second_result: |discharge|::StripCheckOutcome,
+    third_first: u64,
+    third_limit: u64,
+    third_result: |discharge|::StripCheckOutcome,
+    fourth_first: u64,
+    fourth_limit: u64,
+    fourth_result: |discharge|::StripCheckOutcome
+) -> bool8
+    reaches |memory|::OsPageMemory
+{
+    let first: u64 = program.wave_start as u64;
+    let limit: u64 = program.wave_end as u64;
+    let outcome: bool8 = match first < limit && limit <= (program.machine_count as u64) {
+        false -> false,
+        true -> {
+            let count: u64 = limit - first;
+            mutable prefix: |discharge|::StripCheckOutcome = inline_result;
+            match prefix.summary.ok && second_first < second_limit && second_limit <= (program.machine_count as u64) {
+                true -> {
+                    prefix = |discharge|::merge_strip_symbolic(
+                        program,
+                        @mutable checker.session,
+                        checked,
+                        @mutable team.second.session,
+                        @mutable team.second.checked,
+                        second_first,
+                        second_limit,
+                        prefix,
+                        second_result
+                    );
+                },
+                false -> {}
+            };
+            match prefix.summary.ok && third_first < third_limit && third_limit <= (program.machine_count as u64) {
+                true -> {
+                    prefix = |discharge|::merge_strip_symbolic(
+                        program,
+                        @mutable checker.session,
+                        checked,
+                        @mutable team.third.session,
+                        @mutable team.third.checked,
+                        third_first,
+                        third_limit,
+                        prefix,
+                        third_result
+                    );
+                },
+                false -> {}
+            };
+            match prefix.summary.ok && fourth_first < fourth_limit && fourth_limit <= (program.machine_count as u64) {
+                true -> {
+                    prefix = |discharge|::merge_strip_symbolic(
+                        program,
+                        @mutable checker.session,
+                        checked,
+                        @mutable team.fourth.session,
+                        @mutable team.fourth.checked,
+                        fourth_first,
+                        fourth_limit,
+                        prefix,
+                        fourth_result
+                    );
+                },
+                false -> {}
+            };
+            let ready: bool8 = (!prefix.summary.ok || (prefix.summary.machines_checked == count && |discharge|::advance_worker_wave(
+                program,
+                @mutable team.second.session,
+                @mutable team.second.checked,
+                prefix.instructions
+            ) && |discharge|::advance_worker_wave(program, @mutable team.third.session, @mutable team.third.checked, prefix.instructions) && |discharge|::advance_worker_wave(
+                program,
+                @mutable team.fourth.session,
+                @mutable team.fourth.checked,
+                prefix.instructions
+            )));
+            match ready {
+                false -> false,
+                true -> |discharge|::commit_wave_symbolic(program, @mutable checker.session, checked, first, limit, prefix).ok
+            }
+        }
+    };
+    outcome
+}

@@ -1,3 +1,4 @@
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 use {compiler_driver_product_declarations}/product_declarations.omg as policy;
 use project_build/planning/project_plan.omg as plan;
 use project_build/queries/wire_conformances.omg as conformances;
@@ -245,7 +246,8 @@ machine check_page(
     slabs: @mutable |page_slabs|::PageStorage,
     product: @mutable |frontend|::Stage06Workspace
 ) -> bool8
-    reaches |virtual_memory|::OsPageMemory
+    blocks?
+    reaches |core_wait|::WaitWake + |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -264,7 +266,7 @@ machine check_page(
     let ready: bool8 = match lowered {
         |plan|::ProductStep::Ready -> {
             let loaded: |plan|::SourceCheck = |plan|::load_entry_from_slabs(@scratch.entry_binding, @slabs.typed_pages, @slabs.prepared_pages, product);
-            let checked: |plan|::SourceCheck = |plan|::check_product_verdict(
+            let checked: |plan|::SourceCheck = blocks? |plan|::check_product_verdict(
                 loaded,
                 source,
                 scratch,
@@ -370,7 +372,7 @@ machine walk(
     selected: @mutable |authored|::EntryImports,
     product: @mutable |frontend|::Stage06Workspace
 ) -> bool8
-    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    reaches |core_wait|::WaitWake + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -458,7 +460,7 @@ machine walk(
                                 @mutable product.parsed,
                                 @mutable product.resolved
                             );
-                            resolved && check_page(scratch, scratch_slabs, product)
+                            resolved && blocks? check_page(scratch, scratch_slabs, product)
                         }
                     };
                     mutable row: |wire|::Operand = current;
@@ -526,7 +528,7 @@ public machine resolve(
     scratch_slabs: @mutable |page_slabs|::PageStorage,
     selected: @mutable |authored|::EntryImports
 ) -> |wire|::Verdict
-    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    reaches |core_wait|::WaitWake + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap

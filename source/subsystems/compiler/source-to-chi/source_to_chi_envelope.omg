@@ -2940,7 +2940,7 @@ machine replace_product_workspace(
     previous
 }
 
-machine ensure_product_workspace(
+public machine ensure_product_workspace(
     workspace: @mutable Stage06Workspace
 ) -> bool8
     reaches |vmem|::OsPageMemory
@@ -3078,101 +3078,6 @@ public machine stage06_release_product(
         |stage07_canonical|::OptionalPublishArena::Absent
     );
     |stage07_canonical|::release_optional_arena(move previous);
-}
-
-public machine stage_product_waves(
-    workspace: @mutable Stage06Workspace,
-    scratch: @mutable Stage06Scratch,
-    terms: u64
-) -> bool8
-    reaches |vmem|::OsPageMemory
-{
-    // Product policy applies to every wave, including an empty package.
-    |stage06_check|::set_floor_only(@mutable scratch.checker, workspace.floor_only);
-    workspace.product_ready = false;
-    workspace.product_diagnostic = PublicationDiagnostic { .. };
-    |cverdict|::init_checked_verdict(@mutable workspace.verdict);
-    let total: u32 = workspace.lowered.machine_count;
-    let ownership: |stage07_canonical|::CanonicalPublicationCustody = application_custody(@workspace.lowered, 1);
-    let ready: bool8 = match total == 0 {
-        true -> {
-            // A declaration-only package has no callable entry.
-            stage06_release_product(workspace);
-            |stage06_check|::check_wave(@workspace.lowered, @mutable scratch.checker, terms, 0, 0, @mutable workspace.verdict);
-            |stage06_check|::finish_waves(@workspace.lowered, @mutable scratch.checker, @mutable workspace.verdict);
-            |stage06_check|::is_admitted(@workspace.verdict)
-        },
-        false ->
-            match !workspace.lowered.extracted_waves.sealed || !ensure_product_workspace(workspace) {
-                true -> false,
-                false ->
-                    match @mutable workspace.product {
-                        |stage07_canonical|::OptionalPublishArena::Absent -> false,
-                        |stage07_canonical|::OptionalPublishArena::Present { arena as product_arena } ->
-                            match |stage07_canonical|::begin_waves(
-                                    @workspace.lowered,
-                                    @ownership,
-                                    0,
-                                    |typed_syntax_side_table|::TYPE_NONE,
-                                    |stage07_canonical|::CallablePurpose::Product,
-                                    @mutable product_arena
-                                ) {
-                                |stage07_canonical|::WaveStart::Refused { .. } -> false,
-                                |stage07_canonical|::WaveStart::Ready { stream } -> {
-                                    mutable active: |stage07_canonical|::WaveStream = move stream;
-                                    let complete: bool8 = match |build_requests|::companion_name_pools_create() {
-                                        |build_requests|::CompanionNamePoolsOutcome::Failed -> false,
-                                        |build_requests|::CompanionNamePoolsOutcome::Ok { pools } -> {
-                                            mutable names: CompanionNamePools = move pools;
-                                            let submitted: |program_waves|::Submission = |program_waves|::submit_extracted_waves(
-                                                @mutable workspace.lowered,
-                                                @mutable scratch.checker,
-                                                @mutable workspace.verdict,
-                                                @ownership,
-                                                @mutable product_arena,
-                                                @mutable names,
-                                                @mutable active,
-                                                @mutable workspace.analysis,
-                                                terms,
-                                                0u64,
-                                                |lowered_program|::extracted_wave_count(@workspace.lowered)
-                                            );
-                                            |build_requests|::companion_name_pools_release(move names);
-                                            submitted in |program_waves|::Submission::Complete
-                                        }
-                                    };
-                                    match complete {
-                                        false -> {
-                                            |stage07_canonical|::release_waves(move active);
-                                            false
-                                        },
-                                        true ->
-                                            |stage07_canonical|::finish_waves(
-                                                @workspace.lowered,
-                                                @workspace.verdict,
-                                                @ownership,
-                                                @mutable product_arena,
-                                                move active
-                                            ).ok
-                                    }
-                                }
-                            }
-                    }
-            }
-    };
-    match ready {
-        false -> {
-            workspace.product_diagnostic = product_publication_diagnostic(@($workspace));
-            stage06_release_product(workspace);
-            workspace.verdict.admitted = false;
-        },
-        true -> {
-            workspace.product_ready = total != 0;
-            |lowered_program|::clear_wave(@mutable workspace.lowered);
-            |cverdict|::advance_value_wave(@mutable workspace.verdict, |stage06_check|::checked_instruction_count(@scratch.checker), 0);
-        }
-    };
-    ready && |stage06_check|::is_admitted(@workspace.verdict)
 }
 
 public machine check_workspace_lowered(
@@ -6760,7 +6665,7 @@ public machine publish_checked_imported_test(
     outcome
 }
 
-machine application_custody(
+public machine application_custody(
     program: @|lowered_program|::LoweredProgram,
     target: u8
 ) -> |stage07_canonical|::CanonicalPublicationCustody {
