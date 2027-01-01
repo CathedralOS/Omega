@@ -342,7 +342,7 @@ pub(super) struct Flow<'shared, 'types> {
     mode: Mode,
     catalogues: CatalogueLedger<'shared, 'types>,
     fresh_results: BindingTable<OperationId>,
-    /// Only calls with claims on distinct alternatives. The bindings remain in fresh_results.
+    /// Calls with case-guarded claims. The bindings remain in fresh_results.
     guarded_calls: Box<[(PlaceId, OperationId)]>,
     /// Publication: fresh names for each runtime-indexed stable store, by
     /// path relative to its array field.
@@ -800,6 +800,36 @@ mod claims_plan_table_tests {
             .map(|loc| (loc.identity, loc.path.clone()))
             .collect();
         assert_eq!(moved_to_3, vec![(claim(1), vec![field(8)])]);
+    }
+
+    #[test]
+    fn selecting_a_known_result_filters_claims_even_with_one_payload_case() {
+        let inactive = semantic_vocabulary::StructuralCaseId::new(1).unwrap();
+        let active = semantic_vocabulary::StructuralCaseId::new(2).unwrap();
+        let place = PlaceId::new(1).unwrap();
+        let identity = ClaimId::new(1).unwrap();
+        for selected in [inactive, active] {
+            let mut state = ClaimsState {
+                claim_ids: Arc::from([identity]),
+                place_ids: Arc::from([place]),
+                ..Default::default()
+            };
+            state
+                .put(ClaimLocation {
+                    identity,
+                    place,
+                    path: vec![
+                        Path::Case(active),
+                        Path::Field(terminal_psi::TerminalIdentityIndex(1)),
+                    ],
+                })
+                .unwrap();
+            state.select_case(place, &[], selected);
+            assert_eq!(
+                state.at(place).next().map(|claim| claim.identity),
+                (selected == active).then_some(identity)
+            );
+        }
     }
 
     #[test]

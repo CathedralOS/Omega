@@ -261,6 +261,18 @@ impl ClaimsState {
         moved
     }
 
+    pub(super) fn select_case(
+        &mut self,
+        source: PlaceId,
+        path: &[Path],
+        selected: semantic_vocabulary::StructuralCaseId,
+    ) {
+        self.take_at(source, |claim| {
+            claim.path.starts_with(path)
+                && matches!(claim.path.get(path.len()), Some(Path::Case(case)) if *case != selected)
+        });
+    }
+
     pub(super) fn take_at(
         &mut self,
         place: PlaceId,

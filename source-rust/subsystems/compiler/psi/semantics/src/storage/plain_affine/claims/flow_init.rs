@@ -260,16 +260,12 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                         )
                     }
                 };
-                if is_call_result && expected.len() > 1 {
-                    let mut cases = expected.iter().filter_map(|path| match path.first() {
-                        Some(Path::Case(case)) => Some(*case),
-                        _ => None,
-                    });
-                    if let Some(first) = cases.next()
-                        && cases.any(|case| case != first)
-                    {
-                        guarded_calls.push((result.place, op_id));
-                    }
+                if is_call_result
+                    && expected
+                        .iter()
+                        .any(|path| matches!(path.first(), Some(Path::Case(_))))
+                {
+                    guarded_calls.push((result.place, op_id));
                 }
                 if mode == Mode::Publish {
                     if !expected.is_empty() {

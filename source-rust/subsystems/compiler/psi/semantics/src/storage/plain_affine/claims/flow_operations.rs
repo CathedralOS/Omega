@@ -380,14 +380,26 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                                 Error::malformed("claim store has no exact destination carrier")
                             })?;
                     let expected_paths = self.catalogues.paths(destination_type.id)?;
+                    let active_case = (!is_partial_initializer
+                        && expected_paths.iter().any(|expected| {
+                            expected.iter().any(|part| matches!(part, Path::Case(_)))
+                        }))
+                    .then(|| value_active_case(value.as_ref()))
+                    .flatten();
                     let intact_call = value.path.is_empty()
-                        && expected_paths.len() > 1
+                        && !expected_paths.is_empty()
+                        && destination_type.shape.sum_cases().is_some()
                         && self
                             .guarded_calls
                             .binary_search_by_key(&value.place, |&(place, _)| place)
                             .ok()
                             .and_then(|slot| self.fresh_results.get(self.guarded_calls[slot].1))
                             .is_some_and(|bindings| state.matches_bindings(value.place, bindings));
+                    // A known call result selects the same frontier as a case edge.
+                    // Never prune claims assembled independently of that result.
+                    if intact_call && let Some(case) = active_case {
+                        state.select_case(value.place, &[], case);
+                    }
                     if lent_input(destination)? {
                         if !expected_paths.is_empty() && value.access != StructuralAccess::Owned {
                             return Err(Error::Violation {
@@ -395,12 +407,6 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                                 site: None,
                             });
                         }
-                        let active_case = (!is_partial_initializer
-                            && expected_paths.iter().any(|expected| {
-                                expected.iter().any(|part| matches!(part, Path::Case(_)))
-                            }))
-                        .then(|| value_active_case(value.as_ref()))
-                        .flatten();
                         // The checked store restores the caller's storage. Its
                         // replacement claims leave this activation with it.
                         let taken = state.take(&value)?;
@@ -435,12 +441,6 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                                     site: None,
                                 });
                             }
-                            let active_case = (!is_partial_initializer
-                                && expected_paths.iter().any(|expected| {
-                                    expected.iter().any(|part| matches!(part, Path::Case(_)))
-                                }))
-                            .then(|| value_active_case(value.as_ref()))
-                            .flatten();
                             validate_store_claim_frontier(
                                 destination_type,
                                 expected_paths,
@@ -469,12 +469,6 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                         .filter(|claim| claim.path.starts_with(&value.path))
                         .map(|claim| &claim.path[value.path.len()..])
                         .collect();
-                    let active_case = (!is_partial_initializer
-                        && expected_paths.iter().any(|expected| {
-                            expected.iter().any(|part| matches!(part, Path::Case(_)))
-                        }))
-                    .then(|| value_active_case(value.as_ref()))
-                    .flatten();
                     validate_store_claim_frontier(
                         destination_type,
                         expected_paths,
@@ -738,10 +732,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
         let Some(selected) = cases.iter().find(|case| case.edge == edge) else {
             return Ok(());
         };
-        state.take_at(*source, |claim| {
-            claim.path.starts_with(path)
-                && matches!(claim.path.get(path.len()), Some(Path::Case(case)) if *case != selected.case)
-        });
+        state.select_case(*source, path, selected.case);
         Ok(())
     }
     #[cfg(test)]
