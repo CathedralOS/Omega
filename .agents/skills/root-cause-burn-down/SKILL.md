@@ -18,6 +18,7 @@ Work backwards from the real end-to-end acceptance gate. Separate **root-cause d
 - Never mistake an intermediate sub-pipeline sweep (such as a standalone stage test or unit suite) for the real gate — downstream failures in package acquisition, provider binding, wire review, or native selection stay invisible until the full gate runs.
 - Collapse the scan output into a ranked failure histogram by exact root cause (not per-file symptom).
 - **Shrink the problem before fanning out:** Before launching a multi-worker wave, spend **1 worker** checking for structural scope trims (e.g., severing unused umbrella imports or dead targets) and shared capacity/arena ceilings (e.g., memory caps, table limits) so the wave never brute-forces dead code or collides on the same wall.
+- **All-waves streaming scan (never peel waves 1-by-1):** For multi-wave compilers, run an unbuffered, no-`--verbose`, non-fail-fast streaming scanner logging `wave / machine / kind / name` across **all** waves under a strict wall-clock cap (never pass `--verbose`, since `diagnose_bodies` stalls `16+ min`/wave). Immediately flag any wave `>20×` median latency as a top-priority perf-cliff bucket before dispatching leaf fixes.
 
 ## 2. Dispatch Disjoint MRV Workers & Split Host Compute
 
@@ -49,6 +50,7 @@ Work backwards from the real end-to-end acceptance gate. Separate **root-cause d
 
 - Verify quiet workers against live logs/transcripts before assuming they are working or stalled; kill and replace genuinely dead workers immediately.
 - On every LAN VM, check `df -h ~` before starting and wipe temporary `target/`, `mbx`, and `CathedralOS` caches (`chmod -R u+w` first if read-only) before reporting done.
+- **Active `ps` liveness audits & full-fleet utilization:** Audit live `ps` and log growth across all online LAN VMs on every check-in; kill any `0`-byte or `>15 min` stalled job immediately and keep all online LAN VMs actively scheduled.
 
 ## 6. Synthesis & Decision Checkpoints (Every Re-Scan)
 

@@ -23,7 +23,7 @@ If the fetch fails, resolve it before starting. If the worker has changes or com
 
 **Check `origin/main` before debugging out-of-scope failures.** Run `git fetch origin main` and `git log --oneline HEAD..origin/main` first; rebase if `main` already touched that area.
 
-**Stop runaway runs.** Never wait while a build or test balloons in memory or hangs. Kill it, diagnose the cause, and iterate on a small reproducer before re-running large suites.
+**Stop runaway runs.** Never wait while a build or test balloons in memory or hangs. Wrap every long build, test, or scan in a hard wall-clock timeout (`timeout 600..1500` or bounded cap) with unbuffered `stderr` progress so stalls surface immediately, and never pass `--verbose` on all-waves scans (`diagnose_bodies` stalls `16+ min`/wave). Kill any stalled job, diagnose the cause, and iterate on a small reproducer before re-running large suites.
 
 **Never run recursive scans over build or worktree trees.** Never run `Get-ChildItem -Recurse`, `find`, or `rg --no-ignore` over `target/`, `.agents/worktree/`, or the repository root — those trees hold dozens of worktrees and gigabytes of build outputs and stall for minutes. Probe exact paths or single-level globs (`target/release/omega*`, `.agents/worktree/worker-*/target/release/omega*`), use `git ls-files` for tracked files, and set a short timeout / `NotificationTimeoutSeconds` (30–60 s) so stalled commands surface immediately.
 
@@ -86,7 +86,7 @@ When you take a failing program or open PR, own every fix it needs across stages
 3. **Track fields independently:** Record facts, borrows ("loans"), and restoration obligations at the exact field path (`root.field` or variant payload) so writing `a.x` invalidates `a.x` and `a`, not `a.y`.
 4. **Test the behavior promised:** Check Terminal Psi and native execution independently against expected output, then compare termination, stdout, stderr, and declared outputs (`omega build --compare-tests build.omg` for registered tests; `./target/release/xtask sample-gate --filter <sample-path>` for samples; [comparison contract](wiki/spec/build/testing.md#comparing-native-and-psi-tests)).
 5. **Close tracking items cleanly:** Close or update the corresponding GitHub issue when verified work lands.
-6. **Generalize instead of special-casing:** If a fix needs a duplicate structure or location-specific branch, widen the underlying mechanism in the same PR.
+6. **Generalize instead of special-casing (whole-table audit on first hit):** If a fix needs a duplicate structure or location-specific branch, widen the underlying mechanism in the same PR. Whenever a Stage 05/06/07 opcode, origin, terminator, or pattern `match` misses a case, audit every sibling variant in that same switch in the same PR instead of patching one variant per wave.
 7. **Fix broken stage contracts at the owner:** When the same check or refusal repeats across a stage, move the missing fact to its producing owner, delete copies, and update both stage READMEs.
 
 ## The sample loop
@@ -112,7 +112,7 @@ Use standard `cargo` (`cargo build`, `cargo test`, `cargo clippy`) for all Rust 
 - **Never use debug builds when iterating:** Default to `--release` for all iteration — `xtask` (`omega build --build-dir target/release/omega-xtask-build tools/xtask/build.omg` / `.\target\release\xtask.exe <subcommand>`), `omega` (`cargo build --release -p omega`), and tests (`cargo test --release ...`).
 - Build the pure-Omega `xtask` CLI with `omega build --build-dir target/release/omega-xtask-build tools/xtask/build.omg`, then invoke `./target/release/xtask <subcommand>` (`.\target\release\xtask.exe <subcommand>` on Windows).
 - **Batch edits before compiling or testing:** Apply all planned related edits across files before running a build or test pass rather than rebuilding after every small edit.
-- **Batch verification runs:** Group independent tests and pre-push checks instead of running single-edit build loops.
+- **Batch verification runs & focused fast verification per PR:** Group independent tests and pre-push checks instead of running single-edit build loops. Verify Stage 05/06/07 PRs with focused `--compare-tests` or standalone harnesses (`5–30s`), batch 4–6 disjoint PRs onto `main`, and run one shared Stage 2 rebuild per batch rather than rebuilding all ~2,400 compiler files per PR.
 - **Reuse one built `omega` binary for `.omg`-only work:** When changing only `source/**/*.omg` (no `source-rust/` edits), reuse a single already-built release `omega` binary with `OMEGA_LIBRARY_ROOT=<worktree>/source/library` set for the target worktree rather than running redundant per-worktree `cargo build --release -p omega` Rust builds.
 - **Fan-out focused snipers, fan-in to one integrator check/PR:** When multiple parallel workers edit disjoint `source/` stages for a shared milestone, each worker runs only fast focused package tests on its touched packages, formats its `.omg` files, pushes its branch/Draft PR, and stops — never run a per-worker full `source/application/build.omg --check` or per-worker Stage 2 rebuild. One integrator worker combines the disjoint branches into one PR, runs one full `source/application/build.omg --check` (offloaded to a LAN VM when available), passes `admission`, squash-merges once, and runs one Stage 2 build.
 
