@@ -252,6 +252,7 @@ search among visible machines.
 
 | Declaration context | Executable supply |
 | --- | --- |
+| Direct `machine + Name(...) -> Result = expression;` | Its checked equation under the [realization rules](../proofs/mathematical_bindings.md#executable-realization). |
 | Ordinary direct `machine + Name(...) { ... }` | Its own checked machine body. |
 | Bodyless token-bearing requirement inside an ordinary trait | The explicitly selected implementation, under existing requirement rules. |
 | Bodyless machine requirement inside a boundary trait | An explicitly selected checked provider or direct Build-owned native binding under the complete requirement contract. |
@@ -266,12 +267,12 @@ build-provider override for ordinary checked bodies.
 
 On a token-bearing boundary-trait requirement, the token identifies the
 required operator slot, and a realizing boundary machine uses `satisfies`
-without redeclaring the token. A named bodyless boundary operation is likewise
+without redeclaring the token. A named bodyless executable boundary operation is likewise
 a boundary-trait requirement (using a one-member trait when it needs
 independent provider selection). Dropping operator punctuation must never turn
 required supply into an admitted theorem or vice versa.
 
-Operator bodies accept ordinary contracts, nested machines, and transitions,
+Braced operator bodies accept ordinary contracts, nested machines, and transitions,
 and follow normal ownership, effect, termination, evaluation, and cleanup
 rules. Public machines may call private helpers without exposing them. Token
 and named calls share the exact declaration, body, and static arguments.

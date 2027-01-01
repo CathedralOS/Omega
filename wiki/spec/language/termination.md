@@ -62,6 +62,9 @@ requirement may either terminate or declare `terminates?`. A
 `terminates by ...` witness proves the default termination guarantee on a
 cyclic body without changing its public signature.
 
+[Transparent equations](../proofs/mathematical_bindings.md#purity-and-contracts)
+always require termination. They cannot opt out or delegate that guarantee.
+
 A checked generic that calls a static callback whose requirement declares
 `terminates?` carries that binder's termination dependency under
 [static binder contract dependencies](effects.md#static-binder-contract-dependencies).
@@ -71,7 +74,7 @@ yields a terminating application; instantiating it with a `terminates?`
 callback is allowed and stays `terminates?`. A callback requirement omitting
 `terminates?` unconditionally demands a terminating selection, and a binder
 premise never proves descent around a cycle through that binder. A generic
-bodyless boundary declaration may opt into the same rule explicitly with
+boundary trait requirement may opt into the same rule explicitly with
 `terminates? from Binder` under
 [boundary static-callback delegation](effects.md#boundary-static-callback-delegation).
 

@@ -31,6 +31,11 @@ constant/proof admission or exposes host state to it.
 
 ## Invocation admission
 
+Declaring a [transparent equation](../proofs/mathematical_bindings.md#named-mathematical-definitions)
+requests no evaluation. A value constant that calls one must still meet
+the invocation checks below. Proof conversion can unfold an admitted
+application without demanding executable data.
+
 The [native borrow operations](../resources/native_borrows.md) carry nonempty
 reach, so evaluation cannot run them or obtain logical evidence through them.
 

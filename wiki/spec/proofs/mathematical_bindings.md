@@ -3,11 +3,11 @@
 ## Scope
 
 This page specifies the source forms for the [mathematical foundation](foundation.md).
-Ordinary machines establish contracts, parameterized top-level `const` definitions
+Braced machines establish contracts. Transparent machine equations
 name mathematical terms and predicates, and ordinary constrained records,
 domains, theorem parameters, and squash carry witnesses and existence evidence.
 Omega has no `forall`, `exists`, `claim`, `proposition`, or `implies` keywords,
-no dedicated formula declarations, and no proposition-returning machines.
+no dedicated formula declarations, and no executable proposition results.
 Transparent `proposition name(...) = formula;`, formula-less `proposition`
 declarations, and `proposition ... evidence ...` declarations with named evidence
 outputs are retired and rejected by the parser;
@@ -42,7 +42,7 @@ none may be invoked as an executable machine or materialized into runtime bits.
 The sealed core declaration `|proof|::Identity::<Carrier>(left, right)` exposes
 proof-relevant identity, checked by the `Id` formation rules for its type,
 universe, and subjects. It neither returns an executable Boolean, assumes its
-own proof, nor introduces arbitrary proposition-returning machines. Value `==`
+own proof, nor introduces a runtime proof operation. Value `==`
 keeps ordinary operator selection in facts; see
 [data identity in facts](contracts.md#data-identity-in-facts).
 
@@ -66,11 +66,11 @@ This rule preserves proof relevance and gives no general uniqueness of
 identity proofs.
 
 ```omega
-const reverse_goal<u: |proof|::Level, T: |proof|::Type<u>>(
+machine reverse_goal<u: |proof|::Level, T: |proof|::Type<u>>(
     start: T, target: T, evidence: |proof|::Identity::<T>(start, target)
 ) -> |proof|::Type<u> = |proof|::Identity::<T>(target, start);
 
-const symmetry<u: |proof|::Level, T: |proof|::Type<u>>(
+machine symmetry<u: |proof|::Level, T: |proof|::Type<u>>(
     start: T, end: T, equality: |proof|::Identity::<T>(start, end)
 ) -> |proof|::Identity::<T>(end, start) =
     |proof|::eliminate_identity(
@@ -179,18 +179,19 @@ impredicativity, or implicit resizing is allowed.
 
 ## Named mathematical definitions
 
-At package or module scope, write `const name(parameters) -> Result = body;`.
+At package or module scope, write `machine name(parameters) -> Result = body;`.
 Place optional generic parameters after the name and before the ordinary
 parameter list. Each ordinary parameter has an explicit type after `:`.
 The required result type follows `->` and may depend on the parameters. Write
-`()` for a definition with no ordinary parameters. Without the parameter
-list, the declaration follows the [value constant rules](../language/constants.md#value-constants).
+`()` for a definition with no ordinary parameters. Use a
+[value constant](../language/constants.md#value-constants) to request compile-time
+evaluation of a value.
 
 ```omega
-const greater_than(limit: i32, value: i32) -> |proof|::Strict<0> =
+machine greater_than(limit: i32, value: i32) -> |proof|::Strict<0> =
     value > limit;
 
-const compose<input_level: |proof|::Level, middle_level: |proof|::Level, output_level: |proof|::Level,
+machine compose<input_level: |proof|::Level, middle_level: |proof|::Level, output_level: |proof|::Level,
               Input: |proof|::Type<input_level>, Middle: |proof|::Type<middle_level>, Output: |proof|::Type<output_level>>(
     outer: Middle -> Output, inner: Input -> Middle, value: Input
 ) -> Output = outer(inner(value));
@@ -214,16 +215,53 @@ applies when the failure occurs in a transitive dependency.
 
 Build can [select a public definition](../build/scoped_execution.md#selecting-product-declarations-without-executing-them)
 for [independent checking from saved Psi](../terminal-psi/product.md#named-mathematical-exports).
-Selection controls publication. It preserves the checked statement, body and
-assumption dependencies without creating runtime demand. Omitting a definition
-from the export list never exempts it from required source checks.
+Selection controls publication. It preserves the checked statement, premises,
+body, guarantees and assumption dependencies without creating runtime demand.
+Omitting a definition from the export list never exempts it from required source checks.
 
-Definitions elaborate into nested dependent functions over their ordered
+### Purity and contracts
+
+An equation must denote one stable result for every input satisfying its
+parameter types, domains and `requires`. Check the expression under exactly
+those premises. Prove any `ensures` against the result independently of callers.
+Direct applications can use both the checked guarantees and the equation.
+Recursive calls require checked well-founded descent under the ordinary
+[termination rules](../language/termination.md), including `terminates by`.
+
+Reach is empty. An explicit `reaches none` is redundant and permitted.
+Reject mutable parameters (`@mutable`), nonempty reach, operational clauses
+for suspension, blocking, crashes or callback effects, and `terminates?`.
+The same purity and totality obligations apply transitively, including through
+operators and selected implementations. Generic checking must establish them
+from the declared requirements. Reject mutation, consumption or creation of
+operational authority, unstable or external observations, traps and divergence.
+A read of a shared input requires a valid loan and a stable mathematical
+subject tied to the exact storage version. Unfolding cannot extend a loan or
+restore a fact invalidated by a write.
+
+```omega
+machine get(bytes: @[u8], index: u64) -> u8
+requires index < bytes.length
+= bytes[index];
+```
+
+`get(bytes, index)` requires the bound even when its result is discarded,
+erased or used only in another proof. A declaration with `requires` permits
+only full mathematical application. Reject both `get` as a mathematical
+function value and `get(bytes)`. Check every premise after substituting the
+actual arguments, before forming or reducing the result. Aliases, conversion
+and publication must preserve these obligations. To abstract over a constrained
+input, put its domain or proof in an explicit binder. Selecting the whole
+declaration against a compatible executable contract is a separate operation.
+
+### Mathematical application
+
+Equations without `requires` elaborate into nested dependent functions over their ordered
 parameters. Generic arguments resolve first under their own binder rules, then
 ordinary arguments apply left to right by prefix:
 
 ```text
-const combine(first: First, second: Second(first)) -> Result(first, second) = ...
+machine combine(first: First, second: Second(first)) -> Result(first, second) = ...
 
 combine                            : (first: First) -> (second: Second(first)) -> Result(first, second)
 combine(first_value)               : (second: Second(first_value)) -> Result(first_value, second)
@@ -282,7 +320,7 @@ arguments, no pending execution, no cleanup debt, and no runtime closure.
 Ordinary ownership rules still apply, so mathematical abstraction cannot
 duplicate runtime authority.
 
-Mathematical conversion unfolds checked definitions and applies beta and
+Mathematical conversion unfolds checked equations on admitted inputs and applies beta and
 typed-eta rules. Recursive definitions must elaborate to justified recursion in
 the core; arbitrary self-reference is rejected. A kernel lambda is an
 elaboration product, not an anonymous source machine.
@@ -393,12 +431,13 @@ still promises a state change. Live pre/post-state relationships must keep their
 operational meaning rather than turning into independent mathematical
 parameters.
 
-Any application that demands execution requires an implementation satisfying the
-full operational contract. Omitting ordinary machine arguments still rejects. A
-machine declaration is not implicitly a mathematical function value; an eligible
-denotation needs checked correspondence, and omitting arguments cannot construct
-one. Mathematical evidence never produces a callback entry, effect
-acknowledgment, or resource receipt.
+A fully applied braced machine can occur in mathematics only with a checked
+denotation and correspondence under the
+[invocation rules](../language/evaluation.md#invocation-admission).
+The application remains opaque. Proofs use the published contract, even for
+a private, pure, terminating implementation. Omitting ordinary arguments to
+such a machine never constructs a mathematical function. Mathematical evidence
+never produces a callback entry, effect acknowledgment or resource receipt.
 
 ## Witnesses, existence and proof construction
 
@@ -479,22 +518,31 @@ those terms but never substitute an unchecked success claim.
 
 ## Assumptions and executable demand
 
-`boundary const` declares an explicit mathematical assumption. Use the
-same parameter list and result arrow as a definition and end the signature
-with `;` in place of `= body;`.
+A standalone bodyless `boundary machine` declares an assumption. An explicit
+result introduces an assumed term of that type, even without `ensures`.
+Every claimed guarantee needs admission too. A resultless theorem claim uses
+the same form with its contract. Check the signature and enforce the same
+application and premise rules as for equations on assumed terms. There is
+no body to unfold.
 
 ```omega
-boundary const choose<carrier_level: |proof|::Level, Carrier: |proof|::Type<carrier_level>>(
+boundary machine choose<carrier_level: |proof|::Level, Carrier: |proof|::Type<carrier_level>>(
     inhabited: |proof|::Squash<Carrier>
 ) -> Carrier;
 ```
 
-It has an exact declaration and trust identity, no provider-search slot, and no
+Each assumption has an exact declaration and trust identity, no provider-search slot, and no
 implied algorithm. The receiver must admit it and its transitive dependencies
-for the relevant claim role. Boundary machines can still carry admission-bearing
-theorem contracts. Checked mathematical definitions and eligible machine
-denotations keep their own routes.
-All share the same conversion-independent assumption closure.
+for the relevant claim role. Conversion, erasure and specialization retain this closure.
+
+```omega
+boundary machine unknown() -> u32;
+```
+
+Even with admission, `unknown()` has no executable value. Reject an attempt
+to run it, take its address, supply it as an executable callback, select it as
+an entry or bind it to native code. Executable boundary requirements belong
+to boundary traits under the [supply rules](../language/machines.md#supply).
 
 A chosen member of a nonempty subset of `u32` is a valid mathematical subject:
 choice yields a relevant mathematical witness, not automatically executable
@@ -511,11 +559,40 @@ an abbreviated purity checklist. A proposition is not implicitly an executable
 condition. Binding a mathematical term creates no runtime demand by itself; the
 demanding use, its type, and its realization decide executability.
 
+## Executable realization
+
+Checking an equation creates no runtime demand. At a use demanding execution,
+substitute the actual parameters and erase proof-only dependencies. The
+compiler must realize the equation when the remaining inputs, result,
+operations and control decisions have checked executable meaning. Apply the
+same rule transitively to demanded callees. Preserve the checked meaning,
+including arithmetic, bounds, ownership, borrow origins and call contracts.
+Reject an unrealizable demand at the use and identify the missing executable
+dependency. Never synthesize runtime bits from an assumption or a proof.
+
+Erased types, proof arguments, contracts and mathematical intermediates alone
+do not prevent realization. Their validation and assumption dependencies
+survive erasure. A mathematical partial application never creates a runtime
+closure. Compile-time evaluation has its own
+[invocation checks](../language/evaluation.md#invocation-admission).
+
+A realizable declaration can satisfy a trait requirement, supply a static
+callback or runtime machine value, or participate in `address_of` and Build
+selection wherever its full contract, authority, representation and ABI
+qualify. These uses demand the whole executable declaration. Calls through
+a callable or requirement use its published interface. Selection alone
+does not expose the implementation equation to a generic caller.
+
 ## Delivery controls
 
 End-to-end tests from source through Terminal Psi to the independent checker
 must include both valid cases and invalid controls for:
 
+- direct unfolding versus an equally pure braced implementation, checked
+  guarantees, and refusal of transitive effects or unjustified recursion;
+- constrained full application versus missing premises and rejected prefixes;
+- executable realization with erased dependencies, a compatible callback,
+  and refusal of a mathematical assumption demanded as data or control;
 - the flagship theorem instantiated with derived (not just named) universal
   evidence;
 - `greater_than(limit)` under an enclosing symbolic parameter;

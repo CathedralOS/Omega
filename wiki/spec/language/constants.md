@@ -1,22 +1,17 @@
 # Constants
 
-A top-level `const` declaration has two forms. The presence of an ordinary
-parameter list determines which rules apply, even when the list is empty.
+A `const` declaration requests compile-time evaluation of a value. An explicit
+value type follows `:`. Generic `const` parameters follow the
+[value binder rules](generics.md#value-binders-and-const-requirements).
 
 ```omega
 public const PAGE_SIZE: u64 = 4096;
 const EfiStatus::SUCCESS: EfiStatus = EfiStatus { code: 0 };
-const page_size() -> u64 = 4096;
 ```
 
-- A value constant such as `PAGE_SIZE` requests compile-time evaluation.
-  An explicit value type follows `:`.
-- A [mathematical definition](../proofs/mathematical_bindings.md#named-mathematical-definitions)
-  such as `page_size()` names a checked symbolic term. Its result type follows
-  `->`. Declaring it requests no evaluation, even for a concrete result type.
-
-Use `let` for local bindings. Generic `const` parameters follow the
-[value binder rules](generics.md#value-binders-and-const-requirements).
+Use `let` for local bindings. A definition with an ordinary parameter list,
+including `()`, uses [machine syntax](machines.md#declaration-forms).
+`const` declarations cannot take ordinary parameters.
 
 ## Value constants
 

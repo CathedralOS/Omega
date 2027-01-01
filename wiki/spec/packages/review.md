@@ -267,9 +267,9 @@ closed uses after substitution. Switching a policy from empty to open is an
 interface change even when every currently selected implementation reaches no
 services.
 
-A bodyless guarantee is an explicit accepted claim; a claim-free boundary
-symbol is not. Keep the complete published envelope as a distinct trust
-finding. Authority establishment, provider guarantees, executable mechanisms,
+Review each standalone bodyless `boundary machine` as an assumption, including
+a result with no `ensures`. A provider requirement alone grants no assumption.
+Keep the complete published envelope as a distinct trust finding. Authority establishment, provider guarantees, executable mechanisms,
 assumptions, and ABI compatibility are independent axes. Core and physical
 classifications come from compiler-owned metadata on exact identities, never
 package-controlled names. Custom critical-service additions come only from the

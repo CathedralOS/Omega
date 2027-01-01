@@ -1,6 +1,6 @@
 # Machines and contract refinement
 
-A machine is a contracted transition system with declaration identity. Given
+An executable machine is a contracted transition system with declaration identity. Given
 inputs, state, and authority, it produces an observable trace and may reach a
 terminal outcome. Productive machines may run forever; a function returning a
 value is a special case, not the definition.
@@ -73,10 +73,42 @@ carrier-qualified machine declarations.
 
 ## Declaration forms
 
-Header clauses are separated by the next clause or the body, never by
-semicolons. Only a bodyless declaration or requirement ends with a semicolon. A
-theorem lists its proof parameters in its generic header, and each parameter's
-named alias ends after its complete contract. See
+At package or module scope the form of a declaration tells callers what they
+can use in a proof.
+
+| Form | Meaning |
+| --- | --- |
+| `machine name(...) -> Result = expression;` | A checked, transparent equation. Callers can unfold it. Executable uses require a realization. |
+| `machine name(...) { ... }` | A checked implementation with an optional result type. Callers reason from its contract. A theorem with an empty body still has to prove its guarantees. |
+| `boundary machine name(...);` | A standalone assumption with a result, a claimed contract, or both. Use requires admission. It supplies no execution. |
+
+```omega
+machine square(value: u8) -> u16 =
+    (value as u16) * (value as u16);
+
+machine calculate(value: u8) -> u16
+ensures result <= 65025
+{
+    square(value)
+}
+```
+
+A proof can reduce `square(3)` to `9`. A caller of `calculate(3)` gets the
+written bound. Publishing `ensures result == square(value)` would also give
+that caller the equality. Purity, visibility, termination and the shape of a
+braced body never imply transparency. Changing between these forms changes
+the published proof interface.
+
+[Equations](../proofs/mathematical_bindings.md#named-mathematical-definitions)
+always have a result type and are pure and total on their declared domain.
+The [realization rules](../proofs/mathematical_bindings.md#executable-realization)
+let one equation serve both proofs and execution. Mathematical assumptions
+use the [standalone boundary form](../proofs/mathematical_bindings.md#assumptions-and-executable-demand).
+Trait requirements and authorized toolchain declarations have separate
+[supply rules](#supply).
+
+Header clauses end at the next clause or body. A semicolon terminates an
+equation, a bodyless declaration or a requirement. See
 [machine header delimiters](state_contracts.md#machine-header-delimiters).
 
 Placing a fixed operator token after `machine` (such as `machine + add(...)`)
@@ -116,26 +148,26 @@ other. See [citation and induction](../proofs/contracts.md#citation-and-inductio
 
 ## Supply
 
-Boundary operations are requirements inside boundary traits; use a one-member
+Executable boundary operations are requirements inside boundary traits; use a one-member
 trait when independent selection is needed without making data own code.
 
 | Supply | Source and obligation |
 | --- | --- |
+| Checked equation | A transparent `= expression;` definition with checked mathematical meaning and executable realization where demanded and valid. |
 | Checked body | An ordinary machine with a checked `{ ... }` body, including generated/default bodies after generation. |
 | Required body | A bodyless trait/component machine requirement; a boundary operation belongs to a boundary trait, including a one-member trait when independent selection is required. |
 | Native provider | A package-local `Build::bind_native::<Requirement>(builder, target, locator)` row backing an exact boundary requirement under its pinned contract, calling policy, and foreign admission, with no forwarding declaration. |
-| Admission-bearing declaration | A bodyless `boundary machine` publishing an unproved theorem or external-behavior guarantee for separate owner acceptance. |
+| Admission-bearing declaration | A standalone bodyless `boundary machine` publishing an assumed term or an unproved claim for separate owner acceptance, even when its result has an executable type. |
 | Compiler-supplied primitive | A bodyless exact toolchain declaration with an authorized closed-catalog implementation and fixed semantic contract; not selectable by naming or user registration. |
 
 All required-body forms share one supply meaning. Checked artifacts record
 required, checked, compiler-supplied, externally supplied, and admission-bearing
 supply explicitly—a single `boundary` Boolean cannot represent those
-distinctions. A bodyless free machine with no claim outside the authorized
-compiler catalog has no supply mode and rejects. Compiler-catalog supply is
-automatic, not a Build provider selection. Executable bodies always use braces,
-never expression-body syntax. A bodyless `ensures` is an unproved claim, not a
-theorem by virtue of its name; accepted theorem claims use the boundary surface,
-not a separate fact declaration.
+distinctions. A bodyless free machine outside the authorized compiler
+catalog requires `boundary` and an assumed result or claim. Compiler-catalog
+supply is automatic. A standalone assumption can never acquire a provider
+through Build. A braced boundary implementation still follows the checked
+body and boundary rules. An equation cannot be declared `boundary`.
 
 Token-bearing machines obey the same supply rules: direct declarations own
 checked bodies, and trait requirements use named implementations. Carrier and
