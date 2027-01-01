@@ -2195,7 +2195,24 @@ machine carry_edge(
         outcome
     }
 
-    machine sum_edge_settled(
+    // A record moved whole on one edge can join a decomposed record
+    // only after the other edge transferred every field obligation.
+    machine claimless_record(
+        input: @|codec|::CanonicalPublishInput,
+        type_id: u64
+    ) -> bool8 {
+        let outcome: bool8 = match type_id == 0 || type_id > input.structural_type_count || type_id > input.structural_types.length {
+            true -> false,
+            false -> {
+                let parent: |codec|::PublishedStructuralTypeSpec = input.structural_types[type_id - 1];
+                parent.id == type_id && parent.multiplicity == |tags|::MULTIPLICITY_LINEAR && !parent.owns_linear_claim && !parent.has_nominal_cleanup
+                    && (parent.shape_tag == |types|::TAG_RECORD_PACKED || parent.shape_tag == |types|::TAG_RECORD_TARGET_LAYOUT) && parent.case_count == 0
+            }
+        };
+        outcome
+    }
+
+    machine linear_edge_settled(
         input: @|codec|::CanonicalPublishInput,
         move_nodes: @[ProjectedMoveNode],
         links: @[IncomingEdge],
@@ -2206,7 +2223,7 @@ machine carry_edge(
     ) -> bool8 {
         let type_id: u64 = param.structural_type;
         let outcome: bool8 = match {
-            type_id == 0 || type_id > input.structural_types.length -> false,
+            type_id == 0 || type_id > input.structural_type_count || type_id > input.structural_types.length -> false,
             !consumed -> {
                 let spec: |codec|::PublishedStructuralTypeSpec = input.structural_types[type_id - 1];
                 head == 0 && claimless_arm(input, links, incoming, param.place_id, spec.first_case, spec.case_count)
@@ -2215,7 +2232,12 @@ machine carry_edge(
             _ -> {
                 let summary: WindowMoveSummary = move_list_validate_and_summary(input, move_nodes, param.place_id, head);
                 let span: ParentFieldSpan = parent_field_span(input, type_id, summary.first_seg, summary.seg_count, false);
-                summary.kind == WINDOW_MOVE_PROJECTED && summary.seg_count == 2u32 && span.valid && move_list_all_fields_in_span(input, move_nodes, head, span)
+                let parent: |codec|::PublishedStructuralTypeSpec = input.structural_types[type_id - 1];
+                let depth: u32 = match parent.shape_tag == |types|::TAG_SUM {
+                    true -> 2u32,
+                    false -> 1u32
+                };
+                summary.kind == WINDOW_MOVE_PROJECTED && summary.seg_count == depth && span.valid && move_list_all_fields_in_span(input, move_nodes, head, span)
                     && payload_moved(input, move_nodes, head, span.first_field, span.field_count)
             }
         };
@@ -2287,9 +2309,9 @@ machine carry_edge(
                             prior_live && !prior_edges_clear_of_place(input, first_extension, links, prior_edge_head, param.place_id, links.length) -> false,
                             proj_prior == 0 && proj_next == 0 && (nominal_cleanup_machine_for_type(input, param.structural_type) != 0 || (param.multiplicity == |tags|::MULTIPLICITY_AFFINE && is_affine_discardable_type(input, param.structural_type))) ->
                                 true,
-                            param.multiplicity != |tags|::MULTIPLICITY_LINEAR || !sum_has_claimless_case(input, nodes, param.structural_type) || nominal_cleanup_machine_for_type(input, param.structural_type) != 0 ->
+                            param.multiplicity != |tags|::MULTIPLICITY_LINEAR || !(claimless_record(input, param.structural_type) || sum_has_claimless_case(input, nodes, param.structural_type)) || nominal_cleanup_machine_for_type(input, param.structural_type) != 0 ->
                                 false,
-                            !sum_edge_settled(input, move_nodes, links, prior_edge_head, param, in_prior, proj_prior) || !sum_edge_settled(input, move_nodes, links, next_params.source_edges, param, in_next, proj_next) ->
+                            !linear_edge_settled(input, move_nodes, links, prior_edge_head, param, in_prior, proj_prior) || !linear_edge_settled(input, move_nodes, links, next_params.source_edges, param, in_next, proj_next) ->
                                 false,
                             _ -> {
                                 match prior_live {

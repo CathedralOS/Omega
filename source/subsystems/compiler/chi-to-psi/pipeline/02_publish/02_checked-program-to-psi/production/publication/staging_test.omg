@@ -2,6 +2,10 @@
 // existing conversion tests. To include this file, pass --build-input
 // production and --build-input for each package-root .omg file.
 use extended_opcodes_test.omg as fixture;
+use cleanup.omg;
+use cleanup_test.omg;
+use production/values/constructors.omg;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
 use wc_s07_float_and_guards_test.omg as declarations;
 use production/publication/structure/machines.omg;
 use production/publication/structure/instructions.omg;
@@ -1157,6 +1161,203 @@ public machine inherited_reference_requires_the_matching_local_binding()
     let successor: u32 = |lowered|::append_block(@mutable program);
     |fixture|::check(|lowered|::append_inst(@mutable program, successor, |lowered|::OP_LOAD_LOCAL, 21u32, alias, 0u32, 0u64) == 3u32);
     |fixture|::check(|instructions|::binds_inherited_reference(@typed, @program, 21u32, result as u64, 0, 2));
+    |lowered|::lowered_program_release(move program);
+    |types|::lowered_types_release(move typed);
+}
+
+public trait RecordPublicationTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+public machine whole_and_rebuilt_linear_record_join()
+    satisfies RecordPublicationTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    record_join(true);
+    record_join(false);
+}
+
+// One arm moves the parameter into the result. The other takes its fields
+// for calls before constructing the replacement inside the result.
+machine record_join(
+    move_second: bool8
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable arena: |publisher|::CanonicalPublishArena = |fixture|::make_test_arena();
+    mutable input: |codec|::CanonicalPublishInput = |publisher|::bind_input(@mutable arena);
+    |publisher|::require_test_input(@input);
+    mutable flow: |cleanup|::ParameterFlow = |cleanup_test|::make_flow();
+    |fixture|::check(|cleanup|::reset(@mutable flow, 3, 0));
+    input.structural_type_count = 2;
+    input.structural_types[0] = |codec|::PublishedStructuralTypeSpec {
+        id: 1,
+        shape_tag: |shapes|::TAG_RECORD_PACKED,
+        multiplicity: |tags|::MULTIPLICITY_LINEAR,
+        owns_linear_claim: true,
+        ..
+    };
+    input.structural_types[1] = |codec|::PublishedStructuralTypeSpec {
+        id: 2,
+        shape_tag: |shapes|::TAG_RECORD_PACKED,
+        multiplicity: |tags|::MULTIPLICITY_LINEAR,
+        field_count: 2,
+        ..
+    };
+    input.structural_field_count = 2;
+    input.structural_fields[0] = |cleanup_test|::child(1, 1);
+    input.structural_fields[1] = |cleanup_test|::child(2, 1);
+    input.structural_place_count = 1;
+    input.structural_param_count = 1;
+    input.structural_params[0] = |codec|::PublishedStructuralParam {
+        place_id: 1,
+        structural_type: 2,
+        access: |tags|::ACCESS_OWNED,
+        multiplicity: |tags|::MULTIPLICITY_LINEAR,
+        ..
+    };
+    input.blocks.rows[0] = |scalar|::ScalarBlock { exit: |scalar|::ScalarExit::Jump { .. }, .. };
+    input.blocks.rows[1] = input.blocks.rows[0];
+    input.blocks.count = 2;
+    let whole: |cleanup|::BlockRoots = |cleanup|::BlockRoots { end_param: 1, .. };
+    input.struct_args[0] = |codec|::PublishedStructArg { place_id: 1, access: |tags|::ACCESS_OWNED, .. };
+    input.struct_arg_count = 1;
+    |fixture|::check(|cleanup|::carry(@mutable input, @whole, @mutable flow, 0, 3));
+    let rebuilt: |cleanup|::BlockRoots = |cleanup|::BlockRoots { end_param: 1, first_arg: 1, .. };
+    input.path_segs[0] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 1, .. };
+    input.path_segs[1] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 2, .. };
+    input.path_seg_count = 2;
+    input.struct_args[1] = |codec|::PublishedStructArg { place_id: 1, access: |tags|::ACCESS_OWNED, seg_count: 1, .. };
+    input.struct_args[2] = |codec|::PublishedStructArg {
+        place_id: 1,
+        access: |tags|::ACCESS_OWNED,
+        first_seg: 1,
+        seg_count: 1,
+        ..
+    };
+    input.struct_arg_count = match move_second {
+        true -> 3,
+        false -> 2
+    };
+    let joined: bool8 = |cleanup|::carry(@mutable input, @rebuilt, @mutable flow, 1, 3);
+    |fixture|::check(joined == move_second);
+    match joined {
+        true ->
+            |fixture|::check(input.cleanup_action_count == 1 && input.cleanup_actions[0].tag == |cleanup|::TAG_CLEANUP_RETIRE_HOME && input.cleanup_actions[0].place_id == 1),
+        false -> |fixture|::check(input.cleanup_action_count == 0 && input.block_ext_count == 0)
+    };
+    |cleanup|::release(move flow);
+    |publisher|::release_arena(move arena);
+}
+
+public machine nested_record_uses_the_inner_owned_result()
+    satisfies RecordPublicationTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable typed: |types|::LoweredTypes = |fixture|::make_types();
+    mutable program: |lowered|::LoweredProgram = |fixture|::make_program();
+    mutable arena: |publisher|::CanonicalPublishArena = |fixture|::make_test_arena();
+    mutable input: |codec|::CanonicalPublishInput = |publisher|::bind_input(@mutable arena);
+    |publisher|::require_test_input(@input);
+    |fixture|::seed_pool_type(@mutable typed, 20, |types|::TY_KIND_DATA, 1, 0);
+    |fixture|::seed_pool_type(@mutable typed, 21, |types|::TY_KIND_DATA, 2, 0);
+    |fixture|::seed_pool_type(@mutable typed, 22, |types|::TY_KIND_DATA, 3, 0);
+    typed.pool.count = 23;
+    |lowered|::set_record_at(@mutable program, 1, |lowered|::SourceRecord::Fields { first: 0, count: 2 });
+    |lowered|::set_record_at(@mutable program, 2, |lowered|::SourceRecord::Fields { first: 2, count: 2 });
+    |fixture|::check(|types|::set_sym_type(@mutable typed, 3, 20));
+    |fixture|::check(|types|::set_sym_type(@mutable typed, 4, 20));
+    |fixture|::check(|types|::set_sym_type(@mutable typed, 5, |types|::TYPE_BOOL));
+    |fixture|::check(|types|::set_sym_type(@mutable typed, 6, 21));
+    |fixture|::check(|lowered|::set_fields_at(@mutable program, 0, |lowered|::SourceField { symbol: 4, type_id: 20,.. }));
+    |fixture|::check(|lowered|::set_fields_at(@mutable program, 1, |lowered|::SourceField { symbol: 5, type_id: 20,.. }));
+    |fixture|::check(|lowered|::set_fields_at(@mutable program, 2, |lowered|::SourceField { symbol: 6, type_id: |types|::TYPE_BOOL,.. }));
+    |fixture|::check(|lowered|::set_fields_at(@mutable program, 3, |lowered|::SourceField { symbol: 7, type_id: 21,.. }));
+    program.field_count = 4;
+    input.structural_type_count = 3;
+    input.structural_types[0] = |codec|::PublishedStructuralTypeSpec {
+        id: 1,
+        shape_tag: |shapes|::TAG_RECORD_PACKED,
+        multiplicity: |tags|::MULTIPLICITY_LINEAR,
+        owns_linear_claim: true,
+        ..
+    };
+    input.structural_types[1] = |codec|::PublishedStructuralTypeSpec {
+        id: 2,
+        shape_tag: |shapes|::TAG_RECORD_PACKED,
+        multiplicity: |tags|::MULTIPLICITY_LINEAR,
+        field_count: 2,
+        ..
+    };
+    input.structural_types[2] = |codec|::PublishedStructuralTypeSpec {
+        id: 3,
+        shape_tag: |shapes|::TAG_RECORD_PACKED,
+        multiplicity: |tags|::MULTIPLICITY_LINEAR,
+        first_field: 2,
+        field_count: 2,
+        ..
+    };
+    input.structural_field_count = 4;
+    input.structural_fields[0] = |cleanup_test|::child(1, 1);
+    input.structural_fields[1] = |cleanup_test|::child(2, 1);
+    input.structural_fields[2] = |codec|::PublishedStructuralField {
+        id: 3,
+        relevance: |fields|::TAG_RELEVANCE_RELEVANT,
+        field_type: |fields|::FieldType::Scalar {
+            value: |codec|::publication_type(|scalar|::boolean_storage_type(8))
+        },
+        ..
+    };
+    input.structural_fields[3] = |cleanup_test|::child(4, 2);
+    input.structural_place_count = 2;
+    let block: u32 = |lowered|::append_block(@mutable program);
+    let flag: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_CONST_BOOL, |types|::TYPE_BOOL, 0, 0, 1);
+    let paths: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_LOAD_LOCAL, 20, 1, 0, 0);
+    let hashes: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_LOAD_LOCAL, 20, 2, 0, 0);
+    let lists: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_STRUCT_INIT, 21, 0, 2, 0);
+    |fixture|::check(|lowered|::append_inst(@mutable program, block, |lowered|::OP_STRUCT_INIT, 22, 2, 2, 0) == 5);
+    |fixture|::check(|lowered|::append_arg(@mutable program, paths));
+    |fixture|::check(|lowered|::append_arg(@mutable program, hashes));
+    |fixture|::check(|lowered|::append_arg(@mutable program, flag));
+    |fixture|::check(|lowered|::append_arg(@mutable program, lists));
+    mutable arenas: |translation|::Stage07TranslationArenas = |fixture|::make_arenas();
+    |translation|::set_val_remap(@mutable arenas, 0, 1);
+    |translation|::set_value_places(@mutable arenas, 1, |projection|::Place { id: 1, storage: 1, access: |tags|::ACCESS_OWNED,.. });
+    |translation|::set_value_places(@mutable arenas, 2, |projection|::Place { id: 2, storage: 1, access: |tags|::ACCESS_OWNED,.. });
+    let inner: u64 = |constructors|::establish(
+        @typed,
+        @program,
+        2,
+        2,
+        2,
+        3,
+        |translation|::val_remap_slice(@arenas),
+        |translation|::value_places_slice(@arenas),
+        @mutable input
+    );
+    |fixture|::check(inner != 0);
+    |translation|::set_value_places(@mutable arenas, 3, |projection|::Place { id: inner, storage: 2, access: |tags|::ACCESS_OWNED,.. });
+    let outer: u64 = |constructors|::establish(
+        @typed,
+        @program,
+        3,
+        3,
+        3,
+        4,
+        |translation|::val_remap_slice(@arenas),
+        |translation|::value_places_slice(@arenas),
+        @mutable input
+    );
+    |fixture|::check(outer != 0 && input.record_field_init_count == 4 && input.struct_arg_count == 3);
+    |fixture|::check(input.record_field_inits[2].scalar_value == 1 && input.record_field_inits[3].struct_arg_idx == 2 && input.struct_args[2].place_id == inner
+        && input.struct_args[2].access == |tags|::ACCESS_OWNED);
+    |translation|::release(move arenas);
+    |publisher|::release_arena(move arena);
     |lowered|::lowered_program_release(move program);
     |types|::lowered_types_release(move typed);
 }
