@@ -1,0 +1,38 @@
+use {omega}/language/core/process/program_launch.omg as authority;
+boundary trait Kernel {
+    machine temp(
+        count: u32,
+        path: u64
+    ) -> u32
+        reaches |authority|::ProgramLaunch;
+
+    machine utf8(
+        page: u32,
+        flags: u32,
+        input: u64,
+        count: i32,
+        output: u64,
+        capacity: i32,
+        replacement: u64,
+        invalid: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine wide(
+        page: u32,
+        flags: u32,
+        input: u64,
+        count: i32,
+        output: u64,
+        capacity: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine random(
+        provider: u64,
+        output: u64,
+        size: u32,
+        flags: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+}

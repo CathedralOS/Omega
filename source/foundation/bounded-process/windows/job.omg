@@ -1,0 +1,251 @@
+use host/container_and_windows_job.omg as lifecycle;
+use policy.omg;
+use {omega}/language/core/process/program_launch.omg as authority;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use windows/kernel.omg as api;
+public data Result [copy] {
+    case Invalid;
+    case StartFailed;
+    case Exited(code: u32);
+    case TimedOut;
+    case AbnormalExit;
+}
+
+// JOB_OBJECT_EXTENDED_LIMIT_INFORMATION on both supported 64-bit ABIs.
+// Deny unhandled fault dialogs, bound process count, CPU and memory, and
+// terminate every remaining descendant on the final close.
+machine configure(
+    job: u64,
+    port: u64,
+    timeout_ms: u64
+) -> bool8
+    reaches |authority|::ProgramLaunch
+{
+    let seconds: u64 = match timeout_ms < 1000 {
+        true -> 1,
+        false -> timeout_ms / 1000
+    };
+    let limits: |lifecycle|::WindowsJobLimitsResult = |lifecycle|::build_windows_job_limits(|policy|::BoundedProcessLimits {
+        cpu_seconds: seconds +| 5,
+        address_space_bytes: 1073741824,
+        file_size_bytes: 67108864,
+        open_files: 64,
+        active_processes: 128,
+        process_memory_bytes: 1073741824,
+        aggregate_memory_bytes: 1073741824
+    });
+    mutable info: [u64; 18];
+    mutable association: [u64; 2] = [job, port];
+    let ready: bool8 = match limits.status == |lifecycle|::JOB_LIMIT_OK && limits.aggregate_cpu_ticks > 0 {
+        false -> false,
+        true -> {
+            info[1] = limits.aggregate_cpu_ticks as u64;
+            info[2] = 0x270cu64;
+            info[5] = limits.active_processes as u64;
+            info[14] = limits.process_memory_bytes;
+            info[15] = limits.aggregate_memory_bytes;
+            |api|::Kernel::set_job(job, 9u32, address_of(@info[0]) as u64, 144u32) != 0 && |api|::Kernel::set_job(
+                job,
+                7u32,
+                address_of(@association[0]) as u64,
+                16u32
+            ) != 0
+        }
+    };
+    ready
+}
+
+machine drain(
+    port: u64,
+    observer: @mutable |lifecycle|::WindowsJobObserverState,
+    started: u64
+) -> bool8
+    reaches |authority|::ProgramLaunch
+    blocks?
+    terminates?
+{
+    mutable message: u32;
+    mutable key: u64;
+    mutable overlapped: u64;
+    let elapsed: u64 = |api|::Kernel::time() -% started;
+    let ok: bool8 = match {
+        observer.active_processes_zero -> true,
+        elapsed >= 2000 -> false,
+        blocks? |api|::Kernel::completion(port, address_of(@mutable message) as u64, address_of(@mutable key) as u64, address_of(@mutable overlapped) as u64, (2000 - elapsed) as u32) == 0 ->
+            false,
+        |lifecycle|::windows_job_process_notification(observer, key, message) != |lifecycle|::JOB_NOTIFY_OK -> false,
+        _ -> blocks? drain(port, observer, started)
+    };
+    ok
+}
+
+// DEBUG_ONLY_THIS_PROCESS distinguishes an ordinary nonzero exit code
+// from an unhandled exception. The Job Object owns the complete tree.
+machine observe(
+    observer: @mutable |lifecycle|::WindowsDebugObserverState,
+    started: u64,
+    timeout_ms: u64
+) -> Result
+    reaches |authority|::ProgramLaunch
+    blocks?
+    terminates?
+{
+    mutable event: [u8; 176];
+    let elapsed: u64 = |api|::Kernel::time() -% started;
+    let result: Result = match {
+        timeout_ms > 300000 -> Result::Invalid,
+        elapsed >= timeout_ms -> Result::TimedOut,
+        blocks? |api|::Kernel::wait_debug(address_of(@mutable event[0]) as u64, (timeout_ms - elapsed) as u32) == 0 ->
+            match |api|::Kernel::error() == 121u32 {
+                true -> Result::TimedOut,
+                false -> Result::Invalid
+            },
+        _ -> {
+            let kind: u32 = |bytes|::load_u32_le(@event[..], 0);
+            let pid: u32 = |bytes|::load_u32_le(@event[..], 4);
+            let tid: u32 = |bytes|::load_u32_le(@event[..], 8);
+            let payload: u32 = |bytes|::load_u32_le(@event[..], 16);
+            let step: |lifecycle|::DebugEventStepResult = |lifecycle|::windows_debug_observer_step(
+                observer,
+                kind,
+                pid,
+                |bytes|::load_u32_le(@event[..], 168) != 0u32,
+                payload
+            );
+            let disposition: u32 = match step.continue_disposition == |lifecycle|::DEBUG_CONTINUE_HANDLED {
+                true -> 0x00010002u32,
+                false -> 0x80010001u32
+            };
+            let file: u64 = |bytes|::load_u64_le(@event[..], 16);
+            let closed: bool8 = (kind != 3u32 && kind != 6u32) || file == 0 || |api|::Kernel::close(file) != 0;
+            match {
+                |api|::Kernel::continue_debug(pid, tid, disposition) == 0 || !closed || pid != observer.child_pid -> Result::Invalid,
+                !step.should_stop -> blocks? observe(observer, started, timeout_ms),
+                observer.abnormal_termination -> Result::AbnormalExit,
+                _ -> Result::Exited { code: payload }
+            }
+        }
+    };
+    result
+}
+
+machine spawn(
+    job: u64,
+    port: u64,
+    program: u64,
+    command: u64,
+    directory: u64,
+    timeout_ms: u64
+) -> Result
+    reaches |authority|::ProgramLaunch
+    blocks?
+    terminates?
+{
+    // CREATE_SUSPENDED, DEBUG_ONLY_THIS_PROCESS, CREATE_NO_WINDOW and
+    // CREATE_UNICODE_ENVIRONMENT. No handles are inherited.
+    mutable environment: [u16; 2];
+    mutable startup: [u64; 13];
+    startup[0] = 104;
+    // STARTF_USESTDHANDLES is the DWORD at offset 60. Null standard handles
+    // and bInheritHandles = FALSE prevent ambient descriptor inheritance.
+    startup[7] = 256u64 << 32;
+    mutable handles: [u64; 3];
+    let result: Result = match blocks? |api|::Kernel::create_process(
+            program,
+            command,
+            0,
+            0,
+            0,
+            0x08000406u32,
+            address_of(@environment[0]) as u64,
+            directory,
+            address_of(@startup[0]) as u64,
+            address_of(@mutable handles[0]) as u64
+        ) == 0 {
+        true -> {
+            let error: u32 = |api|::Kernel::error();
+            match error == 2u32 || error == 3u32 || error == 5u32 || error == 8u32 || error == 87u32 || error == 193u32 || error == 206u32 || error == 216u32 {
+                true -> Result::StartFailed,
+                false -> Result::Invalid
+            }
+        },
+        false -> {
+            let process: u64 = handles[0];
+            let thread: u64 = handles[1];
+            let pid: u32 = (handles[2] & 4294967295u64) as u32;
+            mutable debug: |lifecycle|::WindowsDebugObserverState = |lifecycle|::windows_debug_observer_init(pid);
+            mutable observer: |lifecycle|::WindowsJobObserverState = |lifecycle|::windows_job_observer_init(job);
+            let assigned: bool8 = |api|::Kernel::assign(job, process) != 0;
+            let outcome: Result = match assigned && |api|::Kernel::resume(thread) == 1u32 {
+                false -> Result::Invalid,
+                true -> blocks? observe(@mutable debug, |api|::Kernel::time(), timeout_ms)
+            };
+            let killed: bool8 = match assigned {
+                true -> |api|::Kernel::terminate_job(job, 1u32) != 0,
+                false -> |api|::Kernel::terminate_process(process, 1u32) != 0
+            };
+            let reaped: bool8 = match !debug.exited && killed {
+                true -> blocks? observe(@mutable debug, |api|::Kernel::time(), 2000) in Result::Exited || debug.exited,
+                false -> debug.exited
+            };
+            observer.primary_exited = reaped;
+            let drained: bool8 = assigned && killed && reaped && blocks? drain(port, @mutable observer, |api|::Kernel::time());
+            let thread_closed: i32 = |api|::Kernel::close(thread);
+            let process_closed: i32 = |api|::Kernel::close(process);
+            match {
+                !drained || thread_closed == 0 || process_closed == 0 || !|lifecycle|::windows_job_is_complete(@observer) -> Result::Invalid,
+                outcome in Result::TimedOut -> outcome,
+                observer.limits_reached_mask != 0u8 -> Result::AbnormalExit,
+                _ -> outcome
+            }
+        }
+    };
+    result
+}
+
+public machine run(
+    program: @[u16],
+    command: @mutable [u16],
+    directory: @[u16],
+    timeout_ms: u64
+) -> Result
+    reaches |authority|::ProgramLaunch
+    blocks?
+    terminates?
+{
+    let job: u64 = |api|::Kernel::create_job(0, 0);
+    let result: Result = match job == 0 {
+        true -> Result::Invalid,
+        false -> {
+            let port: u64 = |api|::Kernel::create_port(18446744073709551615, 0, 0, 1u32);
+            let outcome: Result = match port == 0 {
+                true -> Result::Invalid,
+                false -> {
+                    let status: Result = match program.length != 0 && command.length != 0 && directory.length != 0 && program[0] != 0u16 && command[0] != 0u16
+                            && directory[0] != 0u16 && program[program.length - 1] == 0u16 && command[command.length - 1] == 0u16 && directory[directory.length - 1] == 0u16
+                            && timeout_ms > 0 && timeout_ms <= 300000 && configure(job, port, timeout_ms) {
+                        true ->
+                            blocks? spawn(
+                                job,
+                                port,
+                                address_of(@program[0]) as u64,
+                                address_of(@mutable command[0]) as u64,
+                                address_of(@directory[0]) as u64,
+                                timeout_ms
+                            ),
+                        false -> Result::Invalid
+                    };
+                    match |api|::Kernel::close(port) != 0 {
+                        true -> status,
+                        false -> Result::Invalid
+                    }
+                }
+            };
+            match |api|::Kernel::close(job) != 0 {
+                true -> outcome,
+                false -> Result::Invalid
+            }
+        }
+    };
+    result
+}

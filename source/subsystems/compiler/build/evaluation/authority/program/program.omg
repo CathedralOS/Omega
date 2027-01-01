@@ -112,7 +112,7 @@ public machine elf_status(
     result
 }
 
-machine pe_status(
+public machine pe_status(
     image: @[u8],
     host: u8
 ) -> u8 {

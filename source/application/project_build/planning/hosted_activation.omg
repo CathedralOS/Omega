@@ -109,6 +109,8 @@ public machine native_host(
     transition {
         profile == |targets|::PROFILE_LINUX_X64 -> |images|::HOST_X64,
         profile == |targets|::PROFILE_LINUX_ARM64 -> |images|::HOST_ARM64,
+        profile == |targets|::PROFILE_WINDOWS_X64 -> |grants|::WINDOWS_X64,
+        profile == |targets|::PROFILE_WINDOWS_ARM64 -> |grants|::WINDOWS_ARM64,
         _ -> 0u8
     }
 }
@@ -122,7 +124,7 @@ public machine collect(
     terminates?
 {
     let ok: bool8 = match {
-        table.host == 0u8 || !blocks? |worker|::require_host() -> false,
+        table.host == 0u8 -> false,
         _ ->
             match installation {
                 |mapped|::Installation::Absent -> false,
@@ -136,7 +138,14 @@ public machine collect(
                     )
             }
     };
-    ok
+    // As in the Rust host, probe the actual supervisor before exposing
+    // any captured grant. An empty table cannot authorize a launch.
+    let admitted: bool8 = match {
+        !ok -> false,
+        table.programs == 0 -> true,
+        _ -> blocks? |worker|::require_host()
+    };
+    admitted
 }
 
 machine collect_roots(
@@ -171,7 +180,7 @@ machine run_program(
     semantic: @[u8],
     vm: @|storage|::InterpreterState
 ) -> |ipc|::SupervisorStatus
-    reaches |process|::StandardError + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory
+    reaches |process|::StandardError + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::DirectoryEnumeration
     blocks?
     terminates?
 {
@@ -184,6 +193,7 @@ machine run_program(
             let end: u64 = |selected|::capture_launch(semantic, vm, @mutable message);
             let output: @mutable [u8] = |pool|::as_mut_slice::<u8>(@mutable message);
             let status: |ipc|::SupervisorStatus = match {
+                length == 0 || length > 4096 -> invalid,
                 end == 0 -> |ipc|::SupervisorStatus::StartFailed,
                 length > end || end > output.length || !|ipc|::seal_cli_request(@mutable output[length..end]) -> invalid,
                 _ ->
@@ -223,7 +233,7 @@ public machine answer_launch(
     buffers: @mutable |installed|::SessionBuffers,
     vm: @mutable |storage|::InterpreterState
 ) -> |receiver|::Invocation
-    reaches |process|::StandardError + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory
+    reaches |process|::StandardError + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::DirectoryEnumeration
     blocks?
     terminates?
 {

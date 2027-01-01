@@ -1,3 +1,8 @@
+use windows.omg as win;
+use windows_io.omg;
+use {omega}/language/core/process/external_binding.omg as native;
+use windows_test.omg as tests;
+use worker.omg;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/authority/filesystem_authority.omg as fs;
@@ -7,8 +12,71 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 machine build(
     builder: @mutable BuildPlan
 ) {
+    _ = builder.tests.group::<|tests|::WindowsArguments::run>();
     builder.product = BuildProduct::Package { name: "hosted_build_program" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
+    Build::select_provider::<|worker|::Launcher, |worker|::PrivateWorker>(builder, linux_x86_64);
+    Build::select_provider::<|worker|::Launcher, |worker|::PrivateWorker>(builder, linux_arm64);
+    Build::select_provider::<|worker|::Launcher, |win|::Windows>(builder, windows_x86_64);
+    Build::select_provider::<|worker|::Launcher, |win|::Windows>(builder, windows_arm64);
+    Build::select_provider::<|worker|::Launcher, |worker|::PrivateWorker>(builder, macos_x86_64);
+    Build::select_provider::<|worker|::Launcher, |worker|::PrivateWorker>(builder, macos_arm64);
+    Build::bind_native::<|windows_io|::Kernel::temp>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetTempPathW" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Kernel::temp>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetTempPathW" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Kernel::utf8>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "WideCharToMultiByte" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Kernel::utf8>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "WideCharToMultiByte" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Kernel::wide>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "MultiByteToWideChar" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Kernel::wide>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "MultiByteToWideChar" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Kernel::random>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "bcrypt.dll", export: "BCryptGenRandom" }
+        }
+    );
+    Build::bind_native::<|windows_io|::Kernel::random>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "bcrypt.dll", export: "BCryptGenRandom" }
+        }
+    );
     let reach: [BoundaryServiceReference; 9] = [
         Build::service::<|authority|::ProgramLaunch>(builder),
         Build::service::<|process|::ProcessArguments>(builder),
