@@ -23,8 +23,9 @@ bun serve.ts
   also allows standard input. Both builds bind six hosted targets.
   The Save file links contain the same source as the named code figures.
 - `tools/verify.ts` checks each code figure with `omega --check` and validates
-  note and highlight positions. Chapter VII includes a deliberate rejection.
-  Both unexpected success and the wrong diagnostic fail verification.
+  note and highlight positions. Chapters VII and VIII include deliberate
+  rejections. Both unexpected success and the wrong diagnostic fail
+  verification.
   Application fixtures use `build.omg` as their root. The verifier checks
   source and contracts only. Run the programs separately to test behavior.
 - Set `OMEGA_EXE` to an absolute compiler path to override this checkout’s

@@ -551,43 +551,73 @@ ensures result <= balance
     id: "ch-domains",
     vignette: "ch-cases",
     num: "VIII",
-    question: "How can a value carry a fact about its range?",
+    question: "How do you stop a program from mixing up values of the same integer type?",
     title: "Domains and valid values",
-    standfirst: "A domain gives a name to a rule about a value. If several machines need a number from 0 to 9, they can accept a digit and rely on the same rule.",
+    standfirst: "Two numbers can both be stored in a `u32` and mean completely different things, like kilometers and miles. A domain attaches a named label—and an optional rule—to a type at compile time so the compiler keeps them apart without changing how the number is stored.",
     staves: [
       {
-        title: "Keeping a digit in range",
+        title: "Keeping units distinct",
         figure: {
           kind: "code",
-          code: `domain u8::Digit requires self <= 9u8;
+          code: `domain u32::Km requires self > 0u32;
 
-machine make_digit(n: u8) -> u8 in Digit
-requires n <= 9u8
-{
-    n as +Digit
+data Route {
+    distance: u32 in Km;
 }
 
-machine complement(d: u8 in Digit) -> u8 {
-    9u8 - (d as -Digit)
+machine plan_trip(distance: u32 in Km) -> Route {
+    Route { distance: distance }
+}
+
+machine main() {
+    let leg: u32 in Km = 120u32 as +Km;
+    let trip: Route = plan_trip(leg);
 }`,
-          highlight: [1, 6, 9],
+          highlight: [1, 4, 7, 12],
         },
         notes: [
-          { for: 1, text: "`Digit` describes a subset of `u8`. A byte already excludes negative numbers, so only the upper bound needs stating." },
-          { for: 3, text: "`u8 in Digit` promises a byte that meets the digit rule. It has the same representation and size as an ordinary byte." },
-          { for: 6, text: "`as +Digit` adds the qualification. The compiler can prove it using the requirement on `make_digit`. For 12 this call would violate that requirement." },
-          { for: 9, text: "Any caller of `complement` must supply a qualified digit. Its value can be 7, for example, while its ASCII code 55 would be out of range." },
-          { for: 10, text: "`as -Digit` removes the qualification for this calculation. The fact that `d` is at most 9 justifies the subtraction. For 7, the answer is 2." },
+          { for: 1, text: "This declares a domain named `Km` on `u32`. Every value carrying `Km` must satisfy `self > 0u32`, so zero is excluded." },
+          { for: 4, text: "`u32 in Km` means a `u32` labeled with `Km`. At run time it is still an ordinary 4-byte integer with no extra tag." },
+          { for: 7, text: "`plan_trip` only accepts `u32 in Km`. A bare `u32`—even a positive one—cannot be passed here without labeling it first." },
+          { for: 12, text: "`as +Km` attaches the `Km` label to `120u32`. The compiler checks `120 > 0` here; writing `0u32 as +Km` would fail to compile. To go back to a bare `u32` for plain arithmetic, write `leg as -Km`." },
+          { for: 13, text: "Because `leg` already has type `u32 in Km`, `plan_trip` accepts it and stores it inside `Route`." },
+        ],
+      },
+      {
+        title: "A rejected unit mix-up",
+        figure: {
+          kind: "code",
+          code: `domain u32::Km requires self > 0u32;
+domain u32::Miles requires self > 0u32;
+
+data Route {
+    distance: u32 in Km;
+}
+
+machine plan_trip(distance: u32 in Km) -> Route {
+    Route { distance: distance }
+}
+
+machine main() {
+    let leg: u32 in Miles = 75u32 as +Miles;
+    let trip: Route = plan_trip(leg);
+}`,
+          reject: "carries `u32::Miles` and the parameter it is passed for declares `u32::Km`",
+          highlight: [2, 13, 14],
+        },
+        notes: [
+          { for: 2, text: "`Miles` has the exact same rule (`self > 0u32`) as `Km`, but a different name. Omega never treats two different domains as interchangeable." },
+          { for: 14, text: "This example should fail. Even though `75` is a positive `u32`, its type is `u32 in Miles`, not `u32 in Km`, so the compiler catches the mix-up before the program runs." },
         ],
       },
       {
         title: "Choosing a domain or a precondition",
         figure: {
           kind: "prose",
-          text: "A checkout accepts an order of up to 9 items. The number of items may change, but the range applies throughout the order. A domain lets that fact travel with the count.",
+          text: "Use a domain when the meaning itself matters—such as kilometers vs. miles, validated bytes vs. raw input, or a rule that travels with a field across several machines. For a one-off rule between two arguments, like checking that an order fits the remaining stock, write a `requires` clause on that machine instead.",
         },
         notes: [
-          { text: "A rule about a particular call, such as “the requested quantity fits the remaining stock”, can compare two inputs in `requires`. The program still needs a decision for an order that exceeds the stock." },
+          { text: "Domains can also carry no `requires` clause at all—`domain u32::Km;` still keeps kilometers separate from plain `u32` and `Miles`." },
         ],
       },
     ],

@@ -120,16 +120,16 @@ export const walkthroughs: Record<string, Walkthrough> = {
     ],
   },
   "ch-domains": {
-    title: "Using a qualified digit",
-    lines: [1, 3, 4, 5, 6, 7, 9, 10, 11],
-    fields: ["Value", "Type", "Result"],
+    title: "Labeling a distance in kilometers",
+    lines: [1, 3, 4, 5, 7, 8, 9, 11, 12, 13, 14],
+    fields: ["Value", "Type", "Route.distance"],
     layout: "path",
-    nodes: ["make_digit", "Add Digit", "complement", "Return 2"],
-    runs: [{ label: "Example caller · make_digit(7) then complement", steps: [
-      [4, 0, ["7", "u8", "—"], "Establish the bound", "The caller supplies 7. The stated requirement gives the compiler the fact that n is at most 9."],
-      [6, 1, ["7", "u8 in Digit", "—"], "Qualify the byte", "The compiler checks the domain rule here. The same byte represents 7 without an extra tag."],
-      [9, 2, ["7", "u8 in Digit", "—"], "Pass the qualified result", "Our example caller gives that value to complement. The new parameter carries the Digit guarantee."],
-      [10, 3, ["7", "u8", "2"], "Subtract from 9", "The expression uses the underlying byte. Its known range makes 9 − 7 safe."],
+    nodes: ["main", "120 as +Km", "plan_trip", "Route"],
+    runs: [{ label: "Call from main · 120 km", steps: [
+      [11, 0, ["120", "u32", "—"], "Start in main", "120u32 is just a plain unsigned integer. Nothing in its type says what unit it represents yet."],
+      [12, 1, ["120", "u32 in Km", "—"], "Attach the Km domain", "as +Km labels 120 as kilometers. The compiler checks 120 > 0 at compile time—at run time it is still the same 4-byte integer."],
+      [13, 2, ["120", "u32 in Km", "—"], "Call plan_trip", "plan_trip only accepts u32 in Km. Passing a bare u32 or a u32 in Miles would be rejected before the program runs."],
+      [8, 3, ["120", "u32 in Km", "120 km"], "Store it in Route", "Route keeps the Km domain on its distance field, so any later code reading trip.distance knows it is positive kilometers."],
     ] }],
   },
   "ch-loops": {

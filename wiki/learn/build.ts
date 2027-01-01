@@ -380,7 +380,7 @@ ${c.id === "ch-2" ? '    <div id="counter-demo" data-omega-counter-lesson></div>
   </figure>
   <section class="endmatter colophon" id="colophon">
     <header class="ch-head"><p class="breadcrumb">END MATTER</p><h2 class="ch-title">About this guide</h2></header>
-    <p>The examples are part of the Omega repository. In <code>wiki/learn</code>, run <code>bun run verify</code> to check the code and confirm the expected rejection in Chapter VII. Continue with the <a href="https://github.com/CathedralOS/Omega/blob/main/wiki/language_guide/language_guide.md">language guide</a> or see the <a href="https://github.com/CathedralOS/Omega/tree/main/wiki/spec">Omega specification</a>.</p>
+    <p>The examples are part of the Omega repository. In <code>wiki/learn</code>, run <code>bun run verify</code> to check the code and confirm the expected rejections in Chapters VII and VIII. Continue with the <a href="https://github.com/CathedralOS/Omega/blob/main/wiki/language_guide/language_guide.md">language guide</a> or see the <a href="https://github.com/CathedralOS/Omega/tree/main/wiki/spec">Omega specification</a>.</p>
     <p>This guide uses Source Serif 4 and Hanken Grotesk, with watercolor illustrations of Om and the examples.</p>
     <a class="stone" href="#frontispiece">↑ Back to the introduction</a>
   </section>
