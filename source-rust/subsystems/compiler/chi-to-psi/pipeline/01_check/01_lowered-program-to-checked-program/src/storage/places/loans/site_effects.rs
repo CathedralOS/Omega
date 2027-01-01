@@ -637,14 +637,7 @@ pub(super) fn resolve_effect<'a>(
             return Ok((place, region, touch));
         }
         super::super::StorageEffect::Payload(place) => {
-            let backing = storage.borrow_backing(
-                references,
-                &place,
-                &[],
-                BorrowedResource::ViewPayload,
-                at,
-                concerns,
-            )?;
+            let backing = storage.payload_effect_backing(references, &place, at, concerns)?;
             (place, backing)
         }
         super::super::StorageEffect::Storage(place) => {

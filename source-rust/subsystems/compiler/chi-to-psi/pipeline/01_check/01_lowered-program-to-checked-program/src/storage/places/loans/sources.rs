@@ -324,6 +324,45 @@ impl<'a> super::super::Storage<'a> {
             .map(|capture| capture.region)
     }
 
+    /// Resolve the loan region touched by a `StorageEffect::Payload` whose
+    /// descriptor place is already normalized into a `Lineage`, preserving its
+    /// exact field and element segments rather than querying `raw.root` alone.
+    pub(super) fn payload_effect_backing(
+        &self,
+        references: &mut super::super::DescriptorAnalysis<'a>,
+        raw: &super::super::Lineage,
+        at: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
+        concerns: Construct,
+    ) -> Checked<LoanRegion> {
+        let element = self
+            .type_index
+            .view_element_descriptor_prefix(self.root_type(raw.root, concerns)?, &raw.segments)
+            .map_err(|reason| self.foreign(concerns, reason))?;
+        let shape = self.shape(raw, concerns)?;
+        let is_view = matches!(shape, super::super::Shape::View)
+            || matches!(shape, super::super::Shape::Typed(ty)
+                if self.type_index.is_descriptor(ty));
+        if is_view {
+            let query = self.lineage_contents_query_with(raw, true, concerns)?;
+            return self
+                .capture_payload_query(references, raw, None, &query, at, concerns)
+                .map(|capture| capture.region);
+        }
+        if let Some(position) = element {
+            let prefix = super::super::Lineage {
+                root: raw.root,
+                segments: raw.segments[..position].to_vec(),
+            };
+            let query = self.lineage_contents_query_with(&prefix, true, concerns)?;
+            let captured =
+                self.capture_payload_query(references, &prefix, None, &query, at, concerns)?;
+            if !captured.exact || !captured.region.is_pure_storage() {
+                return Ok(captured.region);
+            }
+        }
+        self.storage_loan_region(references, raw, at, concerns)
+    }
+
     pub(super) fn capture_payload(
         &self,
         references: &mut super::super::DescriptorAnalysis<'a>,

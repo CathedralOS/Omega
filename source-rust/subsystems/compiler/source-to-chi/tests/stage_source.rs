@@ -787,6 +787,67 @@ fn an_ended_record_borrow_preserves_the_loan_stored_in_its_field() {
 }
 
 #[test]
+fn mutating_call_on_sibling_view_field_preserves_disjoint_field_borrows_and_rejects_same_field_conflict()
+ {
+    let package = PackageKeyIdentity::from_digest([0x7d; 32]).unwrap();
+    let source = r#"
+        data Library<'storage> {
+            exports: @'storage mutable [u64];
+            slots: @'storage mutable [u64];
+        }
+        machine writer(exports: @[u64], slots: @mutable [u64]) -> u64 {
+            match slots.length > 0 {
+                true -> { slots[0] = 9u64; },
+                false -> {}
+            };
+            exports.length +| slots.length
+        }
+        machine read_slice(values: @[u64]) -> u64 {
+            values.length
+        }
+        machine emit(library: @mutable Library) -> u64 {
+            {body}
+        }
+        machine main() {
+            mutable ex: [u64; 2] = [1u64, 2u64];
+            mutable sl: [u64; 2] = [5u64, 6u64];
+            mutable lib: Library = Library {
+                exports: @mutable ex[..],
+                slots: @mutable sl[..]
+            };
+            _ = emit(@mutable lib);
+        }
+    "#;
+    let compile_body = |body| {
+        let (files, root) = captured(package, &source.replace("{body}", body));
+        compile(product(files, root, package, &[]).unwrap(), None)
+    };
+    // Positive twin: subslice borrow of `library.exports` alongside a mutating call on sibling `library.slots`.
+    compile_body("writer(@library.exports[..], library.slots)").expect(
+        "disjoint mutable slice fields of a @mutable record may be borrowed simultaneously",
+    );
+    // Negative twin 1: same field passed both as shared subslice and as mutable argument to a writing call.
+    let same_call_errors = compile_body("writer(@library.slots[..], library.slots)").unwrap_err();
+    assert!(
+        same_call_errors
+            .iter()
+            .any(|error| error.message.contains("conflicting")),
+        "{same_call_errors:?}",
+    );
+    // Negative twin 2: retained shared subslice of `library.slots` kept live across a mutating call on `library.slots`.
+    let retained_errors = compile_body(
+        "let aliased: @[u64] = @library.slots[..]; let n: u64 = writer(@library.exports[..], library.slots); n +| read_slice(aliased)",
+    )
+    .unwrap_err();
+    assert!(
+        retained_errors
+            .iter()
+            .any(|error| error.message.contains("conflicting reference remains live")),
+        "{retained_errors:?}",
+    );
+}
+
+#[test]
 fn an_indexed_generic_borrow_can_end_before_the_next_suffix() {
     let package = PackageKeyIdentity::from_digest([0x78; 32]).unwrap();
     let (files, root) = captured(
