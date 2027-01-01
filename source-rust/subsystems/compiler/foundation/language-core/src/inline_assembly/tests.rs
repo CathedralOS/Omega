@@ -862,6 +862,10 @@ fn catalog_names_semantic_refusal_classes() {
 #[test]
 fn writeback_scales_signed_byte_displacements_exactly() {
     use AsmMemoryTransferKind::{Load, StorePair};
+    assert_eq!(
+        super::resolve_asm_form("ldr", Some(2), Some("count")),
+        asm_catalog_entry("ldr")
+    );
     assert_eq!(Load.element_delta(32, -256), Some(-64));
     assert_eq!(Load.element_delta(64, 248), Some(31));
     assert_eq!(Load.element_delta(64, 256), None);

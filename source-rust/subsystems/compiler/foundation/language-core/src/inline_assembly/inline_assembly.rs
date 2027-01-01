@@ -1723,9 +1723,7 @@ pub fn resolve_asm_form(
         )));
     }
 
-    if condition.is_none()
-        && let Some((kind, mode)) = arm_transfer(mnemonic)
-    {
+    if let Some((kind, mode)) = arm_transfer(mnemonic) {
         return Some(Contract(AsmInstructionContract::without_side_effects(
             MemoryTransfer(kind, mode),
             Aarch64,
