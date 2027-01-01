@@ -1,0 +1,114 @@
+use model/data_oblivious.omg as model;
+use {backend_target}/data_oblivious.omg as timing;
+
+public trait TimingTests {
+    machine run()
+        crashes? Trap;
+}
+
+public data TimingTest = machine() crashes? Trap;
+
+public machine run_timing_test<const Test: TimingTest>()
+    crashes? Trap
+{
+    Test();
+}
+
+machine check(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine decide(
+    form: |timing|::TimingForm,
+    left: bool8,
+    right: bool8,
+    flags: bool8
+) -> |timing|::TimingDecision {
+    let operands: |timing|::SecretOperands = |timing|::SecretOperands { left: left, right: right, .. };
+    |model|::check_x86_64_doit_instruction(form, operands, flags)
+}
+
+machine expect(
+    decision: |timing|::TimingDecision,
+    code: u32
+)
+    crashes? Trap
+{
+    check(|timing|::refusal_code(decision.violation) == code);
+}
+
+machine twins(
+    form: |timing|::TimingForm,
+    code: u32
+)
+    crashes? Trap
+{
+    expect(decide(form, false, false, false), 0u32);
+    expect(decide(form, true, false, false), code);
+}
+
+public machine test_x86_64_flags_and_selection()
+    satisfies TimingTests::run
+    crashes? Trap
+{
+    let comparison: |timing|::TimingDecision = decide(|timing|::TimingForm::Compare, true, false, false);
+    expect(comparison, 0u32);
+    check(comparison.secret_flags);
+    let boolean: |timing|::TimingDecision = decide(|timing|::TimingForm::MaterializeBoolean, false, false, comparison.secret_flags);
+    expect(boolean, 0u32);
+    let selection: |timing|::TimingDecision = decide(|timing|::TimingForm::Select, true, true, boolean.secret_flags);
+    expect(selection, 0u32);
+    expect(|timing|::check_branch(false, selection.secret_flags), 310u32);
+    expect(|timing|::check_branch(true, false), 310u32);
+    let cleared: |timing|::TimingDecision = decide(|timing|::TimingForm::Compare, false, false, true);
+    expect(|timing|::check_branch(false, cleared.secret_flags), 0u32);
+    let addition: |timing|::TimingDecision = decide(|timing|::TimingForm::Add, true, false, false);
+    expect(addition, 0u32);
+    check(addition.secret_flags);
+    let bitwise: |timing|::TimingDecision = decide(|timing|::TimingForm::Bitwise, false, false, true);
+    check(!bitwise.secret_flags);
+    expect(decide(|timing|::TimingForm::Bitwise, true, true, false), 0u32);
+    expect(decide(|timing|::TimingForm::Multiply, true, true, false), 0u32);
+    expect(decide(|timing|::TimingForm::ImmediateShift, true, false, false), 0u32);
+    expect(decide(|timing|::TimingForm::ShiftedAlu, true, false, false), 315u32);
+}
+
+machine shift_twins(
+    form: |timing|::TimingForm
+)
+    crashes? Trap
+{
+    expect(decide(form, true, false, false), 0u32);
+    expect(decide(form, true, true, false), 312u32);
+}
+
+public machine test_x86_64_operand_twins()
+    satisfies TimingTests::run
+    crashes? Trap
+{
+    shift_twins(|timing|::TimingForm::ShiftLeft);
+    shift_twins(|timing|::TimingForm::ShiftRightUnsigned);
+    shift_twins(|timing|::TimingForm::ShiftRightSigned);
+    twins(|timing|::TimingForm::Load, 311u32);
+    twins(|timing|::TimingForm::Store, 311u32);
+    expect(decide(|timing|::TimingForm::Load, false, true, false), 311u32);
+    expect(decide(|timing|::TimingForm::Store, false, true, false), 0u32);
+    twins(|timing|::TimingForm::SignedDivide, 313u32);
+    twins(|timing|::TimingForm::Remainder, 313u32);
+    twins(|timing|::TimingForm::SaturatingDivideOrRemainder, 313u32);
+    twins(|timing|::TimingForm::Trapping, 314u32);
+    twins(|timing|::TimingForm::Unknown, 315u32);
+    let output: |timing|::SecretOperands = |timing|::SecretOperands { result: true, .. };
+    expect(|model|::check_x86_64_doit_instruction(|timing|::TimingForm::Load, output, false), 0u32);
+    expect(|model|::check_x86_64_doit_instruction(|timing|::TimingForm::SignedDivide, output, false), 313u32);
+    expect(|model|::check_x86_64_doit_instruction(|timing|::TimingForm::UnsignedDivide, output, false), 313u32);
+}
