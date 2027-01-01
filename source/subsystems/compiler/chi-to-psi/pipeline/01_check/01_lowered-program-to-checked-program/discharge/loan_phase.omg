@@ -9399,10 +9399,14 @@ machine verify_ownership_and_restoration(
                         && row.created_at.action_ordinal == 0u32 && match {
                         row.kind == |lp_obl|::OBL_DATA_DOMAIN && operation != |lp_ir|::OP_LOAD_LOCAL && operation != |lp_ir|::OP_PARAM ->
                             row.primary_id == load +| 1u64 && row.created_at.kind == |lp_obl|::PT_AFTER_OPERATION && row.created_at.primary_id == load,
-                        operation == |lp_ir|::OP_LOAD_LOCAL || operation == |lp_ir|::OP_PARAM ->
+                        operation == |lp_ir|::OP_LOAD_LOCAL ->
                             row.kind == |lp_obl|::OBL_EXECUTABLE_MEMBERSHIP && row.created_at.kind == |lp_obl|::PT_EDGE && row.primary_id == row.created_at.primary_id
                                 && row.primary_id > 0u64 && row.primary_id <= edges.length && edges[row.primary_id - 1u64].source_block == block
                                 && edges[row.primary_id - 1u64].destination.kind == |lp_edges|::DEST_RETURN,
+                        operation == |lp_ir|::OP_PARAM ->
+                            row.kind == |lp_obl|::OBL_EXECUTABLE_MEMBERSHIP && row.created_at.kind == |lp_obl|::PT_EDGE && row.primary_id == row.created_at.primary_id
+                                && row.primary_id > 0u64 && row.primary_id <= edges.length && edges[row.primary_id - 1u64].source_block == block
+                                && (edges[row.primary_id - 1u64].destination.kind == |lp_edges|::DEST_RETURN || edges[row.primary_id - 1u64].destination.kind == |lp_edges|::DEST_BLOCK),
                         _ -> false
                     };
                     let next: u64 = match matches {
