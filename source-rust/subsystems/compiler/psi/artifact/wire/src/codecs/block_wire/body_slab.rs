@@ -1,7 +1,7 @@
 //! Body columns are unframed slices of the PSITERM block and operation
 //! tables. The enclosing machine supplies the block count. Packing,
 //! module headers and semantic admission stay with the module codec.
-use super::id_widths::{BodyColumns, Family, Widths};
+use super::id_widths::BodyColumns;
 use super::{
     AssemblyExit, CodecError, Field, List, Optional, Reader, StructuralParameter, Tables,
     ValueDeclarationField, Writer, decode_proof_formals, encode_proof_formals,
@@ -42,14 +42,13 @@ fn write_header(
     fields: &BlockFields<'_>,
     count: usize,
     terminator: &terminal_psi::Terminator,
-    widths: Widths,
 ) -> Result<(), CodecError> {
     let count = u32::try_from(count).map_err(|_| CodecError::NonCanonicalEncoding)?;
     let lists = u64::from(!fields.parameters.is_empty())
         | (u64::from(!fields.erased_scalar_formals.is_empty()) << 1)
         | (u64::from(!fields.erased_proof_formals.is_empty()) << 2)
         | (u64::from(!fields.structural_parameters.is_empty()) << 3);
-    widths.put(writer, Family::Block, fields.id.get());
+    writer.id(fields.id);
     put(writer, (u64::from(count) << 4) | lists);
     if !fields.parameters.is_empty() {
         write_list::<_, ValueDeclarationField>(writer, fields.parameters)?;
@@ -63,7 +62,7 @@ fn write_header(
     if !fields.structural_parameters.is_empty() {
         write_list::<_, StructuralParameter>(writer, fields.structural_parameters)?;
     }
-    super::branch_columns::write(writer, terminator, widths)?;
+    super::branch_columns::write(writer, terminator)?;
     Optional::<AssemblyExit>::write(writer, &fields.assembly_exit.cloned())
 }
 
@@ -78,7 +77,6 @@ pub(crate) fn write_block_row(
         &fields,
         block.operations.len(),
         &block.terminator,
-        projections.widths,
     )?;
     for operation in &block.operations {
         super::write_operation_row(tables, operation, projections)?;
@@ -86,16 +84,8 @@ pub(crate) fn write_block_row(
     Ok(())
 }
 
-fn read_header(
-    reader: &mut Reader<'_>,
-    columns: &mut BodyColumns,
-) -> Result<(terminal_psi::Block, usize), CodecError> {
-    let id = semantic_vocabulary::BlockId::new(columns.widths.read(
-        reader,
-        &mut columns.observed,
-        Family::Block,
-    )?)
-    .ok_or(CodecError::ZeroIdentity("block"))?;
+fn read_header(reader: &mut Reader<'_>) -> Result<(terminal_psi::Block, usize), CodecError> {
+    let id = reader.id("block")?;
     let header = get(reader)?;
     let count = u32::try_from(header >> 4).map_err(|_| CodecError::NonCanonicalEncoding)?;
     let parameters = read_present(reader, header & 1 != 0, List::<ValueDeclarationField>::read)?;
@@ -104,7 +94,7 @@ fn read_header(
     let erased_proof_formals = read_present(reader, header & 4 != 0, decode_proof_formals)?;
     let structural_parameters =
         read_present(reader, header & 8 != 0, List::<StructuralParameter>::read)?;
-    let terminator = super::branch_columns::read(reader, columns)?;
+    let terminator = super::branch_columns::read(reader)?;
     let assembly_exit = Optional::<AssemblyExit>::read(reader)?;
     Ok((
         terminal_psi::Block {
@@ -140,12 +130,39 @@ pub(crate) fn read_block_row(
     tables: &mut Tables<Reader<'_>>,
     projections: &mut BodyColumns,
 ) -> Result<terminal_psi::Block, CodecError> {
-    let (mut block, count) = read_header(&mut tables[BLOCKS], projections)?;
+    let (mut block, count) = read_header(&mut tables[BLOCKS])?;
     block.operations = crate::columns::rows(tables, OPERATIONS, count, |tables| {
         super::read_operation_row(tables, projections)
     })?
     .into();
     Ok(block)
+}
+
+fn write_body_rows_inner(
+    tables: &mut Tables<Writer>,
+    slab: &WaveBodySlab,
+    span: MachineBodySpan,
+    projections: &mut BodyColumns,
+) -> Result<(), CodecError> {
+    for (position, row) in slab.blocks(span).iter().enumerate() {
+        let fields = slab.block_fields(span, position);
+        let operations = slab.block_ops(row);
+        write_header(
+            &mut tables[BLOCKS],
+            &fields,
+            operations.len(),
+            &slab.terminator(row).decode_terminator(slab),
+        )?;
+        for operation in operations {
+            write_operation_fields(
+                &mut tables[OPERATIONS],
+                operation.header(slab),
+                &operation.decode_kind(slab),
+                projections,
+            )?;
+        }
+    }
+    Ok(())
 }
 
 /// Append one machine's rows to the block and operation tables.
@@ -154,38 +171,17 @@ pub(crate) fn write_body_rows(
     slab: &WaveBodySlab,
     span: MachineBodySpan,
 ) -> Result<(), CodecError> {
-    let mut widths = Widths::default();
-    for (position, row) in slab.blocks(span).iter().enumerate() {
-        widths.block(
-            slab.block_fields(span, position).id.get(),
-            &slab.terminator(row).decode_terminator(slab),
-        );
-        for operation in slab.block_ops(row) {
-            widths.operation(operation.header(slab));
-        }
-    }
-    let mut projections = widths.start(&mut tables[BLOCKS]);
-    for (position, row) in slab.blocks(span).iter().enumerate() {
-        let fields = slab.block_fields(span, position);
-        let writer = &mut tables[BLOCKS];
-        let operations = slab.block_ops(row);
-        write_header(
-            writer,
-            &fields,
-            operations.len(),
-            &slab.terminator(row).decode_terminator(slab),
-            widths,
-        )?;
-        for operation in operations {
-            write_operation_fields(
-                &mut tables[OPERATIONS],
-                operation.header(slab),
-                &operation.decode_kind(slab),
-                &mut projections,
-            )?;
-        }
-    }
-    Ok(())
+    let mut measure: Tables<Writer> = std::array::from_fn(|_| Writer::measuring());
+    let mut measure_columns = BodyColumns::default();
+    write_body_rows_inner(&mut measure, slab, span, &mut measure_columns)?;
+    let [_, _, _, _, blk, ops] = measure;
+    let mut widths = blk.finish_measured_widths();
+    widths.merge(ops.finish_measured_widths());
+
+    let mut projections = BodyColumns::start_write(tables, widths);
+    let result = write_body_rows_inner(tables, slab, span, &mut projections);
+    BodyColumns::end_write(tables);
+    result
 }
 
 /// Read one machine's rows from the current table positions into the wave.
@@ -195,10 +191,9 @@ pub(crate) fn read_body_rows(
     builder: &mut WaveBodyBuilder,
 ) -> Result<MachineBodySpan, CodecError> {
     builder.begin_machine();
-    let mut projections = BodyColumns::open(&mut tables[BLOCKS])?;
+    let mut projections = BodyColumns::open_tables(tables)?;
     for _ in 0..count {
-        let reader = &mut tables[BLOCKS];
-        let (block, length) = read_header(reader, &mut projections)?;
+        let (block, length) = read_header(&mut tables[BLOCKS])?;
         let operations = &mut tables[OPERATIONS];
         if length > operations.remaining() {
             return Err(CodecError::UnexpectedEnd);
@@ -210,7 +205,7 @@ pub(crate) fn read_body_rows(
         let term = builder.terminator_row(&block.terminator);
         builder.finish_block(block_fields(&block), term);
     }
-    projections.finish()?;
+    projections.finish_tables(tables)?;
     Ok(builder.finish_machine())
 }
 
@@ -318,16 +313,19 @@ fn check_body_columns(
 ) -> (Vec<u8>, Vec<u8>) {
     use crate::EncodedPsiTables;
     let mut reference: Tables<Writer> = Default::default();
-    let mut projections = Widths::for_blocks(blocks).start(&mut reference[BLOCKS]);
+    let widths = BodyColumns::measure_blocks(blocks).unwrap();
+    let mut projections = BodyColumns::start_write(&mut reference, widths);
     for block in blocks {
         super::write_block_row(&mut reference, block, &mut projections).unwrap();
     }
+    BodyColumns::end_write(&mut reference);
     let (headers, operations) = EncodedPsiTables::encode_body_slab(slab, span).unwrap();
     assert_eq!(headers, reference[BLOCKS].as_bytes());
     assert_eq!(operations, reference[OPERATIONS].as_bytes());
     let mut check: Tables<Reader<'_>> = std::array::from_fn(|_| Reader::new(&[]));
+    check[BLOCKS] = Reader::new(&headers);
     check[OPERATIONS] = Reader::new(&operations);
-    let mut projections = BodyColumns::open(&mut Reader::new(&headers)).unwrap();
+    let mut projections = BodyColumns::open_tables(&mut check).unwrap();
     for operation in blocks.iter().flat_map(|block| block.operations.iter()) {
         let decoded = super::read_operation_row(&mut check, &mut projections)
             .unwrap_or_else(|error| panic!("{operation:?}: {error:?}"));
@@ -335,12 +333,13 @@ fn check_body_columns(
     }
     check[BLOCKS] = Reader::new(&headers);
     check[OPERATIONS] = Reader::new(&operations);
-    let mut projections = BodyColumns::open(&mut check[BLOCKS]).unwrap();
+    let mut projections = BodyColumns::open_tables(&mut check).unwrap();
     for block in blocks {
         let decoded = super::read_block_row(&mut check, &mut projections)
             .unwrap_or_else(|error| panic!("{:?}: {error:?}", block.terminator));
         assert_eq!(decoded, *block);
     }
+    projections.finish_tables(&mut check).unwrap();
     let rejects = |headers: &[u8], operations: &[u8]| {
         let mut builder = WaveBodyBuilder::new(0);
         EncodedPsiTables::decode_body_slab(&mut builder, blocks.len(), headers, operations).is_err()
@@ -374,6 +373,7 @@ fn publication_requires_closed_widths_even_when_the_slab_can_hold_binders() {
 
 #[test]
 fn canonical_block_header() {
+    use super::id_widths::Widths;
     use semantic_vocabulary::{BlockId, EdgeId};
     use terminal_psi::{Block, Terminator};
     let block = Block::plain(
@@ -385,29 +385,29 @@ fn canonical_block_header() {
         },
     );
     let mut writer = Writer::default();
-    write_header(
-        &mut writer,
-        &block_fields(&block),
-        2,
-        &block.terminator,
-        Widths::default(),
-    )
-    .unwrap();
+    writer.set_id_widths(Widths::default());
+    write_header(&mut writer, &block_fields(&block), 2, &block.terminator).unwrap();
     let bytes = writer.as_bytes();
-    assert_eq!(bytes, &[1, 32, 13, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-    let (decoded, count) = read_header(&mut Reader::new(bytes), &mut Default::default()).unwrap();
+    assert_eq!(bytes, &[1, 32, 13, 1, 0, 0, 0, 0, 0]);
+    let mut reader = Reader::new(bytes);
+    reader.set_id_widths(Widths::default());
+    let (decoded, count) = read_header(&mut reader).unwrap();
     assert_eq!(count, 2);
     assert_eq!(decoded, block);
     for bit in [1, 2, 4, 8] {
         let empty = [&[1, 32 | bit, 0, 0, 0, 0][..], &bytes[2..]].concat();
+        let mut reader = Reader::new(&empty);
+        reader.set_id_widths(Widths::default());
         assert!(matches!(
-            read_header(&mut Reader::new(&empty), &mut Default::default()),
+            read_header(&mut reader),
             Err(CodecError::NonCanonicalEncoding)
         ));
     }
     let overflow = [&[1, 128, 128, 128, 128, 128, 2][..], &bytes[2..]].concat();
+    let mut reader = Reader::new(&overflow);
+    reader.set_id_widths(Widths::default());
     assert!(matches!(
-        read_header(&mut Reader::new(&overflow), &mut Default::default()),
+        read_header(&mut reader),
         Err(CodecError::NonCanonicalEncoding)
     ));
 }

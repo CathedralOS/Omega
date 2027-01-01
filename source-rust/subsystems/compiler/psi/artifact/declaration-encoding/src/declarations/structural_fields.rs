@@ -104,7 +104,9 @@ pub fn encode_canonical_structural_path(
 pub fn decode_canonical_structural_field(
     reader: &mut Reader<'_>,
 ) -> Result<(PlaceId, Vec<CanonicalStructuralPathSegment>), CodecError> {
-    if let Some(chunk) = reader.peek_chunk::<12>() {
+    if !reader.has_id_widths()
+        && let Some(chunk) = reader.peek_chunk::<12>()
+    {
         let raw_root = u64::from_le_bytes([
             chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
         ]);

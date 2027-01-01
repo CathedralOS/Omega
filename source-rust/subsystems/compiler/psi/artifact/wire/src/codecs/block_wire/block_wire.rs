@@ -22,7 +22,7 @@
 pub(crate) mod assembly_exit;
 mod body_slab;
 pub(crate) mod id_widths;
-use id_widths::{BodyColumns, Family};
+use id_widths::BodyColumns;
 mod branch_columns;
 #[cfg(test)]
 use terminal_psi as psi;
@@ -579,7 +579,7 @@ fn write_operation_fields(
         result,
         suspension_crossing,
     } = header;
-    columns.widths.put(writer, Family::Operation, id.get());
+    writer.id(id);
     let tag = match &result {
         ResultFields::Unit => 0,
         ResultFields::Scalar(_) => 1,
@@ -598,24 +598,20 @@ fn write_operation_fields(
         put(writer, u64::from(binding));
     }
     if let Some(contract) = required_contract {
-        columns.widths.put(writer, Family::Contract, contract.get());
+        writer.id(contract);
     }
     if let Some(crossing) = suspension_crossing {
-        columns.widths.put(writer, Family::Crossing, crossing.get());
+        writer.id(crossing);
     }
     match result {
         ResultFields::Unit => Ok(()),
         ResultFields::Scalar(value) => {
-            columns.widths.put(writer, Family::Value, value.id.get());
+            writer.id(value.id);
             crate::scalar_wire::encode_scalar_type(writer, value.scalar_type)?;
-            columns
-                .widths
-                .put(writer, Family::Qualification, value.qualifications.get());
+            writer.qualification_set(value.qualifications);
             Ok(())
         }
-        ResultFields::Structural(value) => {
-            columns.projections.write(writer, &value, columns.widths)
-        }
+        ResultFields::Structural(value) => columns.projections.write(writer, &value),
     }?;
     OperationKindField::write(writer, kind)
 }
@@ -632,14 +628,7 @@ fn read_operation_fields(
     reader: &mut Reader<'_>,
     columns: &mut BodyColumns,
 ) -> Result<(OperationHeader<'static>, OperationKind), CodecError> {
-    use semantic_vocabulary::{ContractId, OperationId, SuspensionCrossingId};
-
-    let id = OperationId::new(columns.widths.read(
-        reader,
-        &mut columns.observed,
-        Family::Operation,
-    )?)
-    .ok_or(CodecError::ZeroIdentity("operation"))?;
+    let id = reader.id("operation")?;
     let flags = reader.u8()?;
     if flags >= 64 || flags & 3 == 3 || (flags & 32 != 0 && flags & 3 != 1) {
         return Err(CodecError::InvalidTag("OperationFlags", flags));
@@ -650,55 +639,28 @@ fn read_operation_fields(
         None
     };
     let required_contract = if flags & 8 != 0 {
-        Some(
-            ContractId::new(columns.widths.read(
-                reader,
-                &mut columns.observed,
-                Family::Contract,
-            )?)
-            .ok_or(CodecError::ZeroIdentity("required contract"))?,
-        )
+        Some(reader.id("required contract")?)
     } else {
         None
     };
     let suspension_crossing = if flags & 16 != 0 {
-        Some(
-            SuspensionCrossingId::new(columns.widths.read(
-                reader,
-                &mut columns.observed,
-                Family::Crossing,
-            )?)
-            .ok_or(CodecError::ZeroIdentity("suspension crossing"))?,
-        )
+        Some(reader.id("suspension crossing")?)
     } else {
         None
     };
     let result = match flags & 3 {
         0 => ResultFields::Unit,
         1 => ResultFields::Scalar(terminal_psi::ValueDeclaration {
-            id: semantic_vocabulary::ValueId::new(columns.widths.read(
-                reader,
-                &mut columns.observed,
-                Family::Value,
-            )?)
-            .ok_or(CodecError::ZeroIdentity("value"))?,
+            id: reader.id("value")?,
             scalar_type: crate::scalar_wire::decode_scalar_type(reader)?,
-            qualifications: semantic_vocabulary::ScalarQualificationSetId::new(
-                columns
-                    .widths
-                    .read(reader, &mut columns.observed, Family::Qualification)?,
-            ),
+            qualifications: reader.qualification_set()?,
             secrecy: if flags & 32 != 0 {
                 semantic_vocabulary::ScalarSecrecy::Secret
             } else {
                 semantic_vocabulary::ScalarSecrecy::Public
             },
         }),
-        2 => ResultFields::Structural(std::borrow::Cow::Owned(columns.projections.read(
-            reader,
-            columns.widths,
-            &mut columns.observed,
-        )?)),
+        2 => ResultFields::Structural(std::borrow::Cow::Owned(columns.projections.read(reader)?)),
         tag => return Err(CodecError::InvalidTag("OperationResult", tag)),
     };
     Ok((

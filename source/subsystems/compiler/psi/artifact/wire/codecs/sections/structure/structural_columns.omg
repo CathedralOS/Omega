@@ -8,6 +8,7 @@ use {psi_packed_tables}/id_widths.omg as ids;
 use {wire}/record_views.omg as views;
 use codecs/sections/structure/machine_body/body_fields.omg as body;
 use codecs/sections/structure/machine_body/leaf_primitives.omg as leaf;
+use codecs/sections/structure/id_transcode/primitives.omg as prim;
 use codecs/values/semantic_prefix.omg as prefix;
 use verification/operation_evidence.omg as evidence;
 
@@ -51,36 +52,29 @@ machine same_list(
     )
 }
 
-machine read_list(
+machine read_digest_list(
     reader: @mutable |fields|::WireReader,
     input: @[u8],
-    column: bool8,
     bit: u8,
-    flags: u8,
     span: @mutable Span
 ) -> bool8 {
     mutable sites: |evidence|::SiteMatches;
     mutable empty: [|prefix|::IdentitySlot; 1];
     let start: u64 = reader.offset;
-    let accepted: bool8 = match column && (flags & bit) == 0u8 {
-        true -> true,
-        false -> {
-            let status: u8 = match {
-                bit == ORDINARY -> |leaf|::skip_counted_ids(reader, input),
-                bit == PROJECTED -> |leaf|::skip_path_qualifications(reader, input, @empty[..0], @mutable sites),
-                bit == ADDITIONAL -> |leaf|::skip_path_qualifications(reader, input, @empty[..0], @mutable sites),
-                bit == ESTABLISHMENTS -> |body|::skip_qualification_establishments(reader, input),
-                bit == CLAIMS -> |leaf|::skip_claim_bindings(reader, input, @empty[..0], @mutable sites),
-                _ -> |err|::CODEC_ERR_INVALID_TAG
-            };
-            match {
-                status != |err|::CODEC_OK -> false,
-                reader.offset -| start == 4u64 -> !column,
-                _ -> {
-                    $span = Span { start: start, end: reader.offset };
-                    true
-                }
-            }
+    let status: u8 = match {
+        bit == ORDINARY -> |leaf|::skip_counted_ids(reader, input),
+        bit == PROJECTED -> |leaf|::skip_path_qualifications(reader, input, @empty[..0], @mutable sites),
+        bit == ADDITIONAL -> |leaf|::skip_path_qualifications(reader, input, @empty[..0], @mutable sites),
+        bit == ESTABLISHMENTS -> |body|::skip_qualification_establishments(reader, input),
+        bit == CLAIMS -> |leaf|::skip_claim_bindings(reader, input, @empty[..0], @mutable sites),
+        _ -> |err|::CODEC_ERR_INVALID_TAG
+    };
+    let accepted: bool8 = match {
+        status != |err|::CODEC_OK -> false,
+        reader.offset -| start == 4u64 -> true,
+        _ -> {
+            $span = Span { start: start, end: reader.offset };
+            true
         }
     };
     accepted
@@ -88,29 +82,22 @@ machine read_list(
 
 // Empty lists leave the previous nonempty projection alone. A new literal
 // permits at most fifteen references, bounding the work of expansion.
-machine project(
+machine project_digest(
     reader: @mutable |fields|::WireReader,
     input: @[u8],
-    column: bool8,
-    flags: u8,
     previous: @mutable Previous,
     projected: @mutable Span,
     reuse: @mutable bool8
 ) -> bool8 {
-    let repeated: bool8 = column && (flags & REUSED) != 0u8;
-    let valid: bool8 = match {
-        repeated -> previous.remaining > 0u8 && (flags & PROJECTED) != 0u8,
-        _ -> read_list(reader, input, column, PROJECTED, flags, projected)
-    };
+    let valid: bool8 = read_digest_list(reader, input, PROJECTED, projected);
     let ok: bool8 = match {
         !valid -> false,
-        !repeated && projected.end == 0 -> true,
-        previous.remaining > 0u8 && (repeated || same_list(input, previous.span, Span { start: projected.start, end: projected.end })) -> {
-            let canonical: bool8 = !column || repeated;
+        projected.end == 0u64 -> true,
+        previous.remaining > 0u8 && same_list(input, previous.span, Span { start: projected.start, end: projected.end }) -> {
             $reuse = true;
             $projected = previous.span;
             previous.remaining = previous.remaining -| 1u8;
-            canonical
+            true
         },
         _ -> {
             previous.span = Span { start: projected.start, end: projected.end };
@@ -119,43 +106,6 @@ machine project(
         }
     };
     ok
-}
-
-machine lists(
-    input: @[u8],
-    reader: @mutable |fields|::WireReader,
-    column: bool8,
-    flags: u8,
-    previous: @mutable Previous,
-    row: @mutable Result
-) -> bool8 {
-    mutable reuse: bool8;
-    let complete: bool8 = read_list(reader, input, column, ORDINARY, flags, @mutable row.ordinary) && project(
-        reader,
-        input,
-        column,
-        flags,
-        previous,
-        @mutable row.projected,
-        @mutable reuse
-    ) && read_list(reader, input, column, ADDITIONAL, flags, @mutable row.additional) && read_list(
-        reader,
-        input,
-        column,
-        ESTABLISHMENTS,
-        flags,
-        @mutable row.establishments
-    ) && read_list(reader, input, column, CLAIMS, flags, @mutable row.claims);
-    row.flags = (flags & 3u8) | presence(row.ordinary, ORDINARY) | presence(row.projected, PROJECTED) | presence(row.additional, ADDITIONAL) | presence(
-        row.establishments,
-        ESTABLISHMENTS
-    ) | presence(row.claims, CLAIMS) | (
-        match reuse {
-            true -> REUSED,
-            false -> 0u8
-        }
-    );
-    complete
 }
 
 machine presence(
@@ -182,14 +132,21 @@ public machine read_digest(
         structural_type: structural_type.value,
         ..
     };
-    place.status == |err|::CODEC_OK && structural_type.status == |err|::CODEC_OK && multiplicity.status == |err|::CODEC_OK && lists(
-        input,
-        reader,
-        false,
-        multiplicity.value,
-        previous,
-        row
-    )
+    mutable reuse: bool8;
+    let complete: bool8 = place.status == |err|::CODEC_OK && structural_type.status == |err|::CODEC_OK && multiplicity.status == |err|::CODEC_OK
+        && read_digest_list(reader, input, ORDINARY, @mutable row.ordinary) && project_digest(reader, input, previous, @mutable row.projected, @mutable reuse)
+        && read_digest_list(reader, input, ADDITIONAL, @mutable row.additional) && read_digest_list(reader, input, ESTABLISHMENTS, @mutable row.establishments)
+        && read_digest_list(reader, input, CLAIMS, @mutable row.claims);
+    row.flags = (multiplicity.value & 3u8) | presence(row.ordinary, ORDINARY) | presence(row.projected, PROJECTED) | presence(row.additional, ADDITIONAL) | presence(
+        row.establishments,
+        ESTABLISHMENTS
+    ) | presence(row.claims, CLAIMS) | (
+        match reuse {
+            true -> REUSED,
+            false -> 0u8
+        }
+    );
+    complete
 }
 
 // Compact form uses the shortest two nonzero ids followed by multiplicity
@@ -225,6 +182,226 @@ public machine inline_projection(
     }
 }
 
+machine transcode_list(
+    state: @mutable |prim|::State,
+    input: @[u8],
+    output: @mutable [u8],
+    bit: u8
+) -> bool8 {
+    transition {
+        bit == ORDINARY -> |prim|::step_id_list(state, input, output, |ids|::STRUCTURAL_DOMAIN),
+        bit == PROJECTED || bit == ADDITIONAL -> |prim|::step_path_qualifications(state, input, output),
+        bit == ESTABLISHMENTS -> |prim|::step_qualification_establishments(state, input, output),
+        bit == CLAIMS -> |prim|::step_claim_bindings(state, input, output),
+        _ -> false
+    }
+}
+
+machine measure_span(
+    input: @[u8],
+    span: Span,
+    bit: u8,
+    codes: u64
+) -> u64 {
+    let outcome: u64 = match {
+        codes >= |ids|::INVALID_CODES -> |ids|::INVALID_CODES,
+        span.end == 0u64 -> codes,
+        span.start >= span.end || span.end > input.length -> |ids|::INVALID_CODES,
+        _ -> {
+            mutable empty: [u8; 0];
+            mutable state: |prim|::State = |prim|::measure_state(span.start, codes);
+            match transcode_list(@mutable state, @input[..span.end], @mutable empty[..], bit) && state.input_pos == span.end {
+                true -> state.directory.codes,
+                false -> |ids|::INVALID_CODES
+            }
+        }
+    };
+    outcome
+}
+
+public machine measure_lists(
+    input: @[u8],
+    row: @Result,
+    codes: u64
+) -> u64 {
+    let after_ord: u64 = measure_span(input, row.ordinary, ORDINARY, codes);
+    let after_proj: u64 = measure_span(input, inline_projection(row), PROJECTED, after_ord);
+    let after_add: u64 = measure_span(input, row.additional, ADDITIONAL, after_proj);
+    let after_est: u64 = measure_span(input, row.establishments, ESTABLISHMENTS, after_add);
+    measure_span(input, row.claims, CLAIMS, after_est)
+}
+
+public machine narrow_span(
+    codes: u64,
+    input: @[u8],
+    span: Span,
+    bit: u8,
+    output: @mutable [u8],
+    writer: @mutable |fields|::WireWriter
+) -> bool8 {
+    let outcome: bool8 = match {
+        span.end == 0u64 -> true,
+        span.start >= span.end || span.end > input.length -> false,
+        _ -> {
+            mutable state: |prim|::State = |prim|::narrow_state(span.start, writer.offset, codes);
+            match transcode_list(@mutable state, @input[..span.end], output, bit) && state.input_pos == span.end {
+                true -> {
+                    writer.offset = state.output_pos;
+                    true
+                },
+                false -> false
+            }
+        }
+    };
+    outcome
+}
+
+public machine narrow_lists(
+    codes: u64,
+    input: @[u8],
+    row: @Result,
+    output: @mutable [u8],
+    writer: @mutable |fields|::WireWriter
+) -> bool8 {
+    narrow_span(codes, input, row.ordinary, ORDINARY, output, writer) && narrow_span(codes, input, inline_projection(row), PROJECTED, output, writer)
+        && narrow_span(codes, input, row.additional, ADDITIONAL, output, writer) && narrow_span(
+        codes,
+        input,
+        row.establishments,
+        ESTABLISHMENTS,
+        output,
+        writer
+    ) && narrow_span(codes, input, row.claims, CLAIMS, output, writer)
+}
+
+machine copy_within(
+    buffer: @mutable [u8],
+    source_start: u64,
+    dest_start: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let outcome: bool8 = match {
+        remaining == 0u64 -> true,
+        source_start >= buffer.length || dest_start >= buffer.length -> false,
+        _ -> {
+            let value: u8 = buffer[source_start];
+            buffer[dest_start] = value;
+            copy_within(buffer, source_start + 1u64, dest_start + 1u64, remaining - 1u64)
+        }
+    };
+    outcome
+}
+
+machine spans_equal_in_buffer(
+    buffer: @[u8],
+    left_start: u64,
+    right_start: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    transition {
+        remaining == 0u64 -> true,
+        left_start >= buffer.length || right_start >= buffer.length -> false,
+        buffer[left_start] != buffer[right_start] -> false,
+        _ -> spans_equal_in_buffer(buffer, left_start + 1u64, right_start + 1u64, remaining - 1u64)
+    }
+}
+
+machine expand_list(
+    directory: @mutable |ids|::Directory,
+    input: @[u8],
+    reader: @mutable |fields|::WireReader,
+    output: @mutable [u8],
+    writer: @mutable |fields|::WireWriter,
+    flags: u8,
+    bit: u8
+) -> bool8 {
+    let outcome: bool8 = match (flags & bit) == 0u8 {
+        true -> |fields|::write_u32(writer, output, 0u32) == |err|::CODEC_OK,
+        false -> {
+            let out_start: u64 = writer.offset;
+            mutable state: |prim|::State = |prim|::expand_state(reader.offset, out_start, $directory);
+            match transcode_list(@mutable state, input, output, bit) && state.output_pos -| out_start > 4u64 {
+                true -> {
+                    reader.offset = state.input_pos;
+                    writer.offset = state.output_pos;
+                    $directory = state.directory;
+                    true
+                },
+                false -> false
+            }
+        }
+    };
+    outcome
+}
+
+machine expand_projected(
+    directory: @mutable |ids|::Directory,
+    input: @[u8],
+    reader: @mutable |fields|::WireReader,
+    output: @mutable [u8],
+    writer: @mutable |fields|::WireWriter,
+    flags: u8,
+    previous: @mutable Previous
+) -> bool8 {
+    let repeated: bool8 = (flags & REUSED) != 0u8;
+    let present: bool8 = (flags & PROJECTED) != 0u8;
+    let outcome: bool8 = match {
+        repeated -> {
+            let prev_start: u64 = previous.span.start;
+            let prev_end: u64 = previous.span.end;
+            let dst_start: u64 = writer.offset;
+            match !present || previous.remaining == 0u8 || prev_start >= prev_end || prev_end > dst_start || dst_start > output.length {
+                true -> false,
+                false -> {
+                    let length: u64 = prev_end - prev_start;
+                    match length <= output.length - dst_start && copy_within(output, prev_start, dst_start, length) {
+                        true -> {
+                            writer.offset = dst_start + length;
+                            previous.remaining = previous.remaining -| 1u8;
+                            true
+                        },
+                        false -> false
+                    }
+                }
+            }
+        },
+        !present -> |fields|::write_u32(writer, output, 0u32) == |err|::CODEC_OK,
+        _ -> {
+            let out_start: u64 = writer.offset;
+            mutable state: |prim|::State = |prim|::expand_state(reader.offset, out_start, $directory);
+            match transcode_list(@mutable state, input, output, PROJECTED) && state.output_pos > out_start && state.output_pos - out_start > 4u64 {
+                false -> false,
+                true -> {
+                    let out_end: u64 = state.output_pos;
+                    let length: u64 = out_end - out_start;
+                    let dup: bool8 = previous.remaining > 0u8 && previous.span.end -| previous.span.start == length && spans_equal_in_buffer(
+                        @output[..],
+                        previous.span.start,
+                        out_start,
+                        length
+                    );
+                    match dup {
+                        true -> false,
+                        false -> {
+                            reader.offset = state.input_pos;
+                            writer.offset = out_end;
+                            $directory = state.directory;
+                            previous.span = Span { start: out_start, end: out_end };
+                            previous.remaining = 15u8;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 public machine write_list(
     source: @[u8],
     span: Span,
@@ -256,15 +433,35 @@ public machine expand(
             let flags: u8 = input[offset];
             let multiplicity: u8 = flags & 3u8;
             reader.offset = offset + 1;
-            mutable row: Result;
-            multiplicity != 0u8 && lists(input, reader, true, flags, previous, @mutable row) && |fields|::write_id(writer, output, place.value) == |err|::CODEC_OK
-                && |fields|::write_id(writer, output, structural_type.value) == |err|::CODEC_OK && |fields|::write_u8(writer, output, multiplicity) == |err|::CODEC_OK
-                && write_list(input, row.ordinary, writer, output) && write_list(input, row.projected, writer, output) && write_list(
-                input,
-                row.additional,
+            multiplicity != 0u8 && |fields|::write_id(writer, output, place.value) == |err|::CODEC_OK && |fields|::write_id(
                 writer,
-                output
-            ) && write_list(input, row.establishments, writer, output) && write_list(input, row.claims, writer, output)
+                output,
+                structural_type.value
+            ) == |err|::CODEC_OK && |fields|::write_u8(writer, output, multiplicity) == |err|::CODEC_OK && expand_list(
+                directory,
+                input,
+                reader,
+                output,
+                writer,
+                flags,
+                ORDINARY
+            ) && expand_projected(directory, input, reader, output, writer, flags, previous) && expand_list(
+                directory,
+                input,
+                reader,
+                output,
+                writer,
+                flags,
+                ADDITIONAL
+            ) && expand_list(directory, input, reader, output, writer, flags, ESTABLISHMENTS) && expand_list(
+                directory,
+                input,
+                reader,
+                output,
+                writer,
+                flags,
+                CLAIMS
+            )
         }
     };
     ok

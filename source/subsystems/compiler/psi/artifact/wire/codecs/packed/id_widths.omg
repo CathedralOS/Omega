@@ -1,5 +1,6 @@
-// Two bits per ID family in a machine body. Widths are canonical even
-// when a family is absent: its code is zero (one byte).
+// Two bits per ID family in a 6-byte (48-bit) uniform ID width directory.
+// All 24 families occupy bits 0..=47. Widths are canonical even when a family
+// is absent: its code is zero (one byte).
 use varint.omg;
 
 public const BLOCK: u64 = 0;
@@ -11,6 +12,24 @@ public const CROSSING: u64 = 10;
 public const PLACE: u64 = 12;
 public const STRUCTURAL_TYPE: u64 = 14;
 public const QUALIFICATION: u64 = 16;
+public const OBLIGATION: u64 = 18;
+public const MACHINE: u64 = 20;
+public const STRUCTURAL_FIELD: u64 = 22;
+public const STRUCTURAL_CASE: u64 = 24;
+public const STRUCTURAL_DOMAIN: u64 = 26;
+public const BOUNDARY_MACHINE: u64 = 28;
+public const SERVICE: u64 = 30;
+public const CLAIM: u64 = 32;
+public const CALLABLE_CONTRACT: u64 = 34;
+public const MACHINE_DESCRIPTOR: u64 = 36;
+public const SCALAR_APPLICATION: u64 = 38;
+public const PROPOSITION: u64 = 40;
+public const EVIDENCE_TERM: u64 = 42;
+public const CONTENT_DOMAIN: u64 = 44;
+public const SCALAR_DOMAIN: u64 = 46;
+
+public const DIRECTORY_BYTES: u64 = 6;
+public const INVALID_CODES: u64 = 281474976710656;
 
 public data Directory [copy] {
     codes: u64;

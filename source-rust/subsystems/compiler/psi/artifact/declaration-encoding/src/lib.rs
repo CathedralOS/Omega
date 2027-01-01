@@ -33,6 +33,7 @@
 pub mod access;
 pub mod declarations;
 pub mod error;
+pub mod id_widths;
 pub mod terms;
 pub mod wire;
 

@@ -55,7 +55,7 @@ pub fn encode_scalar_type(writer: &mut Writer, scalar_type: ScalarType) -> Resul
         }
         ScalarType::Callable(contract) => {
             writer.u8(4);
-            writer.u64(contract.get());
+            writer.id(contract);
         }
     }
     Ok(())
@@ -164,10 +164,7 @@ pub fn decode_scalar_type(reader: &mut Reader<'_>) -> Result<ScalarType, CodecEr
     Ok(match reader.u8()? {
         2 => ScalarType::Integer(decode_integer_type(reader)?),
         3 => ScalarType::IeeeFloat(decode_ieee_float_format(reader)?),
-        4 => ScalarType::Callable(
-            semantic_vocabulary::CallableContractId::new(reader.u64()?)
-                .ok_or(CodecError::ZeroIdentity("CallableContractId"))?,
-        ),
+        4 => ScalarType::Callable(reader.id("CallableContractId")?),
         5 => {
             let width = reader.u16()?;
             ScalarType::boolean_storage_type(u64::from(width))
