@@ -1,0 +1,202 @@
+// Behavior exclusions, provider correspondence, and runtime publication verification.
+// Mirrors `verification/{behavior-exclusions, provider-correspondence, runtime-publication}`.
+
+public const EXCLUSION_CRASH_CAUSE: u8 = 1u8;
+public const EXCLUSION_SERVICE: u8 = 2u8;
+public const EXCLUSION_AUTHORITY_CLASS: u8 = 3u8;
+
+public const RUNTIME_INPUT_ISSUER_TAG: u64 = 0x5254505542563100u64;
+
+const STATUS_OK: u8 = 0u8;
+const STATUS_UNSUPPORTED_TARGET: u8 = 2u8;
+const STATUS_DUPLICATE_BINDING: u8 = 5u8;
+const STATUS_DIGEST_MISMATCH: u8 = 6u8;
+const STATUS_EXCLUSION_VIOLATION: u8 = 7u8;
+const STATUS_RUNTIME_ISSUER: u8 = 10u8;
+const STATUS_UNSORTED_INPUT: u8 = 11u8;
+
+public data BehaviorExclusionEntry [copy] {
+    kind: u8;
+    target_id: u64;
+}
+
+public data ProviderCorrespondenceRow [copy] {
+    provider_id: u64;
+    declared_digest_lo: u64;
+    declared_digest_hi: u64;
+    realized_digest_lo: u64;
+    realized_digest_hi: u64;
+    target_profile: u8;
+}
+
+public data RuntimePublicationReceipt [copy] {
+    issuer_tag: u64;
+    target_profile: u8;
+    artifact_digest_lo: u64;
+    artifact_digest_hi: u64;
+    authorized: bool8;
+}
+
+machine exclusion_is_valid_kind(
+    kind: u8
+) -> bool8 {
+    kind == EXCLUSION_CRASH_CAUSE || kind == EXCLUSION_SERVICE || kind == EXCLUSION_AUTHORITY_CLASS
+}
+
+machine exclusion_strictly_less(
+    left: BehaviorExclusionEntry,
+    right: BehaviorExclusionEntry
+) -> bool8 {
+    left.kind < right.kind || (left.kind == right.kind && left.target_id < right.target_id)
+}
+
+machine check_exclusions_sorted_step(
+    entries: @[BehaviorExclusionEntry],
+    index: u64
+) -> bool8
+    requires index <= entries.length
+    terminates by entries.length - index
+{
+    let outcome: bool8 = match index >= entries.length {
+        true -> true,
+        false -> {
+            let cur: BehaviorExclusionEntry = entries[index];
+            match !exclusion_is_valid_kind(cur.kind) {
+                true -> false,
+                false ->
+                    match index > 0u64 && !exclusion_strictly_less(entries[index - 1u64], cur) {
+                        true -> false,
+                        false -> check_exclusions_sorted_step(entries, index + 1u64)
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine exclusions_are_strictly_sorted(
+    entries: @[BehaviorExclusionEntry]
+) -> bool8 {
+    check_exclusions_sorted_step(entries, 0u64)
+}
+
+machine contains_exclusion_step(
+    entries: @[BehaviorExclusionEntry],
+    kind: u8,
+    target_id: u64,
+    index: u64
+) -> bool8
+    requires index <= entries.length
+    terminates by entries.length - index
+{
+    let outcome: bool8 = match index >= entries.length {
+        true -> false,
+        false ->
+            match entries[index].kind == kind && entries[index].target_id == target_id {
+                true -> true,
+                false -> contains_exclusion_step(entries, kind, target_id, index + 1u64)
+            }
+    };
+    outcome
+}
+
+public machine excludes_crash_cause(
+    entries: @[BehaviorExclusionEntry],
+    cause_id: u64
+) -> bool8 {
+    contains_exclusion_step(entries, EXCLUSION_CRASH_CAUSE, cause_id, 0u64)
+}
+
+public machine excludes_service(
+    entries: @[BehaviorExclusionEntry],
+    service_id: u64
+) -> bool8 {
+    contains_exclusion_step(entries, EXCLUSION_SERVICE, service_id, 0u64)
+}
+
+public machine excludes_physical_authority_class(
+    entries: @[BehaviorExclusionEntry],
+    class_id: u64
+) -> bool8 {
+    contains_exclusion_step(entries, EXCLUSION_AUTHORITY_CLASS, class_id, 0u64)
+}
+
+machine demand_hits_exclusion_step(
+    entries: @[BehaviorExclusionEntry],
+    kind: u8,
+    demands: @[u64],
+    index: u64
+) -> bool8
+    requires index <= demands.length
+    terminates by demands.length - index
+{
+    let outcome: bool8 = match index >= demands.length {
+        true -> false,
+        false ->
+            match contains_exclusion_step(entries, kind, demands[index], 0u64) {
+                true -> true,
+                false -> demand_hits_exclusion_step(entries, kind, demands, index + 1u64)
+            }
+    };
+    outcome
+}
+
+public machine check_behavior_exclusions_against_demand(
+    exclusions: @[BehaviorExclusionEntry],
+    demanded_crashes: @[u64],
+    demanded_services: @[u64],
+    demanded_authorities: @[u64]
+) -> u8 {
+    let outcome: u8 = match {
+        !exclusions_are_strictly_sorted(exclusions) -> STATUS_UNSORTED_INPUT,
+        demand_hits_exclusion_step(exclusions, EXCLUSION_CRASH_CAUSE, demanded_crashes, 0u64) -> STATUS_EXCLUSION_VIOLATION,
+        demand_hits_exclusion_step(exclusions, EXCLUSION_SERVICE, demanded_services, 0u64) -> STATUS_EXCLUSION_VIOLATION,
+        demand_hits_exclusion_step(exclusions, EXCLUSION_AUTHORITY_CLASS, demanded_authorities, 0u64) -> STATUS_EXCLUSION_VIOLATION,
+        _ -> STATUS_OK
+    };
+    outcome
+}
+
+machine verify_correspondence_step(
+    rows: @[ProviderCorrespondenceRow],
+    expected_profile: u8,
+    index: u64
+) -> u8
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    let outcome: u8 = match index >= rows.length {
+        true -> STATUS_OK,
+        false -> {
+            let row: ProviderCorrespondenceRow = rows[index];
+            match {
+                row.provider_id == 0u64 || (index > 0u64 && rows[index - 1u64].provider_id >= row.provider_id) -> STATUS_DUPLICATE_BINDING,
+                row.target_profile != expected_profile -> STATUS_UNSUPPORTED_TARGET,
+                row.declared_digest_lo != row.realized_digest_lo || row.declared_digest_hi != row.realized_digest_hi -> STATUS_DIGEST_MISMATCH,
+                _ -> verify_correspondence_step(rows, expected_profile, index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+public machine verify_provider_correspondence(
+    rows: @[ProviderCorrespondenceRow],
+    expected_profile: u8
+) -> u8 {
+    verify_correspondence_step(rows, expected_profile, 0u64)
+}
+
+public machine verify_runtime_publication(
+    receipt: RuntimePublicationReceipt,
+    expected_profile: u8
+) -> u8 {
+    let digest_non_zero: bool8 = receipt.artifact_digest_lo != 0u64 || receipt.artifact_digest_hi != 0u64;
+    let outcome: u8 = match {
+        receipt.issuer_tag != RUNTIME_INPUT_ISSUER_TAG || !receipt.authorized -> STATUS_RUNTIME_ISSUER,
+        receipt.target_profile != expected_profile -> STATUS_UNSUPPORTED_TARGET,
+        !digest_non_zero -> STATUS_DIGEST_MISMATCH,
+        _ -> STATUS_OK
+    };
+    outcome
+}

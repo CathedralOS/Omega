@@ -1,0 +1,199 @@
+// Installed handler stack measurement and body binding.
+// Mirrors `entry-planning/src/installation_binding/{installation_binding.rs, installed_handlers.rs}`.
+
+use entry_planning.omg as root;
+
+public data InstalledHandlerMeasurement [copy] {
+    ok: bool8;
+    status: u8;
+    handler_id: u64;
+    vector_number: u16;
+    frame_bytes: u64;
+    callee_save_bytes: u64;
+    total_stack_bytes: u64;
+    uses_vector_regs: bool8;
+}
+
+public data BoundHandlerOutcome [copy] {
+    ok: bool8;
+    status: u8;
+    handler_id: u64;
+    vector_number: u16;
+    total_stack_bytes: u64;
+}
+
+public machine measure_installed_handler(
+    handler_id: u64,
+    vector_number: u16,
+    frame_bytes: u64,
+    callee_save_bytes: u64,
+    uses_vector_regs: bool8,
+    stack_limit_bytes: u64
+) -> InstalledHandlerMeasurement {
+    let outcome: InstalledHandlerMeasurement = match {
+        handler_id == 0u64 || vector_number >= 256u16 ->
+            InstalledHandlerMeasurement {
+                ok: false,
+                status: |root|::ENTRY_PLAN_ERR_INVALID_VECTOR,
+                handler_id: 0u64,
+                vector_number: 0u16,
+                frame_bytes: 0u64,
+                callee_save_bytes: 0u64,
+                total_stack_bytes: 0u64,
+                uses_vector_regs: false
+            },
+        !|root|::is_aligned_16(frame_bytes) || !|root|::is_aligned_16(callee_save_bytes) ->
+            InstalledHandlerMeasurement {
+                ok: false,
+                status: |root|::ENTRY_PLAN_ERR_ALIGNMENT,
+                handler_id: 0u64,
+                vector_number: 0u16,
+                frame_bytes: 0u64,
+                callee_save_bytes: 0u64,
+                total_stack_bytes: 0u64,
+                uses_vector_regs: false
+            },
+        frame_bytes > 1073741824u64 || callee_save_bytes > 1073741824u64 ->
+            InstalledHandlerMeasurement {
+                ok: false,
+                status: |root|::ENTRY_PLAN_ERR_OVERFLOW,
+                handler_id: 0u64,
+                vector_number: 0u16,
+                frame_bytes: 0u64,
+                callee_save_bytes: 0u64,
+                total_stack_bytes: 0u64,
+                uses_vector_regs: false
+            },
+        _ -> {
+            let total: u64 = frame_bytes + callee_save_bytes;
+            match total > stack_limit_bytes {
+                true ->
+                    InstalledHandlerMeasurement {
+                        ok: false,
+                        status: |root|::ENTRY_PLAN_ERR_STACK_BUDGET,
+                        handler_id: 0u64,
+                        vector_number: 0u16,
+                        frame_bytes: 0u64,
+                        callee_save_bytes: 0u64,
+                        total_stack_bytes: 0u64,
+                        uses_vector_regs: false
+                    },
+                false ->
+                    InstalledHandlerMeasurement {
+                        ok: true,
+                        status: |root|::ENTRY_PLAN_OK,
+                        handler_id: handler_id,
+                        vector_number: vector_number,
+                        frame_bytes: frame_bytes,
+                        callee_save_bytes: callee_save_bytes,
+                        total_stack_bytes: total,
+                        uses_vector_regs: uses_vector_regs
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine has_duplicate_vector_inner(
+    measurements: @[InstalledHandlerMeasurement],
+    vector_number: u16,
+    right_index: u64
+) -> bool8
+    requires right_index <= measurements.length
+    terminates by measurements.length - right_index
+{
+    let outcome: bool8 = match right_index >= measurements.length {
+        true -> false,
+        false ->
+            match measurements[right_index].vector_number == vector_number {
+                true -> true,
+                false -> has_duplicate_vector_inner(measurements, vector_number, right_index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine has_duplicate_vector(
+    measurements: @[InstalledHandlerMeasurement],
+    left_index: u64
+) -> bool8
+    requires left_index <= measurements.length
+    terminates by measurements.length - left_index
+{
+    let outcome: bool8 = match left_index >= measurements.length {
+        true -> false,
+        false ->
+            match has_duplicate_vector_inner(measurements, measurements[left_index].vector_number, left_index + 1u64) {
+                true -> true,
+                false -> has_duplicate_vector(measurements, left_index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine find_handler_for_vector(
+    measurements: @[InstalledHandlerMeasurement],
+    required_vector: u16,
+    stack_limit_bytes: u64,
+    index: u64
+) -> BoundHandlerOutcome
+    requires index <= measurements.length
+    terminates by measurements.length - index
+{
+    let outcome: BoundHandlerOutcome = match index >= measurements.length {
+        true ->
+            BoundHandlerOutcome {
+                ok: false,
+                status: |root|::ENTRY_PLAN_ERR_MISSING_HANDLER,
+                handler_id: 0u64,
+                vector_number: 0u16,
+                total_stack_bytes: 0u64
+            },
+        false -> {
+            let row: InstalledHandlerMeasurement = measurements[index];
+            match row.vector_number == required_vector {
+                false -> find_handler_for_vector(measurements, required_vector, stack_limit_bytes, index + 1u64),
+                true ->
+                    match !row.ok || row.total_stack_bytes > stack_limit_bytes {
+                        true ->
+                            BoundHandlerOutcome {
+                                ok: false,
+                                status: |root|::ENTRY_PLAN_ERR_STACK_BUDGET,
+                                handler_id: 0u64,
+                                vector_number: 0u16,
+                                total_stack_bytes: 0u64
+                            },
+                        false ->
+                            BoundHandlerOutcome {
+                                ok: true,
+                                status: |root|::ENTRY_PLAN_OK,
+                                handler_id: row.handler_id,
+                                vector_number: row.vector_number,
+                                total_stack_bytes: row.total_stack_bytes
+                            }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine bind_function_body(
+    measurements: @[InstalledHandlerMeasurement],
+    required_vector: u16,
+    stack_limit_bytes: u64
+) -> BoundHandlerOutcome {
+    let outcome: BoundHandlerOutcome = match has_duplicate_vector(measurements, 0u64) {
+        true ->
+            BoundHandlerOutcome {
+                ok: false,
+                status: |root|::ENTRY_PLAN_ERR_DUPLICATE_HANDLER,
+                handler_id: 0u64,
+                vector_number: 0u16,
+                total_stack_bytes: 0u64
+            },
+        false -> find_handler_for_vector(measurements, required_vector, stack_limit_bytes, 0u64)
+    };
+    outcome
+}

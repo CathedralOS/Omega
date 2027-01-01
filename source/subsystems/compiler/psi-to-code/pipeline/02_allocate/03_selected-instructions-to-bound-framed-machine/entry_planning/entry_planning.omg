@@ -1,0 +1,31 @@
+// Stage 03 entry planning root: native/interrupt entry bridges, foreign adapter
+// bridges, callback stack derivation, callable entry transport, and installed
+// handler measurements/bindings.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/entry-planning/`.
+
+public const ENTRY_PLAN_OK: u8 = 0u8;
+public const ENTRY_PLAN_ERR_UNSUPPORTED_ARCH: u8 = 1u8;
+public const ENTRY_PLAN_ERR_UNSUPPORTED_ABI: u8 = 2u8;
+public const ENTRY_PLAN_ERR_ALIGNMENT: u8 = 3u8;
+public const ENTRY_PLAN_ERR_OVERFLOW: u8 = 4u8;
+public const ENTRY_PLAN_ERR_STACK_BUDGET: u8 = 5u8;
+public const ENTRY_PLAN_ERR_DUPLICATE_HANDLER: u8 = 6u8;
+public const ENTRY_PLAN_ERR_INVALID_SHAPE: u8 = 7u8;
+public const ENTRY_PLAN_ERR_MISSING_HANDLER: u8 = 8u8;
+public const ENTRY_PLAN_ERR_INVALID_VECTOR: u8 = 9u8;
+
+public machine align_up_16(
+    byte_count: u64
+) -> u64 {
+    let outcome: u64 = match byte_count > 18446744073709551600u64 {
+        true -> 18446744073709551615u64,
+        false -> ((byte_count + 15u64) >> 4u64) << 4u64
+    };
+    outcome
+}
+
+public machine is_aligned_16(
+    byte_count: u64
+) -> bool8 {
+    (byte_count & 15u64) == 0u64
+}

@@ -1,0 +1,276 @@
+// Native entry bridges, installed interrupt entry bridges, and foreign runtime
+// adapter bridges.
+// Mirrors `entry-planning/src/bridges/native_entry_bridge/native_entry_bridge.rs`
+// and `entry-planning/src/bridges/native_foreign_bridge.rs`.
+
+use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
+use {native_stage03_frame_protocol}/frame_protocol.omg as frame_proto;
+use entry_planning.omg as root;
+
+public const SHAPE_UNIT: u8 = 0u8;
+public const SHAPE_BOOL: u8 = 1u8;
+public const SHAPE_SCALAR_8: u8 = 2u8;
+public const SHAPE_SCALAR_16: u8 = 3u8;
+public const SHAPE_SCALAR_32: u8 = 4u8;
+public const SHAPE_SCALAR_64: u8 = 5u8;
+public const SHAPE_POINTER: u8 = 6u8;
+public const SHAPE_AGGREGATE: u8 = 7u8;
+
+public const ADAPTER_HOST_IMPORT: u8 = 1u8;
+public const ADAPTER_FOREIGN_CALLBACK: u8 = 2u8;
+
+public data NativeEntryBridgePlan [copy] {
+    ok: bool8;
+    status: u8;
+    target_arch: u8;
+    abi: u8;
+    arg_register_capacity: u8;
+    register_args: u64;
+    stack_arg_bytes: u64;
+    shadow_bytes: u64;
+    frame_bytes: u64;
+    return_indirect: bool8;
+    is_interrupt_entry: bool8;
+}
+
+public data ForeignBridgePlan [copy] {
+    ok: bool8;
+    status: u8;
+    adapter_kind: u8;
+    abi: u8;
+    marshaled_arg_count: u64;
+    marshaled_bytes: u64;
+    result_bytes: u32;
+    requires_sret: bool8;
+}
+
+machine fail_entry_bridge(
+    status: u8
+) -> NativeEntryBridgePlan {
+    NativeEntryBridgePlan {
+        ok: false,
+        status: status,
+        target_arch: 0u8,
+        abi: 0u8,
+        arg_register_capacity: 0u8,
+        register_args: 0u64,
+        stack_arg_bytes: 0u64,
+        shadow_bytes: 0u64,
+        frame_bytes: 0u64,
+        return_indirect: false,
+        is_interrupt_entry: false
+    }
+}
+
+machine fail_foreign_bridge(
+    status: u8
+) -> ForeignBridgePlan {
+    ForeignBridgePlan {
+        ok: false,
+        status: status,
+        adapter_kind: 0u8,
+        abi: 0u8,
+        marshaled_arg_count: 0u64,
+        marshaled_bytes: 0u64,
+        result_bytes: 0u32,
+        requires_sret: false
+    }
+}
+
+public machine bridge_value_extent(
+    shape: u8,
+    explicit_aggregate_bytes: u32
+) -> u32 {
+    let outcome: u32 = match {
+        shape == SHAPE_UNIT -> 0u32,
+        shape == SHAPE_BOOL || shape == SHAPE_SCALAR_8 -> 1u32,
+        shape == SHAPE_SCALAR_16 -> 2u32,
+        shape == SHAPE_SCALAR_32 -> 4u32,
+        shape == SHAPE_SCALAR_64 || shape == SHAPE_POINTER -> 8u32,
+        shape == SHAPE_AGGREGATE -> explicit_aggregate_bytes,
+        _ -> 4294967295u32
+    };
+    outcome
+}
+
+machine abi_arg_reg_capacity(
+    target_arch: u8,
+    abi: u8
+) -> u8 {
+    let outcome: u8 = match {
+        target_arch == |bound_ir|::BOUND_ARCH_X86_64 && abi == |frame_proto|::ABI_SYSV_AMD64 -> 6u8,
+        target_arch == |bound_ir|::BOUND_ARCH_X86_64 && abi == |frame_proto|::ABI_MICROSOFT_X64 -> 4u8,
+        target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && (abi == |frame_proto|::ABI_AAPCS64 || abi == |frame_proto|::ABI_DARWIN_AAPCS64) -> 8u8,
+        _ -> 0u8
+    };
+    outcome
+}
+
+machine abi_shadow_bytes(
+    abi: u8
+) -> u64
+    ensures result <= 32u64
+{
+    let outcome: u64 = match abi == |frame_proto|::ABI_MICROSOFT_X64 {
+        true -> 32u64,
+        false -> 0u64
+    };
+    outcome
+}
+
+public machine plan_native_entry_bridge(
+    target_arch: u8,
+    abi: u8,
+    parameter_count: u64,
+    return_bytes: u32,
+    local_frame_bytes: u64
+) -> NativeEntryBridgePlan {
+    let cap: u8 = abi_arg_reg_capacity(target_arch, abi);
+    let outcome: NativeEntryBridgePlan = match {
+        target_arch != |bound_ir|::BOUND_ARCH_X86_64 && target_arch != |bound_ir|::BOUND_ARCH_AARCH64 ->
+            fail_entry_bridge(|root|::ENTRY_PLAN_ERR_UNSUPPORTED_ARCH),
+        cap == 0u8 -> fail_entry_bridge(|root|::ENTRY_PLAN_ERR_UNSUPPORTED_ABI),
+        parameter_count > 1048576u64 || local_frame_bytes > 1073741824u64 -> fail_entry_bridge(|root|::ENTRY_PLAN_ERR_OVERFLOW),
+        _ -> {
+            let return_indirect: bool8 = return_bytes > 16u32;
+            let effective_cap: u64 = match return_indirect && target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
+                true -> (cap as u64) - 1u64,
+                false -> cap as u64
+            };
+            let register_args: u64 = match parameter_count <= effective_cap {
+                true -> parameter_count,
+                false -> effective_cap
+            };
+            let stack_args: u64 = parameter_count - register_args;
+            let stack_arg_bytes: u64 = stack_args * 8u64;
+            let shadow: u64 = abi_shadow_bytes(abi);
+            let raw_frame: u64 = local_frame_bytes + stack_arg_bytes + shadow;
+            let aligned_frame: u64 = |root|::align_up_16(raw_frame);
+            match aligned_frame == 18446744073709551615u64 {
+                true -> fail_entry_bridge(|root|::ENTRY_PLAN_ERR_OVERFLOW),
+                false ->
+                    NativeEntryBridgePlan {
+                        ok: true,
+                        status: |root|::ENTRY_PLAN_OK,
+                        target_arch: target_arch,
+                        abi: abi,
+                        arg_register_capacity: cap,
+                        register_args: register_args,
+                        stack_arg_bytes: stack_arg_bytes,
+                        shadow_bytes: shadow,
+                        frame_bytes: aligned_frame,
+                        return_indirect: return_indirect,
+                        is_interrupt_entry: false
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine plan_installed_interrupt_entry_bridge(
+    target_arch: u8,
+    abi: u8,
+    saved_gpr_count: u64,
+    saved_vec_count: u64,
+    handler_frame_bytes: u64,
+    stack_limit_bytes: u64
+) -> NativeEntryBridgePlan {
+    let cap: u8 = abi_arg_reg_capacity(target_arch, abi);
+    let outcome: NativeEntryBridgePlan = match {
+        target_arch != |bound_ir|::BOUND_ARCH_X86_64 && target_arch != |bound_ir|::BOUND_ARCH_AARCH64 ->
+            fail_entry_bridge(|root|::ENTRY_PLAN_ERR_UNSUPPORTED_ARCH),
+        cap == 0u8 -> fail_entry_bridge(|root|::ENTRY_PLAN_ERR_UNSUPPORTED_ABI),
+        saved_gpr_count > 32u64 || saved_vec_count > 32u64 || handler_frame_bytes > 1073741824u64 -> fail_entry_bridge(|root|::ENTRY_PLAN_ERR_OVERFLOW),
+        _ -> {
+            let save_bytes: u64 = (saved_gpr_count * 8u64) + (saved_vec_count * 16u64);
+            let aligned_frame: u64 = |root|::align_up_16(save_bytes + handler_frame_bytes);
+            match aligned_frame == 18446744073709551615u64 || aligned_frame > stack_limit_bytes {
+                true -> fail_entry_bridge(|root|::ENTRY_PLAN_ERR_STACK_BUDGET),
+                false ->
+                    NativeEntryBridgePlan {
+                        ok: true,
+                        status: |root|::ENTRY_PLAN_OK,
+                        target_arch: target_arch,
+                        abi: abi,
+                        arg_register_capacity: cap,
+                        register_args: 0u64,
+                        stack_arg_bytes: 0u64,
+                        shadow_bytes: 0u64,
+                        frame_bytes: aligned_frame,
+                        return_indirect: false,
+                        is_interrupt_entry: true
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine sum_foreign_arg_extents(
+    arg_shapes: @[u8],
+    arg_agg_bytes: @[u32],
+    index: u64,
+    accum: u64
+) -> u64
+    requires arg_shapes.length == arg_agg_bytes.length && index <= arg_shapes.length && accum <= 1073741824u64
+    terminates by arg_shapes.length - index
+{
+    let outcome: u64 = match index >= arg_shapes.length {
+        true -> accum,
+        false -> {
+            let ext: u32 = bridge_value_extent(arg_shapes[index], arg_agg_bytes[index]);
+            match ext == 4294967295u32 || (arg_shapes[index] == SHAPE_AGGREGATE && ext == 0u32) {
+                true -> 18446744073709551615u64,
+                false -> {
+                    let word_aligned: u64 = (((ext as u64) + 7u64) >> 3u64) << 3u64;
+                    match word_aligned > 1073741824u64 || accum > 1073741824u64 - word_aligned {
+                        true -> 18446744073709551615u64,
+                        false -> sum_foreign_arg_extents(arg_shapes, arg_agg_bytes, index + 1u64, accum + word_aligned)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine plan_foreign_adapter(
+    target_arch: u8,
+    abi: u8,
+    adapter_kind: u8,
+    arg_shapes: @[u8],
+    arg_agg_bytes: @[u32],
+    result_shape: u8,
+    result_agg_bytes: u32
+) -> ForeignBridgePlan
+    requires arg_shapes.length == arg_agg_bytes.length
+{
+    let cap: u8 = abi_arg_reg_capacity(target_arch, abi);
+    let result_ext: u32 = bridge_value_extent(result_shape, result_agg_bytes);
+    let outcome: ForeignBridgePlan = match {
+        target_arch != |bound_ir|::BOUND_ARCH_X86_64 && target_arch != |bound_ir|::BOUND_ARCH_AARCH64 ->
+            fail_foreign_bridge(|root|::ENTRY_PLAN_ERR_UNSUPPORTED_ARCH),
+        cap == 0u8 -> fail_foreign_bridge(|root|::ENTRY_PLAN_ERR_UNSUPPORTED_ABI),
+        adapter_kind != ADAPTER_HOST_IMPORT && adapter_kind != ADAPTER_FOREIGN_CALLBACK -> fail_foreign_bridge(|root|::ENTRY_PLAN_ERR_INVALID_SHAPE),
+        result_ext == 4294967295u32 || (result_shape == SHAPE_AGGREGATE && result_ext == 0u32) -> fail_foreign_bridge(|root|::ENTRY_PLAN_ERR_INVALID_SHAPE),
+        _ -> {
+            let total_arg_bytes: u64 = sum_foreign_arg_extents(arg_shapes, arg_agg_bytes, 0u64, 0u64);
+            match total_arg_bytes == 18446744073709551615u64 {
+                true -> fail_foreign_bridge(|root|::ENTRY_PLAN_ERR_INVALID_SHAPE),
+                false ->
+                    ForeignBridgePlan {
+                        ok: true,
+                        status: |root|::ENTRY_PLAN_OK,
+                        adapter_kind: adapter_kind,
+                        abi: abi,
+                        marshaled_arg_count: arg_shapes.length,
+                        marshaled_bytes: total_arg_bytes,
+                        result_bytes: result_ext,
+                        requires_sret: result_ext > 16u32
+                    }
+            }
+        }
+    };
+    outcome
+}
