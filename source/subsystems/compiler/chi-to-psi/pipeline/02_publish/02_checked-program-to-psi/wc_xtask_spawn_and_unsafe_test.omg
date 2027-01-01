@@ -878,7 +878,7 @@ public machine test_live_publish_enforces_unsafe_policy_twins()
 }
 
 // Positive and fail-closed negative twins for wave-registered services (such as
-// `Build::service::<|unsafe|::ForeignCodeExecution>(builder)` in `window/build.omg`),
+// `Build::service::<|unsafe|::ForeignCodeExecution>(builder)` in `samples/programs/gui/window_app/build.omg`),
 // which enter `input.services` during `translate_wave` after `open_stream` has run.
 public machine test_wave_registered_service_parents_and_build_unsafe_service_twins()
     satisfies WcXtaskSpawnAndUnsafeTests::run

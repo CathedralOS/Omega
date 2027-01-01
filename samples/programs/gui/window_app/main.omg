@@ -1,7 +1,7 @@
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
 use {system}/console/console.omg;
-use {window}/platforms/darwin/appkit.omg;
+use {system}/window/platforms/darwin/appkit.omg;
 // A persistent software-rendered macOS window. The 64x64 animated framebuffer
 // is stretched into a 256x256 client area until the user closes it or presses
 // Escape while this window has focus. Window state is explicitly owned by the

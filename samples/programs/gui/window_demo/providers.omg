@@ -3,7 +3,7 @@
 use main.omg as app;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {window}/platforms/darwin/appkit.omg;
+use {system}/window/platforms/darwin/appkit.omg;
 use {system}/window/platforms/darwin/gui.omg as cocoa;
 use {system}/window/platforms/windows/gui_host.omg as windows_gui_host;
 

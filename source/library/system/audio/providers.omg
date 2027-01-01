@@ -1,0 +1,29 @@
+use audio/playback.omg as audio;
+use audio/pcm.omg;
+use audio/platforms/darwin/sound_provider.omg as sound;
+use audio/platforms/darwin/queue_provider.omg as queue;
+use audio/platforms/windows/wave_provider.omg as wave;
+use audio/platforms/linux/alsa_provider.omg as alsa;
+
+machine configure(
+    builder: @mutable BuildPlan
+) {
+    Build::select_provider::<|audio|::AudioPlayback, |wave|::Playback>(builder, windows_x86_64);
+    Build::select_provider::<|audio|::AudioPlayback, |sound|::Playback>(builder, macos_x86_64);
+    Build::select_provider::<|audio|::AudioPlayback, |alsa|::Playback>(builder, linux_x86_64);
+    Build::select_provider::<|audio|::AudioPlayback, |wave|::Playback>(builder, windows_arm64);
+    Build::select_provider::<|audio|::AudioPlayback, |sound|::Playback>(builder, macos_arm64);
+    Build::select_provider::<|audio|::AudioPlayback, |alsa|::Playback>(builder, linux_arm64);
+    Build::select_provider::<|pcm|::NativeOutput, |alsa|::PcmOutput>(builder, linux_x86_64);
+    Build::select_provider::<|pcm|::NativeInput, |alsa|::PcmInput>(builder, linux_x86_64);
+    Build::select_provider::<|pcm|::NativeOutput, |alsa|::PcmOutput>(builder, linux_arm64);
+    Build::select_provider::<|pcm|::NativeInput, |alsa|::PcmInput>(builder, linux_arm64);
+    Build::select_provider::<|pcm|::NativeOutput, |wave|::PcmOutput>(builder, windows_x86_64);
+    Build::select_provider::<|pcm|::NativeInput, |wave|::PcmInput>(builder, windows_x86_64);
+    Build::select_provider::<|pcm|::NativeOutput, |wave|::PcmOutput>(builder, windows_arm64);
+    Build::select_provider::<|pcm|::NativeInput, |wave|::PcmInput>(builder, windows_arm64);
+    Build::select_provider::<|pcm|::NativeOutput, |queue|::PcmOutput>(builder, macos_x86_64);
+    Build::select_provider::<|pcm|::NativeInput, |queue|::PcmInput>(builder, macos_x86_64);
+    Build::select_provider::<|pcm|::NativeOutput, |queue|::PcmOutput>(builder, macos_arm64);
+    Build::select_provider::<|pcm|::NativeInput, |queue|::PcmInput>(builder, macos_arm64);
+}

@@ -1,3 +1,5 @@
+use audio/providers.omg as audio_providers;
+use window/providers.omg as window_providers;
 use audio/bindings.omg as audio_bindings;
 use window/desktop_bindings.omg as desktop_services;
 use loader/bindings.omg as image_loader;
@@ -81,6 +83,8 @@ machine build<'selection>(
     |socket_poll|::configure(builder);
     |audio_bindings|::configure(builder);
     |desktop_services|::configure(builder);
+    |audio_providers|::configure(builder);
+    |window_providers|::configure(builder);
     |image_loader|::configure(builder);
     |file_mappings|::configure(builder);
     |directory_changes|::configure(builder);

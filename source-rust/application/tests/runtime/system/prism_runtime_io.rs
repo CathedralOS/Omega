@@ -158,7 +158,7 @@ fn portable_window_providers_build_and_honor_explicit_linux_selection() {
         } else {
             "linux_x86_64"
         };
-        fs::write(root.join("build.omg"),format!("use {{window}}/window.omg as api;\nuse {{window}}/platforms/linux/{module}.omg as provider;\n{body}\n    Build::select_provider::<|api|::WindowHost, |provider|::{provider}>(builder, {target});\n}}\n")).unwrap();
+        fs::write(root.join("build.omg"),format!("use {{system}}/window/window.omg as api;\nuse {{system}}/window/platforms/linux/{module}.omg as provider;\n{body}\n    Build::select_provider::<|api|::WindowHost, |provider|::{provider}>(builder, {target});\n}}\n")).unwrap();
         let executable = build_target(&root, target, &root.join("output"));
         if target == host_target() {
             check_linux_desktop(&executable, wayland, !wayland);

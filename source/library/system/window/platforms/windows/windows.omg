@@ -1,0 +1,559 @@
+use window/platforms/windows/gui.omg;
+use window/desktop.omg;
+use input/platforms/windows/input.omg as native;
+use window/platforms/windows/input.omg as events;
+use window/platforms/windows/client_frame.omg;
+use window/platforms/windows/sizing.omg;
+use window/input.omg;
+use window/window.omg as api;
+use window/platforms/windows/gui_host.omg as win;
+
+// Use the same window bookkeeping and event stream for clients that need
+// a native class, title, style or initial position.
+public machine open_client(
+    window: @mutable |api|::Window,
+    class_name: @[u8],
+    title: @[u8],
+    style: u32,
+    left: i32,
+    top: i32,
+    width: u32,
+    height: u32
+) -> bool8 {
+    let outcome: bool8 = match window.backend == 0 && width > 0 && width <= 8192 && height > 0 && height <= 8192 {
+        false -> false,
+        true -> {
+            window.handle = |win|::WindowsGuiHost::window_create_client(class_name, title, style, left, top, width as i32, height as i32);
+            adopt(window, width, height, false)
+        }
+    };
+    outcome
+}
+
+machine adopt(
+    window: @mutable |api|::Window,
+    width: u32,
+    height: u32,
+    hidden: bool8
+) -> bool8 {
+    let outcome: bool8 = match window.handle != 0 {
+        false -> false,
+        true -> {
+            window.hidden = hidden;
+            window.width = width;
+            window.height = height;
+            window.client_width = width;
+            window.client_height = height;
+            mutable fresh: |input|::State;
+            window.input = fresh;
+            window.win32_dispatched = false;
+            window.display_size = |desktop|::Desktop::primary_display();
+            window.backend = 3;
+            true
+        }
+    };
+    outcome
+}
+
+public Win32DragCapture satisfies |api|::DragCapture {
+    machine begin(
+        window: @mutable |api|::Window
+    ) -> bool8 {
+        let outcome: bool8 = match window.backend == 3 && |input|::any_pressed(window.input.buttons) && |win|::WindowsGuiHost::is_window(window.handle) {
+            true -> {
+                // SetCapture returns the previous owner, which can be null.
+                _ = |native|::UserInput::set_capture(window.handle);
+                window.input.drag_capture = |native|::UserInput::captured_window() == window.handle;
+                window.input.drag_capture
+            },
+            false -> false
+        };
+        outcome
+    }
+
+    machine release(
+        window: @mutable |api|::Window
+    ) -> bool8 {
+        release_drag(window)
+    }
+}
+
+machine release_drag(
+    window: @mutable |api|::Window
+) -> bool8 {
+    window.win32_sizing.edge = 0;
+    let active: bool8 = window.input.drag_capture;
+    window.input.drag_capture = false;
+    window.backend == 3 && active && |native|::UserInput::captured_window() == window.handle && |native|::UserInput::release_capture() != 0
+}
+
+// WM_CAPTURECHANGED can be sent synchronously, without a posted message.
+machine capture_lost(
+    window: @mutable |api|::Window,
+    event: @mutable |api|::Event
+) -> bool8 {
+    let outcome: bool8 = match window.input.drag_capture && |native|::UserInput::captured_window() != window.handle {
+        true -> lost(window, event),
+        false -> false
+    };
+    outcome
+}
+
+machine lost(
+    window: @mutable |api|::Window,
+    event: @mutable |api|::Event
+) -> bool8 {
+    window.win32_sizing.edge = 0;
+    window.input.drag_capture = false;
+    window.input.buttons = |input|::PointerButtons { .. };
+    event.input.timestamp_ms = 0;
+    event.kind = |input|::CAPTURE_LOST;
+    true
+}
+
+machine focus(
+    window: @mutable |api|::Window,
+    event: @mutable |api|::Event,
+    focused: bool8
+) -> bool8 {
+    match !focused {
+        true -> {
+            _ = release_drag(window);
+        },
+        false -> {}
+    };
+    |api|::focus(@mutable window.input, event, focused)
+}
+
+public Win32PointerCursor satisfies |api|::PointerCursor {
+    machine set(
+        window: @mutable |api|::Window,
+        cursor: |api|::Cursor
+    ) -> bool8 {
+        let resource: u64 = match cursor {
+            |api|::Cursor::Default -> 32512,
+            |api|::Cursor::Text -> 32513,
+            |api|::Cursor::Pointer -> 32649,
+            |api|::Cursor::Grab -> 32649,
+            |api|::Cursor::Grabbing -> 32646,
+            |api|::Cursor::Move -> 32646,
+            |api|::Cursor::NoDrop -> 32648,
+            |api|::Cursor::ResizeHorizontal -> 32644,
+            |api|::Cursor::ResizeVertical -> 32645,
+            |api|::Cursor::ResizeNorthWestSouthEast -> 32642,
+            |api|::Cursor::ResizeNorthEastSouthWest -> 32643
+        };
+        let outcome: bool8 = match window.backend == 3 && !window.hidden && |win|::WindowsGuiHost::is_window(window.handle) {
+            true -> {
+                let shared: u64 = |gui|::WindowsGuiIo::load_cursor(0, resource);
+                match shared != 0 {
+                    true -> {
+                        // The return value is the previous cursor, which can be null.
+                        _ = |gui|::WindowsGuiIo::set_cursor(shared);
+                        true
+                    },
+                    false -> false
+                }
+            },
+            false -> false
+        };
+        outcome
+    }
+}
+
+public Win32WindowControls satisfies |api|::WindowControls {
+    machine request(
+        window: @mutable |api|::Window,
+        action: |api|::WindowAction
+    ) -> bool8
+        terminates?
+    {
+        let active: bool8 = window.backend == 3 && !window.hidden && |win|::WindowsGuiHost::is_window(window.handle);
+        transition active {
+            true -> perform(window, action),
+            false -> false
+        }
+
+        machine perform(
+            window: @mutable |api|::Window,
+            action: |api|::WindowAction
+        ) -> bool8 {
+            // HTCAPTION and the eight sizing hits.
+            transition action {
+                |api|::WindowAction::Minimize -> minimize(window.handle),
+                |api|::WindowAction::ToggleMaximize -> toggle_maximize(window.handle),
+                |api|::WindowAction::Move -> drag(window, 2),
+                |api|::WindowAction::ResizeLeft -> drag(window, 10),
+                |api|::WindowAction::ResizeRight -> drag(window, 11),
+                |api|::WindowAction::ResizeTop -> drag(window, 12),
+                |api|::WindowAction::ResizeTopLeft -> drag(window, 13),
+                |api|::WindowAction::ResizeTopRight -> drag(window, 14),
+                |api|::WindowAction::ResizeBottom -> drag(window, 15),
+                |api|::WindowAction::ResizeBottomLeft -> drag(window, 16),
+                |api|::WindowAction::ResizeBottomRight -> drag(window, 17)
+            }
+        }
+
+        machine minimize(
+            handle: u64
+        ) -> bool8 {
+            // ShowWindow returns the previous visibility. Check the new state.
+            _ = |gui|::WindowsGuiIo::show_window(handle, 6);
+            |gui|::WindowsGuiIo::is_iconic(handle) != 0
+        }
+
+        machine toggle_maximize(
+            handle: u64
+        ) -> bool8 {
+            let maximized: bool8 = |gui|::WindowsGuiIo::is_zoomed(handle) != 0;
+            let command: i32 = match maximized {
+                true -> 9, // SW_RESTORE
+                false -> 3 // SW_MAXIMIZE
+            };
+            _ = |gui|::WindowsGuiIo::show_window(handle, command);
+            |win|::WindowsGuiHost::is_window(handle) && (|gui|::WindowsGuiIo::is_zoomed(handle) != 0) != maximized
+        }
+
+        machine drag(
+            window: @mutable |api|::Window,
+            hit: u64
+        ) -> bool8 {
+            let kind: u64 = |win|::windows_message_kind(@window.win32_message);
+            let primary: bool8 = window.win32_dispatched && window.input.buttons.left && (kind == 0x200 || kind == 0x201 || kind == 0x203) && |win|::windows_message_window(@window.win32_message) == window.handle;
+            let allowed: bool8 = primary && (hit == 2 || |gui|::WindowsGuiIo::is_zoomed(window.handle) == 0);
+            transition {
+                !allowed -> false,
+                hit != 2 && window.client_frame -> |sizing|::begin(window, hit),
+                _ -> handoff(window, hit)
+            }
+        }
+
+        machine handoff(
+            window: @mutable |api|::Window,
+            hit: u64
+        ) -> bool8 {
+            let owner: u64 = |native|::UserInput::captured_window();
+            let released: bool8 = owner == 0 || (owner == window.handle && |native|::UserInput::release_capture() != 0);
+            transition released {
+                true -> dispatch_drag(window, hit),
+                false -> false
+            }
+        }
+
+        machine dispatch_drag(
+            window: @mutable |api|::Window,
+            hit: u64
+        ) -> bool8 {
+            // MSG.pt is in screen coordinates. Pack its signed low words,
+            // including for monitors left of or above the primary display.
+            let time_and_left: u64 = window.win32_message.words[4];
+            let top: u64 = window.win32_message.words[5] & 0xFFFF_FFFF;
+            let position: u64 = ((time_and_left >> 32) & 0xFFFF) | ((top & 0xFFFF) << 16);
+            // A client frame has no native caption or sizing border to hit.
+            // WM_SYSCOMMAND uses SC_MOVE | HTCAPTION for movement and
+            // SC_SIZE | WMSZ_* for sizing. HTLEFT..HTBOTTOMRIGHT (10..17)
+            // have the same order as WMSZ_LEFT..WMSZ_BOTTOMRIGHT (1..8).
+            let command: u64 = match hit == 2 {
+                true -> 0xF012,
+                false -> 0xF000 | (hit -| 9)
+            };
+            let request: |win|::WindowsMessage = |win|::WindowsMessage {
+                words: [window.handle, 0x0112, command, position, time_and_left, top]
+            };
+            // User32 runs its own move/size loop and may consume button-up.
+            window.input.drag_capture = false;
+            window.input.buttons.left = false;
+            _ = |native|::UserInput::dispatch_message(@request);
+            |win|::WindowsGuiHost::is_window(window.handle)
+        }
+    }
+}
+
+public Win32WindowHost satisfies |api|::WindowHost {
+    machine open(
+        window: @mutable |api|::Window,
+        width: u32,
+        height: u32
+    ) -> bool8
+        terminates?
+    {
+        let class_name: [u8; 7] = "#32770\0";
+        let title: [u8; 6] = "Omega\0";
+        open_client(window, @class_name[..], @title[..], 0x10CF0000, 100, 100, width, height)
+    }
+
+    machine open_hidden(
+        window: @mutable |api|::Window,
+        title: @[u8],
+        bounds: |api|::WindowBounds
+    ) -> bool8
+        terminates?
+    {
+        let outcome: bool8 = match |api|::valid_start(window, title, bounds) {
+            false -> false,
+            true -> {
+                // WS_OVERLAPPEDWINDOW preserves native maximize/restore
+                // transitions. The client subclass takes over frame layout.
+                // SS_NOTIFY delivers pointer events to the STATIC client.
+                let style: u32 = 0x00CF0100;
+                window.handle = |gui|::window_create_client_utf8("STATIC", title, style, bounds.left, bounds.top, bounds.width as i32, bounds.height as i32);
+                let failed: bool8 = window.handle != 0 && window.client_frame && !|client_frame|::configure_client(
+                    window.handle,
+                    bounds.width as i32,
+                    bounds.height as i32
+                );
+                match failed {
+                    true -> {
+                        destroy(window);
+                        window.handle = 0;
+                    },
+                    false -> {}
+                };
+                adopt(window, bounds.width, bounds.height, true)
+            }
+        };
+        outcome
+    }
+
+    machine show(
+        window: @mutable |api|::Window
+    ) -> bool8 {
+        let outcome: bool8 = match {
+            window.backend != 3 || !|win|::WindowsGuiHost::is_window(window.handle) -> false,
+            !window.hidden -> true,
+            _ -> {
+                _ = |gui|::WindowsGuiIo::show_window(window.handle, 5);
+                window.hidden = false;
+                |win|::WindowsGuiHost::is_window(window.handle)
+            }
+        };
+        outcome
+    }
+
+    machine poll(
+        window: @mutable |api|::Window,
+        event: @mutable |api|::Event
+    ) -> bool8
+        terminates?
+    {
+        window.win32_dispatched = false;
+        event.kind = 0;
+        let focused: bool8 = window.backend == 3 && |native|::UserInput::focused_window() == window.handle;
+        let outcome: bool8 = match {
+            window.backend != 3 -> false,
+            !|win|::WindowsGuiHost::is_window(window.handle) -> disconnected(event),
+            focused != window.input.focused -> focus(window, event, focused),
+            capture_lost(window, event) -> true,
+            resized(window, event) -> true,
+            _ -> {
+                // PeekMessage may dispatch a sent WM_CLOSE even when the queue is empty.
+                window.win32_dispatched = |native|::pump(@mutable window.win32_message);
+                match {
+                    !|win|::WindowsGuiHost::is_window(window.handle) -> disconnected(event),
+                    !window.win32_dispatched -> capture_lost(window, event),
+                    _ -> message_event(window, event)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine wait(
+        window: @|api|::Window
+    ) -> bool8
+        blocks?
+    {
+        let outcome: bool8 = match {
+            window.backend != 3 -> false,
+            !|win|::WindowsGuiHost::is_window(window.handle) -> true,
+            (|native|::UserInput::focused_window() == window.handle) != window.input.focused -> true,
+            window.input.drag_capture && |native|::UserInput::captured_window() != window.handle -> true,
+            client_size(window) in ClientSize::Changed -> true,
+            // No handles, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE. A
+            // previous peek may have seen a message without removing it.
+            _ -> blocks? |native|::UserInput::wait_for_messages(0, 0, 0xFFFFFFFF, 0x1CFF, 4) == 0
+        };
+        outcome
+    }
+
+    machine resize_surface(
+        window: @mutable |api|::Window,
+        width: u32,
+        height: u32
+    ) -> bool8 {
+        window.backend == 3 && |api|::resize_borrowed_surface(window, width, height)
+    }
+
+    machine present(
+        window: @mutable |api|::Window,
+        pixels: @[u32]
+    ) -> bool8
+        terminates?
+    {
+        blit(window, pixels as @[i32])
+    }
+
+    machine close(
+        window: @mutable |api|::Window
+    )
+        terminates?
+    {
+        match window.backend == 3 {
+            true -> {
+                _ = release_drag(window);
+                match |win|::WindowsGuiHost::is_window(window.handle) {
+                    true -> {
+                        destroy(window);
+                    },
+                    false -> {}
+                };
+                window.handle = 0;
+                window.win32_dispatched = false;
+                window.display_size.width = 0;
+                window.display_size.height = 0;
+                window.client_width = 0;
+                window.client_height = 0;
+                window.hidden = false;
+                window.backend = 0;
+            },
+            false -> {}
+        };
+    }
+}
+
+machine destroy(
+    window: @|api|::Window
+) {
+    match window.client_frame {
+        true -> |client_frame|::remove_client(window.handle),
+        false -> {}
+    };
+    _ = |win|::WindowsGuiHost::window_destroy(window.handle);
+}
+
+machine disconnected(
+    event: @mutable |api|::Event
+) -> bool8 {
+    event.kind = |api|::DISCONNECTED;
+    true
+}
+
+machine message_event(
+    window: @mutable |api|::Window,
+    event: @mutable |api|::Event
+) -> bool8 {
+    let kind: u64 = |win|::windows_message_kind(@window.win32_message);
+    let outcome: bool8 = match {
+        kind == 18 -> disconnected(event),
+        |win|::windows_message_window(@window.win32_message) != window.handle -> false,
+        kind == 0x0008 -> focus(window, event, false),
+        kind == 0x0215 -> lost(window, event),
+        kind == 0x001F -> {
+            _ = release_drag(window);
+            window.input.buttons = |input|::PointerButtons { .. };
+            window.input.high_surrogate = 0;
+            event.input.timestamp_ms = 0;
+            event.kind = |input|::CANCEL;
+            true
+        },
+        window.win32_sizing.edge != 0 && (kind == 0x0200 || kind == 0x0202 || (kind == 0x0100 && window.win32_message.words[2] == 27)) -> {
+            let cancel: bool8 = kind == 0x0100;
+            let moved: bool8 = |sizing|::update(window, cancel);
+            match !moved || kind != 0x0200 || (window.win32_message.words[2] & 1) == 0 {
+                true -> {
+                    _ = release_drag(window);
+                    window.input.buttons.left = false;
+                },
+                false -> {}
+            };
+            resized(window, event)
+        },
+        kind == 15 -> {
+            event.kind = |api|::REDRAW;
+            true
+        },
+        kind == 16 -> {
+            event.kind = |api|::CLOSE_REQUESTED;
+            true
+        },
+        _ -> {
+            event.input.timestamp_ms = |win|::windows_message_time_ms(@window.win32_message);
+            |events|::decode(window, event, kind, window.win32_message.words[2], window.win32_message.words[3])
+        }
+    };
+    outcome
+}
+
+// Windows sends WM_SIZE synchronously, including during a modal resize.
+// Check the live client before removing a message so no queued input is lost.
+machine resized(
+    window: @mutable |api|::Window,
+    event: @mutable |api|::Event
+) -> bool8 {
+    let outcome: bool8 = match client_size(window) {
+        ClientSize::Unchanged -> false,
+        ClientSize::Changed { width, height } -> |api|::report_resize(window, event, width, height)
+    };
+    outcome
+}
+
+data ClientSize [copy] {
+    case Unchanged;
+    case Changed(width: u32, height: u32);
+}
+
+machine client_size(
+    window: @|api|::Window
+) -> ClientSize {
+    mutable client: |win|::WindowsRectangle;
+    let outcome: ClientSize = match |win|::WindowsGuiHost::client_rectangle(window.handle, @mutable client) != 0 {
+        false -> ClientSize::Unchanged,
+        true -> {
+            let width: i32 = client.right;
+            let height: i32 = client.bottom;
+            match width > 0 && height > 0 && |api|::client_size_changed(window, width as u32, height as u32) {
+                true -> ClientSize::Changed { width: width as u32, height: height as u32 },
+                false -> ClientSize::Unchanged
+            }
+        }
+    };
+    outcome
+}
+
+machine blit(
+    window: @|api|::Window,
+    words: @[i32]
+) -> bool8 {
+    let outcome: bool8 = match window.backend == 3 && window.width <= 8192 && window.height <= 8192 && words.length > 0 && words.length == (window.width as u64) * (window.height as u64) {
+        false -> false,
+        true -> {
+            let width: i32 = window.width as i32;
+            let height: i32 = window.height as i32;
+            let info: [i32; 10] = [40, width, -height, 2097153, 0, 0, 0, 0, 0, 0];
+            let device: u64 = |win|::WindowsGuiHost::get_dc(window.handle);
+            match device == 0 {
+                true -> false,
+                false -> {
+                    let copied: i32 = |win|::WindowsGuiHost::stretch_dibits(
+                        device,
+                        0,
+                        0,
+                        width,
+                        height,
+                        0,
+                        0,
+                        width,
+                        height,
+                        @words[0],
+                        @info[0],
+                        0,
+                        0x00CC0020
+                    );
+                    _ = |win|::WindowsGuiHost::release_dc(window.handle, device);
+                    copied > 0
+                }
+            }
+        }
+    };
+    outcome
+}

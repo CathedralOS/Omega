@@ -1,7 +1,14 @@
 # System services
 
 Import the service you need, for example `use {system}/filesystem/filesystem.omg;`.
-Keep native calls, ABI types and OS resource adapters here. The [window package](../window/README.md) owns window lifetimes, event handling and presentation. Application layout and startup preferences belong to the caller.
+Each service keeps native calls, ABI types and resource adapters under `platforms/<target>/`.
+Import a target API directly for OS-specific behavior, or use the portable API and let the build select a provider.
+Both routes use one `system` dependency with the services the caller admits.
+
+For example, import `{system}/window/window.omg` for automatic desktop selection or
+`{system}/window/platforms/linux/x11.omg` for direct X11 calls.
+Use `{system}/audio/pcm.omg` for portable streams or `{system}/audio/platforms/linux/alsa.omg` for ALSA.
+Application layout and startup preferences belong to the caller.
 
 The [package plan](build.omg) connects each service to the selected target.
 Use the platform directory directly when you need a native API.
@@ -15,10 +22,10 @@ Use the platform directory directly when you need a native API.
 | Processes | [Launch](program_launch/program_launch.omg), [exit](process_exit/process_exit.omg), [enumeration](process_list/process_list.omg) | [macOS snapshots](process_list/platforms/darwin/process_list.omg), [Linux snapshots](process_list/platforms/linux/process_list.omg), [Windows snapshots](process_list/platforms/windows/tool_help.omg) |
 | Console | [Standard streams](console/console.omg) and [standard error](console/stderr.omg) | [Darwin bindings](console/platforms/darwin/bindings.omg) |
 | Scheduling | [Threads](thread/thread.omg), [workers](worker_pool/worker_pool.omg), [strips](strip_pool/strip_pool.omg) | [Wait and wake](wait_wake/platforms), [CPU topology](cpu_topology/platforms) |
-| Audio input and output | [Service permissions](audio/audio.omg); [portable streams and WAV playback](../audio/README.md) | [WinMM](audio/platforms/windows/wave.omg), [Audio Queue](audio/platforms/darwin/queue.omg), [NSSound](audio/platforms/darwin/sound.omg) |
-| Windows and events | [Portable window package](../window/README.md) | [Win32](window/platforms/windows/gui.omg), [AppKit](window/platforms/darwin/gui.omg) |
+| Audio input and output | [Service permissions](audio/audio.omg); [portable streams and WAV playback](audio/README.md) | [WinMM](audio/platforms/windows/wave.omg), [Audio Queue](audio/platforms/darwin/queue.omg), [NSSound](audio/platforms/darwin/sound.omg) |
+| Windows and events | [Portable windows](window/README.md) | [Win32](window/platforms/windows/gui.omg), [AppKit](window/platforms/darwin/gui.omg) |
 
-Native input calls live under [input/platforms](input/platforms). The portable [window package](../window/README.md) owns desktop protocols. This package exposes native OS services.
+Native input calls live under [input/platforms](input/platforms). The [window API](window/README.md) handles desktop protocols, events and presentation.
 
 Admit `Random` in your system dependency and import `{system}/random/random.omg`.
 Use `blocks? |random|::fill(@mutable bytes[..])` to fill a caller-owned slice.

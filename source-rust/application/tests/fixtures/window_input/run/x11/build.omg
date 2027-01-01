@@ -1,5 +1,5 @@
-use {window}/window.omg as api;
-use {window}/platforms/linux/linux.omg as backend;
+use {system}/window/window.omg as api;
+use {system}/window/platforms/linux/linux.omg as backend;
 use {omega}/language/core/process/external_binding.omg as native;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fs;
@@ -38,9 +38,7 @@ machine build(
         Build::service::<|process|::ProcessExit>(builder)
     ];
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    _ = |dependency|::add(builder, system, @allowed[18..19]);
-    let window: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "window" });
-    _ = |dependency|::add(builder, window, @allowed[..]);
+    _ = |dependency|::add(builder, system, @allowed[..]);
 
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);

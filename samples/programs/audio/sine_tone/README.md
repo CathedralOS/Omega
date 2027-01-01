@@ -14,7 +14,7 @@ stepping through a 32-entry one-cycle table centered on 128 with amplitude
 dynamic array subscript, so the read needs no bounds proof.
 
 After writing the file, the program passes its complete WAV buffer to the
-bundled [audio package](../../../../source/library/audio/README.md) for blocking
+[system audio API](../../../../source/library/system/audio/README.md) for blocking
 playback on Windows, Linux (ALSA), or macOS.
 
 Run from this directory on Windows, Linux, or macOS:

@@ -1,4 +1,4 @@
-use {audio}/pcm.omg;
+use {system}/audio/pcm.omg;
 use {system}/audio/audio.omg as sound;
 use {omega}/language/core/process/process_exit.omg as exit;
 

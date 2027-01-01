@@ -1,6 +1,6 @@
 use {system}/window/desktop.omg;
-use {window}/window.omg as api;
-use {window}/platforms/linux/wayland/wayland.omg as backend;
+use {system}/window/window.omg as api;
+use {system}/window/platforms/linux/wayland/wayland.omg as backend;
 use {omega}/language/core/process/external_binding.omg as native;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fs;
@@ -41,15 +41,7 @@ machine build(
         Build::service::<|desktop|::ClipboardWrite>(builder)
     ];
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    let system_services: [BoundaryServiceReference; 4] = [
-        Build::service::<|process|::ProcessExit>(builder),
-        Build::service::<|desktop|::ClipboardRead>(builder),
-        Build::service::<|trust|::ForeignCodeExecution>(builder),
-        Build::service::<|presentation|::WindowEventObservation>(builder)
-    ];
-    _ = |dependency|::add(builder, system, @system_services[..]);
-    let window: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "window" });
-    _ = |dependency|::add(builder, window, @allowed[..]);
+    _ = |dependency|::add(builder, system, @allowed[..]);
 
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);

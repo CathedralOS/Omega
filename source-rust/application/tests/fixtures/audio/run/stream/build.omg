@@ -11,7 +11,6 @@ machine build(builder: @mutable BuildPlan) {
         Build::service::<|exit|::ProcessExit>(builder)
     ];
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @allowed[..]);
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "audio" }), @allowed[0..2]);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::desktop);

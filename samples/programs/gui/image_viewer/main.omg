@@ -4,7 +4,7 @@ use {omega}/language/core/process/process_exit.omg;
 use {system}/console/console.omg;
 use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg;
-use {window}/platforms/darwin/appkit.omg;
+use {system}/window/platforms/darwin/appkit.omg;
 // A persistent software-rendered image viewer. RIGHT/LEFT arrows load
 // img0.bmp / img1.bmp / img2.bmp afresh; Escape or the close button exits.
 // A pure-Omega decoder turns 24bpp bottom-up BMP pixels into the top-down

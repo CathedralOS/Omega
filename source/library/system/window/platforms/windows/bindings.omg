@@ -1,3 +1,4 @@
+use window/platforms/windows/client_frame.omg;
 use {omega}/language/core/process/external_binding.omg as native;
 use window/platforms/windows/gui_host.omg as windows_gui_host;
 use window/platforms/windows/gui.omg as windows_gui_impl;
@@ -8,6 +9,76 @@ machine configure(
 ) {
     Build::select_provider::<|windows_gui_host|::WindowsGuiHost, |windows_gui_impl|::NativeWindowsGui>(builder, windows_x86_64);
     Build::select_provider::<|windows_gui_host|::WindowsGuiHost, |windows_gui_impl|::NativeWindowsGui>(builder, windows_arm64);
+    Build::bind_native::<|client_frame|::Subclass::install < |client_frame|::ClientFrame::handle_message >>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "comctl32.dll", export: "SetWindowSubclass" }
+        }
+    );
+    Build::bind_native::<|client_frame|::Subclass::remove < |client_frame|::ClientFrame::handle_message >>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "comctl32.dll", export: "RemoveWindowSubclass" }
+        }
+    );
+    Build::bind_native::<|client_frame|::Subclass::forward>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "comctl32.dll", export: "DefSubclassProc" }
+        }
+    );
+    Build::bind_native::<|client_frame|::Subclass::install < |client_frame|::ClientFrame::handle_message >>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "comctl32.dll", export: "SetWindowSubclass" }
+        }
+    );
+    Build::bind_native::<|client_frame|::Subclass::remove < |client_frame|::ClientFrame::handle_message >>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "comctl32.dll", export: "RemoveWindowSubclass" }
+        }
+    );
+    Build::bind_native::<|client_frame|::Subclass::forward>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "comctl32.dll", export: "DefSubclassProc" }
+        }
+    );
+    Build::bind_native::<|client_frame|::Subclass::validate>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "ValidateRect" }
+        }
+    );
+    Build::bind_native::<|client_frame|::Subclass::clip_work_area>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "IntersectRect" }
+        }
+    );
+    Build::bind_native::<|client_frame|::Subclass::validate>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "ValidateRect" }
+        }
+    );
+    Build::bind_native::<|client_frame|::Subclass::clip_work_area>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "IntersectRect" }
+        }
+    );
     Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::set_thread_dpi_awareness_context>(
         builder,
         windows_x86_64,
