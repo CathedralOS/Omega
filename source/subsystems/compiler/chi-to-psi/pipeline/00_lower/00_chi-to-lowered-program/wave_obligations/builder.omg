@@ -1227,7 +1227,54 @@ machine coerce_untyped_int_literal_to_peer(
     outcome
 }
 
+machine layout_application(
+    arena: @mutable |sa|::SymbolicPropArena,
+    subject: u32,
+    alignment: bool8,
+    scalar_type: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let base: u64 = match alignment {
+        true -> LAYOUT_ALIGN_DECL_BASE,
+        false -> LAYOUT_SIZE_DECL_BASE
+    };
+    let arguments: [u32; 0] = [];
+    let term: u32 = match subject != 0u32 && scalar_type != |sa|::SYMBOLIC_NONE {
+        true -> |sa|::symbolic_arena_intern_scalar_decl_app(arena, base | (subject as u64), scalar_type, @arguments[..]),
+        false -> |sa|::SYMBOLIC_NONE
+    };
+    term
+}
+
+// Contract queries and generic record clauses must name the same measurement
+// even when the body never executes a size_of or align_of instruction.
+machine contract_layout_term(
+    pool: @|lowered_types|::TypePool,
+    arena: @mutable |sa|::SymbolicPropArena,
+    subject: u32,
+    alignment: bool8,
+    scalar_type: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let layout: |lowered_types|::LayoutQueryResult = |lowered_types|::primitive_layout_query(pool, subject, alignment);
+    let term: u32 = match {
+        subject == 0u32 || subject > pool.count -> |sa|::SYMBOLIC_NONE,
+        layout.known -> {
+            let integer: u32 = intern_body_int_type_for(arena, |lowered_types|::TYPE_U64);
+            match integer == |sa|::SYMBOLIC_NONE {
+                true -> |sa|::SYMBOLIC_NONE,
+                false -> |sa|::symbolic_arena_intern_scalar_int(arena, integer, layout.bytes, false)
+            }
+        },
+        _ -> layout_application(arena, subject, alignment, scalar_type)
+    };
+    term
+}
+
 machine run_transplant_loop(
+    pool: @|lowered_types|::TypePool,
     dst: @mutable |sa|::SymbolicPropArena,
     src: @|sa|::SymbolicPropArena,
     remap_from_vals: @[u32],
@@ -2179,7 +2226,19 @@ machine run_transplant_loop(
                                 false -> {
                                     let base: u64 = vals.length - n_args;
                                     let vs: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$vals);
-                                    let t: u32 = |sa|::symbolic_arena_intern_scalar_decl_app(dst, clkp.row.primary_id, item.id_b, @vs[base..(base + n_args)]);
+                                    let declaration: u64 = clkp.row.primary_id;
+                                    let tag: u64 = declaration & 18446744069414584320u64;
+                                    let t: u32 = match n_args == 0u64 && (tag == LAYOUT_SIZE_DECL_BASE || tag == LAYOUT_ALIGN_DECL_BASE) {
+                                        true -> {
+                                            let subject: u32 = (declaration & 4294967295u64) as u32;
+                                            let expected: u32 = intern_body_scalar_type_for(pool, dst, |lowered_types|::TYPE_U64);
+                                            match item.id_b == expected && expected != |sa|::SYMBOLIC_NONE {
+                                                true -> contract_layout_term(pool, dst, subject, tag == LAYOUT_ALIGN_DECL_BASE, expected),
+                                                false -> |sa|::SYMBOLIC_NONE
+                                            }
+                                        },
+                                        false -> |sa|::symbolic_arena_intern_scalar_decl_app(dst, declaration, item.id_b, @vs[base..(base + n_args)])
+                                    };
                                     |dynamic_buffer|::truncate::<u32>(vals, base);
                                     t != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(vals, t)
                                 }
@@ -2262,7 +2321,8 @@ machine run_transplant_loop(
                     };
                     match !step_ok {
                         true -> false,
-                        false -> run_transplant_loop(dst, src, remap_from_vals, remap_to_terms, remap_from_places, remap_to_places, work, vals, budget - 1u64)
+                        false ->
+                            run_transplant_loop(pool, dst, src, remap_from_vals, remap_to_terms, remap_from_places, remap_to_places, work, vals, budget - 1u64)
                     }
                 }
             }
@@ -2271,6 +2331,7 @@ machine run_transplant_loop(
 }
 
 machine transplant_prop_between_arenas(
+    pool: @|lowered_types|::TypePool,
     dst: @mutable |sa|::SymbolicPropArena,
     src: @|sa|::SymbolicPropArena,
     src_prop_id: u32,
@@ -2309,6 +2370,7 @@ machine transplant_prop_between_arenas(
                                 }
                             );
                             let ok: bool8 = pushed && run_transplant_loop(
+                                pool,
                                 dst,
                                 src,
                                 remap_from_vals,
@@ -2334,6 +2396,7 @@ machine transplant_prop_between_arenas(
 }
 
 machine transplant_scalar_between_arenas(
+    pool: @|lowered_types|::TypePool,
     dst: @mutable |sa|::SymbolicPropArena,
     src: @|sa|::SymbolicPropArena,
     src_scalar_id: u32,
@@ -2372,6 +2435,7 @@ machine transplant_scalar_between_arenas(
                                 }
                             );
                             let ok: bool8 = pushed && run_transplant_loop(
+                                pool,
                                 dst,
                                 src,
                                 remap_from_vals,
@@ -7284,6 +7348,7 @@ machine build_machine_with_scratch(
                             let transplanted: u32 = match from_v.length == to_t.length && from_p.length == to_p.length {
                                 true ->
                                     transplant_prop_between_arenas(
+                                        @program.types.pool,
                                         @mutable program.wave_tables.body_props,
                                         @program.symbolic_catalog.contract_props,
                                         req_row.prop_id,
@@ -7359,6 +7424,7 @@ machine build_machine_with_scratch(
                             let transplanted: u32 = match from_v.length == to_t.length && from_p.length == to_p.length {
                                 true ->
                                     transplant_prop_between_arenas(
+                                        @program.types.pool,
                                         @mutable program.wave_tables.body_props,
                                         @program.symbolic_catalog.contract_props,
                                         ens_row.prop_id,
@@ -7427,6 +7493,7 @@ machine build_machine_with_scratch(
                             let entry_term: u32 = match rank_row.term_id != |sa|::SYMBOLIC_NONE && p_fv.length == p_tt.length && p_fp.length == p_tp.length {
                                 true ->
                                     transplant_scalar_between_arenas(
+                                        @program.types.pool,
                                         @mutable program.wave_tables.body_props,
                                         @program.symbolic_catalog.contract_props,
                                         rank_row.term_id,
@@ -7700,6 +7767,7 @@ machine build_machine_with_scratch(
                         let transplanted: u32 = match from_v.length == to_t.length && from_p.length == to_p.length {
                             true ->
                                 transplant_prop_between_arenas(
+                                    @program.types.pool,
                                     @mutable program.wave_tables.body_props,
                                     @program.symbolic_catalog.contract_props,
                                     raw_prop_id,
@@ -7919,6 +7987,7 @@ machine build_machine_with_scratch(
                         let transplanted: u32 = match from_v.length == to_t.length && from_p.length == to_p.length {
                             true ->
                                 transplant_prop_between_arenas(
+                                    @program.types.pool,
                                     @mutable program.wave_tables.body_props,
                                     @program.symbolic_catalog.contract_props,
                                     req_row.prop_id,
@@ -7984,6 +8053,7 @@ machine build_machine_with_scratch(
                         let transplanted: u32 = match from_v.length == to_t.length && from_p.length == to_p.length {
                             true ->
                                 transplant_prop_between_arenas(
+                                    @program.types.pool,
                                     @mutable program.wave_tables.body_props,
                                     @program.symbolic_catalog.contract_props,
                                     ens_row.prop_id,
@@ -8407,6 +8477,7 @@ machine build_machine_with_scratch(
                             let cur_t: u32 = match p_fv.length == p_tt.length && p_fp.length == p_tp.length {
                                 true ->
                                     transplant_scalar_between_arenas(
+                                        @program.types.pool,
                                         @mutable program.wave_tables.body_props,
                                         @program.symbolic_catalog.contract_props,
                                         c_row.term_id,
@@ -8420,6 +8491,7 @@ machine build_machine_with_scratch(
                             let next_t: u32 = match c_fv.length == c_tt.length && c_fp.length == c_tp.length {
                                 true ->
                                     transplant_scalar_between_arenas(
+                                        @program.types.pool,
                                         @mutable program.wave_tables.body_props,
                                         @program.symbolic_catalog.contract_props,
                                         k_row.term_id,
@@ -9802,26 +9874,6 @@ machine build_machine_with_scratch(
 
     // The query operand already identifies the instantiated type in the
     // lowered pool. Use that same identity for contract and executable terms.
-    machine layout_application(
-        arena: @mutable |sa|::SymbolicPropArena,
-        subject: u32,
-        alignment: bool8,
-        scalar_type: u32
-    ) -> u32
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let base: u64 = match alignment {
-            true -> LAYOUT_ALIGN_DECL_BASE,
-            false -> LAYOUT_SIZE_DECL_BASE
-        };
-        let arguments: [u32; 0] = [];
-        let term: u32 = match subject != 0u32 && scalar_type != |sa|::SYMBOLIC_NONE {
-            true -> |sa|::symbolic_arena_intern_scalar_decl_app(arena, base | (subject as u64), scalar_type, @arguments[..]),
-            false -> |sa|::SYMBOLIC_NONE
-        };
-        term
-    }
-
     machine transplant_data_invariant_for_type(
         program: @mutable |lowered_program|::LoweredProgram,
         row_prop_id: u32,
@@ -9847,6 +9899,7 @@ machine build_machine_with_scratch(
             false -> {
                 let empty_u32: [u32; 0] = [];
                 transplant_prop_between_arenas(
+                    @program.types.pool,
                     @mutable program.wave_tables.body_props,
                     @program.symbolic_catalog.contract_props,
                     row_prop_id,
@@ -9868,7 +9921,6 @@ machine build_machine_with_scratch(
                             |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as to_init } -> {
                                 mutable from_vals: |dynamic_buffer|::DynamicBuffer<u32> = move from_init;
                                 mutable to_terms: |dynamic_buffer|::DynamicBuffer<u32> = move to_init;
-                                let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |lowered_types|::TYPE_U64);
                                 let u64_sty: u32 = intern_body_scalar_type_for(
                                     @program.types.pool,
                                     @mutable program.wave_tables.body_props,
@@ -9878,12 +9930,11 @@ machine build_machine_with_scratch(
                                     true -> args_count,
                                     false -> TYPE_PARAM_LAYOUT_LIMIT
                                 };
-                                let built: bool8 = u64_ity != |sa|::SYMBOLIC_NONE && u64_sty != |sa|::SYMBOLIC_NONE && collect_generic_layout_remaps(
+                                let built: bool8 = u64_sty != |sa|::SYMBOLIC_NONE && collect_generic_layout_remaps(
                                     program,
                                     args_base,
                                     limit,
                                     0u64,
-                                    u64_ity,
                                     u64_sty,
                                     @mutable from_vals,
                                     @mutable to_terms
@@ -9891,6 +9942,7 @@ machine build_machine_with_scratch(
                                 let transplanted: u32 = match built && from_vals.length == to_terms.length {
                                     true ->
                                         transplant_prop_between_arenas(
+                                            @program.types.pool,
                                             @mutable program.wave_tables.body_props,
                                             @program.symbolic_catalog.contract_props,
                                             row_prop_id,
@@ -9915,7 +9967,6 @@ machine build_machine_with_scratch(
             args_base: u64,
             limit: u64,
             offset: u64,
-            u64_ity: u32,
             u64_sty: u32,
             from_vals: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
             to_terms: @mutable |dynamic_buffer|::DynamicBuffer<u32>
@@ -9932,16 +9983,8 @@ machine build_machine_with_scratch(
                         false -> false,
                         true -> {
                             let arg_ty: u32 = args_slice[args_base + offset];
-                            let sz: |lowered_types|::LayoutQueryResult = |lowered_types|::primitive_layout_query(@program.types.pool, arg_ty, false);
-                            let al: |lowered_types|::LayoutQueryResult = |lowered_types|::primitive_layout_query(@program.types.pool, arg_ty, true);
-                            let size_term: u32 = match sz.known {
-                                true -> |sa|::symbolic_arena_intern_scalar_int(@mutable program.wave_tables.body_props, u64_ity, sz.bytes, false),
-                                false -> layout_application(@mutable program.wave_tables.body_props, arg_ty, false, u64_sty)
-                            };
-                            let align_term: u32 = match al.known {
-                                true -> |sa|::symbolic_arena_intern_scalar_int(@mutable program.wave_tables.body_props, u64_ity, al.bytes, false),
-                                false -> layout_application(@mutable program.wave_tables.body_props, arg_ty, true, u64_sty)
-                            };
+                            let size_term: u32 = contract_layout_term(@program.types.pool, @mutable program.wave_tables.body_props, arg_ty, false, u64_sty);
+                            let align_term: u32 = contract_layout_term(@program.types.pool, @mutable program.wave_tables.body_props, arg_ty, true, u64_sty);
                             size_term != |sa|::SYMBOLIC_NONE && align_term != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(
                                 from_vals,
                                 TYPE_PARAM_SIZE_VAL_BASE +| (offset as u32)
@@ -9952,7 +9995,7 @@ machine build_machine_with_scratch(
                         }
                     };
                     match ok {
-                        true -> collect_generic_layout_remaps(program, args_base, limit, offset + 1u64, u64_ity, u64_sty, from_vals, to_terms),
+                        true -> collect_generic_layout_remaps(program, args_base, limit, offset + 1u64, u64_sty, from_vals, to_terms),
                         false -> false
                     }
                 }
@@ -12042,6 +12085,7 @@ machine build_machine_with_scratch(
                             let tr: u32 = match {
                                 src_term != |sa|::SYMBOLIC_NONE && src_place != 0u32 ->
                                     transplant_prop_between_arenas(
+                                        @program.types.pool,
                                         @mutable program.wave_tables.body_props,
                                         @program.symbolic_catalog.contract_props,
                                         row.prop_id,
@@ -12052,6 +12096,7 @@ machine build_machine_with_scratch(
                                     ),
                                 src_term != |sa|::SYMBOLIC_NONE ->
                                     transplant_prop_between_arenas(
+                                        @program.types.pool,
                                         @mutable program.wave_tables.body_props,
                                         @program.symbolic_catalog.contract_props,
                                         row.prop_id,
@@ -12062,6 +12107,7 @@ machine build_machine_with_scratch(
                                     ),
                                 src_place != 0u32 ->
                                     transplant_prop_between_arenas(
+                                        @program.types.pool,
                                         @mutable program.wave_tables.body_props,
                                         @program.symbolic_catalog.contract_props,
                                         row.prop_id,

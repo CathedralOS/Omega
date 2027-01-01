@@ -3,6 +3,7 @@
 // running `check_wave_symbolic` + `finish_waves_symbolic` over real `W1-1`
 // `LoweredProgram` + `WaveCheckTables` + `SymbolicCatalog` + `CheckedProgramVerdict`.
 
+use {chi_to_lowered_program}/wave_obligations/builder.omg as wave_builder;
 use {checked_program}/checked_facts.omg as cfacts;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
@@ -49,6 +50,12 @@ use machine.omg as mach;
 use preparation.omg as prep;
 use semantic_facts.omg as sf;
 use verification_symbolic.omg as v_sym;
+
+public trait StorageDomainTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
 
 public trait SymbolicMachineCoordinatorTests {
     machine run()
@@ -3082,6 +3089,287 @@ machine run_wave_with_policy(
                 }
             }
     };
+}
+
+// Stage 05 builds the wave from the catalog. No OP_SIZE_OF or OP_ALIGN_OF
+// instruction supplies the equality needed to establish the record.
+machine test_page_buffer_layout()
+    satisfies StorageDomainTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    check_record_domain(DomainCase { element: |lp_ty|::TYPE_U64, query: |lp_ty|::TYPE_U64,.. }, true);
+    check_record_domain(DomainCase { element: |lp_ty|::TYPE_U64, query: |lp_ty|::TYPE_U32,.. }, false);
+    check_record_domain(DomainCase { element: |lp_ty|::TYPE_U64, query: |lp_ty|::TYPE_U64, alignment: true,.. }, true);
+    check_record_domain(DomainCase { element: |lp_ty|::TYPE_U64, query: |lp_ty|::TYPE_U32, alignment: true,.. }, false);
+}
+
+machine test_page_buffer_symbolic_stride()
+    satisfies StorageDomainTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // The two nominal types have no primitive geometry.
+    check_record_domain(DomainCase { element: 66u32, query: 66u32,.. }, true);
+    check_record_domain(DomainCase { element: 66u32, query: 67u32,.. }, false);
+}
+
+machine test_nested_call_plan_count()
+    satisfies StorageDomainTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    check_record_domain(DomainCase { signature_limit: 32u64,.. }, true);
+    check_record_domain(DomainCase { signature_limit: 64u64,.. }, false);
+}
+
+data DomainCase [copy] {
+    element: u32;
+    query: u32;
+    alignment: bool8;
+    signature_limit: u64;
+}
+
+machine check_record_domain(
+    example: DomainCase,
+    admitted: bool8
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let construction: bool8 = example.element != 0u32;
+    match |lp_ir|::lowered_program_create() {
+        |lp_ir|::LoweredProgramCreateOutcome::Failed -> assert_coord(false),
+        |lp_ir|::LoweredProgramCreateOutcome::Ok { program as initial } -> {
+            mutable program: |lp_ir|::LoweredProgram = move initial;
+            |lp_ir|::init_lowered_program(@mutable program);
+            seed_types(@mutable program.types.pool, construction, example.element);
+            let block: u32 = |lp_ir|::append_block(@mutable program);
+            |lp_ir|::begin_block_insts(@mutable program, block);
+            add_field(@mutable program, 0u32, 101u32, |lp_ty|::TYPE_U64);
+            match construction {
+                true -> {
+                    add_clause(
+                        @mutable program,
+                        1u32,
+                        101u64,
+                        true,
+                        match example.alignment {
+                            true -> 2147483564u64,
+                            false -> 2147483500u64
+                        }
+                    );
+                    let input: u32 = |lp_ir|::append_local(@mutable program, 1u32, |lp_ty|::TYPE_U64, true, false);
+                    let arena: @mutable |sa|::SymbolicPropArena = @mutable program.symbolic_catalog.contract_props;
+                    let scalar: u32 = intern_u64_sty(arena);
+                    let parameter: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 1u32, scalar);
+                    let arguments: [u32; 0] = [];
+                    let measurement: u64 = match example.alignment {
+                        true -> 8589934592u64,
+                        false -> 4294967296u64
+                    };
+                    let layout: u32 = |sa|::symbolic_arena_intern_scalar_decl_app(arena, measurement | (example.query as u64), scalar, @arguments[..]);
+                    let left: u32 = |sa|::symbolic_arena_intern_math_embed(arena, parameter);
+                    let right: u32 = |sa|::symbolic_arena_intern_math_embed(arena, layout);
+                    let requirement: u32 = |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_EQUAL, left, right);
+                    assert_coord(requirement != |sa|::SYMBOLIC_NONE);
+                    assert_coord(|sym_tables|::symbolic_catalog_push_machine_requires(
+                        @mutable program.symbolic_catalog,
+                        |sym_tables|::ContractClauseRow { machine_id: 1u32, prop_id: requirement, .. }
+                    ) != 0u32);
+                    let stride: u32 = |lp_ir|::append_inst(@mutable program, block, |lp_ir|::OP_LOAD_LOCAL, |lp_ty|::TYPE_U64, input, 0u32, 0u64);
+                    let saved: u32 = |lp_ir|::append_local(@mutable program, 3u32, |lp_ty|::TYPE_U64, false, false);
+                    _ = |lp_ir|::append_inst(@mutable program, block, |lp_ir|::OP_STORE_LOCAL, |lp_ty|::TYPE_UNIT, saved, stride, 0u64);
+                    let loaded: u32 = |lp_ir|::append_inst(@mutable program, block, |lp_ir|::OP_LOAD_LOCAL, |lp_ty|::TYPE_U64, saved, 0u32, 0u64);
+                    assert_coord(|lp_ir|::append_arg(@mutable program, loaded));
+                    _ = |lp_ir|::append_inst(@mutable program, block, |lp_ir|::OP_STRUCT_INIT, 65u32, 0u32, 1u32, 0u64);
+                },
+                false -> {
+                    add_field(@mutable program, 1u32, 201u32, |lp_ty|::TYPE_U64);
+                    add_field(@mutable program, 2u32, 301u32, 66u32);
+                    add_clause(@mutable program, 1u32, 101u64, false, example.signature_limit);
+                    add_clause(@mutable program, 2u32, 201u64, false, 32u64);
+                    let signature: u32 = |lp_ir|::append_local(@mutable program, 1u32, 68u32, true, false);
+                    let plan: u32 = |lp_ir|::append_local(@mutable program, 2u32, 69u32, true, false);
+                    let source: u32 = |lp_ir|::append_inst(@mutable program, block, |lp_ir|::OP_LOAD_LOCAL, 68u32, signature, 0u32, 0u64);
+                    let count: u32 = |lp_ir|::append_inst(@mutable program, block, |lp_ir|::OP_FIELD_READ, |lp_ty|::TYPE_U64, source, 0u32, 0u64);
+                    let destination: u32 = |lp_ir|::append_inst(@mutable program, block, |lp_ir|::OP_LOAD_LOCAL, 69u32, plan, 0u32, 0u64);
+                    let call_plan: u32 = |lp_ir|::append_inst(@mutable program, block, |lp_ir|::OP_FIELD_READ, 66u32, destination, 0u32, 0u64);
+                    _ = |lp_ir|::append_inst(@mutable program, block, |lp_ir|::OP_FIELD_WRITE, |lp_ty|::TYPE_UNIT, call_plan, count, 0u64);
+                    assert_coord(|lp_ir|::append_arg(@mutable program, destination));
+                    _ = |lp_ir|::append_inst(@mutable program, block, |lp_ir|::OP_CALL, |lp_ty|::TYPE_UNIT, 911u32, 0u32, 1u64);
+                }
+            };
+            |lp_ir|::set_block_terminator(@mutable program, block, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+            let locals: u32 = program.local_count;
+            let parameters: u32 = match construction {
+                true -> 1u32,
+                false -> 2u32
+            };
+            assert_coord(|lp_ir|::append_machine(
+                @mutable program,
+                |lp_ir|::LoweredMachine {
+                    sym_id: 910u32,
+                    spec_id: 910u32,
+                    param_count: parameters,
+                    local_count: locals,
+                    entry_block: block,
+                    block_count: 1u32,
+                    return_type: |lp_ty|::TYPE_UNIT,
+                    ..
+                }
+            ) == 1u32);
+            mutable span: |sym_tables|::MachineContractSpan = |prep|::empty_machine_contract_span(1u32);
+            span.requires_len = match construction {
+                true -> 1u32,
+                false -> 0u32
+            };
+            assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(@mutable program.symbolic_catalog.machine_spans, span));
+            match construction {
+                true -> {},
+                false -> {
+                    let finish: u32 = |lp_ir|::append_block(@mutable program);
+                    |lp_ir|::begin_block_insts(@mutable program, finish);
+                    _ = |lp_ir|::append_local(@mutable program, 4u32, 69u32, true, false);
+                    |lp_ir|::set_block_terminator(@mutable program, finish, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+                    assert_coord(|lp_ir|::append_machine(
+                        @mutable program,
+                        |lp_ir|::LoweredMachine {
+                            sym_id: 911u32,
+                            spec_id: 911u32,
+                            param_start: locals,
+                            param_count: 1u32,
+                            local_start: locals,
+                            local_count: 1u32,
+                            entry_block: finish,
+                            block_start: 1u32,
+                            block_count: 1u32,
+                            return_type: |lp_ty|::TYPE_UNIT,
+                            ..
+                        }
+                    ) == 2u32);
+                    assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+                        @mutable program.symbolic_catalog.machine_spans,
+                        |prep|::empty_machine_contract_span(2u32)
+                    ));
+                }
+            };
+            let machines: u32 = program.machine_count;
+            let built: |wave_builder|::WaveBuildOutcome = |wave_builder|::build_wave_tables(@mutable program, 0u64, machines as u64);
+            assert_coord(built.ok);
+            program.wave_start = 0u32;
+            program.wave_end = machines;
+            run_single_wave_expect(
+                @program,
+                admitted,
+                match admitted {
+                    true -> |cverdict|::CHECK_REFUSAL_NONE,
+                    false -> |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION
+                }
+            );
+            |lp_ir|::lowered_program_release(move program);
+        }
+    };
+
+    machine seed_types(
+        pool: @mutable |lp_ty|::TypePool,
+        generic: bool8,
+        element: u32
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        assert_coord(|lp_ty|::ensure_type_pool_capacity(pool, 69u64));
+        let geometry: @mutable [|lp_ty|::PrimitiveGeometry] = |lp_ty|::pool_standalone_mut_slice(pool);
+        assert_coord(geometry.length >= 8u64);
+        geometry[6] = |lp_ty|::PrimitiveGeometry::Known { size: 4, align: 4 };
+        geometry[7] = |lp_ty|::PrimitiveGeometry::Known { size: 8, align: 8 };
+        match generic {
+            true -> assert_coord(|dynamic_buffer|::push_in_place::<u32>(@mutable pool.args, element)),
+            false -> {}
+        };
+        let kinds: @mutable [u8] = |lp_ty|::pool_kind_mut_slice(pool);
+        assert_coord(kinds.length >= 69u64);
+        kinds[64] = match generic {
+            true -> |lp_ty|::TY_KIND_GENERIC_INSTANCE,
+            false -> |lp_ty|::TY_KIND_DATA
+        };
+        kinds[65] = |lp_ty|::TY_KIND_DATA;
+        kinds[66] = |lp_ty|::TY_KIND_DATA;
+        kinds[67] = |lp_ty|::TY_KIND_REFERENCE;
+        kinds[68] = |lp_ty|::TY_KIND_REFERENCE;
+        let owners: @mutable [u32] = |lp_ty|::pool_data_a_mut_slice(pool);
+        assert_coord(owners.length >= 69u64);
+        owners[64] = 1;
+        owners[65] = 2;
+        owners[66] = 3;
+        owners[67] = 65;
+        owners[68] = 67;
+        let access: @mutable [u32] = |lp_ty|::pool_data_b_mut_slice(pool);
+        assert_coord(access.length >= 69u64);
+        access[67] = |lp_ty|::REF_ACCESS_SHARED as u32;
+        access[68] = |lp_ty|::REF_ACCESS_MUTABLE as u32;
+        let counts: @mutable [u32] = |lp_ty|::pool_data_c_mut_slice(pool);
+        assert_coord(counts.length >= 69u64);
+        counts[64] = 1;
+        pool.count = 69;
+    }
+
+    machine add_field(
+        program: @mutable |lp_ir|::LoweredProgram,
+        slot: u32,
+        symbol: u32,
+        field_type: u32
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        assert_coord(|lp_ir|::set_fields_at(program, slot as u64, |lp_ir|::SourceField { symbol: symbol, type_id: field_type,.. }));
+        program.field_count = (slot as u64) + 1;
+        |lp_ir|::set_record_at(program, slot as u64, |lp_ir|::SourceRecord::Fields { first: slot, count: 1u32 });
+    }
+
+    machine add_clause(
+        program: @mutable |lp_ir|::LoweredProgram,
+        owner: u32,
+        field: u64,
+        layout: bool8,
+        operand: u64
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let arena: @mutable |sa|::SymbolicPropArena = @mutable program.symbolic_catalog.contract_props;
+        let integer: u32 = intern_u64_ity(arena);
+        let path: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: field }];
+        let subject: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+            arena,
+            |st|::SCALAR_KIND_INTEGER_FIELD,
+            |st|::PLACE_VERSION_CURRENT,
+            0u8,
+            2147483641u64,
+            integer,
+            @path[..]
+        );
+        let goal: u32 = match layout {
+            true -> {
+                let scalar: u32 = intern_u64_sty(arena);
+                let measurement: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, (operand & 4294967295u64) as u32, scalar);
+                let left: u32 = |sa|::symbolic_arena_intern_math_embed(arena, subject);
+                let right: u32 = |sa|::symbolic_arena_intern_math_embed(arena, measurement);
+                |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_EQUAL, left, right)
+            },
+            false -> {
+                let limit: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, integer, operand, false);
+                |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, subject, limit)
+            }
+        };
+        assert_coord(goal != |sa|::SYMBOLIC_NONE);
+        assert_coord(|sym_tables|::symbolic_catalog_push_data_invariant(
+            @mutable program.symbolic_catalog,
+            |sym_tables|::DataInvariantRow { type_id: owner, prop_id: goal, .. }
+        ) != 0u32);
+    }
 }
 
 machine test_packed_cpu_crash_route_twins()
