@@ -386,3 +386,348 @@ public machine validate_calling_telescopes_and_native_parameters_with_scratch(
     };
     outcome
 }
+
+// --- Matrix T.22 Part 1: result_dispatch.rs & authority_expressions.rs ---
+// Mirrors `evidence/src/record/calling/application/result_dispatch.rs`
+// and `evidence/src/record/authority_expressions.rs`.
+
+public const RESULT_REF_NONE: u8 = 0u8;
+public const RESULT_REF_SHARED: u8 = 1u8;
+public const RESULT_REF_MUTABLE: u8 = 2u8;
+
+public data ResultDispatchCoordinate [copy] {
+    has_result_type: bool8;
+    outer_reference: u8;
+    arithmetic_constraint_id: u32;
+    compiler_constraint_id: u32;
+    declared_term_count: u32;
+}
+
+// Mirrors `result_dispatch.rs::PackagePolicyCallingPlan::result_dispatch`:
+// projects only the outer reference and constraint layers.
+public machine normalized_result_dispatch(
+    has_result_type: bool8,
+    outer_reference: u8,
+    arithmetic_constraint_id: u32,
+    compiler_constraint_id: u32,
+    declared_term_count: u32
+) -> ResultDispatchCoordinate {
+    transition has_result_type {
+        false ->
+            ResultDispatchCoordinate {
+                has_result_type: false,
+                outer_reference: RESULT_REF_NONE,
+                arithmetic_constraint_id: 0u32,
+                compiler_constraint_id: 0u32,
+                declared_term_count: 0u32
+            },
+        true ->
+            ResultDispatchCoordinate {
+                has_result_type: true,
+                outer_reference: outer_reference,
+                arithmetic_constraint_id: arithmetic_constraint_id,
+                compiler_constraint_id: compiler_constraint_id,
+                declared_term_count: declared_term_count
+            }
+    }
+}
+
+// Mirrors `result_dispatch.rs::result_dispatch_matches_result_type`:
+// arithmetic and compiler constraints must match exactly; refinement/alias
+// expansion may widen `declared_terms` into an ordered superset starting with
+// the dispatch's declared terms.
+public machine result_dispatch_matches_result_type(
+    dispatch: ResultDispatchCoordinate,
+    result_type: ResultDispatchCoordinate,
+    dispatch_declared_terms: @[u32],
+    result_declared_terms: @[u32]
+) -> bool8 {
+    let exact_layers_ok: bool8 = dispatch.has_result_type == result_type.has_result_type && dispatch.outer_reference == result_type.outer_reference
+        && dispatch.arithmetic_constraint_id == result_type.arithmetic_constraint_id && dispatch.compiler_constraint_id == result_type.compiler_constraint_id
+        && (dispatch.declared_term_count as u64) == dispatch_declared_terms.length && (result_type.declared_term_count as u64) == result_declared_terms.length;
+    let outcome: bool8 = match !exact_layers_ok {
+        true -> false,
+        false ->
+            match dispatch_declared_terms.length > result_declared_terms.length {
+                true -> false,
+                false -> ordered_subsequence(dispatch_declared_terms, result_declared_terms, 0u64, 0u64)
+            }
+    };
+    outcome
+
+    machine ordered_subsequence(
+        expected_terms: @[u32],
+        actual_terms: @[u32],
+        exp_cursor: u64,
+        act_cursor: u64
+    ) -> bool8
+        requires exp_cursor <= expected_terms.length && act_cursor <= actual_terms.length
+        terminates by actual_terms.length - act_cursor
+    {
+        let outcome: bool8 = match {
+            exp_cursor == expected_terms.length -> true,
+            act_cursor == actual_terms.length -> false,
+            expected_terms[exp_cursor] == actual_terms[act_cursor] -> ordered_subsequence(expected_terms, actual_terms, exp_cursor + 1u64, act_cursor + 1u64),
+            _ -> ordered_subsequence(expected_terms, actual_terms, exp_cursor, act_cursor + 1u64)
+        };
+        outcome
+    }
+}
+
+// Closed structural runtime-requirement expression vocabulary (`authority_expressions.rs`).
+public const PRED_PATH_SEG_REFERENT: u8 = 0u8;
+public const PRED_PATH_SEG_FIELD: u8 = 1u8;
+public const PRED_PATH_SEG_CASE: u8 = 2u8;
+public const PRED_PATH_SEG_FIXED_INDEX: u8 = 3u8;
+public const PRED_PATH_SEG_RUNTIME_INDEX: u8 = 4u8;
+
+public const RUNTIME_INDEX_PARAMETER: u8 = 0u8;
+public const RUNTIME_INDEX_ASSIGNMENT: u8 = 1u8;
+public const RUNTIME_INDEX_STRUCTURAL_FIELD: u8 = 2u8;
+public const RUNTIME_INDEX_LOCAL: u8 = 3u8;
+
+public const INT_CMP_EQUAL: u8 = 0u8;
+public const INT_CMP_LESS_THAN: u8 = 1u8;
+public const INT_CMP_LESS_OR_EQUAL: u8 = 2u8;
+
+public const AUTH_SCALAR_PARAMETER: u8 = 0u8;
+public const AUTH_SCALAR_LOCAL: u8 = 1u8;
+public const AUTH_SCALAR_STRUCTURAL_FIELD: u8 = 2u8;
+public const AUTH_SCALAR_BYTE_LENGTH: u8 = 3u8;
+public const AUTH_SCALAR_INDEXED_READ: u8 = 4u8;
+public const AUTH_SCALAR_INT_LITERAL: u8 = 5u8;
+public const AUTH_SCALAR_INT_BINARY: u8 = 6u8;
+public const AUTH_SCALAR_INT_BITWISE_NOT: u8 = 7u8;
+public const AUTH_SCALAR_INT_WIDEN: u8 = 8u8;
+public const AUTH_SCALAR_INT_EXACT_CAST: u8 = 9u8;
+public const AUTH_SCALAR_REPRESENTATION_VIEW: u8 = 10u8;
+public const AUTH_SCALAR_BOOLEAN: u8 = 11u8;
+public const AUTH_SCALAR_F32_LITERAL: u8 = 12u8;
+public const AUTH_SCALAR_F64_LITERAL: u8 = 13u8;
+
+public const AUTH_BOOL_CONSTANT: u8 = 0u8;
+public const AUTH_BOOL_PARAMETER: u8 = 1u8;
+public const AUTH_BOOL_LOCAL: u8 = 2u8;
+public const AUTH_BOOL_STRUCTURAL_FIELD: u8 = 3u8;
+public const AUTH_BOOL_NOT: u8 = 4u8;
+public const AUTH_BOOL_EQUAL: u8 = 5u8;
+public const AUTH_BOOL_INT_COMPARISON: u8 = 6u8;
+public const AUTH_BOOL_IEEE_FLOAT_COMPARISON: u8 = 7u8;
+public const AUTH_BOOL_SCALAR_IEEE_FLOAT_COMPARISON: u8 = 8u8;
+public const AUTH_BOOL_BYTE_SEQUENCE_EQUAL: u8 = 9u8;
+public const AUTH_BOOL_STRUCTURAL_IDENTITY: u8 = 10u8;
+public const AUTH_BOOL_STRUCTURAL_CASE_MEMBERSHIP: u8 = 11u8;
+public const AUTH_BOOL_AND: u8 = 12u8;
+public const AUTH_BOOL_OR: u8 = 13u8;
+
+public const AUTH_EXPR_OK: u8 = 0u8;
+public const AUTH_EXPR_ERR_INVALID_TAG: u8 = 1u8;
+public const AUTH_EXPR_ERR_INVALID_REF: u8 = 2u8;
+public const AUTH_EXPR_ERR_INVALID_CMP_KIND: u8 = 3u8;
+public const AUTH_EXPR_ERR_BUDGET_EXHAUSTED: u8 = 4u8;
+
+public data AuthPathSegmentRow [copy] {
+    kind: u8;
+    runtime_index_kind: u8;
+}
+
+public data AuthScalarExprRow [copy] {
+    kind: u8;
+    left_index: u32;
+    right_index: u32;
+    path_start: u32;
+    path_count: u32;
+}
+
+public data AuthBoolExprRow [copy] {
+    kind: u8;
+    cmp_kind: u8;
+    left_index: u32;
+    right_index: u32;
+    path_start: u32;
+    path_count: u32;
+}
+
+// Validates an authority boolean expression root and all reachable scalar/boolean
+// sub-expressions and predicate path segments via a bounded iterative worklist.
+public machine validate_authority_expression_graph(
+    root_bool_index: u32,
+    bool_nodes: @[AuthBoolExprRow],
+    scalar_nodes: @[AuthScalarExprRow],
+    path_segments: @[AuthPathSegmentRow]
+) -> u8 {
+    mutable work_is_bool: [bool8; 64];
+    mutable work_indices: [u32; 64];
+    work_is_bool[0] = true;
+    work_indices[0] = root_bool_index;
+    step(bool_nodes, scalar_nodes, path_segments, @mutable work_is_bool[..], @mutable work_indices[..], 1u64, 256u64)
+
+    machine check_path_segments(
+        path_segments: @[AuthPathSegmentRow],
+        start: u64,
+        count: u64,
+        offset: u64
+    ) -> u8
+        requires offset <= count
+        terminates by count - offset
+    {
+        let outcome: u8 = match offset == count {
+            true -> AUTH_EXPR_OK,
+            false -> {
+                let pos: u64 = start +| offset;
+                match pos >= path_segments.length {
+                    true -> AUTH_EXPR_ERR_INVALID_REF,
+                    false -> {
+                        let seg: AuthPathSegmentRow = path_segments[pos];
+                        let seg_ok: bool8 = match {
+                            seg.kind == PRED_PATH_SEG_REFERENT || seg.kind == PRED_PATH_SEG_FIELD || seg.kind == PRED_PATH_SEG_CASE || seg.kind == PRED_PATH_SEG_FIXED_INDEX ->
+                                true,
+                            seg.kind == PRED_PATH_SEG_RUNTIME_INDEX -> seg.runtime_index_kind <= RUNTIME_INDEX_LOCAL,
+                            _ -> false
+                        };
+                        match seg_ok {
+                            true -> check_path_segments(path_segments, start, count, offset + 1u64),
+                            false -> AUTH_EXPR_ERR_INVALID_TAG
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine step(
+        bool_nodes: @[AuthBoolExprRow],
+        scalar_nodes: @[AuthScalarExprRow],
+        path_segments: @[AuthPathSegmentRow],
+        work_is_bool: @mutable [bool8],
+        work_indices: @mutable [u32],
+        stack_len: u64,
+        budget: u64
+    ) -> u8
+        requires stack_len <= work_is_bool.length && work_is_bool.length == work_indices.length
+        terminates by budget
+    {
+        let outcome: u8 = match {
+            stack_len == 0u64 -> AUTH_EXPR_OK,
+            budget == 0u64 -> AUTH_EXPR_ERR_BUDGET_EXHAUSTED,
+            _ -> {
+                let top: u64 = stack_len - 1u64;
+                let is_bool: bool8 = work_is_bool[top];
+                let idx: u64 = work_indices[top] as u64;
+                match is_bool {
+                    true ->
+                        match idx >= bool_nodes.length {
+                            true -> AUTH_EXPR_ERR_INVALID_REF,
+                            false -> {
+                                let node: AuthBoolExprRow = bool_nodes[idx];
+                                match {
+                                    node.kind == AUTH_BOOL_CONSTANT || node.kind == AUTH_BOOL_PARAMETER || node.kind == AUTH_BOOL_LOCAL ->
+                                        step(bool_nodes, scalar_nodes, path_segments, work_is_bool, work_indices, top, budget - 1u64),
+                                    node.kind == AUTH_BOOL_STRUCTURAL_FIELD || node.kind == AUTH_BOOL_IEEE_FLOAT_COMPARISON || node.kind == AUTH_BOOL_BYTE_SEQUENCE_EQUAL || node.kind == AUTH_BOOL_STRUCTURAL_IDENTITY || node.kind == AUTH_BOOL_STRUCTURAL_CASE_MEMBERSHIP -> {
+                                        let seg_status: u8 = check_path_segments(path_segments, node.path_start as u64, node.path_count as u64, 0u64);
+                                        match seg_status == AUTH_EXPR_OK {
+                                            true -> step(bool_nodes, scalar_nodes, path_segments, work_is_bool, work_indices, top, budget - 1u64),
+                                            false -> seg_status
+                                        }
+                                    },
+                                    node.kind == AUTH_BOOL_NOT -> {
+                                        work_is_bool[top] = true;
+                                        work_indices[top] = node.left_index;
+                                        step(bool_nodes, scalar_nodes, path_segments, work_is_bool, work_indices, stack_len, budget - 1u64)
+                                    },
+                                    node.kind == AUTH_BOOL_EQUAL || node.kind == AUTH_BOOL_AND || node.kind == AUTH_BOOL_OR ->
+                                        match stack_len < work_is_bool.length {
+                                            false -> AUTH_EXPR_ERR_BUDGET_EXHAUSTED,
+                                            true -> {
+                                                work_is_bool[top] = true;
+                                                work_indices[top] = node.left_index;
+                                                work_is_bool[stack_len] = true;
+                                                work_indices[stack_len] = node.right_index;
+                                                step(bool_nodes, scalar_nodes, path_segments, work_is_bool, work_indices, stack_len + 1u64, budget - 1u64)
+                                            }
+                                        },
+                                    node.kind == AUTH_BOOL_INT_COMPARISON ->
+                                        match {
+                                            node.cmp_kind > INT_CMP_LESS_OR_EQUAL -> AUTH_EXPR_ERR_INVALID_CMP_KIND,
+                                            stack_len >= work_is_bool.length -> AUTH_EXPR_ERR_BUDGET_EXHAUSTED,
+                                            _ -> {
+                                                work_is_bool[top] = false;
+                                                work_indices[top] = node.left_index;
+                                                work_is_bool[stack_len] = false;
+                                                work_indices[stack_len] = node.right_index;
+                                                step(bool_nodes, scalar_nodes, path_segments, work_is_bool, work_indices, stack_len + 1u64, budget - 1u64)
+                                            }
+                                        },
+                                    node.kind == AUTH_BOOL_SCALAR_IEEE_FLOAT_COMPARISON ->
+                                        match stack_len < work_is_bool.length {
+                                            false -> AUTH_EXPR_ERR_BUDGET_EXHAUSTED,
+                                            true -> {
+                                                work_is_bool[top] = false;
+                                                work_indices[top] = node.left_index;
+                                                work_is_bool[stack_len] = false;
+                                                work_indices[stack_len] = node.right_index;
+                                                step(bool_nodes, scalar_nodes, path_segments, work_is_bool, work_indices, stack_len + 1u64, budget - 1u64)
+                                            }
+                                        },
+                                    _ -> AUTH_EXPR_ERR_INVALID_TAG
+                                }
+                            }
+                        },
+                    false ->
+                        match idx >= scalar_nodes.length {
+                            true -> AUTH_EXPR_ERR_INVALID_REF,
+                            false -> {
+                                let snode: AuthScalarExprRow = scalar_nodes[idx];
+                                match {
+                                    snode.kind == AUTH_SCALAR_PARAMETER || snode.kind == AUTH_SCALAR_LOCAL || snode.kind == AUTH_SCALAR_INT_LITERAL || snode.kind == AUTH_SCALAR_F32_LITERAL || snode.kind == AUTH_SCALAR_F64_LITERAL ->
+                                        step(bool_nodes, scalar_nodes, path_segments, work_is_bool, work_indices, top, budget - 1u64),
+                                    snode.kind == AUTH_SCALAR_STRUCTURAL_FIELD || snode.kind == AUTH_SCALAR_BYTE_LENGTH -> {
+                                        let seg_status: u8 = check_path_segments(path_segments, snode.path_start as u64, snode.path_count as u64, 0u64);
+                                        match seg_status == AUTH_EXPR_OK {
+                                            true -> step(bool_nodes, scalar_nodes, path_segments, work_is_bool, work_indices, top, budget - 1u64),
+                                            false -> seg_status
+                                        }
+                                    },
+                                    snode.kind == AUTH_SCALAR_INDEXED_READ -> {
+                                        let seg_status: u8 = check_path_segments(path_segments, snode.path_start as u64, snode.path_count as u64, 0u64);
+                                        match seg_status == AUTH_EXPR_OK {
+                                            false -> seg_status,
+                                            true -> {
+                                                work_is_bool[top] = false;
+                                                work_indices[top] = snode.left_index;
+                                                step(bool_nodes, scalar_nodes, path_segments, work_is_bool, work_indices, stack_len, budget - 1u64)
+                                            }
+                                        }
+                                    },
+                                    snode.kind == AUTH_SCALAR_INT_BITWISE_NOT || snode.kind == AUTH_SCALAR_INT_WIDEN || snode.kind == AUTH_SCALAR_INT_EXACT_CAST || snode.kind == AUTH_SCALAR_REPRESENTATION_VIEW -> {
+                                        work_is_bool[top] = false;
+                                        work_indices[top] = snode.left_index;
+                                        step(bool_nodes, scalar_nodes, path_segments, work_is_bool, work_indices, stack_len, budget - 1u64)
+                                    },
+                                    snode.kind == AUTH_SCALAR_BOOLEAN -> {
+                                        work_is_bool[top] = true;
+                                        work_indices[top] = snode.left_index;
+                                        step(bool_nodes, scalar_nodes, path_segments, work_is_bool, work_indices, stack_len, budget - 1u64)
+                                    },
+                                    snode.kind == AUTH_SCALAR_INT_BINARY ->
+                                        match stack_len < work_is_bool.length {
+                                            false -> AUTH_EXPR_ERR_BUDGET_EXHAUSTED,
+                                            true -> {
+                                                work_is_bool[top] = false;
+                                                work_indices[top] = snode.left_index;
+                                                work_is_bool[stack_len] = false;
+                                                work_indices[stack_len] = snode.right_index;
+                                                step(bool_nodes, scalar_nodes, path_segments, work_is_bool, work_indices, stack_len + 1u64, budget - 1u64)
+                                            }
+                                        },
+                                    _ -> AUTH_EXPR_ERR_INVALID_TAG
+                                }
+                            }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}

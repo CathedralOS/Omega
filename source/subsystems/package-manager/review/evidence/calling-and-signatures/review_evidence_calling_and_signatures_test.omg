@@ -280,3 +280,52 @@ public machine test_calling_telescopes_unbounded_300_parameters_with_scratch()
         };
     }
 }
+
+public machine test_result_dispatch_and_authority_expressions_twins()
+    satisfies ReviewEvidenceCallingAndSignaturesTests::run
+    crashes? Trap
+{
+    let d1: |recas|::ResultDispatchCoordinate = |recas|::normalized_result_dispatch(true, |recas|::RESULT_REF_SHARED, 7u32, 3u32, 2u32);
+    let r1: |recas|::ResultDispatchCoordinate = |recas|::normalized_result_dispatch(true, |recas|::RESULT_REF_SHARED, 7u32, 3u32, 3u32);
+    let r_bad_arith: |recas|::ResultDispatchCoordinate = |recas|::normalized_result_dispatch(true, |recas|::RESULT_REF_SHARED, 8u32, 3u32, 2u32);
+    let d_terms: [u32; 2] = [10u32, 30u32];
+    let r_terms_ok: [u32; 3] = [10u32, 20u32, 30u32];
+    let r_terms_reordered: [u32; 3] = [30u32, 20u32, 10u32];
+
+    assert_true(|recas|::result_dispatch_matches_result_type(d1, r1, @d_terms[..], @r_terms_ok[..]));
+    assert_true(!|recas|::result_dispatch_matches_result_type(d1, r_bad_arith, @d_terms[..], @d_terms[..]));
+    assert_true(!|recas|::result_dispatch_matches_result_type(d1, r1, @d_terms[..], @r_terms_reordered[..]));
+
+    let segs: [|recas|::AuthPathSegmentRow; 2] = [
+        |recas|::AuthPathSegmentRow { kind: |recas|::PRED_PATH_SEG_FIELD, runtime_index_kind: 0u8 },
+        |recas|::AuthPathSegmentRow {
+            kind: |recas|::PRED_PATH_SEG_RUNTIME_INDEX,
+            runtime_index_kind: |recas|::RUNTIME_INDEX_PARAMETER
+        }
+    ];
+    let bad_segs: [|recas|::AuthPathSegmentRow; 1] = [|recas|::AuthPathSegmentRow { kind: |recas|::PRED_PATH_SEG_RUNTIME_INDEX, runtime_index_kind: 99u8 }];
+    let scalars: [|recas|::AuthScalarExprRow; 2] = [
+        |recas|::AuthScalarExprRow {
+            kind: |recas|::AUTH_SCALAR_BYTE_LENGTH,
+            left_index: 0u32,
+            right_index: 0u32,
+            path_start: 0u32,
+            path_count: 2u32
+        },
+        |recas|::AuthScalarExprRow {
+            kind: |recas|::AUTH_SCALAR_INT_LITERAL,
+            left_index: 0u32,
+            right_index: 0u32,
+            path_start: 0u32,
+            path_count: 0u32
+        }
+    ];
+    let ok_bools: [|recas|::AuthBoolExprRow; 1] = [|recas|::AuthBoolExprRow { kind: |recas|::AUTH_BOOL_INT_COMPARISON, cmp_kind: |recas|::INT_CMP_LESS_OR_EQUAL, left_index: 0u32, right_index: 1u32, path_start: 0u32, path_count: 0u32 }];
+    let bad_cmp_bools: [|recas|::AuthBoolExprRow; 1] = [|recas|::AuthBoolExprRow { kind: |recas|::AUTH_BOOL_INT_COMPARISON, cmp_kind: 9u8, left_index: 0u32, right_index: 1u32, path_start: 0u32, path_count: 0u32 }];
+    let bad_tag_bools: [|recas|::AuthBoolExprRow; 1] = [|recas|::AuthBoolExprRow { kind: 99u8, cmp_kind: 0u8, left_index: 0u32, right_index: 0u32, path_start: 0u32, path_count: 0u32 }];
+    assert_true(|recas|::validate_authority_expression_graph(0u32, @ok_bools[..], @scalars[..], @segs[..]) == |recas|::AUTH_EXPR_OK);
+    assert_true(|recas|::validate_authority_expression_graph(0u32, @bad_cmp_bools[..], @scalars[..], @segs[..]) == |recas|::AUTH_EXPR_ERR_INVALID_CMP_KIND);
+    assert_true(|recas|::validate_authority_expression_graph(0u32, @bad_tag_bools[..], @scalars[..], @segs[..]) == |recas|::AUTH_EXPR_ERR_INVALID_TAG);
+    assert_true(|recas|::validate_authority_expression_graph(0u32, @ok_bools[..], @scalars[..], @bad_segs[..]) == |recas|::AUTH_EXPR_ERR_INVALID_TAG);
+    assert_true(|recas|::validate_authority_expression_graph(9u32, @ok_bools[..], @scalars[..], @segs[..]) == |recas|::AUTH_EXPR_ERR_INVALID_REF);
+}

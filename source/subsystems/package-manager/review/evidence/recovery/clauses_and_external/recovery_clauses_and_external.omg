@@ -453,3 +453,257 @@ public machine decode_operator_spelling_tag_slice(
     };
     outcome
 }
+
+// --- Matrix T.22 Part 2: selected_providers/authority.rs & representation/availability.rs ---
+// Mirrors `evidence/src/encoding/recovery/policy/components/selected_providers/authority.rs`
+// and `evidence/src/encoding/recovery/policy/components/representation/availability.rs`.
+
+public const SELECTED_PROVIDER_MAX_SERVICE_REACH: u64 = 41u64;
+public const SELECTED_PROVIDER_MAX_SYNC_INVOCATIONS: u64 = 5u64;
+public const SELECTED_PROVIDER_MAX_PROGRESS_PREMISES: u64 = 58u64;
+public const SELECTED_PROVIDER_MAX_SUBJECT_PROJECTIONS: u64 = 41u64;
+public const SELECTED_PROVIDER_MAX_ESTABLISHMENT_ROUTES: u64 = 83u64;
+
+public const PROGRESS_SUBJECT_PARAMETER: u8 = 0u8;
+public const PROGRESS_ROUTE_CHECKED_REQUIREMENT: u8 = 0u8;
+public const PROGRESS_ROUTE_BOUNDARY_REQUIREMENT: u8 = 1u8;
+
+public data SelectedProviderAuthorityCounts [copy] {
+    status: u8;
+    service_reach_count: u64;
+    synchronous_invocation_count: u64;
+    progress_premise_count: u64;
+}
+
+// Mirrors `selected_providers/authority.rs::authority`:
+// bounded recovery of service reach (<= 41), synchronous invocations (<= 5),
+// and progress premises (<= 58, subject tag 0 => Parameter, projections <= 41,
+// establishment routes <= 83 with route kind 0/1).
+public machine decode_selected_provider_authority_header_slice(
+    bytes: @[u8],
+    position: @mutable u64
+) -> SelectedProviderAuthorityCounts
+    requires $position <= bytes.length
+    ensures $position <= bytes.length
+{
+    mutable reach_count: u64 = 0u64;
+    mutable sync_count: u64 = 0u64;
+    mutable premise_count: u64 = 0u64;
+    let s1: u8 = read_bounded_count(bytes, position, SELECTED_PROVIDER_MAX_SERVICE_REACH, @mutable reach_count);
+    let outcome: SelectedProviderAuthorityCounts = match s1 != REC_OK {
+        true -> SelectedProviderAuthorityCounts {
+                status: s1,
+                service_reach_count: 0u64,
+                synchronous_invocation_count: 0u64,
+                progress_premise_count: 0u64
+            },
+        false -> {
+            let s2: u8 = read_bounded_count(bytes, position, SELECTED_PROVIDER_MAX_SYNC_INVOCATIONS, @mutable sync_count);
+            match s2 != REC_OK {
+                true ->
+                    SelectedProviderAuthorityCounts {
+                        status: s2,
+                        service_reach_count: 0u64,
+                        synchronous_invocation_count: 0u64,
+                        progress_premise_count: 0u64
+                    },
+                false -> {
+                    let s3: u8 = read_bounded_count(bytes, position, SELECTED_PROVIDER_MAX_PROGRESS_PREMISES, @mutable premise_count);
+                    match s3 != REC_OK {
+                        true ->
+                            SelectedProviderAuthorityCounts {
+                                status: s3,
+                                service_reach_count: 0u64,
+                                synchronous_invocation_count: 0u64,
+                                progress_premise_count: 0u64
+                            },
+                        false -> {
+                            let ps: u8 = decode_premises(bytes, position, 0u64, premise_count);
+                            SelectedProviderAuthorityCounts {
+                                status: ps,
+                                service_reach_count: reach_count,
+                                synchronous_invocation_count: sync_count,
+                                progress_premise_count: premise_count
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine read_bounded_count(
+        bytes: @[u8],
+        position: @mutable u64,
+        limit: u64,
+        out_count: @mutable u64
+    ) -> u8
+        requires $position <= bytes.length
+        ensures $position <= bytes.length
+    {
+        mutable raw: u8 = 0u8;
+        let st: u8 = read_u8_slice(bytes, position, @mutable raw);
+        let outcome: u8 = match {
+            st != REC_OK -> st,
+            (raw as u64) > limit -> REC_INVALID_VALUE,
+            _ -> {
+                $out_count = raw as u64;
+                REC_OK
+            }
+        };
+        outcome
+    }
+
+    machine decode_routes(
+        bytes: @[u8],
+        position: @mutable u64,
+        cursor: u64,
+        count: u64
+    ) -> u8
+        requires $position <= bytes.length && cursor <= count
+        ensures $position <= bytes.length
+        terminates by count - cursor
+    {
+        let outcome: u8 = match cursor == count {
+            true -> REC_OK,
+            false -> {
+                mutable kind: u8 = 0u8;
+                let st: u8 = read_u8_slice(bytes, position, @mutable kind);
+                match {
+                    st != REC_OK -> st,
+                    kind != PROGRESS_ROUTE_CHECKED_REQUIREMENT && kind != PROGRESS_ROUTE_BOUNDARY_REQUIREMENT -> REC_INVALID_TAG,
+                    _ -> decode_routes(bytes, position, cursor + 1u64, count)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine decode_premises(
+        bytes: @[u8],
+        position: @mutable u64,
+        cursor: u64,
+        count: u64
+    ) -> u8
+        requires $position <= bytes.length && cursor <= count
+        ensures $position <= bytes.length
+        terminates by count - cursor
+    {
+        let outcome: u8 = match cursor == count {
+            true -> REC_OK,
+            false -> {
+                mutable subj_tag: u8 = 0u8;
+                mutable param_pos: u8 = 0u8;
+                mutable proj_count: u64 = 0u64;
+                mutable route_count: u64 = 0u64;
+                let s_tag: u8 = read_u8_slice(bytes, position, @mutable subj_tag);
+                match {
+                    s_tag != REC_OK -> s_tag,
+                    subj_tag != PROGRESS_SUBJECT_PARAMETER -> REC_INVALID_TAG,
+                    _ -> {
+                        let s_param: u8 = read_u8_slice(bytes, position, @mutable param_pos);
+                        match s_param != REC_OK {
+                            true -> s_param,
+                            false -> {
+                                let s_proj: u8 = read_bounded_count(bytes, position, SELECTED_PROVIDER_MAX_SUBJECT_PROJECTIONS, @mutable proj_count);
+                                match s_proj != REC_OK {
+                                    true -> s_proj,
+                                    false -> {
+                                        let s_rc: u8 = read_bounded_count(bytes, position, SELECTED_PROVIDER_MAX_ESTABLISHMENT_ROUTES, @mutable route_count);
+                                        match s_rc != REC_OK {
+                                            true -> s_rc,
+                                            false -> {
+                                                let s_routes: u8 = decode_routes(bytes, position, 0u64, route_count);
+                                                match s_routes != REC_OK {
+                                                    true -> s_routes,
+                                                    false -> decode_premises(bytes, position, cursor + 1u64, count)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public data RepresentationAvailabilityDecodeResult [copy] {
+    status: u8;
+    opaque_len: u8;
+    conformance_len: u8;
+    carrier_len: u8;
+}
+
+// Mirrors `representation/availability.rs::availability`:
+// recovers bounded `(opaque, conformance, carrier)` nominal lengths and rejects
+// empty/truncated payloads fail-closed.
+public machine decode_representation_availability_slice(
+    bytes: @[u8],
+    position: @mutable u64
+) -> RepresentationAvailabilityDecodeResult
+    requires $position <= bytes.length
+    ensures $position <= bytes.length
+{
+    mutable opaque_len: u8 = 0u8;
+    mutable conf_len: u8 = 0u8;
+    mutable carrier_len: u8 = 0u8;
+    let s1: u8 = read_nonempty_nominal(bytes, position, @mutable opaque_len);
+    let outcome: RepresentationAvailabilityDecodeResult = match s1 != REC_OK {
+        true -> RepresentationAvailabilityDecodeResult {
+                status: s1,
+                opaque_len: 0u8,
+                conformance_len: 0u8,
+                carrier_len: 0u8
+            },
+        false -> {
+            let s2: u8 = read_nonempty_nominal(bytes, position, @mutable conf_len);
+            match s2 != REC_OK {
+                true -> RepresentationAvailabilityDecodeResult {
+                        status: s2,
+                        opaque_len: 0u8,
+                        conformance_len: 0u8,
+                        carrier_len: 0u8
+                    },
+                false -> {
+                    let s3: u8 = read_nonempty_nominal(bytes, position, @mutable carrier_len);
+                    RepresentationAvailabilityDecodeResult {
+                        status: s3,
+                        opaque_len: opaque_len,
+                        conformance_len: conf_len,
+                        carrier_len: carrier_len
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine read_nonempty_nominal(
+        bytes: @[u8],
+        position: @mutable u64,
+        out_len: @mutable u8
+    ) -> u8
+        requires $position <= bytes.length
+        ensures $position <= bytes.length
+    {
+        mutable nlen: u8 = 0u8;
+        let st: u8 = read_u8_slice(bytes, position, @mutable nlen);
+        let outcome: u8 = match {
+            st != REC_OK -> st,
+            nlen == 0u8 -> REC_INVALID_VALUE,
+            (nlen as u64) > bytes.length - $position -> REC_UNEXPECTED_END,
+            _ -> {
+                $position = $position + (nlen as u64);
+                $out_len = nlen;
+                REC_OK
+            }
+        };
+        outcome
+    }
+}
