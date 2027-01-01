@@ -1353,6 +1353,38 @@ machine check_cross_wave_crash_ceilings(
     outcome
 }
 
+// Cross-wave `ServiceClosure` reach ceiling check (`6A.11`): across every call edge
+// `(caller_slot -> callee_slot)`, caller's `@program.reach` must permit every non-unsafe
+// service in any `ServiceClosure` owned by `callee.sym_id`.
+machine check_cross_wave_service_closures(
+    program: @|lp_ir|::LoweredProgram,
+    calls: @[|cverdict|::CheckedCall],
+    cursor: u64
+) -> GlobalUnsafeCheckResult
+    requires cursor <= calls.length
+    reaches none
+    terminates by calls.length - cursor
+{
+    let machines: @[|lp_ir|::LoweredMachine] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredMachine>(@program.machines);
+    let outcome: GlobalUnsafeCheckResult = match cursor == calls.length {
+        true -> GlobalUnsafeCheckResult { ok: true, failed_slot: 0u32 },
+        false -> {
+            let edge: |cverdict|::CheckedCall = calls[cursor];
+            let caller_idx: u64 = edge.caller_slot as u64;
+            let callee_idx: u64 = edge.callee_slot as u64;
+            let ok_edge: bool8 = match caller_idx < machines.length && callee_idx < machines.length {
+                false -> false,
+                true -> |mach|::permits_service_closure(program, caller_idx, machines[callee_idx].sym_id as u64)
+            };
+            match !ok_edge {
+                true -> GlobalUnsafeCheckResult { ok: false, failed_slot: edge.caller_slot },
+                false -> check_cross_wave_service_closures(program, calls, cursor + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
 // Cross-wave termination ceiling check (`RC-S2-04`): a terminating caller
 // (`TERM_SUMMARY_MUST_TERMINATE`) may never call a `may_diverge` callee.
 machine check_cross_wave_termination_ceilings(
@@ -2166,11 +2198,16 @@ public machine finish_waves_symbolic(
                         },
                         false -> {
                             // 4. Cross-wave crash-ceiling propagation check.
-                            let crash_res: GlobalUnsafeCheckResult = check_cross_wave_crash_ceilings(
-                                |dynamic_buffer|::as_slice::<|sym_scratch|::MachineCrossWaveSummary>(@session.symbolic_scratch.cross_wave.machine_summaries),
-                                |dynamic_buffer|::as_slice::<|cverdict|::CheckedCall>(@session.symbolic_scratch.cross_wave.calls),
-                                0u64
-                            );
+                            let closure_res: GlobalUnsafeCheckResult = check_cross_wave_service_closures(program, calls_ro, 0u64);
+                            let crash_res: GlobalUnsafeCheckResult = match !closure_res.ok {
+                                true -> closure_res,
+                                false ->
+                                    check_cross_wave_crash_ceilings(
+                                        |dynamic_buffer|::as_slice::<|sym_scratch|::MachineCrossWaveSummary>(@session.symbolic_scratch.cross_wave.machine_summaries),
+                                        |dynamic_buffer|::as_slice::<|cverdict|::CheckedCall>(@session.symbolic_scratch.cross_wave.calls),
+                                        0u64
+                                    )
+                            };
                             match !crash_res.ok {
                                 true -> {
                                     |bridge|::bridge_record_symbolic_refusal(
