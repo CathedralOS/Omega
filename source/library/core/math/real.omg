@@ -1196,3 +1196,610 @@ public machine add_assoc(
 {
     Quotient::induct::<add_assoc_classes>(left, middle, right);
 }
+
+// Helper inequalities for comparing precision indices against a common pivot M = 4 * total * n.
+machine le_mul_quad_bounds(
+    part: |nat|::Nat,
+    total: |nat|::Nat,
+    n: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(part, total), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::mul(|nat|::two(), |nat|::mul(part, n)), |sums|::twice(|sums|::twice(|nat|::mul(total, n)))), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::mul(|nat|::two(), |nat|::mul(|nat|::two(), |nat|::mul(part, n))), |sums|::twice(|sums|::twice(|nat|::mul(total, n)))), |nat|::Nat::Zero)
+{
+    let part_n: |nat|::Nat = |nat|::mul(part, n);
+    let total_n: |nat|::Nat = |nat|::mul(total, n);
+    let two_part_n: |nat|::Nat = |nat|::mul(|nat|::two(), part_n);
+    let two_total_n: |nat|::Nat = |nat|::mul(|nat|::two(), total_n);
+    _ = |nat_metric|::mul_le_mul_right(part, total, n);
+    _ = |nat_metric|::mul_le_mul_right(part_n, total_n, |nat|::two());
+    |nat|::mul_comm(part_n, |nat|::two());
+    |nat|::mul_comm(total_n, |nat|::two());
+    _ = |nat_metric|::mul_le_mul_right(two_part_n, two_total_n, |nat|::two());
+    |nat|::mul_comm(two_part_n, |nat|::two());
+    |nat|::mul_comm(two_total_n, |nat|::two());
+    _ = |nat_metric|::le_add_right_self(two_part_n, |nat|::add(two_part_n, |nat|::Nat::Zero));
+    _ = |nat_metric|::le_trans(two_part_n, |nat|::mul(|nat|::two(), two_part_n), |nat|::mul(|nat|::two(), two_total_n));
+}
+
+machine le_add_three_parts(
+    first: |nat|::Nat,
+    second: |nat|::Nat,
+    third: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(first, |nat|::add(first, |nat|::add(second, third))), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(second, |nat|::add(first, |nat|::add(second, third))), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(third, |nat|::add(first, |nat|::add(second, third))), |nat|::Nat::Zero)
+{
+    let total: |nat|::Nat = |nat|::add(first, |nat|::add(second, third));
+    let tail: |nat|::Nat = |nat|::add(second, third);
+    _ = |nat_metric|::le_add_right_self(first, tail);
+    _ = |nat_metric|::le_add_right_self(second, third);
+    _ = |nat_metric|::le_add_right_self(tail, first);
+    |nat|::add_comm(tail, first);
+    _ = |nat_metric|::le_trans(second, tail, total);
+    _ = |nat_metric|::le_add_right_self(third, second);
+    |nat|::add_comm(third, second);
+    _ = |nat_metric|::le_trans(third, tail, total);
+}
+
+machine le_mul_pair_parts(
+    inner: |nat|::Nat,
+    outer: |nat|::Nat,
+    other: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::one(), inner), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(outer, |nat|::add(|nat|::mul(inner, outer), other)), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::mul(inner, outer), |nat|::add(|nat|::mul(inner, outer), other)), |nat|::Nat::Zero)
+{
+    let product: |nat|::Nat = |nat|::mul(inner, outer);
+    let total: |nat|::Nat = |nat|::add(product, other);
+    _ = |nat_metric|::mul_le_mul_right(|nat|::one(), inner, outer);
+    _ = |nat|::mul_one_left(outer);
+    _ = |nat_metric|::le_add_right_self(product, other);
+    _ = |nat_metric|::le_trans(outer, product, total);
+}
+
+machine pair_samples(
+    left: |cauchy|::Samples,
+    right: |cauchy|::Samples
+) -> |sums|::PackedPair {
+    |sums|::PackedPair { left: left, right: right }
+}
+
+machine sum_bounded(
+    first: |cauchy|::Samples,
+    second: |cauchy|::Samples,
+    ceiling: |nat|::Nat,
+    index: |nat|::Nat
+)
+    requires Positive(first), Positive(second), Regularity(first), Regularity(second), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|products|::first_size(|sums|::source(|sums|::added(pair_samples(first, second)))), ceiling), |nat|::zero())
+    ensures |proof|::Identity::<|nat|::Nat>(|rat|::rat_bounded(|cauchy|::sample(|sums|::source(|sums|::added(pair_samples(first, second))), positive_index(index)), positive_index(positive_index(ceiling))), |nat|::zero())
+{
+    let i_pos: |nat|::Nat = positive_index(index);
+    positive_at(first, |sums|::twice(|nat|::one()));
+    positive_at(second, |sums|::twice(|nat|::one()));
+    |nat_metric|::one_le_mul(|cauchy|::sample(first, |sums|::twice(|nat|::one())).den, |cauchy|::sample(second, |sums|::twice(|nat|::one())).den);
+    regular_at(first, |sums|::previous_double(index), |sums|::previous_double(|nat|::zero()));
+    regular_at(second, |sums|::previous_double(index), |sums|::previous_double(|nat|::zero()));
+    |rat|::regular_add_at(
+        |cauchy|::sample(first, |sums|::twice(i_pos)),
+        |cauchy|::sample(first, |sums|::twice(|nat|::one())),
+        |cauchy|::sample(second, |sums|::twice(i_pos)),
+        |cauchy|::sample(second, |sums|::twice(|nat|::one())),
+        i_pos,
+        |nat|::one()
+    );
+    |products|::bounded_from_witness(|sums|::source(|sums|::added(pair_samples(first, second))), ceiling, index);
+}
+
+machine product_bounded(
+    first: |cauchy|::Samples,
+    second: |cauchy|::Samples,
+    ceiling: |nat|::Nat,
+    index: |nat|::Nat
+)
+    requires Positive(first), Positive(second), Regularity(first), Regularity(second), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|products|::first_size(|sums|::source(|products|::multiplied(pair_samples(first, second)))), ceiling), |nat|::zero())
+    ensures |proof|::Identity::<|nat|::Nat>(|rat|::rat_bounded(|cauchy|::sample(|sums|::source(|products|::multiplied(pair_samples(first, second))), positive_index(index)), positive_index(positive_index(ceiling))), |nat|::zero())
+{
+    let pair: |sums|::PackedPair = pair_samples(first, second);
+    let pos_one: |nat|::Nat = |products|::precision(pair, |nat|::one());
+    let earlier: |nat|::Nat = |products|::previous(pair, index);
+    let later: |nat|::Nat = |products|::previous(pair, |nat|::zero());
+    positive_at(first, pos_one);
+    positive_at(second, pos_one);
+    |nat_metric|::one_le_mul(|cauchy|::sample(first, pos_one).den, |cauchy|::sample(second, pos_one).den);
+    _ = |nat_metric|::le_max_left(|products|::first_size(first), |products|::first_size(second));
+    _ = |nat_metric|::le_max_right(|products|::first_size(first), |products|::first_size(second));
+    |products|::bounded(first, |products|::largest(pair), earlier);
+    |products|::bounded(second, |products|::largest(pair), later);
+    regular_at(first, earlier, later);
+    regular_at(second, earlier, later);
+    _ = |nat|::le_one_succ(index);
+    _ = |nat|::le_one_succ(|nat|::zero());
+    _ = |nat|::le_one_succ(positive_index(|products|::largest(pair)));
+    |rat|::regular_mul_at(
+        |cauchy|::sample(first, positive_index(earlier)),
+        |cauchy|::sample(first, positive_index(later)),
+        |cauchy|::sample(second, positive_index(earlier)),
+        |cauchy|::sample(second, positive_index(later)),
+        |products|::bound(pair),
+        positive_index(index),
+        |nat|::one()
+    );
+    |products|::bounded_from_witness(|sums|::source(|products|::multiplied(pair)), ceiling, index);
+}
+
+machine nat_mul_left_comm(
+    a: |nat|::Nat,
+    b: |nat|::Nat,
+    c: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(a, |nat|::mul(b, c)), |nat|::mul(b, |nat|::mul(a, c)))
+{
+    |nat|::mul_assoc(a, b, c);
+    |nat|::mul_comm(a, b);
+    |nat|::mul_assoc(b, a, c);
+}
+
+machine double_mul_twice_eq(
+    k: |nat|::Nat,
+    t: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::two(), |nat|::mul(|nat|::two(), |nat|::mul(k, t))), |sums|::twice(|nat|::mul(k, |sums|::twice(t))))
+{
+    nat_mul_left_comm(k, |nat|::two(), t);
+}
+
+machine double_nested_precision_eq(
+    k_inner: |nat|::Nat,
+    k_outer: |nat|::Nat,
+    n: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::two(), |nat|::mul(|nat|::two(), |nat|::mul(k_inner, |nat|::mul(k_outer, n)))), |sums|::twice(|nat|::mul(k_inner, |sums|::twice(|nat|::mul(k_outer, n))))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::two(), |nat|::mul(|nat|::two(), |nat|::mul(k_inner, |nat|::mul(k_outer, n)))), |nat|::mul(|nat|::two(), |nat|::mul(|nat|::two(), |nat|::mul(|nat|::mul(k_inner, k_outer), n))))
+{
+    double_mul_twice_eq(k_inner, |nat|::mul(k_outer, n));
+    |nat|::mul_assoc(k_inner, k_outer, n);
+}
+
+machine positive_previous_double_eq(
+    x: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(positive_index(|sums|::previous_double(x)), |sums|::twice(positive_index(x)))
+{
+}
+
+machine positive_previous_precision_eq(
+    pair: |sums|::PackedPair,
+    x: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(positive_index(|products|::previous(pair, x)), |sums|::twice(|nat|::mul(|products|::bound(pair), positive_index(x)))), |proof|::Identity::<|nat|::Nat>(|products|::precision(pair, positive_index(x)), |sums|::twice(|nat|::mul(|products|::bound(pair), positive_index(x))))
+{
+}
+
+// Apply regularity directly to opaque predecessor indices so `rat_within`
+// never unfolds nested `previous`/`previous_double` expressions.
+machine regular_within_one(
+    s: |cauchy|::Samples,
+    j_pred: |nat|::Nat,
+    m_pred: |nat|::Nat,
+    target: |nat|::Nat
+)
+    requires Regularity(s), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::one(), target), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::mul(|nat|::two(), target), positive_index(j_pred)), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::mul(|nat|::two(), target), positive_index(m_pred)), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(|rat|::rat_within(|cauchy|::sample(s, positive_index(j_pred)), |cauchy|::sample(s, positive_index(m_pred)), |nat|::one(), target), |nat|::Nat::Zero)
+{
+    let j: |nat|::Nat = positive_index(j_pred);
+    let m: |nat|::Nat = positive_index(m_pred);
+    regular_at(s, j_pred, m_pred);
+    |rat|::rat_within_one_of_double_ge(|cauchy|::sample(s, j), |cauchy|::sample(s, m), j, m, target);
+}
+
+// Reusable product-to-pivot helper: for any pair (a, b) with bound K and positive
+// target t, if 4*K*t <= m then |(a*b)_{2t} - a_m * b_m| <= 1/t.
+machine product_twice_to_pivot(
+    left: Regular,
+    right: Regular,
+    target_pred: |nat|::Nat,
+    m_pred: |nat|::Nat
+)
+    requires Positive(left.samples), Positive(right.samples), Regularity(left.samples), Regularity(right.samples), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::mul(|nat|::two(), |nat|::mul(|nat|::two(), |nat|::mul(|products|::bound(inputs(left, right)), positive_index(target_pred)))), positive_index(m_pred)), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(|rat|::rat_within(|cauchy|::sample(product_representative(left, right).samples, |sums|::twice(positive_index(target_pred))), |rat|::rat_mul(|cauchy|::sample(left.samples, positive_index(m_pred)), |cauchy|::sample(right.samples, positive_index(m_pred))), |nat|::one(), positive_index(target_pred)), |nat|::Nat::Zero)
+{
+    let t: |nat|::Nat = positive_index(target_pred);
+    let pair: |sums|::PackedPair = inputs(left, right);
+    let k: |nat|::Nat = |products|::bound(pair);
+    let two_t_pred: |nat|::Nat = |sums|::previous_double(target_pred);
+    let two_t: |nat|::Nat = |sums|::twice(t);
+    let p_pred: |nat|::Nat = |products|::previous(pair, two_t_pred);
+    let p_pos: |nat|::Nat = positive_index(p_pred);
+    let m: |nat|::Nat = positive_index(m_pred);
+    let fine: |nat|::Nat = |nat|::mul(|nat|::two(), |nat|::mul(k, t));
+    _ = |nat|::le_one_succ(target_pred);
+    _ = |nat|::le_one_succ(positive_index(|products|::largest(pair)));
+    _ = |nat|::le_one_succ(|nat|::one());
+    |nat_metric|::one_le_mul(k, t);
+    |nat_metric|::one_le_mul(|nat|::two(), |nat|::mul(k, t));
+    positive_previous_double_eq(target_pred);
+    positive_previous_precision_eq(pair, two_t_pred);
+    double_mul_twice_eq(k, t);
+    _ = |nat|::sub_self(|sums|::twice(|nat|::mul(k, two_t)));
+    _ = |nat_metric|::le_max_left(|products|::first_size(left.samples), |products|::first_size(right.samples));
+    _ = |nat_metric|::le_max_right(|products|::first_size(left.samples), |products|::first_size(right.samples));
+    |products|::bounded(left.samples, |products|::largest(pair), p_pred);
+    |products|::bounded(right.samples, |products|::largest(pair), m_pred);
+    regular_within_one(left.samples, p_pred, m_pred, fine);
+    regular_within_one(right.samples, p_pred, m_pred, fine);
+    |rat|::rat_within_mul_half(
+        |cauchy|::sample(left.samples, p_pos),
+        |cauchy|::sample(left.samples, m),
+        |cauchy|::sample(right.samples, p_pos),
+        |cauchy|::sample(right.samples, m),
+        k,
+        t
+    );
+}
+
+// Left-hand side of distributivity to pivot:
+// |a_{p1} * (b_{2p1} + c_{2p1}) - a_m * (b_m + c_m)| <= 2/n.
+machine mul_add_left_lhs_to_pivot(
+    left: |cauchy|::Samples,
+    middle: |cauchy|::Samples,
+    right: |cauchy|::Samples,
+    index: |nat|::Nat,
+    m_pred: |nat|::Nat
+)
+    requires Positive(left), Positive(middle), Positive(right), Regularity(left), Regularity(middle), Regularity(right), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::mul(|nat|::two(), |nat|::mul(|products|::bound(|sums|::PackedPair { left: left, right: |sums|::source(|sums|::added(|sums|::PackedPair { left: middle, right: right })) }), positive_index(index))), positive_index(m_pred)), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::mul(|nat|::two(), |nat|::mul(|nat|::two(), |nat|::mul(|products|::bound(|sums|::PackedPair { left: left, right: |sums|::source(|sums|::added(|sums|::PackedPair { left: middle, right: right })) }), positive_index(index)))), positive_index(m_pred)), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(|rat|::rat_within(|cauchy|::sample(|sums|::source(|products|::multiplied(|sums|::PackedPair { left: left, right: |sums|::source(|sums|::added(|sums|::PackedPair { left: middle, right: right })) })), positive_index(index)), |rat|::rat_mul(|cauchy|::sample(left, positive_index(m_pred)), |rat|::rat_add(|cauchy|::sample(middle, positive_index(m_pred)), |cauchy|::sample(right, positive_index(m_pred)))), |nat|::two(), positive_index(index)), |nat|::Nat::Zero)
+{
+    let n: |nat|::Nat = positive_index(index);
+    let pair_bc: |sums|::PackedPair = |sums|::PackedPair { left: middle, right: right };
+    let bc_samples: |cauchy|::Samples = |sums|::source(|sums|::added(pair_bc));
+    let pair: |sums|::PackedPair = |sums|::PackedPair { left: left, right: bc_samples };
+    let k1: |nat|::Nat = |products|::bound(pair);
+    let p1_pred: |nat|::Nat = |products|::previous(pair, index);
+    let p1_pos: |nat|::Nat = positive_index(p1_pred);
+    let two_p1_pred: |nat|::Nat = |sums|::previous_double(p1_pred);
+    let two_p1_pos: |nat|::Nat = positive_index(two_p1_pred);
+    let m: |nat|::Nat = positive_index(m_pred);
+    let a_p1: |rat|::Rat = |cauchy|::sample(left, p1_pos);
+    let a_m: |rat|::Rat = |cauchy|::sample(left, m);
+    let b_2p1: |rat|::Rat = |cauchy|::sample(middle, two_p1_pos);
+    let c_2p1: |rat|::Rat = |cauchy|::sample(right, two_p1_pos);
+    let b_m: |rat|::Rat = |cauchy|::sample(middle, m);
+    let c_m: |rat|::Rat = |cauchy|::sample(right, m);
+    let bc_p1: |rat|::Rat = |cauchy|::sample(bc_samples, p1_pos);
+    _ = |nat|::le_one_succ(index);
+    _ = |nat|::le_one_succ(positive_index(|products|::largest(pair)));
+    _ = |nat|::le_one_succ(|nat|::one());
+    |nat_metric|::one_le_mul(k1, n);
+    |nat_metric|::one_le_mul(|nat|::two(), |nat|::mul(k1, n));
+    positive_previous_precision_eq(pair, index);
+    positive_previous_double_eq(p1_pred);
+    _ = |nat|::sub_self(|sums|::twice(|nat|::mul(k1, n)));
+    _ = |nat|::sub_self(|sums|::twice(|sums|::twice(|nat|::mul(k1, n))));
+    _ = |nat_metric|::le_max_left(|products|::first_size(left), |products|::first_size(bc_samples));
+    _ = |nat_metric|::le_max_right(|products|::first_size(left), |products|::first_size(bc_samples));
+    |products|::bounded(left, |products|::largest(pair), m_pred);
+    sum_bounded(middle, right, |products|::largest(pair), p1_pred);
+    regular_within_one(left, p1_pred, m_pred, |nat|::mul(k1, n));
+    |rat|::rat_within_symmetric(a_p1, a_m, |nat|::one(), |nat|::mul(k1, n));
+    regular_within_one(middle, two_p1_pred, m_pred, |nat|::mul(|nat|::two(), |nat|::mul(k1, n)));
+    regular_within_one(right, two_p1_pred, m_pred, |nat|::mul(|nat|::two(), |nat|::mul(k1, n)));
+    |rat|::rat_within_add_halves(b_2p1, b_m, c_2p1, c_m, |nat|::mul(k1, n));
+    |rat|::rat_within_symmetric(bc_p1, |rat|::rat_add(b_m, c_m), |nat|::one(), |nat|::mul(k1, n));
+    |rat|::rat_within_mul_unit(a_m, a_p1, |rat|::rat_add(b_m, c_m), bc_p1, k1, n);
+    |rat|::rat_within_symmetric(|rat|::rat_mul(a_m, |rat|::rat_add(b_m, c_m)), |rat|::rat_mul(a_p1, bc_p1), |nat|::two(), n);
+}
+
+// Left distributivity of real multiplication over addition: a * (b + c) = a * b + a * c.
+machine mul_add_left_at(
+    left: Regular,
+    middle: Regular,
+    right: Regular,
+    index: |nat|::Nat
+)
+    requires Positive(left.samples), Positive(middle.samples), Positive(right.samples), Regularity(left.samples), Regularity(middle.samples), Regularity(right.samples)
+    ensures |proof|::Identity::<|nat|::Nat>(distance(product_representative(left, sum_representative(middle, right)), sum_representative(product_representative(left, middle), product_representative(left, right)), positive_index(index)), |nat|::Nat::Zero)
+{
+    let n: |nat|::Nat = positive_index(index);
+    let bc_samples: |cauchy|::Samples = |sums|::source(|sums|::added(inputs(middle, right)));
+    let ab_samples: |cauchy|::Samples = |sums|::source(|products|::multiplied(inputs(left, middle)));
+    let ac_samples: |cauchy|::Samples = |sums|::source(|products|::multiplied(inputs(left, right)));
+    let pair_a_bc: |sums|::PackedPair = |sums|::PackedPair { left: left.samples, right: bc_samples };
+    let pair_a_b: |sums|::PackedPair = inputs(left, middle);
+    let pair_a_c: |sums|::PackedPair = inputs(left, right);
+    let k1: |nat|::Nat = |products|::bound(pair_a_bc);
+    let k2: |nat|::Nat = |products|::bound(pair_a_b);
+    let k3: |nat|::Nat = |products|::bound(pair_a_c);
+    let total_k: |nat|::Nat = |nat|::add(k1, |nat|::add(k2, k3));
+    let total_k_pred: |nat|::Nat = |nat|::add(positive_index(|products|::largest(pair_a_bc)), |nat|::add(k2, k3));
+    let m_inner_pred: |nat|::Nat = |nat|::add(index, |nat|::mul(total_k_pred, n));
+    let m_mid_pred: |nat|::Nat = |sums|::previous_double(m_inner_pred);
+    let m_pred: |nat|::Nat = |sums|::previous_double(m_mid_pred);
+    let m: |nat|::Nat = positive_index(m_pred);
+    let a_m: |rat|::Rat = |cauchy|::sample(left.samples, m);
+    let b_m: |rat|::Rat = |cauchy|::sample(middle.samples, m);
+    let c_m: |rat|::Rat = |cauchy|::sample(right.samples, m);
+    let pivot_left: |rat|::Rat = |rat|::rat_mul(a_m, |rat|::rat_add(b_m, c_m));
+    let pivot_right: |rat|::Rat = |rat|::rat_add(|rat|::rat_mul(a_m, b_m), |rat|::rat_mul(a_m, c_m));
+    let lhs_sample: |rat|::Rat = |cauchy|::sample(|sums|::source(|products|::multiplied(pair_a_bc)), n);
+    let rhs_sample: |rat|::Rat = |rat|::rat_add(|cauchy|::sample(ab_samples, |sums|::twice(n)), |cauchy|::sample(ac_samples, |sums|::twice(n)));
+    positive_at(left.samples, m);
+    positive_at(middle.samples, m);
+    positive_at(right.samples, m);
+    |nat_metric|::one_le_mul(b_m.den, c_m.den);
+    |nat_metric|::one_le_mul(a_m.den, |nat|::mul(b_m.den, c_m.den));
+    |nat_metric|::one_le_mul(a_m.den, b_m.den);
+    |nat_metric|::one_le_mul(a_m.den, c_m.den);
+    |nat_metric|::one_le_mul(|nat|::mul(a_m.den, b_m.den), |nat|::mul(a_m.den, c_m.den));
+    positive_previous_double_eq(m_inner_pred);
+    positive_previous_double_eq(m_mid_pred);
+    le_add_three_parts(k1, k2, k3);
+    le_mul_quad_bounds(k1, total_k, n);
+    le_mul_quad_bounds(k2, total_k, n);
+    le_mul_quad_bounds(k3, total_k, n);
+    mul_add_left_lhs_to_pivot(left.samples, middle.samples, right.samples, index, m_pred);
+    |rat|::rat_within_mul_add_left(a_m, b_m, c_m, n);
+    |rat|::rat_within_of_zero_gap_right(lhs_sample, pivot_left, pivot_right, |nat|::two(), n);
+    product_twice_to_pivot(left, middle, index, m_pred);
+    product_twice_to_pivot(left, right, index, m_pred);
+    |rat|::rat_within_add_ones(
+        |cauchy|::sample(ab_samples, |sums|::twice(n)),
+        |rat|::rat_mul(a_m, b_m),
+        |cauchy|::sample(ac_samples, |sums|::twice(n)),
+        |rat|::rat_mul(a_m, c_m),
+        n
+    );
+    |rat|::rat_within_symmetric(rhs_sample, pivot_right, |nat|::two(), n);
+    |rat|::rat_within_two_plus_two(lhs_sample, pivot_right, rhs_sample, n);
+}
+
+machine mul_add_left_converges(
+    left: Regular,
+    middle: Regular,
+    right: Regular,
+    index: |nat|::Nat
+)
+    ensures converges(product_representative(left, sum_representative(middle, right)), sum_representative(product_representative(left, middle), product_representative(left, right)))
+{
+    mul_add_left_at(left, middle, right, index);
+}
+
+public machine mul_add_left_classes(
+    left: Regular,
+    middle: Regular,
+    right: Regular
+)
+    ensures |proof|::Identity::<Real>(product_representative(left, sum_representative(middle, right)) as Real, sum_representative(product_representative(left, middle), product_representative(left, right)) as Real)
+{
+    mul_add_left_converges(left, middle, right, |nat|::zero());
+    same_class(
+        product_representative(left, sum_representative(middle, right)),
+        sum_representative(product_representative(left, middle), product_representative(left, right))
+    );
+}
+
+public machine mul_add_left(
+    left: Real,
+    middle: Real,
+    right: Real
+)
+    ensures |proof|::Identity::<Real>(multiply(left, add(middle, right)), add(multiply(left, middle), multiply(left, right)))
+{
+    Quotient::induct::<mul_add_left_classes>(left, middle, right);
+}
+
+public machine mul_add_right(
+    left: Real,
+    middle: Real,
+    right: Real
+)
+    ensures |proof|::Identity::<Real>(multiply(add(left, middle), right), add(multiply(left, right), multiply(middle, right)))
+{
+    mul_comm(add(left, middle), right);
+    mul_add_left(right, left, middle);
+    mul_comm(right, left);
+    mul_comm(right, middle);
+}
+
+// Left-nested triple product to pivot: |((a*b)*c)_n - ((a_m*b_m)*c_m)| <= 2/n.
+machine mul_assoc_lhs_to_pivot(
+    left: |cauchy|::Samples,
+    middle: |cauchy|::Samples,
+    right: |cauchy|::Samples,
+    index: |nat|::Nat,
+    m_pred: |nat|::Nat
+)
+    requires Positive(left), Positive(middle), Positive(right), Regularity(left), Regularity(middle), Regularity(right), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::mul(|nat|::two(), |nat|::mul(|products|::bound(|sums|::PackedPair { left: |sums|::source(|products|::multiplied(|sums|::PackedPair { left: left, right: middle })), right: right }), positive_index(index))), positive_index(m_pred)), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::mul(|nat|::two(), |nat|::mul(|nat|::two(), |nat|::mul(|nat|::mul(|products|::bound(|sums|::PackedPair { left: left, right: middle }), |products|::bound(|sums|::PackedPair { left: |sums|::source(|products|::multiplied(|sums|::PackedPair { left: left, right: middle })), right: right })), positive_index(index)))), positive_index(m_pred)), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(|rat|::rat_within(|cauchy|::sample(|sums|::source(|products|::multiplied(|sums|::PackedPair { left: |sums|::source(|products|::multiplied(|sums|::PackedPair { left: left, right: middle })), right: right })), positive_index(index)), |rat|::rat_mul(|rat|::rat_mul(|cauchy|::sample(left, positive_index(m_pred)), |cauchy|::sample(middle, positive_index(m_pred))), |cauchy|::sample(right, positive_index(m_pred))), |nat|::two(), positive_index(index)), |nat|::Nat::Zero)
+{
+    let n: |nat|::Nat = positive_index(index);
+    let pair_ab: |sums|::PackedPair = |sums|::PackedPair { left: left, right: middle };
+    let ab_samples: |cauchy|::Samples = |sums|::source(|products|::multiplied(pair_ab));
+    let pair_ab_c: |sums|::PackedPair = |sums|::PackedPair { left: ab_samples, right: right };
+    let k1: |nat|::Nat = |products|::bound(pair_ab_c);
+    let k2: |nat|::Nat = |products|::bound(pair_ab);
+    let p1_pred: |nat|::Nat = |products|::previous(pair_ab_c, index);
+    let p1_pos: |nat|::Nat = positive_index(p1_pred);
+    let q1_pred: |nat|::Nat = |products|::previous(pair_ab, p1_pred);
+    let q1_pos: |nat|::Nat = positive_index(q1_pred);
+    let m: |nat|::Nat = positive_index(m_pred);
+    let a_q1: |rat|::Rat = |cauchy|::sample(left, q1_pos);
+    let b_q1: |rat|::Rat = |cauchy|::sample(middle, q1_pos);
+    let a_m: |rat|::Rat = |cauchy|::sample(left, m);
+    let b_m: |rat|::Rat = |cauchy|::sample(middle, m);
+    let c_p1: |rat|::Rat = |cauchy|::sample(right, p1_pos);
+    let c_m: |rat|::Rat = |cauchy|::sample(right, m);
+    let ab_p1: |rat|::Rat = |cauchy|::sample(ab_samples, p1_pos);
+    _ = |nat|::le_one_succ(index);
+    _ = |nat|::le_one_succ(positive_index(|products|::largest(pair_ab_c)));
+    _ = |nat|::le_one_succ(positive_index(|products|::largest(pair_ab)));
+    _ = |nat|::le_one_succ(|nat|::one());
+    |nat_metric|::one_le_mul(k1, n);
+    |nat_metric|::one_le_mul(k2, |nat|::mul(k1, n));
+    |nat_metric|::one_le_mul(|nat|::two(), |nat|::mul(k2, |nat|::mul(k1, n)));
+    positive_previous_precision_eq(pair_ab_c, index);
+    positive_previous_precision_eq(pair_ab, p1_pred);
+    double_nested_precision_eq(k2, k1, n);
+    _ = |nat|::sub_self(|sums|::twice(|nat|::mul(k1, n)));
+    _ = |nat|::sub_self(|sums|::twice(|nat|::mul(k2, |sums|::twice(|nat|::mul(k1, n)))));
+    _ = |nat_metric|::le_max_left(|products|::first_size(left), |products|::first_size(middle));
+    _ = |nat_metric|::le_max_right(|products|::first_size(left), |products|::first_size(middle));
+    |products|::bounded(left, |products|::largest(pair_ab), q1_pred);
+    |products|::bounded(middle, |products|::largest(pair_ab), m_pred);
+    _ = |nat_metric|::le_max_left(|products|::first_size(ab_samples), |products|::first_size(right));
+    _ = |nat_metric|::le_max_right(|products|::first_size(ab_samples), |products|::first_size(right));
+    product_bounded(left, middle, |products|::largest(pair_ab_c), p1_pred);
+    |products|::bounded(right, |products|::largest(pair_ab_c), m_pred);
+    regular_within_one(left, q1_pred, m_pred, |nat|::mul(|nat|::two(), |nat|::mul(k2, |nat|::mul(k1, n))));
+    regular_within_one(middle, q1_pred, m_pred, |nat|::mul(|nat|::two(), |nat|::mul(k2, |nat|::mul(k1, n))));
+    |rat|::rat_within_mul_half(a_q1, a_m, b_q1, b_m, k2, |nat|::mul(k1, n));
+    regular_within_one(right, p1_pred, m_pred, |nat|::mul(k1, n));
+    |rat|::rat_within_mul_unit(ab_p1, |rat|::rat_mul(a_m, b_m), c_p1, c_m, k1, n);
+}
+
+// Right-nested triple product to pivot: |(a_m*(b_m*c_m)) - (a*(b*c))_n| <= 2/n.
+machine mul_assoc_rhs_to_pivot(
+    left: |cauchy|::Samples,
+    middle: |cauchy|::Samples,
+    right: |cauchy|::Samples,
+    index: |nat|::Nat,
+    m_pred: |nat|::Nat
+)
+    requires Positive(left), Positive(middle), Positive(right), Regularity(left), Regularity(middle), Regularity(right), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::mul(|nat|::two(), |nat|::mul(|products|::bound(|sums|::PackedPair { left: left, right: |sums|::source(|products|::multiplied(|sums|::PackedPair { left: middle, right: right })) }), positive_index(index))), positive_index(m_pred)), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::mul(|nat|::two(), |nat|::mul(|nat|::two(), |nat|::mul(|nat|::mul(|products|::bound(|sums|::PackedPair { left: middle, right: right }), |products|::bound(|sums|::PackedPair { left: left, right: |sums|::source(|products|::multiplied(|sums|::PackedPair { left: middle, right: right })) })), positive_index(index)))), positive_index(m_pred)), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(|rat|::rat_within(|rat|::rat_mul(|cauchy|::sample(left, positive_index(m_pred)), |rat|::rat_mul(|cauchy|::sample(middle, positive_index(m_pred)), |cauchy|::sample(right, positive_index(m_pred)))), |cauchy|::sample(|sums|::source(|products|::multiplied(|sums|::PackedPair { left: left, right: |sums|::source(|products|::multiplied(|sums|::PackedPair { left: middle, right: right })) })), positive_index(index)), |nat|::two(), positive_index(index)), |nat|::Nat::Zero)
+{
+    let n: |nat|::Nat = positive_index(index);
+    let pair_bc: |sums|::PackedPair = |sums|::PackedPair { left: middle, right: right };
+    let bc_samples: |cauchy|::Samples = |sums|::source(|products|::multiplied(pair_bc));
+    let pair_a_bc: |sums|::PackedPair = |sums|::PackedPair { left: left, right: bc_samples };
+    let k3: |nat|::Nat = |products|::bound(pair_a_bc);
+    let k4: |nat|::Nat = |products|::bound(pair_bc);
+    let p3_pred: |nat|::Nat = |products|::previous(pair_a_bc, index);
+    let p3_pos: |nat|::Nat = positive_index(p3_pred);
+    let q3_pred: |nat|::Nat = |products|::previous(pair_bc, p3_pred);
+    let q3_pos: |nat|::Nat = positive_index(q3_pred);
+    let m: |nat|::Nat = positive_index(m_pred);
+    let a_p3: |rat|::Rat = |cauchy|::sample(left, p3_pos);
+    let a_m: |rat|::Rat = |cauchy|::sample(left, m);
+    let b_q3: |rat|::Rat = |cauchy|::sample(middle, q3_pos);
+    let c_q3: |rat|::Rat = |cauchy|::sample(right, q3_pos);
+    let b_m: |rat|::Rat = |cauchy|::sample(middle, m);
+    let c_m: |rat|::Rat = |cauchy|::sample(right, m);
+    let bc_p3: |rat|::Rat = |cauchy|::sample(bc_samples, p3_pos);
+    _ = |nat|::le_one_succ(index);
+    _ = |nat|::le_one_succ(positive_index(|products|::largest(pair_a_bc)));
+    _ = |nat|::le_one_succ(positive_index(|products|::largest(pair_bc)));
+    _ = |nat|::le_one_succ(|nat|::one());
+    |nat_metric|::one_le_mul(k3, n);
+    |nat_metric|::one_le_mul(k4, |nat|::mul(k3, n));
+    |nat_metric|::one_le_mul(|nat|::two(), |nat|::mul(k4, |nat|::mul(k3, n)));
+    positive_previous_precision_eq(pair_a_bc, index);
+    positive_previous_precision_eq(pair_bc, p3_pred);
+    double_nested_precision_eq(k4, k3, n);
+    _ = |nat|::sub_self(|sums|::twice(|nat|::mul(k3, n)));
+    _ = |nat|::sub_self(|sums|::twice(|nat|::mul(k4, |sums|::twice(|nat|::mul(k3, n)))));
+    _ = |nat_metric|::le_max_left(|products|::first_size(middle), |products|::first_size(right));
+    _ = |nat_metric|::le_max_right(|products|::first_size(middle), |products|::first_size(right));
+    |products|::bounded(middle, |products|::largest(pair_bc), q3_pred);
+    |products|::bounded(right, |products|::largest(pair_bc), m_pred);
+    _ = |nat_metric|::le_max_left(|products|::first_size(left), |products|::first_size(bc_samples));
+    _ = |nat_metric|::le_max_right(|products|::first_size(left), |products|::first_size(bc_samples));
+    |products|::bounded(left, |products|::largest(pair_a_bc), m_pred);
+    product_bounded(middle, right, |products|::largest(pair_a_bc), p3_pred);
+    regular_within_one(middle, q3_pred, m_pred, |nat|::mul(|nat|::two(), |nat|::mul(k4, |nat|::mul(k3, n))));
+    regular_within_one(right, q3_pred, m_pred, |nat|::mul(|nat|::two(), |nat|::mul(k4, |nat|::mul(k3, n))));
+    |rat|::rat_within_mul_half(b_q3, b_m, c_q3, c_m, k4, |nat|::mul(k3, n));
+    |rat|::rat_within_symmetric(bc_p3, |rat|::rat_mul(b_m, c_m), |nat|::one(), |nat|::mul(k3, n));
+    regular_within_one(left, p3_pred, m_pred, |nat|::mul(k3, n));
+    |rat|::rat_within_symmetric(a_p3, a_m, |nat|::one(), |nat|::mul(k3, n));
+    |rat|::rat_within_mul_unit(a_m, a_p3, |rat|::rat_mul(b_m, c_m), bc_p3, k3, n);
+}
+
+// Associativity of real multiplication: (a * b) * c = a * (b * c).
+machine mul_assoc_at(
+    left: Regular,
+    middle: Regular,
+    right: Regular,
+    index: |nat|::Nat
+)
+    requires Positive(left.samples), Positive(middle.samples), Positive(right.samples), Regularity(left.samples), Regularity(middle.samples), Regularity(right.samples)
+    ensures |proof|::Identity::<|nat|::Nat>(distance(product_representative(product_representative(left, middle), right), product_representative(left, product_representative(middle, right)), positive_index(index)), |nat|::Nat::Zero)
+{
+    let n: |nat|::Nat = positive_index(index);
+    let pair_ab: |sums|::PackedPair = inputs(left, middle);
+    let ab_samples: |cauchy|::Samples = |sums|::source(|products|::multiplied(pair_ab));
+    let pair_ab_c: |sums|::PackedPair = |sums|::PackedPair { left: ab_samples, right: right.samples };
+    let pair_bc: |sums|::PackedPair = inputs(middle, right);
+    let bc_samples: |cauchy|::Samples = |sums|::source(|products|::multiplied(pair_bc));
+    let pair_a_bc: |sums|::PackedPair = |sums|::PackedPair { left: left.samples, right: bc_samples };
+    let k1: |nat|::Nat = |products|::bound(pair_ab_c);
+    let k2: |nat|::Nat = |products|::bound(pair_ab);
+    let k3: |nat|::Nat = |products|::bound(pair_a_bc);
+    let k4: |nat|::Nat = |products|::bound(pair_bc);
+    let k2_k1: |nat|::Nat = |nat|::mul(k2, k1);
+    let k4_k3: |nat|::Nat = |nat|::mul(k4, k3);
+    let total_k: |nat|::Nat = |nat|::add(k2_k1, k4_k3);
+    let k2_k1_pred: |nat|::Nat = |nat|::add(positive_index(|products|::largest(pair_ab_c)), |nat|::mul(positive_index(|products|::largest(pair_ab)), k1));
+    let total_k_pred: |nat|::Nat = |nat|::add(k2_k1_pred, k4_k3);
+    let m_inner_pred: |nat|::Nat = |nat|::add(index, |nat|::mul(total_k_pred, n));
+    let m_mid_pred: |nat|::Nat = |sums|::previous_double(m_inner_pred);
+    let m_pred: |nat|::Nat = |sums|::previous_double(m_mid_pred);
+    let m: |nat|::Nat = positive_index(m_pred);
+    let a_m: |rat|::Rat = |cauchy|::sample(left.samples, m);
+    let b_m: |rat|::Rat = |cauchy|::sample(middle.samples, m);
+    let c_m: |rat|::Rat = |cauchy|::sample(right.samples, m);
+    let pivot_left: |rat|::Rat = |rat|::rat_mul(|rat|::rat_mul(a_m, b_m), c_m);
+    let pivot_right: |rat|::Rat = |rat|::rat_mul(a_m, |rat|::rat_mul(b_m, c_m));
+    let lhs_sample: |rat|::Rat = |cauchy|::sample(|sums|::source(|products|::multiplied(pair_ab_c)), n);
+    let rhs_sample: |rat|::Rat = |cauchy|::sample(|sums|::source(|products|::multiplied(pair_a_bc)), n);
+    positive_at(left.samples, m);
+    positive_at(middle.samples, m);
+    positive_at(right.samples, m);
+    |nat_metric|::one_le_mul(b_m.den, c_m.den);
+    |nat_metric|::one_le_mul(a_m.den, |nat|::mul(b_m.den, c_m.den));
+    _ = |nat|::le_one_succ(positive_index(|products|::largest(pair_ab)));
+    _ = |nat|::le_one_succ(positive_index(|products|::largest(pair_bc)));
+    positive_previous_double_eq(m_inner_pred);
+    positive_previous_double_eq(m_mid_pred);
+    le_mul_pair_parts(k2, k1, k4_k3);
+    le_mul_quad_bounds(k1, total_k, n);
+    le_mul_quad_bounds(k2_k1, total_k, n);
+    le_mul_pair_parts(k4, k3, k2_k1);
+    |nat|::add_comm(k4_k3, k2_k1);
+    le_mul_quad_bounds(k3, total_k, n);
+    le_mul_quad_bounds(k4_k3, total_k, n);
+    mul_assoc_lhs_to_pivot(left.samples, middle.samples, right.samples, index, m_pred);
+    |rat|::rat_mul_assoc(a_m, b_m, c_m);
+    |rat|::rat_within_congr_right(lhs_sample, pivot_right, pivot_left, |nat|::two(), n);
+    mul_assoc_rhs_to_pivot(left.samples, middle.samples, right.samples, index, m_pred);
+    |rat|::rat_within_two_plus_two(lhs_sample, pivot_right, rhs_sample, n);
+}
+
+machine mul_assoc_converges(
+    left: Regular,
+    middle: Regular,
+    right: Regular,
+    index: |nat|::Nat
+)
+    ensures converges(product_representative(product_representative(left, middle), right), product_representative(left, product_representative(middle, right)))
+{
+    mul_assoc_at(left, middle, right, index);
+}
+
+public machine mul_assoc_classes(
+    left: Regular,
+    middle: Regular,
+    right: Regular
+)
+    ensures |proof|::Identity::<Real>(product_representative(product_representative(left, middle), right) as Real, product_representative(left, product_representative(middle, right)) as Real)
+{
+    mul_assoc_converges(left, middle, right, |nat|::zero());
+    same_class(product_representative(product_representative(left, middle), right), product_representative(left, product_representative(middle, right)));
+}
+
+public machine mul_assoc(
+    left: Real,
+    middle: Real,
+    right: Real
+)
+    ensures |proof|::Identity::<Real>(multiply(multiply(left, middle), right), multiply(left, multiply(middle, right)))
+{
+    Quotient::induct::<mul_assoc_classes>(left, middle, right);
+}

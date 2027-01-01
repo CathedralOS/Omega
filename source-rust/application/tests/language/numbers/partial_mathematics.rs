@@ -6549,6 +6549,64 @@ public machine bad_negate_one()
 }
 
 #[test]
+fn real_distributivity_and_mul_assoc_and_refusals() {
+    const PASS: &str = r#"use {omega}/language/core/math/real.omg as real;
+use {omega}/language/core/proof/foundation.omg as proof;
+
+public machine check_mul_add_left(left: |real|::Real, middle: |real|::Real, right: |real|::Real)
+    ensures |proof|::Identity::<|real|::Real>(
+        |real|::multiply(left, |real|::add(middle, right)),
+        |real|::add(|real|::multiply(left, middle), |real|::multiply(left, right))
+    )
+{
+    |real|::mul_add_left(left, middle, right);
+}
+
+public machine check_mul_add_right(left: |real|::Real, middle: |real|::Real, right: |real|::Real)
+    ensures |proof|::Identity::<|real|::Real>(
+        |real|::multiply(|real|::add(left, middle), right),
+        |real|::add(|real|::multiply(left, right), |real|::multiply(middle, right))
+    )
+{
+    |real|::mul_add_right(left, middle, right);
+}
+
+public machine check_mul_assoc(left: |real|::Real, middle: |real|::Real, right: |real|::Real)
+    ensures |proof|::Identity::<|real|::Real>(
+        |real|::multiply(|real|::multiply(left, middle), right),
+        |real|::multiply(left, |real|::multiply(middle, right))
+    )
+{
+    |real|::mul_assoc(left, middle, right);
+}
+"#;
+    let (output, report) = invoke(PASS, &["--check", "--verify"]);
+    assert!(
+        output.status.success(),
+        "Real distributivity and multiplicative associativity must verify: {report}"
+    );
+
+    const BAD_DISTRIBUTIVITY: &str = r#"use {omega}/language/core/math/real.omg as real;
+use {omega}/language/core/proof/foundation.omg as proof;
+
+public machine bad_mul_add_left(left: |real|::Real, middle: |real|::Real, right: |real|::Real)
+    ensures |proof|::Identity::<|real|::Real>(
+        |real|::multiply(left, |real|::add(middle, right)),
+        |real|::add(|real|::multiply(left, middle), right)
+    )
+{
+    |real|::mul_add_left(left, middle, right);
+}
+"#;
+    let (output, report) = invoke(BAD_DISTRIBUTIVITY, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "false Real distributivity identity a*(b+c) == a*b + c must fail closed: {report}"
+    );
+}
+
+#[test]
 fn quotient_wrapper_congruence_and_complex_real_laws_and_refusals() {
     const PASS: &str = r#"use {omega}/language/core/math/real.omg as real;
 use {omega}/language/core/proof/foundation.omg as proof;
