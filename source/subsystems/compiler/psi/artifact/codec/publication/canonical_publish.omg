@@ -1987,6 +1987,8 @@ public data CanonicalPublishInput<'storage> {
     ops: @'storage mutable [|scalar|::ScalarOperation];
     arg_count: u64;
     args: @'storage mutable [u64];
+    mathematics_start: u64;
+    mathematics_length: u64;
     name_len: u64;
     name_pool: @'storage mutable [u8];
     layouts: |target_records|::Layouts<'storage>;
@@ -2381,6 +2383,8 @@ public machine reset_publish_input(
     input.op_count = 0u64;
     input.arg_count = 0u64;
     input.name_len = 0u64;
+    input.mathematics_start = 0;
+    input.mathematics_length = 0;
     input.layouts.count = 0;
     input.layouts.target_count = 0;
     input.layouts.field_count = 0;
@@ -6756,7 +6760,8 @@ machine encode_publication(
 ) -> CanonicalPublishResult {
     let fail: CanonicalPublishResult = CanonicalPublishResult { .. };
     let header_length: u64 = |envelope|::ENVELOPE_HEADER_BYTES_NO_DEBUG;
-    let outcome: CanonicalPublishResult = match !prepared || rows.length != input.candidate_count || edges.length < rows.length || output_bytes.length < header_length {
+    let outcome: CanonicalPublishResult = match input.name_len > input.name_pool.length || input.mathematics_start > input.name_len || input.mathematics_length > input.name_len - input.mathematics_start
+            || !prepared || rows.length != input.candidate_count || edges.length < rows.length || output_bytes.length < header_length {
         true -> fail,
         false -> {
             // Calling signatures come from the published bindings. The other
@@ -6869,10 +6874,11 @@ machine encode_publication(
                                                     match pub_enc.status != |envelope|::ENV_OK || pub_enc.written > scratch.pub_bytes.length {
                                                         true -> fail,
                                                         false -> {
-                                                            let art: |envelope|::EnvelopeEncodeResult = |envelope|::envelope_seal_no_debug(
+                                                            let art: |envelope|::EnvelopeEncodeResult = |envelope|::envelope_seal_no_debug_with_math_exports(
                                                                 semantic_byte_length,
                                                                 @opt_enc.bytes[0u64..opt_enc.len],
                                                                 @scratch.pub_bytes[0u64..pub_enc.written],
+                                                                @input.name_pool[input.mathematics_start..input.mathematics_start + input.mathematics_length],
                                                                 output_bytes
                                                             );
                                                             match art.status == |envelope|::ENV_OK {

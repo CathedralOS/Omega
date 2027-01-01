@@ -1,3 +1,15 @@
+use mathematical_exports_verify.omg as math_receiver;
+use {psi_artifact_wire}/codecs/named_mathematical_exports/named_mathematical_exports.omg as exports;
+use {psi_mathematical_term_arena}/declarations/assumptions.omg;
+use {psi_mathematical_term_arena}/core/syntax.omg;
+use {psi_mathematical_term_arena}/declarations/inductive_rules.omg;
+use {psi_mathematical_term_arena}/core/levels.omg;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg;
+use {psi_mathematical_term_arena}/reduction/remap_memo.omg;
+use {psi_mathematical_term_arena}/reduction/structural_equality.omg;
+use {psi_mathematical_kernel}/typing/inferred_types.omg;
+use {psi_mathematical_kernel}/typing/delta_congruence.omg;
+use {psi_mathematical_kernel}/typing/typing_and_conversion.omg;
 // Positive and negative twin tests for `PSIDBG\0\0` verification and the
 // unified V2-1..V2-4 stage verifiers wired into `psi/verify`.
 
@@ -738,17 +750,6 @@ public machine test_named_mathematical_exports_verification_twins()
     let expected_two_row: [u8; 1] = [10u8];
     let expected_empty_row: [u8; 1] = [21u8];
 
-    // Positive 1: Valid `PSIMEX\0\0` section passes full parse + receiver verification.
-    let ok_res: |artifact_envelope|::MathExportVerifyResult = |artifact_envelope|::verify_named_mathematical_exports_section(
-        @valid_psimex[..],
-        "m",
-        "t",
-        0u32,
-        @expected_two_row[..],
-        false
-    );
-    require_true(ok_res.status == |artifact_envelope|::MATH_EXPORT_OK && ok_res.declaration_count == 1u32 && ok_res.root_declaration_index == 0u32);
-
     // Positive 2: End-to-end `PSIART\0\0` v5 envelope with `PSIMEX\0\0` passes `verify_named_mathematical_exports_from_bytes`.
     let dummy_sem: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
     let dummy_opt: [u8; 4] = [5u8, 6u8, 7u8, 8u8];
@@ -767,14 +768,89 @@ public machine test_named_mathematical_exports_verification_twins()
     );
     require_true(enc_ok.status == |artifact_envelope|::ENV_OK && enc_ok.written <= 256u64);
     let limits: |closed_module|::PsiLoadLimits = |closed_module|::default_load_limits();
+    mutable buffer_terms: [|terms_and_whnf|::TermNode; 32];
+    mutable buffer_levels: [|levels|::LevelNode; 32];
+    mutable buffer_decls: [|terms_and_whnf|::Declaration; 32];
+    mutable buffer_entries: [|terms_and_whnf|::SignatureEntry; 32];
+    mutable buffer_summaries: [|terms_and_whnf|::TermSummary; 32];
+    mutable buffer_intern: [|syntax|::Slot; 32];
+    mutable buffer_members: [|inductive_rules|::Member; 32];
+    mutable buffer_constructors: [|inductive_rules|::Constructor; 32];
+    mutable buffer_storage: [u32; 32];
+    mutable buffer_recursive: [|inductive_rules|::RecursiveField; 32];
+    mutable buffer_arguments: [u32; 32];
+    mutable buffer_seen: [bool8; 32];
+    mutable buffer_pending: [u32; 32];
+    mutable buffer_context: [u32; 32];
+    mutable buffer_types: [|inferred_types|::Slot; 32];
+    mutable buffer_frames: [|typing_and_conversion|::JudgmentFrame; 32];
+    mutable buffer_applications: [|delta_congruence|::Application; 32];
+    mutable buffer_visits: [|structural_equality|::PairVisit; 32];
+    mutable buffer_slots: [|remap_memo|::RemapSlot; 32];
+    mutable buffer_work: [|terms_and_whnf|::RemapFrame; 32];
+    mutable buffer_reduction: [u32; 32];
+    mutable buffer_level_visits: [|levels|::LevelVisit; 32];
+    mutable buffer_params: [|levels|::NormalParameter; 32];
+    mutable buffer_seen_terms: [u64; 32];
+    mutable buffer_seen_declarations: [u64; 32];
+    mutable buffer_roots: [|assumptions|::Root; 32];
+    mutable buffer_closure: [u32; 32];
+    mutable buffer_stored: [u32; 32];
+    mutable buffer_table: [|exports|::NamedMathematicalAssumption; 32];
+    mutable buffer_stack: [u32; 32];
+    mutable arena: |math_receiver|::Workspace = |math_receiver|::Workspace {
+        terms: @mutable buffer_terms[..],
+        levels: @mutable buffer_levels[..],
+        decls: @mutable buffer_decls[..],
+        entries: @mutable buffer_entries[..],
+        summaries: @mutable buffer_summaries[..],
+        intern: @mutable buffer_intern[..],
+        members: @mutable buffer_members[..],
+        constructors: @mutable buffer_constructors[..],
+        storage: @mutable buffer_storage[..],
+        recursive: @mutable buffer_recursive[..],
+        arguments: @mutable buffer_arguments[..],
+        seen: @mutable buffer_seen[..],
+        pending: @mutable buffer_pending[..],
+        context: @mutable buffer_context[..],
+        types: @mutable buffer_types[..],
+        frames: @mutable buffer_frames[..],
+        applications: @mutable buffer_applications[..],
+        visits: @mutable buffer_visits[..],
+        slots: @mutable buffer_slots[..],
+        work: @mutable buffer_work[..],
+        reduction: @mutable buffer_reduction[..],
+        level_visits: @mutable buffer_level_visits[..],
+        params: @mutable buffer_params[..],
+        seen_terms: @mutable buffer_seen_terms[..],
+        seen_declarations: @mutable buffer_seen_declarations[..],
+        roots: @mutable buffer_roots[..],
+        closure: @mutable buffer_closure[..],
+        stored: @mutable buffer_stored[..],
+        table: @mutable buffer_table[..],
+        stack: @mutable buffer_stack[..]
+    };
+    mutable grants: [|exports|::NamedMathematicalAssumption; 0];
+    mutable wanted: |math_receiver|::Expected = |math_receiver|::Expected {
+        package_identity: @empty_slice[..],
+        module_path: "m",
+        canonical_name: "t",
+        level_arity: 0,
+        statement: @expected_two_row[..],
+        grant_pool: @empty_slice[..],
+        grants: @grants[..]
+    };
+    let budget: |terms_and_whnf|::Budget = |terms_and_whnf|::budget_default();
+    require_true(|math_receiver|::verify_section(@valid_psimex[..], @wanted, @mutable arena, |terms_and_whnf|::Budget { remaining_steps: 0 }).status != 0);
+    mutable bad: [u8; 93] = valid_psimex;
+    bad[15] = 21;
+    require_true(|math_receiver|::verify_section(@bad[..], @wanted, @mutable arena, budget).status == |math_receiver|::KERNEL_REJECTED);
     let from_art: |artifact_envelope|::MathExportVerifyResult = |verify|::verify_named_mathematical_exports_from_bytes(
         @art_buf[0u64..enc_ok.written],
         limits,
-        "m",
-        "t",
-        0u32,
-        @expected_two_row[..],
-        false
+        @wanted,
+        @mutable arena,
+        budget
     );
     require_true(from_art.status == |artifact_envelope|::MATH_EXPORT_OK && from_art.declaration_count == 1u32);
 
@@ -793,45 +869,27 @@ public machine test_named_mathematical_exports_verification_twins()
     let missing_sec: |artifact_envelope|::MathExportVerifyResult = |verify|::verify_named_mathematical_exports_from_bytes(
         @no_math_buf[0u64..enc_no_math.written],
         limits,
-        "m",
-        "t",
-        0u32,
-        @expected_two_row[..],
-        false
+        @wanted,
+        @mutable arena,
+        budget
     );
     require_true(missing_sec.status == |artifact_envelope|::MATH_EXPORT_MISSING_SECTION);
 
     // Negative 2: Wrong expected statement fails closed with `MATH_EXPORT_STATEMENT_MISMATCH`.
-    let bad_stmt: |artifact_envelope|::MathExportVerifyResult = |artifact_envelope|::verify_named_mathematical_exports_section(
-        @valid_psimex[..],
-        "m",
-        "t",
-        0u32,
-        @expected_empty_row[..],
-        false
-    );
+    wanted.statement = @expected_empty_row[..];
+    let bad_stmt: |artifact_envelope|::MathExportVerifyResult = |math_receiver|::verify_section(@valid_psimex[..], @wanted, @mutable arena, budget);
     require_true(bad_stmt.status == |artifact_envelope|::MATH_EXPORT_STATEMENT_MISMATCH);
 
     // Negative 3: Wrong level arity fails closed with `MATH_EXPORT_LEVEL_ARITY_MISMATCH`.
-    let bad_arity: |artifact_envelope|::MathExportVerifyResult = |artifact_envelope|::verify_named_mathematical_exports_section(
-        @valid_psimex[..],
-        "m",
-        "t",
-        1u32,
-        @expected_two_row[..],
-        false
-    );
+    wanted.statement = @expected_two_row[..];
+    wanted.level_arity = 1;
+    let bad_arity: |artifact_envelope|::MathExportVerifyResult = |math_receiver|::verify_section(@valid_psimex[..], @wanted, @mutable arena, budget);
     require_true(bad_arity.status == |artifact_envelope|::MATH_EXPORT_LEVEL_ARITY_MISMATCH);
 
     // Negative 4: Missing root fails closed with `MATH_EXPORT_MISSING_ROOT`.
-    let missing_root: |artifact_envelope|::MathExportVerifyResult = |artifact_envelope|::verify_named_mathematical_exports_section(
-        @valid_psimex[..],
-        "m",
-        "other",
-        0u32,
-        @expected_two_row[..],
-        false
-    );
+    wanted.level_arity = 0;
+    wanted.canonical_name = "other";
+    let missing_root: |artifact_envelope|::MathExportVerifyResult = |math_receiver|::verify_section(@valid_psimex[..], @wanted, @mutable arena, budget);
     require_true(missing_root.status == |artifact_envelope|::MATH_EXPORT_MISSING_ROOT);
 
     // Negative 5: Opaque root declaration (`has_body = 0`) fails closed.
@@ -839,15 +897,31 @@ public machine test_named_mathematical_exports_verification_twins()
     copy_bytes_slice(@mutable opaque_psimex[..], @valid_psimex[0u64..28u64], 0u64, 0u64, 28u64);
     opaque_psimex[28u64] = 0u8;
     copy_bytes_slice(@mutable opaque_psimex[..], @valid_psimex[33u64..93u64], 29u64, 0u64, 60u64);
-    let opaque_res: |artifact_envelope|::MathExportVerifyResult = |artifact_envelope|::verify_named_mathematical_exports_section(
-        @opaque_psimex[..],
-        "m",
-        "t",
-        0u32,
-        @expected_two_row[..],
-        false
-    );
+    wanted.canonical_name = "t";
+    let opaque_res: |artifact_envelope|::MathExportVerifyResult = |math_receiver|::verify_section(@opaque_psimex[..], @wanted, @mutable arena, budget);
     require_true(opaque_res.status == |artifact_envelope|::MATH_EXPORT_OPAQUE_OR_INVALID_ROOT);
+    // The root's type unfolds through declaration zero to Two.
+    let alias_section: [u8; 123] = [
+        80, 83, 73, 77, 69, 88, 0, 0, 1, 0, 4, 0, 0, 0, 2, 1, 1, 0, 0, 0, 0, 10, 20, 0, 0, 0, 0, 0, 0, 0, 0, 11, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0,
+        0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 109, 1, 0, 0, 0, 116, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0
+    ];
+    require_true(|math_receiver|::verify_section(@alias_section[..], @wanted, @mutable arena, budget).status == |artifact_envelope|::MATH_EXPORT_OK);
+    wanted.package_identity = "01234567890123456789012345678901";
+    require_true(|math_receiver|::verify_section(@valid_psimex[..], @wanted, @mutable arena, budget).status == |artifact_envelope|::MATH_EXPORT_MISSING_ROOT);
+    wanted.package_identity = @empty_slice[..];
+    // A transparent constant uses opaque declaration zero.
+    mutable dependent: [u8; 121] = [
+        80, 83, 73, 77, 69, 88, 0, 0, 1, 0, 2, 0, 0, 0, 10, 20, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1,
+        0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2, 1, 1, 0, 0, 0, 0, 1, 0, 0, 0, 109, 1, 0, 0, 0, 116, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0
+    ];
+    require_true(|math_receiver|::verify_section(@dependent[..], @wanted, @mutable arena, budget).status == |artifact_envelope|::MATH_EXPORT_UNGRANTED_ASSUMPTIONS);
+    let allowed: [|exports|::NamedMathematicalAssumption; 1] = [|exports|::NamedMathematicalAssumption { tag: 2, quotient_scheme: 1,.. }];
+    wanted.grants = @allowed[..];
+    require_true(|math_receiver|::verify_section(@dependent[..], @wanted, @mutable arena, budget).status == |artifact_envelope|::MATH_EXPORT_OK);
+    dependent[113] = 0;
+    require_true(|math_receiver|::verify_section(@dependent[..117], @wanted, @mutable arena, budget).status == |artifact_envelope|::MATH_EXPORT_ASSUMPTION_CLOSURE_MISMATCH);
 
     machine copy_done()
         reaches none

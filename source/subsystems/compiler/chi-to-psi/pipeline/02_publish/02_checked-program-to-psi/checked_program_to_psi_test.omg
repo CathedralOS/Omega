@@ -1,3 +1,8 @@
+use production/publication/mathematics.omg as math_publication;
+use {psi_wire_mathematical_signature}/core.omg as math_core;
+use {psi_wire_mathematical_signature}/io.omg as math_io;
+use {psi_artifact_wire}/codecs/named_mathematical_exports/named_mathematical_exports.omg as math_exports;
+use {psi_artifact_wire}/codecs/named_mathematical_exports/encode.omg as math_encode;
 use production/boundary_identity.omg as boundary_id;
 use production/publication/values/arrays.omg as pub_arrays;
 use production/publication/structure/block_state.omg as pub_block_state;
@@ -3452,6 +3457,7 @@ machine compare_checked_waves(
             crash Trap;
         }
     };
+    check_mathematics(@mutable workspace, @mutable actual[..]);
     |publisher|::release_arena(move workspace);
 }
 
@@ -6655,4 +6661,57 @@ public machine test_s07_streamed_two_machine_layout_observation_seal_twin()
             |publisher|::release_arena(move arena);
         }
     };
+}
+
+machine check_mathematics(
+    arena: @mutable |publisher|::CanonicalPublishArena,
+    output: @mutable [u8]
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let state: |pub_arena|::InputScalarState = stage(arena);
+    arena.input.state = state;
+    let result: |codec|::CanonicalPublishResult = |publisher|::publish_arena_v4(arena, output);
+    require_ok(result.ok && result.written <= output.length && result.written >= 92 && output[8] == 5 && output[35] == 92);
+    require_ok(|math_exports|::decode_named_mathematical_exports(@output[result.written - 92..result.written]).ok);
+
+    machine stage(
+        arena: @mutable |publisher|::CanonicalPublishArena
+    ) -> |pub_arena|::InputScalarState
+        crashes? Trap
+    {
+        mutable input: |codec|::CanonicalPublishInput = |publisher|::bind_input(arena);
+        let terms: [|math_core|::Term; 2] = [
+            |math_core|::Term { tag: 10, .. },
+            |math_core|::Term { tag: 11, .. }
+        ];
+        let declarations: [|math_core|::Declaration; 1] = [|math_core|::Declaration { has_body: true, body: 1,.. }];
+        mutable slots: [|math_encode|::TermSlot; 2];
+        mutable assumptions: [|math_exports|::NamedMathematicalAssumption; 0];
+        mutable indices: [u32; 0];
+        let roots: [|math_exports|::NamedMathematicalExportRoot; 1] = [|math_exports|::NamedMathematicalExportRoot { identity: |math_exports|::Identity { canonical_name: |math_io|::Span { start: 0, len: 1 }, source_content_digest: |math_io|::Span { start: 0, len: 32 },.. },.. }];
+        let pool: @[u8] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ012345";
+        require_ok(!|math_publication|::attach(
+            @mutable input,
+            pool,
+            @terms[..],
+            @mutable slots[..],
+            @declarations[..],
+            @assumptions[..],
+            @roots[..0],
+            @indices[..]
+        ));
+        require_ok(|math_publication|::attach(
+            @mutable input,
+            pool,
+            @terms[..],
+            @mutable slots[..],
+            @declarations[..],
+            @assumptions[..],
+            @roots[..],
+            @indices[..]
+        ));
+        |publisher|::snapshot_input(@input)
+    }
 }

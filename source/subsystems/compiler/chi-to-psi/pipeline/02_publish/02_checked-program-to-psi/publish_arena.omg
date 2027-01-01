@@ -51,6 +51,8 @@ public data InputScalarState [copy] {
     param_count: u64;
     op_count: u64;
     arg_count: u64;
+    mathematics_start: u64;
+    mathematics_length: u64;
     name_len: u64;
     layouts_count: u64;
     layouts_target_count: u64;
@@ -5576,6 +5578,8 @@ public machine bind_input<'storage>(
         arg_count: st.arg_count,
         args: |dyn|::as_mut_slice::<u64>(@mutable arena.core.args),
         name_len: st.name_len,
+        mathematics_start: st.mathematics_start,
+        mathematics_length: st.mathematics_length,
         name_pool: |dyn|::as_mut_slice::<u8>(@mutable arena.core.name_pool),
         layouts: |target_records|::Layouts {
             count: st.layouts_count,
@@ -5730,6 +5734,8 @@ public machine capture_input_state(
         op_count: input.op_count,
         arg_count: input.arg_count,
         name_len: input.name_len,
+        mathematics_start: input.mathematics_start,
+        mathematics_length: input.mathematics_length,
         layouts_count: input.layouts.count,
         layouts_target_count: input.layouts.target_count,
         layouts_field_count: input.layouts.field_count,
@@ -6151,6 +6157,8 @@ public machine bind_retained_product_from_arena(
             target.machine_count = st.machine_count;
             target.param_count = st.param_count;
             target.name_len = st.name_len;
+            target.mathematics_start = st.mathematics_start;
+            target.mathematics_length = st.mathematics_length;
             target.structural_type_count = st.structural_type_count;
             target.structural_cleanup_consumer_count = st.structural_cleanup_consumer_count;
             target.requirement_list_count = st.requirement_list_count;

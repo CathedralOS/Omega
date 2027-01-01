@@ -1,3 +1,5 @@
+use mathematical_exports_verify.omg as math_receiver;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as math_terms;
 // Published Psi is admitted from its decoded catalogue, declarations,
 // evidence, manifest, optional module-bound `PSIDBG\0\0` debug map, optional
 // Section 6 `PSIALN\0\0` proof ledger, and selected entry. Native consumers
@@ -6803,11 +6805,9 @@ machine run_wire_bodies_and_v24_admission(
 public machine verify_named_mathematical_exports_from_bytes(
     artifact_bytes: @[u8],
     limits: |closed_module|::PsiLoadLimits,
-    expected_module_path: @[u8],
-    expected_canonical_name: @[u8],
-    expected_level_arity: u32,
-    expected_type_row_bytes: @[u8],
-    allow_assumptions: bool8
+    expected: @|math_receiver|::Expected,
+    arena: @mutable |math_receiver|::Workspace,
+    budget: |math_terms|::Budget
 ) -> |artifact_envelope|::MathExportVerifyResult
     reaches none
 {
@@ -6873,15 +6873,7 @@ public machine verify_named_mathematical_exports_from_bytes(
                                         root_level_arity: 0u32,
                                         root_assumption_count: 0u32
                                     },
-                                false ->
-                                    |artifact_envelope|::verify_named_mathematical_exports_section(
-                                        @artifact_bytes[math_start..math_start + math_len],
-                                        expected_module_path,
-                                        expected_canonical_name,
-                                        expected_level_arity,
-                                        expected_type_row_bytes,
-                                        allow_assumptions
-                                    )
+                                false -> |math_receiver|::verify_section(@artifact_bytes[math_start..math_start + math_len], expected, arena, budget)
                             }
                         }
                     }
