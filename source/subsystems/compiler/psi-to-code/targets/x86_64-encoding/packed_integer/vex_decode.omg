@@ -1206,27 +1206,12 @@ public machine decode_vex(
                 let immediate_value: u8 = bytes[tail];
                 let end_offset: u64 = tail + 1u64;
                 match !width && opcode == 68u8 {
-                    true -> {
-                        match immediate_value == 0u8 {
-                            true ->
-                                |packed_types|::DecodedInsn {
-                                    ok: true,
-                                    insn: |packed_types|::insn_rrri(|packed_types|::OP_VPCLMULQDQ, register, vvvv, rm, 0u8),
-                                    consumed: end_offset
-                                },
-                            false -> {
-                                match immediate_value == 17u8 {
-                                    true ->
-                                        |packed_types|::DecodedInsn {
-                                            ok: true,
-                                            insn: |packed_types|::insn_rrri(|packed_types|::OP_VPCLMULQDQ, register, vvvv, rm, 1u8),
-                                            consumed: end_offset
-                                        },
-                                    false -> |packed_types|::decoded_fail()
-                                }
-                            }
-                        }
-                    },
+                    true ->
+                        |packed_types|::DecodedInsn {
+                            ok: true,
+                            insn: |packed_types|::insn_rrri(|packed_types|::OP_VPCLMULQDQ, register, vvvv, rm, immediate_value),
+                            consumed: end_offset
+                        },
                     false -> {
                         match !width && opcode == 15u8 {
                             true ->

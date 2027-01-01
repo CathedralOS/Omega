@@ -62,7 +62,7 @@ public machine read_selector_detail(
                 immediate: imm.value
             }
         },
-        tag == OP_PACKED_INTEGER_BINARY && value <= 208u8 -> {
+        tag == OP_PACKED_INTEGER_BINARY && value <= 209u8 -> {
             let imm: ImmediateRead = read_binary_immediate(reader, bytes, value);
             SelectorDetail {
                 status: imm.status,
@@ -128,6 +128,7 @@ machine read_binary_immediate(
             }
         },
         selector == 67u8 || selector == 148u8 -> read_bounded_count(reader, bytes, 15u8),
+        selector == 209u8 -> read_bounded_count(reader, bytes, 3u8),
         selector == 149u8 -> {
             let mask: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
             ImmediateRead { status: mask.status, value: mask.value as u64 }

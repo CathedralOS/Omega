@@ -491,6 +491,7 @@ packed_op_codec! {
         206 => BitAndI8x64,
         207 => BitOrI8x64,
         208 => BitXorI8x64,
+        209 => ClmulProductU64x2(lanes: u8 < 4, "invalid carryless product lanes"),
     }
     PackedIntegerUnary: semantic_vocabulary::PackedIntegerUnaryOperation, "PackedIntegerUnaryOperation" {
         0 => ShiftRightArithmeticI16x8(count: u8 < 16, "packed shift count exceeds the lane width"),
@@ -883,7 +884,7 @@ mod packed_operation_tests {
                 (207, BitOrI8x64),
                 (208, BitXorI8x64),
             ],
-            &[209],
+            &[210],
         );
         check_selectors::<PackedIntegerUnary, _>(
             &[

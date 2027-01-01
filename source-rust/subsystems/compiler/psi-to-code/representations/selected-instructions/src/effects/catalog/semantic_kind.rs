@@ -157,6 +157,7 @@ machine_semantic_kinds! {
     { fixed PackedUdotU8x16ToU32x4Reg },
     { fixed PackedBitXorU64x2Reg },
     { fixed PackedClmulStepU64x2Reg },
+    { fixed PackedClmulProductU64x2Reg },
     { fixed PackedClmulXorU64x2Reg },
     { fixed PackedAddF32x4Reg },
     { fixed ScalarFloatBinaryReg },

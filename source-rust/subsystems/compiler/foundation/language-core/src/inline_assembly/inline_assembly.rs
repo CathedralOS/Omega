@@ -1398,7 +1398,7 @@ pub fn asm_catalog_entry(mnemonic: &str) -> Option<AsmCatalogEntry> {
     {
         return Some(Contract(AsmInstructionContract::without_side_effects(
             AsmInstructionShape::PackedInteger(primitive),
-            Any,
+            primitive.assembly_form().0,
         )));
     }
 

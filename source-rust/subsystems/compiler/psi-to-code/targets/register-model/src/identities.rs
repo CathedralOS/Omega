@@ -420,6 +420,7 @@ pub fn target_register_environment_identity(
         selected_keys.packed_udot_u8x16_to_u32x4_reg,
         selected_keys.packed_bit_xor_u64x2_reg,
         selected_keys.packed_clmul_step_u64x2_reg,
+        selected_keys.packed_clmul_product_u64x2_reg,
         selected_keys.packed_clmul_xor_u64x2_reg,
         selected_keys.packed_add_f32x4_reg,
         selected_keys.scalar_float_binary_reg,

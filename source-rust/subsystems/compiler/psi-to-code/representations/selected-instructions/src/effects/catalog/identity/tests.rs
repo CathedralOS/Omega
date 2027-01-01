@@ -132,7 +132,7 @@ fn keys() -> SelectedConstraintKeys {
             packed_usdot_add_u8_i8x64_to_i32x16: 2603,
             packed_add_u32x4_reg: 961,
             packed_udot_u8x16_to_u32x4_reg: 962, packed_bit_xor_u64x2_reg: 963,
-            packed_clmul_step_u64x2_reg: 964, packed_clmul_xor_u64x2_reg: 965,
+            packed_clmul_step_u64x2_reg: 964, packed_clmul_product_u64x2_reg: 2624, packed_clmul_xor_u64x2_reg: 965,
             packed_add_f32x4_reg: 970, packed_sub_f32x4_reg: 971, packed_mul_f32x4_reg: 972,
             packed_fma_f32x4_reg: 973, packed_mul_add_i16x8_reg: 1258,
             packed_widen_mul_add_i16x4_to_i32x4_reg: 1258,

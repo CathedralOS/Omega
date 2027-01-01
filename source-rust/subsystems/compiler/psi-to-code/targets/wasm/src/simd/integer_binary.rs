@@ -381,9 +381,21 @@ pub fn emit_packed_integer_binary(
                 v128_store(0),
             ]);
         }
+        PackedIntegerBinaryOperation::ClmulProductU64x2 { lanes } => {
+            let offsets = (u64::from(lanes & 1) * 8, u64::from(lanes >> 1) * 8);
+            emit_clmul_step_u64x2(
+                alloc,
+                &[offsets],
+                left_pointer,
+                right_pointer,
+                destination_pointer,
+                output_instructions,
+            );
+        }
         PackedIntegerBinaryOperation::ClmulStepU64x2 => {
             emit_clmul_step_u64x2(
                 alloc,
+                &[(0, 0), (8, 8)],
                 left_pointer,
                 right_pointer,
                 destination_pointer,

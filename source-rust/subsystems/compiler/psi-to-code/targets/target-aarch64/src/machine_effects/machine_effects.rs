@@ -721,7 +721,7 @@ fn encoded_and_size(
                 PackedSubI16x8Reg, PackedAddU8x16Reg, PackedUnpackLowBytesU8x16Reg,
                 PackedUnpackHighBytesU8x16Reg, PackedMinI16x8Reg, PackedCmpGtI16x8Reg,
                 PackedBitAndI16x8Reg, PackedBitAndNotI16x8Reg, PackedAddU32x4Reg,
-                PackedBitXorU64x2Reg, PackedCmpGeU16x8Reg, PackedCmpGtU16x8Reg,
+                PackedBitXorU64x2Reg, PackedClmulProductU64x2Reg, PackedCmpGeU16x8Reg, PackedCmpGtU16x8Reg,
                 PackedSubHalvingU16x8Reg, PackedShiftLanesI16x8Reg, PackedShiftLanesU16x8Reg,
                 PackedAbsDiffI16x8Reg, PackedWidenAddU8x8ToI16x8Reg,
                 PackedWidenAddHighU8x16ToI16x8Reg, PackedWidenMulU8x8ToU16x8Reg,

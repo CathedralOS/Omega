@@ -19,6 +19,7 @@ pub fn packed_integer_array_type<'types>(
 ) -> Option<semantic_vocabulary::IntegerType> {
     use semantic_vocabulary::{IntegerSign, PackedIntegerBinaryOperation::*};
     let (sign, bits, lanes) = match (operation, role) {
+        (ClmulProductU64x2 { lanes: 4.. }, _) => return None,
         (
             WrappingAddU8x16
             | UnpackLowBytesU8x16
@@ -34,6 +35,7 @@ pub fn packed_integer_array_type<'types>(
             | MaxU8x16
             | BitXorU64x2
             | ClmulStepU64x2
+            | ClmulProductU64x2 { lanes: 0..=3 }
             | ShuffleBytesU8x16
             | BitOrU8x16
             | CmpEqU8x16

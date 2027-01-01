@@ -224,13 +224,7 @@ public machine vex_spec_of(
             |packed_types|::OP_VCVTDQ2PS -> vex_reg(1u8, 0u8, false, false, 91u8, first_value, 0u8, second_value),
             |packed_types|::OP_VCVTTPS2DQ -> vex_reg(1u8, 2u8, false, false, 91u8, first_value, 0u8, second_value),
             |packed_types|::OP_VMOVAPS_REG -> vex_reg(1u8, 0u8, false, false, 40u8, first_value, 0u8, second_value),
-            |packed_types|::OP_VPCLMULQDQ -> {
-                let halves: u8 = match immediate_value != 0u8 {
-                    true -> 17u8,
-                    false -> 0u8
-                };
-                vex_reg_imm(3u8, 1u8, false, false, 68u8, first_value, second_value, r2, halves)
-            },
+            |packed_types|::OP_VPCLMULQDQ -> vex_reg_imm(3u8, 1u8, false, false, 68u8, first_value, second_value, r2, immediate_value),
             |packed_types|::OP_VPALIGNR -> vex_reg_imm(3u8, 1u8, false, false, 15u8, first_value, second_value, r2, immediate_value),
             |packed_types|::OP_VPMOVMSKB -> vex_reg(1u8, 1u8, false, false, 215u8, first_value, 0u8, second_value),
             |packed_types|::OP_VMOVMSKPS -> vex_reg(1u8, 0u8, false, false, 80u8, first_value, 0u8, second_value),

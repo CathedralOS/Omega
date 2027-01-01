@@ -482,6 +482,7 @@ scalar {
     PackedShiftRightBytesU8x16Reg(count:u8),
     PackedAlignRightBytesU8x16Reg(count:u8),
     PackedShuffleU32x4Reg(control:u8),
+    PackedClmulProductU64x2Reg(lanes:u8),
     PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg(count:u8),
     PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg(count:u8),
     PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg(count:u8),

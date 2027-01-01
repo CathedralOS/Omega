@@ -1,4 +1,4 @@
-// Closed catalog of checked packed-integer and SIMD primitives, their x86-64
+// Closed catalog of checked packed-integer and SIMD primitives, their
 // `asm` mnemonics, operand/immediate arities, and interleave lane maps for
 // `sealed_intrinsics`.
 
@@ -14,6 +14,8 @@ macro_rules! packed_integer_primitives {
         $($earlier:ident => $earlier_spec:tt,)+
         @remaining
         $($remaining:ident => $remaining_spec:tt,)+
+        @targeted
+        $($targeted:ident => ($spec:tt, $target:ident, $reads_destination:literal),)+
     ) => {
         /// The checked packed-integer instructions. Each one is the contract of one
         /// `asm` mnemonic in core `assembly_packed_integer.omg`: shared fixed arrays in,
@@ -24,14 +26,16 @@ macro_rules! packed_integer_primitives {
             $($bitwise,)+
             $($earlier,)+
             $($remaining,)+
+            $($targeted,)+
         }
 
         impl PackedIntegerPrimitive {
-            pub const ALL: [Self; 377] = [
+            pub const ALL: [Self; 380] = [
                 $(Self::$first,)+
                 $(Self::$earlier,)+
                 $(Self::$bitwise,)+
                 $(Self::$remaining,)+
+                $(Self::$targeted,)+
             ];
 
             packed_integer_primitives! {
@@ -40,13 +44,24 @@ macro_rules! packed_integer_primitives {
                 $($bitwise => $bitwise_spec,)+
                 $($earlier => $earlier_spec,)+
                 $($remaining => $remaining_spec,)+
+                $($targeted => $spec,)+
+            }
+
+            /// A targeted assembly form can consume the destination as input zero.
+            pub const fn assembly_form(self) -> (crate::inline_assembly::AsmTargetApplicability, bool) {
+                use crate::inline_assembly::AsmTargetApplicability as Target;
+                match self {
+                    $(Self::$first |)+ $(Self::$bitwise |)+ $(Self::$earlier |)+
+                    $(Self::$remaining)|+ => (Target::Any, false),
+                    $(Self::$targeted => (Target::$target, $reads_destination),)+
+                }
             }
         }
     };
     (@metadata
         $($variant:ident => ($mnemonic:literal, $inputs:literal, $immediates:literal),)+
     ) => {
-        /// The x86-64 assembly mnemonic also names the contract declaration.
+        /// The assembly mnemonic also names the contract declaration.
         pub const fn mnemonic(self) -> &'static str {
             match self {
                 $(Self::$variant => $mnemonic,)+
@@ -460,9 +475,19 @@ packed_integer_primitives! {
     BitAndI8x64 => ("vpand_i8x64", 2, 0),
     BitOrI8x64 => ("vpor_i8x64", 2, 0),
     BitXorI8x64 => ("vpxor_i8x64", 2, 0),
+    @targeted
+    // (mnemonic, inputs, immediates), architecture, reads destination
+    Pclmulqdq => (("pclmulqdq", 2, 1), X86_64, true),
+    Pmull => (("pmull", 2, 0), Aarch64, false),
+    Pmull2 => (("pmull2", 2, 0), Aarch64, false),
 }
 
 impl PackedIntegerPrimitive {
+    /// A destructive form takes input zero from the old destination place.
+    pub const fn reads_destination(self) -> bool {
+        self.assembly_form().1
+    }
+
     /// Fixed lane selection for an interleave (0..7 = left input, 8..15 = right).
     pub const fn interleaved_lanes(self) -> Option<[u8; 8]> {
         if matches!(self, Self::UnpackLowWords) {

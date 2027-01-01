@@ -1409,6 +1409,21 @@ fn try_other_op_inner(
                 ];
                 finish_reg_ops(&words, operands, 2, NO_SCRATCH)
             }
+            Kind::PackedClmulProductU64x2Reg { lanes } => {
+                check_alt(physical, alternative, Fam::PackedClmulProductU64x2Reg)?;
+                let [left, right, destination] = resolve_exact_vecs::<3>(physical, operands)?;
+                let opcode = match lanes {
+                    0 => 0x0ee0_e000,
+                    3 => 0x4ee0_e000,
+                    _ => return Err(Error::EncodedFormMismatch),
+                };
+                finish_reg_ops(
+                    &[neon_rrr(opcode, destination, left, right)],
+                    operands,
+                    2,
+                    NO_SCRATCH,
+                )
+            }
             Kind::PackedClmulStepU64x2Reg => {
                 check_alt(physical, alternative, Fam::PackedClmulStepU64x2Reg)?;
                 let [left_register, right_register, destination_register] =

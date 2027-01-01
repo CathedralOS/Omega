@@ -8,7 +8,9 @@
 pub enum PackedIntegerBinaryOperation {
     WrappingAddI16x8,
     WrappingSubI16x8,
-    ShuffleI16x8 { lanes: [u8; 8] },
+    ShuffleI16x8 {
+        lanes: [u8; 8],
+    },
     WrappingAddU8x16,
     MinI16x8,
     CmpGtI16x8,
@@ -18,6 +20,10 @@ pub enum PackedIntegerBinaryOperation {
     UdotU8x16ToU32x4,
     BitXorU64x2,
     ClmulStepU64x2,
+    /// One 64-by-64 product. Bit zero selects the left half and bit one the right.
+    ClmulProductU64x2 {
+        lanes: u8,
+    },
     AbsDiffI16x8,
     WrappingMulI16x8,
     ShuffleBytesU8x16,
@@ -74,7 +80,9 @@ pub enum PackedIntegerBinaryOperation {
     MulAddWordsToI32x4,
     CmpEqU64x2,
     CmpGtI64x2,
-    AlignRightBytesU8x16 { count: u8 },
+    AlignRightBytesU8x16 {
+        count: u8,
+    },
     UnpackLowDoublewordsI32x4,
     UnpackHighDoublewordsI32x4,
     UnpackLowQuadwordsI32x4,
@@ -205,8 +213,12 @@ pub enum PackedIntegerBinaryOperation {
     MulHighI16x16,
     MulAddBytesU8x16I8x16SaturatingToI16x8,
     MulAddBytesU8x32I8x32SaturatingToI16x16,
-    AlignRightBytesU8x32 { count: u8 },
-    Permute2x128I16x16 { imm: u8 },
+    AlignRightBytesU8x32 {
+        count: u8,
+    },
+    Permute2x128I16x16 {
+        imm: u8,
+    },
     UnpackLowBytesU8x16,
     UnpackHighBytesU8x16,
     UnpackLowWordsU8x16,

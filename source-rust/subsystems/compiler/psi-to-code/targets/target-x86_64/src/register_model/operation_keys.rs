@@ -182,6 +182,7 @@ register_model::isa_instruction_keys! {
         X86_64_PACKED_ROUNDING_SHIFT_RIGHT_I32X4_REG = 1015 => packed_rounding_shift_right_i32x4_reg,
         X86_64_PACKED_BIT_XOR_U64X2_REG = 1018 => packed_bit_xor_u64x2_reg,
         X86_64_PACKED_CLMUL_STEP_U64X2_REG = 1019 => packed_clmul_step_u64x2_reg,
+        X86_64_PACKED_CLMUL_PRODUCT_U64X2_REG = 2624 => packed_clmul_product_u64x2_reg,
         X86_64_PACKED_UDOT_U8X16_TO_U32X4_REG = 1021 => packed_udot_u8x16_to_u32x4_reg,
         X86_64_PACKED_MUL_I32X4_REG = 1023 => packed_mul_i32x4_reg,
         X86_64_PACKED_SHIFT_RIGHT_I32X4_REG = 1025 => packed_shift_right_i32x4_reg,

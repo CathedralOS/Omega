@@ -134,6 +134,7 @@ pub(super) fn packed_op_uses_zmm(
                 | IBin::UdotU8x16ToU32x4
                 | IBin::BitXorU64x2
                 | IBin::ClmulStepU64x2
+                | IBin::ClmulProductU64x2 { .. }
                 | IBin::AbsDiffI16x8
                 | IBin::WrappingMulI16x8
                 | IBin::ShuffleBytesU8x16

@@ -79,6 +79,7 @@ public data AsmRegisterState [copy] {
     flags_mask: u32;
     zf_local: u32;
     has_flag_producer: bool8;
+    has_packed: bool8;
     zf_initialized: bool8;
 }
 
@@ -204,6 +205,7 @@ public machine empty_register_state(
         flags_mask: 0,
         zf_local: |lowered_program|::LOCAL_NONE,
         has_flag_producer: false,
+        has_packed: false,
         zf_initialized: false
     }
 }
@@ -267,7 +269,11 @@ public machine assembly_source_operand_mask(
                                         true -> 6u8,
                                         false ->
                                             match total_sources == 3u64 {
-                                                true -> 14u8,
+                                                true ->
+                                                    match |packed_intrinsics|::reads_destination(payload) {
+                                                        true -> 7u8,
+                                                        false -> 14u8
+                                                    },
                                                 false -> {
                                                     |lowered_program|::record_refusal(
                                                         program,
@@ -492,6 +498,7 @@ public machine allocate_implicit_registers(
                                 match catalog.entry_kind == |inline_asm|::ASM_CATALOG_CONTRACT {
                                     true -> {
                                         let shape: u8 = catalog.contract.shape;
+                                        reg_state.has_packed = reg_state.has_packed || shape == |inline_asm|::ASM_SHAPE_PACKED_INTEGER;
                                         match shape == |inline_asm|::ASM_SHAPE_ARITHMETIC || shape == |inline_asm|::ASM_SHAPE_FLAGS_RESTORE {
                                             true -> {
                                                 reg_state.has_flag_producer = true;
@@ -1565,6 +1572,7 @@ machine extract_packed_immediate(
 ) -> PackedImmediateResult {
     let bad: PackedImmediateResult = PackedImmediateResult { ok: false, value: 0u64 };
     let outcome: PackedImmediateResult = match {
+        primitive == |packed_intrinsics|::PACKED_PMULL2 -> PackedImmediateResult { ok: true, value: 3u64 },
         spec.imm_mode == |packed_intrinsics|::PACKED_IMM_MODE_NONE -> PackedImmediateResult { ok: true, value: 0u64 },
         spec.imm_mode == |packed_intrinsics|::PACKED_IMM_MODE_INTERLEAVED_LANES -> {
             let interleaved: |packed_intrinsics|::InterleavedLanesResult = |packed_intrinsics|::packed_integer_interleaved_lanes(primitive);
@@ -1584,7 +1592,13 @@ machine extract_packed_immediate(
                     let inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
                     let valid_const: bool8 = (inst.op == |lowered_program|::OP_CONST_UINT || inst.op == |lowered_program|::OP_CONST_INT) && (inst.imm_u64 & 0x8000000000000000u64) == 0u64;
                     match valid_const && inst.imm_u64 <= (spec.imm_max as u64) {
-                        true -> PackedImmediateResult { ok: true, value: inst.imm_u64 },
+                        true -> {
+                            let immediate: u64 = match primitive == |packed_intrinsics|::PACKED_PCLMULQDQ {
+                                true -> (inst.imm_u64 & 1u64) | ((inst.imm_u64 >> 3u64) & 2u64),
+                                false -> inst.imm_u64
+                            };
+                            PackedImmediateResult { ok: true, value: immediate }
+                        },
                         false -> bad
                     }
                 }
@@ -1620,7 +1634,11 @@ machine emit_packed_integer_instruction(
     let spec: |packed_intrinsics|::PackedWireSpec = |packed_intrinsics|::packed_integer_wire_spec(primitive);
     let input_count: u64 = |packed_intrinsics|::packed_integer_inputs(primitive);
     let imm_count: u64 = |packed_intrinsics|::packed_integer_immediates(primitive);
-    let expected_operands: u64 = 1u64 +| input_count +| imm_count;
+    let first_input: u32 = match |packed_intrinsics|::reads_destination(primitive) {
+        true -> 0u32,
+        false -> 1u32
+    };
+    let expected_operands: u64 = (first_input as u64) +| input_count +| imm_count;
     match !spec.found || input_count == 0u64 || input_count > 3u64 || imm_count > 1u64 || (operands.count as u64) != expected_operands {
         true ->
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span.start as u64, span.end as u64, operands.count),
@@ -1639,7 +1657,7 @@ machine emit_packed_integer_instruction(
                 resolved,
                 block_id,
                 local_start,
-                operand_handle_at(tables, operands, 1u32),
+                operand_handle_at(tables, operands, first_input),
                 pre1,
                 |typed_table|::TYPE_NONE,
                 reg_state,
@@ -1653,7 +1671,7 @@ machine emit_packed_integer_instruction(
                         resolved,
                         block_id,
                         local_start,
-                        operand_handle_at(tables, operands, 2u32),
+                        operand_handle_at(tables, operands, first_input +| 1u32),
                         pre2,
                         |typed_table|::TYPE_NONE,
                         reg_state,
@@ -1669,7 +1687,7 @@ machine emit_packed_integer_instruction(
                         resolved,
                         block_id,
                         local_start,
-                        operand_handle_at(tables, operands, 3u32),
+                        operand_handle_at(tables, operands, first_input +| 2u32),
                         pre3,
                         |typed_table|::TYPE_NONE,
                         reg_state,
@@ -1690,7 +1708,7 @@ machine emit_packed_integer_instruction(
                         resolved,
                         block_id,
                         local_start,
-                        operand_handle_at(tables, operands, (1u64 +| input_count) as u32),
+                        operand_handle_at(tables, operands, first_input +| (input_count as u32)),
                         imm_pre,
                         |typed_table|::TYPE_NONE,
                         reg_state,

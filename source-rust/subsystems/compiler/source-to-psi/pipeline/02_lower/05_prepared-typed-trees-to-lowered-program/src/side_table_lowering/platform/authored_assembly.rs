@@ -105,6 +105,15 @@ pub(super) fn lower_authored_assembly(
                         implicit = Some(word_product::implicit_data(first));
                     }
                 }
+                if authored.verbatim
+                    && matches!(contract.shape, AsmInstructionShape::PackedInteger(_))
+                {
+                    return Err(reject(
+                        lowerer.machine_id,
+                        SourceOrigin::of(instruction.source_span),
+                        "verbatim assembly requires an exact encoding for packed instructions",
+                    ));
+                }
                 contracts.push(contract);
                 match contract.flags_data_flow {
                     AsmFlagsDataFlow::ArithmeticResult => has_flag_producer = true,
@@ -138,6 +147,7 @@ pub(super) fn lower_authored_assembly(
     }
 
     let chains = Chains::allocate(lowerer, chain_inputs, &mut scratch_slots, out);
+
     // Arithmetic becomes ordinary Psi operations. They carry the result but
     // cannot certify the original encoding, register assignment or flag write.
     if authored.verbatim && (has_flag_producer || has_product) {
@@ -1129,7 +1139,9 @@ fn lower_block_instructions(
                 });
             }
             AsmInstructionShape::PackedInteger(primitive) => {
-                let expected_operands = 1 + primitive.inputs() + primitive.immediates();
+                let first_input = usize::from(!primitive.reads_destination());
+                let first_immediate = first_input + primitive.inputs();
+                let expected_operands = first_immediate + primitive.immediates();
                 if operand_handles.len() != expected_operands {
                     return Err(reject(
                         lowerer.machine_id,
@@ -1144,7 +1156,7 @@ fn lower_block_instructions(
                 }
                 let destination_expression = lowerer.lower_expression(operand_handles[0])?;
                 let mut operands = Vec::with_capacity(primitive.inputs());
-                for &input_handle in &operand_handles[1..1 + primitive.inputs()] {
+                for &input_handle in &operand_handles[first_input..first_immediate] {
                     let input_expression = lowerer.lower_expression(input_handle)?;
                     let borrowed_input =
                         if matches!(input_expression.kind, ExpressionKind::Borrow { .. }) {
@@ -1166,7 +1178,7 @@ fn lower_block_instructions(
                 }
                 let mut indices = Vec::with_capacity(primitive.immediates());
                 let max_imm = crate::read::Program::packed_integer_immediate_limit(primitive);
-                for &imm_handle in &operand_handles[1 + primitive.inputs()..] {
+                for &imm_handle in &operand_handles[first_immediate..] {
                     let immediate_expression = lowerer.lower_expression(imm_handle)?;
                     let imm_value = match immediate_expression.kind {
                         ExpressionKind::Integer(IntegerValue::Unsigned(value)) => value,

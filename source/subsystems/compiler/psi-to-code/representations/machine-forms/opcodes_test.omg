@@ -83,7 +83,7 @@ public machine test_valid_packed_selector_matches_wire_fields_twins()
     // Out-of-range unary selector fails closed.
     require_true(!|opcodes|::valid_packed_selector(unary, 88u8, 0u64));
 
-    // All 4 immediate-bearing OP_PACKED_INTEGER_BINARY selectors (wire_fields.rs:285-494):
+    // All immediate-bearing OP_PACKED_INTEGER_BINARY selectors:
     // 2 (ShuffleI16x8: 8 nibbles < 16), 67 & 148 (<= 15), 149 (<= 255)
     require_true(|opcodes|::valid_packed_selector(binary, 2u8, 0x0f0e0d0c0b0a0908u64));
     require_true(!|opcodes|::valid_packed_selector(binary, 2u8, 0x1000000000000000u64));
@@ -93,7 +93,10 @@ public machine test_valid_packed_selector_matches_wire_fields_twins()
     // Non-immediate binary selectors (including formerly bogus 150 & 154) must reject non-zero immediates.
     let binary_no_imm: [u8; 5] = [0u8, 66u8, 150u8, 154u8, 208u8];
     check_list_zero_only(binary, @binary_no_imm[..], 0u64);
-    require_true(!|opcodes|::valid_packed_selector(binary, 209u8, 0u64));
+    require_true(|opcodes|::valid_packed_selector(binary, 209u8, 0u64));
+    require_true(|opcodes|::valid_packed_selector(binary, 209u8, 3u64));
+    require_true(!|opcodes|::valid_packed_selector(binary, 209u8, 4u64));
+    require_true(!|opcodes|::valid_packed_selector(binary, 210u8, 0u64));
 
     // Ternary & float selector tables (positive + retired-gap fail-closed negative twins).
     check_zero_immediate_only(ternary, 0u8);

@@ -60,6 +60,7 @@ const IMM_U8_MAX_31: u8 = 4u8;
 const IMM_U8_MAX_63: u8 = 5u8;
 const IMM_SHUFFLE_8_BYTES: u8 = 6u8;
 const IMM_INVALID: u8 = 255u8;
+const IMM_U8_MAX_3: u8 = 7u8;
 
 public data ByteSequenceOperandWire [copy] {
     tag: u8;
@@ -301,9 +302,10 @@ machine packed_integer_unary_imm(
 machine packed_integer_binary_imm(
     selector: u8
 ) -> u8 {
-    let outcome: u8 = match selector > 208u8 {
-        true -> IMM_INVALID,
-        false -> {
+    let outcome: u8 = match {
+        selector > 209u8 -> IMM_INVALID,
+        selector == 209u8 -> IMM_U8_MAX_3,
+        _ -> {
             let k1: u8 = match selector == 2u8 {
                 true -> IMM_SHUFFLE_8_BYTES,
                 false -> IMM_NONE
@@ -414,7 +416,7 @@ machine packed_immediate_value_valid(
     let ok_31: bool8 = imm_kind == IMM_U8_MAX_31 && immediate <= 31u64;
     let ok_63: bool8 = imm_kind == IMM_U8_MAX_63 && immediate <= 63u64;
     let ok_shuf: bool8 = imm_kind == IMM_SHUFFLE_8_BYTES && (immediate & 0xf0f0f0f0f0f0f0f0u64) == 0u64;
-    ok_none || ok_any || ok_8 || ok_15 || ok_31 || ok_63 || ok_shuf
+    (imm_kind == IMM_U8_MAX_3 && immediate <= 3u64) || ok_none || ok_any || ok_8 || ok_15 || ok_31 || ok_63 || ok_shuf
 }
 
 // ============================================================================

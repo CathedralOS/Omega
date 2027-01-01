@@ -130,6 +130,7 @@ register_model::isa_instruction_keys! {
         AARCH64_PACKED_UDOT_U8X16_TO_U32X4_REG = 1003 => packed_udot_u8x16_to_u32x4_reg,
         AARCH64_PACKED_BIT_XOR_U64X2_REG = 1004 => packed_bit_xor_u64x2_reg,
         AARCH64_PACKED_CLMUL_STEP_U64X2_REG = 1005 => packed_clmul_step_u64x2_reg,
+        AARCH64_PACKED_CLMUL_PRODUCT_U64X2_REG = 2003 => packed_clmul_product_u64x2_reg,
         AARCH64_PACKED_CLMUL_XOR_U64X2_REG = 1006,
         AARCH64_PACKED_ADD_F32X4_REG = 1011 => packed_add_f32x4_reg,
         AARCH64_PACKED_SUB_F32X4_REG = 1012 => packed_sub_f32x4_reg,

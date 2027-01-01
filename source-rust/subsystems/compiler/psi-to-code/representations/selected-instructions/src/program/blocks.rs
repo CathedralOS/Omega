@@ -759,6 +759,7 @@ impl BlockEntry {
                     | crate::SelectedInstructionKind::PackedUdotU8x16ToU32x4Reg
                     | crate::SelectedInstructionKind::PackedBitXorU64x2Reg
                     | crate::SelectedInstructionKind::PackedClmulStepU64x2Reg
+                    | crate::SelectedInstructionKind::PackedClmulProductU64x2Reg { .. }
                     | crate::SelectedInstructionKind::PackedClmulXorU64x2Reg
                     | crate::SelectedInstructionKind::PackedAddF32x4Reg
                     | crate::SelectedInstructionKind::PackedSubF32x4Reg

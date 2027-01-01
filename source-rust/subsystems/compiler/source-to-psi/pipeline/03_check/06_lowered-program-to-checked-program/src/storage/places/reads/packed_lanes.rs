@@ -922,6 +922,7 @@ impl<'a> Storage<'a> {
             | AlignRightBytesU8x32 { .. }
             | UdotU8x16ToU32x4
             | ClmulStepU64x2
+            | ClmulProductU64x2 { .. }
             | AbsDiffI16x8
             | ShuffleBytesU8x16
             | PackI32x4PairToI16x8Saturating

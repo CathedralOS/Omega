@@ -632,6 +632,28 @@ machine pick_clmul_scratch_register(
     pick_clmul_scratch_loop(preferred_seed & 7u8, 0u8, forbidden_0, forbidden_1, forbidden_2, forbidden_3)
 }
 
+public machine encode_selected_product(
+    lanes: u64,
+    left: u8,
+    right: u8,
+    destination: u8,
+    output: @mutable [u8]
+) -> |immediate_offset|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
+    let result_bytes: |immediate_offset|::AppendBytesResult = match left < 32u8 && right < 32u8 && destination < 32u8 && (lanes == 0u64 || lanes == 3u64) {
+        true -> {
+            let base: u32 = match lanes == 0u64 {
+                true -> 0x0ee0e000u32,
+                false -> 0x4ee0e000u32
+            };
+            append_word(output, 0u64, |packed_neon|::word_neon_rrr(base, destination, left, right))
+        },
+        false -> fail_at(0u64)
+    };
+    result_bytes
+}
+
 public machine encode_clmul_reg(
     with_xor: bool8,
     left_vec: u8,

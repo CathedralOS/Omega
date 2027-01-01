@@ -790,6 +790,8 @@ impl SelectedInstructionKind {
             | Self::PackedMulHighRoundScaleI16x16RawReg
             | Self::PackedMulHighRoundScaleI16x16Reg => PRODUCT.x86(Avx2),
             Self::PackedClmulStepU64x2Reg => PRODUCT.x86(X86::Pclmulqdq).arm(Arm::Pmull),
+            // Swapping operands would also have to exchange selector bits.
+            Self::PackedClmulProductU64x2Reg { .. } => VALUE.x86(X86::Pclmulqdq).arm(Arm::Pmull),
             Self::PackedMulAddBytesU8I8SatToI16x8Reg => RIGHT_ZERO.x86(Avx).arm(Arm::Neon),
             Self::PackedMulAddBytesU8I8SatToI16x16Reg => RIGHT_ZERO.x86(Avx2),
             Self::PackedCmpGtU16x8Reg | Self::PackedSubHalvingU16x8Reg => SELF_ZERO.arm(Arm::Neon),
@@ -1244,7 +1246,7 @@ mod tests {
             $( ($effect:ident, $schedule:ident) => [
                 $( $variant:ident $({ $($named:tt)* })? $(( $($tuple:tt)* ))? ),+ $(,)?
             ]; )+) => {{
-                let examples: [Kind; 544] = [
+                let examples: [Kind; 545] = [
                     $( $( $sample!($variant), )+ )+
                     $( $( Kind::$extra $fields, )+ )+
                 ];
@@ -1296,6 +1298,7 @@ mod tests {
             [ScalarFloatCompareFlags] { format: IeeeFloatFormat::Binary32 }
             [FloatResultPolicy] { form: FloatResultPolicyForm::ALL[0] }
             [PackedShuffleI16x8Reg, PackedShuffleGeneralI16x8Reg] { lanes: [0, 1, 2, 3, 4, 5, 6, 7] }
+            [PackedClmulProductU64x2Reg] { lanes: 0 }
             [PackedShiftRightArithmeticI16x8Reg, PackedShiftRightArithmeticI32x4Reg,
                 PackedRoundingShiftRightArithmeticI32x4Reg, PackedVexShiftLeftU32x4Reg,
                 PackedVexShiftRightArithmeticI32x4Reg, PackedShiftLeftU32x4Reg,

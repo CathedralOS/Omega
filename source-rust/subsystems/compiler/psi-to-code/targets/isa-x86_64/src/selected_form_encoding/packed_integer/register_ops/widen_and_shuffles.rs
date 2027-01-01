@@ -18,6 +18,25 @@ pub(super) fn try_spec(
         // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
         #[allow(clippy::wildcard_enum_match_arm)]
         match kind {
+            Kind::PackedClmulProductU64x2Reg { lanes } => {
+                check_alt(physical, alternative, Family::PackedClmulProductU64x2Reg)?;
+                let [left, right, result] = resolve_xmms::<3>(physical, operands)?;
+                if lanes >= 4 {
+                    return Err(Error::EncodedFormMismatch);
+                }
+                let immediate = (lanes & 1) | ((lanes & 2) << 3);
+                Ok(pure_spec(
+                    vec![xmm3!(
+                        Vpclmulqdq,
+                        result,
+                        left,
+                        right,
+                        immediate = immediate
+                    )],
+                    operands,
+                    2,
+                ))
+            }
             Kind::PackedClmulStepU64x2Reg => {
                 check_alt(physical, alternative, Family::PackedClmulStepU64x2Reg)?;
                 let [left, right, result] = resolve_xmms::<3>(physical, operands)?;
@@ -35,8 +54,8 @@ pub(super) fn try_spec(
                 let [first_scratch, second_scratch] =
                     pick_xmm_scratches::<2>(6, &[left, right, third, destination]);
                 let instructions = vec![
-                    xmm3!(Vpclmulqdq, first_scratch, left, right, high = false),
-                    xmm3!(Vpclmulqdq, second_scratch, left, right, high = true),
+                    xmm3!(Vpclmulqdq, first_scratch, left, right, immediate = 0x00),
+                    xmm3!(Vpclmulqdq, second_scratch, left, right, immediate = 0x11),
                     xmm3!(Vpxor, first_scratch, first_scratch, second_scratch),
                     xmm3!(Vpxor, destination, first_scratch, third),
                 ];

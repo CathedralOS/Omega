@@ -293,7 +293,7 @@ packed_instructions! {
         Vcvttps2dq,
         VmovapsReg,
     ] => { destination_xmm: u8, source_xmm: u8 },
-    [Vpclmulqdq] => { destination_xmm: u8, left_xmm: u8, right_xmm: u8, high: bool },
+    [Vpclmulqdq] => { destination_xmm: u8, left_xmm: u8, right_xmm: u8, immediate: u8 },
     [Vpalignr] => { destination_xmm: u8, left_xmm: u8, right_xmm: u8, count: u8 },
     [Vpmovmskb] => { destination_gpr: u8, source_xmm: u8 },
     [VpmovmskbYmm] => { destination_gpr: u8, source_ymm: u8 },

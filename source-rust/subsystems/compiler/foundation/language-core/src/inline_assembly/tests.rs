@@ -404,7 +404,12 @@ fn packed_integer_mnemonics_name_their_x86_contract_declarations() {
             contract.shape,
             AsmInstructionShape::PackedInteger(primitive)
         );
-        assert_eq!(contract.target, AsmTargetApplicability::Any);
+        let target = match mnemonic {
+            "pclmulqdq" => AsmTargetApplicability::X86_64,
+            "pmull" | "pmull2" => AsmTargetApplicability::Aarch64,
+            _ => AsmTargetApplicability::Any,
+        };
+        assert_eq!(contract.target, target);
         assert_eq!(
             contract.availability,
             AsmInstructionAvailability::UserChecked
@@ -1497,6 +1502,6 @@ fn catalog_exposure_counts_distinguish_aliases_and_refused_forms() {
     }
     assert_eq!(
         (spellings, contracts.len(), counts),
-        (463, 461, [2, 5, 21, 377, 1, 55])
+        (466, 464, [2, 5, 21, 380, 1, 55])
     );
 }

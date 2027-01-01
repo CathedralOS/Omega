@@ -13,7 +13,8 @@ public trait PackedSelectorTests {
 machine require_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -30,7 +31,8 @@ machine check_family(
     selector: u8
 )
     terminates by selector
-    crashes? Trap {
+    crashes? Trap
+{
     let reserved: bool8 = (operation == 148 && (selector == 3 || selector == 7)) || (operation == 149 && (selector == 1 || selector == 2 || selector == 4));
     let expected: u8 = match selector > last || reserved {
         true -> |codec|::CODEC_ERR_INVALID_TAG,
@@ -62,7 +64,8 @@ machine check_operands(
     selector: u8,
     expected_end: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bytes: [u8; 40];
     bytes[0] = selector;
     bytes[1] = 1;
@@ -78,8 +81,9 @@ machine check_operands(
 
 public machine test_packed_integer_selectors()
     satisfies PackedSelectorTests::run
-    crashes? Trap {
-    check_family(142, 208, 255);
+    crashes? Trap
+{
+    check_family(142, 209, 255);
     check_family(143, 87, 255);
     check_family(156, 9, 255);
 
@@ -98,7 +102,8 @@ public machine test_packed_integer_selectors()
 
 public machine test_packed_float_selectors()
     satisfies PackedSelectorTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check_family(148, 30, 255);
     check_family(153, 29, 255);
     check_family(149, 8, 255);
@@ -106,7 +111,8 @@ public machine test_packed_float_selectors()
 
 public machine test_shuffle_requires_all_lanes_before_checking_indexes()
     satisfies PackedSelectorTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bytes: [u8; 9];
     bytes[0] = 2;
     bytes[1] = 16;
