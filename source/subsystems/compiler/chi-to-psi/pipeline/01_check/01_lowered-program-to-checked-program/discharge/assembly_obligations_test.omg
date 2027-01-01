@@ -6,10 +6,19 @@
 use {compiler_foundation}/language-core/intrinsics/packed_integer_intrinsics.omg as packed_intrinsics;
 use {compiler_foundation}/language-core/machine/cpu_features.omg;
 use {compiler_foundation}/language-core/machine/register_operations.omg as reg_ops;
+use {lowered_program_names}/lowered_program_ir.omg as lp_ir;
+use {lowered_program_names}/proofs/obligations.omg as lp_obl;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {lowered_program_names}/values/values.omg as lp_val;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use assembly_obligations.omg as asm_obl;
+use knowledge_index_symbolic.omg as kis;
 
 public trait AssemblyObligationsTests {
     machine run()
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
@@ -339,4 +348,362 @@ public machine test_packed_op_cpu_guards_and_vector_control_invalidation_twins()
         true
     );
     require_true(bad_arch.status == |asm_obl|::CPU_GUARD_ERR_UNKNOWN_ARCH);
+}
+
+public machine test_packed_wire_meta_machine_scoping_and_crash_route_twins()
+    satisfies AssemblyObligationsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let x86_baseline: |cpu_features|::TargetCpuFeaturePolicies = |cpu_features|::target_cpu_policies_x86_64(
+        |cpu_features|::x86_feature_set_baseline_x86_64(),
+        |cpu_features|::x86_feature_set_empty()
+    );
+    let x86_ssse3_disabled: |cpu_features|::TargetCpuFeaturePolicies = |cpu_features|::target_cpu_policies_x86_64(
+        |cpu_features|::x86_feature_set_baseline_x86_64(),
+        |cpu_features|::x86_feature_set_from_feature(|cpu_features|::X86_FEATURE_SSSE3)
+    );
+    let arm_baseline: |cpu_features|::TargetCpuFeaturePolicies = |cpu_features|::target_cpu_policies_aarch64(
+        |cpu_features|::aarch64_feature_set_baseline_aarch64(),
+        |cpu_features|::aarch64_feature_set_empty()
+    );
+
+    // 1. Wire-spec decode twins: direct ordinal, pack_packed_op_meta(wire_tag, selector, arity), and unknown fail-closed.
+    let vpor_spec: |packed_intrinsics|::PackedWireSpec = |packed_intrinsics|::packed_integer_wire_spec(|packed_intrinsics|::PACKED_BIT_OR_U8X16);
+    let vpshufb_spec: |packed_intrinsics|::PackedWireSpec = |packed_intrinsics|::packed_integer_wire_spec(|packed_intrinsics|::PACKED_SHUFFLE_BYTES_U8X16);
+    require_true(vpor_spec.found && vpshufb_spec.found);
+    let vpor_meta: u32 = |lp_ir|::pack_packed_op_meta(vpor_spec.wire_op_tag, vpor_spec.wire_selector, 2u8);
+    let vpshufb_meta: u32 = |lp_ir|::pack_packed_op_meta(vpshufb_spec.wire_op_tag, vpshufb_spec.wire_selector, 2u8);
+    require_true(vpor_meta > 65535u32 && vpshufb_meta > 65535u32);
+    require_true(|asm_obl|::decode_packed_op_primitive_id(vpor_meta) == |packed_intrinsics|::PACKED_BIT_OR_U8X16);
+    require_true(|asm_obl|::decode_packed_op_primitive_id(vpshufb_meta) == |packed_intrinsics|::PACKED_SHUFFLE_BYTES_U8X16);
+    require_true(|asm_obl|::decode_packed_op_primitive_id(|packed_intrinsics|::PACKED_SHUFFLE_BYTES_U8X16 as u32) == |packed_intrinsics|::PACKED_SHUFFLE_BYTES_U8X16);
+    // Negative: unknown wire meta & invalid arity / high bits fail closed to 65535u16.
+    require_true(|asm_obl|::decode_packed_op_primitive_id(|lp_ir|::pack_packed_op_meta(250u8, 250u8, 2u8)) == 65535u16);
+    require_true(|asm_obl|::decode_packed_op_primitive_id(|lp_ir|::pack_packed_op_meta(vpor_spec.wire_op_tag, vpor_spec.wire_selector, 0u8)) == 65535u16);
+    require_true(|asm_obl|::decode_packed_op_primitive_id(vpor_meta | (1u32 << 24u32)) == 65535u16);
+
+    // 2. End-to-end LoweredProgram + WaveCheckTables + SymbolicGraphDom twins:
+    //    Machine 1 (`vpshufb` wire meta at inst 1, block 1),
+    //    Machine 2 (innocent neighbor in same wave at inst 2, block 2 â€” zero packed ops!),
+    //    Machine 3 (`vpor` baseline SSE2 wire meta at inst 3, block 3 â€” no crash route needed!).
+    match |lp_ir|::lowered_program_create() {
+        |lp_ir|::LoweredProgramCreateOutcome::Failed -> require_true(false),
+        |lp_ir|::LoweredProgramCreateOutcome::Ok { program as prog_init } -> {
+            mutable prog: |lp_ir|::LoweredProgram = move prog_init;
+            let b1: u32 = |lp_ir|::append_block(@mutable prog);
+            |lp_ir|::begin_block_insts(@mutable prog, b1);
+            let op_vpshufb: u32 = |lp_ir|::append_inst(@mutable prog, b1, |lp_ir|::OP_PACKED_OPERATION, 0u32, vpshufb_meta, 0u32, 0u64);
+            let m1: |lp_ir|::LoweredMachine = |lp_ir|::LoweredMachine {
+                sym_id: 1u32,
+                spec_id: 1u32,
+                param_start: 0u32,
+                param_count: 0u32,
+                return_type: 0u32,
+                entry_block: b1,
+                block_start: 0u32,
+                block_count: 1u32,
+                local_start: 0u32,
+                local_count: 0u32,
+                assembly_verbatim: false
+            };
+            _ = |lp_ir|::append_machine(@mutable prog, m1);
+
+            let b2: u32 = |lp_ir|::append_block(@mutable prog);
+            |lp_ir|::begin_block_insts(@mutable prog, b2);
+            let op_innocent: u32 = |lp_ir|::append_inst(@mutable prog, b2, |lp_ir|::OP_CONST_INT, 0u32, 0u32, 0u32, 42u64);
+            let m2: |lp_ir|::LoweredMachine = |lp_ir|::LoweredMachine {
+                sym_id: 2u32,
+                spec_id: 2u32,
+                param_start: 0u32,
+                param_count: 0u32,
+                return_type: 0u32,
+                entry_block: b2,
+                block_start: 1u32,
+                block_count: 1u32,
+                local_start: 0u32,
+                local_count: 0u32,
+                assembly_verbatim: false
+            };
+            _ = |lp_ir|::append_machine(@mutable prog, m2);
+
+            let b3: u32 = |lp_ir|::append_block(@mutable prog);
+            |lp_ir|::begin_block_insts(@mutable prog, b3);
+            let op_vpor: u32 = |lp_ir|::append_inst(@mutable prog, b3, |lp_ir|::OP_PACKED_OPERATION, 0u32, vpor_meta, 0u32, 0u64);
+            let m3: |lp_ir|::LoweredMachine = |lp_ir|::LoweredMachine {
+                sym_id: 3u32,
+                spec_id: 3u32,
+                param_start: 0u32,
+                param_count: 0u32,
+                return_type: 0u32,
+                entry_block: b3,
+                block_start: 2u32,
+                block_count: 1u32,
+                local_start: 0u32,
+                local_count: 0u32,
+                assembly_verbatim: false
+            };
+            _ = |lp_ir|::append_machine(@mutable prog, m3);
+
+            // Push both Machine 1 (`vpshufb`) and Machine 3 (`vpor`) into wave-wide `cpu_obligations`.
+            let pushed_1: bool8 = |dynamic_buffer|::push_in_place::<|sym_tables|::CpuObligationRow>(
+                @mutable prog.wave_tables.auxiliary.cpu_obligations,
+                |sym_tables|::CpuObligationRow {
+                    operation_id: op_vpshufb,
+                    feature_id: vpshufb_meta,
+                    policy_kind: vpshufb_spec.wire_op_tag
+                }
+            );
+            let pushed_3: bool8 = |dynamic_buffer|::push_in_place::<|sym_tables|::CpuObligationRow>(
+                @mutable prog.wave_tables.auxiliary.cpu_obligations,
+                |sym_tables|::CpuObligationRow {
+                    operation_id: op_vpor,
+                    feature_id: vpor_meta,
+                    policy_kind: vpor_spec.wire_op_tag
+                }
+            );
+            require_true(pushed_1 && pushed_3 && op_innocent != 0u32);
+
+            match |kis|::symbolic_graph_dom_create() {
+                |kis|::SymbolicGraphDomCreateOutcome::Failed -> {
+                    |lp_ir|::lowered_program_release(move prog);
+                    require_true(false);
+                },
+                |kis|::SymbolicGraphDomCreateOutcome::Ok { graph as g_init } -> {
+                    mutable g1: |kis|::SymbolicGraphDom = move g_init;
+                    let b1_pushed: u32 = |kis|::symbolic_graph_dom_push_block(@mutable g1, 0u32, 1u32, |kis|::SYM_NO_IDOM, false);
+                    let ops_init: bool8 = |kis|::symbolic_graph_dom_init_ops(@mutable g1, 1u64);
+                    let op_set: bool8 = |kis|::symbolic_graph_dom_set_op(@mutable g1, 0u64, 0u32, 1u32);
+                    require_true(b1_pushed != 0u32 && ops_init && op_set);
+
+                    let empty_span: |sym_tables|::MachineWaveSpan = |sym_tables|::MachineWaveSpan {
+                        machine_id: 1u32,
+                        value_start: 0u32,
+                        value_len: 0u32,
+                        knowledge_start: 0u32,
+                        knowledge_len: 0u32,
+                        place_start: 0u32,
+                        place_len: 0u32,
+                        obligation_start: 0u32,
+                        obligation_len: 0u32,
+                        edge_start: 0u32,
+                        edge_len: 0u32,
+                        invocation_start: 0u32,
+                        invocation_len: 0u32,
+                        collection_start: 0u32,
+                        collection_len: 0u32,
+                        aux_flags: 0u32
+                    };
+
+                    // Negative twin A: Machine 1 (`vpshufb`) with NO guard and NO crash route refuses on x86_64!
+                    let m1_unguarded: |asm_obl|::AsmCpuBatchOutcome = |asm_obl|::asm_check_machine_cpu_obligations_symbolic(
+                        @prog,
+                        @prog.wave_tables,
+                        @g1,
+                        empty_span,
+                        1u32,
+                        m1,
+                        x86_baseline,
+                        false
+                    );
+                    require_true(!m1_unguarded.ok && m1_unguarded.verdict.status == |asm_obl|::CPU_GUARD_ERR_MISSING_GUARD);
+                    require_true(|asm_obl|::asm_packed_op_cpu_crash_status(@prog, @prog.wave_tables, @g1, empty_span, 1u32, m1, op_vpshufb, x86_baseline, false) == |asm_obl|::PACKED_CRASH_UNCOVERED);
+
+                    // Positive twin A (Wave isolation!): Innocent Machine 2 in the EXACT same wave PASSES!
+                    let m2_ok: |asm_obl|::AsmCpuBatchOutcome = |asm_obl|::asm_check_machine_cpu_obligations_symbolic(
+                        @prog,
+                        @prog.wave_tables,
+                        @g1,
+                        empty_span,
+                        2u32,
+                        m2,
+                        x86_baseline,
+                        false
+                    );
+                    require_true(m2_ok.ok && m2_ok.checked_count == 0u64);
+                    require_true(|asm_obl|::asm_packed_op_cpu_crash_status(
+                        @prog,
+                        @prog.wave_tables,
+                        @g1,
+                        empty_span,
+                        2u32,
+                        m2,
+                        op_innocent,
+                        x86_baseline,
+                        false
+                    ) == |asm_obl|::PACKED_CRASH_NOT_PACKED);
+
+                    // Positive twin B: Machine 3 (`vpor` baseline SSE2) PASSES with NO crash route -> PACKED_CRASH_IMPOSSIBLE!
+                    let m3_ok: |asm_obl|::AsmCpuBatchOutcome = |asm_obl|::asm_check_machine_cpu_obligations_symbolic(
+                        @prog,
+                        @prog.wave_tables,
+                        @g1,
+                        empty_span,
+                        3u32,
+                        m3,
+                        x86_baseline,
+                        false
+                    );
+                    require_true(m3_ok.ok && m3_ok.checked_count == 1u64);
+                    require_true(|asm_obl|::asm_packed_op_cpu_crash_status(@prog, @prog.wave_tables, @g1, empty_span, 3u32, m3, op_vpor, x86_baseline, false) == |asm_obl|::PACKED_CRASH_IMPOSSIBLE);
+
+                    // Positive twin C: Machine 1 (`vpshufb`) on AArch64 baseline NEON PASSES with NO crash route -> PACKED_CRASH_IMPOSSIBLE!
+                    let m1_arm: |asm_obl|::AsmCpuBatchOutcome = |asm_obl|::asm_check_machine_cpu_obligations_symbolic(
+                        @prog,
+                        @prog.wave_tables,
+                        @g1,
+                        empty_span,
+                        1u32,
+                        m1,
+                        arm_baseline,
+                        false
+                    );
+                    require_true(m1_arm.ok && m1_arm.checked_count == 1u64);
+                    require_true(|asm_obl|::asm_packed_op_cpu_crash_status(@prog, @prog.wave_tables, @g1, empty_span, 1u32, m1, op_vpshufb, arm_baseline, false) == |asm_obl|::PACKED_CRASH_IMPOSSIBLE);
+
+                    // Negative twin B: Mismatched conditional Trap route (`!cpu_supports(Bmi1)` does not imply `!Ssse3`) FAILS CLOSED!
+                    let wrong_pos: u64 = prog.crash_route_count;
+                    require_true(|lp_ir|::append_crash_route(
+                        @mutable prog,
+                        |lp_ir|::LoweredCrashRoute {
+                            machine_id: 1u32,
+                            cause: |lp_ir|::CRASH_TRAP,
+                            unconditional: false,
+                            guaranteed: false
+                        },
+                        1u32
+                    ));
+                    let conds_mut_1: @mutable [|lp_ir|::CrashCondition] = |lp_ir|::crash_conditions_mut_slice(@mutable prog);
+                    require_true(wrong_pos < conds_mut_1.length);
+                    conds_mut_1[wrong_pos] = |lp_ir|::CrashCondition::CpuFeatureAbsent {
+                        has_required: true,
+                        required_arch: |cpu_features|::CPU_ARCH_X86_64,
+                        required_feature: |cpu_features|::X86_TAG_SSE2,
+                        absent_arch: |cpu_features|::CPU_ARCH_X86_64,
+                        absent_feature: |cpu_features|::X86_TAG_BMI1
+                    };
+                    require_true(!|asm_obl|::asm_check_machine_cpu_obligations_symbolic(
+                        @prog,
+                        @prog.wave_tables,
+                        @g1,
+                        empty_span,
+                        1u32,
+                        m1,
+                        x86_baseline,
+                        false
+                    ).ok);
+                    require_true(|asm_obl|::asm_packed_op_cpu_crash_status(@prog, @prog.wave_tables, @g1, empty_span, 1u32, m1, op_vpshufb, x86_baseline, false) == |asm_obl|::PACKED_CRASH_UNCOVERED);
+
+                    // Positive twin D: Exact conditional Trap route (`cpu_supports(Sse2) && !cpu_supports(Ssse3)`) PASSES -> PACKED_CRASH_COVERED_BY_ROUTE!
+                    let right_pos: u64 = prog.crash_route_count;
+                    require_true(|lp_ir|::append_crash_route(
+                        @mutable prog,
+                        |lp_ir|::LoweredCrashRoute {
+                            machine_id: 1u32,
+                            cause: |lp_ir|::CRASH_TRAP,
+                            unconditional: false,
+                            guaranteed: false
+                        },
+                        1u32
+                    ));
+                    let conds_mut_2: @mutable [|lp_ir|::CrashCondition] = |lp_ir|::crash_conditions_mut_slice(@mutable prog);
+                    require_true(right_pos < conds_mut_2.length);
+                    conds_mut_2[right_pos] = |lp_ir|::CrashCondition::CpuFeatureAbsent {
+                        has_required: true,
+                        required_arch: |cpu_features|::CPU_ARCH_X86_64,
+                        required_feature: |cpu_features|::X86_TAG_SSE2,
+                        absent_arch: |cpu_features|::CPU_ARCH_X86_64,
+                        absent_feature: |cpu_features|::X86_TAG_SSSE3
+                    };
+                    let m1_trap_ok: |asm_obl|::AsmCpuBatchOutcome = |asm_obl|::asm_check_machine_cpu_obligations_symbolic(
+                        @prog,
+                        @prog.wave_tables,
+                        @g1,
+                        empty_span,
+                        1u32,
+                        m1,
+                        x86_baseline,
+                        false
+                    );
+                    require_true(m1_trap_ok.ok && m1_trap_ok.checked_count == 1u64);
+                    require_true(|asm_obl|::asm_packed_op_cpu_crash_status(@prog, @prog.wave_tables, @g1, empty_span, 1u32, m1, op_vpshufb, x86_baseline, false) == |asm_obl|::PACKED_CRASH_COVERED_BY_ROUTE);
+
+                    // Negative twin C: Disabled SSSE3 feature FAILS CLOSED even WITH matching Trap route!
+                    let m1_disabled: |asm_obl|::AsmCpuBatchOutcome = |asm_obl|::asm_check_machine_cpu_obligations_symbolic(
+                        @prog,
+                        @prog.wave_tables,
+                        @g1,
+                        empty_span,
+                        1u32,
+                        m1,
+                        x86_ssse3_disabled,
+                        false
+                    );
+                    require_true(!m1_disabled.ok && m1_disabled.verdict.status == |asm_obl|::CPU_GUARD_ERR_DISABLED_FEATURE);
+                    require_true(|asm_obl|::asm_packed_op_cpu_crash_status(
+                        @prog,
+                        @prog.wave_tables,
+                        @g1,
+                        empty_span,
+                        1u32,
+                        m1,
+                        op_vpshufb,
+                        x86_ssse3_disabled,
+                        false
+                    ) == |asm_obl|::PACKED_CRASH_UNCOVERED);
+
+                    // Positive twin E: Dominating `PROP_NODE_CPU_SUPPORTS(SSSE3)` discharges `vpshufb` as PACKED_CRASH_IMPOSSIBLE
+                    // even with no Trap route (and even when SSSE3 is disabled -> dead branch!).
+                    let ssse3_key: u32 = ((|cpu_features|::CPU_ARCH_X86_64 as u32) << 16u32) | (|cpu_features|::X86_TAG_SSSE3 as u32);
+                    let ssse3_prop: u32 = |sa|::symbolic_arena_intern_cpu_supports(@mutable prog.wave_tables.body_props, ssse3_key);
+                    require_true(ssse3_prop != |sa|::SYMBOLIC_NONE);
+                    let know_pushed: bool8 = |dynamic_buffer|::push_in_place::<|lp_val|::KnowledgeRow>(
+                        @mutable prog.wave_tables.knowledge.rows,
+                        |lp_val|::KnowledgeRow {
+                            proposition: ssse3_prop,
+                            available_from: |lp_obl|::ProgramPoint {
+                                kind: |lp_obl|::PT_BLOCK_ENTRY,
+                                primary_id: b1 as u64,
+                                action_ordinal: 0u32
+                            },
+                            ..
+                        }
+                    );
+                    require_true(know_pushed);
+                    let span_with_know: |sym_tables|::MachineWaveSpan = |sym_tables|::MachineWaveSpan {
+                        machine_id: 1u32,
+                        value_start: 0u32,
+                        value_len: 0u32,
+                        knowledge_start: 0u32,
+                        knowledge_len: 1u32,
+                        place_start: 0u32,
+                        place_len: 0u32,
+                        obligation_start: 0u32,
+                        obligation_len: 0u32,
+                        edge_start: 0u32,
+                        edge_len: 0u32,
+                        invocation_start: 0u32,
+                        invocation_len: 0u32,
+                        collection_start: 0u32,
+                        collection_len: 0u32,
+                        aux_flags: 0u32
+                    };
+                    require_true(|asm_obl|::asm_packed_op_cpu_crash_status(
+                        @prog,
+                        @prog.wave_tables,
+                        @g1,
+                        span_with_know,
+                        1u32,
+                        m1,
+                        op_vpshufb,
+                        x86_baseline,
+                        false
+                    ) == |asm_obl|::PACKED_CRASH_IMPOSSIBLE);
+
+                    |kis|::symbolic_graph_dom_release(move g1);
+                }
+            };
+            |lp_ir|::lowered_program_release(move prog);
+        }
+    };
 }

@@ -16,6 +16,7 @@ use {compiler_foundation}/language-core/intrinsics/packed_integer_intrinsics.omg
 use {compiler_foundation}/language-core/machine/cpu_features.omg;
 use {compiler_foundation}/language-core/machine/register_operations.omg as reg_ops;
 use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/lowered_program_ir.omg as lp_ir;
 use {lowered_program_names}/proofs/obligations.omg as lp_obl;
 use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
 use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
@@ -1481,13 +1482,212 @@ public machine asm_goal_symbolic(
     outcome
 }
 
+// Crash-coverage status for an `OBL_CRASH_COVERAGE(CRASH_TRAP)` site on an
+// `OP_PACKED_OPERATION` (matching Rust `effects/crashes.rs:176-225` + `locate.rs:977`):
+// - `PACKED_CRASH_NOT_PACKED`: site is not a packed-op `CpuObligationRow` of this machine
+// - `PACKED_CRASH_IMPOSSIBLE`: all required CPU features are guaranteed or dominated by
+//   `CpuSupports` guards (`CPU_GUARD_OK`); no `crashes? Trap` route is needed
+// - `PACKED_CRASH_COVERED_BY_ROUTE`: runtime-missing features are covered by the machine's
+//   declared `CRASH_TRAP` route (unconditional or matching `CpuFeatureAbsent`)
+// - `PACKED_CRASH_UNCOVERED`: unknown primitive/arch, unguarded disabled feature, or
+//   missing/mismatched `CRASH_TRAP` route (fail closed)
+public const PACKED_CRASH_NOT_PACKED: u8 = 0u8;
+public const PACKED_CRASH_IMPOSSIBLE: u8 = 1u8;
+public const PACKED_CRASH_COVERED_BY_ROUTE: u8 = 2u8;
+public const PACKED_CRASH_UNCOVERED: u8 = 3u8;
+
+// Decodes `CpuObligationRow.feature_id`, which may carry either:
+// 1. A direct packed primitive ordinal (`0..PACKED_INTEGER_PRIMITIVE_COUNT - 1`), or
+// 2. A Stage 05 `OP_PACKED_OPERATION.arg_a` word encoded by `pack_packed_op_meta(wire_tag, selector, arg_count)`.
+// Any out-of-range or unknown encoding fails closed to `65535u16`.
+public machine decode_packed_op_primitive_id(
+    raw_feature_id: u32
+) -> u16
+    reaches none
+{
+    let outcome: u16 = match (raw_feature_id as u64) < |packed_intrinsics|::PACKED_INTEGER_PRIMITIVE_COUNT {
+        true -> raw_feature_id as u16,
+        false -> {
+            let arg_count: u64 = |lp_ir|::packed_op_arg_count(raw_feature_id);
+            match arg_count >= 1u64 && arg_count <= 3u64 && (raw_feature_id >> 24u32) == 0u32 {
+                false -> 65535u16,
+                true ->
+                    |packed_intrinsics|::packed_integer_from_wire_spec(|lp_ir|::packed_op_wire_tag(raw_feature_id), |lp_ir|::packed_op_selector(raw_feature_id))
+            }
+        }
+    };
+    outcome
+}
+
+// Returns true iff global 1-based instruction `operation_id` belongs to one of
+// `lowered_machine`'s lowered blocks.
+public machine machine_owns_packed_operation(
+    program: @|lp_ir|::LoweredProgram,
+    lowered_machine: |lp_ir|::LoweredMachine,
+    operation_id: u32
+) -> bool8
+    reaches none
+{
+    let blocks: @[|lp_ir|::LoweredBlock] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredBlock>(@program.blocks);
+    let block_start: u64 = lowered_machine.block_start as u64;
+    let block_count: u64 = lowered_machine.block_count as u64;
+    let outcome: bool8 = match operation_id == 0u32 || block_start > blocks.length || block_count > blocks.length - block_start {
+        true -> false,
+        false -> scan_blocks(blocks, block_start, block_count, 0u64, (operation_id - 1u32) as u64)
+    };
+    outcome
+
+    machine scan_blocks(
+        block_rows: @[|lp_ir|::LoweredBlock],
+        start_slot: u64,
+        count: u64,
+        offset: u64,
+        target_inst_index: u64
+    ) -> bool8
+        requires start_slot <= block_rows.length && count <= block_rows.length - start_slot && offset <= count
+        reaches none
+        terminates by count - offset
+    {
+        let found: bool8 = match offset == count {
+            true -> false,
+            false -> {
+                let block_row: |lp_ir|::LoweredBlock = block_rows[start_slot + offset];
+                let inst_start: u64 = block_row.inst_start as u64;
+                let inst_count: u64 = block_row.inst_count as u64;
+                match target_inst_index >= inst_start && (target_inst_index - inst_start) < inst_count {
+                    true -> true,
+                    false -> scan_blocks(block_rows, start_slot, count, offset + 1u64, target_inst_index)
+                }
+            }
+        };
+        found
+    }
+}
+
+// Checks whether `machine_id`'s declared `CRASH_TRAP` routes cover every runtime
+// missing CPU feature bit in `required_missing_bits` (1:1 with Rust `effects/crashes.rs:176-225`).
+// - `policy_trap_covered == true` or an unconditional `CRASH_TRAP` route covers any runtime bit.
+// - A conditional `CrashCondition::CpuFeatureAbsent` route covers all bits implied by `absent_feature`
+//   (since `F => M` implies `!M => !F`) provided any `required_feature` guard is guaranteed by `policies`.
+// - Non-CPU or mismatched crash conditions never satisfy unrelated missing feature bits (fail closed).
+public machine machine_trap_route_covers_cpu_bits(
+    program: @|lp_ir|::LoweredProgram,
+    machine_id: u32,
+    policies: |cpu_features|::TargetCpuFeaturePolicies,
+    required_missing_bits: u32,
+    policy_trap_covered: bool8
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match {
+        required_missing_bits == 0u32 -> true,
+        policy_trap_covered -> true,
+        _ -> {
+            let routes: @[|lp_ir|::LoweredCrashRoute] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredCrashRoute>(@program.crash_routes);
+            let conditions: @[|lp_ir|::CrashCondition] = |dynamic_buffer|::as_slice::<|lp_ir|::CrashCondition>(@program.crash_conditions);
+            let route_count: u64 = match program.crash_route_count <= routes.length {
+                true -> program.crash_route_count,
+                false -> routes.length
+            };
+            let guaranteed_closed: u32 = expand_proven_cpu_features(policies.architecture, policies.guaranteed_bits);
+            scan_routes(routes, conditions, route_count, machine_id, policies.architecture, guaranteed_closed, required_missing_bits, 0u64, 0u32)
+        }
+    };
+    outcome
+
+    machine scan_routes(
+        route_rows: @[|lp_ir|::LoweredCrashRoute],
+        condition_rows: @[|lp_ir|::CrashCondition],
+        route_count: u64,
+        owner_machine_id: u32,
+        target_arch: u8,
+        guaranteed_closed: u32,
+        missing_bits: u32,
+        cursor: u64,
+        covered_bits: u32
+    ) -> bool8
+        requires route_count <= route_rows.length && cursor <= route_count
+        reaches none
+        terminates by route_count - cursor
+    {
+        let covered: bool8 = match cursor == route_count {
+            true -> (missing_bits & (~covered_bits)) == 0u32,
+            false -> {
+                let route: |lp_ir|::LoweredCrashRoute = route_rows[cursor];
+                match route.machine_id != owner_machine_id || route.cause != |lp_ir|::CRASH_TRAP {
+                    true ->
+                        scan_routes(
+                            route_rows,
+                            condition_rows,
+                            route_count,
+                            owner_machine_id,
+                            target_arch,
+                            guaranteed_closed,
+                            missing_bits,
+                            cursor + 1u64,
+                            covered_bits
+                        ),
+                    false ->
+                        match route.unconditional {
+                            true -> true,
+                            false -> {
+                                let cond: |lp_ir|::CrashCondition = match cursor < condition_rows.length {
+                                    true -> condition_rows[cursor],
+                                    false -> |lp_ir|::CrashCondition::Unknown
+                                };
+                                let route_bits: u32 = match cond {
+                                    |lp_ir|::CrashCondition::CpuFeatureAbsent { has_required, required_arch, required_feature, absent_arch, absent_feature } -> {
+                                        let abs_key: u32 = ((absent_arch as u32) << 16u32) | (absent_feature as u32);
+                                        let abs_bit: u32 = |cpu_features|::feature_evidence(target_arch, abs_key);
+                                        let req_ok: bool8 = match !has_required {
+                                            true -> true,
+                                            false -> {
+                                                let req_key: u32 = ((required_arch as u32) << 16u32) | (required_feature as u32);
+                                                let req_bit: u32 = |cpu_features|::feature_evidence(target_arch, req_key);
+                                                req_bit != 0u32 && (req_bit & guaranteed_closed) == req_bit
+                                            }
+                                        };
+                                        match abs_bit != 0u32 && req_ok {
+                                            true -> expand_proven_cpu_features(target_arch, abs_bit),
+                                            false -> 0u32
+                                        }
+                                    },
+                                    _ -> 0u32
+                                };
+                                let next_covered: u32 = covered_bits | route_bits;
+                                match (missing_bits & (~next_covered)) == 0u32 {
+                                    true -> true,
+                                    false ->
+                                        scan_routes(
+                                            route_rows,
+                                            condition_rows,
+                                            route_count,
+                                            owner_machine_id,
+                                            target_arch,
+                                            guaranteed_closed,
+                                            missing_bits,
+                                            cursor + 1u64,
+                                            next_covered
+                                        )
+                                }
+                            }
+                        }
+                }
+            }
+        };
+        covered
+    }
+}
+
 // Collects all dominating, non-invalidated `PROP_NODE_CPU_SUPPORTS` feature bits
-// available at `operation_id` directly from `WaveCheckTables.knowledge` and `SymbolicPropArena`.
-public machine asm_collect_proven_cpu_bits_symbolic(
+// available at `operation_id` within `knowledge_rows[knowledge_start .. knowledge_start + knowledge_len)`.
+public machine asm_collect_proven_cpu_bits_in_span(
     tables: @|sym_tables|::WaveCheckTables,
     graph: @|kis|::SymbolicGraphDom,
     architecture: u8,
-    operation_id: u32
+    operation_id: u32,
+    knowledge_start: u64,
+    knowledge_len: u64
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
@@ -1498,7 +1698,17 @@ public machine asm_collect_proven_cpu_bits_symbolic(
     };
     let located: |kis|::LocatedPoint = |kis|::graph_locate_point(graph, op_point);
     let rows: @[|lp_val|::KnowledgeRow] = |dynamic_buffer|::as_slice::<|lp_val|::KnowledgeRow>(@tables.knowledge.rows);
-    collect_cpu_bits_loop(tables, graph, architecture, rows, op_point, located, 0u64, 0u32)
+    let start_clamped: u64 = match knowledge_start <= rows.length {
+        true -> knowledge_start,
+        false -> rows.length
+    };
+    let remaining: u64 = rows.length - start_clamped;
+    let span_len: u64 = match knowledge_len <= remaining {
+        true -> knowledge_len,
+        false -> remaining
+    };
+    let end_index: u64 = start_clamped + span_len;
+    collect_cpu_bits_loop(tables, graph, architecture, rows, op_point, located, start_clamped, end_index, 0u32)
 
     machine collect_cpu_bits_loop(
         wave_tables: @|sym_tables|::WaveCheckTables,
@@ -1508,15 +1718,16 @@ public machine asm_collect_proven_cpu_bits_symbolic(
         target_point: |lp_obl|::ProgramPoint,
         target_located: |kis|::LocatedPoint,
         entry_index: u64,
+        limit_index: u64,
         proven_bits: u32
     ) -> u32
-        requires entry_index <= knowledge_rows.length
+        requires limit_index <= knowledge_rows.length && entry_index <= limit_index
         reaches |virtual_memory|::OsPageMemory
-        terminates by knowledge_rows.length - entry_index
+        terminates by limit_index - entry_index
     {
-        let outcome: u32 = match entry_index < knowledge_rows.length {
-            false -> proven_bits,
-            true -> {
+        let outcome: u32 = match entry_index == limit_index {
+            true -> proven_bits,
+            false -> {
                 let row: |lp_val|::KnowledgeRow = knowledge_rows[entry_index];
                 let prop_lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@wave_tables.body_props, row.proposition);
                 let next_bits: u32 = match prop_lookup.found && prop_lookup.node.kind == |sa|::PROP_NODE_CPU_SUPPORTS && |kis|::graph_dominates_point(
@@ -1535,11 +1746,35 @@ public machine asm_collect_proven_cpu_bits_symbolic(
                         proven_bits | effective_bit
                     }
                 };
-                collect_cpu_bits_loop(wave_tables, dom_graph, target_arch, knowledge_rows, target_point, target_located, entry_index + 1u64, next_bits)
+                collect_cpu_bits_loop(
+                    wave_tables,
+                    dom_graph,
+                    target_arch,
+                    knowledge_rows,
+                    target_point,
+                    target_located,
+                    entry_index + 1u64,
+                    limit_index,
+                    next_bits
+                )
             }
         };
         outcome
     }
+}
+
+// Collects all dominating, non-invalidated `PROP_NODE_CPU_SUPPORTS` feature bits
+// available at `operation_id` directly from `WaveCheckTables.knowledge` and `SymbolicPropArena`.
+public machine asm_collect_proven_cpu_bits_symbolic(
+    tables: @|sym_tables|::WaveCheckTables,
+    graph: @|kis|::SymbolicGraphDom,
+    architecture: u8,
+    operation_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let total_rows: u64 = |dynamic_buffer|::len::<|lp_val|::KnowledgeRow>(@tables.knowledge.rows);
+    asm_collect_proven_cpu_bits_in_span(tables, graph, architecture, operation_id, 0u64, total_rows)
 }
 
 // Verifies every `CpuObligationRow` recorded in `WaveCheckTables.auxiliary.cpu_obligations`
@@ -1583,10 +1818,7 @@ public machine asm_check_cpu_obligations_symbolic(
             true -> {
                 let row: |sym_tables|::CpuObligationRow = cpu_rows[entry_index];
                 let proven_bits: u32 = asm_collect_proven_cpu_bits_symbolic(wave_tables, dom_graph, target_policies.architecture, row.operation_id);
-                let primitive_id: u16 = match row.feature_id <= 65535u32 {
-                    true -> row.feature_id as u16,
-                    false -> 65535u16
-                };
+                let primitive_id: u16 = decode_packed_op_primitive_id(row.feature_id);
                 let verdict: CpuGuardVerdict = check_packed_op_cpu_guard(primitive_id, target_policies, proven_bits, has_trap_cover);
                 match verdict.status == CPU_GUARD_OK || verdict.status == CPU_GUARD_OK_VIA_TRAP {
                     true -> check_cpu_rows_loop(wave_tables, dom_graph, cpu_rows, target_policies, has_trap_cover, entry_index + 1u64),
@@ -1600,5 +1832,243 @@ public machine asm_check_cpu_obligations_symbolic(
             }
         };
         outcome
+    }
+}
+
+// Machine-scoped CPU obligation checker: inspects ONLY `CpuObligationRow`s whose
+// `operation_id` belongs to `lowered_machine`, scopes dominating `CpuSupports` lookup
+// to `wave_span.knowledge_{start,len}`, and verifies any runtime-missing feature bits
+// against `machine_id`'s own `CRASH_TRAP` routes (failing closed on disabled/mismatched routes).
+public machine asm_check_machine_cpu_obligations_symbolic(
+    program: @|lp_ir|::LoweredProgram,
+    tables: @|sym_tables|::WaveCheckTables,
+    graph: @|kis|::SymbolicGraphDom,
+    wave_span: |sym_tables|::MachineWaveSpan,
+    machine_id: u32,
+    lowered_machine: |lp_ir|::LoweredMachine,
+    policies: |cpu_features|::TargetCpuFeaturePolicies,
+    policy_trap_covered: bool8
+) -> AsmCpuBatchOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let obligations: @[|sym_tables|::CpuObligationRow] = |dynamic_buffer|::as_slice::<|sym_tables|::CpuObligationRow>(@tables.auxiliary.cpu_obligations);
+    check_machine_rows_loop(program, tables, graph, wave_span, machine_id, lowered_machine, obligations, policies, policy_trap_covered, 0u64, 0u64)
+
+    machine check_machine_rows_loop(
+        lowered_prog: @|lp_ir|::LoweredProgram,
+        wave_tables: @|sym_tables|::WaveCheckTables,
+        dom_graph: @|kis|::SymbolicGraphDom,
+        span: |sym_tables|::MachineWaveSpan,
+        owner_machine_id: u32,
+        machine_row: |lp_ir|::LoweredMachine,
+        cpu_rows: @[|sym_tables|::CpuObligationRow],
+        target_policies: |cpu_features|::TargetCpuFeaturePolicies,
+        default_trap_cover: bool8,
+        entry_index: u64,
+        checked_owned: u64
+    ) -> AsmCpuBatchOutcome
+        requires entry_index <= cpu_rows.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by cpu_rows.length - entry_index
+    {
+        let outcome: AsmCpuBatchOutcome = match entry_index == cpu_rows.length {
+            true ->
+                AsmCpuBatchOutcome {
+                    ok: true,
+                    checked_count: checked_owned,
+                    failed_index: 0u64,
+                    verdict: CpuGuardVerdict {
+                        status: CPU_GUARD_OK,
+                        required_bits: 0u32,
+                        missing_bits: 0u32,
+                        disabled_bits: 0u32
+                    }
+                },
+            false -> {
+                let row: |sym_tables|::CpuObligationRow = cpu_rows[entry_index];
+                match !machine_owns_packed_operation(lowered_prog, machine_row, row.operation_id) {
+                    true ->
+                        check_machine_rows_loop(
+                            lowered_prog,
+                            wave_tables,
+                            dom_graph,
+                            span,
+                            owner_machine_id,
+                            machine_row,
+                            cpu_rows,
+                            target_policies,
+                            default_trap_cover,
+                            entry_index + 1u64,
+                            checked_owned
+                        ),
+                    false -> {
+                        let proven_bits: u32 = asm_collect_proven_cpu_bits_in_span(
+                            wave_tables,
+                            dom_graph,
+                            target_policies.architecture,
+                            row.operation_id,
+                            span.knowledge_start as u64,
+                            span.knowledge_len as u64
+                        );
+                        let primitive_id: u16 = decode_packed_op_primitive_id(row.feature_id);
+                        let strict_verdict: CpuGuardVerdict = check_packed_op_cpu_guard(primitive_id, target_policies, proven_bits, false);
+                        let row_ok: bool8 = match {
+                            strict_verdict.status == CPU_GUARD_OK -> true,
+                            strict_verdict.status == CPU_GUARD_ERR_MISSING_GUARD ->
+                                machine_trap_route_covers_cpu_bits(
+                                    lowered_prog,
+                                    owner_machine_id,
+                                    target_policies,
+                                    strict_verdict.missing_bits,
+                                    default_trap_cover
+                                ),
+                            _ -> false
+                        };
+                        match row_ok {
+                            true ->
+                                check_machine_rows_loop(
+                                    lowered_prog,
+                                    wave_tables,
+                                    dom_graph,
+                                    span,
+                                    owner_machine_id,
+                                    machine_row,
+                                    cpu_rows,
+                                    target_policies,
+                                    default_trap_cover,
+                                    entry_index + 1u64,
+                                    checked_owned +| 1u64
+                                ),
+                            false -> AsmCpuBatchOutcome {
+                                    ok: false,
+                                    checked_count: checked_owned,
+                                    failed_index: entry_index,
+                                    verdict: strict_verdict
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Evaluates `OBL_CRASH_COVERAGE(CRASH_TRAP)` status for a single operation site
+// belonging to `lowered_machine` (1:1 with Rust `locate.rs:977` + `effects/crashes.rs:176-225`).
+public machine asm_packed_op_cpu_crash_status(
+    program: @|lp_ir|::LoweredProgram,
+    tables: @|sym_tables|::WaveCheckTables,
+    graph: @|kis|::SymbolicGraphDom,
+    wave_span: |sym_tables|::MachineWaveSpan,
+    machine_id: u32,
+    lowered_machine: |lp_ir|::LoweredMachine,
+    operation_id: u32,
+    policies: |cpu_features|::TargetCpuFeaturePolicies,
+    policy_trap_covered: bool8
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let obligations: @[|sym_tables|::CpuObligationRow] = |dynamic_buffer|::as_slice::<|sym_tables|::CpuObligationRow>(@tables.auxiliary.cpu_obligations);
+    let outcome: u8 = match !machine_owns_packed_operation(program, lowered_machine, operation_id) {
+        true -> PACKED_CRASH_NOT_PACKED,
+        false -> scan_op_rows(program, tables, graph, wave_span, machine_id, operation_id, obligations, policies, policy_trap_covered, 0u64, false, 0u32)
+    };
+    outcome
+
+    machine scan_op_rows(
+        lowered_prog: @|lp_ir|::LoweredProgram,
+        wave_tables: @|sym_tables|::WaveCheckTables,
+        dom_graph: @|kis|::SymbolicGraphDom,
+        span: |sym_tables|::MachineWaveSpan,
+        owner_machine_id: u32,
+        target_op_id: u32,
+        cpu_rows: @[|sym_tables|::CpuObligationRow],
+        target_policies: |cpu_features|::TargetCpuFeaturePolicies,
+        default_trap_cover: bool8,
+        entry_index: u64,
+        matched_any: bool8,
+        missing_bits_acc: u32
+    ) -> u8
+        requires entry_index <= cpu_rows.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by cpu_rows.length - entry_index
+    {
+        let status: u8 = match entry_index == cpu_rows.length {
+            true ->
+                match {
+                    !matched_any -> PACKED_CRASH_NOT_PACKED,
+                    missing_bits_acc == 0u32 -> PACKED_CRASH_IMPOSSIBLE,
+                    machine_trap_route_covers_cpu_bits(lowered_prog, owner_machine_id, target_policies, missing_bits_acc, default_trap_cover) ->
+                        PACKED_CRASH_COVERED_BY_ROUTE,
+                    _ -> PACKED_CRASH_UNCOVERED
+                },
+            false -> {
+                let row: |sym_tables|::CpuObligationRow = cpu_rows[entry_index];
+                match row.operation_id != target_op_id {
+                    true ->
+                        scan_op_rows(
+                            lowered_prog,
+                            wave_tables,
+                            dom_graph,
+                            span,
+                            owner_machine_id,
+                            target_op_id,
+                            cpu_rows,
+                            target_policies,
+                            default_trap_cover,
+                            entry_index + 1u64,
+                            matched_any,
+                            missing_bits_acc
+                        ),
+                    false -> {
+                        let proven_bits: u32 = asm_collect_proven_cpu_bits_in_span(
+                            wave_tables,
+                            dom_graph,
+                            target_policies.architecture,
+                            row.operation_id,
+                            span.knowledge_start as u64,
+                            span.knowledge_len as u64
+                        );
+                        let primitive_id: u16 = decode_packed_op_primitive_id(row.feature_id);
+                        let strict_verdict: CpuGuardVerdict = check_packed_op_cpu_guard(primitive_id, target_policies, proven_bits, false);
+                        match {
+                            strict_verdict.status == CPU_GUARD_OK ->
+                                scan_op_rows(
+                                    lowered_prog,
+                                    wave_tables,
+                                    dom_graph,
+                                    span,
+                                    owner_machine_id,
+                                    target_op_id,
+                                    cpu_rows,
+                                    target_policies,
+                                    default_trap_cover,
+                                    entry_index + 1u64,
+                                    true,
+                                    missing_bits_acc
+                                ),
+                            strict_verdict.status == CPU_GUARD_ERR_MISSING_GUARD ->
+                                scan_op_rows(
+                                    lowered_prog,
+                                    wave_tables,
+                                    dom_graph,
+                                    span,
+                                    owner_machine_id,
+                                    target_op_id,
+                                    cpu_rows,
+                                    target_policies,
+                                    default_trap_cover,
+                                    entry_index + 1u64,
+                                    true,
+                                    missing_bits_acc | strict_verdict.missing_bits
+                                ),
+                            _ -> PACKED_CRASH_UNCOVERED
+                        }
+                    }
+                }
+            }
+        };
+        status
     }
 }
