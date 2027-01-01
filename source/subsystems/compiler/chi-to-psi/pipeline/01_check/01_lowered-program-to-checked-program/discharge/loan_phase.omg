@@ -493,6 +493,76 @@ machine cases_contain_reference_one(
     outcome
 }
 
+machine sig_param_type(
+    program: @|lp_ir|::LoweredProgram,
+    sig_ty: u32,
+    cursor: u64
+) -> u32
+    reaches none
+{
+    let outcome: u32 = match sig_ty == 0u32 {
+        true -> 0u32,
+        false ->
+            match |lowered_types|::type_kind(@program.types.pool, sig_ty) == |lowered_types|::TY_KIND_MACHINE {
+                false -> 0u32,
+                true -> {
+                    let p_start: u64 = |lowered_types|::type_data_a(@program.types.pool, sig_ty) as u64;
+                    let p_count: u64 = |lowered_types|::type_data_b(@program.types.pool, sig_ty) as u64;
+                    let pool_args: @[u32] = |dynamic_buffer|::as_slice::<u32>(@program.types.pool.args);
+                    let slot: u64 = p_start +| cursor;
+                    match cursor < p_count && slot < pool_args.length {
+                        true -> pool_args[slot],
+                        false -> 0u32
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine resolve_boundary_or_indirect_sig_type(
+    program: @|lp_ir|::LoweredProgram,
+    insts: @[|lp_ir|::LoweredInst],
+    inst: |lp_ir|::LoweredInst,
+    inst_base: u64,
+    inst_span: u64
+) -> u32
+    reaches none
+{
+    let outcome: u32 = match {
+        inst.op == |lp_ir|::OP_BOUNDARY_CALL -> {
+            let applied: u32 = |lowered_types|::applied_boundary_signature(@program.types, inst.arg_a);
+            match applied != 0u32 {
+                true -> applied,
+                false -> {
+                    let apps: @[|lowered_types|::BoundaryApplication] = |lowered_types|::boundary_applications_slice(@program.types);
+                    let app_id: u64 = inst.arg_a as u64;
+                    match app_id > 0u64 && app_id <= apps.length {
+                        false -> 0u32,
+                        true -> {
+                            let row: |lowered_types|::BoundaryApplication = apps[app_id - 1u64];
+                            match row.signature != 0u32 {
+                                true -> row.signature,
+                                false -> |lowered_types|::boundary_signature(@program.types, row.symbol)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        inst.op == |lp_ir|::OP_INDIRECT_CALL -> {
+            let fn_idx: u64 = map_inst_to_idx(inst.arg_a, inst_base, inst_span);
+            let fn_abs: u64 = inst_base +| fn_idx;
+            match fn_idx < inst_span && fn_abs < insts.length {
+                true -> insts[fn_abs].type_id,
+                false -> 0u32
+            }
+        },
+        _ -> 0u32
+    };
+    outcome
+}
+
 machine type_contains_reference_depth(
     program: @|lp_ir|::LoweredProgram,
     type_id: u32,
@@ -5572,10 +5642,22 @@ machine build_provenance_and_loans(
                                 };
                                 match ret_has_ref {
                                     false -> true,
-                                    true ->
-                                        match !emit_loans {
-                                            true -> true,
-                                            false ->
+                                    true -> {
+                                        let bc_sig_ty: u32 = resolve_boundary_or_indirect_sig_type(program, insts, inst, inst_base, inst_span);
+                                        let agg_ok: bool8 = link_aggregate_args(
+                                            program,
+                                            inst.arg_b as u64,
+                                            inst.imm_u64,
+                                            0u64,
+                                            idx,
+                                            inst_base,
+                                            inst_span,
+                                            18446744073709551615u64,
+                                            buffers
+                                        );
+                                        match agg_ok && emit_loans {
+                                            false -> agg_ok,
+                                            true ->
                                                 emit_call_reborrow_loans(
                                                     program,
                                                     insts,
@@ -5591,9 +5673,11 @@ machine build_provenance_and_loans(
                                                     inst_base,
                                                     inst_span,
                                                     18446744073709551615u64,
+                                                    bc_sig_ty,
                                                     buffers
                                                 )
                                         }
+                                    }
                                 }
                             },
                             op == |lp_ir|::OP_CALL -> {
@@ -5675,6 +5759,7 @@ machine build_provenance_and_loans(
                                                     inst_base,
                                                     inst_span,
                                                     call_param_mask,
+                                                    0u32,
                                                     buffers
                                                 )
                                         }
@@ -5737,6 +5822,7 @@ machine build_provenance_and_loans(
         inst_base: u64,
         inst_span: u64,
         param_mask: u64,
+        callee_sig_ty: u32,
         buffers: @mutable MachineLoanBuffers
     ) -> bool8
         terminates by arg_count -| offset
@@ -5759,7 +5845,12 @@ machine build_provenance_and_loans(
                                 match a_idx < inst_span && a_abs < insts.length && insts[a_abs].op == |lp_ir|::OP_LOAD_LOCAL {
                                     false -> true,
                                     true -> {
-                                        let arg_acc: u8 = type_ref_access(program, insts[a_abs].type_id);
+                                        let raw_arg_acc: u8 = type_ref_access(program, insts[a_abs].type_id);
+                                        let sig_pty: u32 = sig_param_type(program, callee_sig_ty, offset);
+                                        let arg_acc: u8 = match sig_pty != 0u32 {
+                                            true -> type_ref_access(program, sig_pty),
+                                            false -> raw_arg_acc
+                                        };
                                         let src_lslot: u64 = map_local_to_slot(insts[a_abs].arg_a, l_start, l_count);
                                         match (arg_acc == ACCESS_MUTABLE || arg_acc == ACCESS_WRITE) && src_lslot < l_count {
                                             false -> true,
@@ -5814,6 +5905,7 @@ machine build_provenance_and_loans(
                             inst_base,
                             inst_span,
                             param_mask,
+                            callee_sig_ty,
                             buffers
                         )
                 }
@@ -7128,6 +7220,7 @@ machine verify_live_range_loans(
         buffers: @MachineLoanBuffers,
         loan: ActiveLoanEntry,
         callee_slot: u64,
+        callee_sig_ty: u32,
         arg_start: u64,
         arg_count: u64,
         cursor: u64,
@@ -7176,7 +7269,7 @@ machine verify_live_range_loans(
                                 let machines: @[|lp_ir|::LoweredMachine] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredMachine>(@program.machines);
                                 let locals: @[|lp_ir|::LoweredLocal] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredLocal>(@program.locals);
                                 let param_ty: u32 = match callee_slot < machines.length {
-                                    false -> 0u32,
+                                    false -> sig_param_type(program, callee_sig_ty, cursor),
                                     true -> {
                                         let cm: |lp_ir|::LoweredMachine = machines[callee_slot];
                                         let p_abs: u64 = (cm.local_start as u64) +| cursor;
@@ -7206,6 +7299,7 @@ machine verify_live_range_loans(
                             buffers,
                             loan,
                             callee_slot,
+                            callee_sig_ty,
                             arg_start,
                             arg_count,
                             cursor + 1u64,
@@ -7247,6 +7341,17 @@ machine verify_live_range_loans(
                     true -> find_callee_machine_slot(machines, inst.arg_a, 0u64),
                     false -> machines.length
                 };
+                let callee_sig_ty: u32 = match op == |lp_ir|::OP_CALL {
+                    true -> 0u32,
+                    false ->
+                        resolve_boundary_or_indirect_sig_type(
+                            program,
+                            |dynamic_buffer|::as_slice::<|lp_ir|::LoweredInst>(@program.insts),
+                            inst,
+                            inst_base,
+                            inst_span
+                        )
+                };
                 let fn_conflict: bool8 = match op == |lp_ir|::OP_INDIRECT_CALL && loan_is_excl {
                     false -> false,
                     true -> {
@@ -7271,6 +7376,7 @@ machine verify_live_range_loans(
                             buffers,
                             loan,
                             callee_slot,
+                            callee_sig_ty,
                             inst.arg_b as u64,
                             inst.imm_u64,
                             0u64,
@@ -7511,6 +7617,7 @@ machine verify_live_range_loans(
                             buffers,
                             loan,
                             callee_slot,
+                            0u32,
                             blk.term_val_b as u64,
                             blk.term_target_true as u64,
                             0u64,
