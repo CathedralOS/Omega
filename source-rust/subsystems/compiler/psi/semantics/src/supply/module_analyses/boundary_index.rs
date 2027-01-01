@@ -376,7 +376,11 @@ fn checked_candidate_body_indexed(
             .parameters
             .iter()
             .zip(&declaration.scalar_parameters)
-            .all(|(actual, expected)| actual.scalar_type == *expected)
+            .enumerate()
+            .all(|(index, (actual, expected))| {
+                actual.scalar_type == *expected
+                    && actual.secrecy == declaration.scalar_parameter_secrecy(index)
+            })
         && body.structural_parameters.len() == declaration.structural_parameters.len()
         && body
             .structural_parameters

@@ -146,7 +146,7 @@ pub(super) fn validate_arguments(
                     required.sort_unstable();
                 }
                 if actual.scalar_type != *carrier
-                    || actual.secrecy.is_secret()
+                    || actual.secrecy != boundary.scalar_parameter_secrecy(index)
                     || qualification_domains(module, actual.qualifications)
                         != Some(required.as_slice())
                 {

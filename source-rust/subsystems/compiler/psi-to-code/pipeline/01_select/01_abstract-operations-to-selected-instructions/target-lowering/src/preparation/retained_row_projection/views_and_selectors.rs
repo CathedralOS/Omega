@@ -669,6 +669,7 @@ fn qualified_numeric_replay_needs_the_module_and_actual_numeric_meaning() {
         attachment: None,
         parameter_order: vec![],
         scalar_parameters: vec![],
+        scalar_secret_parameters: Vec::new(),
         crash_routes: vec![],
         structural_parameters: vec![],
         result: BoundaryMachineResult::Scalar(QualifiedScalarType {

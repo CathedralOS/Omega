@@ -491,6 +491,7 @@ mod tests {
             attachment: None,
             parameter_order,
             scalar_parameters,
+            scalar_secret_parameters,
             crash_routes: Vec::new(),
             structural_parameters,
             result,

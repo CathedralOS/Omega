@@ -31,6 +31,7 @@ fn boundary_decl(
         completion,
         parameter_order: vec![BoundaryParameterKind::Scalar],
         scalar_parameters: vec![scalar],
+        scalar_secret_parameters: Vec::new(),
         ..plain_boundary_machine(id, identity.0)
     }
 }

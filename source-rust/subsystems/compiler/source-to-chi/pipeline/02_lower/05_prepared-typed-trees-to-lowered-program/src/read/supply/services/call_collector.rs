@@ -522,7 +522,7 @@ fn collect_expression<'a>(expression: &'a Expression, calls: &mut CallCollector<
         | E::Cast(base)
         | E::Requalify(base)
         | E::ScalarClassify(base)
-        | E::ScalarDeclassify(base)
+        | E::ScalarDeclassify { value: base, .. }
         | E::ReclassifyStorage(base)
         | E::Referent(base) => collect_expression(base, calls),
         E::ScalarSelect {

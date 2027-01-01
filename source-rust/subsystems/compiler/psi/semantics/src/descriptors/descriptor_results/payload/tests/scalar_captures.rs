@@ -2840,6 +2840,7 @@ fn scalar_process_exit_external_completion_keeps_access_frame_resolved() {
                 attachment: None,
                 parameter_order: vec![terminal_psi::BoundaryParameterKind::Scalar],
                 scalar_parameters: vec![scalar_type],
+                scalar_secret_parameters: Vec::new(),
                 crash_routes: Vec::new(),
                 structural_parameters: Vec::new(),
                 result: terminal_psi::BoundaryMachineResult::Unit,

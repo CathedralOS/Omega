@@ -218,7 +218,7 @@ fn forwarded_inputs_into(
             | ExpressionKind::Requalify(_)
             | ExpressionKind::ScalarSelect { .. }
             | ExpressionKind::ScalarClassify(_)
-            | ExpressionKind::ScalarDeclassify(_)
+            | ExpressionKind::ScalarDeclassify { .. }
             | ExpressionKind::ReclassifyStorage(_)
             | ExpressionKind::Establish { .. }
             | ExpressionKind::RequireValueIndices { .. }

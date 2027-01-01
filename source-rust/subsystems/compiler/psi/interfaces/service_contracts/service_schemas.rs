@@ -567,6 +567,51 @@ impl crate::TerminalModule {
         resolve(CoreVocabulary::UnsafeAtom(atom), Some(parent))
     }
 
+    /// Resolve the installed authentic Core `Declassification` service in this
+    /// module, verifying its exact `{omega}/language/core/secret.omg` toolchain
+    /// source revision so same-named user traits cannot spoof it.
+    pub fn core_declassification_service(&self) -> Result<&crate::ServiceDeclaration, String> {
+        use language_core::bundled_files::{BundledFile, core_revision};
+        use language_core::core_vocabulary::{
+            CoreVocabulary, CoreVocabularyCatalog, SecretVocabulary,
+        };
+        let role = CoreVocabulary::Secret(SecretVocabulary::Declassification);
+        let name = CoreVocabularyCatalog::declaration(role)
+            .ok_or("missing Core Declassification declaration")?
+            .declaration;
+        let expected = core_marker_service_application(name);
+        let mut matches = self
+            .interfaces
+            .services
+            .iter()
+            .filter(|row| self.identities.text(row.identity) == Some(expected.as_str()));
+        let (Some(service), None) = (matches.next(), matches.next()) else {
+            return Err(
+                "declassification requires one installed Core Declassification service".to_owned(),
+            );
+        };
+        let actual = self.bundled_marker_service(
+            service,
+            BundledFile::CoreSecret,
+            &core_revision::SECRET,
+            None,
+        )?;
+        if actual != role {
+            return Err("installed service differs from Core Declassification".to_owned());
+        }
+        Ok(service)
+    }
+
+    /// Returns true iff `service_id` is the authentic Core `Declassification`
+    /// service declared in `{omega}/language/core/secret.omg`.
+    pub fn is_core_declassification_service(
+        &self,
+        service_id: semantic_vocabulary::ServiceId,
+    ) -> bool {
+        self.core_declassification_service()
+            .is_ok_and(|decl| decl.id == service_id)
+    }
+
     fn bundled_marker_service(
         &self,
         service: &crate::ServiceDeclaration,

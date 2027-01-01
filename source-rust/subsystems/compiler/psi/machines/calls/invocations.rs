@@ -506,7 +506,9 @@ impl OperationKind {
             | Self::ReadSegmentSelector { service, .. }
             | Self::GlobalDescriptorTable { service, .. }
             | Self::PortWrite { service, .. } => ExternalReach::InstructionService(Some(*service)),
-            Self::RegisterAccess { service, .. } => ExternalReach::InstructionService(*service),
+            Self::RegisterAccess { service, .. } | Self::ScalarDeclassify { service, .. } => {
+                ExternalReach::InstructionService(*service)
+            }
             Self::CpuSupports { .. }
             | Self::PackedIntegerUnary { .. }
             | Self::PackedIntegerBinary { .. }
@@ -616,7 +618,6 @@ impl OperationKind {
             | Self::AtomicFence { .. }
             | Self::ScalarSelect { .. }
             | Self::ScalarClassify { .. }
-            | Self::ScalarDeclassify { .. }
             | Self::ReclassifyStorage { .. } => return None,
         })
     }

@@ -633,7 +633,10 @@ impl Lowering<'_> {
                 self.emit(operation, result, OperationKind::ScalarClassify { value })
                     .map(Reached::Value)
             }
-            ExpressionKind::ScalarDeclassify(operand) => {
+            ExpressionKind::ScalarDeclassify {
+                value: operand,
+                service,
+            } => {
                 let value = continuing!(self.scalar(operand));
                 let operation = self.operation_identity(source);
                 self.emit(
@@ -641,7 +644,7 @@ impl Lowering<'_> {
                     result,
                     OperationKind::ScalarDeclassify {
                         value,
-                        service: None,
+                        service: Some(*service),
                     },
                 )
                 .map(Reached::Value)

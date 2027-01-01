@@ -1178,7 +1178,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     | ExpressionKind::Requalify(_)
                     | ExpressionKind::ScalarSelect { .. }
                     | ExpressionKind::ScalarClassify(_)
-                    | ExpressionKind::ScalarDeclassify(_)
+                    | ExpressionKind::ScalarDeclassify { .. }
                     | ExpressionKind::ReclassifyStorage(_)
                     | ExpressionKind::Establish { .. }
                     | ExpressionKind::RequireValueIndices { .. }
@@ -1868,7 +1868,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             | ExpressionKind::Requalify(_)
             | ExpressionKind::ScalarSelect { .. }
             | ExpressionKind::ScalarClassify(_)
-            | ExpressionKind::ScalarDeclassify(_)
+            | ExpressionKind::ScalarDeclassify { .. }
             | ExpressionKind::ReclassifyStorage(_)
             | ExpressionKind::Establish { .. }
             | ExpressionKind::RequireValueIndices { .. }

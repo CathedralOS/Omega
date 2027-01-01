@@ -659,9 +659,20 @@ pub(super) fn pre_extract_post_elaboration(
             }
             context::ServiceKey::Intrinsic(service) => Some(PreExtractedServiceDecl {
                 name: Box::from(service.name()),
-                revision_opt: language_core::bundled_files::BundledFile::CoreAssembly
-                    .core_revision_digest()
-                    .copied(),
+                revision_opt: match service {
+                    context::IntrinsicService::Declassification => {
+                        language_core::bundled_files::BundledFile::CoreSecret
+                            .core_revision_digest()
+                            .copied()
+                    }
+                    context::IntrinsicService::MachineControl
+                    | context::IntrinsicService::PortIo
+                    | context::IntrinsicService::InterruptControl => {
+                        language_core::bundled_files::BundledFile::CoreAssembly
+                            .core_revision_digest()
+                            .copied()
+                    }
+                },
                 parents: Vec::new(),
                 parent_names: Vec::new(),
                 package_owner: None,

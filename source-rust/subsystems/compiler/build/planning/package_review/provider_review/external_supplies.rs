@@ -1282,6 +1282,7 @@ mod tests {
             scalar_parameters: vec![ScalarType::Integer(
                 IntegerType::new(IntegerSign::Unsigned, 32).unwrap(),
             )],
+            scalar_secret_parameters: Vec::new(),
             structural_parameters: Vec::new(),
             requires: Vec::new(),
             normal_qualifications: Vec::new(),

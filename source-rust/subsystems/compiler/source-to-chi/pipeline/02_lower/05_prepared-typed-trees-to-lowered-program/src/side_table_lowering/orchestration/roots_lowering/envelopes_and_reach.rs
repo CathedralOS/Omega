@@ -163,6 +163,10 @@ pub(super) fn publish_envelopes_and_reach(
                                 terminal_psi::OperationKind::RegisterAccess {
                                     service: Some(service),
                                     ..
+                                }
+                                | terminal_psi::OperationKind::ScalarDeclassify {
+                                    service: Some(service),
+                                    ..
                                 } => inferred_services.push(service),
                                 terminal_psi::OperationKind::CpuSupports { .. }
                                 | terminal_psi::OperationKind::ActivateTaskRegister { .. }

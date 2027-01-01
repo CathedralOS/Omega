@@ -871,6 +871,7 @@ mod tests {
                 attachment: None,
                 parameter_order: Vec::new(),
                 scalar_parameters: Vec::new(),
+                scalar_secret_parameters: Vec::new(),
                 crash_routes: vec![terminal_psi::CrashRouteBucket {
                     cause: CrashCause::Trap,
                     alternatives: Vec::new(),

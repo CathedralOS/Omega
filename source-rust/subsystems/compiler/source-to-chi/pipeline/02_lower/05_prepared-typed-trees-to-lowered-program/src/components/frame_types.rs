@@ -570,7 +570,7 @@ impl FrameTypeMap {
                 self.rebind_arc_expression(when_false);
             }
             ExpressionKind::ScalarClassify(inner)
-            | ExpressionKind::ScalarDeclassify(inner)
+            | ExpressionKind::ScalarDeclassify { value: inner, .. }
             | ExpressionKind::ReclassifyStorage(inner) => {
                 self.rebind_arc_expression(inner);
             }

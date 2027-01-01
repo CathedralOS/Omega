@@ -2121,8 +2121,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     "`declassify` requires a secret scalar operand",
                 ));
             }
+            let key = self.context.resolve_assembly_service_key(
+                super::super::context::IntrinsicService::Declassification,
+            );
+            let service = self.context.intern_service_key(self.machine_id, key)?;
             return Ok(Some(Expression::new(
-                ExpressionKind::ScalarDeclassify(std::sync::Arc::new(value)),
+                ExpressionKind::ScalarDeclassify {
+                    value: std::sync::Arc::new(value),
+                    service,
+                },
                 Some(ValueType::Scalar(
                     scalar,
                     qual.with_secrecy(semantic_vocabulary::ScalarSecrecy::Public),

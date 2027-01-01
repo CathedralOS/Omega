@@ -619,6 +619,7 @@ mod tests {
                 unconditional_termination: false,
                 parameter_order: vec![BoundaryParameterKind::Scalar],
                 scalar_parameters: vec![scalar],
+                scalar_secret_parameters: Vec::new(),
                 result: BoundaryMachineResult::Unit,
                 result_lifetimes: None,
                 owning_service: None,

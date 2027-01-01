@@ -201,6 +201,7 @@ pub fn hosted_primitive_requirement(
         || checked.source.published_may_suspend != canonical_source.source.published_may_suspend
         || checked.source.published_may_block != canonical_source.source.published_may_block
         || boundary.scalar_parameters != canonical.scalar_parameters
+        || boundary.scalar_secret_parameters != canonical.scalar_secret_parameters
         || boundary.scalar_parameters
             != [semantic_vocabulary::ScalarType::Integer(
                 semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Signed, 32)

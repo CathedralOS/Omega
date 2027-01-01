@@ -1681,6 +1681,7 @@ impl<'a> SideTableContext<'a> {
             IntrinsicService::MachineControl => Intrinsic::AssemblyMachineControl,
             IntrinsicService::PortIo => Intrinsic::AssemblyPortIo,
             IntrinsicService::InterruptControl => Intrinsic::AssemblyInterruptControl,
+            IntrinsicService::Declassification => Intrinsic::DeclassificationService,
         };
         // A product and one of its dependencies can resolve distinct symbols
         // for the same service. Apply the identity used for authored reaches.

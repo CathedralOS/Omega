@@ -1347,6 +1347,7 @@ mod tests {
                 attachment: None,
                 parameter_order: vec![BoundaryParameterKind::Structural],
                 scalar_parameters: Vec::new(),
+                scalar_secret_parameters: Vec::new(),
                 crash_routes: Vec::new(),
                 structural_parameters: vec![StructuralParameterDeclaration {
                     place: ack_place,

@@ -848,6 +848,7 @@ fn constant_artifact(through_boundary: bool) -> Arc<CanonicalTerminalArtifact> {
                 scalar_domain_requirements: Vec::new(),
                 parameter_order: Vec::new(),
                 scalar_parameters: Vec::new(),
+                scalar_secret_parameters: Vec::new(),
                 crash_routes: Vec::new(),
                 structural_parameters: Vec::new(),
                 result: terminal_psi::BoundaryMachineResult::Scalar(result.scalar_type.into()),

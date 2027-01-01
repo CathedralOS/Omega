@@ -157,7 +157,7 @@ pub(super) fn record_expression_binding_spans(
             record_expression_binding_spans(when_false, binder, output_machine_names);
         }
         ExpressionKind::ScalarClassify(operand)
-        | ExpressionKind::ScalarDeclassify(operand)
+        | ExpressionKind::ScalarDeclassify { value: operand, .. }
         | ExpressionKind::ReclassifyStorage(operand) => {
             record_expression_binding_spans(operand, binder, output_machine_names);
         }

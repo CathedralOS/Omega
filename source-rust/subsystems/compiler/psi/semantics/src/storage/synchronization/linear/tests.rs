@@ -295,6 +295,7 @@ fn fallible_wait_wake_boundary_reports_recoverable_crash_before_unchecked_wait_w
             attachment: None,
             parameter_order: Vec::new(),
             scalar_parameters: Vec::new(),
+            scalar_secret_parameters: Vec::new(),
             crash_routes: if has_trap_crash {
                 vec![CrashRouteBucket {
                     cause: CrashCause::Trap,

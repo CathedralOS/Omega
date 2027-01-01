@@ -356,6 +356,7 @@ mod tests {
                 attachment: None,
                 parameter_order: vec![],
                 scalar_parameters: vec![],
+                scalar_secret_parameters: Vec::new(),
                 crash_routes: vec![],
                 structural_parameters: vec![],
                 result: terminal_psi::BoundaryMachineResult::Unit,

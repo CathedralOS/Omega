@@ -863,3 +863,178 @@ fn package_audit_isolates_project_build_dir_and_enforces_locator_exit_codes() {
         String::from_utf8_lossy(&unavailable.stderr)
     );
 }
+
+#[test]
+fn declassification_audit_delta_slack_dependency_ceiling_and_build_audit_selection() {
+    let scratch_directory = project::stage(
+        "declassification-package-audit",
+        &[
+            ("vault/build.omg", &package_manifest("vault")),
+            (
+                "vault/main.omg",
+                r#"use {omega}/language/core/secret.omg as secret;
+public machine keep_quiet() -> u64 reaches none { 1u64 }
+public machine slack_ceiling() -> u64 reaches |secret|::Declassification { 2u64 }
+"#,
+            ),
+            (
+                "main.omg",
+                r#"use {vault}/main.omg as v;
+public machine status() -> u64 { |v|::keep_quiet() }
+"#,
+            ),
+            (
+                "build.omg",
+                r#"use {omega}/build/dependency.omg as dep;
+use {omega}/language/core/secret.omg as secret;
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Package { name: "app" };
+    mutable d: DependencyDescription = |dep|::from_source(Source::Path { location: "vault" });
+    |dep|::with_alias(@mutable d, "vault");
+    let allowed: [BoundaryServiceReference; 1] = [Build::service::<|secret|::Declassification>(plan)];
+    _ = |dep|::add(plan, d, @allowed[..]);
+}
+"#,
+            ),
+        ],
+    );
+
+    // 1. Declassification is reported in ordinary reach inventory, while NOT in the default
+    // critical service set (`requires-review false`, `dangerous-authority 0`, exit 0).
+    let default_report = assert_audit_with_code(scratch_directory.path(), "linux_x86_64", &[], 0);
+    assert!(
+        !default_report.contains("ConsumerAudit"),
+        "{default_report}"
+    );
+    assert!(
+        default_report.contains("requires-review false")
+            && default_report.contains("dangerous-authority 0")
+            && default_report.contains(r#"::"Declassification""#),
+        "default report should show Declassification in ordinary reach without marking it critical:\n{default_report}"
+    );
+
+    // 2. Opting in via Build::audit_service::<|secret|::Declassification> elevates it to ConsumerAudit
+    // and distinguishes declared ceiling slack from checked reach.
+    project::write(
+        scratch_directory.path(),
+        &[(
+            "build.omg",
+            r#"use {omega}/build/dependency.omg as dep;
+use {omega}/language/core/secret.omg as secret;
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Package { name: "app" };
+    mutable d: DependencyDescription = |dep|::from_source(Source::Path { location: "vault" });
+    |dep|::with_alias(@mutable d, "vault");
+    let allowed: [BoundaryServiceReference; 1] = [Build::service::<|secret|::Declassification>(plan)];
+    _ = |dep|::add(plan, d, @allowed[..]);
+    Build::audit_service::<|secret|::Declassification>(plan);
+}
+"#,
+        )],
+    );
+    let subscribed_report =
+        assert_audit_with_code(scratch_directory.path(), "linux_x86_64", &["--details"], 3);
+    assert!(
+        subscribed_report.contains(r#"ConsumerAudit toolchain["#),
+        "{subscribed_report}"
+    );
+    assert!(
+        subscribed_report.contains(r#"::"Declassification""#),
+        "{subscribed_report}"
+    );
+    assert!(
+        subscribed_report.contains(
+            r#""Declassification" declared but absent from checked reach of "vault"::"main.omg::slack_ceiling""#
+        ),
+        "expected declared-ceiling vs checked-reach slack for Declassification:\n{subscribed_report}"
+    );
+
+    // 3. Accept baseline, then widen `app::status` to reach `vault::slack_ceiling` (`Declassification`),
+    // and confirm the audit delta flags the newly exposed Declassification reach.
+    assert_omega_with_library_succeeds(
+        scratch_directory.path(),
+        &[
+            "packages",
+            "update",
+            "--target",
+            "linux_x86_64",
+            "--offline",
+            "--build-input",
+            "build.omg",
+            "--build-input",
+            "main.omg",
+            "--dangerously-accept-all",
+        ],
+    );
+    fs::write(
+        scratch_directory.path().join("main.omg"),
+        r#"use {vault}/main.omg as v;
+public machine status() -> u64 { |v|::slack_ceiling() }
+"#,
+    )
+    .unwrap();
+    let widened_report = assert_audit_with_code(scratch_directory.path(), "linux_x86_64", &[], 3);
+    assert!(
+        widened_report.contains("requires-review true"),
+        "{widened_report}"
+    );
+    let widened_root = widened_report
+        .split_once(r#"fresh package "app""#)
+        .unwrap_or_else(|| panic!("missing app section:\n{widened_report}"))
+        .1
+        .split_once(r#"fresh package "vault""#)
+        .unwrap_or_else(|| panic!("missing vault section:\n{widened_report}"))
+        .0;
+    assert!(
+        widened_root.contains("source-changed true"),
+        "{widened_root}"
+    );
+    assert!(
+        widened_root.contains(r#"::"Declassification""#)
+            && widened_root.contains(r#"exposed by "app"::"main.omg::status""#),
+        "expected audit delta exposing Declassification in app::status:\n{widened_root}"
+    );
+
+    // 4. Dependency ceiling enforcement: removing Declassification from the dependency ceiling
+    // must reject calling `vault::slack_ceiling` from `app`.
+    let denied_dir = project::stage(
+        "declassification-dependency-ceiling-denied",
+        &[
+            ("vault/build.omg", &package_manifest("vault")),
+            (
+                "vault/main.omg",
+                r#"use {omega}/language/core/secret.omg as secret;
+public machine release_ceiling() -> u64 reaches |secret|::Declassification { 2u64 }
+"#,
+            ),
+            (
+                "main.omg",
+                r#"use {vault}/main.omg as v;
+public machine main() -> u64 { |v|::release_ceiling() }
+"#,
+            ),
+            (
+                "build.omg",
+                r#"use {omega}/build/dependency.omg as dep;
+use main.omg as app;
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Application { name: "denied_app" };
+    mutable d: DependencyDescription = |dep|::from_source(Source::Path { location: "vault" });
+    |dep|::with_alias(@mutable d, "vault");
+    _ = Build::dependency(plan, d);
+    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
+}
+"#,
+            ),
+        ],
+    );
+    let (_, denied_output) = assert_omega_with_library_fails(
+        denied_dir.path(),
+        &["build", "--target", "linux_x86_64", "build.omg"],
+        "dependency calling Declassification without ceiling must fail",
+    );
+    assert!(
+        denied_output.contains("Declassification") || denied_output.contains("ceiling"),
+        "expected Declassification dependency ceiling refusal, got:\n{denied_output}"
+    );
+}

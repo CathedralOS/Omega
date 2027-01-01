@@ -233,6 +233,14 @@ impl BoundaryNamespace {
                             .iter()
                             .map(|parameter| parameter.scalar_type)
                             .collect(),
+                        scalar_secret_parameters: header
+                            .scalar_parameters
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(index, parameter)| {
+                                parameter.secrecy.is_secret().then_some(index as u32)
+                            })
+                            .collect(),
                         crash_routes: Vec::new(),
                         structural_parameters: header.structural_parameters,
                         result,
@@ -503,6 +511,14 @@ impl BoundaryNamespace {
                 attachment: None,
                 parameter_order: header.parameter_order,
                 scalar_parameters: header.scalar_parameters.iter().map(|parameter| parameter.scalar_type).collect(),
+                scalar_secret_parameters: header
+                    .scalar_parameters
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, parameter)| {
+                        parameter.secrecy.is_secret().then_some(index as u32)
+                    })
+                    .collect(),
                 crash_routes: header.proof.crash_routes,
                 structural_parameters: header.structural_parameters,
                 result,

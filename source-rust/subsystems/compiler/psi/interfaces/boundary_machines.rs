@@ -219,6 +219,10 @@ pub struct BoundaryMachineDeclaration {
     pub attachment: Option<StructuralTypeId>,
     pub parameter_order: Vec<BoundaryParameterKind>, // Length must equal `scalar_parameters.len() + structural_parameters.len()`.
     pub scalar_parameters: Vec<ScalarType>,
+    /// Strictly increasing 0-based indices into `scalar_parameters` whose
+    /// declared classification is `ScalarSecrecy::Secret`. Empty when every
+    /// scalar parameter is public.
+    pub scalar_secret_parameters: Vec<u32>,
     pub crash_routes: Vec<CrashRouteBucket>,
     pub structural_parameters: Vec<StructuralParameterDeclaration>,
     pub result: BoundaryMachineResult,
@@ -246,6 +250,24 @@ pub struct BoundaryMachineDeclaration {
     /// returning: the requirement's written `invokes`, where omission
     /// means none. Strictly increasing, no parent closure.
     pub published_synchronous_entries: Vec<ServiceId>,
+}
+
+impl BoundaryMachineDeclaration {
+    /// Returns the declared secrecy of the `index`-th scalar parameter.
+    pub fn scalar_parameter_secrecy(&self, index: usize) -> semantic_vocabulary::ScalarSecrecy {
+        let Ok(ordinal) = u32::try_from(index) else {
+            return semantic_vocabulary::ScalarSecrecy::Public;
+        };
+        if self
+            .scalar_secret_parameters
+            .binary_search(&ordinal)
+            .is_ok()
+        {
+            semantic_vocabulary::ScalarSecrecy::Secret
+        } else {
+            semantic_vocabulary::ScalarSecrecy::Public
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]

@@ -214,6 +214,7 @@ fn boundary(id: u64, returns_callable: bool) -> terminal_psi::BoundaryMachineDec
         } else {
             Vec::new()
         },
+        scalar_secret_parameters: Vec::new(),
         crash_routes: Vec::new(),
         structural_parameters: Vec::new(),
         result: if returns_callable {

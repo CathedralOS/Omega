@@ -1328,7 +1328,7 @@ fn expression_homes<'b>(
         | ExpressionKind::Cast(operand)
         | ExpressionKind::Requalify(operand)
         | ExpressionKind::ScalarClassify(operand)
-        | ExpressionKind::ScalarDeclassify(operand)
+        | ExpressionKind::ScalarDeclassify { value: operand, .. }
         | ExpressionKind::ReclassifyStorage(operand)
         | ExpressionKind::Establish { operand, .. }
         | ExpressionKind::RequireValueIndices { operand, .. }

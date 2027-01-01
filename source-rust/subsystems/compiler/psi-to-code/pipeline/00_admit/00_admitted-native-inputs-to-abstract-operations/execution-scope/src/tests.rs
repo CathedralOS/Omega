@@ -624,6 +624,7 @@ fn emission_records_a_callback_only_when_its_registrar_runs() {
             scalar_domain_requirements: Vec::new(),
             parameter_order: Vec::new(),
             scalar_parameters: Vec::new(),
+            scalar_secret_parameters: Vec::new(),
             crash_routes: Vec::new(),
             structural_parameters: Vec::new(),
             result: terminal_psi::BoundaryMachineResult::Scalar(scalar_type().into()),
