@@ -837,7 +837,7 @@ public machine classify(
                         true -> Request::ExtendReach,
                         false -> Request::Unsupported
                     },
-                (formals.length == 6 || formals.length == 9) && has_build_role(resolved, typed, result, |types|::ROLE_DEPENDENCY_REGISTRATION) -> {
+                formals.length >= 6 && has_build_role(resolved, typed, result, |types|::ROLE_DEPENDENCY_REGISTRATION) -> {
                     let filesystem: u32 = shared(@typed.pool, formals[formals.length - 1]);
                     match {
                         !|types|::is_boolean_type(@typed.pool, formals[1]) || !|views|::shared_bytes(@typed.pool, formals[2]) || !|views|::shared_bytes(@typed.pool, formals[3]) ->
