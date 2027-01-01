@@ -1,4 +1,4 @@
-//! Per-machine 6-byte uniform ID width directories covering all 23 semantic ID
+//! Per-machine 6-byte uniform ID width directories covering all 24 semantic ID
 //! families across `BLOCKS` + `OPERATIONS` and (independently) `MACHINES`.
 //! Bodies and parent rows are published one machine at a time before later
 //! waves exist, so later machines never widen earlier IDs.
@@ -11,7 +11,42 @@ pub(crate) use psi_declaration_encoding::id_widths::IdWidths as Widths;
 #[derive(Default)]
 pub(crate) struct BodyColumns {
     pub(crate) widths: Widths,
+    pub(super) operation_ids: Successors,
+    pub(super) scalar_ids: Successors,
     pub(crate) projections: crate::structural_result_wire::ProjectionWindow,
+}
+
+/// Each machine starts two independent sequences at zero. Only explicitly
+/// stored exceptions contribute to the measured width of their ID family.
+#[derive(Default)]
+pub(super) struct Successors(u64);
+
+impl Successors {
+    pub(super) fn advance(&mut self, current: u64) -> bool {
+        let sequential = self.0.checked_add(1) == Some(current);
+        self.0 = current;
+        sequential
+    }
+
+    pub(super) fn read<Identity: arena::NumericId + 'static>(
+        &mut self,
+        reader: &mut Reader<'_>,
+        implicit: bool,
+        label: &'static str,
+    ) -> Result<Identity, CodecError> {
+        let identity = if implicit {
+            self.0
+                .checked_add(1)
+                .and_then(Identity::new)
+                .ok_or(CodecError::NonCanonicalEncoding)?
+        } else {
+            reader.id(label)?
+        };
+        if self.advance(identity.get()) != implicit {
+            return Err(CodecError::NonCanonicalEncoding);
+        }
+        Ok(identity)
+    }
 }
 
 impl BodyColumns {
@@ -23,7 +58,7 @@ impl BodyColumns {
         tables[OPERATIONS].set_id_widths(widths);
         Self {
             widths,
-            projections: Default::default(),
+            ..Self::default()
         }
     }
 
@@ -40,7 +75,7 @@ impl BodyColumns {
         tables[OPERATIONS].set_id_widths(widths);
         Ok(Self {
             widths,
-            projections: Default::default(),
+            ..Self::default()
         })
     }
 
@@ -61,7 +96,7 @@ impl BodyColumns {
         Ok(())
     }
 
-    /// Measures the minimal 23-family body width directory for a block slice by
+    /// Measures the minimal 24-family body width directory for a block slice by
     /// running the exact body encoder into non-allocating measuring writers.
     pub(crate) fn measure_blocks(blocks: &[terminal_psi::Block]) -> Result<Widths, CodecError> {
         let mut measure: Tables<Writer> = std::array::from_fn(|_| Writer::measuring());

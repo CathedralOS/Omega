@@ -579,7 +579,11 @@ fn write_operation_fields(
         result,
         suspension_crossing,
     } = header;
-    writer.id(id);
+    let next_operation = columns.operation_ids.advance(id.get());
+    let next_scalar = match &result {
+        ResultFields::Scalar(value) => columns.scalar_ids.advance(value.id.get()),
+        ResultFields::Unit | ResultFields::Structural(_) => false,
+    };
     let tag = match &result {
         ResultFields::Unit => 0,
         ResultFields::Scalar(_) => 1,
@@ -593,7 +597,12 @@ fn write_operation_fields(
         | (u8::from(static_reach_binding.is_some()) << 2)
         | (u8::from(required_contract.is_some()) << 3)
         | (u8::from(suspension_crossing.is_some()) << 4)
-        | secret_result_bit);
+        | secret_result_bit
+        | (u8::from(next_operation) << 6)
+        | (u8::from(next_scalar) << 7));
+    if !next_operation {
+        writer.id(id);
+    }
     if let Some(binding) = static_reach_binding {
         put(writer, u64::from(binding));
     }
@@ -606,7 +615,9 @@ fn write_operation_fields(
     match result {
         ResultFields::Unit => Ok(()),
         ResultFields::Scalar(value) => {
-            writer.id(value.id);
+            if !next_scalar {
+                writer.id(value.id);
+            }
             crate::scalar_wire::encode_scalar_type(writer, value.scalar_type)?;
             writer.qualification_set(value.qualifications);
             Ok(())
@@ -628,11 +639,13 @@ fn read_operation_fields(
     reader: &mut Reader<'_>,
     columns: &mut BodyColumns,
 ) -> Result<(OperationHeader<'static>, OperationKind), CodecError> {
-    let id = reader.id("operation")?;
     let flags = reader.u8()?;
-    if flags >= 64 || flags & 3 == 3 || (flags & 32 != 0 && flags & 3 != 1) {
+    if flags & 3 == 3 || (flags & (32 | 128) != 0 && flags & 3 != 1) {
         return Err(CodecError::InvalidTag("OperationFlags", flags));
     }
+    let id = columns
+        .operation_ids
+        .read(reader, flags & 64 != 0, "operation")?;
     let static_reach_binding = if flags & 4 != 0 {
         Some(u32::try_from(get(reader)?).map_err(|_| CodecError::NonCanonicalEncoding)?)
     } else {
@@ -651,7 +664,7 @@ fn read_operation_fields(
     let result = match flags & 3 {
         0 => ResultFields::Unit,
         1 => ResultFields::Scalar(terminal_psi::ValueDeclaration {
-            id: reader.id("value")?,
+            id: columns.scalar_ids.read(reader, flags & 128 != 0, "value")?,
             scalar_type: crate::scalar_wire::decode_scalar_type(reader)?,
             qualifications: reader.qualification_set()?,
             secrecy: if flags & 32 != 0 {
