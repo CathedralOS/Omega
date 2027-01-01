@@ -6459,3 +6459,499 @@ machine test_stage05_loan_linked_restoration_window_twins()
         run_single_wave_expect(@$program, expect_admitted, expected_refusal);
     }
 }
+
+public machine test_soundness_b2_loans_twins()
+    satisfies SymbolicMachineCoordinatorTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    // 1. OP_CAST loan propagation: positive (no write while cast live) vs negative (mutate backing while cast live).
+    assert_coord(run_b2_case(0u8) == |lp|::LOAN_PHASE_OK);
+    assert_coord(run_b2_case(1u8) == |lp|::LOAN_PHASE_ERR_CONFLICT);
+    // 2. TERM_JUMP -> OP_BLOCK_PARAM diamond join + forward-reachable liveness: positive (init before diamond, use after join) vs negative (mutate in join before use).
+    assert_coord(run_b2_case(2u8) == |lp|::LOAN_PHASE_OK);
+    assert_coord(run_b2_case(3u8) == |lp|::LOAN_PHASE_ERR_CONFLICT);
+    // 3. OP_COLLECTION_WINDOW disjoint vs overlapping mutable windows: [0..2) & [2..4) OK vs [0..2) & [1..4) conflict.
+    assert_coord(run_b2_case(4u8) == |lp|::LOAN_PHASE_OK);
+    assert_coord(run_b2_case(5u8) == |lp|::LOAN_PHASE_ERR_CONFLICT);
+    // 4. Local-borrow escape into parameter field: param-derived OK vs local-derived escape refused.
+    assert_coord(run_b2_case(6u8) == |lp|::LOAN_PHASE_OK);
+    assert_coord(run_b2_case(7u8) == |lp|::LOAN_PHASE_ERR_CALLER_STORAGE_ESCAPE);
+    // 5. Exclusive @mutable ref handoff via OP_STORE_LOCAL: use child only OK vs mutate original while child live refused.
+    assert_coord(run_b2_case(8u8) == |lp|::LOAN_PHASE_OK);
+    assert_coord(run_b2_case(9u8) == |lp|::LOAN_PHASE_ERR_CONFLICT);
+    // 6. Sum-type (SourceRecord::Cases) reference detection: non-overlapping borrow OK vs overlapping borrow while sum-type carrier live refused.
+    assert_coord(run_b2_case(10u8) == |lp|::LOAN_PHASE_OK);
+    assert_coord(run_b2_case(11u8) == |lp|::LOAN_PHASE_ERR_CONFLICT);
+
+    machine run_b2_case(
+        mode: u8
+    ) -> u8
+        crashes? Trap
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let out_status: u8 = match |lp_ir|::lowered_program_create() {
+            |lp_ir|::LoweredProgramCreateOutcome::Failed -> {
+                assert_coord(false);
+                255u8
+            },
+            |lp_ir|::LoweredProgramCreateOutcome::Ok { program as prog_init } ->
+                match |prep|::machine_prepared_scratch_create() {
+                    |prep|::MachinePreparedScratchCreateOutcome::Failed -> {
+                        |lp_ir|::lowered_program_release(move prog_init);
+                        assert_coord(false);
+                        255u8
+                    },
+                    |prep|::MachinePreparedScratchCreateOutcome::Ok { scratch as prep_init } ->
+                        match |dynamic_buffer|::allocate::<|sf|::DischargedObligationRecord>(8u64) {
+                            |dynamic_buffer|::CreateOutcome::<|sf|::DischargedObligationRecord>::Failed -> {
+                                |prep|::machine_prepared_scratch_release(move prep_init);
+                                |lp_ir|::lowered_program_release(move prog_init);
+                                assert_coord(false);
+                                255u8
+                            },
+                            |dynamic_buffer|::CreateOutcome::<|sf|::DischargedObligationRecord>::Ok { buffer as dis_init } -> {
+                                mutable program: |lp_ir|::LoweredProgram = move prog_init;
+                                mutable prep_sc: |prep|::MachinePreparedScratch = move prep_init;
+                                mutable dis: |dynamic_buffer|::DynamicBuffer<|sf|::DischargedObligationRecord> = move dis_init;
+                                |lp_ir|::init_lowered_program(@mutable program);
+
+                                // Seed custom types:
+                                //   16 = @u64 (shared ref)
+                                //   17 = @mutable u64 (mutable ref)
+                                //   18 = data Holder { ref_field: @u64 } (sym 1)
+                                //   19 = @mutable Holder
+                                //   20 = sum Loan { case Held(r: @mutable u64) } (sym 2)
+                                assert_coord(|lp_ty|::ensure_type_pool_capacity(@mutable program.types.pool, 24u64));
+                                let kinds: @mutable [u8] = |lp_ty|::pool_kind_mut_slice(@mutable program.types.pool);
+                                assert_coord(kinds.length >= 24u64);
+                                kinds[15u64] = |lp_ty|::TY_KIND_REFERENCE;
+                                kinds[16u64] = |lp_ty|::TY_KIND_REFERENCE;
+                                kinds[17u64] = |lp_ty|::TY_KIND_DATA;
+                                kinds[18u64] = |lp_ty|::TY_KIND_REFERENCE;
+                                kinds[19u64] = |lp_ty|::TY_KIND_DATA;
+                                let data_a: @mutable [u32] = |lp_ty|::pool_data_a_mut_slice(@mutable program.types.pool);
+                                assert_coord(data_a.length >= 24u64);
+                                data_a[15u64] = |lp_ty|::TYPE_U64;
+                                data_a[16u64] = |lp_ty|::TYPE_U64;
+                                data_a[17u64] = 1u32;
+                                data_a[18u64] = 18u32;
+                                data_a[19u64] = 2u32;
+                                let data_b: @mutable [u32] = |lp_ty|::pool_data_b_mut_slice(@mutable program.types.pool);
+                                assert_coord(data_b.length >= 24u64);
+                                data_b[15u64] = |lp_ty|::REF_ACCESS_SHARED;
+                                data_b[16u64] = |lp_ty|::REF_ACCESS_MUTABLE;
+                                data_b[18u64] = |lp_ty|::REF_ACCESS_MUTABLE;
+                                program.types.pool.count = 20u32;
+                                let ty_ref_u64: u32 = 16u32;
+                                let ty_mut_u64: u32 = 17u32;
+                                let ty_holder: u32 = 18u32;
+                                let ty_mut_holder: u32 = 19u32;
+                                let ty_loan_sum: u32 = 20u32;
+
+                                |lp_ir|::set_record_at(@mutable program, 0u64, |lp_ir|::SourceRecord::Fields { first: 0u32, count: 1u32 });
+                                |lp_ir|::set_record_at(@mutable program, 1u64, |lp_ir|::SourceRecord::Cases { first: 0u32, count: 1u32 });
+                                _ = |lp_ir|::set_fields_at(@mutable program, 0u64, |lp_ir|::SourceField { symbol: 10u32, type_id: ty_ref_u64,.. });
+                                _ = |lp_ir|::set_fields_at(@mutable program, 1u64, |lp_ir|::SourceField { symbol: 11u32, type_id: ty_mut_u64,.. });
+                                program.field_count = 2u64;
+                                assert_coord(|dynamic_buffer|::push_in_place::<|lp_ir|::SourceCase>(
+                                    @mutable program.cases,
+                                    |lp_ir|::SourceCase { symbol: 12u32, first: 1u32, count: 1u32, .. }
+                                ));
+                                program.case_count = 1u64;
+
+                                assert_coord(|lp_ty|::ensure_sym_types_capacity(@mutable program.types, 24u64));
+                                assert_coord(|publication|::ensure_publication_symbol_capacity(@mutable program.types.publication, 24u64));
+                                program.types.symbol_count = 24u64;
+                                program.types.publication.symbol_count = 24u32;
+                                _ = |lp_ty|::set_sym_type_at(@mutable program.types, 0u64, ty_holder);
+                                _ = |lp_ty|::set_sym_type_at(@mutable program.types, 1u64, ty_loan_sum);
+
+                                match {
+                                    mode == 0u8 || mode == 1u8 -> {
+                                        // OP_CAST loan propagation
+                                        let loc_src: u32 = |lp_ir|::append_local(@mutable program, 20u32, |lp_ty|::TYPE_U64, false, true);
+                                        let b0: u32 = |lp_ir|::append_block(@mutable program);
+                                        |lp_ir|::begin_block_insts(@mutable program, b0);
+                                        let c1: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, 10u64);
+                                        _ = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_STORE_LOCAL, |lp_ty|::TYPE_U64, loc_src, c1, 0u64);
+                                        let v_load: u32 = |lp_ir|::append_inst(
+                                            @mutable program,
+                                            b0,
+                                            |lp_ir|::OP_LOAD_LOCAL,
+                                            |lp_ty|::TYPE_U64,
+                                            loc_src,
+                                            0u32,
+                                            0u64
+                                        );
+                                        let v_bor: u32 = |lp_ir|::append_inst(
+                                            @mutable program,
+                                            b0,
+                                            |lp_ir|::OP_BORROW,
+                                            ty_ref_u64,
+                                            v_load,
+                                            |lp_ty|::REF_ACCESS_SHARED,
+                                            0u64
+                                        );
+                                        let v_cast: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_CAST, ty_ref_u64, v_bor, 0u32, 0u64);
+                                        match mode == 1u8 {
+                                            true -> {
+                                                let c2: u32 = |lp_ir|::append_inst(
+                                                    @mutable program,
+                                                    b0,
+                                                    |lp_ir|::OP_CONST_UINT,
+                                                    |lp_ty|::TYPE_U64,
+                                                    0u32,
+                                                    0u32,
+                                                    99u64
+                                                );
+                                                _ = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_STORE_LOCAL, |lp_ty|::TYPE_U64, loc_src, c2, 0u64);
+                                            },
+                                            false -> {}
+                                        };
+                                        let v_use: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_DEREF, |lp_ty|::TYPE_U64, v_cast, 0u32, 0u64);
+                                        |lp_ir|::set_block_terminator(@mutable program, b0, |lp_ir|::TERM_RETURN, v_use, 0u32, 0u32, 0u32);
+                                        _ = |lp_ir|::append_machine(
+                                            @mutable program,
+                                            |lp_ir|::LoweredMachine {
+                                                sym_id: 900u32,
+                                                return_type: |lp_ty|::TYPE_U64,
+                                                local_start: 0u32,
+                                                local_count: 1u32,
+                                                param_count: 0u32,
+                                                block_start: 0u32,
+                                                block_count: 1u32,
+                                                entry_block: b0,
+                                                ..
+                                            }
+                                        );
+                                    },
+                                    mode == 2u8 || mode == 3u8 -> {
+                                        // TERM_JUMP -> OP_BLOCK_PARAM diamond join + forward-reachable liveness
+                                        let p_flag: u32 = |lp_ir|::append_local(@mutable program, 20u32, |lp_ty|::TYPE_BOOL, true, false);
+                                        let loc_a: u32 = |lp_ir|::append_local(@mutable program, 21u32, |lp_ty|::TYPE_U64, false, true);
+                                        let loc_b: u32 = |lp_ir|::append_local(@mutable program, 22u32, |lp_ty|::TYPE_U64, false, true);
+                                        let loc_sel: u32 = |lp_ir|::append_local(@mutable program, 23u32, ty_mut_u64, false, false);
+                                        let b0: u32 = |lp_ir|::append_block(@mutable program);
+                                        let b1: u32 = |lp_ir|::append_block(@mutable program);
+                                        let b2: u32 = |lp_ir|::append_block(@mutable program);
+                                        let b3: u32 = |lp_ir|::append_block(@mutable program);
+                                        |lp_ir|::begin_block_insts(@mutable program, b0);
+                                        let c1: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, 1u64);
+                                        _ = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_STORE_LOCAL, |lp_ty|::TYPE_U64, loc_a, c1, 0u64);
+                                        let c2: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, 2u64);
+                                        _ = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_STORE_LOCAL, |lp_ty|::TYPE_U64, loc_b, c2, 0u64);
+                                        let vf: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_LOAD_LOCAL, |lp_ty|::TYPE_BOOL, p_flag, 0u32, 0u64);
+                                        |lp_ir|::set_block_terminator(@mutable program, b0, |lp_ir|::TERM_BRANCH, vf, 0u32, b1, b2);
+                                        |lp_ir|::begin_block_insts(@mutable program, b1);
+                                        let la1: u32 = |lp_ir|::append_inst(@mutable program, b1, |lp_ir|::OP_LOAD_LOCAL, |lp_ty|::TYPE_U64, loc_a, 0u32, 0u64);
+                                        let ba1: u32 = |lp_ir|::append_inst(
+                                            @mutable program,
+                                            b1,
+                                            |lp_ir|::OP_BORROW,
+                                            ty_mut_u64,
+                                            la1,
+                                            |lp_ty|::REF_ACCESS_MUTABLE,
+                                            0u64
+                                        );
+                                        |lp_ir|::set_block_terminator(@mutable program, b1, |lp_ir|::TERM_JUMP, ba1, 0u32, b3, 0u32);
+                                        |lp_ir|::begin_block_insts(@mutable program, b2);
+                                        let lb2: u32 = |lp_ir|::append_inst(@mutable program, b2, |lp_ir|::OP_LOAD_LOCAL, |lp_ty|::TYPE_U64, loc_b, 0u32, 0u64);
+                                        let bb2: u32 = |lp_ir|::append_inst(
+                                            @mutable program,
+                                            b2,
+                                            |lp_ir|::OP_BORROW,
+                                            ty_mut_u64,
+                                            lb2,
+                                            |lp_ty|::REF_ACCESS_MUTABLE,
+                                            0u64
+                                        );
+                                        |lp_ir|::set_block_terminator(@mutable program, b2, |lp_ir|::TERM_JUMP, bb2, 0u32, b3, 0u32);
+                                        |lp_ir|::begin_block_insts(@mutable program, b3);
+                                        let v_bp: u32 = |lp_ir|::append_inst(@mutable program, b3, |lp_ir|::OP_BLOCK_PARAM, ty_mut_u64, 0u32, 0u32, 0u64);
+                                        _ = |lp_ir|::append_inst(@mutable program, b3, |lp_ir|::OP_STORE_LOCAL, ty_mut_u64, loc_sel, v_bp, 0u64);
+                                        match mode == 3u8 {
+                                            true -> {
+                                                let c3: u32 = |lp_ir|::append_inst(
+                                                    @mutable program,
+                                                    b3,
+                                                    |lp_ir|::OP_CONST_UINT,
+                                                    |lp_ty|::TYPE_U64,
+                                                    0u32,
+                                                    0u32,
+                                                    77u64
+                                                );
+                                                _ = |lp_ir|::append_inst(@mutable program, b3, |lp_ir|::OP_STORE_LOCAL, |lp_ty|::TYPE_U64, loc_a, c3, 0u64);
+                                            },
+                                            false -> {}
+                                        };
+                                        let c4: u32 = |lp_ir|::append_inst(@mutable program, b3, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, 41u64);
+                                        _ = |lp_ir|::append_inst(@mutable program, b3, |lp_ir|::OP_STORE_LOCAL, |lp_ty|::TYPE_U64, loc_sel, c4, 0u64);
+                                        let v_end: u32 = |lp_ir|::append_inst(@mutable program, b3, |lp_ir|::OP_LOAD_LOCAL, ty_mut_u64, loc_sel, 0u32, 0u64);
+                                        let v_rd: u32 = |lp_ir|::append_inst(@mutable program, b3, |lp_ir|::OP_DEREF, |lp_ty|::TYPE_U64, v_end, 0u32, 0u64);
+                                        |lp_ir|::set_block_terminator(@mutable program, b3, |lp_ir|::TERM_RETURN, v_rd, 0u32, 0u32, 0u32);
+                                        _ = |lp_ir|::append_machine(
+                                            @mutable program,
+                                            |lp_ir|::LoweredMachine {
+                                                sym_id: 901u32,
+                                                return_type: |lp_ty|::TYPE_U64,
+                                                local_start: 0u32,
+                                                local_count: 4u32,
+                                                param_count: 1u32,
+                                                block_start: 0u32,
+                                                block_count: 4u32,
+                                                entry_block: b0,
+                                                ..
+                                            }
+                                        );
+                                    },
+                                    mode == 4u8 || mode == 5u8 -> {
+                                        // OP_COLLECTION_WINDOW disjoint [0..2) & [2..4) vs overlapping [0..2) & [1..4)
+                                        let loc_arr: u32 = |lp_ir|::append_local(@mutable program, 20u32, |lp_ty|::TYPE_U64, true, true);
+                                        let b0: u32 = |lp_ir|::append_block(@mutable program);
+                                        |lp_ir|::begin_block_insts(@mutable program, b0);
+                                        let c0: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, 0u64);
+                                        let c2: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, 2u64);
+                                        let c_split: u32 = match mode == 4u8 {
+                                            true -> |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, 2u64),
+                                            false -> |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, 1u64)
+                                        };
+                                        let c4: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, 4u64);
+                                        let la1: u32 = |lp_ir|::append_inst(
+                                            @mutable program,
+                                            b0,
+                                            |lp_ir|::OP_LOAD_LOCAL,
+                                            |lp_ty|::TYPE_U64,
+                                            loc_arr,
+                                            0u32,
+                                            0u64
+                                        );
+                                        let w1: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_COLLECTION_WINDOW, ty_mut_u64, la1, c0, c2 as u64);
+                                        let la2: u32 = |lp_ir|::append_inst(
+                                            @mutable program,
+                                            b0,
+                                            |lp_ir|::OP_LOAD_LOCAL,
+                                            |lp_ty|::TYPE_U64,
+                                            loc_arr,
+                                            0u32,
+                                            0u64
+                                        );
+                                        let w2: u32 = |lp_ir|::append_inst(
+                                            @mutable program,
+                                            b0,
+                                            |lp_ir|::OP_COLLECTION_WINDOW,
+                                            ty_mut_u64,
+                                            la2,
+                                            c_split,
+                                            c4 as u64
+                                        );
+                                        let r1: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_DEREF, |lp_ty|::TYPE_U64, w1, 0u32, 0u64);
+                                        let r2: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_DEREF, |lp_ty|::TYPE_U64, w2, 0u32, 0u64);
+                                        let sum: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_ADD, |lp_ty|::TYPE_U64, r1, r2, 0u64);
+                                        |lp_ir|::set_block_terminator(@mutable program, b0, |lp_ir|::TERM_RETURN, sum, 0u32, 0u32, 0u32);
+                                        _ = |lp_ir|::append_machine(
+                                            @mutable program,
+                                            |lp_ir|::LoweredMachine {
+                                                sym_id: 902u32,
+                                                return_type: |lp_ty|::TYPE_U64,
+                                                local_start: 0u32,
+                                                local_count: 1u32,
+                                                param_count: 1u32,
+                                                block_start: 0u32,
+                                                block_count: 1u32,
+                                                entry_block: b0,
+                                                ..
+                                            }
+                                        );
+                                    },
+                                    mode == 6u8 || mode == 7u8 -> {
+                                        // Local-borrow escape into parameter field vs param-borrow into parameter field
+                                        let p_dst: u32 = |lp_ir|::append_local(@mutable program, 20u32, ty_mut_holder, true, false);
+                                        let p_src: u32 = |lp_ir|::append_local(@mutable program, 21u32, |lp_ty|::TYPE_U64, true, false);
+                                        let loc_local: u32 = |lp_ir|::append_local(@mutable program, 22u32, |lp_ty|::TYPE_U64, false, false);
+                                        let b0: u32 = |lp_ir|::append_block(@mutable program);
+                                        |lp_ir|::begin_block_insts(@mutable program, b0);
+                                        let c1: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, 5u64);
+                                        _ = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_STORE_LOCAL, |lp_ty|::TYPE_U64, loc_local, c1, 0u64);
+                                        let v_src: u32 = match mode == 6u8 {
+                                            true -> |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_LOAD_LOCAL, |lp_ty|::TYPE_U64, p_src, 0u32, 0u64),
+                                            false ->
+                                                |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_LOAD_LOCAL, |lp_ty|::TYPE_U64, loc_local, 0u32, 0u64)
+                                        };
+                                        let v_bor: u32 = |lp_ir|::append_inst(
+                                            @mutable program,
+                                            b0,
+                                            |lp_ir|::OP_BORROW,
+                                            ty_ref_u64,
+                                            v_src,
+                                            |lp_ty|::REF_ACCESS_SHARED,
+                                            0u64
+                                        );
+                                        let v_dst: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_LOAD_LOCAL, ty_mut_holder, p_dst, 0u32, 0u64);
+                                        _ = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_FIELD_WRITE, ty_ref_u64, v_dst, v_bor, 0u64);
+                                        |lp_ir|::set_block_terminator(@mutable program, b0, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+                                        _ = |lp_ir|::append_machine(
+                                            @mutable program,
+                                            |lp_ir|::LoweredMachine {
+                                                sym_id: 903u32,
+                                                return_type: |lp_ty|::TYPE_UNIT,
+                                                local_start: 0u32,
+                                                local_count: 3u32,
+                                                param_count: 2u32,
+                                                block_start: 0u32,
+                                                block_count: 1u32,
+                                                entry_block: b0,
+                                                ..
+                                            }
+                                        );
+                                    },
+                                    mode == 8u8 || mode == 9u8 -> {
+                                        // Exclusive @mutable ref handoff via OP_STORE_LOCAL
+                                        let p_orig: u32 = |lp_ir|::append_local(@mutable program, 20u32, ty_mut_u64, true, false);
+                                        let loc_child: u32 = |lp_ir|::append_local(@mutable program, 21u32, ty_mut_u64, false, false);
+                                        let b0: u32 = |lp_ir|::append_block(@mutable program);
+                                        |lp_ir|::begin_block_insts(@mutable program, b0);
+                                        let v_orig: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_LOAD_LOCAL, ty_mut_u64, p_orig, 0u32, 0u64);
+                                        _ = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_STORE_LOCAL, ty_mut_u64, loc_child, v_orig, 0u64);
+                                        match mode == 9u8 {
+                                            true -> {
+                                                let c7: u32 = |lp_ir|::append_inst(
+                                                    @mutable program,
+                                                    b0,
+                                                    |lp_ir|::OP_CONST_UINT,
+                                                    |lp_ty|::TYPE_U64,
+                                                    0u32,
+                                                    0u32,
+                                                    7u64
+                                                );
+                                                _ = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_STORE_LOCAL, |lp_ty|::TYPE_U64, p_orig, c7, 0u64);
+                                            },
+                                            false -> {}
+                                        };
+                                        let c41: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, 41u64);
+                                        _ = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_STORE_LOCAL, |lp_ty|::TYPE_U64, loc_child, c41, 0u64);
+                                        |lp_ir|::set_block_terminator(@mutable program, b0, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+                                        _ = |lp_ir|::append_machine(
+                                            @mutable program,
+                                            |lp_ir|::LoweredMachine {
+                                                sym_id: 904u32,
+                                                return_type: |lp_ty|::TYPE_UNIT,
+                                                local_start: 0u32,
+                                                local_count: 2u32,
+                                                param_count: 1u32,
+                                                block_start: 0u32,
+                                                block_count: 1u32,
+                                                entry_block: b0,
+                                                ..
+                                            }
+                                        );
+                                    },
+                                    _ -> {
+                                        // Sum-type (SourceRecord::Cases) reference detection on OP_CALL returning Loan
+                                        let loc_back: u32 = |lp_ir|::append_local(@mutable program, 20u32, |lp_ty|::TYPE_U64, false, true);
+                                        let loc_loan: u32 = |lp_ir|::append_local(@mutable program, 21u32, ty_loan_sum, false, false);
+                                        let b0: u32 = |lp_ir|::append_block(@mutable program);
+                                        |lp_ir|::begin_block_insts(@mutable program, b0);
+                                        let c1: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, 3u64);
+                                        _ = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_STORE_LOCAL, |lp_ty|::TYPE_U64, loc_back, c1, 0u64);
+                                        let lb: u32 = |lp_ir|::append_inst(
+                                            @mutable program,
+                                            b0,
+                                            |lp_ir|::OP_LOAD_LOCAL,
+                                            |lp_ty|::TYPE_U64,
+                                            loc_back,
+                                            0u32,
+                                            0u64
+                                        );
+                                        let bm: u32 = |lp_ir|::append_inst(
+                                            @mutable program,
+                                            b0,
+                                            |lp_ir|::OP_BORROW,
+                                            ty_mut_u64,
+                                            lb,
+                                            |lp_ty|::REF_ACCESS_MUTABLE,
+                                            0u64
+                                        );
+                                        let ab: u32 = program.arg_count;
+                                        _ = |lp_ir|::append_arg(@mutable program, bm);
+                                        let v_call: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_CALL, ty_loan_sum, 999u32, ab, 1u64);
+                                        _ = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_STORE_LOCAL, ty_loan_sum, loc_loan, v_call, 0u64);
+                                        match mode == 11u8 {
+                                            true -> {
+                                                let lb2: u32 = |lp_ir|::append_inst(
+                                                    @mutable program,
+                                                    b0,
+                                                    |lp_ir|::OP_LOAD_LOCAL,
+                                                    |lp_ty|::TYPE_U64,
+                                                    loc_back,
+                                                    0u32,
+                                                    0u64
+                                                );
+                                                _ = |lp_ir|::append_inst(
+                                                    @mutable program,
+                                                    b0,
+                                                    |lp_ir|::OP_BORROW,
+                                                    ty_ref_u64,
+                                                    lb2,
+                                                    |lp_ty|::REF_ACCESS_SHARED,
+                                                    0u64
+                                                );
+                                            },
+                                            false -> {}
+                                        };
+                                        let v_use: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_LOAD_LOCAL, ty_loan_sum, loc_loan, 0u32, 0u64);
+                                        let ab2: u32 = program.arg_count;
+                                        _ = |lp_ir|::append_arg(@mutable program, v_use);
+                                        _ = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_CALL, |lp_ty|::TYPE_UNIT, 998u32, ab2, 1u64);
+                                        |lp_ir|::set_block_terminator(@mutable program, b0, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+                                        _ = |lp_ir|::append_machine(
+                                            @mutable program,
+                                            |lp_ir|::LoweredMachine {
+                                                sym_id: 905u32,
+                                                return_type: |lp_ty|::TYPE_UNIT,
+                                                local_start: 0u32,
+                                                local_count: 2u32,
+                                                param_count: 0u32,
+                                                block_start: 0u32,
+                                                block_count: 1u32,
+                                                entry_block: b0,
+                                                ..
+                                            }
+                                        );
+                                    }
+                                };
+
+                                let empty_span: |sym_tables|::MachineWaveSpan = |sym_tables|::MachineWaveSpan {
+                                    machine_id: 1u32,
+                                    value_start: 0u32,
+                                    value_len: 0u32,
+                                    knowledge_start: 0u32,
+                                    knowledge_len: 0u32,
+                                    place_start: 0u32,
+                                    place_len: 0u32,
+                                    obligation_start: 0u32,
+                                    obligation_len: 0u32,
+                                    edge_start: 0u32,
+                                    edge_len: 0u32,
+                                    invocation_start: 0u32,
+                                    invocation_len: 0u32,
+                                    collection_start: 0u32,
+                                    collection_len: 0u32,
+                                    aux_flags: 0u32
+                                };
+                                let p_out: |prep|::PrepareMachineOutcome = |prep|::prepare_machine_structure(@program, 0u64, empty_span, @mutable prep_sc);
+                                assert_coord(p_out.status == 0u8);
+                                let l_out: |lp|::LoanPhaseOutcome = |lp|::run_loan_phase_symbolic(@program, 0u64, empty_span, @prep_sc.graph_dom, @mutable dis);
+                                let st_code: u8 = l_out.status;
+
+                                |dynamic_buffer|::release::<|sf|::DischargedObligationRecord>(move dis);
+                                |prep|::machine_prepared_scratch_release(move prep_sc);
+                                |lp_ir|::lowered_program_release(move program);
+                                st_code
+                            }
+                        }
+                }
+        };
+        out_status
+    }
+}
