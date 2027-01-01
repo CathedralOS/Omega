@@ -442,6 +442,26 @@ public machine reaching_cfg_release(
     |dynamic_buffer|::release::<u32>(move pred_offsets);
 }
 
+// Empties the graph between machines and releases runs an outlier grew.
+public machine reaching_cfg_clear(
+    cfg: @mutable ReachingCfg
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    cfg.machine_index = 0u64;
+    cfg.block_start = 0u64;
+    cfg.block_count = 0u64;
+    cfg.entry_slot = 0u64;
+    |sl|::reset_machine_column::<u32>(@mutable cfg.pred_offsets);
+    |sl|::reset_machine_column::<u32>(@mutable cfg.pred_blocks);
+    |sl|::reset_machine_column::<u32>(@mutable cfg.succ_offsets);
+    |sl|::reset_machine_column::<u32>(@mutable cfg.succ_blocks);
+    |sl|::reset_machine_column::<u64>(@mutable cfg.in_cycle_words);
+    |sl|::reset_machine_column::<u32>(@mutable cfg.idom);
+    |sl|::reset_machine_column::<u32>(@mutable cfg.dom_tin);
+    |sl|::reset_machine_column::<u32>(@mutable cfg.dom_tout);
+}
+
 public machine reaching_cfg_predecessors_range(
     cfg: @ReachingCfg,
     block_slot: u64

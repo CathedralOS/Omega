@@ -25,6 +25,7 @@ use {stage06_storage_bindings}/substitute.omg as sb_subst;
 use {stage06_storage_bindings}/terms.omg as sb_terms;
 use {stage06_storage_establishment}/declarations.omg as se_decl;
 use {stage06_storage_establishment}/establishment.omg as se_est;
+use {stage06_storage_log}/interning_and_index.omg as s_index;
 use {stage06_storage_log}/store_log.omg as s_log;
 use {stage06_storage_reaching}/supply.omg as s_reach;
 use {system}/virtual_memory/dynamic_buffer.omg as db;
@@ -1151,9 +1152,293 @@ machine run_context_case(
                     }
             }
     };
+}
 
-    machine run_context_case_body(
-        m: u8,
+machine run_context_case_body(
+    m: u8,
+    program: @mutable |lp_ir|::LoweredProgram,
+    ctx: @mutable |sr_mach|::MachineStorageContext,
+    work_arena: @mutable |sa|::SymbolicPropArena
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |lp_ir|::init_lowered_program(program);
+
+    // Register `@mutable u64` reference type via type pool.
+    let mut_ref_ty: u32 = register_mut_ref_u64(@mutable program.types.pool);
+    assert_read(mut_ref_ty != 0u32);
+
+    let l_a: u32 = |lp_ir|::append_local(program, 1u32, |lp_ty|::TYPE_U64, true, true);
+    let l_alias: u32 = |lp_ir|::append_local(program, 2u32, mut_ref_ty, false, true);
+    let b1: u32 = |lp_ir|::append_block(program);
+
+    |lp_ir|::begin_block_insts(program, b1);
+    let op_load_a: u32 = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_LOAD_LOCAL, |lp_ty|::TYPE_U64, l_a, 0u32, 0u64);
+    let op_c5: u32 = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, 5u64);
+    match m {
+        0u8 -> {
+            // `a.x = 5` (field 1)
+            _ = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_FIELD_WRITE, |lp_ty|::TYPE_UNIT, op_load_a, op_c5, 1u64);
+        },
+        1u8 -> {
+            // `call(@mutable a)`
+            let op_bor: u32 = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_BORROW, mut_ref_ty, op_load_a, |lp_ty|::REF_ACCESS_MUTABLE, 0u64);
+            let arg_start: u32 = program.arg_count;
+            _ = |lp_ir|::append_arg(program, op_bor);
+            _ = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_CALL, |lp_ty|::TYPE_UNIT, 99u32, arg_start, 1u64);
+        },
+        _ -> {
+            // `let alias = @mutable a; $alias = 5` (deref store on mutable alias!)
+            let op_bor: u32 = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_BORROW, mut_ref_ty, op_load_a, |lp_ty|::REF_ACCESS_MUTABLE, 0u64);
+            _ = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_STORE_LOCAL, mut_ref_ty, l_alias, op_bor, 0u64);
+            _ = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_STORE_LOCAL, |lp_ty|::TYPE_U64, l_alias, op_c5, 0u64);
+        }
+    };
+    |lp_ir|::set_block_terminator(program, b1, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+
+    _ = |lp_ir|::append_machine(
+        program,
+        |lp_ir|::LoweredMachine {
+            sym_id: 40u32,
+            spec_id: 40u32,
+            param_start: 0u32,
+            param_count: 1u32,
+            return_type: |lp_ty|::TYPE_UNIT,
+            entry_block: b1,
+            block_start: 0u32,
+            block_count: 1u32,
+            local_start: 0u32,
+            local_count: 2u32,
+            assembly_verbatim: false
+        }
+    );
+
+    let u64_sty: |sa|::ScalarTypeRow = |sb_terms|::unsigned(64u16);
+    let u64_ity: u32 = |sb_terms|::int_id(work_arena, u64_sty);
+    let lit0: u32 = |sb_terms|::literal(work_arena, u64_sty, 0u64, false);
+    let px: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 1u64 }];
+    let py: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 2u64 }];
+    let p_whole: [|sa|::PathSegmentRow; 0] = [];
+    let cur_ax: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+        work_arena,
+        |st|::SCALAR_KIND_INTEGER_FIELD,
+        |st|::PLACE_VERSION_CURRENT,
+        0u8,
+        1u64,
+        u64_ity,
+        @px[..]
+    );
+    let cur_ay: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+        work_arena,
+        |st|::SCALAR_KIND_INTEGER_FIELD,
+        |st|::PLACE_VERSION_CURRENT,
+        0u8,
+        1u64,
+        u64_ity,
+        @py[..]
+    );
+    let cur_whole: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+        work_arena,
+        |st|::SCALAR_KIND_INTEGER_FIELD,
+        |st|::PLACE_VERSION_CURRENT,
+        0u8,
+        1u64,
+        u64_ity,
+        @p_whole[..]
+    );
+    let old_ax: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+        work_arena,
+        |st|::SCALAR_KIND_INTEGER_FIELD,
+        |st|::PLACE_VERSION_ENTRY,
+        0u8,
+        1u64,
+        u64_ity,
+        @px[..]
+    );
+    let prop_ax_gt0: u32 = |sb_terms|::relation(work_arena, |sa|::PROP_NODE_LESS_THAN, lit0, cur_ax);
+    let prop_ay_gt0: u32 = |sb_terms|::relation(work_arena, |sa|::PROP_NODE_LESS_THAN, lit0, cur_ay);
+    let prop_whole_gt0: u32 = |sb_terms|::relation(work_arena, |sa|::PROP_NODE_LESS_THAN, lit0, cur_whole);
+    let prop_old_ax_gt0: u32 = |sb_terms|::relation(work_arena, |sa|::PROP_NODE_LESS_THAN, lit0, old_ax);
+    let prop_old_eq_cur: u32 = |sb_terms|::equal(work_arena, old_ax, cur_ax);
+    assert_read(prop_ax_gt0 != 0u32 && prop_ay_gt0 != 0u32 && prop_whole_gt0 != 0u32 && prop_old_ax_gt0 != 0u32 && prop_old_eq_cur != 0u32);
+
+    let wave_span: |sym_tables|::MachineWaveSpan = |sym_tables|::MachineWaveSpan { machine_id: 1u32, .. };
+    assert_read(|sr_mach|::machine_storage_context_build(@$program, 0u64, wave_span, work_arena, ctx));
+    assert_read(ctx.has_writes);
+    let entry_pt: |sr_flow|::Point = |sr_flow|::point(b1, 0u64);
+    let end_pt: |sr_flow|::Point = |sr_mach|::block_end_point(@$program, @$ctx, 1u32);
+    assert_read(end_pt.block_id == b1 && end_pt.position >= 3u64);
+    // In ALL three modes: `current(a.x)`, whole `current(a)`, and `old(a.x) == current(a.x)` are invalidated,
+    // while frozen `old(a.x) > 0` ALWAYS survives!
+    assert_read(!|sr_mach|::prop_storage_unchanged_at(@$program, @$work_arena, ctx, prop_ax_gt0, entry_pt, end_pt));
+    assert_read(!|sr_mach|::prop_storage_unchanged_at(@$program, @$work_arena, ctx, prop_whole_gt0, entry_pt, end_pt));
+    assert_read(!|sr_mach|::prop_storage_unchanged_at(@$program, @$work_arena, ctx, prop_old_eq_cur, entry_pt, end_pt));
+    assert_read(|sr_mach|::prop_storage_unchanged_at(@$program, @$work_arena, ctx, prop_old_ax_gt0, entry_pt, end_pt));
+    assert_read(|sr_mach|::prop_is_write_invariant_in_machine(@program.wave_tables.places, @$work_arena, ctx, prop_old_ax_gt0));
+    assert_read(!|sr_mach|::prop_is_write_invariant_in_machine(@program.wave_tables.places, @$work_arena, ctx, prop_ax_gt0));
+    match m == 0u8 {
+        true -> {
+            // Direct write to `a.x` preserves disjoint sibling `a.y`!
+            assert_read(|sr_mach|::prop_storage_unchanged_at(@$program, @$work_arena, ctx, prop_ay_gt0, entry_pt, end_pt));
+            assert_read(|sr_mach|::prop_is_write_invariant_in_machine(@program.wave_tables.places, @$work_arena, ctx, prop_ay_gt0));
+        },
+        false -> {
+            // `@mutable a` call or `$alias = ...` write invalidates BOTH `a.x` AND `a.y`!
+            assert_read(!|sr_mach|::prop_storage_unchanged_at(@$program, @$work_arena, ctx, prop_ay_gt0, entry_pt, end_pt));
+            assert_read(!|sr_mach|::prop_is_write_invariant_in_machine(@program.wave_tables.places, @$work_arena, ctx, prop_ay_gt0));
+        }
+    };
+}
+
+const STORAGE_COLUMN_COUNT: u64 = 30u64;
+const OUTLIER_COLUMN_BYTES: u64 = 1048576u64;
+
+machine grow_outlier_column<Item [copy]>(
+    column: @mutable |db|::DynamicBuffer<Item>
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let stride: u64 = size_of::<Item>();
+    assert_read(stride > 0u64);
+    let rows: u64 = match stride > 0u64 {
+        true -> OUTLIER_COLUMN_BYTES / stride + 1u64,
+        false -> 0u64
+    };
+    assert_read(|db|::ensure_capacity_in_place::<Item>(column, rows));
+}
+
+// Gives all 30 storage columns at least 1 MiB, as one oversized machine would.
+machine grow_outlier_columns(
+    ctx: @mutable |sr_mach|::MachineStorageContext
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    grow_outlier_column::<|sr_mach|::UnknownWriteSite>(@mutable ctx.unknown_writes);
+    grow_outlier_column::<|sr_obs|::ObservedRead>(@mutable ctx.observed_reads);
+    grow_outlier_column::<|s_log|::BackingSpan>(@mutable ctx.observed_watched);
+    grow_outlier_column::<|lp_bind|::PlaceSegment>(@mutable ctx.observed_coords);
+    grow_outlier_column::<|sb_held|::StorageFact>(@mutable ctx.held_facts);
+    grow_outlier_column::<|sr_mach|::SeededStorageFact>(@mutable ctx.entry_snapshot_facts);
+    grow_outlier_column::<|sr_mach|::SeededStorageFact>(@mutable ctx.entry_domain_facts);
+    grow_outlier_column::<|sr_mach|::SeededStorageFact>(@mutable ctx.write_and_read_facts);
+    grow_outlier_column::<|s_log|::BackingSpan>(@mutable ctx.scratch_watched);
+    grow_outlier_column::<u64>(@mutable ctx.scratch_work);
+    grow_outlier_column::<bool8>(@mutable ctx.scratch_seen);
+    grow_outlier_column::<u32>(@mutable ctx.scratch_queue);
+    grow_outlier_column::<|s_log|::LoggedStore>(@mutable ctx.store_log.rows);
+    grow_outlier_column::<|s_log|::LoggedSegment>(@mutable ctx.store_log.segments);
+    grow_outlier_column::<|s_log|::PlacePathSpan>(@mutable ctx.store_log.alt_paths);
+    grow_outlier_column::<|s_index|::BlockLogRange>(@mutable ctx.store_log.block_ranges);
+    grow_outlier_column::<u32>(@mutable ctx.store_log.writes_by_block.block_root_offsets);
+    grow_outlier_column::<u64>(@mutable ctx.store_log.writes_by_block.roots);
+    grow_outlier_column::<u32>(@mutable ctx.store_log.writes_by_block.root_write_offsets);
+    grow_outlier_column::<u32>(@mutable ctx.store_log.writes_by_block.writes);
+    grow_outlier_column::<u64>(@mutable ctx.store_log.written_root_words);
+    grow_outlier_column::<|s_log|::LastRootWriteEntry>(@mutable ctx.store_log.last_root_writes);
+    grow_outlier_column::<u32>(@mutable ctx.cfg.pred_offsets);
+    grow_outlier_column::<u32>(@mutable ctx.cfg.pred_blocks);
+    grow_outlier_column::<u32>(@mutable ctx.cfg.succ_offsets);
+    grow_outlier_column::<u32>(@mutable ctx.cfg.succ_blocks);
+    grow_outlier_column::<u64>(@mutable ctx.cfg.in_cycle_words);
+    grow_outlier_column::<u32>(@mutable ctx.cfg.idom);
+    grow_outlier_column::<u32>(@mutable ctx.cfg.dom_tin);
+    grow_outlier_column::<u32>(@mutable ctx.cfg.dom_tout);
+}
+
+machine column_bytes<Item [copy]>(
+    column: @|db|::DynamicBuffer<Item>
+) -> u64
+    reaches none
+{
+    |db|::capacity::<Item>(column) *| size_of::<Item>()
+}
+
+machine storage_column_bytes(
+    ctx: @|sr_mach|::MachineStorageContext
+) -> u64
+    reaches none
+{
+    let total0: u64 = 0u64;
+    let total1: u64 = total0 +| column_bytes::<|sr_mach|::UnknownWriteSite>(@ctx.unknown_writes);
+    let total2: u64 = total1 +| column_bytes::<|sr_obs|::ObservedRead>(@ctx.observed_reads);
+    let total3: u64 = total2 +| column_bytes::<|s_log|::BackingSpan>(@ctx.observed_watched);
+    let total4: u64 = total3 +| column_bytes::<|lp_bind|::PlaceSegment>(@ctx.observed_coords);
+    let total5: u64 = total4 +| column_bytes::<|sb_held|::StorageFact>(@ctx.held_facts);
+    let total6: u64 = total5 +| column_bytes::<|sr_mach|::SeededStorageFact>(@ctx.entry_snapshot_facts);
+    let total7: u64 = total6 +| column_bytes::<|sr_mach|::SeededStorageFact>(@ctx.entry_domain_facts);
+    let total8: u64 = total7 +| column_bytes::<|sr_mach|::SeededStorageFact>(@ctx.write_and_read_facts);
+    let total9: u64 = total8 +| column_bytes::<|s_log|::BackingSpan>(@ctx.scratch_watched);
+    let total10: u64 = total9 +| column_bytes::<u64>(@ctx.scratch_work);
+    let total11: u64 = total10 +| column_bytes::<bool8>(@ctx.scratch_seen);
+    let total12: u64 = total11 +| column_bytes::<u32>(@ctx.scratch_queue);
+    let total13: u64 = total12 +| column_bytes::<|s_log|::LoggedStore>(@ctx.store_log.rows);
+    let total14: u64 = total13 +| column_bytes::<|s_log|::LoggedSegment>(@ctx.store_log.segments);
+    let total15: u64 = total14 +| column_bytes::<|s_log|::PlacePathSpan>(@ctx.store_log.alt_paths);
+    let total16: u64 = total15 +| column_bytes::<|s_index|::BlockLogRange>(@ctx.store_log.block_ranges);
+    let total17: u64 = total16 +| column_bytes::<u32>(@ctx.store_log.writes_by_block.block_root_offsets);
+    let total18: u64 = total17 +| column_bytes::<u64>(@ctx.store_log.writes_by_block.roots);
+    let total19: u64 = total18 +| column_bytes::<u32>(@ctx.store_log.writes_by_block.root_write_offsets);
+    let total20: u64 = total19 +| column_bytes::<u32>(@ctx.store_log.writes_by_block.writes);
+    let total21: u64 = total20 +| column_bytes::<u64>(@ctx.store_log.written_root_words);
+    let total22: u64 = total21 +| column_bytes::<|s_log|::LastRootWriteEntry>(@ctx.store_log.last_root_writes);
+    let total23: u64 = total22 +| column_bytes::<u32>(@ctx.cfg.pred_offsets);
+    let total24: u64 = total23 +| column_bytes::<u32>(@ctx.cfg.pred_blocks);
+    let total25: u64 = total24 +| column_bytes::<u32>(@ctx.cfg.succ_offsets);
+    let total26: u64 = total25 +| column_bytes::<u32>(@ctx.cfg.succ_blocks);
+    let total27: u64 = total26 +| column_bytes::<u64>(@ctx.cfg.in_cycle_words);
+    let total28: u64 = total27 +| column_bytes::<u32>(@ctx.cfg.idom);
+    let total29: u64 = total28 +| column_bytes::<u32>(@ctx.cfg.dom_tin);
+    let total30: u64 = total29 +| column_bytes::<u32>(@ctx.cfg.dom_tout);
+    total30
+}
+
+// One session context checks an outlier before each ordinary machine. The
+// invalidation verdicts must match a fresh context, and the outlier's backing
+// must be released instead of staying resident for the rest of the session.
+public machine test_outlier_machine_backing_is_released_twins()
+    satisfies StorageReadsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lp_ir|::lowered_program_create() {
+        |lp_ir|::LoweredProgramCreateOutcome::Failed -> assert_read(false),
+        |lp_ir|::LoweredProgramCreateOutcome::Ok { program as prog_init } ->
+            match |sr_mach|::machine_storage_context_create() {
+                |sr_mach|::MachineStorageContextCreateOutcome::Failed -> {
+                    |lp_ir|::lowered_program_release(move prog_init);
+                    assert_read(false);
+                },
+                |sr_mach|::MachineStorageContextCreateOutcome::Ok { ctx as ctx_init } ->
+                    match |sa|::symbolic_arena_create() {
+                        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+                            |sr_mach|::machine_storage_context_release(move ctx_init);
+                            |lp_ir|::lowered_program_release(move prog_init);
+                            assert_read(false);
+                        },
+                        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as work_init } -> {
+                            mutable program: |lp_ir|::LoweredProgram = move prog_init;
+                            mutable ctx: |sr_mach|::MachineStorageContext = move ctx_init;
+                            mutable work_arena: |sa|::SymbolicPropArena = move work_init;
+                            run_context_case_body(0u8, @mutable program, @mutable ctx, @mutable work_arena);
+                            let fresh_bytes: u64 = storage_column_bytes(@ctx);
+                            assert_read(fresh_bytes <= STORAGE_COLUMN_COUNT * |s_log|::STORAGE_COLUMN_RETAINED_BYTES);
+                            check_after_outlier(1u8, @mutable program, @mutable ctx, @mutable work_arena);
+                            check_after_outlier(2u8, @mutable program, @mutable ctx, @mutable work_arena);
+                            check_after_outlier(0u8, @mutable program, @mutable ctx, @mutable work_arena);
+                            assert_read(storage_column_bytes(@ctx) == fresh_bytes);
+                            |sa|::symbolic_arena_release(move work_arena);
+                            |sr_mach|::machine_storage_context_release(move ctx);
+                            |lp_ir|::lowered_program_release(move program);
+                        }
+                    }
+            }
+    };
+
+    machine check_after_outlier(
+        mode: u8,
         program: @mutable |lp_ir|::LoweredProgram,
         ctx: @mutable |sr_mach|::MachineStorageContext,
         work_arena: @mutable |sa|::SymbolicPropArena
@@ -1161,132 +1446,11 @@ machine run_context_case(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
     {
-        |lp_ir|::init_lowered_program(program);
-
-        // Register `@mutable u64` reference type via type pool.
-        let mut_ref_ty: u32 = register_mut_ref_u64(@mutable program.types.pool);
-        assert_read(mut_ref_ty != 0u32);
-
-        let l_a: u32 = |lp_ir|::append_local(program, 1u32, |lp_ty|::TYPE_U64, true, true);
-        let l_alias: u32 = |lp_ir|::append_local(program, 2u32, mut_ref_ty, false, true);
-        let b1: u32 = |lp_ir|::append_block(program);
-
-        |lp_ir|::begin_block_insts(program, b1);
-        let op_load_a: u32 = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_LOAD_LOCAL, |lp_ty|::TYPE_U64, l_a, 0u32, 0u64);
-        let op_c5: u32 = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, 5u64);
-        match m {
-            0u8 -> {
-                // `a.x = 5` (field 1)
-                _ = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_FIELD_WRITE, |lp_ty|::TYPE_UNIT, op_load_a, op_c5, 1u64);
-            },
-            1u8 -> {
-                // `call(@mutable a)`
-                let op_bor: u32 = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_BORROW, mut_ref_ty, op_load_a, |lp_ty|::REF_ACCESS_MUTABLE, 0u64);
-                let arg_start: u32 = program.arg_count;
-                _ = |lp_ir|::append_arg(program, op_bor);
-                _ = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_CALL, |lp_ty|::TYPE_UNIT, 99u32, arg_start, 1u64);
-            },
-            _ -> {
-                // `let alias = @mutable a; $alias = 5` (deref store on mutable alias!)
-                let op_bor: u32 = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_BORROW, mut_ref_ty, op_load_a, |lp_ty|::REF_ACCESS_MUTABLE, 0u64);
-                _ = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_STORE_LOCAL, mut_ref_ty, l_alias, op_bor, 0u64);
-                _ = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_STORE_LOCAL, |lp_ty|::TYPE_U64, l_alias, op_c5, 0u64);
-            }
-        };
-        |lp_ir|::set_block_terminator(program, b1, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
-
-        _ = |lp_ir|::append_machine(
-            program,
-            |lp_ir|::LoweredMachine {
-                sym_id: 40u32,
-                spec_id: 40u32,
-                param_start: 0u32,
-                param_count: 1u32,
-                return_type: |lp_ty|::TYPE_UNIT,
-                entry_block: b1,
-                block_start: 0u32,
-                block_count: 1u32,
-                local_start: 0u32,
-                local_count: 2u32,
-                assembly_verbatim: false
-            }
-        );
-
-        let u64_sty: |sa|::ScalarTypeRow = |sb_terms|::unsigned(64u16);
-        let u64_ity: u32 = |sb_terms|::int_id(work_arena, u64_sty);
-        let lit0: u32 = |sb_terms|::literal(work_arena, u64_sty, 0u64, false);
-        let px: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 1u64 }];
-        let py: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 2u64 }];
-        let p_whole: [|sa|::PathSegmentRow; 0] = [];
-        let cur_ax: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
-            work_arena,
-            |st|::SCALAR_KIND_INTEGER_FIELD,
-            |st|::PLACE_VERSION_CURRENT,
-            0u8,
-            1u64,
-            u64_ity,
-            @px[..]
-        );
-        let cur_ay: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
-            work_arena,
-            |st|::SCALAR_KIND_INTEGER_FIELD,
-            |st|::PLACE_VERSION_CURRENT,
-            0u8,
-            1u64,
-            u64_ity,
-            @py[..]
-        );
-        let cur_whole: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
-            work_arena,
-            |st|::SCALAR_KIND_INTEGER_FIELD,
-            |st|::PLACE_VERSION_CURRENT,
-            0u8,
-            1u64,
-            u64_ity,
-            @p_whole[..]
-        );
-        let old_ax: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
-            work_arena,
-            |st|::SCALAR_KIND_INTEGER_FIELD,
-            |st|::PLACE_VERSION_ENTRY,
-            0u8,
-            1u64,
-            u64_ity,
-            @px[..]
-        );
-        let prop_ax_gt0: u32 = |sb_terms|::relation(work_arena, |sa|::PROP_NODE_LESS_THAN, lit0, cur_ax);
-        let prop_ay_gt0: u32 = |sb_terms|::relation(work_arena, |sa|::PROP_NODE_LESS_THAN, lit0, cur_ay);
-        let prop_whole_gt0: u32 = |sb_terms|::relation(work_arena, |sa|::PROP_NODE_LESS_THAN, lit0, cur_whole);
-        let prop_old_ax_gt0: u32 = |sb_terms|::relation(work_arena, |sa|::PROP_NODE_LESS_THAN, lit0, old_ax);
-        let prop_old_eq_cur: u32 = |sb_terms|::equal(work_arena, old_ax, cur_ax);
-        assert_read(prop_ax_gt0 != 0u32 && prop_ay_gt0 != 0u32 && prop_whole_gt0 != 0u32 && prop_old_ax_gt0 != 0u32 && prop_old_eq_cur != 0u32);
-
-        let wave_span: |sym_tables|::MachineWaveSpan = |sym_tables|::MachineWaveSpan { machine_id: 1u32, .. };
-        assert_read(|sr_mach|::machine_storage_context_build(@$program, 0u64, wave_span, work_arena, ctx));
-        assert_read(ctx.has_writes);
-        let entry_pt: |sr_flow|::Point = |sr_flow|::point(b1, 0u64);
-        let end_pt: |sr_flow|::Point = |sr_mach|::block_end_point(@$program, @$ctx, 1u32);
-        assert_read(end_pt.block_id == b1 && end_pt.position >= 3u64);
-        // In ALL three modes: `current(a.x)`, whole `current(a)`, and `old(a.x) == current(a.x)` are invalidated,
-        // while frozen `old(a.x) > 0` ALWAYS survives!
-        assert_read(!|sr_mach|::prop_storage_unchanged_at(@$program, @$work_arena, ctx, prop_ax_gt0, entry_pt, end_pt));
-        assert_read(!|sr_mach|::prop_storage_unchanged_at(@$program, @$work_arena, ctx, prop_whole_gt0, entry_pt, end_pt));
-        assert_read(!|sr_mach|::prop_storage_unchanged_at(@$program, @$work_arena, ctx, prop_old_eq_cur, entry_pt, end_pt));
-        assert_read(|sr_mach|::prop_storage_unchanged_at(@$program, @$work_arena, ctx, prop_old_ax_gt0, entry_pt, end_pt));
-        assert_read(|sr_mach|::prop_is_write_invariant_in_machine(@program.wave_tables.places, @$work_arena, ctx, prop_old_ax_gt0));
-        assert_read(!|sr_mach|::prop_is_write_invariant_in_machine(@program.wave_tables.places, @$work_arena, ctx, prop_ax_gt0));
-        match m == 0u8 {
-            true -> {
-                // Direct write to `a.x` preserves disjoint sibling `a.y`!
-                assert_read(|sr_mach|::prop_storage_unchanged_at(@$program, @$work_arena, ctx, prop_ay_gt0, entry_pt, end_pt));
-                assert_read(|sr_mach|::prop_is_write_invariant_in_machine(@program.wave_tables.places, @$work_arena, ctx, prop_ay_gt0));
-            },
-            false -> {
-                // `@mutable a` call or `$alias = ...` write invalidates BOTH `a.x` AND `a.y`!
-                assert_read(!|sr_mach|::prop_storage_unchanged_at(@$program, @$work_arena, ctx, prop_ay_gt0, entry_pt, end_pt));
-                assert_read(!|sr_mach|::prop_is_write_invariant_in_machine(@program.wave_tables.places, @$work_arena, ctx, prop_ay_gt0));
-            }
-        };
+        grow_outlier_columns(ctx);
+        assert_read(storage_column_bytes(@$ctx) >= STORAGE_COLUMN_COUNT * OUTLIER_COLUMN_BYTES);
+        |sa|::symbolic_arena_reset(work_arena);
+        run_context_case_body(mode, program, ctx, work_arena);
+        assert_read(storage_column_bytes(@$ctx) <= STORAGE_COLUMN_COUNT * |s_log|::STORAGE_COLUMN_RETAINED_BYTES);
     }
 }
 
