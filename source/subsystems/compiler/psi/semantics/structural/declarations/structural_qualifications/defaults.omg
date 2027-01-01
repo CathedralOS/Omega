@@ -1,0 +1,247 @@
+// Inline children are fixed-array elements (once per type) and structural
+// fields, including case fields. References are not inline edges.
+public data Carrier [copy] {
+    first: u64;
+    count: u64;
+    has_requirements: bool8;
+}
+
+public data Inventory [copy] {
+    active: bool8;
+    complete: bool8;
+    defaults: bool8;
+    next_child: u64;
+    parent: u64;
+}
+
+machine clear(
+    rows: @mutable [Inventory],
+    count: u64
+)
+    requires count <= rows.length
+    terminates by count
+{
+    match count > 0u64 {
+        true -> {
+            rows[count - 1u64] = Inventory {
+                active: false,
+                complete: false,
+                defaults: false,
+                next_child: 0u64,
+                parent: 0u64
+            };
+        },
+        false -> {}
+    };
+    transition {
+        count == 0u64 -> {},
+        _ -> clear(rows, count - 1u64)
+    }
+}
+
+// The zero projection contains common fields and only the selected zero
+// payload. Scalar and atomic fields have no edges. Byte fields contribute
+// the result of checking shared access and their predicates on empty bytes.
+public const SCALAR: u8 = 0u8;
+public const ATOMIC: u8 = 1u8;
+public const BYTE_VIEW: u8 = 2u8;
+public const ELEMENT_VIEW: u8 = 3u8;
+public const ARRAY: u8 = 4u8;
+public const SYMBOLIC_ARRAY: u8 = 5u8;
+public const RECORD: u8 = 6u8;
+public const SUM: u8 = 7u8;
+
+public data ZeroShape [copy] {
+    kind: u8;
+    restricted: bool8;
+    shared: bool8;
+    ordinary: bool8;
+    length: u64;
+    zero_case: bool8;
+    byte_fields_valid: bool8;
+    first: u64;
+    count: u64;
+}
+
+machine supports(
+    shape: ZeroShape,
+    shapes: @[ZeroShape],
+    types: @[Carrier],
+    children: @[u64]
+) -> bool8 {
+    let accepted: bool8 = match {
+        shape.kind == SCALAR -> shape.count == 0u64,
+        shape.kind == ATOMIC -> shape.count == 0u64 && !shape.restricted,
+        shape.kind == BYTE_VIEW -> shape.count == 0u64 && shape.shared,
+        shape.kind == ELEMENT_VIEW -> shape.count == 0u64 && (shape.shared || shape.ordinary),
+        shape.kind == ARRAY -> shape.count == 1u64,
+        shape.kind == SYMBOLIC_ARRAY -> {
+            match shape.count != 1u64 || shape.first >= children.length {
+                true -> false,
+                false -> {
+                    let element: u64 = children[shape.first];
+                    element < types.length && element < shapes.length && shapes[element].kind == SCALAR && !shapes[element].restricted && !types[element].has_requirements
+                }
+            }
+        },
+        shape.kind == RECORD -> shape.byte_fields_valid,
+        shape.kind == SUM -> shape.zero_case && shape.byte_fields_valid,
+        _ -> false
+    };
+    accepted
+}
+
+machine inventory(
+    shapes: @[ZeroShape],
+    types: @[Carrier],
+    children: @[u64],
+    rows: @mutable [Inventory],
+    root: u64,
+    slot: u64,
+    parent: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let accepted: bool8 = match {
+        root >= types.length -> root == types.length,
+        remaining == 0u64 || slot >= types.length || slot >= rows.length -> false,
+        _ -> {
+            let zero: bool8 = shapes.length > 0u64;
+            mutable row: Carrier = types[slot];
+            let supported: bool8 = match {
+                !zero -> true,
+                slot >= shapes.length -> false,
+                _ -> {
+                    let shape: ZeroShape = shapes[slot];
+                    row.first = shape.first;
+                    row.count = match shape.kind == ARRAY && shape.length == 0u64 {
+                        true -> 0u64,
+                        false -> shape.count
+                    };
+                    supports(shape, shapes, types, children)
+                }
+            };
+            let state: Inventory = rows[slot];
+            match {
+                !supported -> false,
+                state.complete -> inventory(shapes, types, children, rows, root + 1u64, root + 1u64, types.length, remaining - 1u64),
+                !state.active -> {
+                    rows[slot].active = true;
+                    rows[slot].defaults = row.has_requirements;
+                    rows[slot].parent = parent;
+                    inventory(shapes, types, children, rows, root, slot, parent, remaining - 1u64)
+                },
+                state.next_child == row.count -> {
+                    rows[slot].complete = true;
+                    rows[slot].active = false;
+                    match {
+                        zero && state.parent == types.length -> true,
+                        state.parent == types.length -> inventory(shapes, types, children, rows, root + 1u64, root + 1u64, types.length, remaining - 1u64),
+                        _ -> inventory(shapes, types, children, rows, root, state.parent, types.length, remaining - 1u64)
+                    }
+                },
+                row.first >= children.length || state.next_child >= children.length - row.first -> false,
+                _ -> {
+                    let child: u64 = children[row.first + state.next_child];
+                    match {
+                        child >= types.length || child >= rows.length || rows[child].active -> false,
+                        !rows[child].complete -> inventory(shapes, types, children, rows, root, child, slot, remaining - 1u64),
+                        _ -> {
+                            let inherited: bool8 = rows[child].defaults;
+                            rows[slot].defaults = state.defaults || inherited;
+                            rows[slot].next_child = state.next_child + 1u64;
+                            inventory(shapes, types, children, rows, root, slot, parent, remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    accepted
+}
+
+public machine compute_type_defaults(
+    types: @[Carrier],
+    children: @[u64],
+    rows: @mutable [Inventory]
+) -> bool8 {
+    let accepted: bool8 = match types.length <= rows.length {
+        false -> false,
+        true -> {
+            clear(rows, types.length);
+            mutable empty: [ZeroShape; 1];
+            inventory(@empty[0u64..0u64], types, children, rows, 0u64, 0u64, types.length, ~0u64)
+        }
+    };
+    accepted
+}
+
+public machine zero_defaults_supported(
+    shapes: @[ZeroShape],
+    types: @[Carrier],
+    children: @[u64],
+    rows: @mutable [Inventory],
+    root: u64
+) -> bool8 {
+    let accepted: bool8 = match shapes.length == types.length && types.length <= rows.length && root < types.length {
+        false -> false,
+        true -> {
+            clear(rows, types.length);
+            inventory(shapes, types, children, rows, root, root, types.length, ~0u64)
+        }
+    };
+    accepted
+}
+
+// Each provisional place must have exactly one use in the storage-use index.
+public data Provisional [copy] {
+    block: u64;
+    operation: u64;
+    first_use: u64;
+    use_count: u64;
+}
+
+public data StorageUse [copy] {
+    block: u64;
+    operation: u64;
+    aggregate_field: bool8;
+    owned: bool8;
+    whole: bool8;
+    terminator: bool8;
+}
+
+machine check_uses(
+    places: @[Provisional],
+    uses: @[StorageUse],
+    index: u64
+) -> bool8
+    requires index <= places.length
+    terminates by places.length - index
+{
+    let accepted: bool8 = match index == places.length {
+        true -> true,
+        false -> {
+            let place: Provisional = places[index];
+            match place.use_count != 1u64 || place.first_use >= uses.length {
+                true -> false,
+                false -> {
+                    let usage: StorageUse = uses[place.first_use];
+                    match {
+                        usage.block != place.block || usage.operation <= place.operation -> false,
+                        !usage.aggregate_field || !usage.owned || !usage.whole || usage.terminator -> false,
+                        _ -> check_uses(places, uses, index + 1u64)
+                    }
+                }
+            }
+        }
+    };
+    accepted
+}
+
+public machine validate_provisional_uses(
+    places: @[Provisional],
+    uses: @[StorageUse]
+) -> bool8 {
+    check_uses(places, uses, 0u64)
+}

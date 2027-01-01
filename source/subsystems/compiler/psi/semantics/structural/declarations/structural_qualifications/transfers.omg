@@ -1,0 +1,403 @@
+// Membership spans point into one immutable arena. Projections are interned
+// by first segment and suffix, so introducing a reference or a collection
+// prefix does not construct a new path per qualification.
+use structural_qualifications.omg as qualifications;
+use declarations.omg;
+
+public data Span [copy] {
+    first: u64;
+    end: u64;
+}
+
+public data Projection [copy] {
+    head: u64;
+    suffix: u64;
+}
+
+machine arguments(
+    rows: @[|qualifications|::Membership],
+    actual: @[Span],
+    formal: @[Span],
+    index: u64
+) -> bool8
+    requires index <= actual.length
+    terminates by actual.length - index
+{
+    let accepted: bool8 = match {
+        actual.length != formal.length -> false,
+        index == actual.length -> true,
+        _ -> {
+            let left: Span = actual[index];
+            let right: Span = formal[index];
+            match {
+                left.first > left.end || left.end > rows.length || right.first > right.end || right.end > rows.length -> false,
+                !|qualifications|::require_exact(@rows[left.first..left.end], @rows[right.first..right.end]) -> false,
+                _ -> arguments(rows, actual, formal, index + 1u64)
+            }
+        }
+    };
+    accepted
+}
+
+public machine validate_call_memberships(
+    rows: @[|qualifications|::Membership],
+    actual: @[Span],
+    formal: @[Span],
+    has_result: bool8,
+    produced: Span,
+    declared: Span
+) -> bool8 {
+    let roster: bool8 = arguments(rows, actual, formal, 0u64);
+    transition {
+        !roster -> false,
+        !has_result -> true,
+        produced.first > produced.end || produced.end > rows.length || declared.first > declared.end || declared.end > rows.length -> false,
+        _ -> |qualifications|::require_exact(@rows[produced.first..produced.end], @rows[declared.first..declared.end])
+    }
+}
+
+machine prefix_exact(
+    source: @[|qualifications|::Membership],
+    produced: @[|qualifications|::Membership],
+    paths: @[Projection],
+    prefix: u64,
+    index: u64
+) -> bool8
+    requires index <= source.length
+    terminates by source.length - index
+{
+    let accepted: bool8 = match {
+        source.length != produced.length -> false,
+        index == source.length -> true,
+        _ -> {
+            let member: |qualifications|::Membership = produced[index];
+            match {
+                member.path == |qualifications|::WHOLE || member.path >= paths.length || member.domain != source[index].domain -> false,
+                paths[member.path].head != prefix || paths[member.path].suffix != source[index].path -> false,
+                _ -> prefix_exact(source, produced, paths, prefix, index + 1u64)
+            }
+        }
+    };
+    accepted
+}
+
+public machine reference_preserves(
+    source: @[|qualifications|::Membership],
+    produced: @[|qualifications|::Membership],
+    paths: @[Projection]
+) -> bool8 {
+    prefix_exact(source, produced, paths, |qualifications|::REFERENT, 0u64)
+}
+
+machine element_rows(
+    produced: @[|qualifications|::Membership],
+    paths: @[Projection],
+    index: u64
+) -> bool8
+    requires index <= produced.length
+    terminates by produced.length - index
+{
+    transition {
+        index == produced.length -> true,
+        produced[index].path == |qualifications|::WHOLE || produced[index].path >= paths.length -> false,
+        paths[produced[index].path].head != |qualifications|::ELEMENTS -> false,
+        _ -> element_rows(produced, paths, index + 1u64)
+    }
+}
+
+machine array_members(
+    rows: @[|qualifications|::Membership],
+    elements: @[Span],
+    produced: @[|qualifications|::Membership],
+    paths: @[Projection],
+    index: u64
+) -> bool8
+    requires index <= elements.length
+    terminates by elements.length - index
+{
+    let accepted: bool8 = match index == elements.length {
+        true -> true,
+        false -> {
+            let element: Span = elements[index];
+            match {
+                element.first > element.end || element.end > rows.length -> false,
+                !prefix_exact(@rows[element.first..element.end], produced, paths, |qualifications|::ELEMENTS, 0u64) -> false,
+                _ -> array_members(rows, elements, produced, paths, index + 1u64)
+            }
+        }
+    };
+    accepted
+}
+
+public machine array_preserves(
+    rows: @[|qualifications|::Membership],
+    elements: @[Span],
+    produced: @[|qualifications|::Membership],
+    paths: @[Projection],
+    scalar: bool8
+) -> bool8 {
+    element_rows(produced, paths, 0u64) && !(scalar && elements.length == 0u64 && produced.length != 0u64) && array_members(
+        rows,
+        elements,
+        produced,
+        paths,
+        0u64
+    )
+}
+
+// A native address supplies no referent memberships. Other operations
+// lacking an explicit transfer may only defer byte and content judgments.
+machine independent(
+    rows: @[|qualifications|::Membership],
+    domains: @[|declarations|::StructuralDomainDecl],
+    index: u64
+) -> bool8
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    transition {
+        index == rows.length -> true,
+        rows[index].domain >= domains.length -> false,
+        !domains[rows[index].domain].has_byte_predicate && !domains[rows[index].domain].has_content_projection -> false,
+        _ -> independent(rows, domains, index + 1u64)
+    }
+}
+
+public machine ordinary_result_allowed(
+    rows: @[|qualifications|::Membership],
+    domains: @[|declarations|::StructuralDomainDecl],
+    native_address: bool8
+) -> bool8 {
+    (!native_address || rows.length == 0u64) && independent(rows, domains, 0u64)
+}
+
+// Successor arguments and the sparse change index are ordered by (edge,
+// ordinal) within one machine. Merge once, consuming each change exactly once.
+public data Arrival [copy] {
+    edge: u64;
+    ordinal: u64;
+    source: u64;
+    source_path: u64;
+    destination: u64;
+    actual: Span;
+    expected: Span;
+}
+
+public data Change [copy] {
+    owner: u64;
+    edge: u64;
+    ordinal: u64;
+    source: u64;
+    destination: u64;
+    proofs: Span;
+    routes: Span;
+}
+
+machine precedes(
+    left: Arrival,
+    right: Arrival
+) -> bool8 {
+    left.edge < right.edge || (left.edge == right.edge && left.ordinal < right.ordinal)
+}
+
+machine cast(
+    owner: u64,
+    arrival: Arrival,
+    change: Change,
+    rows: @[|qualifications|::Membership],
+    domains: @[|declarations|::StructuralDomainDecl],
+    policies: @[|qualifications|::Policy],
+    required: @[u64],
+    proofs: @[|qualifications|::Evidence],
+    routes: @[|qualifications|::Establishment],
+    permissions: @[|qualifications|::Authorization],
+    groups: @[u64],
+    visits: @mutable [|declarations|::Visit]
+) -> u8 {
+    let left: Span = arrival.actual;
+    let right: Span = arrival.expected;
+    let facts: Span = change.proofs;
+    let claims: Span = change.routes;
+    transition {
+        change.owner != owner || change.destination != arrival.destination -> |qualifications|::MALFORMED,
+        left.first > left.end || left.end > rows.length || right.first > right.end || right.end > rows.length -> |qualifications|::MALFORMED,
+        facts.first > facts.end || facts.end > proofs.length || claims.first > claims.end || claims.end > routes.length -> |qualifications|::MALFORMED,
+        _ ->
+            |qualifications|::validate_change(
+                arrival.source,
+                change.source,
+                arrival.source_path,
+                @rows[left.first..left.end],
+                @rows[right.first..right.end],
+                domains,
+                policies,
+                required,
+                @proofs[facts.first..facts.end],
+                @routes[claims.first..claims.end],
+                permissions,
+                groups,
+                visits
+            )
+    }
+}
+
+machine merge_arrivals(
+    owner: u64,
+    arrivals: @[Arrival],
+    changes: @[Change],
+    rows: @[|qualifications|::Membership],
+    domains: @[|declarations|::StructuralDomainDecl],
+    policies: @[|qualifications|::Policy],
+    required: @[u64],
+    proofs: @[|qualifications|::Evidence],
+    routes: @[|qualifications|::Establishment],
+    permissions: @[|qualifications|::Authorization],
+    groups: @[u64],
+    visits: @mutable [|declarations|::Visit],
+    index: u64,
+    next_change: u64
+) -> u8
+    requires index <= arrivals.length
+    terminates by arrivals.length - index
+{
+    mutable following: u64 = next_change;
+    let status: u8 = match {
+        index == arrivals.length && next_change != changes.length -> |qualifications|::MALFORMED,
+        index == arrivals.length -> |qualifications|::VALID,
+        index > 0u64 && !precedes(arrivals[index - 1u64], arrivals[index]) -> |qualifications|::MALFORMED,
+        _ -> {
+            let arrival: Arrival = arrivals[index];
+            let left: Span = arrival.actual;
+            let right: Span = arrival.expected;
+            match {
+                next_change < changes.length && changes[next_change].edge == arrival.edge && changes[next_change].ordinal == arrival.ordinal -> {
+                    following = next_change + 1u64;
+                    cast(owner, arrival, changes[next_change], rows, domains, policies, required, proofs, routes, permissions, groups, visits)
+                },
+                left.first > left.end || left.end > rows.length || right.first > right.end || right.end > rows.length -> |qualifications|::MALFORMED,
+                |qualifications|::require_exact(@rows[left.first..left.end], @rows[right.first..right.end]) -> |qualifications|::VALID,
+                _ -> |qualifications|::MALFORMED
+            }
+        }
+    };
+    transition {
+        index == arrivals.length || status != |qualifications|::VALID -> status,
+        _ -> merge_arrivals(owner, arrivals, changes, rows, domains, policies, required, proofs, routes, permissions, groups, visits, index + 1u64, following)
+    }
+}
+
+public machine validate_successors(
+    owner: u64,
+    arrivals: @[Arrival],
+    changes: @[Change],
+    rows: @[|qualifications|::Membership],
+    domains: @[|declarations|::StructuralDomainDecl],
+    policies: @[|qualifications|::Policy],
+    required: @[u64],
+    proofs: @[|qualifications|::Evidence],
+    routes: @[|qualifications|::Establishment],
+    permissions: @[|qualifications|::Authorization],
+    groups: @[u64],
+    visits: @mutable [|declarations|::Visit]
+) -> u8 {
+    merge_arrivals(owner, arrivals, changes, rows, domains, policies, required, proofs, routes, permissions, groups, visits, 0u64, 0u64)
+}
+
+// Ordered field projections combine the case (if any) with its field.
+// An initializer carries only the memberships of the supplied argument.
+// A missing structural argument contributes an empty span.
+public data Initializer [copy] {
+    prefix: u64;
+    uninitialized: bool8;
+    argument: Span;
+}
+
+machine covered_fields(
+    rows: @[|qualifications|::Membership],
+    fields: @[Initializer],
+    produced: @[|qualifications|::Membership],
+    paths: @[Projection],
+    inactive: @[bool8],
+    index: u64,
+    position: u64,
+    argument_index: u64
+) -> bool8
+    requires index <= fields.length && position <= produced.length
+    terminates by (fields.length - index, produced.length - position)
+{
+    let accepted: bool8 = match {
+        position < produced.length && (produced[position].path == |qualifications|::WHOLE || produced[position].path >= paths.length || produced[position].path >= inactive.length) ->
+            false,
+        position < produced.length && inactive[produced[position].path] ->
+            covered_fields(rows, fields, produced, paths, inactive, index, position + 1u64, argument_index),
+        index == fields.length -> position == produced.length,
+        _ -> {
+            let field: Initializer = fields[index];
+            let argument: Span = field.argument;
+            match {
+                field.prefix <= |qualifications|::ELEMENTS || (index > 0u64 && fields[index - 1u64].prefix >= field.prefix) -> false,
+                argument.first > argument.end || argument.end > rows.length -> false,
+                position == produced.length || paths[produced[position].path].head != field.prefix -> {
+                    match field.uninitialized || argument_index == argument.end - argument.first {
+                        true -> covered_fields(rows, fields, produced, paths, inactive, index + 1u64, position, 0u64),
+                        false -> false
+                    }
+                },
+                field.uninitialized -> covered_fields(rows, fields, produced, paths, inactive, index, position + 1u64, argument_index),
+                argument_index >= argument.end - argument.first -> false,
+                _ -> {
+                    let supplied: |qualifications|::Membership = rows[argument.first + argument_index];
+                    let expected: |qualifications|::Membership = produced[position];
+                    match supplied.domain == expected.domain && supplied.path == paths[expected.path].suffix {
+                        false -> false,
+                        true -> covered_fields(rows, fields, produced, paths, inactive, index, position + 1u64, argument_index + 1u64)
+                    }
+                }
+            }
+        }
+    };
+    accepted
+}
+
+public machine literal_preserves(
+    rows: @[|qualifications|::Membership],
+    fields: @[Initializer],
+    produced: @[|qualifications|::Membership],
+    paths: @[Projection],
+    inactive: @[bool8]
+) -> bool8 {
+    covered_fields(rows, fields, produced, paths, inactive, 0u64, 0u64, 0u64)
+}
+
+// Window descriptors inherit only element qualifications. The collection's
+// whole-value domains and its sibling fields stay on the backing.
+machine window_rows(
+    source: @[|qualifications|::Membership],
+    produced: @[|qualifications|::Membership],
+    paths: @[Projection],
+    index: u64,
+    position: u64
+) -> bool8
+    requires index <= source.length
+    terminates by source.length - index
+{
+    transition {
+        index == source.length -> position == produced.length,
+        source[index].path >= paths.length -> false,
+        paths[source[index].path].head != |qualifications|::ELEMENTS -> window_rows(source, produced, paths, index + 1u64, position),
+        position >= produced.length || source[index].domain != produced[position].domain || source[index].path != produced[position].path -> false,
+        _ -> window_rows(source, produced, paths, index + 1u64, position + 1u64)
+    }
+}
+
+public machine element_view_preserves(
+    source: @[|qualifications|::Membership],
+    produced: @[|qualifications|::Membership],
+    paths: @[Projection],
+    indexed_backing: bool8
+) -> bool8 {
+    transition indexed_backing {
+        true -> window_rows(source, produced, paths, 0u64, 0u64),
+        false -> produced.length == 0u64
+    }
+}

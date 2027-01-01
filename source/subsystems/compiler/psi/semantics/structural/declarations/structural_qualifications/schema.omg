@@ -1,0 +1,236 @@
+// Compare frozen declaration rosters by interned source identity. Runtime
+// case and field numbers belong to the carrier, not to the schema.
+use access_policies.omg as access;
+use declarations.omg;
+
+public data Subject [copy] {
+    owner: u64;
+    application: u64;
+    parameterized: bool8;
+    opaque: bool8;
+    primitive: bool8;
+    atom: u64;
+    access_view: bool8;
+    view_plans: u64;
+}
+
+public data Field [copy] {
+    identity: u64;
+    case_owner: u64;
+    erased: bool8;
+    runtime_case: u64;
+    runtime_field: u64;
+}
+
+public const ROOT: u8 = 0u8;
+public const ERASED: u8 = 1u8;
+public const FIELD: u8 = 2u8;
+public const CASE_FIELD: u8 = 3u8;
+
+public data Coordinate [copy] {
+    whole: bool8;
+    field_slot: u64;
+    path: u8;
+    runtime_case: u64;
+    runtime_field: u64;
+    demands_observation: bool8;
+    observation: |access|::Observation;
+}
+
+public data Placement [copy] {
+    field: u64;
+    region: bool8;
+    supply: |access|::Observation;
+}
+
+public data Caller [copy] {
+    requirement: bool8;
+    route: |declarations|::StructuralEstablishmentRoute;
+}
+
+machine callers_valid(
+    rows: @[Caller],
+    index: u64
+) -> bool8
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    let valid: bool8 = match index == rows.length {
+        true -> true,
+        false -> {
+            let row: Caller = rows[index];
+            match {
+                row.route.kind > |declarations|::ROUTE_BOUNDARY_REQUIREMENT -> false,
+                row.route.target_identity == 0u32 || row.route.declaration_item == 0u32 -> false,
+                row.requirement == (row.route.kind == |declarations|::ROUTE_EXACT_MACHINE) -> false,
+                _ -> callers_valid(rows, index + 1u64)
+            }
+        }
+    };
+    valid
+}
+
+machine cases_match(
+    actual: @[u64],
+    described: @[u64],
+    index: u64
+) -> bool8
+    requires index <= actual.length
+    terminates by actual.length - index
+{
+    transition {
+        actual.length != described.length -> false,
+        index == actual.length -> true,
+        actual[index] == 0u64 || actual[index] != described[index] -> false,
+        index > 0u64 && actual[index - 1u64] >= actual[index] -> false,
+        _ -> cases_match(actual, described, index + 1u64)
+    }
+}
+
+machine case_exists(
+    cases: @[u64],
+    owner: u64,
+    first: u64,
+    end: u64
+) -> bool8
+    requires first <= end && end <= cases.length
+    terminates by end - first
+{
+    let found: bool8 = match first == end {
+        true -> false,
+        false -> {
+            let middle: u64 = first + (end - first) / 2u64;
+            match {
+                cases[middle] == owner -> true,
+                cases[middle] < owner -> case_exists(cases, owner, middle + 1u64, end),
+                _ -> case_exists(cases, owner, first, middle)
+            }
+        }
+    };
+    found
+}
+
+machine fields_match(
+    actual: @[Field],
+    described: @[Field],
+    cases: @[u64],
+    index: u64
+) -> bool8
+    requires index <= actual.length
+    terminates by actual.length - index
+{
+    let valid: bool8 = match {
+        actual.length != described.length -> false,
+        index == actual.length -> true,
+        _ -> {
+            let field: Field = actual[index];
+            let expected: Field = described[index];
+            match {
+                field.identity == 0u64 || field.identity != expected.identity -> false,
+                index > 0u64 && actual[index - 1u64].identity >= field.identity -> false,
+                field.case_owner != expected.case_owner || field.erased != expected.erased -> false,
+                field.case_owner != 0u64 && !case_exists(cases, field.case_owner, 0u64, cases.length) -> false,
+                _ -> fields_match(actual, described, cases, index + 1u64)
+            }
+        }
+    };
+    valid
+}
+
+machine coordinate_valid(
+    fields: @[Field],
+    coordinate: Coordinate
+) -> bool8 {
+    let valid: bool8 = match {
+        coordinate.whole -> coordinate.path == ROOT,
+        coordinate.field_slot >= fields.length -> false,
+        _ -> {
+            let field: Field = fields[coordinate.field_slot];
+            match {
+                field.erased -> coordinate.path == ERASED,
+                field.runtime_field != coordinate.runtime_field -> false,
+                field.case_owner == 0u64 -> coordinate.path == FIELD,
+                _ -> coordinate.path == CASE_FIELD && coordinate.runtime_case == field.runtime_case
+            }
+        }
+    };
+    valid
+}
+
+machine coordinates_valid(
+    fields: @[Field],
+    rules: @[Coordinate],
+    view: bool8,
+    placement: @[Placement],
+    index: u64
+) -> bool8
+    requires index <= rules.length
+    terminates by rules.length - index
+{
+    let valid: bool8 = match index == rules.length {
+        true -> true,
+        false -> {
+            let coordinate: Coordinate = rules[index];
+            let supply: bool8 = match {
+                !coordinate_valid(fields, coordinate) -> false,
+                !view || !coordinate.demands_observation -> true,
+                coordinate.path != FIELD || coordinate.field_slot >= placement.length -> false,
+                _ -> {
+                    let entry: Placement = placement[coordinate.field_slot];
+                    entry.field == coordinate.runtime_field && |access|::view_access_satisfies_observation(entry.supply, entry.region, coordinate.observation)
+                }
+            };
+            match supply {
+                false -> false,
+                true -> coordinates_valid(fields, rules, view, placement, index + 1u64)
+            }
+        }
+    };
+    valid
+}
+
+machine reach_covered(
+    needed: @[u64],
+    provided: @[u64],
+    index: u64
+) -> bool8
+    requires index <= needed.length
+    terminates by needed.length - index
+{
+    transition {
+        index == needed.length -> true,
+        index >= provided.length || (needed[index] & provided[index]) != needed[index] -> false,
+        _ -> reach_covered(needed, provided, index + 1u64)
+    }
+}
+
+// Opaque declarations publish only their whole subject. A view uses the
+// source schema's roster plus the selected placement indexed by field slot.
+public machine validate_access_policy(
+    actual: Subject,
+    schema: Subject,
+    cases: @[u64],
+    described_cases: @[u64],
+    fields: @[Field],
+    described_fields: @[Field],
+    rules: @[Coordinate],
+    placement: @[Placement],
+    required_reach: @[u64],
+    supplied_reach: @[u64],
+    callers: @[Caller]
+) -> bool8 {
+    let roster: bool8 = match {
+        actual.primitive != schema.primitive -> false,
+        actual.primitive -> actual.atom != 0u64 && actual.atom == schema.atom && described_fields.length == 0u64 && described_cases.length == 0u64,
+        actual.owner == 0u64 || actual.owner != schema.owner || actual.application == 0u64 -> false,
+        !schema.parameterized && schema.application != actual.application -> false,
+        schema.opaque -> described_fields.length == 0u64 && described_cases.length == 0u64,
+        _ -> cases_match(cases, described_cases, 0u64) && fields_match(fields, described_fields, cases, 0u64)
+    };
+    let coverage: bool8 = !actual.access_view || (actual.view_plans == 1u64 && reach_covered(required_reach, supplied_reach, 0u64));
+    let coordinates: bool8 = match actual.primitive || schema.opaque {
+        true -> coordinates_valid(@fields[0u64..0u64], rules, actual.access_view, placement, 0u64),
+        false -> coordinates_valid(fields, rules, actual.access_view, placement, 0u64)
+    };
+    roster && coverage && coordinates && callers_valid(callers, 0u64)
+}

@@ -1,0 +1,142 @@
+// A domain's prerequisite span holds resolved catalog slots in increasing
+// semantic identity order. Retain sparse identities without indexing by them.
+public data StructuralDomainDecl [copy] {
+    id: u64;
+    semantic_domain: u64;
+    carrier: u64;
+    required_start: u64;
+    required_len: u64;
+    routes_start: u64;
+    routes_len: u64;
+    complete_predicate_theory: bool8;
+    has_truth_predicate: bool8;
+    has_content_projection: bool8;
+    has_byte_predicate: bool8;
+    has_required_memberships: bool8;
+    has_establishment_routes: bool8;
+    access_policy_has_operation_rules: bool8;
+}
+
+public const ROUTE_CHECKED_REQUIREMENT: u8 = 0u8;
+public const ROUTE_EXACT_MACHINE: u8 = 1u8;
+public const ROUTE_BOUNDARY_REQUIREMENT: u8 = 2u8;
+public data StructuralEstablishmentRoute [copy] {
+    kind: u8;
+    declaration_owner: u32;
+    declaration_item: u32;
+    target_identity: u32;
+}
+
+public const SEG_FIELD: u8 = 0u8;
+public const SEG_CASE: u8 = 1u8;
+public const SEG_FIXED_INDEX: u8 = 2u8;
+public const SEG_RUNTIME_INDEX: u8 = 3u8;
+public const SEG_ALL_ELEMENTS: u8 = 4u8;
+public const SEG_REFERENT: u8 = 5u8;
+
+public data PathSegment [copy] {
+    kind: u8;
+    value: u64;
+}
+
+public machine selects(
+    declared: @[PathSegment],
+    prefix: @[PathSegment],
+    index: u64
+) -> bool8
+    requires index <= prefix.length
+    terminates by prefix.length - index
+{
+    let matches: bool8 = match {
+        index == prefix.length -> true,
+        index >= declared.length -> false,
+        _ -> {
+            let segment: PathSegment = declared[index];
+            let step: PathSegment = prefix[index];
+            (segment.kind <= SEG_REFERENT && segment.kind == step.kind && segment.value == step.value) || (segment.kind == SEG_ALL_ELEMENTS && (step.kind == SEG_FIXED_INDEX
+                || step.kind == SEG_RUNTIME_INDEX))
+        }
+    };
+    transition {
+        index == prefix.length || !matches -> matches,
+        _ -> selects(declared, prefix, index + 1u64)
+    }
+}
+
+// Only the active ancestry is cyclic. A second path to a completed domain
+// is safe, including a shared prerequisite in a diamond.
+public data Visit [copy] {
+    parent: u64;
+    offset: u64;
+    active: bool8;
+    done: bool8;
+}
+
+public machine clear(
+    visits: @mutable [Visit],
+    count: u64
+)
+    requires count <= visits.length
+    terminates by count
+{
+    match count > 0u64 {
+        true -> {
+            visits[count - 1u64] = Visit { parent: 0u64, offset: 0u64, active: false, done: false };
+        },
+        false -> {}
+    };
+    transition {
+        count == 0u64 -> {},
+        _ -> clear(visits, count - 1u64)
+    }
+}
+
+public machine check_closure(
+    domains: @[StructuralDomainDecl],
+    required: @[u64],
+    visits: @mutable [Visit],
+    slot: u64,
+    parent: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let valid: bool8 = match {
+        slot >= domains.length || slot >= visits.length || remaining == 0u64 -> false,
+        visits[slot].done -> true,
+        _ -> {
+            let row: StructuralDomainDecl = domains[slot];
+            let state: Visit = visits[slot];
+            match {
+                !row.has_required_memberships || row.required_start > required.length || row.required_len > required.length - row.required_start -> false,
+                !state.active -> {
+                    visits[slot].parent = parent;
+                    visits[slot].active = true;
+                    check_closure(domains, required, visits, slot, parent, remaining - 1u64)
+                },
+                state.offset == row.required_len -> {
+                    visits[slot].active = false;
+                    visits[slot].done = true;
+                    match state.parent == domains.length {
+                        true -> true,
+                        false -> check_closure(domains, required, visits, state.parent, domains.length, remaining - 1u64)
+                    }
+                },
+                state.offset >= required.length - row.required_start -> false,
+                _ -> {
+                    let child: u64 = required[row.required_start + state.offset];
+                    match {
+                        child >= domains.length || child >= visits.length || visits[child].active -> false,
+                        domains[child].carrier != row.carrier -> false,
+                        !visits[child].done -> check_closure(domains, required, visits, child, slot, remaining - 1u64),
+                        _ -> {
+                            visits[slot].offset = state.offset + 1u64;
+                            check_closure(domains, required, visits, slot, parent, remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    valid
+}

@@ -1,0 +1,221 @@
+// Stable and external masks use read, take, write, swap in that order.
+// Atomic masks use the eleven AtomicAccessOperation positions, from load
+// through try-exchange-once. Region supply uses its observation model.
+public const STABLE: u8 = 0u8;
+public const EXTERNAL: u8 = 1u8;
+public const ATOMIC: u8 = 2u8;
+public data Observation [copy] {
+    model: u8;
+    operations: u32;
+    private_binding: bool8;
+}
+
+machine valid(
+    observation: Observation,
+    region: bool8
+) -> bool8 {
+    transition {
+        observation.model == STABLE -> observation.operations <= 15u32,
+        observation.model == EXTERNAL ->
+            observation.operations <= 15u32 && (region || (observation.operations <= 7u32 && (observation.operations & 3u32) != 3u32)),
+        observation.model == ATOMIC -> observation.operations <= 2047u32,
+        _ -> false
+    }
+}
+
+public machine view_access_satisfies_observation(
+    supply: Observation,
+    region: bool8,
+    demand: Observation
+) -> bool8 {
+    valid(supply, region) && valid(demand, false) && (!supply.private_binding || demand.private_binding) && (supply.model == demand.model || (supply.model == STABLE
+        && demand.model == EXTERNAL)) && (supply.operations & demand.operations) == demand.operations
+}
+
+public machine atomic_permissions_permit(
+    permissions: u32,
+    operation: u32
+) -> bool8 {
+    transition {
+        permissions > 2047u32 || operation >= 11u32 -> false,
+        _ -> (permissions & (1u32 << operation)) != 0u32
+    }
+}
+
+public const READ: u8 = 0u8;
+public const TAKE: u8 = 1u8;
+public const WRITE: u8 = 2u8;
+public const SWAP: u8 = 3u8;
+public const COMPOUND: u8 = 4u8;
+public const ATOMIC_ACCESS: u8 = 5u8;
+
+public machine observation_permits(
+    rule: Observation,
+    view: bool8,
+    operation: u8,
+    atomic_operation: u32
+) -> bool8 {
+    let permitted: bool8 = match {
+        !valid(rule, false) || (!view && (rule.private_binding || rule.model == EXTERNAL)) -> false,
+        rule.model == ATOMIC -> operation == ATOMIC_ACCESS && atomic_permissions_permit(rule.operations, atomic_operation),
+        operation == READ -> (rule.operations & 1u32) != 0u32,
+        operation == TAKE -> (rule.operations & 2u32) != 0u32,
+        operation == WRITE -> (rule.operations & 4u32) != 0u32,
+        operation == SWAP -> rule.model == STABLE && (rule.operations & 8u32) != 0u32,
+        operation == COMPOUND -> rule.model == STABLE && (rule.operations & 5u32) == 5u32,
+        _ -> false
+    };
+    permitted
+}
+
+// One subject per exact machine, descriptor position and projected origin.
+// Caller edges are scoped to a single operation rule. Principal IDs identify
+// checked applications (including specialization), never spelling alone.
+public data Subject [copy] {
+    first: u64;
+    count: u64;
+    entry: bool8;
+    empty_actuals: bool8;
+    active_principal: bool8;
+    principal: u64;
+}
+
+public data RouteVisit [copy] {
+    active: bool8;
+    complete: bool8;
+    found: bool8;
+    parent: u64;
+    next_edge: u64;
+}
+
+machine clear(
+    visits: @mutable [RouteVisit],
+    count: u64
+)
+    requires count <= visits.length
+    terminates by count
+{
+    match count > 0u64 {
+        true -> {
+            visits[count - 1u64] = RouteVisit {
+                active: false,
+                complete: false,
+                found: false,
+                parent: 0u64,
+                next_edge: 0u64
+            };
+        },
+        false -> {}
+    };
+    transition {
+        count == 0u64 -> {},
+        _ -> clear(visits, count - 1u64)
+    }
+}
+
+// There are four independent judgments per subject. Reusing a grant on
+// another branch or conflating paths before and after the target is unsound.
+machine key(
+    subjects: @[Subject],
+    allowed: @[bool8],
+    slot: u64,
+    target_slot: u64,
+    flags: u64
+) -> u64
+    requires slot < subjects.length
+    requires slot <= 4611686018427387903u64
+{
+    let row: Subject = subjects[slot];
+    let grant: bool8 = (flags & 1u64) != 0u64 || (row.active_principal && row.principal < allowed.length && allowed[row.principal]);
+    let seen: bool8 = (flags & 2u64) != 0u64 || slot == target_slot;
+    let permission: u64 = match grant {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let encountered: u64 = match seen {
+        true -> 2u64,
+        false -> 0u64
+    };
+    slot * 4u64 + permission + encountered
+}
+
+machine follow(
+    subjects: @[Subject],
+    callers: @[u64],
+    allowed: @[bool8],
+    visits: @mutable [RouteVisit],
+    target_slot: u64,
+    current: u64,
+    parent: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let slot: u64 = current / 4u64;
+    let accepted: bool8 = match {
+        remaining == 0u64 || current >= visits.length || slot >= subjects.length -> false,
+        _ -> {
+            let row: Subject = subjects[slot];
+            let state: RouteVisit = visits[current];
+            let entry: bool8 = row.entry || (row.count == 0u64 && !row.empty_actuals);
+            let seen: bool8 = (current & 2u64) != 0u64;
+            match {
+                entry && seen && (current & 1u64) == 0u64 -> false,
+                !state.active -> {
+                    visits[current].active = true;
+                    visits[current].parent = parent;
+                    visits[current].found = seen && (entry || row.empty_actuals);
+                    follow(subjects, callers, allowed, visits, target_slot, current, parent, remaining - 1u64)
+                },
+                state.next_edge == row.count -> {
+                    visits[current].active = false;
+                    visits[current].complete = true;
+                    match state.parent == visits.length {
+                        true -> state.found,
+                        false -> follow(subjects, callers, allowed, visits, target_slot, state.parent, visits.length, remaining - 1u64)
+                    }
+                },
+                row.first >= callers.length || state.next_edge >= callers.length - row.first -> false,
+                _ -> {
+                    let child: u64 = callers[row.first + state.next_edge];
+                    match child >= subjects.length || child > 4611686018427387903u64 {
+                        true -> false,
+                        false -> {
+                            let next: u64 = key(subjects, allowed, child, target_slot, current);
+                            match {
+                                next >= visits.length || visits[next].active -> false,
+                                !visits[next].complete -> follow(subjects, callers, allowed, visits, target_slot, next, current, remaining - 1u64),
+                                _ -> {
+                                    let found: bool8 = visits[next].found;
+                                    visits[current].found = state.found || found;
+                                    visits[current].next_edge = state.next_edge + 1u64;
+                                    follow(subjects, callers, allowed, visits, target_slot, current, parent, remaining - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    accepted
+}
+
+public machine route(
+    subjects: @[Subject],
+    callers: @[u64],
+    allowed: @[bool8],
+    visits: @mutable [RouteVisit],
+    original: u64,
+    target_slot: u64
+) -> bool8 {
+    let accepted: bool8 = match {
+        original >= subjects.length || target_slot >= subjects.length || original > 4611686018427387903u64 || subjects.length > visits.length / 4u64 -> false,
+        _ -> {
+            clear(visits, visits.length);
+            let start: u64 = key(subjects, allowed, original, target_slot, 0u64);
+            follow(subjects, callers, allowed, visits, target_slot, start, visits.length, ~0u64)
+        }
+    };
+    accepted
+}

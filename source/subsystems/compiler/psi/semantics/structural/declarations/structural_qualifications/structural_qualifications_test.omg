@@ -1,0 +1,764 @@
+use structural_qualifications.omg as subject;
+use schema.omg;
+use caller_matching.omg as callers;
+use default_requirements.omg as defaults_at;
+use transfers.omg;
+use replacement.omg;
+use catalog.omg;
+use declarations.omg;
+use defaults.omg;
+use access_policies.omg as access;
+public boundary trait StorageTests {
+    machine run()
+        reaches none
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> fail()
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine domain(
+    identity: u64
+) -> |declarations|::StructuralDomainDecl {
+    |declarations|::StructuralDomainDecl {
+        id: identity,
+        semantic_domain: identity,
+        carrier: 8u64,
+        required_start: 0u64,
+        required_len: 0u64,
+        routes_start: 0u64,
+        routes_len: 0u64,
+        complete_predicate_theory: true,
+        has_truth_predicate: false,
+        has_content_projection: false,
+        has_byte_predicate: false,
+        has_required_memberships: true,
+        has_establishment_routes: false,
+        access_policy_has_operation_rules: false
+    }
+}
+
+public machine exact_membership_and_formal_paths()
+    satisfies StorageTests::run
+    crashes? Trap
+{
+    let whole: |subject|::Membership = |subject|::Membership { path: 0u64, domain: 3u64 };
+    let field: |subject|::Membership = |subject|::Membership { path: 9u64, domain: 3u64 };
+    let rows: [|subject|::Membership; 2] = [whole, field];
+    mutable formals: [|subject|::Formal; 1] = [|subject|::Formal { position: 0u64, first: 0u64, count: 2u64 }];
+    mutable needed: [|subject|::Requirement; 1] = [|subject|::Requirement { argument: 0u64, member: field }];
+    require_true(|subject|::require_exact(@rows[..], @rows[..]));
+    require_true(!|subject|::require_exact(@rows[0u64..1u64], @rows[1u64..2u64]));
+    require_true(|subject|::formal_domains_cover_requirements(@formals[..], @rows[..], @needed[..]));
+    needed[0].member.path = 10u64;
+    require_true(!|subject|::formal_domains_cover_requirements(@formals[..], @rows[..], @needed[..]));
+    needed[0].member = whole;
+    formals[0].position = 1u64;
+    require_true(!|subject|::formal_domains_cover_requirements(@formals[..], @rows[..], @needed[..]));
+}
+
+machine check_cast(
+    held: u64,
+    shown: u64,
+    named: u64,
+    routed: u64,
+    members: @[|subject|::Membership],
+    domains: @[|declarations|::StructuralDomainDecl],
+    policies: @[|subject|::Policy],
+    proofs: @[|subject|::Evidence],
+    permissions: @[|subject|::Authorization],
+    groups: @[u64],
+    prerequisite: u64
+) -> u8
+    requires held <= members.length && shown <= members.length && shown <= proofs.length && routed <= 1u64
+{
+    let required: [u64; 1] = [prerequisite];
+    let routes: [|subject|::Establishment; 1] = [|subject|::Establishment { domain: 1u64, route: 0u64 }];
+    mutable visits: [|declarations|::Visit; 2];
+
+    let left: |transfers|::Span = |transfers|::Span { first: 0u64, end: held };
+    let right: |transfers|::Span = |transfers|::Span { first: 0u64, end: shown };
+    let claims: |transfers|::Span = |transfers|::Span { first: 0u64, end: routed };
+    let arrivals: [|transfers|::Arrival; 1] = [|transfers|::Arrival { edge: 4u64, ordinal: 0u64, source: 7u64, source_path: 0u64, destination: 9u64, actual: left, expected: right }];
+    let changes: [|transfers|::Change; 1] = [|transfers|::Change { owner: 5u64, edge: 4u64, ordinal: 0u64, source: named, destination: 9u64, proofs: right, routes: claims }];
+    |transfers|::validate_successors(
+        5u64,
+        @arrivals[..],
+        @changes[..],
+        members,
+        domains,
+        policies,
+        @required[..],
+        proofs,
+        @routes[..],
+        permissions,
+        groups,
+        @mutable visits[..]
+    )
+}
+
+public machine cast_requires_exact_subject_and_authority()
+    satisfies StorageTests::run
+    crashes? Trap
+{
+    mutable members: [|subject|::Membership; 2] = [
+        |subject|::Membership { path: 0u64, domain: 0u64 },
+        |subject|::Membership { path: 0u64, domain: 1u64 }
+    ];
+    mutable domains: [|declarations|::StructuralDomainDecl; 2] = [domain(11u64), domain(22u64)];
+    domains[1].required_len = 1u64;
+    let policy: |subject|::Policy = |subject|::Policy {
+        needs_view: false,
+        access_view: false,
+        predicate: false,
+        required_bytes: 0u8,
+        subject_bytes: 0u8,
+        consumer_groups: 0u64
+    };
+    mutable policies: [|subject|::Policy; 2] = [policy, policy];
+    let proof: |subject|::Evidence = |subject|::Evidence {
+        current: false,
+        partition: false,
+        projection_named: false,
+        invariant: false,
+        byte_carrier: false,
+        carrier: 8u64,
+        source_resolved: false,
+        source_bytes: 0u8,
+        immediate_bytes: 0u8,
+        incoming_bytes: 0u8
+    };
+    mutable proofs: [|subject|::Evidence; 2] = [proof, proof];
+    mutable permissions: [|subject|::Authorization; 1] = [|subject|::Authorization { issuer: false, boundary_provider: false }];
+    mutable groups: [u64; 2] = [0u64, 0u64];
+    require_true(check_cast(1u64, 2u64, 7u64, 0u64, @members[..], @domains[..], @policies[..], @proofs[..], @permissions[..], @groups[..], 0u64) == |subject|::VALID);
+    require_true(check_cast(1u64, 2u64, 7u64, 0u64, @members[..], @domains[..], @policies[..], @proofs[..], @permissions[..], @groups[..], 1u64) == |subject|::PREREQUISITE);
+    require_true(check_cast(1u64, 2u64, 8u64, 0u64, @members[..], @domains[..], @policies[..], @proofs[..], @permissions[..], @groups[..], 0u64) == |subject|::SOURCE);
+    require_true(check_cast(1u64, 1u64, 7u64, 0u64, @members[..], @domains[..], @policies[..], @proofs[..], @permissions[..], @groups[..], 0u64) == |subject|::DIRECTION);
+    members[1].path = |subject|::REFERENT;
+    require_true(check_cast(1u64, 2u64, 7u64, 0u64, @members[..], @domains[..], @policies[..], @proofs[..], @permissions[..], @groups[..], 0u64) == |subject|::PREREQUISITE);
+    members[1].path = 9u64;
+    require_true(check_cast(1u64, 2u64, 7u64, 0u64, @members[..], @domains[..], @policies[..], @proofs[..], @permissions[..], @groups[..], 0u64) == |subject|::PROJECTED);
+    members[1].path = 0u64;
+    policies[1].needs_view = true;
+    require_true(check_cast(1u64, 2u64, 7u64, 0u64, @members[..], @domains[..], @policies[..], @proofs[..], @permissions[..], @groups[..], 0u64) == |subject|::ACCESS_VIEW);
+    policies[1].access_view = true;
+    policies[1].predicate = true;
+    require_true(check_cast(1u64, 2u64, 7u64, 0u64, @members[..], @domains[..], @policies[..], @proofs[..], @permissions[..], @groups[..], 0u64) == |subject|::PREDICATE);
+    proofs[1].invariant = true;
+    domains[1].has_establishment_routes = true;
+    domains[1].routes_len = 1u64;
+    require_true(check_cast(1u64, 2u64, 7u64, 0u64, @members[..], @domains[..], @policies[..], @proofs[..], @permissions[..], @groups[..], 0u64) == |subject|::ISSUER);
+    require_true(check_cast(1u64, 2u64, 7u64, 1u64, @members[..], @domains[..], @policies[..], @proofs[..], @permissions[..], @groups[..], 0u64) == |subject|::ISSUER);
+    permissions[0].issuer = true;
+    require_true(check_cast(1u64, 2u64, 7u64, 1u64, @members[..], @domains[..], @policies[..], @proofs[..], @permissions[..], @groups[..], 0u64) == |subject|::VALID);
+    domains[1].has_content_projection = true;
+    require_true(check_cast(1u64, 2u64, 7u64, 1u64, @members[..], @domains[..], @policies[..], @proofs[..], @permissions[..], @groups[..], 0u64) == |subject|::FRESH_CONTENT);
+    permissions[0].boundary_provider = true;
+    require_true(check_cast(1u64, 2u64, 7u64, 1u64, @members[..], @domains[..], @policies[..], @proofs[..], @permissions[..], @groups[..], 0u64) == |subject|::VALID);
+    proofs[1].projection_named = true;
+    require_true(check_cast(1u64, 2u64, 7u64, 0u64, @members[..], @domains[..], @policies[..], @proofs[..], @permissions[..], @groups[..], 0u64) == |subject|::CONSERVATION);
+    proofs[1].partition = true;
+    require_true(check_cast(1u64, 2u64, 7u64, 0u64, @members[..], @domains[..], @policies[..], @proofs[..], @permissions[..], @groups[..], 0u64) == |subject|::VALID);
+    require_true(check_cast(1u64, 2u64, 7u64, 1u64, @members[..], @domains[..], @policies[..], @proofs[..], @permissions[..], @groups[..], 0u64) == |subject|::CONSERVATION);
+    domains[1].has_byte_predicate = true;
+    policies[1].required_bytes = 8u8;
+    policies[1].subject_bytes = 8u8;
+    proofs[1].byte_carrier = true;
+    proofs[1].source_resolved = true;
+    require_true(check_cast(1u64, 2u64, 7u64, 0u64, @members[..], @domains[..], @policies[..], @proofs[..], @permissions[..], @groups[..], 0u64) == |subject|::MALFORMED);
+    domains[1].has_content_projection = false;
+    domains[1].has_establishment_routes = false;
+    domains[1].routes_len = 0u64;
+    domains[1].required_len = 0u64;
+    proofs[1].source_bytes = 4u8;
+    proofs[1].immediate_bytes = 2u8;
+    require_true(check_cast(1u64, 2u64, 7u64, 0u64, @members[..], @domains[..], @policies[..], @proofs[..], @permissions[..], @groups[..], 0u64) == |subject|::PREDICATE);
+    proofs[1].incoming_bytes = 16u8;
+    require_true(check_cast(1u64, 2u64, 7u64, 0u64, @members[..], @domains[..], @policies[..], @proofs[..], @permissions[..], @groups[..], 0u64) == |subject|::MALFORMED);
+    proofs[1].incoming_bytes = 8u8;
+    require_true(|subject|::byte_change_judgment(domains[1], policies[1], proofs[1]) == |subject|::VALID);
+    policies[1].required_bytes = 1u8;
+    require_true(|subject|::byte_change_judgment(domains[1], policies[1], proofs[1]) == |subject|::MALFORMED);
+    policies[1].subject_bytes = 1u8;
+    require_true(check_cast(1u64, 2u64, 7u64, 0u64, @members[..], @domains[..], @policies[..], @proofs[..], @permissions[..], @groups[..], 0u64) == |subject|::VALID);
+    require_true(check_cast(2u64, 1u64, 7u64, 1u64, @members[..], @domains[..], @policies[..], @proofs[..], @permissions[..], @groups[..], 0u64) == |subject|::ISSUER);
+    policies[1].consumer_groups = 1u64;
+    require_true(check_cast(2u64, 1u64, 7u64, 0u64, @members[..], @domains[..], @policies[..], @proofs[..], @permissions[..], @groups[..], 0u64) == |subject|::CONSUMER);
+    groups[1] = 1u64;
+    require_true(check_cast(2u64, 1u64, 7u64, 0u64, @members[..], @domains[..], @policies[..], @proofs[..], @permissions[..], @groups[..], 0u64) == |subject|::VALID);
+    domains[1].access_policy_has_operation_rules = true;
+    require_true(check_cast(2u64, 1u64, 7u64, 0u64, @members[..], @domains[..], @policies[..], @proofs[..], @permissions[..], @groups[..], 0u64) == |subject|::CONSUMER);
+}
+
+public machine inventory_and_provisional_ownership()
+    satisfies StorageTests::run
+    crashes? Trap
+{
+    let types: [|defaults|::Carrier; 3] = [
+        |defaults|::Carrier { first: 0u64, count: 2u64, has_requirements: false },
+        |defaults|::Carrier { first: 2u64, count: 1u64, has_requirements: false },
+        |defaults|::Carrier { first: 3u64, count: 0u64, has_requirements: true }
+    ];
+    mutable children: [u64; 3] = [1u64, 2u64, 2u64];
+    mutable inventory: [|defaults|::Inventory; 3];
+    require_true(|defaults|::compute_type_defaults(@types[..], @children[..], @mutable inventory[..]));
+    require_true(inventory[0].defaults && inventory[1].defaults);
+    children[2] = 0u64;
+    require_true(!|defaults|::compute_type_defaults(@types[..], @children[..], @mutable inventory[..]));
+    children[2] = 3u64;
+    require_true(!|defaults|::compute_type_defaults(@types[..], @children[..], @mutable inventory[..]));
+    mutable places: [|defaults|::Provisional; 1] = [|defaults|::Provisional { block: 1u64, operation: 2u64, first_use: 0u64, use_count: 1u64 }];
+    mutable uses: [|defaults|::StorageUse; 1] = [|defaults|::StorageUse { block: 1u64, operation: 3u64, aggregate_field: true, owned: true, whole: true, terminator: false }];
+    require_true(|defaults|::validate_provisional_uses(@places[..], @uses[..]));
+    uses[0].terminator = true;
+    require_true(!|defaults|::validate_provisional_uses(@places[..], @uses[..]));
+    uses[0].terminator = false;
+    places[0].use_count = 2u64;
+    require_true(!|defaults|::validate_provisional_uses(@places[..], @uses[..]));
+}
+
+public machine access_supply_direction_and_atomic_masks()
+    satisfies StorageTests::run
+    crashes? Trap
+{
+    mutable stable: |access|::Observation = |access|::Observation {
+        model: |access|::STABLE,
+        operations: 5u32,
+        private_binding: false
+    };
+    let external: |access|::Observation = |access|::Observation {
+        model: |access|::EXTERNAL,
+        operations: 1u32,
+        private_binding: false
+    };
+    require_true(|access|::view_access_satisfies_observation(stable, false, external));
+    require_true(!|access|::view_access_satisfies_observation(external, false, stable));
+    stable.private_binding = true;
+    require_true(!|access|::view_access_satisfies_observation(stable, true, external));
+    require_true(|access|::atomic_permissions_permit(1024u32, 10u32));
+    require_true(!|access|::atomic_permissions_permit(1024u32, 9u32));
+    require_true(!|access|::atomic_permissions_permit(2047u32, 11u32));
+}
+
+public machine access_requires_every_caller_route()
+    satisfies StorageTests::run
+    crashes? Trap
+{
+    let origin: |access|::Subject = |access|::Subject {
+        first: 0u64,
+        count: 2u64,
+        entry: false,
+        empty_actuals: false,
+        active_principal: false,
+        principal: 0u64
+    };
+    let entry: |access|::Subject = |access|::Subject {
+        first: 2u64,
+        count: 0u64,
+        entry: true,
+        empty_actuals: false,
+        active_principal: true,
+        principal: 1u64
+    };
+    mutable subjects: [|access|::Subject; 3] = [origin, entry, entry];
+    mutable edges: [u64; 2] = [1u64, 2u64];
+    let allowed: [bool8; 2] = [false, true];
+    mutable visits: [|access|::RouteVisit; 12];
+    require_true(|access|::route(@subjects[..], @edges[..], @allowed[..], @mutable visits[..], 0u64, 0u64));
+    subjects[2].principal = 0u64;
+    require_true(!|access|::route(@subjects[..], @edges[..], @allowed[..], @mutable visits[..], 0u64, 0u64));
+    require_true(|access|::route(@subjects[..], @edges[..], @allowed[..], @mutable visits[..], 0u64, 1u64));
+    edges[1] = 0u64;
+    require_true(!|access|::route(@subjects[..], @edges[..], @allowed[..], @mutable visits[..], 0u64, 0u64));
+    edges[1] = 3u64;
+    require_true(!|access|::route(@subjects[..], @edges[..], @allowed[..], @mutable visits[..], 0u64, 0u64));
+    let stable: |access|::Observation = |access|::Observation {
+        model: |access|::STABLE,
+        operations: 5u32,
+        private_binding: false
+    };
+    require_true(|access|::observation_permits(stable, false, |access|::COMPOUND, 0u32));
+    require_true(!|access|::observation_permits(stable, false, |access|::TAKE, 0u32));
+}
+
+public machine wildcard_selection_and_zero_provision()
+    satisfies StorageTests::run
+    crashes? Trap
+{
+    let segments: [|declarations|::PathSegment; 3] = [
+        |declarations|::PathSegment { kind: |declarations|::SEG_ALL_ELEMENTS, value: 0u64 },
+        |declarations|::PathSegment { kind: |declarations|::SEG_FIELD, value: 5u64 },
+        |declarations|::PathSegment { kind: |declarations|::SEG_FIXED_INDEX, value: 79u64 }
+    ];
+    mutable path: |subject|::Path = |subject|::Path {
+        first: 0u64,
+        count: 2u64,
+        carrier: 8u64,
+        resolved: true,
+        inactive_case: false,
+        symbolic_elements: false,
+        ends_in_elements: false
+    };
+    mutable prefix: |subject|::Path = path;
+    prefix.first = 2u64;
+    prefix.count = 1u64;
+    let selection: |subject|::Selection = |subject|::beneath(@segments[..], path, prefix);
+    require_true(selection.valid && selection.selected && selection.first == 1u64 && selection.count == 1u64);
+    prefix.first = 1u64;
+    let sibling: |subject|::Selection = |subject|::beneath(@segments[..], path, prefix);
+    require_true(sibling.valid && !sibling.selected);
+    path.count = 0u64;
+    mutable paths: [|subject|::Path; 1] = [path];
+    mutable domains: [|declarations|::StructuralDomainDecl; 1] = [domain(9u64)];
+    let members: [|subject|::Membership; 1] = [|subject|::Membership { path: 0u64, domain: 0u64 }];
+    let required: [u64; 1] = [0u64];
+    let permissions: [|subject|::Authorization; 1] = [|subject|::Authorization { issuer: false, boundary_provider: false }];
+    let bytes: [bool8; 1] = [false];
+    require_true(|subject|::zero_provision(@members[..], @paths[..], @domains[..], @required[..], @permissions[..], @bytes[..]) == |subject|::PROVISIONAL);
+    domains[0].has_truth_predicate = true;
+    require_true(|subject|::zero_provision(@members[..], @paths[..], @domains[..], @required[..], @permissions[..], @bytes[..]) == |subject|::VALID);
+    domains[0].has_content_projection = true;
+    require_true(|subject|::zero_provision(@members[..], @paths[..], @domains[..], @required[..], @permissions[..], @bytes[..]) == |subject|::FRESH_CONTENT);
+    paths[0].resolved = false;
+    require_true(!|subject|::validate_declared(@members[..], @paths[..], @domains[..]));
+}
+
+public machine replacement_preserves_routed_prerequisites()
+    satisfies StorageTests::run
+    crashes? Trap
+{
+    let base: |catalog|::Domain = |catalog|::Domain {
+        start: 0u64,
+        end: 1u64,
+        complete: true,
+        establishment_routes: true
+    };
+    mutable derived: |catalog|::Domain = base;
+    derived.end = 2u64;
+    derived.establishment_routes = false;
+    let domains: [|catalog|::Domain; 2] = [base, derived];
+    let members: [u64; 2] = [1u64, 2u64];
+    let required: [|subject|::Membership; 1] = [|subject|::Membership { path: 7u64, domain: 1u64 }];
+    mutable delivered: [|subject|::Membership; 1] = [|subject|::Membership { path: 7u64, domain: 0u64 }];
+    mutable issuers: [bool8; 2] = [false, false];
+    require_true(|replacement|::routed_replacement_allowed(@required[..], @delivered[..], @domains[..], @members[..], @issuers[..]));
+    delivered[0].path = 8u64;
+    require_true(!|replacement|::routed_replacement_allowed(@required[..], @delivered[..], @domains[..], @members[..], @issuers[..]));
+    issuers[0] = true;
+    require_true(|replacement|::routed_replacement_allowed(@required[..], @delivered[..], @domains[..], @members[..], @issuers[..]));
+    mutable effect: |replacement|::Effect = |replacement|::Effect {
+        operation: |access|::ATOMIC_ACCESS,
+        atomic_operation: 0u32,
+        mutable_borrow: false,
+        write_only_borrow: false
+    };
+    require_true(!|replacement|::operation_writes_default_storage(effect));
+    effect.atomic_operation = 2u32;
+    require_true(|replacement|::operation_writes_default_storage(effect));
+    effect.operation = |access|::READ;
+    effect.mutable_borrow = true;
+    require_true(|replacement|::operation_writes_default_storage(effect));
+}
+
+public machine calls_references_and_array_transfers()
+    satisfies StorageTests::run
+    crashes? Trap
+{
+    let paths: [|transfers|::Projection; 3] = [
+        |transfers|::Projection { head: 0u64, suffix: 0u64 },
+        |transfers|::Projection { head: 1u64, suffix: 0u64 },
+        |transfers|::Projection { head: 2u64, suffix: 0u64 }
+    ];
+    let rows: [|subject|::Membership; 3] = [
+        |subject|::Membership { path: 0u64, domain: 0u64 },
+        |subject|::Membership { path: 1u64, domain: 0u64 },
+        |subject|::Membership { path: 2u64, domain: 0u64 }
+    ];
+    let whole: |transfers|::Span = |transfers|::Span { first: 0u64, end: 1u64 };
+    let referent: |transfers|::Span = |transfers|::Span { first: 1u64, end: 2u64 };
+    let formals: [|transfers|::Span; 2] = [whole, whole];
+    require_true(|transfers|::validate_call_memberships(@rows[..], @formals[..], @formals[..], true, whole, whole));
+    require_true(!|transfers|::validate_call_memberships(@rows[..], @formals[..], @formals[..], true, whole, referent));
+    require_true(!|transfers|::validate_call_memberships(@rows[..], @formals[..], @formals[0u64..1u64], false, whole, whole));
+    require_true(|transfers|::reference_preserves(@rows[0u64..1u64], @rows[1u64..2u64], @paths[..]));
+    require_true(!|transfers|::reference_preserves(@rows[0u64..1u64], @rows[2u64..3u64], @paths[..]));
+    require_true(|transfers|::array_preserves(@rows[..], @formals[..], @rows[2u64..3u64], @paths[..], false));
+    require_true(!|transfers|::array_preserves(@rows[..], @formals[..], @rows[1u64..2u64], @paths[..], false));
+    mutable domains: [|declarations|::StructuralDomainDecl; 1] = [domain(1u64)];
+    require_true(!|transfers|::ordinary_result_allowed(@rows[..], @domains[..], false));
+    domains[0].has_content_projection = true;
+    require_true(|transfers|::ordinary_result_allowed(@rows[..], @domains[..], false));
+    require_true(!|transfers|::ordinary_result_allowed(@rows[..], @domains[..], true));
+}
+
+machine named_default(
+    kind: u8,
+    reference: bool8,
+    delivered: bool8,
+    observes: bool8
+) -> |defaults_at|::Clauses {
+    let demand: |defaults_at|::Demand = |defaults_at|::Demand { kind: kind, carrier: 8u64, through_reference: reference };
+    mutable domains: [|declarations|::StructuralDomainDecl; 1] = [domain(1u64)];
+    domains[0].has_content_projection = true;
+    let predicates: [|defaults_at|::Predicate; 1] = [|defaults_at|::Predicate { present: true, observes_storage: observes }];
+    let supplied: [bool8; 1] = [delivered];
+    let closures: [|catalog|::Domain; 1] = [|catalog|::Domain { start: 0u64, end: 1u64, complete: true, establishment_routes: false }];
+    let members: [u64; 1] = [1u64];
+    let owners: [u64; 2] = [1u64, 1u64];
+    mutable output: [u64; 2];
+    |defaults_at|::domain_clauses(demand, @domains[..], @predicates[..], @supplied[..], @closures[..], @members[..], @owners[..], @mutable output[..])
+}
+
+public machine default_clauses_distinguish_writes_from_delivery()
+    satisfies StorageTests::run
+    crashes? Trap
+{
+    let partial: |defaults_at|::Clauses = named_default(|defaults_at|::PARTIAL_WRITE, false, false, false);
+    let observed: |defaults_at|::Clauses = named_default(|defaults_at|::PARTIAL_WRITE, false, false, true);
+    let replaced: |defaults_at|::Clauses = named_default(|defaults_at|::RESTORATION, false, false, false);
+    let delivered: |defaults_at|::Clauses = named_default(|defaults_at|::RESTORATION, false, true, true);
+    let snapshot: |defaults_at|::Clauses = named_default(|defaults_at|::SNAPSHOT, false, false, true);
+    let reference: |defaults_at|::Clauses = named_default(|defaults_at|::SNAPSHOT, true, false, true);
+    require_true(partial.valid && partial.count == 1u64);
+    require_true(!observed.valid && !replaced.valid);
+    require_true(delivered.valid && delivered.count == 0u64);
+    require_true(snapshot.valid && snapshot.count == 1u64 && !reference.valid);
+}
+
+public machine caller_matches_template_and_commitment()
+    satisfies StorageTests::run
+    crashes? Trap
+{
+    let source: |callers|::Nominal = |callers|::Nominal {
+        form: |callers|::TOOLCHAIN_SOURCE,
+        name: 31u64,
+        has_revision: true,
+        revision: 55u64
+    };
+    let actual: |callers|::Callable = |callers|::Callable {
+        machine_owner: source,
+        entry_owner: source,
+        declaration: 7u64,
+        semantic: 8u64,
+        signature: 9u64,
+        evidence: 10u64
+    };
+    mutable described: |callers|::Callable = actual;
+    described.entry_owner.form = |callers|::TOOLCHAIN;
+    mutable application: |callers|::Application = |callers|::Application {
+        specialized: true,
+        has_account: true,
+        has_capture: false,
+        commitment: 12u64,
+        account_commitment: 12u64,
+        template_identity: 8u64
+    };
+    mutable arguments: [|callers|::Argument; 1] = [|callers|::Argument { kind: |callers|::TYPE_ARGUMENT, identity: 96u64 }];
+    let expected: [u64; 1] = [96u64];
+    require_true(|callers|::caller_matches_machine(actual, described, 55u64, application, @arguments[..], @expected[..]));
+    require_true(!|callers|::caller_matches_machine(actual, described, 56u64, application, @arguments[..], @expected[..]));
+    application.account_commitment = 13u64;
+    require_true(!|callers|::caller_matches_machine(actual, described, 55u64, application, @arguments[..], @expected[..]));
+    application.account_commitment = 12u64;
+    arguments[0].kind = 2u8;
+    require_true(!|callers|::caller_matches_machine(actual, described, 55u64, application, @arguments[..], @expected[..]));
+}
+
+machine check_schema(
+    owner: |schema|::Subject,
+    described: |schema|::Subject,
+    field: |schema|::Field,
+    expected: |schema|::Field,
+    coordinate: |schema|::Coordinate,
+    supplied: u64
+) -> bool8 {
+    let cases: [u64; 1] = [1u64];
+    let fields: [|schema|::Field; 1] = [field];
+    let roster: [|schema|::Field; 1] = [expected];
+    let rules: [|schema|::Coordinate; 1] = [coordinate];
+    let placement: [|schema|::Placement; 1] = [|schema|::Placement { field: 14u64, region: false, supply: |access|::Observation { model: |access|::STABLE, operations: 5u32, private_binding: false } }];
+    let needed: [u64; 1] = [2u64];
+    let reach: [u64; 1] = [supplied];
+    let routes: [|schema|::Caller; 1] = [|schema|::Caller { requirement: false, route: |declarations|::StructuralEstablishmentRoute { kind: |declarations|::ROUTE_EXACT_MACHINE, declaration_owner: 1u32, declaration_item: 2u32, target_identity: 3u32 } }];
+    |schema|::validate_access_policy(
+        owner,
+        described,
+        @cases[..],
+        @cases[..],
+        @fields[..],
+        @roster[..],
+        @rules[..],
+        @placement[..],
+        @needed[..],
+        @reach[..],
+        @routes[..]
+    )
+}
+
+public machine policy_requires_exact_owner_relevance_and_reach()
+    satisfies StorageTests::run
+    crashes? Trap
+{
+    let owner: |schema|::Subject = |schema|::Subject {
+        owner: 1u64,
+        application: 2u64,
+        parameterized: false,
+        opaque: false,
+        primitive: false,
+        atom: 0u64,
+        access_view: true,
+        view_plans: 1u64
+    };
+    mutable described: |schema|::Subject = owner;
+    let field: |schema|::Field = |schema|::Field {
+        identity: 3u64,
+        case_owner: 0u64,
+        erased: false,
+        runtime_case: 0u64,
+        runtime_field: 14u64
+    };
+    mutable expected: |schema|::Field = field;
+    mutable rule: |schema|::Coordinate = |schema|::Coordinate {
+        whole: false,
+        field_slot: 0u64,
+        path: |schema|::FIELD,
+        runtime_case: 0u64,
+        runtime_field: 14u64,
+        demands_observation: true,
+        observation: |access|::Observation {
+            model: |access|::EXTERNAL,
+            operations: 1u32,
+            private_binding: false
+        }
+    };
+    require_true(check_schema(owner, described, field, expected, rule, 3u64));
+    require_true(!check_schema(owner, described, field, expected, rule, 1u64));
+    described.application = 3u64;
+    require_true(!check_schema(owner, described, field, expected, rule, 3u64));
+    described.application = 2u64;
+    expected.erased = true;
+    require_true(!check_schema(owner, described, field, expected, rule, 3u64));
+    expected.erased = false;
+    expected.case_owner = 1u64;
+    require_true(!check_schema(owner, described, field, expected, rule, 3u64));
+    expected.case_owner = 0u64;
+    rule.runtime_field = 15u64;
+    require_true(!check_schema(owner, described, field, expected, rule, 3u64));
+}
+
+public machine literal_requires_each_active_field_and_window_keeps_elements()
+    satisfies StorageTests::run
+    crashes? Trap
+{
+    let paths: [|transfers|::Projection; 5] = [
+        |transfers|::Projection { head: 0u64, suffix: 0u64 },
+        |transfers|::Projection { head: 1u64, suffix: 0u64 },
+        |transfers|::Projection { head: 2u64, suffix: 0u64 },
+        |transfers|::Projection { head: 3u64, suffix: 0u64 },
+        |transfers|::Projection { head: 4u64, suffix: 0u64 }
+    ];
+    let rows: [|subject|::Membership; 4] = [
+        |subject|::Membership { path: 0u64, domain: 0u64 },
+        |subject|::Membership { path: 2u64, domain: 1u64 },
+        |subject|::Membership { path: 3u64, domain: 0u64 },
+        |subject|::Membership { path: 4u64, domain: 1u64 }
+    ];
+    mutable inactive: [bool8; 5] = [false, false, false, false, true];
+    let fields: [|transfers|::Initializer; 1] = [|transfers|::Initializer { prefix: 3u64, uninitialized: false, argument: |transfers|::Span { first: 0u64, end: 1u64 } }];
+    require_true(|transfers|::literal_preserves(@rows[..], @fields[..], @rows[2u64..4u64], @paths[..], @inactive[..]));
+    inactive[4] = false;
+    require_true(!|transfers|::literal_preserves(@rows[..], @fields[..], @rows[2u64..4u64], @paths[..], @inactive[..]));
+    require_true(!|transfers|::literal_preserves(@rows[..], @fields[..], @rows[..], @paths[..], @inactive[..]));
+    require_true(|transfers|::element_view_preserves(@rows[..], @rows[1u64..2u64], @paths[..], true));
+    require_true(!|transfers|::element_view_preserves(@rows[..], @rows[0u64..2u64], @paths[..], true));
+    require_true(!|transfers|::element_view_preserves(@rows[..], @rows[1u64..2u64], @paths[..], false));
+}
+
+public machine canonical_membership_set_preserves_sparse_handles()
+    satisfies StorageTests::run
+    crashes? Trap
+{
+    let whole: |subject|::Membership = |subject|::Membership { path: 0u64, domain: 1u64 };
+    let high: |subject|::Membership = |subject|::Membership { path: 0u64, domain: 4294967297u64 };
+    let field: |subject|::Membership = |subject|::Membership { path: 4294967296u64, domain: 1u64 };
+    mutable rows: [|subject|::Membership; 5] = [field, high, whole, field, whole];
+    let expected: [|subject|::Membership; 3] = [whole, high, field];
+    let count: u64 = |subject|::canonicalize(@mutable rows[..]);
+    require_true(count == 3u64 && |subject|::require_exact(@rows[0u64..count], @expected[..]));
+    let again: u64 = |subject|::canonicalize(@mutable rows[0u64..count]);
+    require_true(again == count);
+}
+
+public machine zero_checks_selected_payload_and_extent()
+    satisfies StorageTests::run
+    crashes? Trap
+{
+    let carrier: |defaults|::Carrier = |defaults|::Carrier { first: 0u64, count: 0u64, has_requirements: false };
+    let scalar: |defaults|::ZeroShape = |defaults|::ZeroShape {
+        kind: |defaults|::SCALAR,
+        restricted: false,
+        shared: false,
+        ordinary: false,
+        length: 0u64,
+        zero_case: true,
+        byte_fields_valid: true,
+        first: 0u64,
+        count: 0u64
+    };
+    mutable types: [|defaults|::Carrier; 2] = [carrier, carrier];
+    mutable shapes: [|defaults|::ZeroShape; 2] = [scalar, scalar];
+    mutable children: [u64; 2] = [1u64, 0u64];
+    mutable inventory: [|defaults|::Inventory; 2];
+    shapes[0].kind = |defaults|::SUM;
+    shapes[0].count = 1u64;
+    require_true(|defaults|::zero_defaults_supported(@shapes[..], @types[..], @children[..], @mutable inventory[..], 0u64));
+    shapes[0].count = 2u64;
+    require_true(!|defaults|::zero_defaults_supported(@shapes[..], @types[..], @children[..], @mutable inventory[..], 0u64));
+    shapes[0].count = 1u64;
+    shapes[0].zero_case = false;
+    require_true(!|defaults|::zero_defaults_supported(@shapes[..], @types[..], @children[..], @mutable inventory[..], 0u64));
+    shapes[0].kind = |defaults|::SYMBOLIC_ARRAY;
+    require_true(|defaults|::zero_defaults_supported(@shapes[..], @types[..], @children[..], @mutable inventory[..], 0u64));
+    types[1].has_requirements = true;
+    require_true(!|defaults|::zero_defaults_supported(@shapes[..], @types[..], @children[..], @mutable inventory[..], 0u64));
+    shapes[0].kind = |defaults|::ARRAY;
+    shapes[1].kind = |defaults|::ATOMIC;
+    shapes[1].restricted = true;
+    require_true(|defaults|::zero_defaults_supported(@shapes[..], @types[..], @children[..], @mutable inventory[..], 0u64));
+    shapes[0].length = 1u64;
+    require_true(!|defaults|::zero_defaults_supported(@shapes[..], @types[..], @children[..], @mutable inventory[..], 0u64));
+    shapes[1].kind = |defaults|::ELEMENT_VIEW;
+    require_true(!|defaults|::zero_defaults_supported(@shapes[..], @types[..], @children[..], @mutable inventory[..], 0u64));
+    shapes[1].shared = true;
+    require_true(|defaults|::zero_defaults_supported(@shapes[..], @types[..], @children[..], @mutable inventory[..], 0u64));
+    shapes[1].kind = 255u8;
+    require_true(!|defaults|::zero_defaults_supported(@shapes[..], @types[..], @children[..], @mutable inventory[..], 0u64));
+}
+
+public machine call_restoration_is_current_and_path_exact()
+    satisfies StorageTests::run
+    crashes? Trap
+{
+    mutable delivered: [bool8; 1] = [false];
+    mutable claims: [|defaults_at|::Ensure; 1] = [|defaults_at|::Ensure { structural: true, current: false, resolved: true, root: 5u64, path: 7u64, domain: 1u64 }];
+    require_true(|defaults_at|::call_restored_domains_at(true, false, @claims[..], 5u64, 7u64, @mutable delivered[..]));
+    require_true(!delivered[0]);
+    claims[0].current = true;
+    require_true(|defaults_at|::call_restored_domains_at(false, false, @claims[..], 5u64, 7u64, @mutable delivered[..]));
+    require_true(|defaults_at|::call_restored_domains_at(true, false, @claims[..], 5u64, 8u64, @mutable delivered[..]));
+    require_true(|defaults_at|::call_restored_domains_at(true, false, @claims[..], 6u64, 7u64, @mutable delivered[..]));
+    require_true(!delivered[0]);
+    require_true(|defaults_at|::call_restored_domains_at(false, true, @claims[..], 5u64, 7u64, @mutable delivered[..]));
+    require_true(delivered[0]);
+    claims[0].domain = 2u64;
+    require_true(!|defaults_at|::call_restored_domains_at(true, false, @claims[..], 5u64, 7u64, @mutable delivered[..]));
+}
+
+machine empty_arrival(
+    owner: u64,
+    edge: u64,
+    destination: u64,
+    count: u64
+) -> u8
+    requires count <= 1u64
+{
+    let span: |transfers|::Span = |transfers|::Span { first: 0u64, end: 0u64 };
+    let arrivals: [|transfers|::Arrival; 1] = [|transfers|::Arrival { edge: 4u64, ordinal: 0u64, source: 7u64, source_path: 0u64, destination: 9u64, actual: span, expected: span }];
+    let changes: [|transfers|::Change; 1] = [|transfers|::Change { owner: owner, edge: edge, ordinal: 0u64, source: 7u64, destination: destination, proofs: span, routes: span }];
+    mutable members: [|subject|::Membership; 1];
+    mutable domains: [|declarations|::StructuralDomainDecl; 1];
+    mutable policies: [|subject|::Policy; 1];
+    mutable proofs: [|subject|::Evidence; 1];
+    mutable routes: [|subject|::Establishment; 1];
+    mutable permissions: [|subject|::Authorization; 1];
+    mutable groups: [u64; 1];
+    mutable visits: [|declarations|::Visit; 1];
+    |transfers|::validate_successors(
+        5u64,
+        @arrivals[..],
+        @changes[0u64..count],
+        @members[0u64..0u64],
+        @domains[0u64..0u64],
+        @policies[0u64..0u64],
+        @groups[0u64..0u64],
+        @proofs[0u64..0u64],
+        @routes[0u64..0u64],
+        @permissions[0u64..0u64],
+        @groups[0u64..0u64],
+        @mutable visits[..]
+    )
+}
+
+public machine successor_rejects_unmatched_changes()
+    satisfies StorageTests::run
+    crashes? Trap
+{
+    require_true(empty_arrival(5u64, 4u64, 9u64, 0u64) == |subject|::VALID);
+    require_true(empty_arrival(6u64, 4u64, 9u64, 1u64) == |subject|::MALFORMED);
+    require_true(empty_arrival(5u64, 3u64, 9u64, 1u64) == |subject|::MALFORMED);
+    require_true(empty_arrival(5u64, 4u64, 8u64, 1u64) == |subject|::MALFORMED);
+}
+
+public machine element_handback_needs_concrete_indices()
+    satisfies StorageTests::run
+    crashes? Trap
+{
+    mutable domains: [|declarations|::StructuralDomainDecl; 1] = [domain(1u64)];
+    let output: [u64; 1] = [1u64];
+    let clauses: |defaults_at|::Clauses = |defaults_at|::Clauses { valid: true, count: 1u64 };
+    let fixed: |defaults_at|::Handback = |defaults_at|::lost_element_domains(@domains[..], @output[..], clauses, true, 4294967297u64);
+    let dynamic: |defaults_at|::Handback = |defaults_at|::lost_element_domains(@domains[..], @output[..], clauses, false, 0u64);
+    require_true(fixed.valid && fixed.index_count == 4294967297u64 && !dynamic.valid);
+    domains[0].has_truth_predicate = true;
+    let marker: |defaults_at|::Handback = |defaults_at|::lost_element_domains(@domains[..], @output[..], clauses, false, 0u64);
+    require_true(marker.valid && marker.index_count == 0u64);
+    domains[0].has_byte_predicate = true;
+    let bytes: |defaults_at|::Handback = |defaults_at|::lost_element_domains(@domains[..], @output[..], clauses, false, 0u64);
+    require_true(!bytes.valid);
+}
+
+machine closure_valid(
+    domains: @[|declarations|::StructuralDomainDecl],
+    required: @[u64]
+) -> bool8 {
+    mutable visits: [|declarations|::Visit; 4];
+    |declarations|::clear(@mutable visits[..], 4u64);
+    |declarations|::check_closure(domains, required, @mutable visits[..], 0u64, domains.length, ~0u64)
+}
+
+public machine prerequisite_diamond_and_malformed_edges()
+    satisfies StorageTests::run
+    crashes? Trap
+{
+    mutable domains: [|declarations|::StructuralDomainDecl; 4] = [domain(11u64), domain(21u64), domain(35u64), domain(91u64)];
+    domains[0].required_len = 2u64;
+    domains[1].required_start = 2u64;
+    domains[1].required_len = 1u64;
+    domains[2].required_start = 3u64;
+    domains[2].required_len = 1u64;
+    mutable edges: [u64; 4] = [1u64, 2u64, 3u64, 3u64];
+    require_true(closure_valid(@domains[..], @edges[..]));
+    require_true(!closure_valid(@domains[..], @edges[0u64..3u64]));
+    domains[3].carrier = 9u64;
+    require_true(!closure_valid(@domains[..], @edges[..]));
+    domains[3].carrier = 8u64;
+    edges[3] = 0u64;
+    require_true(!closure_valid(@domains[..], @edges[..]));
+    edges[3] = 4u64;
+    require_true(!closure_valid(@domains[..], @edges[..]));
+}

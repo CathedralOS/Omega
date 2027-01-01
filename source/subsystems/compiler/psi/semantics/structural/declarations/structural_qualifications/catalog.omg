@@ -1,0 +1,61 @@
+// Borrowed restoration closure from the affine frontier. Members are one-based
+// and include their owner. A truncated or incomplete row conveys no authority.
+public data Domain [copy] {
+    start: u64;
+    end: u64;
+    complete: bool8;
+    establishment_routes: bool8;
+}
+
+public data Summary [copy] {
+    complete: bool8;
+    implies: bool8;
+}
+
+machine scan(
+    domains: @[Domain],
+    members: @[u64],
+    owner: u64,
+    required: u64,
+    index: u64,
+    end: u64,
+    seen: Summary
+) -> Summary
+    requires index <= end && end <= members.length
+    terminates by end - index
+{
+    let outcome: Summary = match {
+        index == end -> seen,
+        members[index] == 0u64 || members[index] - 1u64 >= domains.length || !domains[members[index] - 1u64].complete ->
+            Summary { complete: false, implies: false },
+        _ -> {
+            let member: u64 = members[index];
+            let next: Summary = Summary {
+                complete: seen.complete || member == owner,
+                implies: seen.implies || member == required
+            };
+            scan(domains, members, owner, required, index + 1u64, end, next)
+        }
+    };
+    outcome
+}
+
+public machine closure_summary(
+    domains: @[Domain],
+    members: @[u64],
+    owner: u64,
+    required: u64
+) -> Summary {
+    let invalid: Summary = Summary { complete: false, implies: false };
+    let answer: Summary = match owner == 0u64 || owner - 1u64 >= domains.length {
+        true -> invalid,
+        false -> {
+            let row: Domain = domains[owner - 1u64];
+            match row.complete && row.start <= row.end && row.end <= members.length {
+                true -> scan(domains, members, owner, required, row.start, row.end, invalid),
+                false -> invalid
+            }
+        }
+    };
+    answer
+}
