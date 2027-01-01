@@ -30,3 +30,10 @@ windows-sys = { version = "0.61.2", features = [
 native-provider-sponsor = { path = "../native-sponsor", features = ["test-support"] }
 native-compiler = { path = "../../../compiler/psi-to-code", features = ["test-support"] }
 image-emission = { path = "../../../compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission" }
+native-artifact = { path = "../../../compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact" }
+optimization-core = { path = "../../../compiler/psi-to-code/representations/optimization-records" }
+psi-authorization = { path = "../../../compiler/psi/artifact/authorization" }
+psi-publication-records = { path = "../../../compiler/psi/artifact/publication" }
+semantic-vocabulary = { path = "../../../compiler/foundation/semantic-records" }
+terminal-codec = { path = "../../../compiler/psi/artifact/codec" }
+terminal-psi = { path = "../../../compiler/psi" }

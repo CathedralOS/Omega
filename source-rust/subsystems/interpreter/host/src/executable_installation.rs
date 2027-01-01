@@ -20,6 +20,10 @@ use access_admission::{
     admit_executable_artifact,
 };
 use access_vocabulary::extent_contracts::ExtentQualificationId;
+use native_provider_runtime::{
+    EntryPinGuard, OsCodePlacement, OsCodePlacementError, OsCodePlacementPhase,
+    OsWriteXorExecuteMode, StagedPlacementLedger,
+};
 
 use crate::owned_provider::policy::{
     WX_CONVENTION_ONLY, WX_HARDWARE_ENFORCED, WX_UNSUPPORTED, compute_provider_bytes_digest,
@@ -43,6 +47,7 @@ pub enum HostExecutableInstallationError {
     QuarantinedOnIncompleteDrain,
     PlacementQuarantined,
     NoActiveEntryPins,
+    OsPlacement(OsCodePlacementError),
 }
 
 /// Receiver-side admission parameters for installing a materialized executable
@@ -63,6 +68,17 @@ pub const fn wx_mode_from_policy_tag(tag: u8) -> WriteXorExecuteMode {
         WX_CONVENTION_ONLY => WriteXorExecuteMode::ConventionOnly,
         WX_UNSUPPORTED => WriteXorExecuteMode::Unsupported,
         _ => WriteXorExecuteMode::Unsupported,
+    }
+}
+
+/// Convert `native_provider_runtime::OsWriteXorExecuteMode` into
+/// `access_admission::WriteXorExecuteMode`.
+#[inline]
+pub const fn wx_mode_from_os_mode(mode: OsWriteXorExecuteMode) -> WriteXorExecuteMode {
+    match mode {
+        OsWriteXorExecuteMode::HardwareEnforced => WriteXorExecuteMode::HardwareEnforced,
+        OsWriteXorExecuteMode::ConventionOnly => WriteXorExecuteMode::ConventionOnly,
+        OsWriteXorExecuteMode::Unsupported => WriteXorExecuteMode::Unsupported,
     }
 }
 
@@ -421,6 +437,369 @@ impl HostExecutableReceiverGate {
     }
 }
 
+fn map_os_placement_error(error: OsCodePlacementError) -> HostExecutableInstallationError {
+    match error {
+        OsCodePlacementError::ZeroCapacity => HostExecutableInstallationError::ZeroCapacity,
+        OsCodePlacementError::UnsupportedWriteXorExecute => {
+            HostExecutableInstallationError::UnsupportedWriteXorExecute
+        }
+        OsCodePlacementError::EmptyBytes => HostExecutableInstallationError::EmptyMaterializedBytes,
+        OsCodePlacementError::FootprintExceedsCapacity => {
+            HostExecutableInstallationError::FootprintExceedsCapacity
+        }
+        OsCodePlacementError::FinalBytesDigestMismatch => {
+            HostExecutableInstallationError::FinalBytesDigestMismatch
+        }
+        OsCodePlacementError::InvalidPhase => {
+            HostExecutableInstallationError::InvalidPhaseTransition
+        }
+        OsCodePlacementError::IncompleteDrainQuarantined => {
+            HostExecutableInstallationError::QuarantinedOnIncompleteDrain
+        }
+        OsCodePlacementError::PlacementQuarantined => {
+            HostExecutableInstallationError::PlacementQuarantined
+        }
+        OsCodePlacementError::PlacementMismatch => {
+            HostExecutableInstallationError::PlacementMismatch
+        }
+        OsCodePlacementError::Overflow
+        | OsCodePlacementError::OsAllocationFailed(_)
+        | OsCodePlacementError::OsProtectionFailed(_)
+        | OsCodePlacementError::ActiveEntryPins(_)
+        | OsCodePlacementError::EntryOutOfBounds
+        | OsCodePlacementError::EntryMisaligned
+        | OsCodePlacementError::UnsupportedArgumentCount(_) => {
+            HostExecutableInstallationError::OsPlacement(error)
+        }
+    }
+}
+
+/// Safe (`#![forbid(unsafe_code)]`) linear host executable installation gate
+/// coupling the pure-value `HostExecutableReceiverGate` contract with real OS
+/// W^X `OsCodePlacement` pages and `StagedPlacementLedger` accounting.
+#[derive(Debug)]
+pub struct NativeCodePlacementGate {
+    receiver_gate: HostExecutableReceiverGate,
+    os_placement: OsCodePlacement,
+}
+
+impl NativeCodePlacementGate {
+    /// Allocate a fresh writable (non-executable) logical and OS code placement.
+    pub fn new_writable(
+        placement_id: PlacementId,
+        capacity_bytes: usize,
+        ledger: StagedPlacementLedger,
+    ) -> Result<Self, HostExecutableInstallationError> {
+        let os_placement = OsCodePlacement::allocate_writable(capacity_bytes, ledger)
+            .map_err(map_os_placement_error)?;
+        let receiver_gate = HostExecutableReceiverGate::new_writable(
+            placement_id,
+            os_placement.capacity_bytes() as u64,
+        )?;
+        Ok(Self {
+            receiver_gate,
+            os_placement,
+        })
+    }
+
+    pub const fn receiver_gate(&self) -> &HostExecutableReceiverGate {
+        &self.receiver_gate
+    }
+
+    pub const fn os_placement(&self) -> &OsCodePlacement {
+        &self.os_placement
+    }
+
+    pub const fn phase(&self) -> &CodePlacementPhase {
+        self.receiver_gate.phase()
+    }
+
+    pub const fn os_phase(&self) -> OsCodePlacementPhase {
+        self.os_placement.phase()
+    }
+
+    pub const fn is_installed(&self) -> bool {
+        self.receiver_gate.is_installed()
+            && matches!(self.os_placement.phase(), OsCodePlacementPhase::Installed)
+    }
+
+    pub const fn is_quarantined(&self) -> bool {
+        self.receiver_gate.is_quarantined()
+            || matches!(self.os_placement.phase(), OsCodePlacementPhase::Quarantined)
+    }
+
+    pub const fn is_writable(&self) -> bool {
+        self.receiver_gate.is_writable()
+            && matches!(self.os_placement.phase(), OsCodePlacementPhase::Writable)
+    }
+
+    pub fn active_entry_pins(&self) -> u64 {
+        self.os_placement
+            .active_entry_pins()
+            .saturating_add(self.receiver_gate.active_entry_pins())
+    }
+
+    /// Copy admitted bytes into writable OS pages and advance the receiver gate
+    /// to `Materialized`. Failed transitions return both handles untouched.
+    pub fn materialize(
+        self,
+        artifact: &AdmittedExecutableQualification,
+        materialized_bytes: &[u8],
+    ) -> Result<Self, (Self, HostExecutableInstallationError)> {
+        let Self {
+            receiver_gate,
+            os_placement,
+        } = self;
+        let receiver_gate = match receiver_gate.materialize(artifact, materialized_bytes) {
+            Ok(gate) => gate,
+            Err((gate, error)) => {
+                return Err((
+                    Self {
+                        receiver_gate: gate,
+                        os_placement,
+                    },
+                    error,
+                ));
+            }
+        };
+        match os_placement.materialize(materialized_bytes) {
+            Ok(os_placement) => Ok(Self {
+                receiver_gate,
+                os_placement,
+            }),
+            Err((os_placement, error)) => Err((
+                Self {
+                    receiver_gate,
+                    os_placement,
+                },
+                map_os_placement_error(error),
+            )),
+        }
+    }
+
+    /// Freeze both the logical placement and underlying OS pages to read-only,
+    /// non-executable memory.
+    pub fn freeze(self) -> Result<Self, (Self, HostExecutableInstallationError)> {
+        let Self {
+            receiver_gate,
+            os_placement,
+        } = self;
+        let os_placement = match os_placement.freeze() {
+            Ok(placement) => placement,
+            Err((placement, error)) => {
+                return Err((
+                    Self {
+                        receiver_gate,
+                        os_placement: placement,
+                    },
+                    map_os_placement_error(error),
+                ));
+            }
+        };
+        match receiver_gate.freeze() {
+            Ok(receiver_gate) => Ok(Self {
+                receiver_gate,
+                os_placement,
+            }),
+            Err((receiver_gate, error)) => Err((
+                Self {
+                    receiver_gate,
+                    os_placement,
+                },
+                error,
+            )),
+        }
+    }
+
+    /// Validate both the logical final-bytes commitment and the BLAKE3 hash of
+    /// the actual mapped frozen OS pages.
+    pub fn validate_frozen_bytes(
+        self,
+        expected_final_bytes: &[u8],
+    ) -> Result<Self, (Self, HostExecutableInstallationError)> {
+        let Self {
+            receiver_gate,
+            os_placement,
+        } = self;
+        let expected_digest = compute_provider_bytes_digest(expected_final_bytes);
+        let os_placement = match os_placement.validate_frozen_bytes(expected_digest) {
+            Ok(placement) => placement,
+            Err((placement, error)) => {
+                return Err((
+                    Self {
+                        receiver_gate,
+                        os_placement: placement,
+                    },
+                    map_os_placement_error(error),
+                ));
+            }
+        };
+        match receiver_gate.validate_final_bytes(expected_final_bytes) {
+            Ok(receiver_gate) => Ok(Self {
+                receiver_gate,
+                os_placement,
+            }),
+            Err((receiver_gate, error)) => Err((
+                Self {
+                    receiver_gate,
+                    os_placement,
+                },
+                error,
+            )),
+        }
+    }
+
+    /// Transition both the logical gate and real OS pages to readable,
+    /// executable memory with OS I-cache invalidation and audience visibility.
+    pub fn install(
+        self,
+        audience: InstallationAudience,
+        local_installation_complete: bool,
+        visibility_complete: bool,
+        replacement_quiescence_proved: bool,
+    ) -> Result<Self, (Self, HostExecutableInstallationError)> {
+        let Self {
+            receiver_gate,
+            os_placement,
+        } = self;
+        let provider_report = InstallationProviderReport {
+            wx_mode: wx_mode_from_os_mode(os_placement.wx_mode()),
+            audience,
+            local_installation_complete,
+            visibility_complete,
+            replacement_quiescence_proved,
+        };
+        let receiver_gate = match receiver_gate.install(provider_report) {
+            Ok(gate) => gate,
+            Err((gate, error)) => {
+                return Err((
+                    Self {
+                        receiver_gate: gate,
+                        os_placement,
+                    },
+                    error,
+                ));
+            }
+        };
+        match os_placement.install() {
+            Ok(os_placement) => Ok(Self {
+                receiver_gate,
+                os_placement,
+            }),
+            Err((os_placement, error)) => Err((
+                Self {
+                    receiver_gate,
+                    os_placement,
+                },
+                map_os_placement_error(error),
+            )),
+        }
+    }
+
+    /// Pin an active entry root against this installed placement.
+    pub fn pin_entry(&mut self) -> Result<EntryPinGuard, HostExecutableInstallationError> {
+        if self.is_quarantined() {
+            return Err(HostExecutableInstallationError::PlacementQuarantined);
+        }
+        if !self.is_installed() {
+            return Err(HostExecutableInstallationError::InvalidPhaseTransition);
+        }
+        self.os_placement
+            .pin_entry()
+            .map_err(map_os_placement_error)
+    }
+
+    /// Invoke a 0..=6 integer/pointer argument native entry in the installed OS
+    /// placement while holding an RAII entry pin.
+    pub fn invoke_ptr_args(
+        &mut self,
+        entry_offset: usize,
+        arguments: &[u64],
+    ) -> Result<u64, HostExecutableInstallationError> {
+        if !self.is_installed() {
+            return Err(if self.is_quarantined() {
+                HostExecutableInstallationError::PlacementQuarantined
+            } else {
+                HostExecutableInstallationError::InvalidPhaseTransition
+            });
+        }
+        self.os_placement
+            .invoke_ptr_args(entry_offset, arguments)
+            .map_err(map_os_placement_error)
+    }
+
+    /// Retire both the OS placement and logical receiver gate back to writable
+    /// custody, or quarantine both on incomplete drain or active entry pins.
+    pub fn retire(
+        self,
+        facts: RetirementCompletionFacts,
+    ) -> Result<Self, (Self, HostExecutableInstallationError)> {
+        let Self {
+            receiver_gate,
+            os_placement,
+        } = self;
+        if receiver_gate.is_quarantined()
+            || matches!(os_placement.phase(), OsCodePlacementPhase::Quarantined)
+        {
+            return Err((
+                Self {
+                    receiver_gate,
+                    os_placement,
+                },
+                HostExecutableInstallationError::PlacementQuarantined,
+            ));
+        }
+        let effective_quiescent = facts.quiescent
+            && os_placement.active_entry_pins() == 0
+            && receiver_gate.active_entry_pins() == 0;
+        let effective_facts = RetirementCompletionFacts {
+            quiescent: effective_quiescent,
+            execute_removed: facts.execute_removed,
+            write_restored: facts.write_restored,
+            provider_completed: facts.provider_completed,
+        };
+        let os_result = os_placement.retire(
+            effective_facts.quiescent,
+            effective_facts.execute_removed,
+            effective_facts.write_restored,
+            effective_facts.provider_completed,
+        );
+        let receiver_result = receiver_gate.retire(effective_facts);
+        match (receiver_result, os_result) {
+            (Ok(receiver_gate), Ok(os_placement)) => Ok(Self {
+                receiver_gate,
+                os_placement,
+            }),
+            (Ok(receiver_gate), Err((os_placement, error))) => Err((
+                Self {
+                    receiver_gate,
+                    os_placement,
+                },
+                map_os_placement_error(error),
+            )),
+            (Err((receiver_gate, error)), Ok(os_placement)) => Err((
+                Self {
+                    receiver_gate,
+                    os_placement,
+                },
+                error,
+            )),
+            (Err((receiver_gate, error)), Err((os_placement, _))) => Err((
+                Self {
+                    receiver_gate,
+                    os_placement,
+                },
+                error,
+            )),
+        }
+    }
+
+    /// Reclaim the underlying OS pages when non-quarantined.
+    pub fn reclaim(self) {
+        self.os_placement.reclaim();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -701,5 +1080,128 @@ mod tests {
             })
             .expect_err("quarantined placement cannot retire back to writable");
         assert_eq!(error, HostExecutableInstallationError::PlacementQuarantined);
+    }
+
+    fn host_return_77_machine_code() -> Vec<u8> {
+        #[cfg(target_arch = "aarch64")]
+        {
+            // mov x0, #77; ret
+            let mut bytes = Vec::new();
+            bytes.extend_from_slice(&0xd280_09a0_u32.to_le_bytes());
+            bytes.extend_from_slice(&0xd65f_03c0_u32.to_le_bytes());
+            bytes
+        }
+        #[cfg(target_arch = "x86_64")]
+        {
+            // mov eax, 77; ret
+            vec![0xb8, 77, 0, 0, 0, 0xc3]
+        }
+    }
+
+    #[test]
+    fn native_code_placement_gate_drives_real_os_wx_under_forbid_unsafe() {
+        let ledger = StagedPlacementLedger::new();
+        let code = host_return_77_machine_code();
+        let placement_id = test_placement_id();
+        let artifact = admit_host_executable_artifact(
+            test_qualification_id(),
+            &code,
+            [0x91; 32],
+            0,
+            placement_id,
+        )
+        .expect("admit native code artifact");
+
+        let mut gate =
+            NativeCodePlacementGate::new_writable(placement_id, code.len(), ledger.clone())
+                .expect("allocate OS + logical placement")
+                .materialize(&artifact, &code)
+                .expect("materialize")
+                .freeze()
+                .expect("freeze")
+                .validate_frozen_bytes(&code)
+                .expect("validate real frozen OS bytes")
+                .install(InstallationAudience::FutureRemoteFetcher, true, true, false)
+                .expect("install RX");
+        let allocated_bytes = gate.os_placement().capacity_bytes() as u64;
+        assert!(gate.is_installed());
+        assert_eq!(
+            gate.invoke_ptr_args(0, &[]).expect("invoke installed code"),
+            77
+        );
+
+        let retired = gate
+            .retire(RetirementCompletionFacts {
+                quiescent: true,
+                execute_removed: true,
+                write_restored: true,
+                provider_completed: true,
+            })
+            .expect("retire back to writable");
+        assert!(retired.is_writable());
+        retired.reclaim();
+
+        let accounting = ledger.snapshot();
+        assert_eq!(accounting.live_placements, 0);
+        assert_eq!(accounting.live_bytes, 0);
+        assert_eq!(accounting.reclaimed_placements, 1);
+        assert_eq!(accounting.reclaimed_bytes, allocated_bytes);
+    }
+
+    #[test]
+    fn native_code_placement_gate_quarantines_both_layers_on_active_pin() {
+        let ledger = StagedPlacementLedger::new();
+        let code = host_return_77_machine_code();
+        let placement_id = test_placement_id();
+        let artifact = admit_host_executable_artifact(
+            test_qualification_id(),
+            &code,
+            [0x92; 32],
+            0,
+            placement_id,
+        )
+        .expect("admit native code artifact");
+
+        let mut gate =
+            NativeCodePlacementGate::new_writable(placement_id, code.len(), ledger.clone())
+                .expect("allocate")
+                .materialize(&artifact, &code)
+                .expect("materialize")
+                .freeze()
+                .expect("freeze")
+                .validate_frozen_bytes(&code)
+                .expect("validate")
+                .install(
+                    InstallationAudience::ActiveExecutorReplacement,
+                    true,
+                    true,
+                    true,
+                )
+                .expect("install");
+        let allocated_bytes = gate.os_placement().capacity_bytes() as u64;
+
+        let active_pin = gate.pin_entry().expect("pin active entry");
+        assert_eq!(gate.active_entry_pins(), 1);
+        let (quarantined, error) = gate
+            .retire(RetirementCompletionFacts {
+                quiescent: true,
+                execute_removed: true,
+                write_restored: true,
+                provider_completed: true,
+            })
+            .expect_err("active pin must quarantine both receiver gate and OS placement");
+        assert_eq!(
+            error,
+            HostExecutableInstallationError::QuarantinedOnIncompleteDrain
+        );
+        assert!(quarantined.is_quarantined());
+        assert_eq!(quarantined.os_phase(), OsCodePlacementPhase::Quarantined);
+        drop(active_pin);
+        drop(quarantined);
+
+        let accounting = ledger.snapshot();
+        assert_eq!(accounting.live_placements, 0);
+        assert_eq!(accounting.quarantined_placements, 1);
+        assert_eq!(accounting.quarantined_bytes, allocated_bytes);
     }
 }
