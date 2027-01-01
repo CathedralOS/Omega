@@ -1,5 +1,3 @@
-use strip_pool/strip_pool_state.omg as strip_state;
-use worker_pool/worker_pool_state.omg as pool_state;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 
 // Portable OS thread host boundary.
@@ -19,16 +17,9 @@ public boundary trait ThreadHost {
     ) -> u64
         reaches |core_wait|::WaitWake;
 
-    // Spawn an OS worker thread running `worker_pool_run_loop(pool)`.
-    // Returns a non-zero OS thread handle on success, or 0 on failure.
-    machine spawn_worker(
-        pool: @|pool_state|::WorkerPoolState
-    ) -> u64
-        reaches |core_wait|::WaitWake;
-
-    // Block until the worker thread identified by `handle` terminates and
+    // Block until the thread identified by `handle` terminates and
     // release its OS handle resources.
-    machine join_worker(
+    machine join(
         handle: u64
     )
         reaches |core_wait|::WaitWake
@@ -43,6 +34,21 @@ public boundary trait ThreadHost {
         reaches |core_wait|::WaitWake;
 }
 
+public boundary trait ThreadStart {
+    // Start supplies the concrete native callback registration. A zero handle
+    // means no thread started. Keep the context alive until join and do not
+    // access an exclusively borrowed context while the thread is running.
+    machine spawn_shared<Context, const Start: SharedStart<Context>>(
+        context: @Context
+    ) -> u64
+        reaches |core_wait|::WaitWake;
+
+    machine spawn_exclusive<Context, const Start: ExclusiveStart<Context>>(
+        context: @mutable Context
+    ) -> u64
+        reaches |core_wait|::WaitWake;
+}
+
 // Hint the OS scheduler to run the calling thread at high interactive priority
 // (`QOS_CLASS_USER_INTERACTIVE` on macOS; clean no-op on Linux and Windows).
 public machine set_current_thread_high_priority(
@@ -51,44 +57,41 @@ public machine set_current_thread_high_priority(
     ThreadHost::set_high_priority_hint()
 }
 
-// Separate OS thread spawner for custom `WorkerTask` pools (`worker_pool::start_tasks`).
-// Kept distinct from `ThreadHost` so pools that only use `dispatch_fetch_add`
-// do not pull `WorkerTask` into their reachable requirement closure.
-public boundary trait TaskThreadHost {
-    machine spawn_task_worker(
-        pool: @|pool_state|::WorkerPoolState
+// Native callbacks have nominal signatures. A client binds the callback
+// for its own context and effects. The host selects the ABI and supplies
+// the OS arguments. No untyped context address crosses this interface.
+public trait SharedStart<Context> {
+    machine posix(
+        handle: @mutable u64,
+        attributes: u64,
+        context: @Context
+    ) -> i32
+        reaches |core_wait|::WaitWake;
+
+    machine windows(
+        security: u64,
+        stack_size: u64,
+        context: @Context,
+        flags: u32,
+        id: @mutable u32
     ) -> u64
         reaches |core_wait|::WaitWake;
 }
 
-// Static startup contract shared by task workers and scoped slice workers.
-public boundary trait WorkerPoolSpawner {
-    machine spawn_worker(
-        pool: @|pool_state|::WorkerPoolState
-    ) -> u64
+public trait ExclusiveStart<Context> {
+    machine posix(
+        handle: @mutable u64,
+        attributes: u64,
+        context: @mutable Context
+    ) -> i32
         reaches |core_wait|::WaitWake;
-}
 
-public boundary trait FloatSliceThreadHost {
-    machine spawn_slice_worker(
-        pool: @|pool_state|::WorkerPoolState
-    ) -> u64
-        reaches |core_wait|::WaitWake;
-}
-
-public boundary trait ByteSliceThreadHost {
-    machine spawn_byte_slice_worker(
-        pool: @|pool_state|::WorkerPoolState
-    ) -> u64
-        reaches |core_wait|::WaitWake;
-}
-
-// Separate OS thread spawner for linear-disjoint strip worker pools (`strip_pool.omg`).
-// Kept distinct from `ThreadHost` so callers that do not use `StripWorkerTask`
-// do not pull it into their reachable requirement closure.
-public boundary trait StripThreadHost {
-    machine spawn_strip_worker(
-        slot: @mutable |strip_state|::StripWorkerSlot
+    machine windows(
+        security: u64,
+        stack_size: u64,
+        context: @mutable Context,
+        flags: u32,
+        id: @mutable u32
     ) -> u64
         reaches |core_wait|::WaitWake;
 }

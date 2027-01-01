@@ -1,0 +1,19 @@
+use {omega}/build/dependency.omg;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+use {system}/thread/bindings.omg as thread_bindings;
+use job.omg as job;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "job" };
+    let services: [BoundaryServiceReference; 1] = [
+        Build::service::<|core_wait|::WaitWake>(builder)
+    ];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @services[..]);
+
+    Build::bind_native::<|job|::Create::posix < |job|::PosixEntry::run >>(builder, linux_x86_64, |thread_bindings|::linux_create());
+    Build::bind_native::<|job|::Create::posix < |job|::PosixEntry::run >>(builder, linux_arm64, |thread_bindings|::linux_create());
+    Build::bind_native::<|job|::Create::posix < |job|::PosixEntry::run >>(builder, macos_x86_64, |thread_bindings|::darwin_create());
+    Build::bind_native::<|job|::Create::posix < |job|::PosixEntry::run >>(builder, macos_arm64, |thread_bindings|::darwin_create());
+    Build::bind_native::<|job|::Create::windows < |job|::WindowsEntry::run >>(builder, windows_x86_64, |thread_bindings|::windows_create());
+    Build::bind_native::<|job|::Create::windows < |job|::WindowsEntry::run >>(builder, windows_arm64, |thread_bindings|::windows_create());
+}

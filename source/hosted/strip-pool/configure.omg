@@ -1,0 +1,23 @@
+use {omega}/build/dependency.omg;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+use {system}/thread/bindings.omg as thread_bindings;
+use start.omg;
+use {system}/virtual_memory/virtual_memory.omg as memory;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "strip_pool" };
+    let services: [BoundaryServiceReference; 2] = [
+        Build::service::<|core_wait|::WaitWake>(builder),
+        Build::service::<|memory|::OsPageMemory>(builder)
+    ];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @services[..]);
+
+    Build::bind_native::<|start|::StripRegistration::posix < |start|::PosixStrip::run >>(builder, linux_x86_64, |thread_bindings|::linux_create());
+    Build::bind_native::<|start|::StripRegistration::posix < |start|::PosixStrip::run >>(builder, linux_arm64, |thread_bindings|::linux_create());
+    Build::bind_native::<|start|::StripRegistration::posix < |start|::PosixStrip::run >>(builder, macos_x86_64, |thread_bindings|::darwin_create());
+    Build::bind_native::<|start|::StripRegistration::posix < |start|::PosixStrip::run >>(builder, macos_arm64, |thread_bindings|::darwin_create());
+    Build::bind_native::<|start|::StripRegistration::posix < |start|::PosixStrip::run >>(builder, ios_arm64, |thread_bindings|::darwin_create());
+    Build::bind_native::<|start|::StripRegistration::posix < |start|::PosixStrip::run >>(builder, ios_arm64_simulator, |thread_bindings|::darwin_create());
+    Build::bind_native::<|start|::StripRegistration::windows < |start|::WindowsStrip::run >>(builder, windows_x86_64, |thread_bindings|::windows_create());
+    Build::bind_native::<|start|::StripRegistration::windows < |start|::WindowsStrip::run >>(builder, windows_arm64, |thread_bindings|::windows_create());
+}

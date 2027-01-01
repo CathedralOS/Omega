@@ -1,0 +1,217 @@
+use worker_pool_state.omg as shared;
+use {system}/thread/thread.omg;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+use worker_pool.omg as pool;
+use {omega}/language/core/memory/unsafe.omg as raw;
+
+public boundary trait PosixWorkerEntry {
+    machine run(context: @|shared|::WorkerPoolState) -> u64
+        reaches |core_wait|::WaitWake
+        blocks?
+        terminates?;
+}
+
+public boundary trait WindowsWorkerEntry {
+    machine run(context: @|shared|::WorkerPoolState) -> u32
+        reaches |core_wait|::WaitWake
+        blocks?
+        terminates?;
+}
+
+public boundary trait WorkerRegistration {
+    machine posix<const Entry: PosixWorkerEntry::run>(
+        handle: @mutable u64,
+        attributes: u64,
+        native callback routine from Entry,
+        context: @|shared|::WorkerPoolState
+    ) -> i32
+        reaches |core_wait|::WaitWake;
+
+    machine windows<const Entry: WindowsWorkerEntry::run>(
+        security: u64,
+        stack_size: u64,
+        native callback routine from Entry,
+        context: @|shared|::WorkerPoolState,
+        flags: u32,
+        id: @mutable u32
+    ) -> u64
+        reaches |core_wait|::WaitWake;
+}
+
+public PosixCounter satisfies PosixWorkerEntry {
+    machine run(context: @|shared|::WorkerPoolState) -> u64
+        reaches |core_wait|::WaitWake
+        blocks?
+        terminates?
+    {
+        _ = |thread|::set_current_thread_high_priority();
+        blocks? |shared|::worker_pool_run_loop(context);
+        0u64
+    }
+}
+
+public WindowsCounter satisfies WindowsWorkerEntry {
+    machine run(context: @|shared|::WorkerPoolState) -> u32
+        reaches |core_wait|::WaitWake
+        blocks?
+        terminates?
+    {
+        blocks? |shared|::worker_pool_run_loop(context);
+        0u32
+    }
+}
+
+public CounterStart satisfies |thread|::SharedStart<|shared|::WorkerPoolState> {
+    machine posix(handle: @mutable u64, attributes: u64, context: @|shared|::WorkerPoolState) -> i32
+        reaches |core_wait|::WaitWake {
+        _ = |thread|::set_current_thread_high_priority();
+        WorkerRegistration::posix::<PosixCounter::run>(handle, attributes, context)
+    }
+
+    machine windows(security: u64, stack_size: u64, context: @|shared|::WorkerPoolState, flags: u32, id: @mutable u32) -> u64
+        reaches |core_wait|::WaitWake {
+        WorkerRegistration::windows::<WindowsCounter::run>(security, stack_size, context, flags, id)
+    }
+}
+
+public PosixTask satisfies PosixWorkerEntry {
+    machine run(context: @|shared|::WorkerPoolState) -> u64
+        reaches |core_wait|::WaitWake
+        blocks?
+        terminates?
+    {
+        _ = |thread|::set_current_thread_high_priority();
+        blocks? |shared|::worker_pool_run_task_loop(context);
+        0u64
+    }
+}
+
+public WindowsTask satisfies WindowsWorkerEntry {
+    machine run(context: @|shared|::WorkerPoolState) -> u32
+        reaches |core_wait|::WaitWake
+        blocks?
+        terminates?
+    {
+        blocks? |shared|::worker_pool_run_task_loop(context);
+        0u32
+    }
+}
+
+public TaskStart satisfies |thread|::SharedStart<|shared|::WorkerPoolState> {
+    machine posix(handle: @mutable u64, attributes: u64, context: @|shared|::WorkerPoolState) -> i32
+        reaches |core_wait|::WaitWake {
+        _ = |thread|::set_current_thread_high_priority();
+        WorkerRegistration::posix::<PosixTask::run>(handle, attributes, context)
+    }
+
+    machine windows(security: u64, stack_size: u64, context: @|shared|::WorkerPoolState, flags: u32, id: @mutable u32) -> u64
+        reaches |core_wait|::WaitWake {
+        WorkerRegistration::windows::<WindowsTask::run>(security, stack_size, context, flags, id)
+    }
+}
+
+public boundary trait PosixShardEntry {
+    machine run(context: @|shared|::WorkerPoolState) -> u64
+        reaches |core_wait|::WaitWake + |raw|::RawMemoryRead + |raw|::RawMemoryWrite
+        blocks?
+        terminates?;
+}
+
+public boundary trait WindowsShardEntry {
+    machine run(context: @|shared|::WorkerPoolState) -> u32
+        reaches |core_wait|::WaitWake + |raw|::RawMemoryRead + |raw|::RawMemoryWrite
+        blocks?
+        terminates?;
+}
+
+public boundary trait ShardRegistration {
+    machine posix<const Entry: PosixShardEntry::run>(
+        handle: @mutable u64,
+        attributes: u64,
+        native callback routine from Entry,
+        context: @|shared|::WorkerPoolState
+    ) -> i32
+        reaches |core_wait|::WaitWake;
+
+    machine windows<const Entry: WindowsShardEntry::run>(
+        security: u64,
+        stack_size: u64,
+        native callback routine from Entry,
+        context: @|shared|::WorkerPoolState,
+        flags: u32,
+        id: @mutable u32
+    ) -> u64
+        reaches |core_wait|::WaitWake;
+}
+
+public PosixFloat satisfies PosixShardEntry {
+    machine run(context: @|shared|::WorkerPoolState) -> u64
+        reaches |core_wait|::WaitWake + |raw|::RawMemoryRead + |raw|::RawMemoryWrite
+        blocks?
+        terminates?
+    {
+        _ = |thread|::set_current_thread_high_priority();
+        blocks? |pool|::worker_pool_run_float_slice_loop(context);
+        0u64
+    }
+}
+
+public WindowsFloat satisfies WindowsShardEntry {
+    machine run(context: @|shared|::WorkerPoolState) -> u32
+        reaches |core_wait|::WaitWake + |raw|::RawMemoryRead + |raw|::RawMemoryWrite
+        blocks?
+        terminates?
+    {
+        blocks? |pool|::worker_pool_run_float_slice_loop(context);
+        0u32
+    }
+}
+
+public FloatStart satisfies |thread|::SharedStart<|shared|::WorkerPoolState> {
+    machine posix(handle: @mutable u64, attributes: u64, context: @|shared|::WorkerPoolState) -> i32
+        reaches |core_wait|::WaitWake {
+        _ = |thread|::set_current_thread_high_priority();
+        ShardRegistration::posix::<PosixFloat::run>(handle, attributes, context)
+    }
+
+    machine windows(security: u64, stack_size: u64, context: @|shared|::WorkerPoolState, flags: u32, id: @mutable u32) -> u64
+        reaches |core_wait|::WaitWake {
+        ShardRegistration::windows::<WindowsFloat::run>(security, stack_size, context, flags, id)
+    }
+}
+
+public PosixByte satisfies PosixShardEntry {
+    machine run(context: @|shared|::WorkerPoolState) -> u64
+        reaches |core_wait|::WaitWake + |raw|::RawMemoryRead + |raw|::RawMemoryWrite
+        blocks?
+        terminates?
+    {
+        _ = |thread|::set_current_thread_high_priority();
+        blocks? |pool|::worker_pool_run_byte_slice_loop(context);
+        0u64
+    }
+}
+
+public WindowsByte satisfies WindowsShardEntry {
+    machine run(context: @|shared|::WorkerPoolState) -> u32
+        reaches |core_wait|::WaitWake + |raw|::RawMemoryRead + |raw|::RawMemoryWrite
+        blocks?
+        terminates?
+    {
+        blocks? |pool|::worker_pool_run_byte_slice_loop(context);
+        0u32
+    }
+}
+
+public ByteStart satisfies |thread|::SharedStart<|shared|::WorkerPoolState> {
+    machine posix(handle: @mutable u64, attributes: u64, context: @|shared|::WorkerPoolState) -> i32
+        reaches |core_wait|::WaitWake {
+        _ = |thread|::set_current_thread_high_priority();
+        ShardRegistration::posix::<PosixByte::run>(handle, attributes, context)
+    }
+
+    machine windows(security: u64, stack_size: u64, context: @|shared|::WorkerPoolState, flags: u32, id: @mutable u32) -> u64
+        reaches |core_wait|::WaitWake {
+        ShardRegistration::windows::<WindowsByte::run>(security, stack_size, context, flags, id)
+    }
+}

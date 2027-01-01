@@ -1,12 +1,26 @@
-use cpu_topology/cpu_topology.omg;
+use start.omg as startup;
+use {system}/cpu_topology/cpu_topology.omg;
 use {omega}/language/core/hardware/cache_memory.omg as hints;
 use {omega}/language/core/memory/layout.omg as atomic_layout;
 use {omega}/language/core/memory/unsafe.omg as native_borrow;
-use thread/thread.omg;
-use wait_wake/wait_wake.omg as system_wait_wake;
-use worker_pool/worker_pool_state.omg as pool_state;
+use {system}/thread/thread.omg;
+use {system}/wait_wake/wait_wake.omg as system_wait_wake;
+use worker_pool_state.omg as pool_state;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 use {omega}/language/core/authority/filesystem_authority.omg as filesystem;
+
+// A host may substitute a deterministic launcher for counter jobs.
+public boundary trait CounterSpawner {
+    machine spawn(pool: @|pool_state|::WorkerPoolState) -> u64
+        reaches |core_wait|::WaitWake;
+}
+
+public NativeCounterSpawner satisfies CounterSpawner {
+    machine spawn(pool: @|pool_state|::WorkerPoolState) -> u64
+        reaches |core_wait|::WaitWake {
+        |thread|::ThreadStart::spawn_shared::<|pool_state|::WorkerPoolState, |startup|::CounterStart>(pool)
+    }
+}
 
 const SLICE_DISPATCH_SPIN_BUDGET: u64 = 16384u64;
 
@@ -319,7 +333,7 @@ public machine start(
         terminates by remaining
         reaches |core_wait|::WaitWake
     {
-        let handle: u64 = |thread|::ThreadHost::spawn_worker(pool);
+        let handle: u64 = CounterSpawner::spawn(pool);
         transition handle == 0u64 {
             true -> index,
             false -> store_and_next(pool, output, index, remaining, handle)
@@ -417,31 +431,36 @@ public machine start_byte_slice_workers(
     move handles
 }
 
+trait WorkerPoolSpawner {
+    machine spawn_worker(pool: @|pool_state|::WorkerPoolState) -> u64
+        reaches |core_wait|::WaitWake;
+}
+
 machine spawn_task_resident(
     pool: @|pool_state|::WorkerPoolState
-) -> u64 satisfies |thread|::WorkerPoolSpawner::spawn_worker
+) -> u64 satisfies WorkerPoolSpawner::spawn_worker
     reaches |core_wait|::WaitWake
 {
-    |thread|::TaskThreadHost::spawn_task_worker(pool)
+    |thread|::ThreadStart::spawn_shared::<|pool_state|::WorkerPoolState, |startup|::TaskStart>(pool)
 }
 
 machine spawn_slice_resident(
     pool: @|pool_state|::WorkerPoolState
-) -> u64 satisfies |thread|::WorkerPoolSpawner::spawn_worker
+) -> u64 satisfies WorkerPoolSpawner::spawn_worker
     reaches |core_wait|::WaitWake
 {
-    |thread|::FloatSliceThreadHost::spawn_slice_worker(pool)
+    |thread|::ThreadStart::spawn_shared::<|pool_state|::WorkerPoolState, |startup|::FloatStart>(pool)
 }
 
 machine spawn_byte_slice_resident(
     pool: @|pool_state|::WorkerPoolState
-) -> u64 satisfies |thread|::WorkerPoolSpawner::spawn_worker
+) -> u64 satisfies WorkerPoolSpawner::spawn_worker
     reaches |core_wait|::WaitWake
 {
-    |thread|::ByteSliceThreadHost::spawn_byte_slice_worker(pool)
+    |thread|::ThreadStart::spawn_shared::<|pool_state|::WorkerPoolState, |startup|::ByteStart>(pool)
 }
 
-machine start_worker_group<const Spawn: |thread|::WorkerPoolSpawner::spawn_worker>(
+machine start_worker_group<const Spawn: WorkerPoolSpawner::spawn_worker>(
     pool: @|pool_state|::WorkerPoolState,
     requested_workers: u64
 ) -> |pool_state|::WorkerPoolHandles
@@ -863,7 +882,7 @@ machine join_worker_handles(
         reaches |core_wait|::WaitWake
         blocks?
     {
-        blocks? |thread|::ThreadHost::join_worker(handles.handles[index]);
+        blocks? |thread|::ThreadHost::join(handles.handles[index]);
         blocks? join_loop(handles, index + 1u64, remaining - 1u64)
     }
 

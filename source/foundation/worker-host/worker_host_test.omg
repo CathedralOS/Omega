@@ -1,6 +1,6 @@
 // Tests for `omega_worker_host` (`worker_host.omg`), exercising worker budget
 // clamping, indexed batch planning, `{system}/thread/thread.omg` and
-// `{system}/cpu_topology/cpu_topology.omg` host probes, and `{system}/worker_pool/worker_pool.omg`
+// `{system}/cpu_topology/cpu_topology.omg` host probes, and `{worker_pool}/worker_pool.omg`
 // pool state, mailbox, inline fetch-add, and `WorkerTask` range dispatch.
 
 use worker_host.omg as whost;
@@ -9,7 +9,8 @@ use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 use {system}/cpu_topology/cpu_topology.omg as sys_topo;
 use {system}/thread/thread.omg as system_thread;
 use {system}/wait_wake/wait_wake.omg as system_wait_wake;
-use {system}/worker_pool/worker_pool_state.omg as sys_pool_state;
+use {worker_pool}/worker_pool.omg as sys_pool;
+use {worker_pool}/worker_pool_state.omg as sys_pool_state;
 
 public trait WorkerHostPureTests {
     machine run()
@@ -46,16 +47,7 @@ public DeterministicTestThreadHost satisfies |system_thread|::ThreadHost {
         8u64
     }
 
-    machine spawn_worker(
-        pool: @|sys_pool_state|::WorkerPoolState
-    ) -> u64
-        reaches |core_wait|::WaitWake
-    {
-        let _unused_pool: @|sys_pool_state|::WorkerPoolState = pool;
-        0u64
-    }
-
-    machine join_worker(
+    machine join(
         handle: u64
     )
         reaches |core_wait|::WaitWake
@@ -69,6 +61,14 @@ public DeterministicTestThreadHost satisfies |system_thread|::ThreadHost {
         reaches |core_wait|::WaitWake
     {
         true
+    }
+}
+
+public DeterministicCounterSpawner satisfies |sys_pool|::CounterSpawner {
+    machine spawn(pool: @|sys_pool_state|::WorkerPoolState) -> u64
+        reaches |core_wait|::WaitWake {
+        let _unused_pool: @|sys_pool_state|::WorkerPoolState = pool;
+        0u64
     }
 }
 
@@ -252,7 +252,7 @@ public machine test_host_topology_thread_probes_and_worker_pool_dispatch()
     };
     require_true(|whost|::select_host_worker_budget(@override_config) == 6u64);
 
-    // 2. `{system}/worker_pool/worker_pool.omg` state initialization, mailbox, and task results.
+    // 2. `{worker_pool}/worker_pool.omg` state initialization, mailbox, and task results.
     mutable pool_state: |sys_pool_state|::WorkerPoolState;
     |whost|::initialize_pool_state(@mutable pool_state);
     |whost|::store_worker_mailbox(@pool_state, 0u64, 0u64, 101u64);

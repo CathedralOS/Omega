@@ -1,0 +1,77 @@
+use {system}/thread/thread.omg;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+
+public data Job {
+    value: u64;
+}
+
+public boundary trait PosixRoutine {
+    machine run(context: @mutable Job) -> u64
+        reaches none;
+}
+
+public boundary trait WindowsRoutine {
+    machine run(context: @mutable Job) -> u32
+        reaches none;
+}
+
+public boundary trait Create {
+    machine posix<const Entry: PosixRoutine::run>(
+        handle: @mutable u64,
+        attributes: u64,
+        native callback routine from Entry,
+        context: @mutable Job
+    ) -> i32
+        reaches |core_wait|::WaitWake;
+
+    machine windows<const Entry: WindowsRoutine::run>(
+        security: u64,
+        stack_size: u64,
+        native callback routine from Entry,
+        context: @mutable Job,
+        flags: u32,
+        id: @mutable u32
+    ) -> u64
+        reaches |core_wait|::WaitWake;
+}
+
+public PosixEntry satisfies PosixRoutine {
+    machine run(context: @mutable Job) -> u64
+        reaches none
+    {
+        context.value = context.value +% 1u64;
+        0u64
+    }
+}
+
+public WindowsEntry satisfies WindowsRoutine {
+    machine run(context: @mutable Job) -> u32
+        reaches none
+    {
+        context.value = context.value +% 1u64;
+        0u32
+    }
+}
+
+public Start satisfies |thread|::ExclusiveStart<Job> {
+    machine posix(handle: @mutable u64, attributes: u64, context: @mutable Job) -> i32
+        reaches |core_wait|::WaitWake {
+        Create::posix::<PosixEntry::run>(handle, attributes, context)
+    }
+
+    machine windows(security: u64, stack_size: u64, context: @mutable Job, flags: u32, id: @mutable u32) -> u64
+        reaches |core_wait|::WaitWake {
+        Create::windows::<WindowsEntry::run>(security, stack_size, context, flags, id)
+    }
+}
+
+public machine launch(job: @mutable Job) -> u64
+    reaches |core_wait|::WaitWake {
+    |thread|::ThreadStart::spawn_exclusive::<Job, Start>(job)
+}
+
+public machine join(handle: u64)
+    blocks?
+    reaches |core_wait|::WaitWake {
+    blocks? |thread|::ThreadHost::join(handle);
+}

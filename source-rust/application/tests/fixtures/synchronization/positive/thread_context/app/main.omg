@@ -1,0 +1,19 @@
+use {job}/job.omg;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+
+public machine main()
+    blocks?
+    reaches |core_wait|::WaitWake
+    crashes? Trap
+{
+    mutable job: |job|::Job = |job|::Job { value: 41u64 };
+    let handle: u64 = |job|::launch(@mutable job);
+    match handle == 0u64 {
+        true -> { crash Trap; },
+        false -> blocks? |job|::join(handle)
+    };
+    match job.value == 42u64 {
+        true -> {},
+        false -> { crash Trap; }
+    };
+}

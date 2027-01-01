@@ -1,8 +1,9 @@
-use strip_pool/strip_pool_state.omg as strip_state;
+use start.omg as startup;
+use strip_pool_state.omg as strip_state;
 use {omega}/language/core/collections/slice.omg as slice_operations;
-use thread/thread.omg;
-use virtual_memory/pages.omg;
-use virtual_memory/virtual_memory.omg;
+use {system}/thread/thread.omg;
+use {system}/virtual_memory/pages.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 
 // Portable, zero-Unsafe, heap-backed strip worker pool.
@@ -168,13 +169,13 @@ public machine dispatch_strips(
     run_slot_inline(sl0, 0u64, workers, starts[0u64], counts[0u64], input, in_stride, out_stride, job_kind, params);
 
     // Join all spawned worker threads before reading their outputs.
-    blocks? |thread|::ThreadHost::join_worker(handles[1u64]);
-    blocks? |thread|::ThreadHost::join_worker(handles[2u64]);
-    blocks? |thread|::ThreadHost::join_worker(handles[3u64]);
-    blocks? |thread|::ThreadHost::join_worker(handles[4u64]);
-    blocks? |thread|::ThreadHost::join_worker(handles[5u64]);
-    blocks? |thread|::ThreadHost::join_worker(handles[6u64]);
-    blocks? |thread|::ThreadHost::join_worker(handles[7u64]);
+    blocks? |thread|::ThreadHost::join(handles[1u64]);
+    blocks? |thread|::ThreadHost::join(handles[2u64]);
+    blocks? |thread|::ThreadHost::join(handles[3u64]);
+    blocks? |thread|::ThreadHost::join(handles[4u64]);
+    blocks? |thread|::ThreadHost::join(handles[5u64]);
+    blocks? |thread|::ThreadHost::join(handles[6u64]);
+    blocks? |thread|::ThreadHost::join(handles[7u64]);
 
     // Gather outputs back into caller's `output` slice.
     mutable lens: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
@@ -422,7 +423,7 @@ public machine dispatch_strips(
             let outcome: u64 = match prepare_slot(slot, wid, workers, strip_start, strip_count, input, in_stride, output_stride, job_kind, parameters) {
                 false -> 0u64,
                 true -> {
-                    let handle: u64 = |thread|::StripThreadHost::spawn_strip_worker(slot);
+                    let handle: u64 = |thread|::ThreadStart::spawn_exclusive::<|strip_state|::StripWorkerSlot, |startup|::StripStart>(slot);
                     match handle == 0u64 {
                         true -> run_fallback(slot),
                         false -> handle

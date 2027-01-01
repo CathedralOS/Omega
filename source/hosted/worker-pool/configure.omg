@@ -1,0 +1,63 @@
+use worker_pool.omg;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+use {system}/thread/bindings.omg as thread_bindings;
+use start.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as filesystem;
+use {omega}/language/core/memory/unsafe.omg as raw;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "worker_pool" };
+    Build::enable_unsafe::<|raw|::RawMemoryRead>(builder);
+    Build::enable_unsafe::<|raw|::RawMemoryWrite>(builder);
+    let services: [BoundaryServiceReference; 2] = [
+        Build::service::<|core_wait|::WaitWake>(builder),
+        Build::service::<|filesystem|::FilesystemContentRead>(builder)
+    ];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @services[..]);
+
+    Build::select_provider::<|worker_pool|::CounterSpawner, |worker_pool|::NativeCounterSpawner>(builder, linux_x86_64);
+    Build::select_provider::<|worker_pool|::CounterSpawner, |worker_pool|::NativeCounterSpawner>(builder, linux_arm64);
+    Build::select_provider::<|worker_pool|::CounterSpawner, |worker_pool|::NativeCounterSpawner>(builder, macos_x86_64);
+    Build::select_provider::<|worker_pool|::CounterSpawner, |worker_pool|::NativeCounterSpawner>(builder, macos_arm64);
+    Build::select_provider::<|worker_pool|::CounterSpawner, |worker_pool|::NativeCounterSpawner>(builder, ios_arm64);
+    Build::select_provider::<|worker_pool|::CounterSpawner, |worker_pool|::NativeCounterSpawner>(builder, ios_arm64_simulator);
+    Build::select_provider::<|worker_pool|::CounterSpawner, |worker_pool|::NativeCounterSpawner>(builder, windows_x86_64);
+    Build::select_provider::<|worker_pool|::CounterSpawner, |worker_pool|::NativeCounterSpawner>(builder, windows_arm64);
+
+    Build::bind_native::<|start|::WorkerRegistration::posix < |start|::PosixCounter::run >>(builder, linux_x86_64, |thread_bindings|::linux_create());
+    Build::bind_native::<|start|::WorkerRegistration::posix < |start|::PosixCounter::run >>(builder, linux_arm64, |thread_bindings|::linux_create());
+    Build::bind_native::<|start|::WorkerRegistration::posix < |start|::PosixCounter::run >>(builder, macos_x86_64, |thread_bindings|::darwin_create());
+    Build::bind_native::<|start|::WorkerRegistration::posix < |start|::PosixCounter::run >>(builder, macos_arm64, |thread_bindings|::darwin_create());
+    Build::bind_native::<|start|::WorkerRegistration::posix < |start|::PosixCounter::run >>(builder, ios_arm64, |thread_bindings|::darwin_create());
+    Build::bind_native::<|start|::WorkerRegistration::posix < |start|::PosixCounter::run >>(builder, ios_arm64_simulator, |thread_bindings|::darwin_create());
+    Build::bind_native::<|start|::WorkerRegistration::windows < |start|::WindowsCounter::run >>(builder, windows_x86_64, |thread_bindings|::windows_create());
+    Build::bind_native::<|start|::WorkerRegistration::windows < |start|::WindowsCounter::run >>(builder, windows_arm64, |thread_bindings|::windows_create());
+
+    Build::bind_native::<|start|::WorkerRegistration::posix < |start|::PosixTask::run >>(builder, linux_x86_64, |thread_bindings|::linux_create());
+    Build::bind_native::<|start|::WorkerRegistration::posix < |start|::PosixTask::run >>(builder, linux_arm64, |thread_bindings|::linux_create());
+    Build::bind_native::<|start|::WorkerRegistration::posix < |start|::PosixTask::run >>(builder, macos_x86_64, |thread_bindings|::darwin_create());
+    Build::bind_native::<|start|::WorkerRegistration::posix < |start|::PosixTask::run >>(builder, macos_arm64, |thread_bindings|::darwin_create());
+    Build::bind_native::<|start|::WorkerRegistration::posix < |start|::PosixTask::run >>(builder, ios_arm64, |thread_bindings|::darwin_create());
+    Build::bind_native::<|start|::WorkerRegistration::posix < |start|::PosixTask::run >>(builder, ios_arm64_simulator, |thread_bindings|::darwin_create());
+    Build::bind_native::<|start|::WorkerRegistration::windows < |start|::WindowsTask::run >>(builder, windows_x86_64, |thread_bindings|::windows_create());
+    Build::bind_native::<|start|::WorkerRegistration::windows < |start|::WindowsTask::run >>(builder, windows_arm64, |thread_bindings|::windows_create());
+
+    Build::bind_native::<|start|::ShardRegistration::posix < |start|::PosixFloat::run >>(builder, linux_x86_64, |thread_bindings|::linux_create());
+    Build::bind_native::<|start|::ShardRegistration::posix < |start|::PosixFloat::run >>(builder, linux_arm64, |thread_bindings|::linux_create());
+    Build::bind_native::<|start|::ShardRegistration::posix < |start|::PosixFloat::run >>(builder, macos_x86_64, |thread_bindings|::darwin_create());
+    Build::bind_native::<|start|::ShardRegistration::posix < |start|::PosixFloat::run >>(builder, macos_arm64, |thread_bindings|::darwin_create());
+    Build::bind_native::<|start|::ShardRegistration::posix < |start|::PosixFloat::run >>(builder, ios_arm64, |thread_bindings|::darwin_create());
+    Build::bind_native::<|start|::ShardRegistration::posix < |start|::PosixFloat::run >>(builder, ios_arm64_simulator, |thread_bindings|::darwin_create());
+    Build::bind_native::<|start|::ShardRegistration::windows < |start|::WindowsFloat::run >>(builder, windows_x86_64, |thread_bindings|::windows_create());
+    Build::bind_native::<|start|::ShardRegistration::windows < |start|::WindowsFloat::run >>(builder, windows_arm64, |thread_bindings|::windows_create());
+
+    Build::bind_native::<|start|::ShardRegistration::posix < |start|::PosixByte::run >>(builder, linux_x86_64, |thread_bindings|::linux_create());
+    Build::bind_native::<|start|::ShardRegistration::posix < |start|::PosixByte::run >>(builder, linux_arm64, |thread_bindings|::linux_create());
+    Build::bind_native::<|start|::ShardRegistration::posix < |start|::PosixByte::run >>(builder, macos_x86_64, |thread_bindings|::darwin_create());
+    Build::bind_native::<|start|::ShardRegistration::posix < |start|::PosixByte::run >>(builder, macos_arm64, |thread_bindings|::darwin_create());
+    Build::bind_native::<|start|::ShardRegistration::posix < |start|::PosixByte::run >>(builder, ios_arm64, |thread_bindings|::darwin_create());
+    Build::bind_native::<|start|::ShardRegistration::posix < |start|::PosixByte::run >>(builder, ios_arm64_simulator, |thread_bindings|::darwin_create());
+    Build::bind_native::<|start|::ShardRegistration::windows < |start|::WindowsByte::run >>(builder, windows_x86_64, |thread_bindings|::windows_create());
+    Build::bind_native::<|start|::ShardRegistration::windows < |start|::WindowsByte::run >>(builder, windows_arm64, |thread_bindings|::windows_create());
+}

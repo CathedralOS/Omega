@@ -1,7 +1,5 @@
 // Shared state and task contract for the zero-Unsafe, heap-backed strip
-// worker pool (`strip_pool.omg`). Kept in a separate file from `strip_pool.omg`
-// so `thread.omg` and target thread providers can reference `StripWorkerSlot`
-// and `run_strip_worker` without a circular import.
+// worker pool (`strip_pool.omg`).
 // Exclusive per-worker strip context passed to each OS thread as
 // `@mutable StripWorkerSlot`. Allocated in OS virtual memory (`OsPageMemory`)
 // rather than on the stack, with 1 MiB input, 1 MiB output, and 256 KiB
@@ -38,9 +36,7 @@ public boundary trait StripWorkerTask {
         terminates?;
 }
 
-// Entry point invoked by OS thread providers (`LinuxStripWorkerEntry`,
-// `DarwinStripWorkerEntry`, `WindowsStripWorkerEntry`) and by inline leaf
-// execution on the calling thread.
+// Both native entry points and the inline caller use this operation.
 public machine run_strip_worker(
     slot: @mutable StripWorkerSlot
 )
