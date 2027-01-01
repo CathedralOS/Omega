@@ -1,0 +1,542 @@
+use signature.omg;
+use {backend_calling_conventions}/plans/call_plan_evaluation.omg as evaluation;
+use {backend_calling_conventions}/plans/plan_identity.omg as identity;
+use {backend_calling_conventions}/vocabulary.omg as abi;
+use {backend_calling_conventions}/plans.omg as boundary;
+use {compiler_foundation}/language-core/machine/native_arch.omg as arch;
+use {system}/calling/calling.omg;
+use {backend_target}/target_profile.omg as targets;
+
+public machine inferred_policy(
+    target: |targets|::NativeTarget,
+    entry: |abi|::EntryControl
+) -> u8 {
+    let syscall: u8 = |abi|::policy_native_syscall_for_target(target);
+    transition {
+        entry.kind == |abi|::ENTRY_CTRL_SUPERVISOR_CALL && entry.immediate == 0 && syscall != |abi|::POLICY_NONE -> syscall,
+        entry.kind == |abi|::ENTRY_CTRL_SUPERVISOR_CALL || entry.kind == |abi|::ENTRY_CTRL_CALL_RETURN || entry.kind == |abi|::ENTRY_CTRL_INTERRUPT_RETURN ->
+            |abi|::policy_native_for_target(target),
+        _ -> |abi|::POLICY_NONE
+    }
+}
+
+public data Decoded [copy] {
+    status: u8;
+    dispatch: bool8;
+    dispatch_id: u64;
+    callback_count: u64;
+    slot_end: u64;
+    call: |evaluation|::CallPlanSummary;
+    state: |abi|::StatePlan;
+}
+
+public const ACCEPTED: u8 = 1;
+
+machine register(
+    value: |calling|::MachineRegister
+) -> |arch|::MachineRegister {
+    let result: |arch|::MachineRegister = match value {
+        |calling|::MachineRegister::X86Rax -> |arch|::MachineRegister { wire_class: |arch|::REG_CLASS_X86_GPR, index: 0 },
+        |calling|::MachineRegister::X86Rcx -> |arch|::MachineRegister { wire_class: |arch|::REG_CLASS_X86_GPR, index: 1 },
+        |calling|::MachineRegister::X86Rdx -> |arch|::MachineRegister { wire_class: |arch|::REG_CLASS_X86_GPR, index: 2 },
+        |calling|::MachineRegister::X86Rbx -> |arch|::MachineRegister { wire_class: |arch|::REG_CLASS_X86_GPR, index: 3 },
+        |calling|::MachineRegister::X86Rsp -> |arch|::MachineRegister { wire_class: |arch|::REG_CLASS_X86_GPR, index: 4 },
+        |calling|::MachineRegister::X86Rbp -> |arch|::MachineRegister { wire_class: |arch|::REG_CLASS_X86_GPR, index: 5 },
+        |calling|::MachineRegister::X86Rsi -> |arch|::MachineRegister { wire_class: |arch|::REG_CLASS_X86_GPR, index: 6 },
+        |calling|::MachineRegister::X86Rdi -> |arch|::MachineRegister { wire_class: |arch|::REG_CLASS_X86_GPR, index: 7 },
+        |calling|::MachineRegister::X86R8 -> |arch|::MachineRegister { wire_class: |arch|::REG_CLASS_X86_GPR, index: 8 },
+        |calling|::MachineRegister::X86R9 -> |arch|::MachineRegister { wire_class: |arch|::REG_CLASS_X86_GPR, index: 9 },
+        |calling|::MachineRegister::X86R10 -> |arch|::MachineRegister { wire_class: |arch|::REG_CLASS_X86_GPR, index: 10 },
+        |calling|::MachineRegister::X86R11 -> |arch|::MachineRegister { wire_class: |arch|::REG_CLASS_X86_GPR, index: 11 },
+        |calling|::MachineRegister::X86R12 -> |arch|::MachineRegister { wire_class: |arch|::REG_CLASS_X86_GPR, index: 12 },
+        |calling|::MachineRegister::X86R13 -> |arch|::MachineRegister { wire_class: |arch|::REG_CLASS_X86_GPR, index: 13 },
+        |calling|::MachineRegister::X86R14 -> |arch|::MachineRegister { wire_class: |arch|::REG_CLASS_X86_GPR, index: 14 },
+        |calling|::MachineRegister::X86R15 -> |arch|::MachineRegister { wire_class: |arch|::REG_CLASS_X86_GPR, index: 15 },
+        |calling|::MachineRegister::X86Xmm { index } ->
+            match index < 16 {
+                true -> |arch|::MachineRegister { wire_class: |arch|::REG_CLASS_X86_XMM, index: index as u8 },
+                false -> |arch|::MachineRegister { .. }
+            },
+        |calling|::MachineRegister::Aarch64X { index } ->
+            match index < 32 {
+                true -> |arch|::MachineRegister { wire_class: |arch|::REG_CLASS_AARCH64_X, index: index as u8 },
+                false -> |arch|::MachineRegister { .. }
+            },
+        |calling|::MachineRegister::Aarch64V { index } ->
+            match index < 32 {
+                true -> |arch|::MachineRegister { wire_class: |arch|::REG_CLASS_AARCH64_V, index: index as u8 },
+                false -> |arch|::MachineRegister { .. }
+            },
+        |calling|::MachineRegister::Alpha { index } ->
+            match index < 32 {
+                true -> |arch|::MachineRegister { wire_class: |arch|::REG_CLASS_ALPHA, index: index as u8 },
+                false -> |arch|::MachineRegister { .. }
+            },
+        |calling|::MachineRegister::RiscvX { index } ->
+            match index < 32 {
+                true -> |arch|::MachineRegister { wire_class: |arch|::REG_CLASS_RISCV_X, index: index as u8 },
+                false -> |arch|::MachineRegister { .. }
+            }
+    };
+    result
+}
+
+machine eightbyte(
+    value: @|calling|::SystemVEightbyteClass
+) -> u8 {
+    transition value {
+        |calling|::SystemVEightbyteClass::Integer -> |abi|::SYSV_EIGHTBYTE_INTEGER,
+        |calling|::SystemVEightbyteClass::Sse -> |abi|::SYSV_EIGHTBYTE_SSE
+    }
+}
+
+machine shape(
+    input: @|calling|::AbiValueShape
+) -> |abi|::OptValueShape {
+    mutable value: |abi|::ValueShape = |abi|::ValueShape { .. };
+    let kind: u8 = match @input.class {
+        |calling|::AbiValueClass::Integer -> |abi|::VAL_CLASS_INTEGER,
+        |calling|::AbiValueClass::IntegerAggregate -> |abi|::VAL_CLASS_INTEGER_AGGREGATE,
+        |calling|::AbiValueClass::Float -> |abi|::VAL_CLASS_FLOAT,
+        |calling|::AbiValueClass::HomogeneousFloatAggregate { members } ->
+            match members <= 255 {
+                true -> {
+                    value.aux_a = members as u8;
+                    |abi|::VAL_CLASS_HFA
+                },
+                false -> 255
+            },
+        |calling|::AbiValueClass::SystemVAggregate { first, second } -> {
+            value.aux_a = eightbyte(first);
+            value.aux_b = eightbyte(second);
+            |abi|::VAL_CLASS_SYSV_AGGREGATE
+        }
+    };
+    let result: |abi|::OptValueShape = match kind != 255 && input.byte_size <= 4294967295u64 && input.alignment <= 65535 {
+        true -> {
+            value.class_kind = kind;
+            value.byte_size = input.byte_size as u32;
+            value.alignment = input.alignment as u16;
+            |abi|::OptValueShape { some: true, shape: value }
+        },
+        false -> |abi|::OptValueShape { .. }
+    };
+    result
+}
+
+public machine location(
+    input: @|calling|::ValueLocation,
+    output: @mutable |abi|::ValueLocation
+) -> bool8 {
+    let valid: bool8 = match input {
+        |calling|::ValueLocation::Register { register as name, value_byte_offset, byte_size } ->
+            match value_byte_offset <= 4294967295u64 && byte_size <= 4294967295u64 {
+                false -> false,
+                true -> {
+                    let bank: |arch|::MachineRegister = register(name);
+                    $output = |abi|::loc_register(bank, value_byte_offset as u32, byte_size as u32);
+                    bank.wire_class != 0
+                }
+            },
+        |calling|::ValueLocation::Stack { stack_byte_offset, value_byte_offset, byte_size, alignment } ->
+            match value_byte_offset <= 4294967295u64 && stack_byte_offset <= 4294967295u64 && byte_size <= 4294967295u64 && alignment <= 65535 {
+                false -> false,
+                true -> {
+                    $output = |abi|::loc_stack(stack_byte_offset as u32, value_byte_offset as u32, byte_size as u32, alignment as u16);
+                    true
+                }
+            },
+        |calling|::ValueLocation::Indirect { pointer, has_copy, copy_stack_byte_offset, byte_size, alignment } -> {
+            let copy_offset: u64 = match has_copy {
+                true -> copy_stack_byte_offset,
+                false -> 0
+            };
+            match copy_offset <= 4294967295u64 && byte_size <= 4294967295u64 && alignment <= 65535 {
+                false -> false,
+                true -> {
+                    let offset: u32 = copy_offset as u32;
+                    let width: u32 = byte_size as u32;
+                    let align: u16 = alignment as u16;
+                    match pointer {
+                        |calling|::IndirectPointerLocation::Register { register as name } -> {
+                            let bank: |arch|::MachineRegister = register(name);
+                            $output = |abi|::loc_indirect_register(bank, has_copy, offset, width, align);
+                            bank.wire_class != 0
+                        },
+                        |calling|::IndirectPointerLocation::Stack { stack_byte_offset, alignment as pointer_align } ->
+                            match stack_byte_offset <= 4294967295u64 && pointer_align <= 65535 {
+                                true -> {
+                                    $output = |abi|::loc_indirect_stack(stack_byte_offset as u32, pointer_align as u16, has_copy, offset, width, align);
+                                    true
+                                },
+                                false -> false
+                            }
+                    }
+                }
+            }
+        }
+    };
+    valid
+}
+
+machine fragments(
+    input: @|calling|::ValuePlacement,
+    output: @mutable [|abi|::ValueLocation],
+    index: u64
+) -> bool8
+    requires index <= output.length
+    terminates by output.length - index
+{
+    let valid: bool8 = match {
+        index == output.length -> true,
+        index >= 16 -> false,
+        _ ->
+            match location(@input.locations[index], @mutable output[index]) {
+                true -> fragments(input, output, index + 1),
+                false -> false
+            }
+    };
+    valid
+}
+
+machine placement(
+    input: @|calling|::ValuePlacement,
+    locations: @mutable [|abi|::ValueLocation],
+    start: u64,
+    output: @mutable |identity|::PlacementRef
+) -> bool8 {
+    let count: u64 = input.location_count;
+    let value: |abi|::OptValueShape = shape(@input.shape);
+    let valid: bool8 = match value.some && count <= 16 && start <= locations.length && count <= locations.length - start {
+        false -> false,
+        true -> {
+            let end: u64 = start + count;
+            match end >= start && end <= locations.length && fragments(input, @mutable locations[start..end], 0) {
+                false -> false,
+                true -> {
+                    |boundary|::canonicalize_locations_slice(@mutable locations[start..end]);
+                    $output = |identity|::PlacementRef {
+                        shape: value.shape,
+                        locations: |identity|::SliceRange { start: start, end: end }
+                    };
+                    true
+                }
+            }
+        }
+    };
+    valid
+}
+
+machine parameters(
+    input: @|calling|::CallPlan,
+    locations: @mutable [|abi|::ValueLocation],
+    output: @mutable [|identity|::PlacementRef],
+    index: u64,
+    start: u64
+) -> |signature|::SlotEnd
+    requires index <= output.length
+    terminates by output.length - index
+{
+    let result: |signature|::SlotEnd = match {
+        index == output.length -> |signature|::SlotEnd { valid: true, end: start },
+        index >= 32 -> |signature|::SlotEnd { .. },
+        _ ->
+            match placement(@input.parameters[index], locations, start, @mutable output[index]) {
+                false -> |signature|::SlotEnd { .. },
+                true -> {
+                    let next: u64 = output[index].locations.end;
+                    parameters(input, locations, output, index + 1, next)
+                }
+            }
+    };
+    result
+}
+
+machine clobbers(
+    input: @|calling|::RegisterSet,
+    output: @mutable [|arch|::MachineRegister],
+    index: u64
+) -> bool8
+    requires index <= output.length
+    terminates by output.length - index
+{
+    let valid: bool8 = match {
+        index == output.length -> true,
+        index >= 64 -> false,
+        _ -> {
+            let bank: |arch|::MachineRegister = register(input.registers[index]);
+            output[index] = bank;
+            match bank.wire_class != 0 {
+                true -> clobbers(input, output, index + 1),
+                false -> false
+            }
+        }
+    };
+    valid
+}
+
+machine callbacks_from_array(
+    input: @|calling|::CallPlan,
+    output: @mutable [|identity|::CallbackMatRef],
+    slots: @mutable [u64],
+    index: u64,
+    start: u64
+) -> |signature|::SlotEnd
+    requires index <= output.length
+    terminates by output.length - index
+{
+    let bad: |signature|::SlotEnd = |signature|::SlotEnd { .. };
+    let result: |signature|::SlotEnd = match {
+        index == output.length -> |signature|::SlotEnd { valid: true, end: start },
+        index >= 64 || start > slots.length -> bad,
+        _ -> {
+            let item: @|calling|::CallbackMaterialization = @input.callback_materializations[index];
+            match item.binder == 0 {
+                true -> bad,
+                false ->
+                    match item.destination {
+                        |calling|::NativePlace::Parameter { parameter } -> {
+                            output[index] = |identity|::CallbackMatRef {
+                                binder: item.binder,
+                                parameter: parameter,
+                                place_kind: |identity|::NATIVE_PLACE_PARAM,
+                                ..
+                            };
+                            match parameter == 0 {
+                                true -> bad,
+                                false -> callbacks_from_array(input, output, slots, index + 1, start)
+                            }
+                        },
+                        |calling|::NativePlace::Field { parameter, layout, field_path, field_path_count } ->
+                            match parameter != 0 && layout != 0 && field_path_count > 0 && field_path_count <= 16 && field_path_count <= slots.length - start {
+                                false -> bad,
+                                true -> {
+                                    let end: u64 = start + field_path_count;
+                                    match end >= start && end <= slots.length && |signature|::copy_path(
+                                            @field_path[..field_path_count],
+                                            @mutable slots[start..end],
+                                            0
+                                        ) {
+                                        false -> bad,
+                                        true -> {
+                                            output[index] = |identity|::CallbackMatRef {
+                                                binder: item.binder,
+                                                parameter: parameter,
+                                                place_kind: |identity|::NATIVE_PLACE_FIELD,
+                                                layout: layout,
+                                                field_path: |identity|::SliceRange { start: start, end: end }
+                                            };
+                                            callbacks_from_array(input, output, slots, index + 1, end)
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    };
+    result
+}
+
+machine state_set(
+    input: @|calling|::MachineStateSet
+) -> |abi|::MachineStateSet {
+    mutable mask: u16 = 0;
+    match input.general_registers {
+        true -> {
+            mask = mask | |abi|::mstate_bit(|abi|::MSTATE_GENERAL_REGISTERS);
+        },
+        false -> {}
+    };
+    match input.vector_registers {
+        true -> {
+            mask = mask | |abi|::mstate_bit(|abi|::MSTATE_VECTOR_REGISTERS);
+        },
+        false -> {}
+    };
+    match input.flags {
+        true -> {
+            mask = mask | |abi|::mstate_bit(|abi|::MSTATE_FLAGS);
+        },
+        false -> {}
+    };
+    match input.instruction_pointer {
+        true -> {
+            mask = mask | |abi|::mstate_bit(|abi|::MSTATE_INSTRUCTION_POINTER);
+        },
+        false -> {}
+    };
+    match input.stack_pointer {
+        true -> {
+            mask = mask | |abi|::mstate_bit(|abi|::MSTATE_STACK_POINTER);
+        },
+        false -> {}
+    };
+    match input.segment_state {
+        true -> {
+            mask = mask | |abi|::mstate_bit(|abi|::MSTATE_SEGMENT_STATE);
+        },
+        false -> {}
+    };
+    match input.control_state {
+        true -> {
+            mask = mask | |abi|::mstate_bit(|abi|::MSTATE_CONTROL_STATE);
+        },
+        false -> {}
+    };
+    match input.debug_state {
+        true -> {
+            mask = mask | |abi|::mstate_bit(|abi|::MSTATE_DEBUG_STATE);
+        },
+        false -> {}
+    };
+    match input.extended_state {
+        true -> {
+            mask = mask | |abi|::mstate_bit(|abi|::MSTATE_EXTENDED_STATE);
+        },
+        false -> {}
+    };
+    |abi|::MachineStateSet { bits: mask }
+}
+
+machine state_plan(
+    input: @|calling|::StatePlan,
+    output: @mutable |abi|::StatePlan
+) -> bool8 {
+    let machine_kind: u8 = match @input.initial_regime {
+        |calling|::MachineRegime::X86Long64 -> |abi|::REGIME_X86_LONG64,
+        |calling|::MachineRegime::Wasm32Linear -> |abi|::REGIME_WASM32_LINEAR,
+        |calling|::MachineRegime::Wasm64Linear -> |abi|::REGIME_WASM64_LINEAR,
+        |calling|::MachineRegime::Alpha -> |abi|::REGIME_ALPHA,
+        |calling|::MachineRegime::Riscv64 -> |abi|::REGIME_RISCV64,
+        |calling|::MachineRegime::Aarch64A64 { exception_level } ->
+            match exception_level <= 255 {
+                true -> {
+                    output.initial_regime.exception_level = exception_level as u8;
+                    |abi|::REGIME_AARCH64_A64
+                },
+                false -> 255
+            }
+    };
+    let stack_kind: u8 = match @input.stack {
+        |calling|::EntryStack::Interrupted -> |abi|::ESTACK_INTERRUPTED,
+        |calling|::EntryStack::ProviderSelected -> |abi|::ESTACK_PROVIDER_SELECTED,
+        |calling|::EntryStack::Dedicated { class } ->
+            match class <= 65535 {
+                true -> {
+                    output.stack.dedicated_class = class as u16;
+                    |abi|::ESTACK_DEDICATED
+                },
+                false -> 255
+            }
+    };
+    let preemption_kind: u8 = match @input.preemption {
+        |calling|::Preemption::NotApplicable -> |abi|::PREEMPT_NOT_APPLICABLE,
+        |calling|::Preemption::Masked -> |abi|::PREEMPT_MASKED,
+        |calling|::Preemption::ProviderDefined -> |abi|::PREEMPT_PROVIDER_DEFINED,
+        |calling|::Preemption::Nestable { maximum_depth } ->
+            match maximum_depth <= 65535 {
+                true -> {
+                    output.preemption.maximum_depth = maximum_depth as u16;
+                    |abi|::PREEMPT_NESTABLE
+                },
+                false -> 255
+            }
+    };
+    output.initial_regime.kind = machine_kind;
+    output.stack.kind = stack_kind;
+    output.preemption.kind = preemption_kind;
+    output.interrupted_state = state_set(@input.interrupted_state);
+    output.saved_state = state_set(@input.saved_state);
+    output.restored_state = state_set(@input.restored_state);
+    output.permitted_transitive_use = state_set(@input.permitted_transitive_use);
+    machine_kind != 255 && stack_kind != 255 && preemption_kind != 255
+}
+
+machine control(
+    input: @|calling|::EntryControl,
+    output: @mutable |abi|::EntryControl
+) -> bool8 {
+    let kind: u8 = match input {
+        |calling|::EntryControl::CallReturn -> |abi|::ENTRY_CTRL_CALL_RETURN,
+        |calling|::EntryControl::InterruptReturn -> |abi|::ENTRY_CTRL_INTERRUPT_RETURN,
+        |calling|::EntryControl::SupervisorCall { number_register, immediate } -> {
+            let bank: |arch|::MachineRegister = register(number_register);
+            match immediate <= 65535 && bank.wire_class != 0 {
+                true -> {
+                    output.immediate = immediate as u16;
+                    output.number_register = bank;
+                    |abi|::ENTRY_CTRL_SUPERVISOR_CALL
+                },
+                false -> 255
+            }
+        }
+    };
+    output.kind = kind;
+    kind != 255
+}
+
+public machine accepted(
+    plan: @|calling|::BoundaryEntryPlan,
+    target: |targets|::NativeTarget,
+    placements: @mutable [|identity|::PlacementRef],
+    locations: @mutable [|abi|::ValueLocation],
+    registers: @mutable [|arch|::MachineRegister],
+    callbacks: @mutable [|identity|::CallbackMatRef],
+    slots: @mutable [u64],
+    slot_start: u64
+) -> Decoded {
+    let dispatch: bool8 = plan.table_arguments in |calling|::TableArguments::DispatchOnly;
+    let dispatch_id: u64 = match plan.table_arguments {
+        |calling|::TableArguments::PassAll -> 0,
+        |calling|::TableArguments::DispatchOnly { parameter } -> parameter
+    };
+    let call: @|calling|::CallPlan = @plan.call;
+    let count: u64 = call.parameter_count;
+    let callback_count: u64 = call.callback_materialization_count;
+    let register_count: u64 = call.ordinary_clobbers.register_count;
+    let bad: Decoded = Decoded { .. };
+    mutable decoded: Decoded = Decoded {
+        dispatch: dispatch,
+        dispatch_id: dispatch_id,
+        callback_count: callback_count,
+        ..
+    };
+    let outcome: Decoded = match {
+        (dispatch && dispatch_id == 0) || call.stack_alignment > 65535 || call.shadow_bytes > 65535 -> bad,
+        count > 32 || count > placements.length || callback_count > 64 || callback_count > callbacks.length -> bad,
+        register_count > 64 || register_count > registers.length || slot_start > slots.length -> bad,
+        _ -> {
+            decoded.call.stack_alignment = call.stack_alignment as u16;
+            decoded.call.shadow_bytes = call.shadow_bytes as u16;
+            decoded.call.param_count = count;
+            decoded.call.clobber_count = register_count;
+            decoded.call.has_result = call.has_result;
+            let location_end: |signature|::SlotEnd = parameters(call, locations, @mutable placements[..count], 0, 0);
+            let slot_end: |signature|::SlotEnd = callbacks_from_array(call, @mutable callbacks[..callback_count], slots, 0, slot_start);
+            let valid: bool8 = location_end.valid && slot_end.valid && (!call.has_result || placement(
+                @call.result,
+                locations,
+                location_end.end,
+                @mutable decoded.call.result
+            )) && clobbers(@call.ordinary_clobbers, @mutable registers[..register_count], 0) && control(
+                @call.entry_control,
+                @mutable decoded.call.entry_control
+            ) && state_plan(@plan.state, @mutable decoded.state);
+            decoded.call.loc_count = match call.has_result {
+                true -> decoded.call.result.locations.end,
+                false -> location_end.end
+            };
+            decoded.slot_end = slot_end.end;
+            decoded.call.policy = inferred_policy(target, decoded.call.entry_control);
+            match valid && decoded.call.policy != |abi|::POLICY_NONE {
+                true -> {
+                    decoded.status = ACCEPTED;
+                    decoded
+                },
+                false -> bad
+            }
+        }
+    };
+    outcome
+}

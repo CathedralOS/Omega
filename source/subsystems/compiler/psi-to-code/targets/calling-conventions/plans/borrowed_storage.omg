@@ -1,0 +1,326 @@
+// Walk resolved field placements. Each occurrence owns one parent link, so
+// nested array repetitions and case paths are shared by all their leaves.
+use layout/terminal_layout.omg as geometry;
+
+public data StorageType [copy] {
+    kind: u8;
+    byte_size: u32;
+    alignment: u16;
+    scalar: |geometry|::ScalarSpec;
+    first: u64;
+    end: u64;
+    literal_extent: bool8;
+    length: u64;
+    tagged: bool8;
+    tag_offset: u32;
+    tag_size: u32;
+    first_case: u64;
+    end_case: u64;
+}
+
+public data CaseTag [copy] {
+    case_id: u64;
+    native_tag: u64;
+}
+
+// Sum edges are in common-then-case order. Offsets are relative to the
+// containing type, including the packed case payload base.
+public data Member [copy] {
+    field_id: u64;
+    child: u64;
+    erased: bool8;
+    in_case: bool8;
+    case_index: u64;
+    offset: u32;
+    storage: u8;
+    authored_offset: u64;
+    stride: u32;
+    stored: |geometry|::ScalarSpec;
+}
+
+public const CONTAINER: u8 = 0;
+public const SCALAR: u8 = 1;
+public const DISCRIMINATOR: u8 = 2;
+public const OPAQUE_REGION: u8 = 3;
+
+// The root is its own parent. A case edge contributes Case then Field.
+// A fixed-index edge contributes FixedIndex(0) and one repetition.
+public data Recipe [copy] {
+    parent: u64;
+    type_id: u64;
+    kind: u8;
+    path_position: u64;
+    segment: u8;
+    field_id: u64;
+    in_case: bool8;
+    case_id: u64;
+    length: u64;
+    stride: u32;
+    offset: u32;
+    size: u32;
+    stored: |geometry|::ScalarSpec;
+}
+
+public data Frame [copy] {
+    row: u64;
+    cursor: u64;
+    base: u32;
+    depth: u64;
+    stride: u32;
+    has_stride: bool8;
+    conventional: u32;
+}
+
+public data Layout [copy] {
+    error: u8;
+    count: u64;
+    size: u32;
+    alignment: u16;
+}
+
+public const INVALID: u8 = 1;
+public const SPACE: u8 = 2;
+public const CYCLE: u8 = 3;
+
+machine is_sum(
+    kind: u8
+) -> bool8 {
+    kind == |geometry|::SHAPE_SUM || kind == |geometry|::SHAPE_MIXED || kind == |geometry|::SHAPE_TARGET_SUM
+}
+
+machine initialize(
+    node: StorageType,
+    row: @mutable Recipe,
+    tags: @[CaseTag]
+) -> bool8 {
+    let base: u64 = row.offset as u64;
+    row.size = node.byte_size;
+    let valid: bool8 = match {
+        node.alignment == 0 || (node.alignment & (node.alignment - 1)) != 0 -> false,
+        node.kind == |geometry|::SHAPE_PRIMITIVE_SCALAR || node.kind == |geometry|::SHAPE_ATOMIC_CELL -> {
+            row.kind = SCALAR;
+            row.stored = node.scalar;
+            |geometry|::scalar_shape(node.scalar).error == |geometry|::LAYOUT_OK && node.first == node.end
+        },
+        node.kind == |geometry|::SHAPE_REFERENCE || node.kind == |geometry|::SHAPE_ELEMENT_VIEW || node.kind == |geometry|::SHAPE_BYTE_SEQUENCE -> {
+            row.kind = OPAQUE_REGION;
+            node.first == node.end
+        },
+        is_sum(node.kind) && node.tagged && node.tag_size > 0 && node.tag_size <= 255 && node.first_case <= node.end_case && node.end_case <= tags.length && base + (node.tag_offset as u64) <= 4294967295u64 -> {
+            row.kind = DISCRIMINATOR;
+            row.offset = (base + (node.tag_offset as u64)) as u32;
+            row.size = node.tag_size;
+            (node.tag_offset as u64) + (node.tag_size as u64) <= node.byte_size as u64
+        },
+        node.kind == |geometry|::SHAPE_RECORD -> node.first <= node.end,
+        node.kind == |geometry|::SHAPE_FIXED_ARRAY -> node.literal_extent && node.first < node.end && node.end - node.first == 1,
+        _ -> false
+    };
+    valid
+}
+
+machine clear_active(
+    active: @mutable [bool8],
+    index: u64
+)
+    requires index <= active.length
+    terminates by active.length - index
+{
+    match index < active.length {
+        false -> {},
+        true -> {
+            active[index] = false;
+            clear_active(active, index + 1)
+        }
+    };
+}
+
+public machine borrowed_storage(
+    types: @[StorageType],
+    members: @[Member],
+    tags: @[CaseTag],
+    root: u64,
+    rows: @mutable [Recipe],
+    stack: @mutable [Frame],
+    active: @mutable [bool8]
+) -> Layout {
+    let failure: Layout = Layout { error: INVALID, .. };
+    let result: Layout = match {
+        root >= types.length -> failure,
+        rows.length == 0 || stack.length == 0 || active.length < types.length -> Layout { error: SPACE, .. },
+        _ -> {
+            clear_active(active, 0);
+            rows[0] = Recipe { type_id: root, .. };
+            let node: StorageType = types[root];
+            match !initialize(node, @mutable rows[0], tags) {
+                true -> failure,
+                false -> {
+                    active[root] = true;
+                    stack[0] = Frame { cursor: node.first, .. };
+                    walk(types, members, tags, rows, stack, active, 0, 1, 18446744073709551615u64)
+                }
+            }
+        }
+    };
+    result
+}
+
+machine walk(
+    types: @[StorageType],
+    members: @[Member],
+    tags: @[CaseTag],
+    rows: @mutable [Recipe],
+    stack: @mutable [Frame],
+    active: @mutable [bool8],
+    top: u64,
+    count: u64,
+    remaining: u64
+) -> Layout
+    terminates by remaining
+{
+    let bad: Layout = Layout { error: INVALID, .. };
+    let result: Layout = match remaining > 0 && top < stack.length && stack[top].row < rows.length {
+        false -> bad,
+        true -> {
+            let frame: Frame = stack[top];
+            let root: u64 = rows[frame.row].type_id;
+            match root < types.length && root < active.length {
+                false -> bad,
+                true -> {
+                    let node: StorageType = types[root];
+                    match {
+                        frame.cursor == node.end && top == 0 -> Layout {
+                                error: 0,
+                                count: count,
+                                size: node.byte_size,
+                                alignment: node.alignment
+                            },
+                        frame.cursor == node.end && top > 0 -> {
+                            active[root] = false;
+                            walk(types, members, tags, rows, stack, active, top - 1, count, remaining - 1)
+                        },
+                        frame.cursor < node.end && node.end <= members.length -> {
+                            let edge: Member = members[frame.cursor];
+                            stack[top].cursor = frame.cursor + 1;
+                            let array: bool8 = node.kind == |geometry|::SHAPE_FIXED_ARRAY;
+                            let sum: bool8 = is_sum(node.kind);
+                            let start: u64 = (frame.base as u64) + (edge.offset as u64);
+                            match {
+                                edge.erased && !array -> walk(types, members, tags, rows, stack, active, top, count, remaining - 1),
+                                edge.erased || edge.child >= types.length || edge.child >= active.length || start > 4294967295u64 -> bad,
+                                active[edge.child] -> Layout { error: CYCLE, .. },
+                                count >= rows.length || top + 1 >= stack.length -> Layout { error: SPACE, .. },
+                                edge.in_case && (!sum || edge.case_index < node.first_case || edge.case_index >= node.end_case || edge.case_index >= tags.length) ->
+                                    bad,
+                                array && (edge.offset != 0 || edge.storage != |geometry|::FIELD_STORAGE_NONE) -> bad,
+                                edge.storage != |geometry|::FIELD_STORAGE_NONE && (edge.authored_offset != (edge.offset as u64) || (sum && edge.storage != |geometry|::FIELD_STORAGE_DIRECT)) ->
+                                    bad,
+                                _ -> {
+                                    let child: StorageType = types[edge.child];
+                                    let alignment: u64 = child.alignment as u64;
+                                    let width: u64 = child.byte_size as u64;
+                                    let stride: u64 = match {
+                                        !array -> 0,
+                                        frame.has_stride -> frame.stride as u64,
+                                        alignment > 0 -> ((width + alignment - 1) / alignment) * alignment,
+                                        _ -> 0
+                                    };
+                                    let case_id: u64 = match edge.in_case && edge.case_index < tags.length {
+                                        true -> tags[edge.case_index].case_id,
+                                        false -> 0
+                                    };
+                                    let segment: u8 = match array {
+                                        true -> |geometry|::PATH_SEG_FIXED_INDEX,
+                                        false -> |geometry|::PATH_SEG_FIELD
+                                    };
+                                    let depth_step: u64 = match edge.in_case {
+                                        true -> 2,
+                                        false -> 1
+                                    };
+                                    mutable row: Recipe = Recipe {
+                                        parent: frame.row,
+                                        type_id: edge.child,
+                                        offset: start as u32,
+                                        path_position: frame.depth,
+                                        segment: segment,
+                                        field_id: edge.field_id,
+                                        in_case: edge.in_case,
+                                        case_id: case_id,
+                                        ..
+                                    };
+                                    let initialized: bool8 = initialize(child, @mutable row, tags);
+                                    let encoded: bool8 = edge.storage == |geometry|::FIELD_STORAGE_ENCODED_SCALAR;
+                                    let strided: bool8 = edge.storage == |geometry|::FIELD_STORAGE_STRIDED_ARRAY;
+                                    let physical: |geometry|::ShapeResult = |geometry|::scalar_shape(edge.stored);
+                                    let extent: u64 = match {
+                                        encoded && physical.error == |geometry|::LAYOUT_OK -> physical.shape.byte_size as u64,
+                                        strided && edge.stride == 0 -> 0,
+                                        strided && edge.stride > 0 && child.length <= 4294967295u64 / (edge.stride as u64) ->
+                                            child.length * (edge.stride as u64),
+                                        encoded || strided -> 4294967296u64,
+                                        _ -> width
+                                    };
+                                    let cursor: u64 = frame.conventional as u64;
+                                    let conventional: u64 = match alignment > 0 {
+                                        true -> ((cursor + alignment - 1) / alignment) * alignment,
+                                        false -> cursor
+                                    };
+                                    let finish: u64 = (edge.offset as u64) + extent;
+                                    match {
+                                        node.kind == |geometry|::SHAPE_RECORD && (finish >(node.byte_size as u64) || (edge.storage == |geometry|::FIELD_STORAGE_NONE && conventional != (edge.offset as u64))) ->
+                                            bad,
+                                        sum && finish >(node.byte_size as u64) -> bad,
+                                        !initialized || edge.storage > |geometry|::FIELD_STORAGE_STRIDED_ARRAY || frame.depth > 18446744073709551613u64 -> bad,
+                                        encoded && (row.kind != SCALAR || !edge.stored.closed) -> bad,
+                                        strided && child.kind != |geometry|::SHAPE_FIXED_ARRAY -> bad,
+                                        array && (stride > 4294967295u64 || stride < width || alignment == 0 || stride % alignment != 0) -> bad,
+                                        array && !frame.has_stride && stride > 0 && node.length >(node.byte_size as u64) / stride -> bad,
+                                        _ -> {
+                                            match encoded {
+                                                true -> {
+                                                    row.stored = edge.stored;
+                                                },
+                                                false -> {}
+                                            };
+                                            match array {
+                                                true -> {
+                                                    row.length = node.length;
+                                                    row.stride = stride as u32;
+                                                },
+                                                false -> {}
+                                            };
+                                            let override_stride: u32 = match strided {
+                                                true -> edge.stride,
+                                                false -> 0
+                                            };
+                                            match edge.storage == |geometry|::FIELD_STORAGE_NONE && finish <= 4294967295u64 {
+                                                true -> {
+                                                    stack[top].conventional = finish as u32;
+                                                },
+                                                false -> {}
+                                            };
+                                            rows[count] = row;
+                                            active[edge.child] = true;
+                                            stack[top + 1] = Frame {
+                                                row: count,
+                                                cursor: child.first,
+                                                base: start as u32,
+                                                depth: frame.depth + depth_step,
+                                                stride: override_stride,
+                                                has_stride: strided,
+                                                conventional: 0
+                                            };
+                                            walk(types, members, tags, rows, stack, active, top + 1, count + 1, remaining - 1)
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> bad
+                    }
+                }
+            }
+        }
+    };
+    result
+}

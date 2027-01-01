@@ -1,0 +1,456 @@
+use {admit_calling_policy_plans}/plans/opaque_movements.omg as movement;
+use {omega}/language/core/collections/slice.omg as slice_ops;
+use {backend_calling_conventions}/plans/native_telescope.omg as telescope;
+use {backend_calling_conventions}/plans/call_plan_evaluation.omg as evaluation;
+use {backend_calling_conventions}/plans/callback_materializations.omg as callbacks;
+use {backend_calling_conventions}/plans/plan_identity.omg as identity;
+use {backend_calling_conventions}/vocabulary.omg as abi;
+use {backend_calling_conventions}/boundary_values.omg as graph;
+use {compiler_foundation}/language-core/machine/native_arch.omg as arch;
+use {backend_target}/target_profile.omg as targets;
+use {system}/calling/calling.omg;
+use execution.omg;
+use signature.omg;
+use decoding.omg;
+public trait PlanTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine supervisor_control()
+    satisfies PlanTests::run
+    crashes? Trap
+{
+    mutable entry: |abi|::EntryControl = |abi|::EntryControl { kind: |abi|::ENTRY_CTRL_SUPERVISOR_CALL, .. };
+    check(|decoding|::inferred_policy(|targets|::target_linux_arm64(), entry) == |abi|::POLICY_LINUX_SYSCALL_AARCH64);
+    check(|decoding|::inferred_policy(|targets|::target_linux_x64(), entry) == |abi|::POLICY_LINUX_SYSCALL_X86_64);
+    check(|decoding|::inferred_policy(|targets|::target_linux_riscv64(), entry) == |abi|::POLICY_LINUX_SYSCALL_RISCV64);
+    check(|decoding|::inferred_policy(|targets|::target_macos_arm64(), entry) == |abi|::POLICY_DARWIN_AAPCS64);
+    entry.immediate = 1;
+    check(|decoding|::inferred_policy(|targets|::target_linux_x64(), entry) == |abi|::POLICY_SYSTEM_V_AMD64);
+    entry.kind = 255;
+    check(|decoding|::inferred_policy(|targets|::target_linux_x64(), entry) == |abi|::POLICY_NONE);
+}
+
+public machine result_custody()
+    satisfies PlanTests::run
+    crashes? Trap
+{
+    let cost: u64 = |execution|::accepted_cells();
+    mutable account: |execution|::Custody = |execution|::Custody { cells: cost, bytes: 11 };
+    check(!|execution|::charge(@mutable account, 3, 12) && account.cells == cost && account.bytes == 11);
+    check(|execution|::charge(@mutable account, cost, 0) && account.cells == 0 && account.bytes == 11);
+    check(!|execution|::charge(@mutable account, 1, 0));
+}
+
+public machine graph_and_native_identity()
+    satisfies PlanTests::run
+    crashes? Trap
+{
+    mutable value: |calling|::BoundarySignature = |calling|::BoundarySignature {
+        shape_count: 1,
+        parameter_count: 1,
+        native_parameter_count: 2,
+        ..
+    };
+    value.shapes[0] = |calling|::ValueShape {
+        class: |calling|::ValueClass::Integer,
+        byte_size: 8,
+        alignment: 8
+    };
+    value.native_parameters[0] = |calling|::NativeParameterIdentity {
+        identity: 10,
+        native_ordinal: 0,
+        origin: |calling|::NativeParameterOrigin::PrivateCallback { binder: 17, requirement: 40 },
+        shape: |calling|::NativeParameterShape::TargetFunctionPointer { byte_size: 8, alignment: 8 }
+    };
+    value.native_parameters[1] = |calling|::NativeParameterIdentity {
+        identity: 11,
+        native_ordinal: 1,
+        origin: |calling|::NativeParameterOrigin::SemanticFormal { formal_ordinal: 0 },
+        shape: |calling|::NativeParameterShape::Semantic { root: 0 }
+    };
+    mutable shapes: [|graph|::BoundaryValueShape; 1];
+    shapes[0] = |graph|::BoundaryValueShape {
+        class_kind: |graph|::BV_CLASS_INTEGER,
+        byte_size: 8,
+        alignment: 8,
+        ..
+    };
+    let fields: [|graph|::BoundaryValueField; 0] = [];
+    mutable rows: [|telescope|::Parameter; 2];
+    check(|signature|::same_graph(@value, @shapes[..], @fields[..]));
+    check(|signature|::native_rows(@value, |targets|::target_linux_x64(), @mutable rows[..]) && rows[0].callback && rows[0].binder == 17 && rows[1].identity == 11);
+    mutable keys: [u64; 4];
+    mutable operands: [u64; 1];
+    mutable binders: [|callbacks|::CallbackBinderRequirement; 1];
+    mutable demands: [|callbacks|::NativeCallbackDemand; 1];
+    mutable slots: [u64; 0];
+    let invocation: |execution|::Invocation = |execution|::Invocation {
+        profile: |targets|::PROFILE_LINUX_X64,
+        signature_profile: |targets|::PROFILE_LINUX_X64,
+        structural_result: true,
+        structural_count: 1,
+        target: |targets|::target_linux_x64(),
+        ..
+    };
+    check(!|execution|::prepare(
+        invocation,
+        @value,
+        @shapes[..],
+        @fields[..],
+        @mutable rows[..],
+        @mutable binders[..],
+        @mutable demands[..],
+        @mutable slots[..],
+        @mutable keys[..],
+        @mutable operands[..]
+    ).valid);
+    value.callback_binder_count = 1;
+    value.callback_binders[0] = |calling|::CallbackBinderIdentity { binder: 17, requirement: 40 };
+    value.callback_demand_count = 1;
+    value.callback_demands[0] = |calling|::NativeCallbackDemandIdentity {
+        destination: |calling|::NativePlace::Parameter { parameter: 10 },
+        requirement: 40
+    };
+    check(|execution|::prepare(
+        invocation,
+        @value,
+        @shapes[..],
+        @fields[..],
+        @mutable rows[..],
+        @mutable binders[..],
+        @mutable demands[..],
+        @mutable slots[..],
+        @mutable keys[..],
+        @mutable operands[..]
+    ).valid);
+    value.callback_demands[0].requirement = 41;
+    check(!|execution|::prepare(
+        invocation,
+        @value,
+        @shapes[..],
+        @fields[..],
+        @mutable rows[..],
+        @mutable binders[..],
+        @mutable demands[..],
+        @mutable slots[..],
+        @mutable keys[..],
+        @mutable operands[..]
+    ).valid);
+    shapes[0].alignment = 4;
+    check(!|signature|::same_graph(@value, @shapes[..], @fields[..]));
+    value.native_parameters[0].shape = |calling|::NativeParameterShape::TargetFunctionPointer { byte_size: 4, alignment: 4 };
+    check(!|signature|::native_rows(@value, |targets|::target_linux_x64(), @mutable rows[..]));
+}
+
+public machine callback_path()
+    satisfies PlanTests::run
+    crashes? Trap
+{
+    mutable value: |calling|::BoundarySignature = |calling|::BoundarySignature { callback_demand_count: 1, .. };
+    mutable path: [u64; 16];
+    path[0] = 51;
+    path[1] = 52;
+    value.callback_demands[0] = |calling|::NativeCallbackDemandIdentity {
+        requirement: 4,
+        destination: |calling|::NativePlace::Field {
+            parameter: 1,
+            layout: 2,
+            field_path: path,
+            field_path_count: 2
+        }
+    };
+    mutable slots: [u64; 2];
+    mutable demands: [|callbacks|::NativeCallbackDemand; 1];
+    check(|signature|::copy_demands(@value, @mutable demands[..], @mutable slots[..], 0, 0).valid && slots[0] == 51 && slots[1] == 52);
+    check(!|signature|::copy_demands(@value, @mutable demands[..], @mutable slots[..1], 0, 0).valid);
+    path[1] = 0;
+    value.callback_demands[0] = |calling|::NativeCallbackDemandIdentity {
+        requirement: 4,
+        destination: |calling|::NativePlace::Field {
+            parameter: 1,
+            layout: 2,
+            field_path: path,
+            field_path_count: 2
+        }
+    };
+    check(!|signature|::copy_demands(@value, @mutable demands[..], @mutable slots[..], 0, 0).valid);
+}
+
+machine plan_word(
+    signature: |calling|::BoundarySignature,
+    width: u64
+) -> |calling|::BoundaryPlanResult {
+    mutable output: |calling|::BoundaryEntryPlan;
+    output.call.has_result = signature.has_result;
+    output.call.stack_alignment = 16;
+    output.call.result.shape = |calling|::AbiValueShape {
+        class: |calling|::AbiValueClass::Integer,
+        byte_size: signature.shapes[0].byte_size,
+        alignment: signature.shapes[0].alignment
+    };
+    output.call.result.locations[0] = |calling|::ValueLocation::Register {
+        register: |calling|::MachineRegister::Aarch64X { index: 0 },
+        value_byte_offset: 0,
+        byte_size: width
+    };
+    output.call.result.location_count = 1;
+    output.call.entry_control = |calling|::EntryControl::CallReturn;
+    output.state.initial_regime = |calling|::MachineRegime::Aarch64A64 { exception_level: 0 };
+    output.state.stack = |calling|::EntryStack::ProviderSelected;
+    output.state.preemption = |calling|::Preemption::NotApplicable;
+    output.table_arguments = |calling|::TableArguments::PassAll;
+    |calling|::BoundaryPlanResult::Accepted { plan: output }
+}
+
+WordPolicy satisfies |calling|::CallingPolicy {
+    machine plan(
+        signature: |calling|::BoundarySignature
+    ) -> |calling|::BoundaryPlanResult {
+        plan_word(signature, signature.shapes[0].byte_size)
+    }
+}
+ShortPolicy satisfies |calling|::CallingPolicy {
+    machine plan(
+        signature: |calling|::BoundarySignature
+    ) -> |calling|::BoundaryPlanResult {
+        plan_word(signature, 4)
+    }
+}
+DenyPolicy satisfies |calling|::CallingPolicy {
+    machine plan(
+        signature: |calling|::BoundarySignature
+    ) -> |calling|::BoundaryPlanResult {
+        |calling|::BoundaryPlanResult::Rejected {
+            reason: |calling|::CallingPolicyRejection { reason: "policy denied" as + |calling|::Utf8 }
+        }
+    }
+}
+
+machine invoke_fixture<const Policy: |calling|::CallingPolicy>(
+    profile: u8,
+    cells: u64
+) -> |execution|::Outcome
+    crashes? Trap
+{
+    mutable value: |calling|::BoundarySignature;
+    value.shape_count = 1;
+    value.has_result = true;
+    value.shapes[0] = |calling|::ValueShape {
+        class: |calling|::ValueClass::Integer,
+        byte_size: 8,
+        alignment: 8
+    };
+    let invocation: |execution|::Invocation = |execution|::Invocation {
+        profile: profile,
+        signature_profile: |targets|::PROFILE_MACOS_ARM64,
+        structural_result: true,
+        structural_count: 1,
+        target: |targets|::target_macos_arm64(),
+        ..
+    };
+    mutable account: |execution|::Custody = |execution|::Custody { cells: cells, bytes: 13 };
+    mutable shapes: [|graph|::BoundaryValueShape; 1];
+    shapes[0] = |graph|::BoundaryValueShape {
+        class_kind: |graph|::BV_CLASS_INTEGER,
+        byte_size: 8,
+        alignment: 8,
+        ..
+    };
+    let fields: [|graph|::BoundaryValueField; 0] = [];
+    let opaque: [u16; 0] = [];
+    mutable carriers: [|movement|::Carrier; 0];
+    mutable rows: [|telescope|::Parameter; 0];
+    mutable binders: [|callbacks|::CallbackBinderRequirement; 0];
+    mutable demands: [|callbacks|::NativeCallbackDemand; 0];
+    mutable placements: [|identity|::PlacementRef; 0];
+    mutable locations: [|abi|::ValueLocation; 1];
+    mutable registers: [|arch|::MachineRegister; 0];
+    mutable materializations: [|identity|::CallbackMatRef; 0];
+    mutable slots: [u64; 0];
+    mutable reason: [u8; 13];
+    mutable keys: [u64; 0];
+    mutable operands: [u64; 0];
+    mutable classified: [|abi|::ValueShape; 0];
+    mutable ranges: [|evaluation|::ByteInterval; 1];
+    mutable stack: [|evaluation|::ByteInterval; 1];
+
+    let prefix: |signature|::SlotEnd = |execution|::prepare(
+        invocation,
+        @value,
+        @shapes[..],
+        @fields[..],
+        @mutable rows[..],
+        @mutable binders[..],
+        @mutable demands[..],
+        @mutable slots[..],
+        @mutable keys[..],
+        @mutable operands[..]
+    );
+    let result: |execution|::Outcome = match prefix.valid {
+        false -> |execution|::Outcome::InvalidSignature,
+        true -> {
+            let returned: |calling|::BoundaryPlanResult = Policy::plan(value);
+            |execution|::complete(
+                prefix,
+                returned,
+                invocation,
+                @value,
+                @mutable account,
+                @shapes[..],
+                @fields[..],
+                @opaque[..],
+                @mutable carriers[..],
+                @rows[..],
+                @binders[..],
+                @demands[..],
+                @mutable placements[..],
+                @mutable locations[..],
+                @mutable registers[..],
+                @mutable materializations[..],
+                @mutable slots[..],
+                @mutable reason[..],
+                @mutable keys[..],
+                @mutable operands[..],
+                @mutable classified[..],
+                @mutable ranges[..],
+                @mutable stack[..]
+            )
+        }
+    };
+    match result {
+        |execution|::Outcome::Accepted { application,.. } -> {
+            check(application.entry.call.result.shape.byte_size == 8 && application.entry.call.loc_count == 1 && locations[0].register.index == 0
+                && locations[0].register.wire_class == |arch|::REG_CLASS_AARCH64_X && account.cells == 0);
+        },
+        |execution|::Outcome::Rejected { reason_length } -> {
+            check(reason_length == 13 && |slice_ops|::bytes_equal(@reason[..], "policy denied") && account.bytes == 0);
+        },
+        |execution|::Outcome::InvalidPlan { application } -> {
+            check(application.error != 0);
+        },
+        |execution|::Outcome::InvalidResult -> {
+            crash Trap;
+        },
+        |execution|::Outcome::ReasonSpace -> {
+            crash Trap;
+        },
+        |execution|::Outcome::CustodyExhausted -> {
+            check(account.cells == cells);
+        },
+        |execution|::Outcome::InvalidSignature -> {
+            check(account.cells == cells);
+        }
+    };
+    result
+}
+
+public machine executes_accepted()
+    satisfies PlanTests::run
+    crashes? Trap
+{
+    check(invoke_fixture::<WordPolicy>(|targets|::PROFILE_MACOS_ARM64, |execution|::accepted_cells()) in |execution|::Outcome::Accepted);
+}
+
+public machine refuses_partial_result()
+    satisfies PlanTests::run
+    crashes? Trap
+{
+    check(invoke_fixture::<ShortPolicy>(|targets|::PROFILE_MACOS_ARM64, |execution|::accepted_cells()) in |execution|::Outcome::InvalidPlan);
+}
+
+public machine executes_rejection()
+    satisfies PlanTests::run
+    crashes? Trap
+{
+    check(invoke_fixture::<DenyPolicy>(|targets|::PROFILE_MACOS_ARM64, 3) in |execution|::Outcome::Rejected);
+}
+
+public machine refuses_wrong_target()
+    satisfies PlanTests::run
+    crashes? Trap
+{
+    check(invoke_fixture::<WordPolicy>(|targets|::PROFILE_LINUX_X64, |execution|::accepted_cells()) in |execution|::Outcome::InvalidSignature);
+}
+
+public machine refuses_custody()
+    satisfies PlanTests::run
+    crashes? Trap
+{
+    check(invoke_fixture::<WordPolicy>(|targets|::PROFILE_MACOS_ARM64, 1) in |execution|::Outcome::CustodyExhausted);
+}
+
+public machine entry_contract()
+    satisfies PlanTests::run
+    crashes? Trap
+{
+    mutable entry: |execution|::Invocation = |execution|::Invocation { missing_provider_count: 1, scalar_count: 1, .. };
+    check(|execution|::entry_error(entry) == 1);
+    entry.missing_provider_count = 0;
+    check(|execution|::entry_error(entry) == 2);
+    entry.scalar_count = 0;
+    check(|execution|::entry_error(entry) == 3);
+    entry.structural_count = 1;
+    check(|execution|::entry_error(entry) == 4);
+    entry.structural_result = true;
+    entry.signature_profile = 1;
+    check(|execution|::entry_error(entry) == 5);
+    entry.profile = 1;
+    check(|execution|::entry_error(entry) == 0);
+}
+
+public machine checked_locations()
+    satisfies PlanTests::run
+    crashes? Trap
+{
+    mutable output: |abi|::ValueLocation;
+    let last_register: |calling|::ValueLocation = |calling|::ValueLocation::Register {
+        register: |calling|::MachineRegister::RiscvX { index: 31 },
+        value_byte_offset: 4,
+        byte_size: 4
+    };
+    check(|decoding|::location(@last_register, @mutable output) && output.register.index == 31 && output.value_byte_offset == 4);
+    let unknown_register: |calling|::ValueLocation = |calling|::ValueLocation::Register {
+        register: |calling|::MachineRegister::RiscvX { index: 32 },
+        value_byte_offset: 0,
+        byte_size: 8
+    };
+    check(!|decoding|::location(@unknown_register, @mutable output));
+    let too_wide: |calling|::ValueLocation = |calling|::ValueLocation::Stack {
+        stack_byte_offset: 4294967296u64,
+        value_byte_offset: 0,
+        byte_size: 8,
+        alignment: 8
+    };
+    check(!|decoding|::location(@too_wide, @mutable output));
+    let borrowed: |calling|::ValueLocation = |calling|::ValueLocation::Indirect {
+        pointer: |calling|::IndirectPointerLocation::Stack { stack_byte_offset: 32, alignment: 8 },
+        has_copy: false,
+        copy_stack_byte_offset: 4294967296u64,
+        byte_size: 48,
+        alignment: 16
+    };
+    check(|decoding|::location(@borrowed, @mutable output) && |abi|::loc_eq(output, |abi|::loc_indirect_stack(32, 8, false, 0, 48, 16)));
+    let invalid_copy: |calling|::ValueLocation = |calling|::ValueLocation::Indirect {
+        pointer: |calling|::IndirectPointerLocation::Stack { stack_byte_offset: 32, alignment: 8 },
+        has_copy: true,
+        copy_stack_byte_offset: 4294967296u64,
+        byte_size: 48,
+        alignment: 16
+    };
+    check(!|decoding|::location(@invalid_copy, @mutable output));
+}
