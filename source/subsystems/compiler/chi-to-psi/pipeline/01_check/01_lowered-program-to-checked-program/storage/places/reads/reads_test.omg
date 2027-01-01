@@ -2165,13 +2165,86 @@ machine check_callee_effect(
     }
 }
 
+public machine test_recursive_slice_extent()
+    satisfies StorageReadsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |db|::allocate::<u32>(2u64) {
+        |db|::CreateOutcome::<u32>::Failed -> assert_read(false),
+        |db|::CreateOutcome::<u32>::Ok { buffer as initial } -> {
+            mutable rows: |db|::DynamicBuffer<u32> = move initial;
+            assert_read(|db|::push_in_place::<u32>(@mutable rows, 3u32));
+            assert_read(|db|::push_in_place::<u32>(@mutable rows, 5u32));
+            sort_rows(@mutable rows);
+            let result: @[u32] = |db|::as_slice::<u32>(@rows);
+            assert_read(result.length == 2u64 && result[0] == 7u32 && result[1] == 9u32);
+            |db|::release::<u32>(move rows);
+        }
+    };
+
+    machine sort_rows(
+        rows: @mutable |db|::DynamicBuffer<u32>
+    )
+        reaches none
+    {
+        let count: u64 = |db|::len::<u32>(rows);
+        match count < 2u64 {
+            true -> {},
+            false -> {
+                let slice: @mutable [u32] = |db|::as_mut_slice::<u32>(rows);
+                heapify(slice, count, count / 2u64);
+                extract_all(slice, count);
+            }
+        };
+    }
+
+    machine heapify(
+        slice: @mutable [u32],
+        count: u64,
+        remaining: u64
+    )
+        requires count <= slice.length
+        reaches none
+        terminates by remaining
+    {
+        match count > 0u64 && remaining > 0u64 {
+            true -> {
+                slice[0] = 7u32;
+            },
+            false -> {}
+        };
+        transition remaining == 0u64 {
+            true -> {},
+            false -> heapify(slice, count, remaining - 1u64)
+        }
+    }
+
+    machine extract_all(
+        slice: @mutable [u32],
+        count: u64
+    )
+        requires count <= slice.length
+        reaches none
+    {
+        match count >= 2u64 {
+            true -> {
+                slice[1] = 9u32;
+            },
+            false -> {}
+        };
+    }
+}
+
 public machine test_opaque_mut_slice_call_preserves_direct_view_extent_twins()
     satisfies StorageReadsTests::run
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    run_opaque_view_extent_twin(true);
-    run_opaque_view_extent_twin(false);
+    run_opaque_view_extent_twin(true, false, false);
+    run_opaque_view_extent_twin(false, false, false);
+    run_opaque_view_extent_twin(true, true, false);
+    run_opaque_view_extent_twin(true, true, true);
 
     machine append_ty(
         pool: @mutable |lp_ty|::TypePool,
@@ -2209,7 +2282,9 @@ public machine test_opaque_mut_slice_call_preserves_direct_view_extent_twins()
     // `@mutable @[u32]` (mutable ref to a slice descriptor, NOT a direct canonical view)
     // invalidates `slice.length` as well.
     machine run_opaque_view_extent_twin(
-        direct_slice_ref: bool8
+        direct_slice_ref: bool8,
+        has_body: bool8,
+        mutable_count: bool8
     )
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
@@ -2233,7 +2308,7 @@ public machine test_opaque_mut_slice_call_preserves_direct_view_extent_twins()
                             },
                             |sr_mach|::MachineStorageContextCreateOutcome::Ok { ctx as raw_ctx } -> {
                                 mutable ctx: |sr_mach|::MachineStorageContext = move raw_ctx;
-                                run_body(direct_slice_ref, @mutable program, @mutable work_arena, @mutable ctx);
+                                run_body(direct_slice_ref, has_body, mutable_count, @mutable program, @mutable work_arena, @mutable ctx);
                                 |sr_mach|::machine_storage_context_release(move ctx);
                                 |sa|::symbolic_arena_release(move work_arena);
                                 |lp_ir|::lowered_program_release(move program);
@@ -2247,6 +2322,8 @@ public machine test_opaque_mut_slice_call_preserves_direct_view_extent_twins()
 
     machine run_body(
         direct_slice_ref: bool8,
+        has_body: bool8,
+        mutable_count: bool8,
         program: @mutable |lp_ir|::LoweredProgram,
         work_arena: @mutable |sa|::SymbolicPropArena,
         ctx: @mutable |sr_mach|::MachineStorageContext
@@ -2267,10 +2344,15 @@ public machine test_opaque_mut_slice_call_preserves_direct_view_extent_twins()
 
         let local_rec: u32 = |lp_ir|::append_local(program, 1u32, mut_rec_ty, false, true);
         let local_slice: u32 = |lp_ir|::append_local(program, 2u32, opaque_arg_ty, false, false);
+        let local_count: u32 = |lp_ir|::append_local(program, 3u32, |lp_ty|::TYPE_U64, false, mutable_count);
 
         let b0: u32 = |lp_ir|::append_block(program);
         |lp_ir|::begin_block_insts(program, b0);
         let rec_p: u32 = |lp_ir|::append_inst(program, b0, |lp_ir|::OP_PARAM, mut_rec_ty, local_rec, 0u32, 0u64);
+        let len_start: u32 = program.arg_count;
+        assert_read(|lp_ir|::append_arg(program, rec_p));
+        let count: u32 = |lp_ir|::append_inst(program, b0, |lp_ir|::OP_CALL, |lp_ty|::TYPE_U64, 98u32, len_start, 1u64);
+        _ = |lp_ir|::append_inst(program, b0, |lp_ir|::OP_STORE_LOCAL, |lp_ty|::TYPE_U64, local_count, count, 0u64);
         let arg0_start: u32 = program.arg_count;
         assert_read(|lp_ir|::append_arg(program, rec_p));
         // Opaque call returning `@mutable [u32]` (positive twin) or `@mutable @[u32]` (negative twin).
@@ -2279,7 +2361,7 @@ public machine test_opaque_mut_slice_call_preserves_direct_view_extent_twins()
         let loaded_ref: u32 = |lp_ir|::append_inst(program, b0, |lp_ir|::OP_LOAD_LOCAL, opaque_arg_ty, local_slice, 0u32, 0u64);
         let arg1_start: u32 = program.arg_count;
         assert_read(|lp_ir|::append_arg(program, loaded_ref));
-        // Mutating call on the opaque reference (mirrors `heapify(slice, count)`).
+        // The reference has opaque provenance even when the mutating callee has a body.
         _ = |lp_ir|::append_inst(program, b0, |lp_ir|::OP_CALL, |lp_ty|::TYPE_UNIT, 100u32, arg1_start, 1u64);
         |lp_ir|::set_block_terminator(program, b0, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
         _ = |lp_ir|::append_machine(
@@ -2294,11 +2376,41 @@ public machine test_opaque_mut_slice_call_preserves_direct_view_extent_twins()
                 block_start: 0u32,
                 block_count: 1u32,
                 local_start: 0u32,
-                local_count: 2u32,
+                local_count: 3u32,
                 assembly_verbatim: false
             }
         );
 
+        match has_body {
+            true -> {
+                let parameter: u32 = |lp_ir|::append_local(program, 4u32, mut_slice_ty, true, false);
+                let body: u32 = |lp_ir|::append_block(program);
+                |lp_ir|::begin_block_insts(program, body);
+                let view: u32 = |lp_ir|::append_inst(program, body, |lp_ir|::OP_PARAM, mut_slice_ty, parameter, 0u32, 0u64);
+                let zero: u32 = |lp_ir|::append_inst(program, body, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, 0u64);
+                let value: u32 = |lp_ir|::append_inst(program, body, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U32, 0u32, 0u32, 7u64);
+                _ = |lp_ir|::append_inst(program, body, |lp_ir|::OP_INDEX_WRITE, |lp_ty|::TYPE_UNIT, view, zero, value as u64);
+                |lp_ir|::set_block_terminator(program, body, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+                _ = |lp_ir|::append_machine(
+                    program,
+                    |lp_ir|::LoweredMachine {
+                        sym_id: 100u32,
+                        spec_id: 100u32,
+                        param_start: 3u32,
+                        param_count: 1u32,
+                        return_type: |lp_ty|::TYPE_UNIT,
+                        entry_block: body,
+                        block_start: 1u32,
+                        block_count: 1u32,
+                        local_start: 3u32,
+                        local_count: 1u32,
+                        assembly_verbatim: false
+                    }
+                );
+            },
+            false -> {}
+        };
+        let count_place: u32 = |lp_bind|::place_table_intern_root(@mutable program.wave_tables.places, local_count);
         let p_rec: u32 = |lp_bind|::place_table_intern_root(@mutable program.wave_tables.places, local_rec);
         let p_slice: u32 = |lp_bind|::place_table_intern_root(@mutable program.wave_tables.places, local_slice);
         let u64_ity: u32 = |sb_terms|::int_id(work_arena, |sb_terms|::unsigned(64u16));
@@ -2338,11 +2450,20 @@ public machine test_opaque_mut_slice_call_preserves_direct_view_extent_twins()
         let prop_ext_gt0: u32 = |sb_terms|::relation(work_arena, |sa|::PROP_NODE_LESS_THAN, lit0_64, ext_term);
         let prop_elem0_gt0: u32 = |sb_terms|::relation(work_arena, |sa|::PROP_NODE_LESS_THAN, lit0_32, elem0_term);
         let prop_rec_f0_gt0: u32 = |sb_terms|::relation(work_arena, |sa|::PROP_NODE_LESS_THAN, lit0_64, rec_f0_term);
+        let count_term: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+            work_arena,
+            |st|::SCALAR_KIND_INTEGER_FIELD,
+            |st|::PLACE_VERSION_CURRENT,
+            0u8,
+            count_place as u64,
+            u64_ity,
+            @empty_segs[..]
+        );
+        let bound: u32 = |sb_terms|::relation(work_arena, |sa|::PROP_NODE_LESS_OR_EQUAL, count_term, ext_term);
 
         let wave_span: |sym_tables|::MachineWaveSpan = |sym_tables|::MachineWaveSpan { machine_id: 1u32, .. };
         assert_read(|sr_mach|::machine_storage_context_build(@$program, 0u64, wave_span, work_arena, ctx));
-        // Point after `OP_STORE_LOCAL(local_slice, opaque_ref)` (pos 3) to block end (after mutating call).
-        let after_bind_pt: |sr_flow|::Point = |sr_flow|::point(b0, 3u64);
+        let after_bind_pt: |sr_flow|::Point = |sr_flow|::point(b0, 5u64);
         let end_pt: |sr_flow|::Point = |sr_mach|::block_end_point(@$program, @$ctx, 1u32);
 
         let ext_ok: bool8 = |sr_mach|::prop_storage_unchanged_at(@$program, @$work_arena, ctx, prop_ext_gt0, after_bind_pt, end_pt);
@@ -2352,6 +2473,8 @@ public machine test_opaque_mut_slice_call_preserves_direct_view_extent_twins()
         // Element reads and arbitrary struct fields MUST be invalidated in both twins.
         assert_read(!elem0_ok);
         assert_read(!rec_f0_ok);
+        let bound_preserved: bool8 = |sr_mach|::prop_storage_unchanged_at(@$program, @$work_arena, ctx, bound, after_bind_pt, end_pt);
+        assert_read(bound_preserved == (direct_slice_ref && !mutable_count));
         match direct_slice_ref {
             true -> assert_read(ext_ok),
             false -> assert_read(!ext_ok)

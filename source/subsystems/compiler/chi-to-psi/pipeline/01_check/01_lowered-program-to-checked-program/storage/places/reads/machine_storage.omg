@@ -5161,9 +5161,13 @@ machine collect_current_watched_backings(
     }
 }
 
-machine all_watched_are_direct_view_extents(
+// A comparison can watch both a view extent and a copied count. Element
+// writes through an opaque view cannot reach an immutable integer local.
+// The ordinary store log still checks both operands for explicit writes.
+machine view_element_writes_preserve_watches(
     journal: @|s_log|::StoreLog,
     watched: @[|s_log|::BackingSpan],
+    locals: @[|lp_ir|::LoweredLocal],
     cursor: u64
 ) -> bool8
     requires cursor <= watched.length
@@ -5175,13 +5179,21 @@ machine all_watched_are_direct_view_extents(
         true -> {
             let backing: |s_log|::BackingSpan = watched[cursor];
             let seg_idx: u64 = backing.place.seg_start as u64;
-            backing.alt_len == 0u32 && backing.place.seg_len == 1u32 && seg_idx < segments.length && segments[seg_idx].kind == |s_log|::LOG_SEG_EXTENT
+            let root: u64 = backing.place.root_place;
+            match {
+                backing.alt_len != 0u32 -> false,
+                backing.place.seg_len == 0u32 && root > 0u64 && root <= locals.length -> {
+                    let local: |lp_ir|::LoweredLocal = locals[root - 1u64];
+                    !local.is_mutable && local.type_id >= |lp_ty|::TYPE_U8 && local.type_id <= |lp_ty|::TYPE_I64
+                },
+                _ -> backing.place.seg_len == 1u32 && seg_idx < segments.length && segments[seg_idx].kind == |s_log|::LOG_SEG_EXTENT
+            }
         },
         false -> false
     };
     transition {
         cursor == watched.length -> watched.length > 0u64,
-        ok_here && cursor < watched.length -> all_watched_are_direct_view_extents(journal, watched, cursor + 1u64),
+        ok_here && cursor < watched.length -> view_element_writes_preserve_watches(journal, watched, locals, cursor + 1u64),
         _ -> false
     }
 }
@@ -5418,15 +5430,16 @@ public machine prop_storage_unchanged_at(
                 @mutable ctx.scratch_watched,
                 @mutable ctx.scratch_work
             );
-            let only_direct_extents: bool8 = extracted && all_watched_are_direct_view_extents(
+            let view_safe: bool8 = extracted && ctx.has_unknown_write && view_element_writes_preserve_watches(
                 @ctx.store_log,
                 |db|::as_slice::<|s_log|::BackingSpan>(@ctx.scratch_watched),
+                |lp_ir|::locals_slice(program),
                 0u64
             );
             let unchanged: bool8 = match {
                 !extracted -> false,
                 ctx.scratch_watched.length == 0u64 -> true,
-                unknown_write_between(ctx, from_point, to_point, only_direct_extents) -> false,
+                unknown_write_between(ctx, from_point, to_point, view_safe) -> false,
                 _ -> {
                     let graph: |sr_flow|::Graph = |sr_flow|::Graph { program: program, cfg: @ctx.cfg };
                     |sr_obs|::payloads_unchanged_at(@graph, @ctx.store_log, |db|::as_slice::<|s_log|::BackingSpan>(@ctx.scratch_watched), from_point, to_point)
@@ -5462,9 +5475,12 @@ public machine prop_is_write_invariant_in_machine(
                 @mutable ctx.scratch_watched,
                 @mutable ctx.scratch_work
             );
-            let only_direct_extents: bool8 = extracted && all_watched_are_direct_view_extents(
+            // Without local metadata, only direct extents qualify here.
+            let no_locals: [|lp_ir|::LoweredLocal; 0] = [];
+            let only_direct_extents: bool8 = extracted && ctx.has_unknown_write && view_element_writes_preserve_watches(
                 @ctx.store_log,
                 |db|::as_slice::<|s_log|::BackingSpan>(@ctx.scratch_watched),
+                @no_locals[..],
                 0u64
             );
             let invariant: bool8 = match {
