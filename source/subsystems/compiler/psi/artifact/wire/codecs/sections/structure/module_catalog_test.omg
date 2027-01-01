@@ -811,6 +811,24 @@ public machine test_portable_entry_links()
     }
 }
 
+public machine test_shared_utf8_identity_prefix()
+    satisfies ModuleCatalogTests::run
+    crashes? Trap
+{
+    // The shared byte is only half of a scalar. No package directory.
+    mutable slots: [|prefix|::IdentitySlot; 2];
+    slots[0] = |prefix|::IdentitySlot { start: 0, end: 2 };
+    slots[1] = |prefix|::IdentitySlot { start: 2, end: 4 };
+    mutable bytes: [u8; 20];
+    let written: |codec_bytes|::WriteResult = |prefix|::write_identity_table(@mutable bytes[..], "\xc3\xa9\xc3\xaa", @slots[..]);
+    |support|::require_true(written.ok && written.next_pos == 19);
+    |support|::require_true(|slice|::bytes_equal(@bytes[..19], "\x03\0\0\0\0\0\0\0\x02\0\0\0\xc3\xa9\x01\0\x20\0\xaa"));
+    |support|::require_true(|owners|::restore(@mutable bytes[..], 19) == 20);
+    |support|::require_true(|slice|::bytes_equal(@bytes[..], "\x03\0\0\0\0\0\0\0\x02\0\0\0\xc3\xa9\x02\0\0\0\xc3\xaa"));
+    // Expanded bytes also spell the same two rows with no sharing.
+    |support|::require_true(|owners|::restore(@mutable bytes[..], 20) == 0);
+}
+
 public machine test_nested_package_handles()
     satisfies ModuleCatalogTests::run
     crashes? Trap
