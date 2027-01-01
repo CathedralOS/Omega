@@ -40,6 +40,7 @@ pub struct SideTableAdmittedProductPolicy {
     pub grants: Vec<SideTableAuthoredRootGrant>, // Admitted boundary acceptance root grants.
     pub declarations: SideTableAdmittedProductDeclarations, // Admitted service audits and deferred descriptions.
     pub exclusions: Vec<SideTableAuthoredBehaviorExclusion>, // Admitted service and enum behavior exclusions.
+    pub wire_protocol_report: Option<super::declarations::wire_compatibility::WireProtocolReport>, // Post-Stage 06 deterministic `04_wire_protocols.txt` report.
 }
 
 /// Admits declarations, root grants, opaque representations, native bindings,
@@ -82,9 +83,6 @@ pub(in super::super) fn admit_product_policy_from_side_tables(
         root_package,
         request.declared,
         request.executed,
-    )?;
-    super::declarations::wire_compatibility::enforce_wire_compatibility_demands(
-        &declarations.wire_compatibility,
     )?;
     let representations = collect_opaque_representations_from_side_tables(
         syntax,
@@ -257,6 +255,7 @@ pub(in super::super) fn admit_product_policy_from_side_tables(
         grants,
         declarations,
         exclusions,
+        wire_protocol_report: None,
     })
 }
 

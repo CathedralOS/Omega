@@ -2,6 +2,7 @@
 // Mirrors `source-rust/subsystems/compiler/build/planning/product/{checked,product}.rs` 1:1.
 
 use {backend_target}/target_profile.omg as catalog;
+use wire_compatibility.omg as wire_compat;
 
 public const CHECKED_OK: u8 = 0u8;
 public const CHECKED_ERR_INVALID_REQUESTED_SUBSET: u8 = 1u8;
@@ -675,6 +676,34 @@ public machine check_wire_compatibility(
             }
     };
     outcome
+}
+
+public machine evaluate_wire_compatibility_demand(
+    demand: WireCompatibilityDemand,
+    local_fields: @[|wire_compat|::WireSchemaField],
+    local_retired: @[u64],
+    peer_fields: @[|wire_compat|::WireSchemaField],
+    peer_retired: @[u64],
+    local_codec: |wire_compat|::WireCodecEvidence,
+    peer_codec: |wire_compat|::WireCodecEvidence,
+    migrations: @[|wire_compat|::MigrationEdge]
+) -> |wire_compat|::WireEvaluationOutcome
+    reaches none
+{
+    |wire_compat|::evaluate_wire_demand(
+        demand.edge_symbol,
+        demand.lineage_symbol,
+        demand.local_symbol,
+        demand.peer_symbol,
+        demand.demanded_facts_mask,
+        local_fields,
+        local_retired,
+        peer_fields,
+        peer_retired,
+        local_codec,
+        peer_codec,
+        migrations
+    )
 }
 
 machine repr_dup_prior(
