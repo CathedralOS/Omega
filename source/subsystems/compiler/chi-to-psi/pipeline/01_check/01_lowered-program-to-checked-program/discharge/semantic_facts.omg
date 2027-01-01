@@ -80,6 +80,40 @@ public data DischargedObligationRecord [copy] {
     proved: bool8;
 }
 
+// Canonical `FactValidityScope` tags matching `semantic_vocabulary::FactValidityScope`.
+public const SCOPE_MACHINE_ENTRY: u8 = 0u8;
+public const SCOPE_BLOCK_DOMINATED: u8 = 1u8;
+public const SCOPE_POST_OPERATION: u8 = 2u8;
+public const SCOPE_BRANCH_EDGE: u8 = 3u8;
+public const SCOPE_LOOP_INVARIANT: u8 = 4u8;
+public const SCOPE_INVALID: u8 = 255u8;
+
+// Canonical `FactSubjectIdentity` tags matching `semantic_vocabulary::FactSubjectIdentity`.
+public const SUBJECT_KIND_NONE: u8 = 0u8;
+public const SUBJECT_KIND_OPERATION_SITE: u8 = 1u8;
+public const SUBJECT_KIND_TERMINATOR_SITE: u8 = 2u8;
+public const SUBJECT_KIND_EDGE_SITE: u8 = 3u8;
+
+// Canonical `PSIOEVD\0` v3 format marker matching `obligation_evidence.rs::OPERATION_EVIDENCE_FORMAT_MARKER`.
+public const PSIOEVD_FORMAT_MARKER: u16 = 3u16;
+
+public data FactValidityScopeRow [copy] {
+    kind: u8;
+    target_id: u64;
+}
+
+public data FactSubjectCoordinate [copy] {
+    kind: u8;
+    block_id: u32;
+    primary_id: u64;
+}
+
+public data FactCoordinateClassification [copy] {
+    valid: bool8;
+    scope: FactValidityScopeRow;
+    subject: FactSubjectCoordinate;
+}
+
 public data FactClassification [copy] {
     valid: bool8;
     fact_family: u8;
@@ -367,6 +401,243 @@ public machine resolve_evidence_kind_symbolic(
 // Exhaustive 21-Kind Obligation Classification (`semantic_facts.rs::classify_obligation`)
 // ============================================================================
 
+// 1:1 port of `semantic_facts.rs::scope_for_program_point`.
+public machine scope_for_program_point(
+    point: |lp_obl|::ProgramPoint
+) -> FactValidityScopeRow
+    reaches none
+{
+    let outcome: FactValidityScopeRow = match point.kind {
+        |lp_obl|::PT_BLOCK_ENTRY -> FactValidityScopeRow { kind: SCOPE_BLOCK_DOMINATED, target_id: point.primary_id },
+        |lp_obl|::PT_AFTER_OPERATION -> FactValidityScopeRow { kind: SCOPE_POST_OPERATION, target_id: point.primary_id },
+        |lp_obl|::PT_EDGE -> FactValidityScopeRow { kind: SCOPE_BRANCH_EDGE, target_id: point.primary_id },
+        |lp_obl|::PT_BEFORE_CLEANUP -> FactValidityScopeRow { kind: SCOPE_BRANCH_EDGE, target_id: point.primary_id },
+        |lp_obl|::PT_AFTER_CLEANUP -> FactValidityScopeRow { kind: SCOPE_BRANCH_EDGE, target_id: point.primary_id },
+        _ -> FactValidityScopeRow { kind: SCOPE_INVALID, target_id: 0u64 }
+    };
+    outcome
+}
+
+// 1:1 port of `semantic_facts.rs::subject_for_program_point`.
+public machine subject_for_program_point(
+    point: |lp_obl|::ProgramPoint,
+    graph: @|kis|::SymbolicGraphDom
+) -> FactSubjectCoordinate
+    reaches none
+{
+    let outcome: FactSubjectCoordinate = match point.kind {
+        |lp_obl|::PT_BLOCK_ENTRY ->
+            FactSubjectCoordinate {
+                kind: SUBJECT_KIND_TERMINATOR_SITE,
+                block_id: (point.primary_id & 4294967295u64) as u32,
+                primary_id: point.primary_id
+            },
+        |lp_obl|::PT_AFTER_OPERATION -> {
+            let loc: |kis|::LocatedPoint = |kis|::graph_locate_point(graph, point);
+            match loc.found {
+                true -> FactSubjectCoordinate {
+                        kind: SUBJECT_KIND_OPERATION_SITE,
+                        block_id: loc.block_slot +| 1u32,
+                        primary_id: point.primary_id
+                    },
+                false -> FactSubjectCoordinate { kind: SUBJECT_KIND_NONE, block_id: 0u32, primary_id: 0u64 }
+            }
+        },
+        |lp_obl|::PT_EDGE -> FactSubjectCoordinate {
+                kind: SUBJECT_KIND_EDGE_SITE,
+                block_id: 0u32,
+                primary_id: point.primary_id
+            },
+        |lp_obl|::PT_BEFORE_CLEANUP -> FactSubjectCoordinate {
+                kind: SUBJECT_KIND_EDGE_SITE,
+                block_id: 0u32,
+                primary_id: point.primary_id
+            },
+        |lp_obl|::PT_AFTER_CLEANUP -> FactSubjectCoordinate {
+                kind: SUBJECT_KIND_EDGE_SITE,
+                block_id: 0u32,
+                primary_id: point.primary_id
+            },
+        _ -> FactSubjectCoordinate { kind: SUBJECT_KIND_NONE, block_id: 0u32, primary_id: 0u64 }
+    };
+    outcome
+}
+
+// 1:1 port of `semantic_facts.rs::classify_obligation` scope & subject coordinates.
+public machine classify_obligation_coordinates(
+    row: |lp_obl|::ObligationRow,
+    graph: @|kis|::SymbolicGraphDom
+) -> FactCoordinateClassification
+    reaches none
+{
+    let default_scope: FactValidityScopeRow = scope_for_program_point(row.created_at);
+    let default_subject: FactSubjectCoordinate = subject_for_program_point(row.created_at, graph);
+    let entry_block_u64: u64 = 1u64;
+    let outcome: FactCoordinateClassification = match row.kind {
+        |lp_obl|::OBL_PUBLISHED_GUARANTEE ->
+            FactCoordinateClassification {
+                valid: true,
+                scope: FactValidityScopeRow { kind: SCOPE_MACHINE_ENTRY, target_id: entry_block_u64 },
+                subject: FactSubjectCoordinate {
+                    kind: SUBJECT_KIND_TERMINATOR_SITE,
+                    block_id: 1u32,
+                    primary_id: entry_block_u64
+                }
+            },
+        |lp_obl|::OBL_WELL_FOUNDEDNESS ->
+            FactCoordinateClassification {
+                valid: true,
+                scope: FactValidityScopeRow { kind: SCOPE_LOOP_INVARIANT, target_id: row.primary_id },
+                subject: FactSubjectCoordinate {
+                    kind: SUBJECT_KIND_TERMINATOR_SITE,
+                    block_id: 1u32,
+                    primary_id: entry_block_u64
+                }
+            },
+        |lp_obl|::OBL_RANK_COMPARISON ->
+            FactCoordinateClassification {
+                valid: row.primary_id > 0u64,
+                scope: FactValidityScopeRow { kind: SCOPE_BRANCH_EDGE, target_id: row.primary_id },
+                subject: FactSubjectCoordinate {
+                    kind: SUBJECT_KIND_EDGE_SITE,
+                    block_id: 0u32,
+                    primary_id: row.primary_id
+                }
+            },
+        |lp_obl|::OBL_DATA_DOMAIN ->
+            FactCoordinateClassification {
+                valid: row.primary_id > 0u64,
+                scope: FactValidityScopeRow { kind: SCOPE_BRANCH_EDGE, target_id: row.primary_id },
+                subject: FactSubjectCoordinate {
+                    kind: SUBJECT_KIND_EDGE_SITE,
+                    block_id: 0u32,
+                    primary_id: row.primary_id
+                }
+            },
+        |lp_obl|::OBL_NORMAL_GUARANTEE ->
+            FactCoordinateClassification {
+                valid: row.primary_id > 0u64,
+                scope: FactValidityScopeRow { kind: SCOPE_BRANCH_EDGE, target_id: row.primary_id },
+                subject: FactSubjectCoordinate {
+                    kind: SUBJECT_KIND_EDGE_SITE,
+                    block_id: 0u32,
+                    primary_id: row.primary_id
+                }
+            },
+        |lp_obl|::OBL_INTEGER_WIDTH_POSITIVE ->
+            FactCoordinateClassification {
+                valid: row.primary_id > 0u64,
+                scope: FactValidityScopeRow { kind: SCOPE_MACHINE_ENTRY, target_id: entry_block_u64 },
+                subject: FactSubjectCoordinate {
+                    kind: SUBJECT_KIND_TERMINATOR_SITE,
+                    block_id: 1u32,
+                    primary_id: row.primary_id
+                }
+            },
+        |lp_obl|::OBL_THEOREM_REQUIREMENT ->
+            FactCoordinateClassification {
+                valid: row.primary_id > 0u64,
+                scope: FactValidityScopeRow { kind: SCOPE_MACHINE_ENTRY, target_id: entry_block_u64 },
+                subject: FactSubjectCoordinate {
+                    kind: SUBJECT_KIND_TERMINATOR_SITE,
+                    block_id: 1u32,
+                    primary_id: row.primary_id
+                }
+            },
+        |lp_obl|::OBL_CLAIM ->
+            FactCoordinateClassification {
+                valid: default_scope.kind != SCOPE_INVALID && default_subject.kind != SUBJECT_KIND_NONE,
+                scope: default_scope,
+                subject: default_subject
+            },
+        |lp_obl|::OBL_LOAN ->
+            FactCoordinateClassification {
+                valid: default_scope.kind != SCOPE_INVALID && default_subject.kind != SUBJECT_KIND_NONE,
+                scope: default_scope,
+                subject: default_subject
+            },
+        |lp_obl|::OBL_RESTORATION_WINDOW ->
+            FactCoordinateClassification {
+                valid: default_scope.kind != SCOPE_INVALID && default_subject.kind != SUBJECT_KIND_NONE,
+                scope: default_scope,
+                subject: default_subject
+            },
+        |lp_obl|::OBL_DOMAIN_DEBT ->
+            FactCoordinateClassification {
+                valid: default_scope.kind != SCOPE_INVALID && default_subject.kind != SUBJECT_KIND_NONE,
+                scope: default_scope,
+                subject: default_subject
+            },
+        |lp_obl|::OBL_ESTABLISHMENT_DEBT ->
+            FactCoordinateClassification {
+                valid: default_scope.kind != SCOPE_INVALID && default_subject.kind != SUBJECT_KIND_NONE,
+                scope: default_scope,
+                subject: default_subject
+            },
+        |lp_obl|::OBL_EXECUTABLE_MEMBERSHIP ->
+            FactCoordinateClassification {
+                valid: default_scope.kind != SCOPE_INVALID && default_subject.kind != SUBJECT_KIND_NONE,
+                scope: default_scope,
+                subject: default_subject
+            },
+        |lp_obl|::OBL_IRREFUTABLE_CASE ->
+            FactCoordinateClassification {
+                valid: default_scope.kind != SCOPE_INVALID && default_subject.kind != SUBJECT_KIND_NONE,
+                scope: default_scope,
+                subject: default_subject
+            },
+        |lp_obl|::OBL_RECORD_INDEX_COMPATIBILITY ->
+            FactCoordinateClassification {
+                valid: default_scope.kind != SCOPE_INVALID && default_subject.kind != SUBJECT_KIND_NONE,
+                scope: default_scope,
+                subject: default_subject
+            },
+        |lp_obl|::OBL_OPERATION_SAFETY ->
+            FactCoordinateClassification {
+                valid: default_scope.kind != SCOPE_INVALID && default_subject.kind != SUBJECT_KIND_NONE,
+                scope: default_scope,
+                subject: default_subject
+            },
+        |lp_obl|::OBL_CALL_REQUIREMENT ->
+            FactCoordinateClassification {
+                valid: default_scope.kind != SCOPE_INVALID && default_subject.kind != SUBJECT_KIND_NONE,
+                scope: default_scope,
+                subject: default_subject
+            },
+        |lp_obl|::OBL_COLLECTION_REQUIREMENT ->
+            FactCoordinateClassification {
+                valid: default_scope.kind != SCOPE_INVALID && default_subject.kind != SUBJECT_KIND_NONE,
+                scope: default_scope,
+                subject: default_subject
+            },
+        |lp_obl|::OBL_ASSEMBLY_INSTRUCTION_CONTRACT ->
+            FactCoordinateClassification {
+                valid: default_scope.kind != SCOPE_INVALID && default_subject.kind != SUBJECT_KIND_NONE,
+                scope: default_scope,
+                subject: default_subject
+            },
+        |lp_obl|::OBL_ARRIVAL_INVARIANT ->
+            FactCoordinateClassification {
+                valid: default_scope.kind != SCOPE_INVALID && default_subject.kind != SUBJECT_KIND_NONE,
+                scope: default_scope,
+                subject: default_subject
+            },
+        |lp_obl|::OBL_CRASH_COVERAGE ->
+            FactCoordinateClassification {
+                valid: default_scope.kind != SCOPE_INVALID && default_subject.kind != SUBJECT_KIND_NONE,
+                scope: default_scope,
+                subject: default_subject
+            },
+        _ ->
+            FactCoordinateClassification {
+                valid: false,
+                scope: FactValidityScopeRow { kind: SCOPE_INVALID, target_id: 0u64 },
+                subject: FactSubjectCoordinate { kind: SUBJECT_KIND_NONE, block_id: 0u32, primary_id: 0u64 }
+            }
+    };
+    outcome
+}
+
 public machine classify_obligation_fact(
     row: |lp_obl|::ObligationRow,
     discharged_kind: u8,
@@ -618,7 +889,8 @@ public machine extract_machine_facts(
                                 },
                             false -> {
                                 let cls: FactClassification = classify_obligation_fact(rec.row, rec.discharged_kind, rec.has_seal, graph);
-                                match !cls.valid {
+                                let coords: FactCoordinateClassification = classify_obligation_coordinates(rec.row, graph);
+                                match !cls.valid || !coords.valid {
                                     true ->
                                         match |dynamic_buffer|::push_in_place::<|cfacts|::UnresolvedCheckedFact>(
                                                 @mutable out.unresolved,
@@ -2618,61 +2890,61 @@ public machine project_machine_slot_hints(
 // Pre-encoded Canonical Stage 06 Evidence Seal Payload Emission (`P6SL` v1)
 // ============================================================================
 
-public const CANONICAL_SEAL_PAYLOAD_LEN: u64 = 56u64;
-public const CANONICAL_SEAL_VERSION: u8 = 1u8;
+public const CANONICAL_SEAL_PAYLOAD_LEN: u64 = 64u64;
+public const CANONICAL_SEAL_VERSION: u8 = 3u8;
 
 machine store_u32_le_into_seal(
-    buf: @mutable [u8; 56],
+    buf: @mutable [u8; 64],
     offset: u64,
-    word: u32
+    value: u32
 )
-    requires offset <= 52u64
+    requires offset <= 60u64
     reaches none
 {
-    buf[offset] = (word & 255u32) as u8;
-    buf[offset + 1u64] = ((word >> 8u32) & 255u32) as u8;
-    buf[offset + 2u64] = ((word >> 16u32) & 255u32) as u8;
-    buf[offset + 3u64] = ((word >> 24u32) & 255u32) as u8;
+    buf[offset] = (value & 255u32) as u8;
+    buf[offset + 1u64] = ((value >> 8u32) & 255u32) as u8;
+    buf[offset + 2u64] = ((value >> 16u32) & 255u32) as u8;
+    buf[offset + 3u64] = ((value >> 24u32) & 255u32) as u8;
 }
 
 machine copy_fp32_into_seal(
-    buf: @mutable [u8; 56],
+    buf: @mutable [u8; 64],
     fp: [u8; 32]
 )
     reaches none
 {
-    buf[24u64] = fp[0u64];
-    buf[25u64] = fp[1u64];
-    buf[26u64] = fp[2u64];
-    buf[27u64] = fp[3u64];
-    buf[28u64] = fp[4u64];
-    buf[29u64] = fp[5u64];
-    buf[30u64] = fp[6u64];
-    buf[31u64] = fp[7u64];
-    buf[32u64] = fp[8u64];
-    buf[33u64] = fp[9u64];
-    buf[34u64] = fp[10u64];
-    buf[35u64] = fp[11u64];
-    buf[36u64] = fp[12u64];
-    buf[37u64] = fp[13u64];
-    buf[38u64] = fp[14u64];
-    buf[39u64] = fp[15u64];
-    buf[40u64] = fp[16u64];
-    buf[41u64] = fp[17u64];
-    buf[42u64] = fp[18u64];
-    buf[43u64] = fp[19u64];
-    buf[44u64] = fp[20u64];
-    buf[45u64] = fp[21u64];
-    buf[46u64] = fp[22u64];
-    buf[47u64] = fp[23u64];
-    buf[48u64] = fp[24u64];
-    buf[49u64] = fp[25u64];
-    buf[50u64] = fp[26u64];
-    buf[51u64] = fp[27u64];
-    buf[52u64] = fp[28u64];
-    buf[53u64] = fp[29u64];
-    buf[54u64] = fp[30u64];
-    buf[55u64] = fp[31u64];
+    buf[32u64] = fp[0u64];
+    buf[33u64] = fp[1u64];
+    buf[34u64] = fp[2u64];
+    buf[35u64] = fp[3u64];
+    buf[36u64] = fp[4u64];
+    buf[37u64] = fp[5u64];
+    buf[38u64] = fp[6u64];
+    buf[39u64] = fp[7u64];
+    buf[40u64] = fp[8u64];
+    buf[41u64] = fp[9u64];
+    buf[42u64] = fp[10u64];
+    buf[43u64] = fp[11u64];
+    buf[44u64] = fp[12u64];
+    buf[45u64] = fp[13u64];
+    buf[46u64] = fp[14u64];
+    buf[47u64] = fp[15u64];
+    buf[48u64] = fp[16u64];
+    buf[49u64] = fp[17u64];
+    buf[50u64] = fp[18u64];
+    buf[51u64] = fp[19u64];
+    buf[52u64] = fp[20u64];
+    buf[53u64] = fp[21u64];
+    buf[54u64] = fp[22u64];
+    buf[55u64] = fp[23u64];
+    buf[56u64] = fp[24u64];
+    buf[57u64] = fp[25u64];
+    buf[58u64] = fp[26u64];
+    buf[59u64] = fp[27u64];
+    buf[60u64] = fp[28u64];
+    buf[61u64] = fp[29u64];
+    buf[62u64] = fp[30u64];
+    buf[63u64] = fp[31u64];
 }
 
 public machine classify_seal_kind(
@@ -2691,29 +2963,81 @@ public machine classify_seal_kind(
     }
 }
 
+// Canonical 64-byte `PSIOEVD\0` v3 operation-evidence seal payload
+// matching `obligation_evidence.rs` (`OPERATION_EVIDENCE_FORMAT_MARKER = 3`).
 public machine encode_canonical_seal_payload(
     machine_id: u32,
     rec: DischargedObligationRecord,
     ev: EvidenceResolution
-) -> [u8; 56]
+) -> [u8; 64]
     reaches none
 {
-    mutable payload: [u8; 56];
-    // Magic "P6SL" + version + obligation_kind + discharged_kind + evidence_kind
+    mutable payload: [u8; 64];
+    // Magic "PSIOEVD\0" (8 bytes)
     payload[0u64] = 80u8;
-    payload[1u64] = 54u8;
-    payload[2u64] = 83u8;
-    payload[3u64] = 76u8;
-    payload[4u64] = CANONICAL_SEAL_VERSION;
-    payload[5u64] = rec.row.kind;
-    payload[6u64] = rec.discharged_kind;
-    payload[7u64] = ev.evidence_kind;
-    store_u32_le_into_seal(@mutable payload, 8u64, machine_id);
-    store_u32_le_into_seal(@mutable payload, 12u64, rec.obligation_id);
-    store_u32_le_into_seal(@mutable payload, 16u64, rec.goal_prop_id);
-    store_u32_le_into_seal(@mutable payload, 20u64, rec.proof_root_id);
+    payload[1u64] = 83u8;
+    payload[2u64] = 73u8;
+    payload[3u64] = 79u8;
+    payload[4u64] = 69u8;
+    payload[5u64] = 86u8;
+    payload[6u64] = 68u8;
+    payload[7u64] = 0u8;
+    // Format marker = 3u16 LE (`OPERATION_EVIDENCE_FORMAT_MARKER`)
+    payload[8u64] = (PSIOEVD_FORMAT_MARKER & 255u16) as u8;
+    payload[9u64] = ((PSIOEVD_FORMAT_MARKER >> 8u16) & 255u16) as u8;
+    // Obligation / discharge / evidence / seal kind tags + reserved u16
+    payload[10u64] = rec.row.kind;
+    payload[11u64] = rec.discharged_kind;
+    payload[12u64] = ev.evidence_kind;
+    payload[13u64] = classify_seal_kind(rec, ev);
+    payload[14u64] = 0u8;
+    payload[15u64] = 0u8;
+    store_u32_le_into_seal(@mutable payload, 16u64, machine_id);
+    store_u32_le_into_seal(@mutable payload, 20u64, rec.obligation_id);
+    store_u32_le_into_seal(@mutable payload, 24u64, rec.goal_prop_id);
+    store_u32_le_into_seal(@mutable payload, 28u64, rec.proof_root_id);
     copy_fp32_into_seal(@mutable payload, ev.fingerprint);
     payload
+}
+
+public machine verify_psioevd_v3_seal_payload(
+    payload: @[u8],
+    expected_machine_id: u32,
+    expected_obligation_id: u32
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match payload.length != 64u64 {
+        true -> false,
+        false -> {
+            let magic_ok: bool8 = payload[0u64] == 80u8 && payload[1u64] == 83u8 && payload[2u64] == 73u8 && payload[3u64] == 79u8 && payload[4u64] == 69u8
+                && payload[5u64] == 86u8 && payload[6u64] == 68u8 && payload[7u64] == 0u8;
+            let ver_ok: bool8 = payload[8u64] == 3u8 && payload[9u64] == 0u8;
+            let mid: u32 = (payload[16u64] as u32) | ((payload[17u64] as u32) << 8u32) | ((payload[18u64] as u32) << 16u32) | ((payload[19u64] as u32) << 24u32);
+            let oid: u32 = (payload[20u64] as u32) | ((payload[21u64] as u32) << 8u32) | ((payload[22u64] as u32) << 16u32) | ((payload[23u64] as u32) << 24u32);
+            magic_ok && ver_ok && mid == expected_machine_id && oid == expected_obligation_id && has_nonzero_tail(payload, 32u64)
+        }
+    };
+    outcome
+
+    machine has_nonzero_tail(
+        bytes: @[u8],
+        cursor: u64
+    ) -> bool8
+        requires bytes.length == 64u64 && cursor <= 64u64
+        terminates by 64u64 - cursor
+        reaches none
+    {
+        let nz: bool8 = match cursor >= 64u64 {
+            true -> false,
+            false ->
+                match bytes[cursor] != 0u8 {
+                    true -> true,
+                    false -> has_nonzero_tail(bytes, cursor + 1u64)
+                }
+        };
+        nz
+    }
 }
 
 public machine emit_discharged_evidence_seal(
@@ -2729,7 +3053,7 @@ public machine emit_discharged_evidence_seal(
     let outcome: bool8 = match !needs_seal {
         true -> true,
         false -> {
-            let payload: [u8; 56] = encode_canonical_seal_payload(machine_id, rec, ev);
+            let payload: [u8; 64] = encode_canonical_seal_payload(machine_id, rec, ev);
             let seal_kind: u8 = classify_seal_kind(rec, ev);
             |cfacts|::evidence_seal_list_push(out_seals, machine_id, rec.obligation_id, seal_kind, @payload[..])
         }

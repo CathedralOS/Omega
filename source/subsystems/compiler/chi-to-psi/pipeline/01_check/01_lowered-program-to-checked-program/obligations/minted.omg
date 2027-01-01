@@ -46,6 +46,7 @@ public const MINTED_ERR_UNKNOWN_OPCODE: u8 = 20u8;
 public const MINTED_ERR_UNKNOWN_TERMINATOR: u8 = 21u8;
 public const MINTED_ERR_INVALID_RECORD_INDEX_EQ: u8 = 22u8;
 public const MINTED_ERR_ALLOC: u8 = 23u8;
+public const MINTED_ERR_INVALID_WIDTH_PARAM: u8 = 24u8;
 
 // Privileged register-access catalog tags carrying architectural contracts.
 public const REG_ACCESS_WRITE_CR3: u32 = 1u32;
@@ -1315,6 +1316,313 @@ machine claim_collection_requirements_step(
     outcome
 }
 
+machine count_collection_slots_step(
+    coll_rows: @[|sym_tables|::CollectionContractRow],
+    coll_start: u64,
+    cursor: u64,
+    count: u64,
+    site_block: u32,
+    site_operation: u32,
+    hits: u64
+) -> u64
+    requires cursor <= count && coll_start <= coll_rows.length && count <= coll_rows.length - coll_start
+    terminates by count - cursor
+    reaches none
+{
+    let outcome: u64 = match cursor >= count {
+        true -> hits,
+        false -> {
+            let row: |sym_tables|::CollectionContractRow = coll_rows[coll_start + cursor];
+            let next_hits: u64 = match row.site_block == site_block && row.site_operation == site_operation {
+                true -> sat_add_u64(hits, 1u64),
+                false -> hits
+            };
+            count_collection_slots_step(coll_rows, coll_start, cursor + 1u64, count, site_block, site_operation, next_hits)
+        }
+    };
+    outcome
+}
+
+machine count_view_collection_slots_step(
+    coll_rows: @[|sym_tables|::CollectionContractRow],
+    coll_start: u64,
+    cursor: u64,
+    count: u64,
+    site_block: u32,
+    site_operation: u32,
+    hits: u64
+) -> u64
+    requires cursor <= count && coll_start <= coll_rows.length && count <= coll_rows.length - coll_start
+    terminates by count - cursor
+    reaches none
+{
+    let outcome: u64 = match cursor >= count {
+        true -> hits,
+        false -> {
+            let row: |sym_tables|::CollectionContractRow = coll_rows[coll_start + cursor];
+            let next_hits: u64 = match row.site_block == site_block && row.site_operation == site_operation && !row.has_terminal_obligation {
+                true -> sat_add_u64(hits, 1u64),
+                false -> hits
+            };
+            count_view_collection_slots_step(coll_rows, coll_start, cursor + 1u64, count, site_block, site_operation, next_hits)
+        }
+    };
+    outcome
+}
+
+machine find_view_collection_slot_step(
+    coll_rows: @[|sym_tables|::CollectionContractRow],
+    coll_start: u64,
+    cursor: u64,
+    count: u64,
+    site_block: u32,
+    site_operation: u32
+) -> u64
+    requires cursor <= count && coll_start <= coll_rows.length && count <= coll_rows.length - coll_start
+    terminates by count - cursor
+    reaches none
+{
+    let outcome: u64 = match cursor >= count {
+        true -> count,
+        false -> {
+            let row: |sym_tables|::CollectionContractRow = coll_rows[coll_start + cursor];
+            match row.site_block == site_block && row.site_operation == site_operation && !row.has_terminal_obligation {
+                true -> cursor,
+                false -> find_view_collection_slot_step(coll_rows, coll_start, cursor + 1u64, count, site_block, site_operation)
+            }
+        }
+    };
+    outcome
+}
+
+// 1:1 port of `minted.rs::collection_view_contract`:
+// Claims an optional `WholeCollection` array-view contract (`has_terminal_obligation == false`)
+// on an array view formation (`OP_BORROW`), refusing duplicate attachments, point mismatches,
+// or double-claimed rows.
+machine claim_optional_collection_view_contract(
+    machine_id: u32,
+    wave_span: |sym_tables|::MachineWaveSpan,
+    tables: @|sym_tables|::WaveCheckTables,
+    scratch: @mutable MintedScratch,
+    counters: @mutable MintedCounters,
+    site_block: u32,
+    site_operation: u32,
+    point: |lp_obl|::ProgramPoint
+) -> MintedVerdict
+    reaches none
+{
+    let coll_rows: @[|sym_tables|::CollectionContractRow] = |dynamic_buffer|::as_slice::<|sym_tables|::CollectionContractRow>(@tables.collection_contracts);
+    let coll_start: u64 = wave_span.collection_start as u64;
+    let coll_len: u64 = wave_span.collection_len as u64;
+    let outcome: MintedVerdict = match coll_start <= coll_rows.length && coll_len <= coll_rows.length - coll_start {
+        false -> verdict_refused(MINTED_ERR_INVALID_MACHINE, machine_id, site_operation as u64, 0u64),
+        true -> {
+            let hit_count: u64 = count_view_collection_slots_step(coll_rows, coll_start, 0u64, coll_len, site_block, site_operation, 0u64);
+            match {
+                hit_count == 0u64 -> verdict_ok(machine_id, $counters),
+                hit_count > 1u64 -> verdict_refused(MINTED_ERR_DUPLICATE_CLAIM, machine_id, site_operation as u64, hit_count),
+                _ -> {
+                    let slot: u64 = find_view_collection_slot_step(coll_rows, coll_start, 0u64, coll_len, site_block, site_operation);
+                    match slot >= coll_len {
+                        true -> verdict_ok(machine_id, $counters),
+                        false -> {
+                            let row: |sym_tables|::CollectionContractRow = coll_rows[coll_start + slot];
+                            match program_point_eq(row.point, point) {
+                                false -> verdict_refused(MINTED_ERR_POINT_MISMATCH, machine_id, site_operation as u64, 0u64),
+                                true -> {
+                                    let claimed_slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch.claimed_collections);
+                                    match slot < claimed_slice.length {
+                                        false -> verdict_refused(MINTED_ERR_INVALID_MACHINE, machine_id, site_operation as u64, 0u64),
+                                        true ->
+                                            match claimed_slice[slot] != 0u8 {
+                                                true -> verdict_refused(MINTED_ERR_DUPLICATE_CLAIM, machine_id, site_operation as u64, 0u64),
+                                                false -> {
+                                                    claimed_slice[slot] = 1u8;
+                                                    counters.claimed_collections = sat_add_u32(counters.claimed_collections, 1u32);
+                                                    let contract_id: u64 = sat_add_u64(coll_start + slot, 1u64);
+                                                    claim_collection_requirements_step(
+                                                        machine_id,
+                                                        wave_span,
+                                                        tables,
+                                                        scratch,
+                                                        counters,
+                                                        contract_id,
+                                                        row.requirement_obl_start as u64,
+                                                        0u64,
+                                                        row.requirement_obl_len as u64,
+                                                        point
+                                                    )
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// 1:1 port of `minted.rs::width_questions_are_minted`:
+// Validates that every `OBL_INTEGER_WIDTH_POSITIVE` obligation in the machine targets
+// a unique formal/proof-static parameter (`ORIGIN_MACHINE_PARAMETER`) at `PT_BLOCK_ENTRY(entry_block)`,
+// and that every `CollectionContractRow` declaring `has_extent` / `has_collection_length`
+// carries valid non-zero extent/length references.
+public machine verify_width_questions_are_minted(
+    machine_id: u32,
+    wave_span: |sym_tables|::MachineWaveSpan,
+    tables: @|sym_tables|::WaveCheckTables,
+    entry_block_id: u32
+) -> MintedVerdict
+    reaches none
+{
+    let zero_counters: MintedCounters = MintedCounters { .. };
+    let entry_pt: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
+        kind: |lp_obl|::PT_BLOCK_ENTRY,
+        primary_id: entry_block_id as u64,
+        action_ordinal: 0u32
+    };
+    let obls: @[|lp_obl|::ObligationRow] = |dynamic_buffer|::as_slice::<|lp_obl|::ObligationRow>(@tables.obligations.rows);
+    let vals: @[|lp_val|::ValueRow] = |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values);
+    let colls: @[|sym_tables|::CollectionContractRow] = |dynamic_buffer|::as_slice::<|sym_tables|::CollectionContractRow>(@tables.collection_contracts);
+    let obl_start: u64 = wave_span.obligation_start as u64;
+    let obl_len: u64 = wave_span.obligation_len as u64;
+    let val_start: u64 = wave_span.value_start as u64;
+    let val_len: u64 = wave_span.value_len as u64;
+    let coll_start: u64 = wave_span.collection_start as u64;
+    let coll_len: u64 = wave_span.collection_len as u64;
+    let bounds_ok: bool8 = obl_start <= obls.length && obl_len <= obls.length - obl_start && val_start <= vals.length && val_len <= vals.length - val_start
+        && coll_start <= colls.length && coll_len <= colls.length - coll_start;
+    let outcome: MintedVerdict = match !bounds_ok {
+        true -> verdict_refused(MINTED_ERR_INVALID_MACHINE, machine_id, 0u64, 0u64),
+        false -> {
+            let w_v: MintedVerdict = check_width_obls_step(machine_id, obls, vals, obl_start, obl_len, val_start, val_len, entry_pt, 0u64, zero_counters);
+            match !w_v.ok {
+                true -> w_v,
+                false -> check_collection_extents_step(machine_id, colls, coll_start, coll_len, val_len, 0u64, zero_counters)
+            }
+        }
+    };
+    outcome
+
+    machine has_earlier_width_param(
+        obls: @[|lp_obl|::ObligationRow],
+        obl_start: u64,
+        limit: u64,
+        target_param: u64,
+        scan: u64
+    ) -> bool8
+        requires obl_start <= obls.length && limit <= obls.length - obl_start && scan <= limit
+        terminates by limit - scan
+        reaches none
+    {
+        let found: bool8 = match scan >= limit {
+            true -> false,
+            false -> {
+                let prev: |lp_obl|::ObligationRow = obls[obl_start + scan];
+                match prev.kind == |lp_obl|::OBL_INTEGER_WIDTH_POSITIVE && prev.primary_id == target_param {
+                    true -> true,
+                    false -> has_earlier_width_param(obls, obl_start, limit, target_param, scan + 1u64)
+                }
+            }
+        };
+        found
+    }
+
+    machine check_width_obls_step(
+        machine_id: u32,
+        obls: @[|lp_obl|::ObligationRow],
+        vals: @[|lp_val|::ValueRow],
+        obl_start: u64,
+        obl_len: u64,
+        val_start: u64,
+        val_len: u64,
+        entry_pt: |lp_obl|::ProgramPoint,
+        cursor: u64,
+        zero_counters: MintedCounters
+    ) -> MintedVerdict
+        requires obl_start <= obls.length
+            && obl_len <= obls.length - obl_start
+            && val_start <= vals.length
+            && val_len <= vals.length - val_start
+            && cursor <= obl_len
+        terminates by obl_len - cursor
+        reaches none
+    {
+        let res: MintedVerdict = match cursor >= obl_len {
+            true -> verdict_ok(machine_id, zero_counters),
+            false -> {
+                let row: |lp_obl|::ObligationRow = obls[obl_start + cursor];
+                match row.kind != |lp_obl|::OBL_INTEGER_WIDTH_POSITIVE {
+                    true -> check_width_obls_step(machine_id, obls, vals, obl_start, obl_len, val_start, val_len, entry_pt, cursor + 1u64, zero_counters),
+                    false -> {
+                        let obl_id: u64 = sat_add_u64(obl_start + cursor, 1u64);
+                        let param_val_id: u64 = row.primary_id;
+                        let in_range: bool8 = param_val_id > 0u64 && param_val_id <= val_len;
+                        match {
+                            !in_range -> verdict_refused(MINTED_ERR_INVALID_WIDTH_PARAM, machine_id, param_val_id, obl_id),
+                            !program_point_eq(row.created_at, entry_pt) -> verdict_refused(MINTED_ERR_POINT_MISMATCH, machine_id, param_val_id, obl_id),
+                            has_earlier_width_param(obls, obl_start, cursor, param_val_id, 0u64) ->
+                                verdict_refused(MINTED_ERR_DUPLICATE_CLAIM, machine_id, param_val_id, obl_id),
+                            _ -> {
+                                let vrow: |lp_val|::ValueRow = vals[val_start + (param_val_id - 1u64)];
+                                match vrow.origin.kind != |lp_val|::ORIGIN_MACHINE_PARAMETER {
+                                    true -> verdict_refused(MINTED_ERR_INVALID_WIDTH_PARAM, machine_id, param_val_id, obl_id),
+                                    false ->
+                                        check_width_obls_step(
+                                            machine_id,
+                                            obls,
+                                            vals,
+                                            obl_start,
+                                            obl_len,
+                                            val_start,
+                                            val_len,
+                                            entry_pt,
+                                            cursor + 1u64,
+                                            zero_counters
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        res
+    }
+
+    machine check_collection_extents_step(
+        machine_id: u32,
+        colls: @[|sym_tables|::CollectionContractRow],
+        coll_start: u64,
+        coll_len: u64,
+        val_len: u64,
+        cursor: u64,
+        zero_counters: MintedCounters
+    ) -> MintedVerdict
+        requires coll_start <= colls.length && coll_len <= colls.length - coll_start && cursor <= coll_len
+        terminates by coll_len - cursor
+        reaches none
+    {
+        let res: MintedVerdict = match cursor >= coll_len {
+            true -> verdict_ok(machine_id, zero_counters),
+            false -> {
+                let row: |sym_tables|::CollectionContractRow = colls[coll_start + cursor];
+                let bad_extent: bool8 = row.has_extent && row.extent_term_id == 0u32;
+                let bad_len: bool8 = row.has_collection_length && (row.collection_length_value_id == 0u32 || (row.collection_length_value_id as u64) > val_len);
+                match bad_extent || bad_len {
+                    true -> verdict_refused(MINTED_ERR_COLLECTION_MISMATCH, machine_id, row.site_operation as u64, sat_add_u64(coll_start + cursor, 1u64)),
+                    false -> check_collection_extents_step(machine_id, colls, coll_start, coll_len, val_len, cursor + 1u64, zero_counters)
+                }
+            }
+        };
+        res
+    }
+}
+
 machine claim_site_collection_contract(
     machine_id: u32,
     wave_span: |sym_tables|::MachineWaveSpan,
@@ -1333,10 +1641,12 @@ machine claim_site_collection_contract(
     let outcome: MintedVerdict = match coll_start <= coll_rows.length && coll_len <= coll_rows.length - coll_start {
         false -> verdict_refused(MINTED_ERR_INVALID_MACHINE, machine_id, site_operation as u64, 0u64),
         true -> {
+            let hit_count: u64 = count_collection_slots_step(coll_rows, coll_start, 0u64, coll_len, site_block, site_operation, 0u64);
             let slot: u64 = find_collection_slot_step(coll_rows, coll_start, 0u64, coll_len, site_block, site_operation);
-            match slot >= coll_len {
-                true -> verdict_refused(MINTED_ERR_MISSING_COLLECTION_CONTRACT, machine_id, site_operation as u64, 0u64),
-                false -> {
+            match {
+                hit_count > 1u64 -> verdict_refused(MINTED_ERR_DUPLICATE_CLAIM, machine_id, site_operation as u64, hit_count),
+                slot >= coll_len -> verdict_refused(MINTED_ERR_MISSING_COLLECTION_CONTRACT, machine_id, site_operation as u64, 0u64),
+                _ -> {
                     let row: |sym_tables|::CollectionContractRow = coll_rows[coll_start + slot];
                     match program_point_eq(row.point, point) {
                         false -> verdict_refused(MINTED_ERR_POINT_MISMATCH, machine_id, site_operation as u64, 0u64),
@@ -1448,14 +1758,14 @@ machine is_plain_valid_op(
         || opcode == |lp_ir|::OP_STORE_LOCAL || opcode == |lp_ir|::OP_BIT_AND || opcode == |lp_ir|::OP_BIT_OR || opcode == |lp_ir|::OP_BIT_XOR
         || opcode == |lp_ir|::OP_EQ || opcode == |lp_ir|::OP_NE || opcode == |lp_ir|::OP_LT || opcode == |lp_ir|::OP_LE || opcode == |lp_ir|::OP_GT
         || opcode == |lp_ir|::OP_GE || opcode == |lp_ir|::OP_LOG_AND || opcode == |lp_ir|::OP_LOG_OR || opcode == |lp_ir|::OP_LOG_NOT || opcode == |lp_ir|::OP_BIT_NOT
-        || opcode == |lp_ir|::OP_BORROW || opcode == |lp_ir|::OP_DEREF || opcode == |lp_ir|::OP_FIELD_READ || opcode == |lp_ir|::OP_STRUCT_INIT
-        || opcode == |lp_ir|::OP_BLOCK_PARAM || opcode == |lp_ir|::OP_FIELD_WRITE || opcode == |lp_ir|::OP_ARRAY_INIT || opcode == |lp_ir|::OP_CASE_INIT
-        || opcode == |lp_ir|::OP_CASE_TEST || opcode == |lp_ir|::OP_CONST_BYTES || opcode == |lp_ir|::OP_CONST_INTEGER128 || opcode == |lp_ir|::OP_COLLECTION_LENGTH
-        || opcode == |lp_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL || opcode == |lp_ir|::OP_MACHINE_VALUE || opcode == |lp_ir|::OP_CONST_FLOAT || opcode == |lp_ir|::OP_SIZE_OF
-        || opcode == |lp_ir|::OP_ALIGN_OF || opcode == |lp_ir|::OP_ATOMIC_OP || opcode == |lp_ir|::OP_STORAGE_ALIGNMENT || opcode == |lp_ir|::OP_STORAGE_ADDRESS
-        || opcode == |lp_ir|::OP_BYTE_PREDICATE || opcode == |lp_ir|::OP_CPU_SUPPORTS || opcode == |lp_ir|::OP_SCALAR_BIT || opcode == |lp_ir|::OP_FLOAT_OPERATION
-        || opcode == |lp_ir|::OP_CPU_PAUSE || opcode == |lp_ir|::OP_BORROW_AT || opcode == |lp_ir|::OP_UPGRADE_MUTABILITY || opcode == |lp_ir|::OP_DECOMPOSE
-        || opcode == |lp_ir|::OP_PACKED_OPERATION || opcode == |lp_ir|::OP_ATOMIC_FENCE
+        || opcode == |lp_ir|::OP_DEREF || opcode == |lp_ir|::OP_FIELD_READ || opcode == |lp_ir|::OP_STRUCT_INIT || opcode == |lp_ir|::OP_BLOCK_PARAM
+        || opcode == |lp_ir|::OP_FIELD_WRITE || opcode == |lp_ir|::OP_ARRAY_INIT || opcode == |lp_ir|::OP_CASE_INIT || opcode == |lp_ir|::OP_CASE_TEST
+        || opcode == |lp_ir|::OP_CONST_BYTES || opcode == |lp_ir|::OP_CONST_INTEGER128 || opcode == |lp_ir|::OP_COLLECTION_LENGTH || opcode == |lp_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL
+        || opcode == |lp_ir|::OP_MACHINE_VALUE || opcode == |lp_ir|::OP_CONST_FLOAT || opcode == |lp_ir|::OP_SIZE_OF || opcode == |lp_ir|::OP_ALIGN_OF
+        || opcode == |lp_ir|::OP_ATOMIC_OP || opcode == |lp_ir|::OP_STORAGE_ALIGNMENT || opcode == |lp_ir|::OP_STORAGE_ADDRESS || opcode == |lp_ir|::OP_BYTE_PREDICATE
+        || opcode == |lp_ir|::OP_CPU_SUPPORTS || opcode == |lp_ir|::OP_SCALAR_BIT || opcode == |lp_ir|::OP_FLOAT_OPERATION || opcode == |lp_ir|::OP_CPU_PAUSE
+        || opcode == |lp_ir|::OP_BORROW_AT || opcode == |lp_ir|::OP_UPGRADE_MUTABILITY || opcode == |lp_ir|::OP_DECOMPOSE || opcode == |lp_ir|::OP_PACKED_OPERATION
+        || opcode == |lp_ir|::OP_ATOMIC_FENCE
 }
 
 machine verify_instruction_obligations(
@@ -1533,6 +1843,7 @@ machine verify_instruction_obligations(
                     )
             },
         is_collection_contract_op(inst.op) -> claim_site_collection_contract(machine_id, wave_span, tables, scratch, counters, block_id, op_id, before),
+        inst.op == |lp_ir|::OP_BORROW -> claim_optional_collection_view_contract(machine_id, wave_span, tables, scratch, counters, block_id, op_id, before),
         is_byte_word_op(inst.op) ->
             claim_owed_obligation(
                 machine_id,
@@ -2503,16 +2814,21 @@ public machine verify_minted_machine(
 
                                     machine.entry_block as u64;
 
-                                    let v3a: MintedVerdict = prescan_obligations_step(
-                                        machine_id,
-                                        entry_blk,
-                                        wave_span,
-                                        tables,
-                                        @mutable scratch,
-                                        @mutable counters,
-                                        obl_start,
-                                        obl_start + obl_len
-                                    );
+                                    let v3w: MintedVerdict = verify_width_questions_are_minted(machine_id, wave_span, tables, machine.entry_block);
+                                    let v3a: MintedVerdict = match !v3w.ok {
+                                        true -> v3w,
+                                        false ->
+                                            prescan_obligations_step(
+                                                machine_id,
+                                                entry_blk,
+                                                wave_span,
+                                                tables,
+                                                @mutable scratch,
+                                                @mutable counters,
+                                                obl_start,
+                                                obl_start + obl_len
+                                            )
+                                    };
                                     ng_finalize_sorted(@mutable scratch.normal_guarantees);
                                     let v3b: MintedVerdict = match v3a.ok {
                                         false -> v3a,

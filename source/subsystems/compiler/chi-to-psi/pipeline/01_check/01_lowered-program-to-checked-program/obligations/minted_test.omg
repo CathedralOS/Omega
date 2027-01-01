@@ -1066,3 +1066,330 @@ public machine test_minted_asm_unknown_op_and_undeclared_value_twins()
         }
     };
 }
+
+public machine test_minted_width_questions_and_collection_view_contract_twins()
+    satisfies MintedTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |sym_tables|::wave_check_tables_create() {
+        |sym_tables|::WaveCheckTablesCreateOutcome::Failed -> require_ok(false),
+        |sym_tables|::WaveCheckTablesCreateOutcome::Ok { tables as tables_init } -> {
+            mutable tables: |sym_tables|::WaveCheckTables = move tables_init;
+            let no_u32: [u32; 0] = [];
+            let no_rank_edges: [|minted|::RankedCycleEdgeRow; 0] = [];
+            let empty_contract: |sym_tables|::MachineContractSpan = |sym_tables|::MachineContractSpan { .. };
+
+            // Machine with 1 formal param (value 1 = ORIGIN_MACHINE_PARAMETER), 1 OP_BORROW (op 1 -> value 2 = ORIGIN_OPERATION), TERM_RETURN.
+            let m: |lp_ir|::LoweredMachine = |lp_ir|::LoweredMachine {
+                sym_id: 300u32,
+                spec_id: 300u32,
+                param_count: 1u32,
+                block_start: 0u32,
+                block_count: 1u32,
+                entry_block: 1u32,
+                ..
+            };
+            let blocks: [|lp_ir|::LoweredBlock; 1] = [|lp_ir|::LoweredBlock { inst_start: 0u32, inst_count: 1u32, terminator_kind: |lp_ir|::TERM_RETURN,.. }];
+            let borrow_insts: [|lp_ir|::LoweredInst; 1] = [|lp_ir|::LoweredInst { op: |lp_ir|::OP_BORROW,.. }];
+
+            // Seed values: 1 = ORIGIN_MACHINE_PARAMETER (formal 0), 2 = ORIGIN_OPERATION (op 1).
+            require_ok(|sym_tables|::wave_tables_push_value(
+                @mutable tables,
+                |lp_val|::ValueRow {
+                    scalar_type: |lp_val|::SCALAR_TYPE_INTEGER,
+                    origin: |lp_val|::ValueOrigin {
+                        kind: |lp_val|::ORIGIN_MACHINE_PARAMETER,
+                        primary_id: 0u64,
+                        ..
+                    },
+                    ..
+                }
+            ) == 1u32);
+            require_ok(|sym_tables|::wave_tables_push_value(
+                @mutable tables,
+                |lp_val|::ValueRow {
+                    scalar_type: |lp_val|::SCALAR_TYPE_INTEGER,
+                    origin: |lp_val|::ValueOrigin { kind: |lp_val|::ORIGIN_OPERATION, primary_id: 1u64, .. },
+                    ..
+                }
+            ) == 2u32);
+            // Exit edge 1 for TERM_RETURN.
+            let empty_disps: [|lp_edges|::Disposition; 0] = [];
+            require_ok(|lp_edges|::edge_table_push(
+                @mutable tables.edges,
+                1u32,
+                |lp_edges|::Destination { kind: |lp_edges|::DEST_RETURN, block_id: 0u64 },
+                @empty_disps[..],
+                1u32
+            ) == 1u32);
+
+            let entry_pt: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
+                kind: |lp_obl|::PT_BLOCK_ENTRY,
+                primary_id: 1u64,
+                action_ordinal: 0u32
+            };
+
+            // Positive 1: OP_BORROW with NO collection contract + valid OBL_INTEGER_WIDTH_POSITIVE on ORIGIN_MACHINE_PARAMETER (value 1).
+            require_ok(|lp_obl|::obligation_table_push(
+                @mutable tables.obligations,
+                |lp_obl|::ObligationRow {
+                    kind: |lp_obl|::OBL_INTEGER_WIDTH_POSITIVE,
+                    primary_id: 1u64,
+                    created_at: entry_pt,
+                    ..
+                }
+            ) == 1u32);
+            let span_pos1: |sym_tables|::MachineWaveSpan = |sym_tables|::MachineWaveSpan {
+                machine_id: 30u32,
+                value_start: 0u32,
+                value_len: 2u32,
+                obligation_start: 0u32,
+                obligation_len: 1u32,
+                edge_start: 0u32,
+                edge_len: 1u32,
+                ..
+            };
+            let v_pos1: |minted|::MintedOutcome = |minted|::verify_minted_machine(
+                30u32,
+                m,
+                @blocks[..],
+                @borrow_insts[..],
+                empty_contract,
+                span_pos1,
+                @tables,
+                @no_u32[..],
+                @no_u32[..],
+                @no_rank_edges[..]
+            );
+            match move v_pos1 {
+                |minted|::MintedOutcome::Ok { verdict as _, normal_guarantees } -> |minted|::normal_guarantees_release(move normal_guarantees),
+                |minted|::MintedOutcome::Refused { .. } -> require_ok(false)
+            };
+
+            // Negative 1: OBL_INTEGER_WIDTH_POSITIVE targeting non-param ORIGIN_OPERATION (value 2) -> MINTED_ERR_INVALID_WIDTH_PARAM.
+            require_ok(|lp_obl|::obligation_table_push(
+                @mutable tables.obligations,
+                |lp_obl|::ObligationRow {
+                    kind: |lp_obl|::OBL_INTEGER_WIDTH_POSITIVE,
+                    primary_id: 2u64,
+                    created_at: entry_pt,
+                    ..
+                }
+            ) == 2u32);
+            let span_neg1: |sym_tables|::MachineWaveSpan = |sym_tables|::MachineWaveSpan {
+                machine_id: 31u32,
+                value_start: 0u32,
+                value_len: 2u32,
+                obligation_start: 1u32,
+                obligation_len: 1u32,
+                edge_start: 0u32,
+                edge_len: 1u32,
+                ..
+            };
+            expect_refused_status(
+                |minted|::verify_minted_machine(
+                    31u32,
+                    m,
+                    @blocks[..],
+                    @borrow_insts[..],
+                    empty_contract,
+                    span_neg1,
+                    @tables,
+                    @no_u32[..],
+                    @no_u32[..],
+                    @no_rank_edges[..]
+                ),
+                |minted|::MINTED_ERR_INVALID_WIDTH_PARAM
+            );
+
+            // Negative 2: duplicate OBL_INTEGER_WIDTH_POSITIVE for same param (value 1) -> MINTED_ERR_DUPLICATE_CLAIM.
+            require_ok(|lp_obl|::obligation_table_push(
+                @mutable tables.obligations,
+                |lp_obl|::ObligationRow {
+                    kind: |lp_obl|::OBL_INTEGER_WIDTH_POSITIVE,
+                    primary_id: 1u64,
+                    created_at: entry_pt,
+                    ..
+                }
+            ) == 3u32);
+            require_ok(|lp_obl|::obligation_table_push(
+                @mutable tables.obligations,
+                |lp_obl|::ObligationRow {
+                    kind: |lp_obl|::OBL_INTEGER_WIDTH_POSITIVE,
+                    primary_id: 1u64,
+                    created_at: entry_pt,
+                    ..
+                }
+            ) == 4u32);
+            let span_neg2: |sym_tables|::MachineWaveSpan = |sym_tables|::MachineWaveSpan {
+                machine_id: 32u32,
+                value_start: 0u32,
+                value_len: 2u32,
+                obligation_start: 2u32,
+                obligation_len: 2u32,
+                edge_start: 0u32,
+                edge_len: 1u32,
+                ..
+            };
+            expect_refused_status(
+                |minted|::verify_minted_machine(
+                    32u32,
+                    m,
+                    @blocks[..],
+                    @borrow_insts[..],
+                    empty_contract,
+                    span_neg2,
+                    @tables,
+                    @no_u32[..],
+                    @no_u32[..],
+                    @no_rank_edges[..]
+                ),
+                |minted|::MINTED_ERR_DUPLICATE_CLAIM
+            );
+
+            // Positive 2: OP_BORROW with optional WholeCollection view contract (`has_terminal_obligation: false`) + requirement obligation.
+            require_ok(|lp_obl|::obligation_table_push(
+                @mutable tables.obligations,
+                |lp_obl|::ObligationRow {
+                    kind: |lp_obl|::OBL_COLLECTION_REQUIREMENT,
+                    primary_id: 1u64,
+                    secondary_id: 0u64,
+                    created_at: entry_pt,
+                    ..
+                }
+            ) == 5u32);
+            require_ok(|dynamic_buffer|::push_in_place::<u32>(@mutable tables.collection_u32_pool, 5u32));
+            require_ok(|dynamic_buffer|::push_in_place::<|sym_tables|::CollectionContractRow>(
+                @mutable tables.collection_contracts,
+                |sym_tables|::CollectionContractRow {
+                    site_block: 1u32,
+                    site_operation: 1u32,
+                    has_terminal_obligation: false,
+                    has_extent: true,
+                    extent_term_id: 1u32,
+                    point: entry_pt,
+                    requirement_obl_start: 0u32,
+                    requirement_obl_len: 1u32,
+                    ..
+                }
+            ));
+            let span_pos2: |sym_tables|::MachineWaveSpan = |sym_tables|::MachineWaveSpan {
+                machine_id: 33u32,
+                value_start: 0u32,
+                value_len: 2u32,
+                obligation_start: 4u32,
+                obligation_len: 1u32,
+                edge_start: 0u32,
+                edge_len: 1u32,
+                collection_start: 0u32,
+                collection_len: 1u32,
+                ..
+            };
+            let v_pos2: |minted|::MintedOutcome = |minted|::verify_minted_machine(
+                33u32,
+                m,
+                @blocks[..],
+                @borrow_insts[..],
+                empty_contract,
+                span_pos2,
+                @tables,
+                @no_u32[..],
+                @no_u32[..],
+                @no_rank_edges[..]
+            );
+            match move v_pos2 {
+                |minted|::MintedOutcome::Ok { verdict as _, normal_guarantees } -> |minted|::normal_guarantees_release(move normal_guarantees),
+                |minted|::MintedOutcome::Refused { .. } -> require_ok(false)
+            };
+
+            // Negative 3: two view collection contract rows attached to one OP_BORROW -> MINTED_ERR_DUPLICATE_CLAIM.
+            require_ok(|dynamic_buffer|::push_in_place::<|sym_tables|::CollectionContractRow>(
+                @mutable tables.collection_contracts,
+                |sym_tables|::CollectionContractRow {
+                    site_block: 1u32,
+                    site_operation: 1u32,
+                    has_terminal_obligation: false,
+                    has_extent: true,
+                    extent_term_id: 1u32,
+                    point: entry_pt,
+                    requirement_obl_start: 0u32,
+                    requirement_obl_len: 0u32,
+                    ..
+                }
+            ));
+            let span_neg3: |sym_tables|::MachineWaveSpan = |sym_tables|::MachineWaveSpan {
+                machine_id: 34u32,
+                value_start: 0u32,
+                value_len: 2u32,
+                obligation_start: 4u32,
+                obligation_len: 1u32,
+                edge_start: 0u32,
+                edge_len: 1u32,
+                collection_start: 0u32,
+                collection_len: 2u32,
+                ..
+            };
+            expect_refused_status(
+                |minted|::verify_minted_machine(
+                    34u32,
+                    m,
+                    @blocks[..],
+                    @borrow_insts[..],
+                    empty_contract,
+                    span_neg3,
+                    @tables,
+                    @no_u32[..],
+                    @no_u32[..],
+                    @no_rank_edges[..]
+                ),
+                |minted|::MINTED_ERR_DUPLICATE_CLAIM
+            );
+
+            // Negative 4: CollectionContractRow with has_extent=true and extent_term_id=0 -> MINTED_ERR_COLLECTION_MISMATCH.
+            require_ok(|dynamic_buffer|::push_in_place::<|sym_tables|::CollectionContractRow>(
+                @mutable tables.collection_contracts,
+                |sym_tables|::CollectionContractRow {
+                    site_block: 1u32,
+                    site_operation: 1u32,
+                    has_terminal_obligation: false,
+                    has_extent: true,
+                    extent_term_id: 0u32,
+                    point: entry_pt,
+                    requirement_obl_start: 0u32,
+                    requirement_obl_len: 0u32,
+                    ..
+                }
+            ));
+            let span_neg4: |sym_tables|::MachineWaveSpan = |sym_tables|::MachineWaveSpan {
+                machine_id: 35u32,
+                value_start: 0u32,
+                value_len: 2u32,
+                obligation_start: 0u32,
+                obligation_len: 0u32,
+                edge_start: 0u32,
+                edge_len: 1u32,
+                collection_start: 2u32,
+                collection_len: 1u32,
+                ..
+            };
+            expect_refused_status(
+                |minted|::verify_minted_machine(
+                    35u32,
+                    m,
+                    @blocks[..],
+                    @borrow_insts[..],
+                    empty_contract,
+                    span_neg4,
+                    @tables,
+                    @no_u32[..],
+                    @no_u32[..],
+                    @no_rank_edges[..]
+                ),
+                |minted|::MINTED_ERR_COLLECTION_MISMATCH
+            );
+
+            |sym_tables|::wave_check_tables_release(move tables);
+        }
+    };
+}
