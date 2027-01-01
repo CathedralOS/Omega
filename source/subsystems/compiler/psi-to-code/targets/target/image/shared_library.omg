@@ -1,0 +1,163 @@
+// Stage 04 consumes frozen, already laid out bytes (including Bits initializers).
+// Symbol handles index the complete roster, including unexported pointer targets.
+use {wire}/codec_bytes.omg as wire;
+
+public const TEXT: u8 = 1u8;
+public const DATA: u8 = 2u8;
+public const BSS: u8 = 3u8;
+
+public const FUNCTION: u8 = 1u8;
+public const OBJECT: u8 = 2u8;
+
+public data Symbol [copy] {
+    kind: u8;
+    section: u8;
+    offset: u64;
+    size: u64;
+}
+
+public data Export [copy] {
+    symbol: u64;
+    start: u64;
+    length: u64;
+    has_ordinal: bool8;
+}
+
+// An Absolute64 field in the initialized data section.
+public data Pointer [copy] {
+    offset: u64;
+    symbol: u64;
+    addend: i64;
+}
+
+public data Layout [copy] {
+    data_file_offset: u64;
+    text_address: u64;
+    data_address: u64;
+    bss_address: u64;
+    bss_size: u64;
+}
+
+public machine valid_name(
+    bytes: @[u8],
+    index: u64
+) -> bool8
+    requires index <= bytes.length
+    terminates by bytes.length - index
+{
+    let outcome: bool8 = match {
+        index == bytes.length -> index != 0u64,
+        bytes[index] == 0u8 -> false,
+        _ -> valid_name(bytes, index + 1u64)
+    };
+    outcome
+}
+
+public machine valid_exports(
+    names: @[u8],
+    exports: @[Export],
+    symbols: @[Symbol],
+    text_size: u64,
+    data_size: u64,
+    index: u64
+) -> bool8
+    requires index <= exports.length
+    terminates by exports.length - index
+{
+    let outcome: bool8 = match index < exports.length {
+        false -> index != 0u64,
+        true -> {
+            let row: Export = exports[index];
+            match {
+                row.has_ordinal || row.symbol >= symbols.length || row.start > names.length || row.length > names.length - row.start -> false,
+                !valid_name(@names[row.start..row.start + row.length], 0u64) -> false,
+                _ -> {
+                    let symbol: Symbol = symbols[row.symbol];
+                    let limit: u64 = match {
+                        symbol.kind == FUNCTION && symbol.section == TEXT -> text_size,
+                        symbol.kind == OBJECT && symbol.section == DATA -> data_size,
+                        _ -> 0u64
+                    };
+                    match symbol.size > 0u64 && symbol.offset <= limit && symbol.size <= limit - symbol.offset {
+                        true -> valid_exports(names, exports, symbols, text_size, data_size, index + 1u64),
+                        false -> false
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine patch_pointers(
+    out: @mutable [u8],
+    layout: Layout,
+    text_size: u64,
+    data_size: u64,
+    symbols: @[Symbol],
+    rows: @[Pointer],
+    index: u64
+) -> bool8
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match index < rows.length {
+        false -> true,
+        true -> {
+            let row: Pointer = rows[index];
+            match row.symbol >= symbols.length || row.offset % 8u64 != 0u64 || row.offset > data_size || data_size - row.offset < 8u64 {
+                true -> false,
+                false -> {
+                    let symbol: Symbol = symbols[row.symbol];
+                    let target: Address = resolve(layout, text_size, data_size, symbol, row.addend);
+                    match {
+                        !target.ok -> false,
+                        layout.data_file_offset > out.length || row.offset > out.length - layout.data_file_offset -> false,
+                        !|wire|::write_u64(out, layout.data_file_offset + row.offset, target.value).ok -> false,
+                        _ -> patch_pointers(out, layout, text_size, data_size, symbols, rows, index + 1u64)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public data Address [copy] {
+    ok: bool8;
+    value: u64;
+}
+
+public machine resolve(
+    layout: Layout,
+    text_size: u64,
+    data_size: u64,
+    symbol: Symbol,
+    addend: i64
+) -> Address {
+    let base: u64 = match {
+        symbol.section == TEXT -> layout.text_address,
+        symbol.section == DATA -> layout.data_address,
+        symbol.section == BSS -> layout.bss_address,
+        _ -> 0u64
+    };
+    let limit: u64 = match {
+        symbol.section == TEXT -> text_size,
+        symbol.section == DATA -> data_size,
+        symbol.section == BSS -> layout.bss_size,
+        _ -> 0u64
+    };
+    let address: u64 = base +% symbol.offset;
+    let magnitude: u64 = match addend < 0i64 {
+        true -> ((0i64 - (addend + 1i64)) as u64) + 1u64,
+        false -> addend as u64
+    };
+    let value: u64 = match addend < 0i64 {
+        true -> address -% magnitude,
+        false -> address +% magnitude
+    };
+    let ok: bool8 = ((symbol.kind == FUNCTION && symbol.section == TEXT) || (symbol.kind == OBJECT && (symbol.section == DATA || symbol.section == BSS)))
+        && base != 0u64 && address >= base && symbol.offset <= limit && symbol.size <= limit - symbol.offset && ((addend < 0i64 && value <= address)
+        || (addend >= 0i64 && value >= address));
+    Address { ok: ok, value: value }
+}

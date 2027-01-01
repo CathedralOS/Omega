@@ -502,7 +502,7 @@ machine extract_spans(
     };
 }
 
-machine sort_spans_heapsort(
+public machine sort_spans_heapsort(
     spans: @mutable [SpanEntry],
     span_count: u64
 )
@@ -851,19 +851,19 @@ machine flush_relocation_window(
     window: @[u8],
     state: @mutable SlidingWindowState
 ) -> u8 {
-    let outcome: u8 = match !
-    state.dirty || state.length == 0u64 {
-        true -> REL_OK, false -> match
-        state.length <= window.length && state.length <= backing.length && state.base <= backing.length - state.length {
-            false -> REL_ERR_OOB, true -> {
-                copy_exact_bytes(@window[0u64..state.length], @mutable backing[state.base..state.base + state.length]);
-                state.dirty = false;
-                state.window_flushes = sat_inc_u64(state.window_flushes);
-                REL_OK
+    let outcome: u8 = match !state.dirty || state.length == 0u64 {
+        true -> REL_OK,
+        false ->
+            match state.length <= window.length && state.length <= backing.length && state.base <= backing.length - state.length {
+                false -> REL_ERR_OOB,
+                true -> {
+                    copy_exact_bytes(@window[0u64..state.length], @mutable backing[state.base..state.base + state.length]);
+                    state.dirty = false;
+                    state.window_flushes = sat_inc_u64(state.window_flushes);
+                    REL_OK
+                }
             }
-        }
-    }
-    ;
+    };
     outcome
 }
 

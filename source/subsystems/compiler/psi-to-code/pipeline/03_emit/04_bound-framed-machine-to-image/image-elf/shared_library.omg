@@ -1,0 +1,423 @@
+use {native_image}/relocations.omg as reloc;
+use {native_image}/shared_text.omg as code_fixups;
+use {backend_target}/target_profile.omg as profile;
+// ET_DYN for a self-contained image. The caller owns all storage.
+// Return the file extent, or zero on refusal. Never publish a refused buffer.
+use static_executable.omg as elf;
+use {backend_target}/image/shared_library.omg as shared;
+use {wire}/codec_bytes.omg as wire;
+
+machine align(
+    value: u64,
+    alignment: u64
+) -> u64 {
+    (value +| (alignment -% 1u64)) & (0u64 -% alignment)
+}
+
+machine string_size(
+    exports: @[|shared|::Export],
+    index: u64,
+    size: u64
+) -> u64
+    requires index <= exports.length
+    terminates by exports.length - index
+{
+    transition index < exports.length {
+        false -> size,
+        true -> string_size(exports, index + 1u64, size +| exports[index].length +| 1u64)
+    }
+}
+
+machine equal_name(
+    left: @[u8],
+    right: @[u8],
+    index: u64
+) -> bool8
+    requires index <= left.length
+    terminates by left.length - index
+{
+    transition {
+        left.length != right.length -> false,
+        index == left.length -> true,
+        index >= right.length || left[index] != right[index] -> false,
+        _ -> equal_name(left, right, index + 1u64)
+    }
+}
+
+// Insert in reverse order so each bucket chain follows dynsym order.
+machine distinct(
+    names: @[u8],
+    exports: @[|shared|::Export],
+    name: @[u8],
+    out: @[u8],
+    chains: u64,
+    head: u64,
+    fuel: u64
+) -> bool8
+    terminates by fuel
+{
+    let result_ok: bool8 = match {
+        head == 0u64 -> true,
+        head > exports.length || fuel == 0u64 -> false,
+        _ -> {
+            let prior: |shared|::Export = exports[head - 1u64];
+            let next: |wire|::OptU32 = |wire|::u32_at(out, chains +| head *| 4u64);
+            let unique: bool8 = prior.start <= names.length && prior.length <= names.length - prior.start && !equal_name(
+                name,
+                @names[prior.start..prior.start + prior.length],
+                0u64
+            ) && next.some;
+            match unique {
+                false -> false,
+                true -> distinct(names, exports, name, out, chains, next.value as u64, fuel - 1u64)
+            }
+        }
+    };
+    result_ok
+}
+
+machine write_symbols(
+    out: @mutable [u8],
+    names: @[u8],
+    exports: @[|shared|::Export],
+    symbols: @[|shared|::Symbol],
+    layout: |shared|::Layout,
+    strings: u64,
+    symtab: u64,
+    buckets: u64,
+    versions: u64,
+    count: u64,
+    end: u64
+) -> bool8
+    requires count <= exports.length
+    terminates by count
+{
+    let success: bool8 = match count > 0u64 {
+        false -> true,
+        true -> {
+            let row: |shared|::Export = exports[count - 1u64];
+            match row.start > names.length || row.length > names.length - row.start || row.symbol >= symbols.length || row.length >= end || end > 4294967295u64
+                    || exports.length == 0u64 || count > 4294967295u64 {
+                true -> false,
+                false -> {
+                    let name: @[u8] = @names[row.start..row.start + row.length];
+                    let symbol: |shared|::Symbol = symbols[row.symbol];
+                    let entry: u64 = symtab +| count *| 24u64;
+                    let start: u64 = end - row.length - 1u64;
+                    let bucket: u64 = buckets +| ((|elf|::version_hash(name, 0u64, 0u32) as u64) % exports.length) *| 4u64;
+                    let chains: u64 = buckets +| exports.length *| 4u64;
+                    let head: |wire|::OptU32 = |wire|::u32_at(@out[..], bucket);
+                    let info: u32 = match symbol.section == |shared|::TEXT {
+                        true -> 0x00010312u32,
+                        false -> 0x00020311u32
+                    };
+                    let base: u64 = match symbol.section == |shared|::TEXT {
+                        true -> layout.text_address,
+                        false -> layout.data_address
+                    };
+                    let written: bool8 = head.some && distinct(names, exports, name, @out[..], chains, head.value as u64, exports.length) && |wire|::write_u32(
+                        out,
+                        chains +| count *| 4u64,
+                        head.value
+                    ).ok && |wire|::write_u32(out, bucket, count as u32).ok && |wire|::patch_bytes(out, strings +| start, name) && |wire|::write_u32(
+                        out,
+                        entry,
+                        start as u32
+                    ).ok && |wire|::write_u32(out, entry +| 4u64, info).ok && |wire|::write_u64(out, entry +| 8u64, base +| symbol.offset).ok
+                        && |wire|::write_u64(out, entry +| 16u64, symbol.size).ok && |wire|::write_u16(out, versions +| count *| 2u64, 1u16).ok;
+                    match written {
+                        false -> false,
+                        true -> write_symbols(out, names, exports, symbols, layout, strings, symtab, buckets, versions, count - 1u64, start)
+                    }
+                }
+            }
+        }
+    };
+    success
+}
+
+// Sort only live relocation fields, independent of the size of .data.
+machine collect_sites(
+    rows: @[|shared|::Pointer],
+    slots: @mutable [|reloc|::SpanEntry],
+    index: u64
+) -> bool8
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    let ok: bool8 = match {
+        index == rows.length -> true,
+        index >= slots.length -> false,
+        _ -> {
+            let offset: u64 = rows[index].offset;
+            slots[index] = |reloc|::SpanEntry {
+                offset: offset,
+                end: offset +| 8u64,
+                mask: 0xffffffffffffffffu64
+            };
+            collect_sites(rows, slots, index + 1u64)
+        }
+    };
+    ok
+}
+
+machine write_relatives(
+    out: @mutable [u8],
+    slots: @[|reloc|::SpanEntry],
+    index: u64,
+    data_start: u64,
+    cursor: u64,
+    kind: u64
+) -> bool8
+    requires index <= slots.length
+    terminates by slots.length - index
+{
+    let ok: bool8 = match {
+        index == slots.length -> true,
+        index > 0u64 && slots[index - 1u64].end > slots[index].offset -> false,
+        _ -> {
+            let site: u64 = data_start +| slots[index].offset;
+            let value: |wire|::OptU64 = |wire|::u64_at(@out[..], site);
+            let stored: bool8 = value.some && |wire|::write_u64(out, cursor, site).ok && |wire|::write_u64(out, cursor +| 8u64, kind).ok && |wire|::write_u64(
+                out,
+                cursor +| 16u64,
+                value.value
+            ).ok;
+            match stored {
+                false -> false,
+                true -> write_relatives(out, slots, index + 1u64, data_start, cursor +| 24u64, kind)
+            }
+        }
+    };
+    ok
+}
+
+public machine emit_elf_foreign_shared_library(
+    out: @mutable [u8],
+    machine_id: u16,
+    identity: @[u8],
+    text: @[u8],
+    initialized: @[u8],
+    bss_size: u64,
+    bss_alignment: u64,
+    names: @[u8],
+    exports: @[|shared|::Export],
+    symbols: @[|shared|::Symbol],
+    pointers: @[|shared|::Pointer],
+    references: @[|code_fixups|::Fixup],
+    slots: @mutable [|reloc|::SpanEntry]
+) -> u64 {
+    let strings: u64 = 344u64;
+    let string_bytes: u64 = string_size(exports, 0u64, identity.length +| 2u64);
+    let symtab: u64 = align(strings +| string_bytes, 8u64);
+    let symbol_bytes: u64 = (exports.length +| 1u64) *| 24u64;
+    let hash: u64 = symtab +| symbol_bytes;
+    let hash_bytes: u64 = exports.length *| 8u64 +| 12u64;
+    let versions: u64 = hash +| hash_bytes;
+    let version_bytes: u64 = (exports.length +| 1u64) *| 2u64;
+    let rela: u64 = align(versions +| version_bytes, 8u64);
+    let rela_bytes: u64 = pointers.length *| 24u64;
+    let readonly_end: u64 = rela +| rela_bytes;
+    let page: u64 = 65536u64;
+    let code: u64 = align(readonly_end, page);
+    let code_bytes: u64 = align(text.length, 16u64);
+    let payload: u64 = align(code +| code_bytes, page);
+    let got: u64 = align(payload +| initialized.length, 8u64);
+    let dynamic: u64 = got +| 24u64;
+    let dynamic_bytes: u64 = match pointers.length == 0u64 {
+        true -> 160u64,
+        false -> 208u64
+    };
+    let file_end: u64 = dynamic +| dynamic_bytes;
+    let bss: u64 = align(file_end, bss_alignment);
+    let sections: @[u8] = "\0.text\0.data\0.bss\0.dynstr\0.dynsym\0.hash\0.gnu.version\0.gnu.version_r\0.rela.plt\0.got.plt\0.dynamic\0.rela.dyn\0.shstrtab\0";
+    let headers: u64 = align(file_end +| sections.length, 8u64);
+    let size: u64 = headers +| 896u64;
+    let used: u64 = pointers.length;
+    let layout: |shared|::Layout = |shared|::Layout {
+        data_file_offset: payload,
+        text_address: code,
+        data_address: payload,
+        bss_address: bss,
+        bss_size: bss_size
+    };
+    let result_size: u64 = match {
+        machine_id != |elf|::EM_X86_64 && machine_id != |elf|::EM_AARCH64 -> 0u64,
+        bss_alignment == 0u64 || (bss_alignment & (bss_alignment -% 1u64)) != 0u64 || bss < file_end || bss_size > 18446744073709551615u64 - bss -> 0u64,
+        size > out.length || string_bytes > 4294967295u64 || exports.length >= 4294967295u64 || used > slots.length -> 0u64,
+        !|shared|::valid_name(identity, 0u64) || !|shared|::valid_exports(names, exports, symbols, text.length, initialized.length, 0u64) -> 0u64,
+        !collect_sites(pointers, slots, 0u64) -> 0u64,
+        _ -> {
+            |reloc|::sort_spans_heapsort(slots, used);
+            |elf|::zero_range(out, 0u64, size);
+            let kind: u64 = match machine_id == |elf|::EM_X86_64 {
+                true -> 8u64,
+                false -> 1027u64
+            };
+            let arch: u8 = match machine_id == |elf|::EM_X86_64 {
+                true -> |profile|::ARCH_X86_64,
+                false -> |profile|::ARCH_AARCH64
+            };
+            let relocated: bool8 = |wire|::patch_bytes(out, code, text) && |wire|::patch_bytes(out, payload, initialized) && |code_fixups|::patch(
+                out,
+                code,
+                text.length,
+                initialized.length,
+                layout,
+                arch,
+                symbols,
+                references,
+                0u64
+            ) && |shared|::patch_pointers(out, layout, text.length, initialized.length, symbols, pointers, 0u64) && write_relatives(
+                out,
+                @slots[0..used],
+                0u64,
+                payload,
+                rela,
+                kind
+            );
+            let tables: bool8 = relocated && |wire|::patch_bytes(out, 345u64, identity) && |wire|::patch_bytes(out, file_end, sections) && |wire|::write_u64(
+                out,
+                got,
+                dynamic
+            ).ok && |wire|::write_u32(out, hash, exports.length as u32).ok && |wire|::write_u32(out, hash +| 4u64, (exports.length + 1u64) as u32).ok
+                && write_symbols(out, names, exports, symbols, layout, strings, symtab, hash +| 8u64, versions, exports.length, string_bytes); // The cleared tail provides DT_NULL.
+            let tags: bool8 = tables && |elf|::write_tag(out, dynamic, 14, 1) && |elf|::write_tag(out, dynamic +| 16, 4, hash) && |elf|::write_tag(
+                out,
+                dynamic +| 32,
+                5,
+                strings
+            ) && |elf|::write_tag(out, dynamic +| 48, 6, symtab) && |elf|::write_tag(out, dynamic +| 64, 10, string_bytes) && |elf|::write_tag(
+                out,
+                dynamic +| 80,
+                11,
+                24
+            ) && |elf|::write_tag(out, dynamic +| 96, 3, got) && |elf|::write_tag(out, dynamic +| 112, 30, 8) && |elf|::write_tag(
+                out,
+                dynamic +| 128,
+                0x6ffffffb,
+                1
+            ) && (pointers.length == 0u64 || (|elf|::write_tag(out, dynamic +| 144, 7, rela) && |elf|::write_tag(out, dynamic +| 160, 8, rela_bytes)
+                && |elf|::write_tag(out, dynamic +| 176, 9, 24)));
+            let segments: bool8 = tags && |elf|::write_elf_header(out, 0, 3, machine_id, 0, 64, headers, 5, 64, 14, 13).ok && |elf|::write_program_header(
+                out,
+                64,
+                1,
+                4,
+                0,
+                0,
+                0,
+                readonly_end,
+                readonly_end,
+                page
+            ).ok && |elf|::write_program_header(out, 120, 1, 5, code, code, code, code_bytes, code_bytes, page).ok && |elf|::write_program_header(
+                out,
+                176,
+                1,
+                6,
+                payload,
+                payload,
+                payload,
+                file_end -% payload,
+                (bss +| bss_size) -% payload,
+                page
+            ).ok && |elf|::write_program_header(out, 232, 2, 6, dynamic, dynamic, dynamic, dynamic_bytes, dynamic_bytes, 8).ok && |elf|::write_program_header(
+                out,
+                288,
+                0x6474e551,
+                6,
+                0,
+                0,
+                0,
+                0,
+                0,
+                16
+            ).ok;
+            // Section order and .shstrtab offsets follow the shared ELF layout.
+            let ok: bool8 = segments && |elf|::write_elf64_shdr(out, headers +| 64, 1, 1, 6, code, code, code_bytes, 0, 0, 16, 0) && |elf|::write_elf64_shdr(
+                out,
+                headers +| 128,
+                7,
+                1,
+                3,
+                payload,
+                payload,
+                initialized.length,
+                0,
+                0,
+                16,
+                0
+            ) && |elf|::write_elf64_shdr(out, headers +| 192, 13, 8, 3, bss, bss, bss_size, 0, 0, bss_alignment, 0) && |elf|::write_elf64_shdr(
+                out,
+                headers +| 256,
+                18,
+                3,
+                2,
+                strings,
+                strings,
+                string_bytes,
+                0,
+                0,
+                1,
+                0
+            ) && |elf|::write_elf64_shdr(out, headers +| 320, 26, 11, 2, symtab, symtab, symbol_bytes, 4, 1, 8, 24) && |elf|::write_elf64_shdr(
+                out,
+                headers +| 384,
+                34,
+                5,
+                2,
+                hash,
+                hash,
+                hash_bytes,
+                5,
+                0,
+                8,
+                4
+            ) && |elf|::write_elf64_shdr(out, headers +| 448, 40, 0x6fffffff, 2, versions, versions, version_bytes, 5, 0, 2, 2) && |elf|::write_elf64_shdr(
+                out,
+                headers +| 512,
+                53,
+                0x6ffffffe,
+                2,
+                rela,
+                rela,
+                0,
+                4,
+                0,
+                8,
+                0
+            ) && |elf|::write_elf64_shdr(out, headers +| 576, 68, 4, 2, rela, rela, 0, 5, 10, 8, 24) && |elf|::write_elf64_shdr(
+                out,
+                headers +| 640,
+                78,
+                1,
+                3,
+                got,
+                got,
+                24,
+                0,
+                0,
+                8,
+                8
+            ) && |elf|::write_elf64_shdr(out, headers +| 704, 87, 6, 3, dynamic, dynamic, dynamic_bytes, 4, 0, 8, 16) && |elf|::write_elf64_shdr(
+                out,
+                headers +| 768,
+                96,
+                4,
+                2,
+                rela,
+                rela,
+                rela_bytes,
+                5,
+                0,
+                8,
+                24
+            ) && |elf|::write_elf64_shdr(out, headers +| 832, 106, 3, 0, 0, file_end, sections.length, 0, 0, 1, 0);
+            match ok {
+                true -> size,
+                false -> 0u64
+            }
+        }
+    };
+    result_size
+}

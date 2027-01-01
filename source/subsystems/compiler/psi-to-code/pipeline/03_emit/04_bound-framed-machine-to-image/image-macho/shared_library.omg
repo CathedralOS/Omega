@@ -1,0 +1,256 @@
+use {backend_runtime_abi}/hosted_imports.omg as runtime_imports;
+use {native_image}/shared_text.omg as code_fixups;
+use {backend_target}/target_profile.omg as profile;
+// The dylib export trie uses image-relative addresses. Absolute64 slots
+// contain preferred addresses and dyld rebases them at load time.
+use {backend_target}/image/shared_library.omg as shared;
+use {wire}/codec_bytes.omg as wire;
+use {omega}/language/core/cryptography/sha256.omg;
+use isa.omg;
+use plan.omg;
+use code_signature.omg as signature;
+use dyld_linking/load_commands.omg as commands;
+use dyld_linking/rebases.omg;
+use export_trie.omg as trie;
+use emit_macho.omg as image;
+
+machine prepare_rebases(
+    rows: @[|shared|::Pointer],
+    symbols: @[|shared|::Symbol],
+    inputs: @mutable [|rebases|::RelocationInput],
+    index: u64
+) -> bool8
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    let ok: bool8 = match {
+        index == rows.length -> true,
+        index >= inputs.length || rows[index].symbol >= symbols.length -> false,
+        _ -> {
+            let row: |shared|::Pointer = rows[index];
+            let symbol: |shared|::Symbol = symbols[row.symbol];
+            inputs[index] = |rebases|::RelocationInput {
+                kind: |rebases|::RELOC_ABSOLUTE64,
+                section: |rebases|::SECTION_DATA,
+                offset: row.offset,
+                byte_width: 8u64,
+                symbol_valid: true,
+                symbol_section: symbol.section,
+                symbol_offset: symbol.offset,
+                addend: row.addend
+            };
+            prepare_rebases(rows, symbols, inputs, index + 1u64)
+        }
+    };
+    ok
+}
+
+machine write_commands(
+    out: @mutable [u8],
+    position: |plan|::MachOImagePlan,
+    input: |plan|::MachOPlanInputs,
+    platform: u8,
+    identity: @[u8]
+) -> u64 {
+    let page: u64 = |isa|::macho_isa_page_size(input.isa);
+    let uuid: u64 = match out.length < 1024u64 || position.command_count > 4294967295u64 || position.sizeofcmds > 4294967295u64 || position.text_offset > 4294967295u64
+            || position.data_offset > 4294967295u64 || position.text_file_size > 4294967295u64 || position.rebase_offset > 4294967295u64 || position.bind_offset > 4294967295u64
+            || position.export_offset > 4294967295u64 || position.code_signature_offset > 4294967295u64 || position.code_signature_size > 4294967295u64
+            || input.rebase_size > 4294967295u64 || input.export_size > 4294967295u64 || page < 1u64 || page > 65536u64 || identity.length > |plan|::MACHO_DYLIB_COMMAND_PATH_LIMIT {
+        true -> 0u64,
+        false -> {
+            let header: u64 = |commands|::write_macho_dylib_header(out, 0u64, position.command_count as u32, position.sizeofcmds as u32, input.isa);
+            let code: u64 = |commands|::write_macho_executable_text_segment(out, header, position.text_offset, input.text_len, position.text_file_size, page);
+            let payload: u64 = match position.has_data_segment {
+                true ->
+                    |commands|::write_macho_executable_data_segment(
+                        out,
+                        code,
+                        position.data_offset,
+                        input.data_len,
+                        position.bss_address,
+                        input.bss_size,
+                        position.data_vm_size,
+                        input.bss_alignment
+                    ),
+                false -> code
+            };
+            let version: u64 = |commands|::write_macho_uuid_command_zeroed(out, payload);
+            let dylib: u64 = |commands|::write_macho_executable_build_version_command_for_platform(out, version, platform);
+            let meta: |commands|::MachoDylibMeta = |commands|::macho_dylib_meta_for_install_name(|runtime_imports|::darwin_runtime(), identity);
+            let info: u64 = |commands|::write_macho_id_dylib_command(out, dylib, identity, meta);
+            match info > out.length - 256u64 {
+                true -> 0u64,
+                false -> {
+                    let exports: u64 = match position.has_dyld_info {
+                        true ->
+                            |commands|::write_macho_dyld_info_command(
+                                out,
+                                info,
+                                position.rebase_offset as u32,
+                                input.rebase_size as u32,
+                                position.bind_offset as u32,
+                                0u32
+                            ),
+                        false -> info
+                    };
+                    let link: u64 = |commands|::write_macho_exports_trie_command(out, exports, position.export_offset as u32, input.export_size as u32);
+                    let symbols: u64 = |commands|::write_macho_linkedit_segment(
+                        out,
+                        link,
+                        position.linkedit_vmaddr,
+                        position.linkedit_offset,
+                        position.linkedit_filesize,
+                        position.linkedit_vmsize
+                    );
+                    let dynamic: u64 = |commands|::write_macho_symtab_command(out, symbols, 0u32, 0u32, 0u32, 0u32);
+                    let signing: u64 = |commands|::write_macho_dysymtab_command(out, dynamic, 0u32);
+                    let end: u64 = |commands|::write_macho_code_signature_command(
+                        out,
+                        signing,
+                        position.code_signature_offset as u32,
+                        position.code_signature_size as u32
+                    );
+                    match end == 32u64 + position.sizeofcmds && end <= position.text_offset {
+                        true -> payload +| 8u64,
+                        false -> 0u64
+                    }
+                }
+            }
+        }
+    };
+    uuid
+}
+
+// Use the original slices for both plans. Only __LINKEDIT may move.
+public machine emit_macho_foreign_shared_library(
+    out: @mutable [u8],
+    architecture: u8,
+    platform: u8,
+    identity: @[u8],
+    text: @[u8],
+    initialized: @[u8],
+    bss_size: u64,
+    bss_alignment: u64,
+    names: @[u8],
+    exports: @[|shared|::Export],
+    symbols: @[|shared|::Symbol],
+    pointers: @[|shared|::Pointer],
+    references: @[|code_fixups|::Fixup],
+    nodes: @mutable [|trie|::Node],
+    inputs: @mutable [|rebases|::RelocationInput],
+    sites: @mutable [|rebases|::MachoRebaseSite],
+    stream: @mutable [u8],
+    signature_bytes: @mutable [u8],
+    state: @mutable |sha256|::Sha256
+) -> u64 {
+    let size: u64 = match {
+        !|isa|::macho_platform_is_supported(architecture, platform) || identity.length > |plan|::MACHO_DYLIB_COMMAND_PATH_LIMIT || !|shared|::valid_name(identity, 0u64) ->
+            0u64,
+        text.length > 4294967295u64 || initialized.length > 4294967295u64 || bss_size > 4294967295u64 || bss_alignment < 1u64 || bss_alignment > 65536u64 ->
+            0u64,
+        !|shared|::valid_exports(names, exports, symbols, text.length, initialized.length, 0u64) || pointers.length > inputs.length || !prepare_rebases(pointers, symbols, inputs, 0u64) ->
+            0u64,
+        _ -> {
+            let fixups: |rebases|::MachoRebaseResult = |rebases|::build_macho_rebase_info(@inputs[0..pointers.length], initialized.length, 1u8, sites, stream);
+            let padded: u64 = (fixups.byte_len +| 7u64) & 0xfffffffffffffff8u64;
+            match fixups.status != |rebases|::REBASE_OK || fixups.site_count != pointers.length || padded > 4294967295u64 {
+                true -> 0u64,
+                false -> {
+                    mutable input: |plan|::MachOPlanInputs = |plan|::MachOPlanInputs {
+                        text_len: text.length,
+                        data_len: initialized.length,
+                        bss_size: bss_size,
+                        bss_alignment: bss_alignment,
+                        rebase_size: padded,
+                        code_signature_identifier_len: identity.length,
+                        isa: architecture,
+                        is_dylib: true,
+                        identity_command_size: |plan|::macho_dylib_command_size(identity.length),
+                        ..
+                    };
+                    let first: |plan|::MachOImagePlan = |plan|::plan_macho_container(input);
+                    let tree: |trie|::Trie = |trie|::plan_exports(nodes, names, exports, symbols, first.text_offset, first.data_offset);
+                    match !first.ok || tree.used > nodes.length || tree.size == 0u64 || tree.size > 4294967295u64 {
+                        true -> 0u64,
+                        false -> {
+                            input.export_size = tree.size;
+                            let position: |plan|::MachOImagePlan = |plan|::plan_macho_container(input);
+                            let extent: u64 = position.code_signature_offset +| position.code_signature_size;
+                            let layout: |shared|::Layout = |shared|::Layout {
+                                data_file_offset: position.data_offset,
+                                text_address: position.text_address,
+                                data_address: position.data_address,
+                                bss_address: position.bss_address,
+                                bss_size: bss_size
+                            };
+                            match !position.ok || first.text_offset != position.text_offset || first.data_offset != position.data_offset || first.data_segment_index != position.data_segment_index
+                                    || extent > out.length || position.code_signature_offset > 4294967295u64 || position.code_signature_offset > out.length
+                                    || position.export_offset > out.length || tree.size > out.length - position.export_offset || position.data_offset > out.length
+                                    || initialized.length > out.length - position.data_offset || position.code_signature_size > signature_bytes.length
+                                    || position.code_signature_size == 0u64 {
+                                true -> 0u64,
+                                false -> {
+                                    |image|::zero_range(out, 0u64, extent);
+                                    let uuid: u64 = write_commands(out, position, input, platform, identity);
+                                    let arch: u8 = match architecture == |isa|::MACHO_ISA_X86_64 {
+                                        true -> |profile|::ARCH_X86_64,
+                                        false -> |profile|::ARCH_AARCH64
+                                    };
+                                    let ok: bool8 = uuid != 0u64 && |wire|::patch_bytes(out, position.text_offset, text) && |wire|::patch_bytes(
+                                        out,
+                                        position.data_offset,
+                                        initialized
+                                    ) && |code_fixups|::patch(
+                                        out,
+                                        position.text_offset,
+                                        text.length,
+                                        initialized.length,
+                                        layout,
+                                        arch,
+                                        symbols,
+                                        references,
+                                        0u64
+                                    ) && |shared|::patch_pointers(out, layout, text.length, initialized.length, symbols, pointers, 0u64) && |rebases|::validate_patched_preferred_pointers(
+                                        @sites[0..fixups.site_count],
+                                        @out[position.data_offset..position.data_offset + initialized.length],
+                                        position.text_address,
+                                        position.data_address,
+                                        position.bss_address
+                                    ) == |rebases|::REBASE_OK && |wire|::patch_bytes(out, position.rebase_offset, @stream[0..fixups.byte_len])
+                                        && |trie|::write_exports(
+                                        @mutable nodes[0..tree.used],
+                                        @mutable out[position.export_offset..position.export_offset + tree.size]
+                                    ) && |image|::patch_derived_macho_uuid(state, out, position.code_signature_offset, uuid);
+                                    match ok {
+                                        false -> 0u64,
+                                        true -> {
+                                            let written: u64 = |signature|::write_ad_hoc_code_signature(
+                                                state,
+                                                @out[0..position.code_signature_offset],
+                                                position.text_file_size,
+                                                identity,
+                                                architecture,
+                                                false,
+                                                signature_bytes
+                                            );
+                                            match written == position.code_signature_size && written <= signature_bytes.length && |wire|::patch_bytes(
+                                                    out,
+                                                    position.code_signature_offset,
+                                                    @signature_bytes[0..written]
+                                                ) {
+                                                true -> extent,
+                                                false -> 0u64
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    size
+}

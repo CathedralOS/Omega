@@ -1,3 +1,4 @@
+use shared_library_test.omg as library_tests;
 use tests/dynamic_storage_test.omg as scale;
 use {omega}/build/dependency.omg;
 
@@ -5,9 +6,11 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "image_macho" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../image" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../targets/runtime-abi" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../targets/target" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../verification/published-objects" }));
     _ = builder.tests.group::<|scale|::MachOStorageTests::run, |scale|::run_storage_test>();
+    _ = builder.tests.group::<|library_tests|::LibraryTests::run, |library_tests|::run_test>();
 }

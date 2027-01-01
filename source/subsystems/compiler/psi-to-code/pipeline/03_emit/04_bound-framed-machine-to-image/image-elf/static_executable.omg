@@ -366,7 +366,7 @@ public machine write_program_header(
     }
 }
 
-machine zero_range(
+public machine zero_range(
     output_bytes: @mutable [u8],
     start: u64,
     end: u64
@@ -816,7 +816,7 @@ public machine append_elf64_local_symtab(
     outcome
 }
 
-machine write_elf64_shdr(
+public machine write_elf64_shdr(
     buffer: @mutable [u8],
     position: u64,
     sh_name: u32,
@@ -1028,7 +1028,7 @@ machine plan_imports(
     ok
 }
 
-machine version_hash(
+public machine version_hash(
     name: @[u8],
     index: u64,
     hash: u32
@@ -1047,7 +1047,7 @@ machine version_hash(
     value
 }
 
-machine write_tag(
+public machine write_tag(
     out: @mutable [u8],
     offset: u64,
     tag: u64,

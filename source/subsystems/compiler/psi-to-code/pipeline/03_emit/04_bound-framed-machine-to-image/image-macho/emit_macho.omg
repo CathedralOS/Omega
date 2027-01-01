@@ -104,7 +104,7 @@ machine copy_slice_at(
     }
 }
 
-machine zero_range(
+public machine zero_range(
     destination: @mutable [u8],
     start: u64,
     end: u64
@@ -187,7 +187,7 @@ machine strtab_nul_framed(
 
 // Hashes `out[0..prefix_len]` (while the 16-byte `LC_UUID` payload is zeroed),
 // marks RFC 4122 version 5 and variant 1 bits, and writes the UUID before signing.
-machine patch_derived_macho_uuid(
+public machine patch_derived_macho_uuid(
     sha_state: @mutable |sha256|::Sha256,
     output_bytes: @mutable [u8],
     prefix_length: u64,
