@@ -360,7 +360,7 @@ machine main() {
     num: "VI",
     question: "Who can still use a value after a call?",
     title: "Cases and ownership",
-    standfirst: "A record groups fields that belong together. A type with cases describes alternatives. A traffic light has exactly one active phase, so a single value can represent every valid choice.",
+    standfirst: "A record groups fields that belong together. A type with cases describes a value that can be in one of several possible states. A traffic light has exactly one active phase at a time, so a single value can represent every valid choice.",
     staves: [
       {
         title: "Matching a traffic light phase",
@@ -390,7 +390,7 @@ machine main() {
           highlight: [1, 8, 18, 20],
         },
         notes: [
-          { for: 1, text: "A type with alternatives is called a sum type. Each `case` names one possibility. `[copy]` lets us reuse a phase after passing it by value." },
+          { for: 1, text: "Each `case` names one possible state the value can be in (sometimes called a sum type). `[copy]` lets us reuse a phase after passing it by value." },
           { for: 8, text: "`match` produces a value that the machine can keep using. Here it initializes `following`. A `transition` would finish the machine’s work on the chosen arm." },
           { for: 11, text: "Each phase gets its own arm. Adding a fourth case would leave this match incomplete, so the compiler would show us where to decide its next phase." },
           { for: 18, text: "Starting from red, one call gives green and a second gives yellow." },
