@@ -21,6 +21,8 @@
 // precondition nesting depth, and unexamined cleanup calls on terminators are refused.
 
 mod measurements;
+#[cfg(test)]
+mod tests;
 use super::intervals::Bounds;
 use measurements::Measurements;
 use semantic_vocabulary::{
@@ -53,33 +55,42 @@ pub(super) struct Output<'a> {
     pub(super) expression: &'a ContentProjectionExpression,
 }
 
+// Global identities may be sparse. Branches clone only the rows this path has seen.
 #[derive(Clone)]
-struct Rows<Id, T>(arena::IdTable<Id, Option<T>>); // Dense ID-indexed map capped at 65_536 slots in `insert`.
+struct Rows<Id, T> {
+    local: arena::FlatFnvMap<u64, Id>,
+    rows: arena::IdTable<Id, T>,
+}
 
 impl<Id, T> Default for Rows<Id, T> {
     fn default() -> Self {
-        Self(arena::IdTable::default())
+        Self {
+            local: arena::FlatFnvMap::default(),
+            rows: arena::IdTable::default(),
+        }
     }
 }
 
 impl<Id: arena::NumericId, T> Rows<Id, T> {
+    fn len(&self) -> usize {
+        self.rows.len()
+    }
+
     fn get(&self, id: &Id) -> Option<&T> {
-        self.0.get(*id)?.as_ref()
+        self.rows.get(*self.local.get(id.get())?)
     }
 
     fn insert(&mut self, id: Id, value: T) -> Checked<Option<T>> {
-        let index = usize::try_from(id.get())
-            .ok()
-            .filter(|raw_index| *raw_index <= 65_536)
-            .ok_or("partition exceeds its dense identity budget")?;
-        while self.0.len() < index {
-            self.0.push(None);
+        if let Some(&local) = self.local.get(id.get()) {
+            let row = self
+                .rows
+                .get_mut(local)
+                .ok_or("missing dense partition identity")?;
+            return Ok(Some(std::mem::replace(row, value)));
         }
-        Ok(self
-            .0
-            .get_mut(id)
-            .ok_or("missing dense partition identity")?
-            .replace(value))
+        let local = self.rows.push(value);
+        self.local.insert(id.get(), local);
+        Ok(None)
     }
 }
 
@@ -124,6 +135,15 @@ fn projection_expression<'a>(
     .ok_or("content projection has no exact owner expression")
 }
 
+impl Rows<StructuralFieldId, Slot> {
+    fn initialize(&mut self, field: StructuralFieldId, value: Slot) -> Checked<()> {
+        if self.insert(field, value)?.is_some() {
+            return Err("partition field is initialized twice");
+        }
+        Ok(())
+    }
+}
+
 impl Record {
     fn key(&self) -> Option<Key> {
         match &self.fields {
@@ -142,6 +162,10 @@ impl Record {
             .and_then(|ty| ty.shape.direct_fields())
             .and_then(|fields| fields.iter().find(|field| selected(field)))
             .ok_or("content projection selects an absent field")?;
+        self.field_slot(field)
+    }
+
+    fn field_slot(&self, field: &terminal_psi::StructuralFieldDeclaration) -> Checked<Slot> {
         let erased_integer = match field.field_type {
             terminal_psi::StructuralFieldType::Erased {
                 scalar: Some(ScalarType::Integer(integer)),
@@ -797,9 +821,7 @@ impl Flow {
                             Slot::Record(self.argument(module, arg)?)
                         }
                     };
-                    if initialized.insert(field.field, value)?.is_some() {
-                        return Err("partition field is initialized twice");
-                    }
+                    initialized.initialize(field.field, value)?;
                 }
                 self.storage.insert(
                     out.place,
@@ -1048,7 +1070,7 @@ fn assume(
         return Err("partition precondition exceeds its nesting budget");
     }
     *remaining = remaining
-        .checked_sub(1 + flow.bounds.len() + flow.storage.0.len())
+        .checked_sub(1 + flow.bounds.len() + flow.storage.len())
         .ok_or("content partition exceeds its receiving work budget")?;
     match proposition {
         Proposition::Falsehood => Ok(Vec::new()),
@@ -1296,9 +1318,9 @@ pub(super) fn check(
                         // A branch copies the retained value origins along its path.
                         remaining = remaining
                             .checked_sub(
-                                flow.values.0.len()
-                                    + flow.booleans.0.len()
-                                    + flow.storage.0.len()
+                                flow.values.len()
+                                    + flow.booleans.len()
+                                    + flow.storage.len()
                                     + flow.arrivals.len()
                                     + visited.len()
                                     + flow.bounds.len(),
