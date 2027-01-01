@@ -609,6 +609,66 @@ machine full_fields_mask(
     terminal_result
 }
 
+// Offsets are local to the selected case. A join can retain a payload
+// field only when both predecessors agree on the case and the field.
+data InitializedFields [copy] {
+    is_payload: bool8;
+    variant: u32;
+    mask: u64;
+}
+
+machine payload_fields(
+    cases: @[|lp_ir|::SourceCase],
+    cursor: u64,
+    remaining: u64,
+    symbol: u64
+) -> InitializedFields
+    terminates by remaining
+    reaches none
+{
+    let result: InitializedFields = match remaining == 0 || cursor >= cases.length || symbol == 0 {
+        true -> InitializedFields { is_payload: true, .. },
+        false -> {
+            let variant: |lp_ir|::SourceCase = cases[cursor];
+            match variant.symbol as u64 == symbol {
+                true -> InitializedFields {
+                        is_payload: true,
+                        variant: variant.symbol,
+                        mask: full_fields_mask(variant.count)
+                    },
+                false -> payload_fields(cases, cursor + 1, remaining - 1, symbol)
+            }
+        }
+    };
+    result
+}
+
+machine projected_move_fields(
+    program: @|lp_ir|::LoweredProgram,
+    type_id: u32,
+    symbol: u64
+) -> InitializedFields
+    reaches none
+{
+    let result: InitializedFields = match is_nominal_data_kind(|lowered_types|::type_kind(@program.types.pool, type_id)) {
+        false -> InitializedFields { .. },
+        true -> {
+            let owner: u32 = |lowered_types|::type_data_a(@program.types.pool, type_id);
+            match owner == 0 {
+                true -> InitializedFields { .. },
+                false ->
+                    match |lp_ir|::record_at(program, (owner - 1) as u64) {
+                        |lp_ir|::SourceRecord::Cases { first, count } -> payload_fields(|lp_ir|::cases_slice(program), first as u64, count as u64, symbol),
+                        |lp_ir|::SourceRecord::Fields { first as _, count } -> InitializedFields { mask: full_fields_mask(count), .. },
+                        |lp_ir|::SourceRecord::Opaque -> InitializedFields { .. },
+                        |lp_ir|::SourceRecord::Absent -> InitializedFields { .. }
+                    }
+            }
+        }
+    };
+    result
+}
+
 machine record_field_count(
     program: @|lp_ir|::LoweredProgram,
     type_id: u32
@@ -8296,13 +8356,13 @@ machine verify_live_range_loans(
 
 data DataflowScratch [linear] {
     in_must_state: |dynamic_buffer|::DynamicBuffer<u8>;
-    in_must_fields: |dynamic_buffer|::DynamicBuffer<u64>;
+    in_must_fields: |dynamic_buffer|::DynamicBuffer<InitializedFields>;
     in_may_lin_state: |dynamic_buffer|::DynamicBuffer<u8>;
     in_may_lin_fields: |dynamic_buffer|::DynamicBuffer<u64>;
     in_may_store_id: |dynamic_buffer|::DynamicBuffer<u32>;
     in_visited: |dynamic_buffer|::DynamicBuffer<u8>;
     cur_must_state: |dynamic_buffer|::DynamicBuffer<u8>;
-    cur_must_fields: |dynamic_buffer|::DynamicBuffer<u64>;
+    cur_must_fields: |dynamic_buffer|::DynamicBuffer<InitializedFields>;
     cur_may_lin_state: |dynamic_buffer|::DynamicBuffer<u8>;
     cur_may_lin_fields: |dynamic_buffer|::DynamicBuffer<u64>;
     cur_may_store_id: |dynamic_buffer|::DynamicBuffer<u32>;
@@ -8340,13 +8400,13 @@ machine release_dataflow_scratch(
     |dynamic_buffer|::release::<u32>(move cur_may_store_id);
     |dynamic_buffer|::release::<u64>(move cur_may_lin_fields);
     |dynamic_buffer|::release::<u8>(move cur_may_lin_state);
-    |dynamic_buffer|::release::<u64>(move cur_must_fields);
+    |dynamic_buffer|::release::<InitializedFields>(move cur_must_fields);
     |dynamic_buffer|::release::<u8>(move cur_must_state);
     |dynamic_buffer|::release::<u8>(move in_visited);
     |dynamic_buffer|::release::<u32>(move in_may_store_id);
     |dynamic_buffer|::release::<u64>(move in_may_lin_fields);
     |dynamic_buffer|::release::<u8>(move in_may_lin_state);
-    |dynamic_buffer|::release::<u64>(move in_must_fields);
+    |dynamic_buffer|::release::<InitializedFields>(move in_must_fields);
     |dynamic_buffer|::release::<u8>(move in_must_state);
 }
 
@@ -8363,15 +8423,15 @@ machine allocate_dataflow_scratch(
             match |dynamic_buffer|::allocate_zeroed::<u8>(cells) {
                 |dynamic_buffer|::CreateOutcome::<u8>::Failed -> DataflowScratchOutcome::Failed,
                 |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as in_must_state } ->
-                    match |dynamic_buffer|::allocate_zeroed::<u64>(cells) {
-                        |dynamic_buffer|::CreateOutcome::<u64>::Failed -> {
+                    match |dynamic_buffer|::allocate_zeroed::<InitializedFields>(cells) {
+                        |dynamic_buffer|::CreateOutcome::<InitializedFields>::Failed -> {
                             |dynamic_buffer|::release::<u8>(move in_must_state);
                             DataflowScratchOutcome::Failed
                         },
-                        |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as in_must_fields } ->
+                        |dynamic_buffer|::CreateOutcome::<InitializedFields>::Ok { buffer as in_must_fields } ->
                             match |dynamic_buffer|::allocate_zeroed::<u8>(cells) {
                                 |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
-                                    |dynamic_buffer|::release::<u64>(move in_must_fields);
+                                    |dynamic_buffer|::release::<InitializedFields>(move in_must_fields);
                                     |dynamic_buffer|::release::<u8>(move in_must_state);
                                     DataflowScratchOutcome::Failed
                                 },
@@ -8379,7 +8439,7 @@ machine allocate_dataflow_scratch(
                                     match |dynamic_buffer|::allocate_zeroed::<u64>(cells) {
                                         |dynamic_buffer|::CreateOutcome::<u64>::Failed -> {
                                             |dynamic_buffer|::release::<u8>(move in_may_lin_state);
-                                            |dynamic_buffer|::release::<u64>(move in_must_fields);
+                                            |dynamic_buffer|::release::<InitializedFields>(move in_must_fields);
                                             |dynamic_buffer|::release::<u8>(move in_must_state);
                                             DataflowScratchOutcome::Failed
                                         },
@@ -8405,7 +8465,7 @@ machine allocate_dataflow_scratch(
         b_count: u64,
         l_count: u64,
         in_must_state: |dynamic_buffer|::DynamicBuffer<u8>,
-        in_must_fields: |dynamic_buffer|::DynamicBuffer<u64>,
+        in_must_fields: |dynamic_buffer|::DynamicBuffer<InitializedFields>,
         in_may_lin_state: |dynamic_buffer|::DynamicBuffer<u8>,
         in_may_lin_fields: |dynamic_buffer|::DynamicBuffer<u64>
     ) -> DataflowScratchOutcome
@@ -8415,7 +8475,7 @@ machine allocate_dataflow_scratch(
             |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
                 |dynamic_buffer|::release::<u64>(move in_may_lin_fields);
                 |dynamic_buffer|::release::<u8>(move in_may_lin_state);
-                |dynamic_buffer|::release::<u64>(move in_must_fields);
+                |dynamic_buffer|::release::<InitializedFields>(move in_must_fields);
                 |dynamic_buffer|::release::<u8>(move in_must_state);
                 DataflowScratchOutcome::Failed
             },
@@ -8425,7 +8485,7 @@ machine allocate_dataflow_scratch(
                         |dynamic_buffer|::release::<u32>(move in_may_store_id);
                         |dynamic_buffer|::release::<u64>(move in_may_lin_fields);
                         |dynamic_buffer|::release::<u8>(move in_may_lin_state);
-                        |dynamic_buffer|::release::<u64>(move in_must_fields);
+                        |dynamic_buffer|::release::<InitializedFields>(move in_must_fields);
                         |dynamic_buffer|::release::<u8>(move in_must_state);
                         DataflowScratchOutcome::Failed
                     },
@@ -8436,23 +8496,23 @@ machine allocate_dataflow_scratch(
                                 |dynamic_buffer|::release::<u32>(move in_may_store_id);
                                 |dynamic_buffer|::release::<u64>(move in_may_lin_fields);
                                 |dynamic_buffer|::release::<u8>(move in_may_lin_state);
-                                |dynamic_buffer|::release::<u64>(move in_must_fields);
+                                |dynamic_buffer|::release::<InitializedFields>(move in_must_fields);
                                 |dynamic_buffer|::release::<u8>(move in_must_state);
                                 DataflowScratchOutcome::Failed
                             },
                             |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as cur_must_state } ->
-                                match |dynamic_buffer|::allocate_zeroed::<u64>(l_count) {
-                                    |dynamic_buffer|::CreateOutcome::<u64>::Failed -> {
+                                match |dynamic_buffer|::allocate_zeroed::<InitializedFields>(l_count) {
+                                    |dynamic_buffer|::CreateOutcome::<InitializedFields>::Failed -> {
                                         |dynamic_buffer|::release::<u8>(move cur_must_state);
                                         |dynamic_buffer|::release::<u8>(move in_visited);
                                         |dynamic_buffer|::release::<u32>(move in_may_store_id);
                                         |dynamic_buffer|::release::<u64>(move in_may_lin_fields);
                                         |dynamic_buffer|::release::<u8>(move in_may_lin_state);
-                                        |dynamic_buffer|::release::<u64>(move in_must_fields);
+                                        |dynamic_buffer|::release::<InitializedFields>(move in_must_fields);
                                         |dynamic_buffer|::release::<u8>(move in_must_state);
                                         DataflowScratchOutcome::Failed
                                     },
-                                    |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as cur_must_fields } ->
+                                    |dynamic_buffer|::CreateOutcome::<InitializedFields>::Ok { buffer as cur_must_fields } ->
                                         alloc_tail_two(
                                             l_count,
                                             move in_must_state,
@@ -8474,25 +8534,25 @@ machine allocate_dataflow_scratch(
     machine alloc_tail_two(
         l_count: u64,
         in_must_state: |dynamic_buffer|::DynamicBuffer<u8>,
-        in_must_fields: |dynamic_buffer|::DynamicBuffer<u64>,
+        in_must_fields: |dynamic_buffer|::DynamicBuffer<InitializedFields>,
         in_may_lin_state: |dynamic_buffer|::DynamicBuffer<u8>,
         in_may_lin_fields: |dynamic_buffer|::DynamicBuffer<u64>,
         in_may_store_id: |dynamic_buffer|::DynamicBuffer<u32>,
         in_visited: |dynamic_buffer|::DynamicBuffer<u8>,
         cur_must_state: |dynamic_buffer|::DynamicBuffer<u8>,
-        cur_must_fields: |dynamic_buffer|::DynamicBuffer<u64>
+        cur_must_fields: |dynamic_buffer|::DynamicBuffer<InitializedFields>
     ) -> DataflowScratchOutcome
         reaches |virtual_memory|::OsPageMemory
     {
         let terminal_result: DataflowScratchOutcome = match |dynamic_buffer|::allocate_zeroed::<u8>(l_count) {
             |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
-                |dynamic_buffer|::release::<u64>(move cur_must_fields);
+                |dynamic_buffer|::release::<InitializedFields>(move cur_must_fields);
                 |dynamic_buffer|::release::<u8>(move cur_must_state);
                 |dynamic_buffer|::release::<u8>(move in_visited);
                 |dynamic_buffer|::release::<u32>(move in_may_store_id);
                 |dynamic_buffer|::release::<u64>(move in_may_lin_fields);
                 |dynamic_buffer|::release::<u8>(move in_may_lin_state);
-                |dynamic_buffer|::release::<u64>(move in_must_fields);
+                |dynamic_buffer|::release::<InitializedFields>(move in_must_fields);
                 |dynamic_buffer|::release::<u8>(move in_must_state);
                 DataflowScratchOutcome::Failed
             },
@@ -8500,13 +8560,13 @@ machine allocate_dataflow_scratch(
                 match |dynamic_buffer|::allocate_zeroed::<u64>(l_count) {
                     |dynamic_buffer|::CreateOutcome::<u64>::Failed -> {
                         |dynamic_buffer|::release::<u8>(move cur_may_lin_state);
-                        |dynamic_buffer|::release::<u64>(move cur_must_fields);
+                        |dynamic_buffer|::release::<InitializedFields>(move cur_must_fields);
                         |dynamic_buffer|::release::<u8>(move cur_must_state);
                         |dynamic_buffer|::release::<u8>(move in_visited);
                         |dynamic_buffer|::release::<u32>(move in_may_store_id);
                         |dynamic_buffer|::release::<u64>(move in_may_lin_fields);
                         |dynamic_buffer|::release::<u8>(move in_may_lin_state);
-                        |dynamic_buffer|::release::<u64>(move in_must_fields);
+                        |dynamic_buffer|::release::<InitializedFields>(move in_must_fields);
                         |dynamic_buffer|::release::<u8>(move in_must_state);
                         DataflowScratchOutcome::Failed
                     },
@@ -8515,13 +8575,13 @@ machine allocate_dataflow_scratch(
                             |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
                                 |dynamic_buffer|::release::<u64>(move cur_may_lin_fields);
                                 |dynamic_buffer|::release::<u8>(move cur_may_lin_state);
-                                |dynamic_buffer|::release::<u64>(move cur_must_fields);
+                                |dynamic_buffer|::release::<InitializedFields>(move cur_must_fields);
                                 |dynamic_buffer|::release::<u8>(move cur_must_state);
                                 |dynamic_buffer|::release::<u8>(move in_visited);
                                 |dynamic_buffer|::release::<u32>(move in_may_store_id);
                                 |dynamic_buffer|::release::<u64>(move in_may_lin_fields);
                                 |dynamic_buffer|::release::<u8>(move in_may_lin_state);
-                                |dynamic_buffer|::release::<u64>(move in_must_fields);
+                                |dynamic_buffer|::release::<InitializedFields>(move in_must_fields);
                                 |dynamic_buffer|::release::<u8>(move in_must_state);
                                 DataflowScratchOutcome::Failed
                             },
@@ -8531,13 +8591,13 @@ machine allocate_dataflow_scratch(
                                         |dynamic_buffer|::release::<u32>(move cur_may_store_id);
                                         |dynamic_buffer|::release::<u64>(move cur_may_lin_fields);
                                         |dynamic_buffer|::release::<u8>(move cur_may_lin_state);
-                                        |dynamic_buffer|::release::<u64>(move cur_must_fields);
+                                        |dynamic_buffer|::release::<InitializedFields>(move cur_must_fields);
                                         |dynamic_buffer|::release::<u8>(move cur_must_state);
                                         |dynamic_buffer|::release::<u8>(move in_visited);
                                         |dynamic_buffer|::release::<u32>(move in_may_store_id);
                                         |dynamic_buffer|::release::<u64>(move in_may_lin_fields);
                                         |dynamic_buffer|::release::<u8>(move in_may_lin_state);
-                                        |dynamic_buffer|::release::<u64>(move in_must_fields);
+                                        |dynamic_buffer|::release::<InitializedFields>(move in_must_fields);
                                         |dynamic_buffer|::release::<u8>(move in_must_state);
                                         DataflowScratchOutcome::Failed
                                     },
@@ -8548,13 +8608,13 @@ machine allocate_dataflow_scratch(
                                                 |dynamic_buffer|::release::<u32>(move cur_may_store_id);
                                                 |dynamic_buffer|::release::<u64>(move cur_may_lin_fields);
                                                 |dynamic_buffer|::release::<u8>(move cur_may_lin_state);
-                                                |dynamic_buffer|::release::<u64>(move cur_must_fields);
+                                                |dynamic_buffer|::release::<InitializedFields>(move cur_must_fields);
                                                 |dynamic_buffer|::release::<u8>(move cur_must_state);
                                                 |dynamic_buffer|::release::<u8>(move in_visited);
                                                 |dynamic_buffer|::release::<u32>(move in_may_store_id);
                                                 |dynamic_buffer|::release::<u64>(move in_may_lin_fields);
                                                 |dynamic_buffer|::release::<u8>(move in_may_lin_state);
-                                                |dynamic_buffer|::release::<u64>(move in_must_fields);
+                                                |dynamic_buffer|::release::<InitializedFields>(move in_must_fields);
                                                 |dynamic_buffer|::release::<u8>(move in_must_state);
                                                 DataflowScratchOutcome::Failed
                                             },
@@ -8828,7 +8888,7 @@ machine verify_ownership_and_restoration(
             l_count,
             entry_slot *| l_count,
             |dynamic_buffer|::as_mut_slice::<u8>(@mutable df.in_must_state),
-            |dynamic_buffer|::as_mut_slice::<u64>(@mutable df.in_must_fields),
+            |dynamic_buffer|::as_mut_slice::<InitializedFields>(@mutable df.in_must_fields),
             |dynamic_buffer|::as_mut_slice::<u8>(@mutable df.in_may_lin_state),
             |dynamic_buffer|::as_mut_slice::<u64>(@mutable df.in_may_lin_fields),
             |dynamic_buffer|::as_mut_slice::<u32>(@mutable df.in_may_store_id),
@@ -8842,7 +8902,7 @@ machine verify_ownership_and_restoration(
             l_count: u64,
             base: u64,
             ms: @mutable [u8],
-            mf: @mutable [u64],
+            mf: @mutable [InitializedFields],
             ls: @mutable [u8],
             lf: @mutable [u64],
             sid: @mutable [u32],
@@ -8866,9 +8926,12 @@ machine verify_ownership_and_restoration(
                                 true -> LOC_STATE_INIT,
                                 false -> LOC_STATE_UNINIT
                             };
-                            mf[cell] = match init_ok {
-                                true -> fmask,
-                                false -> 0u64
+                            mf[cell] = InitializedFields {
+                                mask: match init_ok {
+                                    true -> fmask,
+                                    false -> 0u64
+                                },
+                                ..
                             };
                             ls[cell] = match init_ok && is_lin {
                                 true -> LOC_STATE_INIT,
@@ -8898,12 +8961,12 @@ machine verify_ownership_and_restoration(
     {
         let _cs_done: bool8 = copy_step(
             |dynamic_buffer|::as_slice::<u8>(@df.in_must_state),
-            |dynamic_buffer|::as_slice::<u64>(@df.in_must_fields),
+            |dynamic_buffer|::as_slice::<InitializedFields>(@df.in_must_fields),
             |dynamic_buffer|::as_slice::<u8>(@df.in_may_lin_state),
             |dynamic_buffer|::as_slice::<u64>(@df.in_may_lin_fields),
             |dynamic_buffer|::as_slice::<u32>(@df.in_may_store_id),
             |dynamic_buffer|::as_mut_slice::<u8>(@mutable df.cur_must_state),
-            |dynamic_buffer|::as_mut_slice::<u64>(@mutable df.cur_must_fields),
+            |dynamic_buffer|::as_mut_slice::<InitializedFields>(@mutable df.cur_must_fields),
             |dynamic_buffer|::as_mut_slice::<u8>(@mutable df.cur_may_lin_state),
             |dynamic_buffer|::as_mut_slice::<u64>(@mutable df.cur_may_lin_fields),
             |dynamic_buffer|::as_mut_slice::<u32>(@mutable df.cur_may_store_id),
@@ -8916,12 +8979,12 @@ machine verify_ownership_and_restoration(
 
         machine copy_step(
             ims: @[u8],
-            imf: @[u64],
+            imf: @[InitializedFields],
             ils: @[u8],
             ilf: @[u64],
             isid: @[u32],
             cms: @mutable [u8],
-            cmf: @mutable [u64],
+            cmf: @mutable [InitializedFields],
             cls: @mutable [u8],
             clf: @mutable [u64],
             csid: @mutable [u32],
@@ -9037,7 +9100,7 @@ machine verify_ownership_and_restoration(
                         let slot: u64 = (root_l - 1u32) as u64;
                         let loc: |lp_ir|::LoweredLocal = locals[l_start + slot];
                         let cms: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable df.cur_must_state);
-                        let cmf: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable df.cur_must_fields);
+                        let cmf: @mutable [InitializedFields] = |dynamic_buffer|::as_mut_slice::<InitializedFields>(@mutable df.cur_must_fields);
                         let cls: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable df.cur_may_lin_state);
                         let clf: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable df.cur_may_lin_fields);
                         match slot >= cms.length || slot >= cmf.length || slot >= cls.length || slot >= clf.length {
@@ -9053,7 +9116,7 @@ machine verify_ownership_and_restoration(
                                                 match mult != |semantics|::MULTIPLICITY_UNRESTRICTED {
                                                     true -> {
                                                         cms[slot] = LOC_STATE_UNINIT;
-                                                        cmf[slot] = 0u64;
+                                                        cmf[slot] = InitializedFields { .. };
                                                         cls[slot] = LOC_STATE_UNINIT;
                                                         clf[slot] = 0u64;
                                                     },
@@ -9065,8 +9128,17 @@ machine verify_ownership_and_restoration(
                                     },
                                     v_inst.op == |lp_ir|::OP_FIELD_READ -> {
                                         let fld_off: u64 = path_first_field_offset(paths, v_pid);
-                                        let fld_live: bool8 = cur_st == LOC_STATE_INIT || (cur_st == LOC_STATE_DECOMPOSED && (fld_off >= 64u64
-                                            || ((cmf[slot] >> fld_off) & 1u64) != 0u64));
+                                        let fields: InitializedFields = match cur_st == LOC_STATE_INIT {
+                                            true -> projected_move_fields(program, loc.type_id, v_inst.imm_u64),
+                                            false -> cmf[slot]
+                                        };
+                                        let fld_live: bool8 = match fields.is_payload {
+                                            true ->
+                                                (cur_st == LOC_STATE_INIT || cur_st == LOC_STATE_DECOMPOSED) && fields.variant != 0 && (fields.variant as u64) == v_inst.imm_u64
+                                                    && fld_off < 64 && ((fields.mask >> fld_off) & 1) != 0,
+                                            false ->
+                                                cur_st == LOC_STATE_INIT || (cur_st == LOC_STATE_DECOMPOSED && (fld_off >= 64 || ((fields.mask >> fld_off) & 1) != 0))
+                                        };
                                         match enforce_errors && !fld_live {
                                             true -> phase_fail(LOAN_PHASE_ERR_STORAGE_PLAN, site_block, site_inst, 0u32),
                                             false -> {
@@ -9075,12 +9147,12 @@ machine verify_ownership_and_restoration(
                                                         match cms[slot] == LOC_STATE_INIT {
                                                             true -> {
                                                                 cms[slot] = LOC_STATE_DECOMPOSED;
-                                                                cmf[slot] = full_fields_mask(record_field_count(program, loc.type_id));
+                                                                cmf[slot] = fields;
                                                             },
                                                             false -> {}
                                                         };
                                                         let clear_bit: u64 = 18446744073709551615u64 ^ (1u64 << fld_off);
-                                                        cmf[slot] = cmf[slot] & clear_bit;
+                                                        cmf[slot].mask = cmf[slot].mask & clear_bit;
                                                         clf[slot] = clf[slot] & clear_bit;
                                                         match cls[slot] == LOC_STATE_DECOMPOSED && clf[slot] == 0u64 {
                                                             true -> {
@@ -9098,7 +9170,7 @@ machine verify_ownership_and_restoration(
                                     _ -> {
                                         let fld_off: u64 = path_first_field_offset(paths, v_pid);
                                         let still_live: bool8 = cur_st == LOC_STATE_INIT || (cur_st == LOC_STATE_DECOMPOSED && (fld_off >= 64u64
-                                            || ((cmf[slot] >> fld_off) & 1u64) != 0u64));
+                                            || ((cmf[slot].mask >> fld_off) & 1u64) != 0u64));
                                         match enforce_errors && !still_live {
                                             true -> phase_fail(LOAN_PHASE_ERR_STORAGE_PLAN, site_block, site_inst, 0u32),
                                             false -> phase_ok()
@@ -9681,7 +9753,7 @@ machine verify_ownership_and_restoration(
                                         let slot: u64 = (root_l - 1u32) as u64;
                                         let loc: |lp_ir|::LoweredLocal = locals[l_start + slot];
                                         let cms: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable df.cur_must_state);
-                                        let cmf: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable df.cur_must_fields);
+                                        let cmf: @mutable [InitializedFields] = |dynamic_buffer|::as_mut_slice::<InitializedFields>(@mutable df.cur_must_fields);
                                         let cls: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable df.cur_may_lin_state);
                                         let clf: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable df.cur_may_lin_fields);
                                         match slot >= cms.length || slot >= cmf.length || slot >= cls.length || slot >= clf.length {
@@ -9692,7 +9764,7 @@ machine verify_ownership_and_restoration(
                                                     false -> {
                                                         let fcnt: u32 = record_field_count(program, loc.type_id);
                                                         cms[slot] = LOC_STATE_DECOMPOSED;
-                                                        cmf[slot] = full_fields_mask(fcnt);
+                                                        cmf[slot] = InitializedFields { mask: full_fields_mask(fcnt), .. };
                                                         match type_multiplicity(program, loc.type_id) == |semantics|::MULTIPLICITY_LINEAR {
                                                             true -> {
                                                                 let nc_mask: u64 = non_copy_fields_mask(program, loc.type_id);
@@ -9758,7 +9830,7 @@ machine verify_ownership_and_restoration(
                                             },
                                             false -> {
                                                 let cms: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable df.cur_must_state);
-                                                let cmf: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable df.cur_must_fields);
+                                                let cmf: @mutable [InitializedFields] = |dynamic_buffer|::as_mut_slice::<InitializedFields>(@mutable df.cur_must_fields);
                                                 let cls: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable df.cur_may_lin_state);
                                                 let clf: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable df.cur_may_lin_fields);
                                                 let csid: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable df.cur_may_store_id);
@@ -9783,7 +9855,7 @@ machine verify_ownership_and_restoration(
                                                             _ -> {
                                                                 let fmask: u64 = full_fields_mask(record_field_count(program, loc.type_id));
                                                                 cms[lslot] = LOC_STATE_INIT;
-                                                                cmf[lslot] = fmask;
+                                                                cmf[lslot] = InitializedFields { mask: fmask, .. };
                                                                 match type_multiplicity(program, loc.type_id) == |semantics|::MULTIPLICITY_LINEAR {
                                                                     true -> {
                                                                         cls[lslot] = LOC_STATE_INIT;
@@ -10042,12 +10114,12 @@ machine verify_ownership_and_restoration(
                         vis[t_slot] = 1u8;
                         merge_locals(
                             |dynamic_buffer|::as_mut_slice::<u8>(@mutable df.in_must_state),
-                            |dynamic_buffer|::as_mut_slice::<u64>(@mutable df.in_must_fields),
+                            |dynamic_buffer|::as_mut_slice::<InitializedFields>(@mutable df.in_must_fields),
                             |dynamic_buffer|::as_mut_slice::<u8>(@mutable df.in_may_lin_state),
                             |dynamic_buffer|::as_mut_slice::<u64>(@mutable df.in_may_lin_fields),
                             |dynamic_buffer|::as_mut_slice::<u32>(@mutable df.in_may_store_id),
                             |dynamic_buffer|::as_slice::<u8>(@df.cur_must_state),
-                            |dynamic_buffer|::as_slice::<u64>(@df.cur_must_fields),
+                            |dynamic_buffer|::as_slice::<InitializedFields>(@df.cur_must_fields),
                             |dynamic_buffer|::as_slice::<u8>(@df.cur_may_lin_state),
                             |dynamic_buffer|::as_slice::<u64>(@df.cur_may_lin_fields),
                             |dynamic_buffer|::as_slice::<u32>(@df.cur_may_store_id),
@@ -10065,12 +10137,12 @@ machine verify_ownership_and_restoration(
 
         machine merge_locals(
             ims: @mutable [u8],
-            imf: @mutable [u64],
+            imf: @mutable [InitializedFields],
             ils: @mutable [u8],
             ilf: @mutable [u64],
             isid: @mutable [u32],
             cms: @[u8],
-            cmf: @[u64],
+            cmf: @[InitializedFields],
             cls: @[u8],
             clf: @[u64],
             csid: @[u32],
@@ -10109,7 +10181,15 @@ machine verify_ownership_and_restoration(
                                         old_ms == LOC_STATE_DECOMPOSED || cms[cursor] == LOC_STATE_DECOMPOSED -> LOC_STATE_DECOMPOSED,
                                         _ -> LOC_STATE_INIT
                                     };
-                                    let new_mf: u64 = imf[dst] & cmf[cursor];
+                                    let new_mf: InitializedFields = match imf[dst].variant == cmf[cursor].variant {
+                                        true ->
+                                            InitializedFields {
+                                                is_payload: imf[dst].is_payload || cmf[cursor].is_payload,
+                                                variant: imf[dst].variant,
+                                                mask: imf[dst].mask & cmf[cursor].mask
+                                            },
+                                        false -> InitializedFields { is_payload: true, .. }
+                                    };
                                     let old_ls: u8 = ils[dst];
                                     let new_ls: u8 = match {
                                         old_ls == LOC_STATE_INIT || cls[cursor] == LOC_STATE_INIT -> LOC_STATE_INIT,
@@ -10125,7 +10205,8 @@ machine verify_ownership_and_restoration(
                                         old_sid == cur_sid -> old_sid,
                                         _ -> 4294967295u32
                                     };
-                                    let diff: bool8 = new_ms != old_ms || new_mf != imf[dst] || new_ls != old_ls || new_lf != ilf[dst] || new_sid != old_sid;
+                                    let diff: bool8 = new_ms != old_ms || new_mf.is_payload != imf[dst].is_payload || new_mf.mask != imf[dst].mask
+                                        || new_mf.variant != imf[dst].variant || new_ls != old_ls || new_lf != ilf[dst] || new_sid != old_sid;
                                     ims[dst] = new_ms;
                                     imf[dst] = new_mf;
                                     ils[dst] = new_ls;
