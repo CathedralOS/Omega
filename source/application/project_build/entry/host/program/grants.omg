@@ -10,11 +10,31 @@ use {system}/virtual_memory/dynamic_buffer.omg as buffers;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use {wire}/hashes/blake3.omg;
 
+public const WINDOWS_X64: u8 = 3u8;
+public const WINDOWS_ARM64: u8 = 4u8;
+
+machine windows(
+    host: u8
+) -> bool8 {
+    host == WINDOWS_X64 || host == WINDOWS_ARM64
+}
+
+machine architecture(
+    host: u8
+) -> u8 {
+    transition {
+        host == WINDOWS_X64 -> |program|::HOST_X64,
+        host == WINDOWS_ARM64 -> |program|::HOST_ARM64,
+        _ -> host
+    }
+}
+
 // A directory row queues a confined relative lookup. An executable row
 // points at the immutable image captured before the Build's first step.
 public data Row [copy] {
     start: u64;
     length: u64;
+    image_start: u64;
     image_length: u64;
     digest: |blake3|::Hash;
     depth: u64;
@@ -283,7 +303,7 @@ machine inspect(
                 true -> {
                     mutable metadata: [u8; 144];
                     let read: i32 = blocks? |live|::DirectoryHost::metadata(descriptor, @mutable metadata);
-                    let mode: u32 = match table.host == |program|::HOST_X64 {
+                    let mode: u32 = match windows(table.host) || table.host == |program|::HOST_X64 {
                         true -> |bytes|::load_u32_le(@metadata[..], 24),
                         false -> |bytes|::load_u32_le(@metadata[..], 16)
                     };
@@ -301,6 +321,17 @@ machine inspect(
         }
     };
     ok
+}
+
+machine supported_image(
+    host: u8,
+    image: @[u8]
+) -> bool8 {
+    let status: u8 = match windows(host) {
+        true -> |program|::pe_status(image, architecture(host)),
+        false -> |program|::elf_status(image, host)
+    };
+    status == |program|::PROG_ADMIT_OK
 }
 
 machine capture(
@@ -324,14 +355,21 @@ machine capture(
             match {
                 end >= pool.length -> false,
                 blocks? |live|::DirectoryHost::read(descriptor, @mutable pool[start..end + 1]) != (length as i64) -> false,
-                |program|::elf_status(@pool[start..end], table.host) != |program|::PROG_ADMIT_OK -> true,
+                !supported_image(table.host, @pool[start..end]) -> true,
                 _ -> {
                     let digest: |blake3|::Hash = |blake3|::hash(@pool[start..end]);
                     let added: bool8 = |buffers|::push_in_place::<Row>(
                         @mutable table.entries,
                         Row {
                             start: table.used,
-                            length: path.length,
+                            length: match windows(table.host) && path.length >= 4 && (|slice|::bytes_equal(@path[path.length - 4..], ".exe") || |slice|::bytes_equal(
+                                    @path[path.length - 4..],
+                                    ".EXE"
+                                )) {
+                                true -> path.length - 4,
+                                false -> path.length
+                            },
+                            image_start: start,
                             image_length: length,
                             digest: digest,
                             root: root,
@@ -355,7 +393,7 @@ public machine launch(
     request: @[u8],
     timeout_ms: u64
 ) -> |ipc|::SupervisorStatus
-    reaches |authority|::ProgramLaunch
+    reaches |authority|::ProgramLaunch + |vm|::OsPageMemory + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::FilesystemMetadataQuery + |fs|::DirectoryEnumeration
     blocks?
     terminates?
 {
@@ -373,7 +411,7 @@ machine lookup(
     index: u64
 ) -> |ipc|::SupervisorStatus
     requires index <= rows.length
-    reaches |authority|::ProgramLaunch
+    reaches |authority|::ProgramLaunch + |vm|::OsPageMemory + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::FilesystemMetadataQuery + |fs|::DirectoryEnumeration
     blocks?
     terminates?
 {
@@ -387,20 +425,23 @@ machine lookup(
                 row.image_length == 0 || root != row.root || !|slice|::bytes_equal(@pool[row.start..row.start + row.length], name) ->
                     blocks? lookup(rows, pool, root, name, request, timeout_ms, host, index + 1),
                 _ -> {
-                    let start: u64 = row.start + row.length;
+                    let start: u64 = row.image_start;
                     let reviewed: |program|::ReviewedProgramHeader = |program|::ReviewedProgramHeader {
-                        image_format: |program|::IMAGE_ELF64_STATIC,
+                        image_format: match windows(host) {
+                            true -> |program|::IMAGE_PE64_STATIC,
+                            false -> |program|::IMAGE_ELF64_STATIC
+                        },
                         byte_length: row.image_length,
                         digest: row.digest,
                         ..
                     };
-                    match row.image_length <= pool.length - start {
+                    match start >= row.start + row.length && start <= pool.length && row.image_length <= pool.length - start {
                         false -> invalid,
                         true -> {
                             let image: @[u8] = @pool[start..start + row.image_length];
-                            match |program|::admit_static_program_image(reviewed, image, host, |program|::PRIVATE_BYTES).admitted {
+                            match |program|::admit_static_program_image(reviewed, image, architecture(host), |program|::PRIVATE_BYTES).admitted {
                                 false -> invalid,
-                                true -> blocks? |worker|::run_staged(image, request, timeout_ms)
+                                true -> blocks? |worker|::Launcher::launch_image(image, request, timeout_ms)
                             }
                         }
                     }

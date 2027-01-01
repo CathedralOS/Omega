@@ -1,0 +1,311 @@
+use {build_authority_program}/ipc_codec.omg as ipc;
+use {bounded_process}/windows/job.omg;
+use windows_io.omg as api;
+use {wire}/cursor.omg;
+use {wire}/codec_bytes.omg as wire;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/authority/filesystem_authority.omg as fs;
+use {omega}/language/core/process/program_launch.omg as authority;
+use {system}/filesystem/filesystem.omg;
+use {system}/filesystem/filesystem_host.omg as paths;
+use {system}/virtual_memory/dynamic_buffer.omg as buffers;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use worker.omg as hosted;
+
+// Always quote an argument. Double each run of backslashes immediately
+// before a literal quote or the closing quote and escape literal quotes.
+machine quote(
+    argument: @[u8],
+    index: u64,
+    slashes: u64,
+    out: @mutable [u8],
+    position: u64
+) -> u64
+    terminates?
+{
+    let end: u64 = match {
+        position >= out.length || index > argument.length -> 0,
+        index < argument.length && argument[index] == 92u8 -> {
+            out[position] = 92u8;
+            quote(argument, index + 1, slashes +| 1, out, position + 1)
+        },
+        (index == argument.length || argument[index] == 34u8) && slashes != 0 -> {
+            out[position] = 92u8;
+            quote(argument, index, slashes - 1, out, position + 1)
+        },
+        index == argument.length -> {
+            out[position] = 34u8;
+            position + 1
+        },
+        argument[index] == 34u8 -> {
+            out[position] = 92u8;
+            match position + 1 < out.length {
+                false -> 0,
+                true -> {
+                    out[position + 1] = 34u8;
+                    quote(argument, index + 1, 0, out, position + 2)
+                }
+            }
+        },
+        argument[index] == 0u8 -> 0,
+        _ -> {
+            out[position] = argument[index];
+            quote(argument, index + 1, 0, out, position + 1)
+        }
+    };
+    end
+}
+
+machine arguments(
+    encoded: @[u8],
+    reader: @mutable |cursor|::Cursor,
+    remaining: u64,
+    out: @mutable [u8],
+    position: u64
+) -> u64
+    terminates?
+{
+    let written: u64 = match {
+        position == 0 || position > out.length -> 0,
+        remaining == 0 -> position,
+        out.length - position < 2 -> 0,
+        _ -> {
+            let field: |cursor|::TakeRangeResult = |ipc|::next_field(encoded, reader);
+            match field.ok && field.start <= field.end && field.end <= encoded.length {
+                false -> 0,
+                true -> {
+                    out[position] = 32u8;
+                    out[position + 1] = 34u8;
+                    let end: u64 = quote(@encoded[field.start..field.end], 0, 0, out, position + 2);
+                    arguments(encoded, reader, remaining - 1, out, end)
+                }
+            }
+        }
+    };
+    written
+}
+
+machine wide(
+    source: @[u8],
+    target: @mutable [u16]
+) -> bool8
+    reaches |authority|::ProgramLaunch
+{
+    let ok: bool8 = match {
+        source.length == 0 || source.length > 2147483647 || target.length < 2 || target.length > 32767 || !|bytes|::no_nul(source) -> false,
+        _ -> {
+            let written: i32 = |api|::Kernel::wide(
+                65001u32,
+                8u32,
+                address_of(@source[0]) as u64,
+                source.length as i32,
+                address_of(@mutable target [0]) as u64,
+                (target.length - 1) as i32
+            );
+            match written > 0 && (written as u64) < target.length {
+                false -> false,
+                true -> {
+                    target [written as u64] = 0u16;
+                    true
+                }
+            }
+        }
+    };
+    ok
+}
+
+machine launch(
+    image: @[u8],
+    encoded: @[u8],
+    timeout_ms: u64,
+    work: @[u8],
+    exe: @[u8],
+    command: @mutable [u8],
+    units: @mutable [u16]
+) -> |ipc|::SupervisorStatus
+    reaches |authority|::ProgramLaunch + |vm|::OsPageMemory + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::FilesystemMetadataQuery + |fs|::DirectoryEnumeration
+    blocks?
+    terminates?
+{
+    let request: |ipc|::Request = |ipc|::decode_request(encoded);
+    mutable reader: |cursor|::Cursor = |cursor|::Cursor { offset: request.arguments.start };
+    let prefix: |wire|::WriteResult = |wire|::write_bytes(command, 0, "program");
+    let end: u64 = arguments(encoded, @mutable reader, request.arguments.count, command, prefix.next_pos);
+    let invalid: |ipc|::SupervisorStatus = |ipc|::SupervisorStatus::Invalid;
+    let outcome: |ipc|::SupervisorStatus = match {
+        !request.valid || request.probe || request.inputs.count != 0 || request.outputs.count != 0 || !prefix.ok || units.length < 34815 -> invalid,
+        end == 0 || end > command.length || !wide(@command[..end], @mutable units[..32767]) -> |ipc|::SupervisorStatus::StartFailed,
+        !wide(work, @mutable units[32767..33791]) || !wide(exe, @mutable units[33791..34815]) -> invalid,
+        !|bytes|::no_nul(work) || !|bytes|::no_nul(exe) -> invalid,
+        !(blocks? |filesystem|::Filesystem::create_dir(work as + |paths|::Path) in |filesystem|::UnitResult::Ok) -> invalid,
+        !(blocks? |filesystem|::Filesystem::write_all(exe as + |paths|::Path, image) in |filesystem|::UnitResult::Ok) -> invalid,
+        _ ->
+            match blocks? |job|::run(@units[33791..34815], @mutable units[..32767], @units[32767..33791], timeout_ms) {
+                |job|::Result::Invalid -> invalid,
+                |job|::Result::Exited { code } -> |ipc|::SupervisorStatus::Exited { code: code },
+                |job|::Result::StartFailed -> |ipc|::SupervisorStatus::StartFailed,
+                |job|::Result::AbnormalExit -> |ipc|::SupervisorStatus::AbnormalExit,
+                |job|::Result::TimedOut -> |ipc|::SupervisorStatus::TimedOut
+            }
+    };
+    outcome
+}
+
+machine random_suffix(
+    random: @[u8; 16],
+    out: @mutable [u8],
+    index: u64
+) -> bool8
+    requires index <= 16
+    terminates by 16 - index
+{
+    let alphabet: @[u8] = "0123456789abcdef";
+    let ok: bool8 = match {
+        index == 16 -> true,
+        index * 2 + 1 >= out.length || alphabet.length < 16 -> false,
+        _ -> {
+            let high: u64 = (random[index] as u64) / 16;
+            let low: u64 = (random[index] as u64) % 16;
+            match high < alphabet.length && low < alphabet.length {
+                false -> false,
+                true -> {
+                    out[index * 2] = alphabet[high];
+                    out[index * 2 + 1] = alphabet[low];
+                    random_suffix(random, out, index + 1)
+                }
+            }
+        }
+    };
+    ok
+}
+
+machine prepare(
+    image: @[u8],
+    encoded: @[u8],
+    timeout_ms: u64,
+    units: @mutable [u16],
+    bytes: @mutable [u8]
+) -> |ipc|::SupervisorStatus
+    reaches |authority|::ProgramLaunch + |vm|::OsPageMemory + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::FilesystemMetadataQuery + |fs|::DirectoryEnumeration
+    blocks?
+    terminates?
+{
+    mutable random: [u8; 16];
+    let invalid: |ipc|::SupervisorStatus = |ipc|::SupervisorStatus::Invalid;
+    let result: |ipc|::SupervisorStatus = match {
+        units.length < 34815 || bytes.length < 4096 || |api|::Kernel::random(0, address_of(@mutable random[0]) as u64, 16u32, 2u32) != 0 -> invalid,
+        _ -> {
+            let count: u32 = |api|::Kernel::temp(260u32, address_of(@mutable units[0]) as u64);
+            match count > 0u32 && count < 260u32 {
+                false -> invalid,
+                true -> {
+                    let length: i32 = |api|::Kernel::utf8(
+                        65001u32,
+                        128u32,
+                        address_of(@units[0]) as u64,
+                        count as i32,
+                        address_of(@mutable bytes[0]) as u64,
+                        900,
+                        0,
+                        0
+                    );
+                    match length > 0 && length <= 900 {
+                        false -> invalid,
+                        true -> {
+                            let start: u64 = length as u64;
+                            let end: u64 = start + 32;
+                            match {
+                                !random_suffix(@random, @mutable bytes[start..end], 0) -> invalid,
+                                !|wire|::write_bytes(bytes, end, "\\work").ok || !|wire|::write_bytes(@mutable bytes[1024..2048], 0, @bytes[..end]).ok || !|wire|::write_bytes(bytes, 1024 + end, "\\program.exe").ok ->
+                                    invalid,
+                                _ ->
+                                    blocks? with_root(
+                                        image,
+                                        encoded,
+                                        timeout_ms,
+                                        @bytes[..end],
+                                        @bytes[..end + 5],
+                                        @bytes[1024..1024 + end + 12],
+                                        @mutable bytes[4096..],
+                                        units
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    result
+}
+
+public Windows satisfies |hosted|::Launcher {
+    machine launch_image(
+        image: @[u8],
+        encoded: @[u8],
+        timeout_ms: u64
+    ) -> |ipc|::SupervisorStatus
+        reaches |authority|::ProgramLaunch + |vm|::OsPageMemory + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::FilesystemMetadataQuery + |fs|::DirectoryEnumeration
+        blocks?
+        terminates?
+    {
+        let invalid: |ipc|::SupervisorStatus = |ipc|::SupervisorStatus::Invalid;
+        // Win32 command lines contain at most 32,767 UTF-16 units including NUL.
+        let result: |ipc|::SupervisorStatus = match |buffers|::allocate_zeroed::<u16>(34815) {
+            |buffers|::CreateOutcome::<u16>::Failed -> invalid,
+            |buffers|::CreateOutcome::<u16>::Ok { buffer as wide_storage } -> {
+                mutable units: |buffers|::DynamicBuffer<u16> = move wide_storage;
+                let status: |ipc|::SupervisorStatus = match |buffers|::allocate_zeroed::<u8>(4096 + 32767 * 3) {
+                    |buffers|::CreateOutcome::<u8>::Failed -> invalid,
+                    |buffers|::CreateOutcome::<u8>::Ok { buffer as storage } -> {
+                        mutable bytes: |buffers|::DynamicBuffer<u8> = move storage;
+                        let completed: |ipc|::SupervisorStatus = blocks? prepare(
+                            image,
+                            encoded,
+                            timeout_ms,
+                            |buffers|::as_mut_slice::<u16>(@mutable units),
+                            |buffers|::as_mut_slice::<u8>(@mutable bytes)
+                        );
+                        |buffers|::release::<u8>(move bytes);
+                        completed
+                    }
+                };
+                |buffers|::release::<u16>(move units);
+                status
+            }
+        };
+        result
+    }
+}
+
+machine with_root(
+    image: @[u8],
+    encoded: @[u8],
+    timeout_ms: u64,
+    root: @[u8],
+    work: @[u8],
+    exe: @[u8],
+    command: @mutable [u8],
+    units: @mutable [u16]
+) -> |ipc|::SupervisorStatus
+    reaches |authority|::ProgramLaunch + |vm|::OsPageMemory + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::FilesystemMetadataQuery + |fs|::DirectoryEnumeration
+    blocks?
+    terminates?
+{
+    let invalid: |ipc|::SupervisorStatus = |ipc|::SupervisorStatus::Invalid;
+    let result: |ipc|::SupervisorStatus = match {
+        !|bytes|::no_nul(root) -> invalid,
+        !(blocks? |filesystem|::Filesystem::create_dir(root as + |paths|::Path) in |filesystem|::UnitResult::Ok) -> invalid,
+        _ -> {
+            let status: |ipc|::SupervisorStatus = match image.length == 0 && |ipc|::decode_request(encoded).probe {
+                true -> |ipc|::SupervisorStatus::Exited { code: 0u32 },
+                false -> blocks? launch(image, encoded, timeout_ms, work, exe, command, units)
+            };
+            match blocks? |filesystem|::Filesystem::remove_dir_all(root as + |paths|::Path) {
+                |filesystem|::UnitResult::Ok -> status,
+                _ -> invalid
+            }
+        }
+    };
+    result
+}

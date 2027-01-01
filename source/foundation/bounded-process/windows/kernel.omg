@@ -1,0 +1,99 @@
+use {omega}/language/core/process/program_launch.omg as authority;
+boundary trait Kernel {
+    machine create_job(
+        attributes: u64,
+        name: u64
+    ) -> u64
+        reaches |authority|::ProgramLaunch;
+
+    machine create_port(
+        file: u64,
+        port: u64,
+        key: u64,
+        concurrency: u32
+    ) -> u64
+        reaches |authority|::ProgramLaunch;
+
+    machine set_job(
+        job: u64,
+        kind: u32,
+        info: u64,
+        count: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine assign(
+        job: u64,
+        process: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine terminate_job(
+        job: u64,
+        code: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine terminate_process(
+        process: u64,
+        code: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine close(
+        handle: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine resume(
+        thread: u64
+    ) -> u32
+        reaches |authority|::ProgramLaunch;
+
+    machine create_process(
+        program: u64,
+        command: u64,
+        process_attributes: u64,
+        thread_attributes: u64,
+        inherit: i32,
+        flags: u32,
+        environment: u64,
+        directory: u64,
+        startup: u64,
+        handles: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+        blocks?;
+
+    machine wait_debug(
+        event: u64,
+        milliseconds: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+        blocks?;
+
+    machine continue_debug(
+        pid: u32,
+        tid: u32,
+        disposition: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine time(
+    ) -> u64
+        reaches |authority|::ProgramLaunch;
+
+    machine error(
+    ) -> u32
+        reaches |authority|::ProgramLaunch;
+
+    machine completion(
+        port: u64,
+        message: u64,
+        key: u64,
+        overlapped: u64,
+        milliseconds: u32
+    ) -> i32
+        reaches |authority|::ProgramLaunch
+        blocks?;
+}

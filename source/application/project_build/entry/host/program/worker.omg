@@ -221,28 +221,40 @@ machine prepare(
     result_status
 }
 
-public machine run_staged(
-    image: @[u8],
-    request: @[u8],
-    timeout_ms: u64
-) -> |ipc|::SupervisorStatus
-    reaches |authority|::ProgramLaunch
-    blocks?
-    terminates?
-{
-    mutable reply: [u8; 18];
-    let count: i32 = blocks? |worker|::Supervisor::launch(image, request, @mutable reply, timeout_ms);
-    let status: |ipc|::SupervisorStatus = match {
-        count == 0 -> |ipc|::SupervisorStatus::TimedOut,
-        count < 0 || count > 17 -> |ipc|::SupervisorStatus::Invalid,
-        _ -> |ipc|::decode_status(@reply[..count as u64])
-    };
-    status
+public boundary trait Launcher {
+    machine launch_image(
+        image: @[u8],
+        request: @[u8],
+        timeout_ms: u64
+    ) -> |ipc|::SupervisorStatus
+        reaches |authority|::ProgramLaunch + |vm|::OsPageMemory + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::FilesystemMetadataQuery + |fs|::DirectoryEnumeration
+        blocks?
+        terminates?;
+}
+public PrivateWorker satisfies Launcher {
+    machine launch_image(
+        image: @[u8],
+        request: @[u8],
+        timeout_ms: u64
+    ) -> |ipc|::SupervisorStatus
+        reaches |authority|::ProgramLaunch + |vm|::OsPageMemory + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::FilesystemMetadataQuery + |fs|::DirectoryEnumeration
+        blocks?
+        terminates?
+    {
+        mutable reply: [u8; 18];
+        let count: i32 = blocks? |worker|::Supervisor::launch(image, request, @mutable reply, timeout_ms);
+        let status: |ipc|::SupervisorStatus = match {
+            count == 0 -> |ipc|::SupervisorStatus::TimedOut,
+            count < 0 || count > 17 -> |ipc|::SupervisorStatus::Invalid,
+            _ -> |ipc|::decode_status(@reply[..count as u64])
+        };
+        status
+    }
 }
 
 public machine require_host(
 ) -> bool8
-    reaches |authority|::ProgramLaunch
+    reaches |authority|::ProgramLaunch + |vm|::OsPageMemory + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::FilesystemMetadataQuery + |fs|::DirectoryEnumeration
     blocks?
     terminates?
 {
@@ -252,7 +264,7 @@ public machine require_host(
     let ok: bool8 = match request.ok && request.next_pos == message.length {
         false -> false,
         true ->
-            match blocks? run_staged("", @message[..], 3000) {
+            match blocks? Launcher::launch_image("", @message[..], 3000) {
                 |ipc|::SupervisorStatus::Exited { code } -> code == 0u32,
                 _ -> false
             }

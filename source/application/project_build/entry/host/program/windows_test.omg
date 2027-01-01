@@ -1,0 +1,39 @@
+use windows.omg;
+use {omega}/language/core/collections/slice.omg;
+public trait WindowsArguments {
+    machine run()
+        terminates?
+        crashes? Trap;
+}
+
+machine check(
+    argument: @[u8],
+    expected: @[u8]
+)
+    terminates?
+    crashes? Trap
+{
+    mutable buffer: [u8; 64];
+    let end: u64 = |windows|::quote(argument, 0, 0, @mutable buffer[..], 0);
+    match end <= buffer.length && |slice|::bytes_equal(@buffer[..end], expected) {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_quote_boundaries()
+    satisfies WindowsArguments::run
+    terminates?
+    crashes? Trap
+{
+    let empty: [u8; 1] = [34u8];
+    check("", @empty[..]);
+    let spaced: [u8; 4] = [97u8, 32u8, 98u8, 34u8];
+    check("a b", @spaced[..]);
+    let quoted: [u8; 3] = [92u8, 34u8, 92u8];
+    let escaped: [u8; 7] = [92u8, 92u8, 92u8, 34u8, 92u8, 92u8, 34u8];
+    check(@quoted[..], @escaped[..]);
+    check("a\0b", "");
+}

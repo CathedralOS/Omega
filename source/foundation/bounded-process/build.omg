@@ -1,3 +1,4 @@
+use windows/kernel.omg as windows;
 use bounded_process_test.omg as bptest;
 use linux/kernel.omg;
 use linux/worker.omg;
@@ -70,6 +71,202 @@ machine build(
     Build::bind_native::<|kernel|::LinuxArm64::kill>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 129 });
     Build::bind_native::<|kernel|::LinuxArm64::pidfd_open>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 434 });
     Build::bind_native::<|kernel|::LinuxArm64::ppoll>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 73 });
+    Build::bind_native::<|windows|::Kernel::create_job>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CreateJobObjectW" }
+        }
+    );
+    Build::bind_native::<|windows|::Kernel::create_job>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CreateJobObjectW" }
+        }
+    );
+    Build::bind_native::<|windows|::Kernel::create_port>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CreateIoCompletionPort" }
+        }
+    );
+    Build::bind_native::<|windows|::Kernel::create_port>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CreateIoCompletionPort" }
+        }
+    );
+    Build::bind_native::<|windows|::Kernel::set_job>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "SetInformationJobObject" }
+        }
+    );
+    Build::bind_native::<|windows|::Kernel::set_job>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "SetInformationJobObject" }
+        }
+    );
+    Build::bind_native::<|windows|::Kernel::assign>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "AssignProcessToJobObject" }
+        }
+    );
+    Build::bind_native::<|windows|::Kernel::assign>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "AssignProcessToJobObject" }
+        }
+    );
+    Build::bind_native::<|windows|::Kernel::terminate_job>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "TerminateJobObject" }
+        }
+    );
+    Build::bind_native::<|windows|::Kernel::terminate_job>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "TerminateJobObject" }
+        }
+    );
+    Build::bind_native::<|windows|::Kernel::terminate_process>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "TerminateProcess" }
+        }
+    );
+    Build::bind_native::<|windows|::Kernel::terminate_process>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "TerminateProcess" }
+        }
+    );
+    Build::bind_native::<|windows|::Kernel::close>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CloseHandle" }
+        }
+    );
+    Build::bind_native::<|windows|::Kernel::close>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CloseHandle" }
+        }
+    );
+    Build::bind_native::<|windows|::Kernel::resume>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "ResumeThread" }
+        }
+    );
+    Build::bind_native::<|windows|::Kernel::resume>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "ResumeThread" }
+        }
+    );
+    Build::bind_native::<|windows|::Kernel::create_process>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CreateProcessW" }
+        }
+    );
+    Build::bind_native::<|windows|::Kernel::create_process>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CreateProcessW" }
+        }
+    );
+    Build::bind_native::<|windows|::Kernel::wait_debug>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "WaitForDebugEvent" }
+        }
+    );
+    Build::bind_native::<|windows|::Kernel::wait_debug>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "WaitForDebugEvent" }
+        }
+    );
+    Build::bind_native::<|windows|::Kernel::continue_debug>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "ContinueDebugEvent" }
+        }
+    );
+    Build::bind_native::<|windows|::Kernel::continue_debug>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "ContinueDebugEvent" }
+        }
+    );
+    Build::bind_native::<|windows|::Kernel::time>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetTickCount64" }
+        }
+    );
+    Build::bind_native::<|windows|::Kernel::time>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetTickCount64" }
+        }
+    );
+    Build::bind_native::<|windows|::Kernel::error>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetLastError" }
+        }
+    );
+    Build::bind_native::<|windows|::Kernel::error>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetLastError" }
+        }
+    );
+    Build::bind_native::<|windows|::Kernel::completion>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetQueuedCompletionStatus" }
+        }
+    );
+    Build::bind_native::<|windows|::Kernel::completion>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetQueuedCompletionStatus" }
+        }
+    );
     Build::select_provider::<|worker|::Supervisor, |worker|::LinuxX86>(builder, linux_x86_64);
     Build::select_provider::<|worker|::Supervisor, |worker|::LinuxArm64>(builder, linux_arm64);
     Build::select_provider::<|worker|::Supervisor, |worker|::Unsupported>(builder, windows_x86_64);

@@ -9,7 +9,41 @@ use {omega}/language/core/authority/filesystem_authority.omg as fs;
 use {omega}/language/core/process/program_launch.omg as authority;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
-machine main()
+machine start_linux_x86_64()
+    reaches |fs|::DirectoryEnumeration + |process_exit|::ProcessExit + |process|::ProcessArguments + |authority|::ProgramLaunch + |vm|::OsPageMemory + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::FilesystemMetadataQuery
+    blocks?
+    terminates?
+{
+    blocks? run(|images|::HOST_X64);
+}
+
+machine start_linux_arm64()
+    reaches |fs|::DirectoryEnumeration + |process_exit|::ProcessExit + |process|::ProcessArguments + |authority|::ProgramLaunch + |vm|::OsPageMemory + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::FilesystemMetadataQuery
+    blocks?
+    terminates?
+{
+    blocks? run(|images|::HOST_ARM64);
+}
+
+machine start_windows_x86_64()
+    reaches |fs|::DirectoryEnumeration + |process_exit|::ProcessExit + |process|::ProcessArguments + |authority|::ProgramLaunch + |vm|::OsPageMemory + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::FilesystemMetadataQuery
+    blocks?
+    terminates?
+{
+    blocks? run(|grants|::WINDOWS_X64);
+}
+
+machine start_windows_arm64()
+    reaches |fs|::DirectoryEnumeration + |process_exit|::ProcessExit + |process|::ProcessArguments + |authority|::ProgramLaunch + |vm|::OsPageMemory + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::FilesystemMetadataQuery
+    blocks?
+    terminates?
+{
+    blocks? run(|grants|::WINDOWS_ARM64);
+}
+
+machine run(
+    host: u8
+)
     reaches |fs|::DirectoryEnumeration + |process_exit|::ProcessExit + |process|::ProcessArguments + |authority|::ProgramLaunch + |vm|::OsPageMemory + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::FilesystemMetadataQuery
     blocks?
     terminates?
@@ -18,7 +52,7 @@ machine main()
         |worker|::Dispatch::Completed -> |process_exit|::ProcessExit::exit_process(0),
         |worker|::Dispatch::Ordinary ->
             match blocks? |worker|::require_host() {
-                true -> |process_exit|::ProcessExit::exit_process(blocks? exercise()),
+                true -> |process_exit|::ProcessExit::exit_process(blocks? exercise(host)),
                 false -> |process_exit|::ProcessExit::exit_process(3)
             },
         |worker|::Dispatch::Failed -> |process_exit|::ProcessExit::exit_process(1)
@@ -27,12 +61,13 @@ machine main()
 
 // Run against a disposable copy of the Rust static guest.
 machine exercise(
+    host: u8
 ) -> i32
     reaches |fs|::DirectoryEnumeration + |process_exit|::ProcessExit + |process|::ProcessArguments + |authority|::ProgramLaunch + |vm|::OsPageMemory + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::FilesystemMetadataQuery
     blocks?
     terminates?
 {
-    let result: i32 = match |grants|::allocate(|images|::HOST_X64) {
+    let result: i32 = match |grants|::allocate(host) {
         |grants|::Allocation::Failed -> 4,
         |grants|::Allocation::Ready { table as allocated } -> {
             mutable table: |grants|::Table = move allocated;
