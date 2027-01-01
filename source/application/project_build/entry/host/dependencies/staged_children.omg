@@ -685,6 +685,16 @@ machine retain_selected(
     outcome
 }
 
+// A successor names another Build entry. Only its final return can name a package.
+public machine needs_successor(
+    child: |receiver|::Invocation
+) -> bool8 {
+    transition child {
+        |receiver|::Invocation::Completed { destination,.. } -> destination in |product|::Destination::Successor,
+        _ -> false
+    }
+}
+
 public machine package_length(
     child: |receiver|::Invocation
 ) -> u64 {

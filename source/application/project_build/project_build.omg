@@ -2929,7 +2929,7 @@ public machine evaluate_build_with_grants(
                 false,
                 @mutable root_prelude_choice
             );
-            blocks? follow(
+            blocks? follow::<follow_provider>(
                 launched,
                 descriptors,
                 |capture|::profile_name(inventory),
@@ -2961,7 +2961,7 @@ public machine evaluate_build_with_grants(
 // Only normal return can select the next entry. Resolve the path before
 // reusing either the receiver or the compiler workspace. No dependency,
 // authority or argument of the preparing stage is implicitly inherited.
-machine follow(
+machine follow<const Resolve: ResolveEntry>(
     outcome: |plan_core|::BuildInputResult,
     descriptors: @mutable |handles|::Table,
     requested: @[u8],
@@ -3021,7 +3021,7 @@ machine follow(
                 },
                 pending == 0 -> Continuation::Joined { count: 0 },
                 _ ->
-                    blocks? continue_build(
+                    blocks? continue_build::<Resolve>(
                         command,
                         display,
                         issuer,
@@ -3118,7 +3118,7 @@ machine follow(
                                         },
                                         false -> {}
                                     };
-                                    blocks? follow(
+                                    blocks? follow::<Resolve>(
                                         result,
                                         descriptors,
                                         "",
@@ -5330,7 +5330,7 @@ machine capture_error(
 
 // Each return checks the exact issued batch before its parent can
 // consume the suspended cursor. Only the outer batch survives this walk.
-machine visit_children_with_workspace(
+machine visit_children_with_workspace<const Resolve: ResolveEntry>(
     command: SourceCommand,
     path: @[u8],
     target: u8,
@@ -5363,7 +5363,7 @@ machine visit_children_with_workspace(
                 |dynamic_buffer|::GrowOutcome::Ok { buffer as sized } -> {
                     mutable child_artifact: |dynamic_buffer|::DynamicBuffer<u8> = move sized;
                     _ = |dynamic_buffer|::advise_no_huge_pages::<u8>(@child_artifact);
-                    let visited: bool8 = blocks? visit_children_with_child_vm(
+                    let visited: bool8 = blocks? visit_children_with_child_vm::<Resolve>(
                         command,
                         path,
                         target,
@@ -5388,7 +5388,7 @@ machine visit_children_with_workspace(
     outcome
 }
 
-machine visit_children_with_child_vm(
+machine visit_children_with_child_vm<const Resolve: ResolveEntry>(
     command: SourceCommand,
     path: @[u8],
     target: u8,
@@ -5415,7 +5415,7 @@ machine visit_children_with_child_vm(
         |storage|::CreateStateOutcome::Failed -> fail_child(command, path, "virtual memory allocation failed"),
         |storage|::CreateStateOutcome::Ok { vm as live_vm } -> {
             mutable child_vm: |storage|::InterpreterState = move live_vm;
-            let done: bool8 = blocks? visit_children_with_stage03(
+            let done: bool8 = blocks? visit_children_with_stage03::<Resolve>(
                 command,
                 path,
                 target,
@@ -5440,7 +5440,7 @@ machine visit_children_with_child_vm(
     outcome
 }
 
-machine visit_children_with_stage03(
+machine visit_children_with_stage03<const Resolve: ResolveEntry>(
     command: SourceCommand,
     path: @[u8],
     target: u8,
@@ -5468,7 +5468,7 @@ machine visit_children_with_stage03(
         |frontend|::Stage03WorkspaceCreateOutcome::Failed -> fail_child(command, path, "virtual memory allocation failed"),
         |frontend|::Stage03WorkspaceCreateOutcome::Ok { workspace as owned_stage03 } -> {
             mutable stage03_storage: |frontend|::Stage03Workspace = move owned_stage03;
-            let ok: bool8 = blocks? visit_children(
+            let ok: bool8 = blocks? visit_children::<Resolve>(
                 command,
                 path,
                 target,
@@ -5494,7 +5494,7 @@ machine visit_children_with_stage03(
     outcome
 }
 
-machine visit_children(
+machine visit_children<const Resolve: ResolveEntry>(
     command: SourceCommand,
     path: @[u8],
     target: u8,
@@ -5549,7 +5549,7 @@ machine visit_children(
                             fail_child(command, path, "invalid parent registration"),
                         !finish_child(command, path, host, result, count - slot, length, child, buffers) -> false,
                         _ ->
-                            blocks? visit_children(
+                            blocks? visit_children::<Resolve>(
                                 command,
                                 path,
                                 target,
@@ -5600,7 +5600,7 @@ machine visit_children(
                     match selected in |acquisition|::Result::Path || selected in |acquisition|::Result::Bundled {
                         false -> false,
                         true ->
-                            blocks? evaluate_and_accept_child(
+                            blocks? evaluate_and_accept_child::<Resolve>(
                                 command,
                                 path,
                                 target,
@@ -5624,7 +5624,7 @@ machine visit_children(
             match accepted {
                 false -> false,
                 true ->
-                    blocks? visit_children(
+                    blocks? visit_children::<Resolve>(
                         command,
                         path,
                         target,
@@ -5766,7 +5766,243 @@ machine report_capture_failure(
     };
 }
 
-machine evaluate_and_accept_child(
+// Keep the issuer's partially staged siblings and dependency scopes live while
+// the provider resolves its own Build imports through the ordinary coordinator.
+data ProviderWorkspace {
+    child: ChildWorkspace;
+    library: |bundled|::Workspace;
+}
+
+machine exchange_sessions(
+    provider: @mutable |installed|::SessionBuffers,
+    root: @mutable |installed|::SessionBuffers
+) {
+    let previous: |installed|::SessionBuffers = move $root;
+    $root = move $provider;
+    $provider = move previous;
+}
+
+data ResolveEntry = machine(
+    command: SourceCommand,
+    initial: |plan_core|::BuildInputResult,
+    target: u8,
+    end: u64,
+    child: @mutable ChildWorkspace,
+    workspace: @mutable |frontend|::Stage06Workspace,
+    slabs: @mutable |page_slabs|::PageStorage,
+    query_slabs: @mutable |page_slabs|::PageStorage,
+    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
+    artifact: @mutable [u8],
+    vm: @mutable |storage|::InterpreterState,
+    buffers: @mutable BuildBuffers
+) -> |plan_core|::BuildInputResult reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory blocks? terminates? crashes? Trap crashes? Abort;
+
+// A preparing Build's imports must themselves have settled package returns.
+machine require_settled_import(
+    command: SourceCommand,
+    initial: |plan_core|::BuildInputResult,
+    target: u8,
+    end: u64,
+    child: @mutable ChildWorkspace,
+    workspace: @mutable |frontend|::Stage06Workspace,
+    slabs: @mutable |page_slabs|::PageStorage,
+    query_slabs: @mutable |page_slabs|::PageStorage,
+    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
+    artifact: @mutable [u8],
+    vm: @mutable |storage|::InterpreterState,
+    buffers: @mutable BuildBuffers
+) -> |plan_core|::BuildInputResult
+    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    |plan_core|::BuildInputResult::UnsupportedSuccessor
+}
+
+machine follow_provider(
+    command: SourceCommand,
+    initial: |plan_core|::BuildInputResult,
+    target: u8,
+    end: u64,
+    child: @mutable ChildWorkspace,
+    workspace: @mutable |frontend|::Stage06Workspace,
+    slabs: @mutable |page_slabs|::PageStorage,
+    query_slabs: @mutable |page_slabs|::PageStorage,
+    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
+    artifact: @mutable [u8],
+    vm: @mutable |storage|::InterpreterState,
+    buffers: @mutable BuildBuffers
+) -> |plan_core|::BuildInputResult
+    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let cursors: @[|acquisition|::Cursor] = |dynamic_buffer|::as_slice::<|acquisition|::Cursor>(@buffers.child_slots.cursors);
+    let depth: u64 = child.scopes.depth;
+    let resolved: |plan_core|::BuildInputResult = match depth < cursors.length {
+        false -> |plan_core|::BuildInputResult::InvalidSelection,
+        true -> {
+            let cursor: |acquisition|::Cursor = cursors[depth];
+            match end != 0 && end == cursor.member_end && end <= cursor.path.length {
+                false -> |plan_core|::BuildInputResult::InvalidSelection,
+                true ->
+                    blocks? run_provider(
+                        command,
+                        initial,
+                        target,
+                        @cursor.path[..end],
+                        child,
+                        workspace,
+                        slabs,
+                        query_slabs,
+                        publication,
+                        artifact,
+                        vm,
+                        @mutable buffers.child_session
+                    )
+            }
+        }
+    };
+    resolved
+}
+
+machine run_provider(
+    command: SourceCommand,
+    initial: |plan_core|::BuildInputResult,
+    target: u8,
+    root: @[u8],
+    child: @mutable ChildWorkspace,
+    workspace: @mutable |frontend|::Stage06Workspace,
+    slabs: @mutable |page_slabs|::PageStorage,
+    query_slabs: @mutable |page_slabs|::PageStorage,
+    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
+    artifact: @mutable [u8],
+    vm: @mutable |storage|::InterpreterState,
+    session: @mutable |installed|::SessionBuffers
+) -> |plan_core|::BuildInputResult
+    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let outcome: |plan_core|::BuildInputResult = match |vm_pages|::allocate_zeroed::<ProviderWorkspace>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> |plan_core|::BuildInputResult::Capacity,
+        |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
+            mutable storage: |vm_pages|::PageBuffer<ProviderWorkspace> = move owned;
+            let frames: @mutable [ProviderWorkspace] = |vm_pages|::as_mut_slice::<ProviderWorkspace>(@mutable storage);
+            let result: |plan_core|::BuildInputResult = match frames.length == 0 {
+                true -> |plan_core|::BuildInputResult::Capacity,
+                false ->
+                    blocks? run_provider_in_frame(
+                        @mutable frames[0],
+                        command,
+                        initial,
+                        target,
+                        root,
+                        child,
+                        workspace,
+                        slabs,
+                        query_slabs,
+                        publication,
+                        artifact,
+                        vm,
+                        session
+                    )
+            };
+            |vm_pages|::release_plain::<ProviderWorkspace>(move storage);
+            result
+        }
+    };
+    outcome
+}
+
+machine run_provider_in_frame(
+    frame: @mutable ProviderWorkspace,
+    command: SourceCommand,
+    initial: |plan_core|::BuildInputResult,
+    target: u8,
+    root: @[u8],
+    child: @mutable ChildWorkspace,
+    workspace: @mutable |frontend|::Stage06Workspace,
+    slabs: @mutable |page_slabs|::PageStorage,
+    query_slabs: @mutable |page_slabs|::PageStorage,
+    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
+    artifact: @mutable [u8],
+    vm: @mutable |storage|::InterpreterState,
+    session: @mutable |installed|::SessionBuffers
+) -> |plan_core|::BuildInputResult
+    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let outcome: |plan_core|::BuildInputResult = match allocate_build_buffers() {
+        BuildBuffersOutcome::Failed -> |plan_core|::BuildInputResult::Capacity,
+        BuildBuffersOutcome::Ok { buffers as fresh } -> {
+            mutable nested: BuildBuffers = move fresh;
+            let resolved: |plan_core|::BuildInputResult = match |page_slabs|::allocate_root() {
+                |page_slabs|::Allocation::Failed -> |plan_core|::BuildInputResult::Capacity,
+                |page_slabs|::Allocation::Ready { slabs as allocated } -> {
+                    mutable imports: |page_slabs|::PageStorage = move allocated;
+                    let returned: |plan_core|::BuildInputResult = match |dynamic_buffer|::allocate::<u8>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> |plan_core|::BuildInputResult::Capacity,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+                            mutable bytes: |dynamic_buffer|::DynamicBuffer<u8> = move buffer;
+                            mutable descriptors: |handles|::Table = |handles|::empty();
+                            mutable chain: |successor|::ClosedChain;
+
+                            exchange_sessions(session, @mutable nested.root_session);
+                            child.inputs.child = false;
+                            child.prelude_choice = |build_sources|::PreludeChoice::Additional;
+                            let final: |plan_core|::BuildInputResult = blocks? follow::<require_settled_import>(
+                                initial,
+                                @mutable descriptors,
+                                "",
+                                target,
+                                @mutable chain,
+                                @child.inventory.arguments,
+                                @mutable child.inputs,
+                                slabs,
+                                workspace,
+                                publication,
+                                artifact,
+                                @mutable child.execution,
+                                command,
+                                root,
+                                root,
+                                @mutable frame.library,
+                                @mutable bytes,
+                                @mutable frame.child,
+                                @mutable imports,
+                                query_slabs,
+                                vm,
+                                @mutable nested
+                            );
+                            child.inputs.child = true;
+                            exchange_sessions(session, @mutable nested.root_session);
+                            |handles|::release(move descriptors);
+                            |dynamic_buffer|::release::<u8>(move bytes);
+                            final
+                        }
+                    };
+                    |page_slabs|::release(move imports);
+                    returned
+                }
+            };
+            release_build_buffers(move nested);
+            resolved
+        }
+    };
+    outcome
+}
+
+machine evaluate_and_accept_child<const Resolve: ResolveEntry>(
     command: SourceCommand,
     path: @[u8],
     target: u8,
@@ -5784,7 +6020,7 @@ machine evaluate_and_accept_child(
     stage03: @mutable |frontend|::Stage03Workspace,
     buffers: @mutable BuildBuffers
 ) -> bool8
-    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -5794,7 +6030,7 @@ machine evaluate_and_accept_child(
         |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Failed -> fail_child(command, path, "virtual memory allocation failed"),
         |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Ok { workspace as owned_pub } -> {
             mutable child_pub: |frontend|::ApplicationPublicationWorkspace = move owned_pub;
-            let outcome: |plan_core|::BuildInputResult = blocks? evaluate_selected(
+            let initial: |plan_core|::BuildInputResult = blocks? evaluate_selected(
                 selected,
                 slot,
                 target,
@@ -5810,6 +6046,32 @@ machine evaluate_and_accept_child(
                 stage03,
                 buffers
             );
+            let follow_entry: bool8 = match initial {
+                |plan_core|::BuildInputResult::Activation { result,.. } -> |children|::needs_successor(result),
+                _ -> false
+            };
+            let outcome: |plan_core|::BuildInputResult = match selected {
+                |acquisition|::Result::Path { member_end,.. } ->
+                    match follow_entry {
+                        false -> initial,
+                        true ->
+                            blocks? Resolve(
+                                command,
+                                initial,
+                                target,
+                                member_end,
+                                child,
+                                child_workspace,
+                                child_slabs,
+                                query_slabs,
+                                @mutable child_pub,
+                                child_artifact,
+                                child_vm,
+                                buffers
+                            )
+                    },
+                _ -> initial
+            };
             |frontend|::application_publication_workspace_release(move child_pub);
             let ok: bool8 = accept_child(command, path, target, host, outcome, child, child_workspace, child_slabs, query_slabs, buffers);
             |frontend|::stage06_release_build_analysis(child_workspace);
@@ -6118,7 +6380,7 @@ machine enclosing_depth(
 
 // The command keeps the parent receiver, source pages and argument
 // storage intact. A child starts with an empty inventory and arguments.
-machine acquire_children(
+machine acquire_children<const Resolve: ResolveEntry>(
     command: SourceCommand,
     path: @[u8],
     outcome: |plan_core|::BuildInputResult,
@@ -6163,7 +6425,7 @@ machine acquire_children(
             }
         },
         _ ->
-            blocks? evaluate_registered_children(
+            blocks? evaluate_registered_children::<Resolve>(
                 command,
                 path,
                 inputs,
@@ -6184,7 +6446,7 @@ machine acquire_children(
 
 // Only the completed Build and its authenticated declaration pause can
 // evaluate these requests. Keep the parent's session and source pages live.
-machine evaluate_registered_children(
+machine evaluate_registered_children<const Resolve: ResolveEntry>(
     command: SourceCommand,
     path: @[u8],
     inputs: @|build_sources|::Workspace,
@@ -6241,7 +6503,7 @@ machine evaluate_registered_children(
                 },
                 |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as owned } -> {
                     mutable storage: |frontend|::Stage06Workspace = move owned;
-                    let visited: bool8 = blocks? visit_children_with_workspace(
+                    let visited: bool8 = blocks? visit_children_with_workspace::<Resolve>(
                         command,
                         path,
                         target,
@@ -6312,7 +6574,7 @@ machine discard_children(
     child.issuer = 0;
 }
 
-machine continue_build(
+machine continue_build<const Resolve: ResolveEntry>(
     command: SourceCommand,
     path: @[u8],
     outcome: |plan_core|::BuildInputResult,
@@ -6338,7 +6600,7 @@ machine continue_build(
     crashes? Trap
     crashes? Abort
 {
-    let complete: bool8 = blocks? acquire_children(
+    let complete: bool8 = blocks? acquire_children::<Resolve>(
         command,
         path,
         outcome,
@@ -7011,7 +7273,7 @@ machine prepare_after_admission(
     let selected_outcome: bool8 = match {
         outcome in |plan_core|::BuildInputResult::ChildFailure -> false,
         !accepted -> {
-            _ = blocks? continue_build(
+            _ = blocks? continue_build::<follow_provider>(
                 command,
                 root_display,
                 outcome,
@@ -7037,7 +7299,7 @@ machine prepare_after_admission(
             source_error(command, "", root_display, "", ": ", "entry binding has no captured Build source");
             false
         },
-        !children_acquired && |installed|::pending(@execution.dependencies) != 0 && !blocks? acquire_children(command, root_display, outcome, inputs, rows, root_product_pool, root_successor_pool, execution, children, library_bytes, target, root, child, child_slabs, query_slabs, buffers) ->
+        !children_acquired && |installed|::pending(@execution.dependencies) != 0 && !blocks? acquire_children::<follow_provider>(command, root_display, outcome, inputs, rows, root_product_pool, root_successor_pool, execution, children, library_bytes, target, root, child, child_slabs, query_slabs, buffers) ->
             false,
         _ -> {
             mutable stage: |planner|::BuildPlanRequest = request;
@@ -8300,7 +8562,7 @@ machine prepare_test_sources<'a>(
             fail_child(build.command, build.display_path, "registered test group requires a local Product import"),
         registered && execution.dependencies.query_serial != 0 ->
             fail_child(build.command, build.display_path, "cannot reopen package dependencies after a Build query"),
-        registered && !blocks? acquire_children(build.command, build.display_path, build.outcome, inputs, @slabs.root.scratch.sources, |page_slabs|::slice_bytes(@slabs.root.product_pool), |page_slabs|::slice_bytes(@slabs.root.successor_pool), execution, children, library_bytes, build.target, build.root, child, @mutable slabs.child, @mutable slabs.query, buffers) ->
+        registered && !blocks? acquire_children::<follow_provider>(build.command, build.display_path, build.outcome, inputs, @slabs.root.scratch.sources, |page_slabs|::slice_bytes(@slabs.root.product_pool), |page_slabs|::slice_bytes(@slabs.root.successor_pool), execution, children, library_bytes, build.target, build.root, child, @mutable slabs.child, @mutable slabs.query, buffers) ->
             false,
         registered && !close_test_package(build, inputs, |page_slabs|::slice_bytes(@slabs.root.product_pool), build_workspace, file, execution, child, @mutable product.planning, buffers) ->
             false,
@@ -9495,7 +9757,7 @@ machine prepare_query_dependencies(
             match {
                 |local_query|::current(root, publication, roots, @project.build_inputs, @slabs.root, @mutable slabs.child, @mutable project.query, @project.execution, @buffers.root_session, vm) in |query_inputs|::Request::Refused ->
                     fail_child(command, path, "invalid Product query site"),
-                !blocks? evaluate_registered_children(command, path, @project.build_inputs, |page_slabs|::slice_bytes(@slabs.root.product_pool), @mutable project.execution, @mutable project.children, library_bytes, target, root, @mutable project.child, @mutable slabs.child, @mutable slabs.query, buffers) ->
+                !blocks? evaluate_registered_children::<follow_provider>(command, path, @project.build_inputs, |page_slabs|::slice_bytes(@slabs.root.product_pool), @mutable project.execution, @mutable project.children, library_bytes, target, root, @mutable project.child, @mutable slabs.child, @mutable slabs.query, buffers) ->
                     false,
                 !|local_query|::check_dependencies(role, root, @project.execution.dependencies, @buffers.root_session.host_bufs, @mutable buffers.child_candidates, @mutable project.child.query.inputs.packages, @mutable project.child.inputs.packages, @mutable buffers.child_packages) ->
                     fail_child(command, path, "invalid Product query dependencies"),
@@ -10528,7 +10790,7 @@ machine build_returned_product(
                     };
                     let children_ok: bool8 = match should_acquire {
                         true ->
-                            blocks? acquire_children(
+                            blocks? acquire_children::<follow_provider>(
                                 SourceCommand::Build { verbose: request.verbose },
                                 display_path,
                                 outcome,
@@ -10786,7 +11048,7 @@ machine check_package_with_dependencies(
     let length: u64 = project.build_inputs.source_length;
     let pending: u64 = |installed|::pending(@project.execution.dependencies);
     let selected_outcome: bool8 = match {
-        pending != 0 && !blocks? acquire_children(command, display_path, outcome, @project.build_inputs, @slabs.root.scratch.sources, |page_slabs|::slice_bytes(@slabs.root.product_pool), |page_slabs|::slice_bytes(@slabs.root.successor_pool), @mutable project.execution, @mutable project.children, library_bytes, directory.target, root, @mutable project.child, @mutable slabs.child, @mutable slabs.query, buffers) ->
+        pending != 0 && !blocks? acquire_children::<follow_provider>(command, display_path, outcome, @project.build_inputs, @slabs.root.scratch.sources, |page_slabs|::slice_bytes(@slabs.root.product_pool), |page_slabs|::slice_bytes(@slabs.root.successor_pool), @mutable project.execution, @mutable project.children, library_bytes, directory.target, root, @mutable project.child, @mutable slabs.child, @mutable slabs.query, buffers) ->
             false,
         length == 0 || length > slabs.root.product_pool.length -> fail_child(command, display_path, "missing local Build source for Package check"),
         project.execution.dependencies.query_serial != 0 ->
