@@ -505,9 +505,12 @@ machine derive_artifact_manifest(
     let dbg_len: u64 = orig_slices.debug_len;
     let pub_start: u64 = orig_slices.publication_start;
     let pub_len: u64 = orig_slices.publication_len;
+    let math_start: u64 = orig_slices.named_mathematical_exports_start;
+    let math_len: u64 = orig_slices.named_mathematical_exports_len;
     let dbg_ok: bool8 = !orig_slices.has_debug || (dbg_start <= artifact_bytes.length && dbg_len <= artifact_bytes.length - dbg_start);
     let pub_ok: bool8 = !orig_slices.has_publication || (pub_start <= artifact_bytes.length && pub_len <= artifact_bytes.length - pub_start);
-    let outcome: bool8 = match !dbg_ok || !pub_ok {
+    let math_ok: bool8 = !orig_slices.has_named_mathematical_exports || (math_start <= artifact_bytes.length && math_len <= artifact_bytes.length - math_start);
+    let outcome: bool8 = match !dbg_ok || !pub_ok || !math_ok {
         true -> false,
         false -> {
             let debug_slice: @[u8] = match orig_slices.has_debug {
@@ -523,9 +526,18 @@ machine derive_artifact_manifest(
                 false,
                 ""
             );
-            $output = match orig_slices.has_publication {
+            let after_pub: |wire_loading|::TerminalArtifactManifest = match orig_slices.has_publication {
                 true -> |wire_loading|::artifact_manifest_with_publication(domain_digest_encoder, base, @artifact_bytes[pub_start..pub_start + pub_len]),
                 false -> base
+            };
+            $output = match orig_slices.has_named_mathematical_exports {
+                true ->
+                    |wire_loading|::artifact_manifest_with_named_mathematical_exports(
+                        domain_digest_encoder,
+                        after_pub,
+                        @artifact_bytes[math_start..math_start + math_len]
+                    ),
+                false -> after_pub
             };
             true
         }
@@ -553,14 +565,27 @@ machine build_debug_free_view(
     let opt_len: u64 = orig_slices.optimization_len;
     let pub_start: u64 = orig_slices.publication_start;
     let pub_len: u64 = orig_slices.publication_len;
-    let bounds_ok: bool8 = sem_start <= artifact_bytes.length && sem_len <= artifact_bytes.length - sem_start && opt_start <= artifact_bytes.length
-        && opt_len <= artifact_bytes.length - opt_start && (!orig_slices.has_publication || (pub_start <= artifact_bytes.length && pub_len <= artifact_bytes.length - pub_start));
-    let outcome: DebugFreeView = match !bounds_ok {
+    let math_start: u64 = orig_slices.named_mathematical_exports_start;
+    let math_len: u64 = orig_slices.named_mathematical_exports_len;
+    let sem_ok: bool8 = sem_start <= artifact_bytes.length && sem_len <= artifact_bytes.length - sem_start;
+    let opt_ok: bool8 = opt_start <= artifact_bytes.length && opt_len <= artifact_bytes.length - opt_start;
+    let pub_ok: bool8 = !orig_slices.has_publication || (pub_start <= artifact_bytes.length && pub_len <= artifact_bytes.length - pub_start);
+    let math_ok: bool8 = !orig_slices.has_named_mathematical_exports || (math_start <= artifact_bytes.length && math_len <= artifact_bytes.length - math_start);
+    let outcome: DebugFreeView = match !sem_ok || !opt_ok || !pub_ok || !math_ok {
         true -> DebugFreeView::Failed {
                 reason: |refusals|::VerifyRefusal::EnvelopeMalformed { status: |artifact_envelope|::ENV_UNEXPECTED_END }
             },
         false -> {
-            let encoded_len: u64 = |artifact_envelope|::envelope_encoded_len(sem_len, opt_len, false, 0u64, orig_slices.has_publication, pub_len);
+            let encoded_len: u64 = |artifact_envelope|::envelope_encoded_len_with_math_exports(
+                sem_len,
+                opt_len,
+                false,
+                0u64,
+                orig_slices.has_publication,
+                pub_len,
+                orig_slices.has_named_mathematical_exports,
+                math_len
+            );
             match encoded_len == 0u64 {
                 true -> DebugFreeView::Failed {
                         reason: |refusals|::VerifyRefusal::EnvelopeMalformed { status: |artifact_envelope|::ENV_SECTION_TOO_LONG }
@@ -579,14 +604,20 @@ machine build_debug_free_view(
                                 true -> @artifact_bytes[pub_start..pub_start + pub_len],
                                 false -> ""
                             };
+                            let math_slice: @[u8] = match orig_slices.has_named_mathematical_exports && math_start <= artifact_bytes.length && math_len <= artifact_bytes.length - math_start {
+                                true -> @artifact_bytes[math_start..math_start + math_len],
+                                false -> ""
+                            };
                             let empty_dbg: [u8; 0] = [];
-                            let enc: |artifact_envelope|::EnvelopeEncodeResult = |artifact_envelope|::envelope_encode(
+                            let enc: |artifact_envelope|::EnvelopeEncodeResult = |artifact_envelope|::envelope_encode_with_math_exports(
                                 sem_slice,
                                 opt_slice,
                                 false,
                                 @empty_dbg[..],
                                 orig_slices.has_publication,
                                 pub_slice,
+                                orig_slices.has_named_mathematical_exports,
+                                math_slice,
                                 |verify_arena|::byte_arena_mut_slice(@mutable arena)
                             );
                             match enc.status == |artifact_envelope|::ENV_OK && enc.written <= encoded_len {

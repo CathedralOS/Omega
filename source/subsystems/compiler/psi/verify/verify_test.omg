@@ -764,10 +764,12 @@ public machine test_positive_psiart_v4_modules(
         16u64,
         @mutable buffers.workspace
     ));
-    require_true(host_summary.format_marker == 4u16 && host_summary.vocabulary_marker == 143u16 && host_summary.has_publication && host_summary.portable_scope
-        && !host_summary.admitted_contained && host_summary.machine_count == 1u64 && host_summary.entry_machine_id == 1u64 && host_summary.verified_block_count == 1u64
-        && host_summary.verified_operation_count == 3u64 && |closed_module|::digest32_eq(@host_summary.program_fingerprint, @arithmetic_published.fingerprint)
-        && |closed_module|::digest32_eq(@host_summary.artifact_identity, @arithmetic_manifest.identity));
+    require_true(host_summary.format_marker == |artifact_envelope|::ARTIFACT_FORMAT_MARKER && host_summary.vocabulary_marker == 143u16 && host_summary.has_publication
+        && host_summary.portable_scope && !host_summary.admitted_contained && host_summary.machine_count == 1u64 && host_summary.entry_machine_id == 1u64
+        && host_summary.verified_block_count == 1u64 && host_summary.verified_operation_count == 3u64 && |closed_module|::digest32_eq(
+        @host_summary.program_fingerprint,
+        @arithmetic_published.fingerprint
+    ) && |closed_module|::digest32_eq(@host_summary.artifact_identity, @arithmetic_manifest.identity));
 
     // The successful audit leaves the same closed body available to execution.
     require_true(buffers.workspace.inspection.summary.count == 1 && machine_scratch.machines[0].body.operation_count == 3 && machine_scratch.operations[2].kind == |scalar_body|::WRAPPING_INTEGER_ADD);

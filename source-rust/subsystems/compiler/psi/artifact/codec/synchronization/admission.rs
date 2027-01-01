@@ -483,7 +483,7 @@ fn policy_operation(kind: &OperationKind) -> bool {
         )
 }
 
-pub(super) fn review_inventory(module: &TerminalModule) -> Result<(), String> {
+pub(crate) fn review_inventory(module: &TerminalModule) -> Result<(), String> {
     if module.entry.is_some() {
         return Err("package review requires an entryless declaration inventory".into());
     }

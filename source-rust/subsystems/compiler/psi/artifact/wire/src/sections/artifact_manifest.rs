@@ -47,7 +47,8 @@ pub struct TerminalArtifactManifest {
     installation: Option<SectionFingerprint>,
     debug: Option<SectionFingerprint>,
     publication: Option<SectionFingerprint>, // Layered over the unpublished identity via `with_publication`.
-    identity: TerminalArtifactIdentity, // Commits to all present sections; re-derived on publication.
+    named_mathematical_exports: Option<SectionFingerprint>, // Layered via `with_named_mathematical_exports`.
+    identity: TerminalArtifactIdentity, // Commits to all present sections; re-derived on publication/exports.
 }
 
 impl TerminalArtifactManifest {
@@ -66,31 +67,52 @@ impl TerminalArtifactManifest {
     pub const fn publication(self) -> Option<SectionFingerprint> {
         self.publication
     }
+    pub const fn named_mathematical_exports(self) -> Option<SectionFingerprint> {
+        self.named_mathematical_exports
+    }
     pub const fn identity(self) -> TerminalArtifactIdentity {
         self.identity
+    }
+
+    fn recompute_identity(&mut self) {
+        let mut identity = artifact_identity(
+            self.semantic,
+            self.optimization,
+            self.installation,
+            self.debug,
+        );
+        if let Some(publication_fingerprint) = self.publication {
+            let mut identity_input = [0u8; 64];
+            identity_input[..32].copy_from_slice(identity.as_bytes());
+            identity_input[32..].copy_from_slice(publication_fingerprint.as_bytes());
+            identity = TerminalArtifactIdentity(hash(b"psi-published-artifact\0", &identity_input));
+        }
+        if let Some(exports_fingerprint) = self.named_mathematical_exports {
+            let mut identity_input = [0u8; 64];
+            identity_input[..32].copy_from_slice(identity.as_bytes());
+            identity_input[32..].copy_from_slice(exports_fingerprint.as_bytes());
+            identity = TerminalArtifactIdentity(hash(
+                b"psi-mathematical-exports-artifact\0",
+                &identity_input,
+            ));
+        }
+        self.identity = identity;
     }
 
     /// Publication facts participate in host authorization even when executable code is identical.
     pub fn with_publication(mut self, section: &[u8]) -> Self {
         let publication_fingerprint = hash_section(b"psi-publication-section\0", section);
-        let mut identity_input = [0u8; 64];
-        // Recompute the unpublished base if a publication section was already attached
-        // so calling `with_publication` repeatedly replaces rather than double-hashing it.
-        let unpublished_identity = if self.publication.is_some() {
-            artifact_identity(
-                self.semantic,
-                self.optimization,
-                self.installation,
-                self.debug,
-            )
-        } else {
-            self.identity
-        };
-        identity_input[..32].copy_from_slice(unpublished_identity.as_bytes());
         self.publication = Some(publication_fingerprint);
-        identity_input[32..].copy_from_slice(publication_fingerprint.as_bytes());
-        self.identity =
-            TerminalArtifactIdentity(hash(b"psi-published-artifact\0", &identity_input));
+        self.recompute_identity();
+        self
+    }
+
+    /// Named mathematical exports participate in artifact integrity independently of Section 6 proof ledgers.
+    pub fn with_named_mathematical_exports(mut self, section: &[u8]) -> Self {
+        let exports_fingerprint =
+            hash_section(b"psi-named-mathematical-exports-section\0", section);
+        self.named_mathematical_exports = Some(exports_fingerprint);
+        self.recompute_identity();
         self
     }
 }
@@ -125,6 +147,7 @@ pub fn manifest_for_semantic(
         installation,
         debug,
         publication: None,
+        named_mathematical_exports: None,
         identity,
     })
 }
