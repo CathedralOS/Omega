@@ -1191,3 +1191,110 @@ public machine test_product_input_reference(
     buffers.packet.questions[0].ref_input_selection[31] = 9u8;
     require_true(validate_buffered_selection_questions(buffers) == |selection_questions|::SQ_ERR_BAD_REF);
 }
+
+public machine test_observation_profile_verification_and_wrappers(
+    buffers: @mutable AuthTestBufs
+)
+    satisfies AuthorizationTests::run
+    crashes? Trap
+{
+    let artifact_id: |authorization|::TerminalArtifactIdentity = make_id32(0x41u8);
+    let other_id: |authorization|::TerminalArtifactIdentity = make_id32(0x42u8);
+    let commitment: |authorization|::TerminalArtifactIdentity = make_id32(0x77u8);
+    let wrong_commitment: |authorization|::TerminalArtifactIdentity = make_id32(0x78u8);
+    let digest: |authorization|::TerminalArtifactIdentity = make_id32(0x99u8);
+    let other_digest: |authorization|::TerminalArtifactIdentity = make_id32(0x9Au8);
+
+    let received: |authorization|::ReceivedArtifactHandle = |authorization|::ReceivedArtifactHandle {
+        identity: artifact_id,
+        prep_status: |authorization|::PREP_OK
+    };
+    let description: [u8; 4] = [0x68u8, 0x6Fu8, 0x73u8, 0x74u8];
+    mutable trust_slot: [u8; 1];
+    trust_slot[0] = |authorization|::HOST_ACCEPTED;
+    let trust: |authorization|::HostProducerTrust = |authorization|::host_trust_accept(@mutable trust_slot, @description[..]);
+
+    let auth_res: |authorization|::AuthorizeResult = |authorization|::authorize_terminal_artifact(received, true, @trust);
+    require_true(auth_res.status == |authorization|::TRUST_OK);
+    require_true(|authorization|::authorized_producer_description(@auth_res.artifact).length == 4u64);
+
+    let cont_res: |authorization|::ContainedResult = |authorization|::admit_contained_interpretation(received);
+    require_true(cont_res.status == |authorization|::TRUST_OK);
+    let cont_res_2: |authorization|::ContainedResult = |authorization|::admit_contained_interpretation(received);
+    require_true(|authorization|::contained_eq(@cont_res.artifact, @cont_res_2.artifact));
+
+    let admitted_auth: |authorization|::AdmittedTerminalArtifact = |authorization|::AdmittedTerminalArtifact::Authorized { artifact: auth_res.artifact };
+    let admitted_cont: |authorization|::AdmittedTerminalArtifact = |authorization|::AdmittedTerminalArtifact::Contained { artifact: cont_res.artifact };
+    require_true(|authorization|::admitted_contained(admitted_auth).status == |authorization|::TRUST_ERR_PRODUCER_REQUIRED);
+    require_true(|authorization|::admitted_contained(admitted_cont).status == |authorization|::TRUST_OK);
+
+    let canonical: |authorization|::ObservationProfileRecord = |authorization|::ObservationProfileRecord {
+        magic: |authorization|::OBS_TRACE_MAGIC_V1,
+        version: |authorization|::OBS_TRACE_VERSION_V1,
+        sample_count: 12u32,
+        artifact_identity: artifact_id,
+        semantic_commitment: commitment,
+        profile_digest: digest
+    };
+
+    // Positive twins: Authorized, Contained, and Admitted all accept valid trace + matching commitment.
+    let ok_auth: |authorization|::ObservationProfileVerifyResult = |authorization|::authorized_verify_observation_profile(
+        @auth_res.artifact,
+        @canonical,
+        @canonical,
+        true,
+        @commitment
+    );
+    require_true(ok_auth.status == |authorization|::OBS_OK);
+    require_true(ok_auth.verified_sample_count == 12u32);
+    require_true(|authorization|::artifact_identity_eq(@ok_auth.verified_commitment, @commitment));
+
+    let ok_cont: |authorization|::ObservationProfileVerifyResult = |authorization|::contained_verify_observation_profile(
+        @cont_res.artifact,
+        @canonical,
+        @canonical,
+        true,
+        @commitment
+    );
+    require_true(ok_cont.status == |authorization|::OBS_OK);
+
+    let ok_adm_auth: |authorization|::ObservationProfileVerifyResult = |authorization|::admitted_verify_observation_profile(
+        admitted_auth,
+        @canonical,
+        @canonical,
+        false,
+        @wrong_commitment
+    );
+    require_true(ok_adm_auth.status == |authorization|::OBS_OK);
+
+    let ok_adm_cont: |authorization|::ObservationProfileVerifyResult = |authorization|::admitted_verify_observation_profile(
+        admitted_cont,
+        @canonical,
+        @canonical,
+        true,
+        @commitment
+    );
+    require_true(ok_adm_cont.status == |authorization|::OBS_OK);
+
+    // Negative twin 1: forged/uninitialized authorized artifact fails closed.
+    mutable forged_auth: |authorization|::AuthorizedTerminalArtifact;
+    require_true(|authorization|::authorized_verify_observation_profile(@forged_auth, @canonical, @canonical, false, @commitment).status == |authorization|::OBS_ERR_UNAUTHORIZED);
+
+    // Negative twin 2: malformed magic/version fails closed.
+    mutable bad_magic: |authorization|::ObservationProfileRecord = canonical;
+    bad_magic.magic = 0u64;
+    require_true(|authorization|::authorized_verify_observation_profile(@auth_res.artifact, @bad_magic, @canonical, false, @commitment).status == |authorization|::OBS_ERR_MALFORMED_TRACE);
+
+    // Negative twin 3: association mismatch (different artifact identity) fails closed.
+    mutable wrong_assoc: |authorization|::ObservationProfileRecord = canonical;
+    wrong_assoc.artifact_identity = other_id;
+    require_true(|authorization|::contained_verify_observation_profile(@cont_res.artifact, @wrong_assoc, @canonical, false, @commitment).status == |authorization|::OBS_ERR_ASSOCIATION_MISMATCH);
+
+    // Negative twin 4: canonical profile digest mismatch fails closed.
+    mutable wrong_digest: |authorization|::ObservationProfileRecord = canonical;
+    wrong_digest.profile_digest = other_digest;
+    require_true(|authorization|::admitted_verify_observation_profile(admitted_auth, @wrong_digest, @canonical, false, @commitment).status == |authorization|::OBS_ERR_CANONICAL_MISMATCH);
+
+    // Negative twin 5: commitment mismatch fails closed.
+    require_true(|authorization|::admitted_verify_observation_profile(admitted_cont, @canonical, @canonical, true, @wrong_commitment).status == |authorization|::OBS_ERR_COMMITMENT_MISMATCH);
+}

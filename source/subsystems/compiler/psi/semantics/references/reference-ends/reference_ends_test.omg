@@ -1,0 +1,151 @@
+use reference_ends.omg as re;
+
+public boundary trait ReferenceEndsTests {
+    machine run()
+        reaches none
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> fail()
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_reference_ends_straight_line_and_dead_tail()
+    satisfies ReferenceEndsTests::run
+    crashes? Trap
+{
+    // Block 0 -> Block 1 (return) and Block 2 (dead tail, no return).
+    // Op 0 in Block 0: EstablishReference (retained loan source = bit 0, produces bit 1).
+    // Op 1 in Block 1: PrimitiveRead (uses bit 1).
+    // Op 2 in Block 2 (dead tail): PrimitiveRead (uses bit 0) -> must NOT keep bit 0 alive past Block 0!
+    mutable ops: [|re|::RefEndOpRow; 3];
+    ops[0] = |re|::RefEndOpRow {
+        op_tag: |re|::OP_ESTABLISH_REFERENCE,
+        source_ref_mask: 0b01u64,
+        used_ref_mask: 0u64,
+        produced_ref_mask: 0b10u64
+    };
+    ops[1] = |re|::RefEndOpRow {
+        op_tag: |re|::OP_PRIMITIVE_READ,
+        source_ref_mask: 0u64,
+        used_ref_mask: 0b10u64,
+        produced_ref_mask: 0u64
+    };
+    ops[2] = |re|::RefEndOpRow {
+        op_tag: |re|::OP_PRIMITIVE_READ,
+        source_ref_mask: 0u64,
+        used_ref_mask: 0b01u64,
+        produced_ref_mask: 0u64
+    };
+
+    mutable blocks: [|re|::RefEndBlock; 3];
+    blocks[0] = |re|::RefEndBlock {
+        op_start: 0u64,
+        op_count: 1u64,
+        succ_a: 1u32,
+        succ_b: 2u32,
+        is_return_block: false,
+        is_dead_tail: false
+    };
+    blocks[1] = |re|::RefEndBlock {
+        op_start: 1u64,
+        op_count: 1u64,
+        succ_a: |re|::BLOCK_NO_SUCC,
+        succ_b: |re|::BLOCK_NO_SUCC,
+        is_return_block: true,
+        is_dead_tail: false
+    };
+    blocks[2] = |re|::RefEndBlock {
+        op_start: 2u64,
+        op_count: 1u64,
+        succ_a: |re|::BLOCK_NO_SUCC,
+        succ_b: |re|::BLOCK_NO_SUCC,
+        is_return_block: false,
+        is_dead_tail: true
+    };
+
+    let res: |re|::ReferenceEndAnalysis = |re|::compute_machine_reference_ends(@blocks[..], 3u64, @ops[..], 3u64);
+    require_true(res.status == |re|::RE_OK);
+    require_true(!res.has_cycle);
+    require_true((res.dead_tail_block_mask & 0b100u64) != 0u64);
+    require_true(res.candidate_count == 2u64);
+    // Block 0 op 0 ends ref bit 0 with retained dependency bit 0.
+    require_true(res.candidates[0].block_index == 0u32 && res.candidates[0].ending_ref_mask == 0b01u64 && res.candidates[0].dependency_mask == 0b01u64);
+    // Block 1 op 1 ends ref bit 1.
+    require_true(res.candidates[1].block_index == 1u32 && res.candidates[1].ending_ref_mask == 0b10u64);
+}
+
+public machine test_reference_ends_cycles_and_fail_closed_refusals()
+    satisfies ReferenceEndsTests::run
+    crashes? Trap
+{
+    // Cyclic block graph: Block 0 <-> Block 1, Block 1 -> Block 2 (return).
+    mutable ops: [|re|::RefEndOpRow; 2];
+    ops[0] = |re|::RefEndOpRow {
+        op_tag: |re|::OP_BYTE_SEQUENCE_SUBSLICE,
+        source_ref_mask: 0b01u64,
+        used_ref_mask: 0u64,
+        produced_ref_mask: 0u64
+    };
+    ops[1] = |re|::RefEndOpRow {
+        op_tag: |re|::OP_PURE_SCALAR,
+        source_ref_mask: 0u64,
+        used_ref_mask: 0u64,
+        produced_ref_mask: 0u64
+    };
+
+    mutable blocks: [|re|::RefEndBlock; 3];
+    blocks[0] = |re|::RefEndBlock {
+        op_start: 0u64,
+        op_count: 1u64,
+        succ_a: 1u32,
+        succ_b: |re|::BLOCK_NO_SUCC,
+        is_return_block: false,
+        is_dead_tail: false
+    };
+    blocks[1] = |re|::RefEndBlock {
+        op_start: 1u64,
+        op_count: 1u64,
+        succ_a: 0u32,
+        succ_b: 2u32,
+        is_return_block: false,
+        is_dead_tail: false
+    };
+    blocks[2] = |re|::RefEndBlock {
+        op_start: 2u64,
+        op_count: 0u64,
+        succ_a: |re|::BLOCK_NO_SUCC,
+        succ_b: |re|::BLOCK_NO_SUCC,
+        is_return_block: true,
+        is_dead_tail: false
+    };
+
+    let cyc: |re|::ReferenceEndAnalysis = |re|::compute_machine_reference_ends(@blocks[..], 3u64, @ops[..], 2u64);
+    require_true(cyc.status == |re|::RE_OK);
+    require_true(cyc.has_cycle);
+
+    // Negative twin 1: unknown op tag fails closed!
+    ops[1].op_tag = 250u8;
+    require_true(|re|::classify_op_tag(250u8) == |re|::TAG_CLASS_UNKNOWN);
+    let bad_tag: |re|::ReferenceEndAnalysis = |re|::compute_machine_reference_ends(@blocks[..], 3u64, @ops[..], 2u64);
+    require_true(bad_tag.status == |re|::RE_ERR_UNKNOWN_OP_TAG);
+
+    // Negative twin 2: out-of-bounds block successor fails closed!
+    ops[1].op_tag = |re|::OP_PURE_SCALAR;
+    blocks[1].succ_b = 99u32;
+    let bad_succ: |re|::ReferenceEndAnalysis = |re|::compute_machine_reference_ends(@blocks[..], 3u64, @ops[..], 2u64);
+    require_true(bad_succ.status == |re|::RE_ERR_INVALID_BLOCK_TARGET);
+}

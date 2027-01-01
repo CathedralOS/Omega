@@ -322,3 +322,170 @@ public machine admitted_authorized<'host>(
     };
     outcome
 }
+
+// Observation-profile verification mirrors `authorization.rs:89,181,323`
+// (`AuthorizedTerminalArtifact::verify_observation_profile`,
+// `ContainedTerminalArtifact::verify_observation_profile`, and
+// `AdmittedTerminalArtifact::verify_observation_profile`).
+public const OBS_TRACE_MAGIC_V1: u64 = 0x5452414345563100u64;
+public const OBS_TRACE_VERSION_V1: u32 = 1u32;
+
+public const OBS_OK: u8 = 0u8;
+public const OBS_ERR_UNAUTHORIZED: u8 = 1u8;
+public const OBS_ERR_MALFORMED_TRACE: u8 = 2u8;
+public const OBS_ERR_ASSOCIATION_MISMATCH: u8 = 3u8;
+public const OBS_ERR_CANONICAL_MISMATCH: u8 = 4u8;
+public const OBS_ERR_COMMITMENT_MISMATCH: u8 = 5u8;
+
+public data ObservationProfileRecord [copy] {
+    magic: u64;
+    version: u32;
+    sample_count: u32;
+    artifact_identity: TerminalArtifactIdentity;
+    semantic_commitment: TerminalArtifactIdentity;
+    profile_digest: TerminalArtifactIdentity;
+}
+
+public data ObservationProfileVerifyResult [copy] {
+    status: u8;
+    verified_sample_count: u32;
+    verified_commitment: TerminalArtifactIdentity;
+}
+
+public machine authorized_producer_description<'host>(
+    auth: @AuthorizedTerminalArtifact<'host>
+) -> @'host [u8] {
+    auth.description
+}
+
+public machine contained_eq(
+    left: @ContainedTerminalArtifact,
+    right: @ContainedTerminalArtifact
+) -> bool8 {
+    !artifact_identity_is_zero(@left.identity) && artifact_identity_eq(@left.identity, @right.identity)
+}
+
+public machine admitted_contained<'host>(
+    admitted: AdmittedTerminalArtifact<'host>
+) -> ContainedResult {
+    let outcome: ContainedResult = match admitted {
+        AdmittedTerminalArtifact::Authorized { artifact } -> ContainedResult {
+                status: TRUST_ERR_PRODUCER_REQUIRED,
+                artifact: empty_contained()
+            },
+        AdmittedTerminalArtifact::Contained { artifact } ->
+            match !artifact_identity_is_zero(@artifact.identity) {
+                true -> ContainedResult { status: TRUST_OK, artifact: artifact },
+                false -> ContainedResult { status: TRUST_ERR_EXEC_PREP, artifact: empty_contained() }
+            }
+    };
+    outcome
+}
+
+machine verify_observation_profile_for_identity(
+    wrapper_identity: @TerminalArtifactIdentity,
+    supplied: @ObservationProfileRecord,
+    canonical: @ObservationProfileRecord,
+    has_expected_commitment: bool8,
+    expected_commitment: @TerminalArtifactIdentity
+) -> ObservationProfileVerifyResult {
+    let zero: TerminalArtifactIdentity;
+    let outcome: ObservationProfileVerifyResult = match {
+        artifact_identity_is_zero(wrapper_identity) ->
+            ObservationProfileVerifyResult {
+                status: OBS_ERR_UNAUTHORIZED,
+                verified_sample_count: 0u32,
+                verified_commitment: zero
+            },
+        supplied.magic != OBS_TRACE_MAGIC_V1 || supplied.version != OBS_TRACE_VERSION_V1 ->
+            ObservationProfileVerifyResult {
+                status: OBS_ERR_MALFORMED_TRACE,
+                verified_sample_count: 0u32,
+                verified_commitment: zero
+            },
+        canonical.magic != OBS_TRACE_MAGIC_V1 || canonical.version != OBS_TRACE_VERSION_V1 ->
+            ObservationProfileVerifyResult {
+                status: OBS_ERR_MALFORMED_TRACE,
+                verified_sample_count: 0u32,
+                verified_commitment: zero
+            },
+        !artifact_identity_eq(wrapper_identity, @supplied.artifact_identity) || !artifact_identity_eq(wrapper_identity, @canonical.artifact_identity) ->
+            ObservationProfileVerifyResult {
+                status: OBS_ERR_ASSOCIATION_MISMATCH,
+                verified_sample_count: 0u32,
+                verified_commitment: zero
+            },
+        supplied.sample_count != canonical.sample_count || !artifact_identity_eq(@supplied.profile_digest, @canonical.profile_digest) || !artifact_identity_eq(@supplied.semantic_commitment, @canonical.semantic_commitment) ->
+            ObservationProfileVerifyResult {
+                status: OBS_ERR_CANONICAL_MISMATCH,
+                verified_sample_count: 0u32,
+                verified_commitment: zero
+            },
+        artifact_identity_is_zero(@supplied.semantic_commitment) ->
+            ObservationProfileVerifyResult {
+                status: OBS_ERR_COMMITMENT_MISMATCH,
+                verified_sample_count: 0u32,
+                verified_commitment: zero
+            },
+        has_expected_commitment && !artifact_identity_eq(@supplied.semantic_commitment, expected_commitment) ->
+            ObservationProfileVerifyResult {
+                status: OBS_ERR_COMMITMENT_MISMATCH,
+                verified_sample_count: 0u32,
+                verified_commitment: zero
+            },
+        _ ->
+            ObservationProfileVerifyResult {
+                status: OBS_OK,
+                verified_sample_count: canonical.sample_count,
+                verified_commitment: canonical.semantic_commitment
+            }
+    };
+    outcome
+}
+
+public machine authorized_verify_observation_profile<'host>(
+    auth: @AuthorizedTerminalArtifact<'host>,
+    supplied: @ObservationProfileRecord,
+    canonical: @ObservationProfileRecord,
+    has_expected_commitment: bool8,
+    expected_commitment: @TerminalArtifactIdentity
+) -> ObservationProfileVerifyResult {
+    let zero: TerminalArtifactIdentity;
+    let outcome: ObservationProfileVerifyResult = match grant_token(auth.grant) == 0u64 {
+        true -> ObservationProfileVerifyResult {
+                status: OBS_ERR_UNAUTHORIZED,
+                verified_sample_count: 0u32,
+                verified_commitment: zero
+            },
+        false -> {
+            let identity: TerminalArtifactIdentity = authorized_identity(auth);
+            verify_observation_profile_for_identity(@identity, supplied, canonical, has_expected_commitment, expected_commitment)
+        }
+    };
+    outcome
+}
+
+public machine contained_verify_observation_profile(
+    cont: @ContainedTerminalArtifact,
+    supplied: @ObservationProfileRecord,
+    canonical: @ObservationProfileRecord,
+    has_expected_commitment: bool8,
+    expected_commitment: @TerminalArtifactIdentity
+) -> ObservationProfileVerifyResult {
+    verify_observation_profile_for_identity(@cont.identity, supplied, canonical, has_expected_commitment, expected_commitment)
+}
+
+public machine admitted_verify_observation_profile<'host>(
+    admitted: AdmittedTerminalArtifact<'host>,
+    supplied: @ObservationProfileRecord,
+    canonical: @ObservationProfileRecord,
+    has_expected_commitment: bool8,
+    expected_commitment: @TerminalArtifactIdentity
+) -> ObservationProfileVerifyResult {
+    transition admitted {
+        AdmittedTerminalArtifact::Authorized { artifact } ->
+            authorized_verify_observation_profile(@artifact, supplied, canonical, has_expected_commitment, expected_commitment),
+        AdmittedTerminalArtifact::Contained { artifact } ->
+            contained_verify_observation_profile(@artifact, supplied, canonical, has_expected_commitment, expected_commitment)
+    }
+}

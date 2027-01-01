@@ -1,0 +1,211 @@
+// Scalar application observation recording, inherited completion baseline checking,
+// and range/predicate condition discharge.
+// Mirrors `source-rust/subsystems/compiler/psi/execution-inputs/scalar-applications/`.
+
+public const SCALAR_APP_OK: u8 = 0u8;
+public const SCALAR_APP_ERR_OUT_OF_RANGE_ID: u8 = 1u8;
+public const SCALAR_APP_ERR_INHERITED_MISMATCH: u8 = 2u8;
+public const SCALAR_APP_ERR_MISSING_OBSERVATION: u8 = 3u8;
+public const SCALAR_APP_ERR_RANGE_VIOLATION: u8 = 4u8;
+public const SCALAR_APP_ERR_PREDICATE_VIOLATION: u8 = 5u8;
+public const SCALAR_APP_ERR_UNKNOWN_SCOPE: u8 = 6u8;
+public const SCALAR_APP_ERR_CAPACITY: u8 = 7u8;
+
+public const SCOPE_SOURCE: u8 = 1u8;
+public const SCOPE_SOURCE_ROOTS: u8 = 2u8;
+public const SCOPE_INVOCATION: u8 = 3u8;
+public const SCOPE_ABI_STORAGE: u8 = 4u8;
+
+public const MAX_SCALAR_APPLICATIONS: u64 = 64u64;
+public const MAX_SCALAR_CONDITIONS: u64 = 64u64;
+
+public data ScalarObservationSlot [copy] {
+    observed: bool8;
+    inherited: bool8;
+    reexecuted: bool8;
+    value: i64;
+}
+
+public data ScalarRangeCondition [copy] {
+    application_id: u32;
+    min_value: i64;
+    max_value: i64;
+    already_completed: bool8;
+}
+
+public data ScalarPredicateCondition [copy] {
+    left_application_id: u32;
+    right_application_id: u32;
+    require_equal: bool8;
+    already_completed: bool8;
+}
+
+public data ScalarObservationTable [copy] {
+    scope_kind: u8;
+    declared_count: u64;
+    slots: [ScalarObservationSlot; 64];
+}
+
+public machine init_observation_table(
+    scope_kind: u8,
+    declared_count: u64
+) -> ScalarObservationTable {
+    mutable table: ScalarObservationTable;
+    table.scope_kind = scope_kind;
+    table.declared_count = declared_count;
+    table
+}
+
+public machine validate_scope_kind(
+    scope_kind: u8
+) -> bool8 {
+    scope_kind == SCOPE_SOURCE || scope_kind == SCOPE_SOURCE_ROOTS || scope_kind == SCOPE_INVOCATION || scope_kind == SCOPE_ABI_STORAGE
+}
+
+public machine seed_inherited_observation(
+    table: @mutable ScalarObservationTable,
+    application_id: u32,
+    value: i64
+) -> u8 {
+    let outcome: u8 = match {
+        !validate_scope_kind(table.scope_kind) -> SCALAR_APP_ERR_UNKNOWN_SCOPE,
+        table.declared_count > MAX_SCALAR_APPLICATIONS -> SCALAR_APP_ERR_CAPACITY,
+        application_id == 0u32 || (application_id as u64) > table.declared_count -> SCALAR_APP_ERR_OUT_OF_RANGE_ID,
+        _ -> {
+            let slot_idx: u64 = (application_id - 1u32) as u64;
+            table.slots[slot_idx] = ScalarObservationSlot {
+                observed: true,
+                inherited: true,
+                reexecuted: false,
+                value: value
+            };
+            SCALAR_APP_OK
+        }
+    };
+    outcome
+}
+
+// Records a newly observed scalar application value. If the slot was inherited
+// from a prior completed scope, re-execution MUST reproduce the exact inherited value.
+public machine record_scalar_observation(
+    table: @mutable ScalarObservationTable,
+    application_id: u32,
+    value: i64
+) -> u8 {
+    let outcome: u8 = match {
+        !validate_scope_kind(table.scope_kind) -> SCALAR_APP_ERR_UNKNOWN_SCOPE,
+        table.declared_count > MAX_SCALAR_APPLICATIONS -> SCALAR_APP_ERR_CAPACITY,
+        application_id == 0u32 || (application_id as u64) > table.declared_count -> SCALAR_APP_ERR_OUT_OF_RANGE_ID,
+        _ -> {
+            let slot_idx: u64 = (application_id - 1u32) as u64;
+            let prior: ScalarObservationSlot = table.slots[slot_idx];
+            match prior.inherited && prior.observed {
+                true ->
+                    match prior.value == value {
+                        true -> {
+                            table.slots[slot_idx].reexecuted = true;
+                            SCALAR_APP_OK
+                        },
+                        false -> SCALAR_APP_ERR_INHERITED_MISMATCH
+                    },
+                false -> {
+                    table.slots[slot_idx] = ScalarObservationSlot {
+                        observed: true,
+                        inherited: false,
+                        reexecuted: false,
+                        value: value
+                    };
+                    SCALAR_APP_OK
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine discharge_range_conditions(
+    table: @ScalarObservationTable,
+    conditions: @[ScalarRangeCondition],
+    condition_count: u64
+) -> u8
+    requires condition_count <= conditions.length
+{
+    let outcome: u8 = match {
+        !validate_scope_kind(table.scope_kind) -> SCALAR_APP_ERR_UNKNOWN_SCOPE,
+        table.declared_count > MAX_SCALAR_APPLICATIONS || condition_count > MAX_SCALAR_CONDITIONS -> SCALAR_APP_ERR_CAPACITY,
+        _ -> scan_ranges(table, conditions, condition_count, 0u64)
+    };
+    outcome
+
+    machine scan_ranges(
+        table: @ScalarObservationTable,
+        conditions: @[ScalarRangeCondition],
+        condition_count: u64,
+        index: u64
+    ) -> u8
+        requires index <= condition_count
+        requires condition_count <= conditions.length
+        requires table.declared_count <= MAX_SCALAR_APPLICATIONS
+        terminates by condition_count - index
+    {
+        let outcome: u8 = match {
+            index == condition_count -> SCALAR_APP_OK,
+            conditions[index].already_completed -> scan_ranges(table, conditions, condition_count, index + 1u64),
+            conditions[index].application_id == 0u32 || (conditions[index].application_id as u64) > table.declared_count -> SCALAR_APP_ERR_OUT_OF_RANGE_ID,
+            _ -> {
+                let slot: ScalarObservationSlot = table.slots[(conditions[index].application_id - 1u32) as u64];
+                match {
+                    !slot.observed -> SCALAR_APP_ERR_MISSING_OBSERVATION,
+                    slot.value < conditions[index].min_value || slot.value > conditions[index].max_value -> SCALAR_APP_ERR_RANGE_VIOLATION,
+                    _ -> scan_ranges(table, conditions, condition_count, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine discharge_predicate_conditions(
+    table: @ScalarObservationTable,
+    conditions: @[ScalarPredicateCondition],
+    condition_count: u64
+) -> u8
+    requires condition_count <= conditions.length
+{
+    let outcome: u8 = match {
+        !validate_scope_kind(table.scope_kind) -> SCALAR_APP_ERR_UNKNOWN_SCOPE,
+        table.declared_count > MAX_SCALAR_APPLICATIONS || condition_count > MAX_SCALAR_CONDITIONS -> SCALAR_APP_ERR_CAPACITY,
+        _ -> scan_predicates(table, conditions, condition_count, 0u64)
+    };
+    outcome
+
+    machine scan_predicates(
+        table: @ScalarObservationTable,
+        conditions: @[ScalarPredicateCondition],
+        condition_count: u64,
+        index: u64
+    ) -> u8
+        requires index <= condition_count
+        requires condition_count <= conditions.length
+        requires table.declared_count <= MAX_SCALAR_APPLICATIONS
+        terminates by condition_count - index
+    {
+        let outcome: u8 = match {
+            index == condition_count -> SCALAR_APP_OK,
+            conditions[index].already_completed -> scan_predicates(table, conditions, condition_count, index + 1u64),
+            conditions[index].left_application_id == 0u32 || (conditions[index].left_application_id as u64) > table.declared_count || conditions[index].right_application_id == 0u32 || (conditions[index].right_application_id as u64) > table.declared_count ->
+                SCALAR_APP_ERR_OUT_OF_RANGE_ID,
+            _ -> {
+                let left_slot: ScalarObservationSlot = table.slots[(conditions[index].left_application_id - 1u32) as u64];
+                let right_slot: ScalarObservationSlot = table.slots[(conditions[index].right_application_id - 1u32) as u64];
+                match {
+                    !left_slot.observed || !right_slot.observed -> SCALAR_APP_ERR_MISSING_OBSERVATION,
+                    conditions[index].require_equal && left_slot.value != right_slot.value -> SCALAR_APP_ERR_PREDICATE_VIOLATION,
+                    !conditions[index].require_equal && left_slot.value >= right_slot.value -> SCALAR_APP_ERR_PREDICATE_VIOLATION,
+                    _ -> scan_predicates(table, conditions, condition_count, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}

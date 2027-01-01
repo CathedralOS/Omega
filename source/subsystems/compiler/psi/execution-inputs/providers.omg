@@ -1,0 +1,390 @@
+// Provider selection admission, folded-constant closure, dependency reach, and
+// cross-artifact component admission.
+// Mirrors `source-rust/subsystems/compiler/psi/execution-inputs/providers/`.
+
+public const PROVIDER_OK: u8 = 0u8;
+public const PROVIDER_ERR_EMPTY_IDENTITY: u8 = 1u8;
+public const PROVIDER_ERR_NON_CALLABLE_BOUNDARY: u8 = 2u8;
+public const PROVIDER_ERR_DUPLICATE_BOUNDARY: u8 = 3u8;
+public const PROVIDER_ERR_MISSING_CANDIDATE: u8 = 4u8;
+public const PROVIDER_ERR_WEAKENED_TERMINATION: u8 = 5u8;
+public const PROVIDER_ERR_CONSERVATION_MISMATCH: u8 = 6u8;
+public const PROVIDER_ERR_UNSORTED_SELECTIONS: u8 = 7u8;
+public const PROVIDER_ERR_FOLDED_CONSTANT_MISMATCH: u8 = 8u8;
+public const PROVIDER_ERR_REACH_CEILING_EXCEEDED: u8 = 9u8;
+public const PROVIDER_ERR_UNSAFE_OPT_IN_REQUIRED: u8 = 10u8;
+public const PROVIDER_ERR_COMPONENT_FIELD_MISMATCH: u8 = 11u8;
+public const PROVIDER_ERR_PERMANENT_DEADLOCK: u8 = 12u8;
+public const PROVIDER_ERR_PROGRESS_PROOF_REQUIRED: u8 = 13u8;
+public const PROVIDER_ERR_CAPACITY: u8 = 14u8;
+
+public const MAX_PROVIDER_SELECTIONS: u64 = 64u64;
+
+public data BoundaryCatalogRow [copy] {
+    boundary_id: u32;
+    is_callable: bool8;
+    unconditional_termination: bool8;
+    expected_conservation_digest: u64;
+}
+
+public data CandidateBodyRow [copy] {
+    candidate_id: u32;
+    unconditional_termination: bool8;
+    conservation_digest: u64;
+}
+
+public data ProviderInstallationSelection [copy] {
+    boundary_id: u32;
+    provider_identity_digest: u64;
+    provider_declaration_digest: u64;
+    candidate_id: u32;
+    receiving_application_index: u32;
+}
+
+public data AdmittedProviderSelections [copy] {
+    code_identity: u64;
+    has_folded_constant_target: bool8;
+    folded_constant_target_tag: u32;
+    selection_count: u64;
+    selections: [ProviderInstallationSelection; 64];
+}
+
+public data ProviderAdmitResult [copy] {
+    status: u8;
+    admitted: AdmittedProviderSelections;
+}
+
+public data ProviderLookupResult [copy] {
+    found: bool8;
+    selection: ProviderInstallationSelection;
+}
+
+public data DependencyReachEdge [copy] {
+    caller_package: u32;
+    callee_package: u32;
+    reach_depth: u32;
+    reach_ceiling: u32;
+    uses_unsafe: bool8;
+    unsafe_opted_in: bool8;
+}
+
+public data ComponentProviderRequest [copy] {
+    receiving_field_digest: u64;
+    provider_field_digest: u64;
+    waits_on_caller_atomic: bool8;
+    every_retry_blocks: bool8;
+    initial_value_can_block: bool8;
+    has_progress_proof: bool8;
+}
+
+machine find_boundary_row(
+    catalog: @[BoundaryCatalogRow],
+    catalog_count: u64,
+    boundary_id: u32,
+    index: u64
+) -> u64
+    requires index <= catalog_count
+    requires catalog_count <= catalog.length
+    ensures result <= catalog_count
+    terminates by catalog_count - index
+{
+    transition {
+        index == catalog_count -> catalog_count,
+        catalog[index].boundary_id == boundary_id -> index,
+        _ -> find_boundary_row(catalog, catalog_count, boundary_id, index + 1u64)
+    }
+}
+
+machine find_candidate_row(
+    candidates: @[CandidateBodyRow],
+    candidate_count: u64,
+    candidate_id: u32,
+    index: u64
+) -> u64
+    requires index <= candidate_count
+    requires candidate_count <= candidates.length
+    ensures result <= candidate_count
+    terminates by candidate_count - index
+{
+    transition {
+        index == candidate_count -> candidate_count,
+        candidates[index].candidate_id == candidate_id -> index,
+        _ -> find_candidate_row(candidates, candidate_count, candidate_id, index + 1u64)
+    }
+}
+
+machine validate_selections(
+    selections: @[ProviderInstallationSelection],
+    selection_count: u64,
+    catalog: @[BoundaryCatalogRow],
+    catalog_count: u64,
+    candidates: @[CandidateBodyRow],
+    candidate_count: u64,
+    index: u64
+) -> u8
+    requires index <= selection_count
+    requires selection_count <= selections.length
+    requires catalog_count <= catalog.length
+    requires candidate_count <= candidates.length
+    terminates by selection_count - index
+{
+    let outcome: u8 = match {
+        index == selection_count -> PROVIDER_OK,
+        selections[index].boundary_id == 0u32 || selections[index].provider_identity_digest == 0u64 || selections[index].provider_declaration_digest == 0u64 ->
+            PROVIDER_ERR_EMPTY_IDENTITY,
+        index > 0u64 && selections[index].boundary_id == selections[index - 1u64].boundary_id -> PROVIDER_ERR_DUPLICATE_BOUNDARY,
+        index > 0u64 && selections[index].boundary_id < selections[index - 1u64].boundary_id -> PROVIDER_ERR_UNSORTED_SELECTIONS,
+        _ -> {
+            let b_idx: u64 = find_boundary_row(catalog, catalog_count, selections[index].boundary_id, 0u64);
+            let c_idx: u64 = find_candidate_row(candidates, candidate_count, selections[index].candidate_id, 0u64);
+            match {
+                b_idx == catalog_count -> PROVIDER_ERR_NON_CALLABLE_BOUNDARY,
+                !catalog[b_idx].is_callable -> PROVIDER_ERR_NON_CALLABLE_BOUNDARY,
+                c_idx == candidate_count -> PROVIDER_ERR_MISSING_CANDIDATE,
+                catalog[b_idx].unconditional_termination && !candidates[c_idx].unconditional_termination -> PROVIDER_ERR_WEAKENED_TERMINATION,
+                catalog[b_idx].expected_conservation_digest != candidates[c_idx].conservation_digest -> PROVIDER_ERR_CONSERVATION_MISMATCH,
+                _ -> validate_selections(selections, selection_count, catalog, catalog_count, candidates, candidate_count, index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine copy_selections(
+    dest: @mutable [ProviderInstallationSelection; 64],
+    src: @[ProviderInstallationSelection],
+    count: u64,
+    index: u64
+)
+    requires index <= count
+    requires count <= src.length
+    requires count <= 64u64
+    terminates by count - index
+{
+    match index == count {
+        true -> {},
+        false -> {
+            dest[index] = src[index];
+            copy_selections(dest, src, count, index + 1u64)
+        }
+    };
+}
+
+public machine admit_provider_selections(
+    code_identity: u64,
+    selections: @[ProviderInstallationSelection],
+    selection_count: u64,
+    catalog: @[BoundaryCatalogRow],
+    catalog_count: u64,
+    candidates: @[CandidateBodyRow],
+    candidate_count: u64
+) -> ProviderAdmitResult
+    requires selection_count <= selections.length
+    requires catalog_count <= catalog.length
+    requires candidate_count <= candidates.length
+{
+    let empty: AdmittedProviderSelections;
+    let outcome: ProviderAdmitResult = match {
+        code_identity == 0u64 -> ProviderAdmitResult { status: PROVIDER_ERR_EMPTY_IDENTITY, admitted: empty },
+        selection_count > MAX_PROVIDER_SELECTIONS -> ProviderAdmitResult { status: PROVIDER_ERR_CAPACITY, admitted: empty },
+        _ -> {
+            let status: u8 = validate_selections(selections, selection_count, catalog, catalog_count, candidates, candidate_count, 0u64);
+            match status != PROVIDER_OK {
+                true -> ProviderAdmitResult { status: status, admitted: empty },
+                false -> {
+                    mutable admitted: AdmittedProviderSelections;
+                    admitted.code_identity = code_identity;
+                    admitted.has_folded_constant_target = false;
+                    admitted.folded_constant_target_tag = 0u32;
+                    admitted.selection_count = selection_count;
+                    copy_selections(@mutable admitted.selections, selections, selection_count, 0u64);
+                    ProviderAdmitResult { status: PROVIDER_OK, admitted: admitted }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Direct 1-based slot probe with binary-search fallback, mirroring
+// `AdmittedProviderSelections::provider_entry`.
+public machine lookup_provider_entry(
+    admitted: @AdmittedProviderSelections,
+    boundary_id: u32
+) -> ProviderLookupResult {
+    let empty: ProviderInstallationSelection;
+    let count: u64 = admitted.selection_count;
+    let outcome: ProviderLookupResult = match count == 0u64 || count > MAX_PROVIDER_SELECTIONS || boundary_id == 0u32 {
+        true -> ProviderLookupResult { found: false, selection: empty },
+        false -> {
+            let dense_slot: u64 = (boundary_id - 1u32) as u64;
+            match dense_slot < count && admitted.selections[dense_slot].boundary_id == boundary_id {
+                true -> ProviderLookupResult { found: true, selection: admitted.selections[dense_slot] },
+                false -> {
+                    let first: ProviderInstallationSelection = admitted.selections[0u64];
+                    match boundary_id <= first.boundary_id {
+                        true ->
+                            match first.boundary_id == boundary_id {
+                                true -> ProviderLookupResult { found: true, selection: first },
+                                false -> ProviderLookupResult { found: false, selection: empty }
+                            },
+                        false -> {
+                            let last_index: u64 = count - 1u64;
+                            let last: ProviderInstallationSelection = admitted.selections[last_index];
+                            match boundary_id >= last.boundary_id {
+                                true ->
+                                    match last.boundary_id == boundary_id {
+                                        true -> ProviderLookupResult { found: true, selection: last },
+                                        false -> ProviderLookupResult { found: false, selection: empty }
+                                    },
+                                false ->
+                                    match last_index <= 1u64 {
+                                        true -> ProviderLookupResult { found: false, selection: empty },
+                                        false -> binary_search_provider(@admitted.selections[..], 1u64, last_index, boundary_id)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine binary_search_provider(
+        entries: @[ProviderInstallationSelection],
+        low: u64,
+        high: u64,
+        target_boundary: u32
+    ) -> ProviderLookupResult
+        requires low <= high
+        requires high <= entries.length
+        terminates by high - low
+    {
+        let empty: ProviderInstallationSelection;
+        let outcome: ProviderLookupResult = match low == high {
+            true -> ProviderLookupResult { found: false, selection: empty },
+            false -> {
+                let mid: u64 = low + ((high - low) / 2u64);
+                let row: ProviderInstallationSelection = entries[mid];
+                match {
+                    row.boundary_id == target_boundary -> ProviderLookupResult { found: true, selection: row },
+                    row.boundary_id < target_boundary -> binary_search_provider(entries, mid + 1u64, high, target_boundary),
+                    _ -> binary_search_provider(entries, low, mid, target_boundary)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine selection_eq(
+    left: @ProviderInstallationSelection,
+    right: @ProviderInstallationSelection
+) -> bool8 {
+    left.boundary_id == right.boundary_id && left.provider_identity_digest == right.provider_identity_digest && left.provider_declaration_digest == right.provider_declaration_digest
+        && left.candidate_id == right.candidate_id && left.receiving_application_index == right.receiving_application_index
+}
+
+public machine provider_selections_is_subset_of(
+    subset: @AdmittedProviderSelections,
+    complete: @AdmittedProviderSelections
+) -> bool8 {
+    let target_ok: bool8 = !subset.has_folded_constant_target || (complete.has_folded_constant_target && subset.folded_constant_target_tag == complete.folded_constant_target_tag);
+    let outcome: bool8 = match subset.code_identity != complete.code_identity || subset.selection_count > complete.selection_count || subset.selection_count > MAX_PROVIDER_SELECTIONS
+            || !target_ok {
+        true -> false,
+        false -> scan_subset(subset, complete, 0u64)
+    };
+    outcome
+
+    machine scan_subset(
+        subset: @AdmittedProviderSelections,
+        complete: @AdmittedProviderSelections,
+        index: u64
+    ) -> bool8
+        requires index <= subset.selection_count
+        requires subset.selection_count <= 64u64
+        terminates by subset.selection_count - index
+    {
+        let outcome: bool8 = match index == subset.selection_count {
+            true -> true,
+            false -> {
+                let row: ProviderInstallationSelection = subset.selections[index];
+                let found: ProviderLookupResult = lookup_provider_entry(complete, row.boundary_id);
+                let eq_ok: bool8 = found.found && selection_eq(@row, @found.selection);
+                match eq_ok {
+                    false -> false,
+                    true -> scan_subset(subset, complete, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine admit_folded_constant_closure(
+    runtime: @AdmittedProviderSelections,
+    historical: @AdmittedProviderSelections,
+    target_tag: u32
+) -> ProviderAdmitResult {
+    let empty: AdmittedProviderSelections;
+    let outcome: ProviderAdmitResult = match target_tag == 0u32 || !provider_selections_is_subset_of(historical, runtime) {
+        true -> ProviderAdmitResult {
+                status: PROVIDER_ERR_FOLDED_CONSTANT_MISMATCH,
+                admitted: empty
+            },
+        false -> {
+            mutable sealed: AdmittedProviderSelections;
+            sealed.code_identity = runtime.code_identity;
+            sealed.has_folded_constant_target = true;
+            sealed.folded_constant_target_tag = target_tag;
+            sealed.selection_count = runtime.selection_count;
+            let safe_count: u64 = match runtime.selection_count <= MAX_PROVIDER_SELECTIONS {
+                true -> runtime.selection_count,
+                false -> 0u64
+            };
+            copy_selections(@mutable sealed.selections, @runtime.selections[..], safe_count, 0u64);
+            ProviderAdmitResult { status: PROVIDER_OK, admitted: sealed }
+        }
+    };
+    outcome
+}
+
+public machine check_dependency_reach(
+    edges: @[DependencyReachEdge],
+    edge_count: u64
+) -> u8
+    requires edge_count <= edges.length
+{
+    scan_edges(edges, edge_count, 0u64)
+
+    machine scan_edges(
+        edges: @[DependencyReachEdge],
+        edge_count: u64,
+        index: u64
+    ) -> u8
+        requires index <= edge_count
+        requires edge_count <= edges.length
+        terminates by edge_count - index
+    {
+        transition {
+            index == edge_count -> PROVIDER_OK,
+            edges[index].reach_depth > edges[index].reach_ceiling -> PROVIDER_ERR_REACH_CEILING_EXCEEDED,
+            edges[index].uses_unsafe && !edges[index].unsafe_opted_in -> PROVIDER_ERR_UNSAFE_OPT_IN_REQUIRED,
+            _ -> scan_edges(edges, edge_count, index + 1u64)
+        }
+    }
+}
+
+public machine admit_component_provider(
+    request: @ComponentProviderRequest
+) -> u8 {
+    let outcome: u8 = match {
+        request.receiving_field_digest == 0u64 || request.receiving_field_digest != request.provider_field_digest -> PROVIDER_ERR_COMPONENT_FIELD_MISMATCH,
+        request.waits_on_caller_atomic && request.every_retry_blocks -> PROVIDER_ERR_PERMANENT_DEADLOCK,
+        request.waits_on_caller_atomic && request.initial_value_can_block && !request.has_progress_proof -> PROVIDER_ERR_PROGRESS_PROOF_REQUIRED,
+        _ -> PROVIDER_OK
+    };
+    outcome
+}
