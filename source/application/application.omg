@@ -1,5 +1,5 @@
 use arguments/cursor.omg;
-use {build_authority_program}/worker.omg as private_worker;
+use {hosted_build_program}/worker.omg as private_worker;
 use {backend_target}/target_profile.omg as host_profiles;
 use {cli_command_policies}/policy.omg as command_policies;
 use {cli_options}/compile.omg;

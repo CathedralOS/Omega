@@ -763,7 +763,8 @@ public machine classify(
                     Request::Unsupported,
                 |symbols|::symbol_parent_at(resolved, slot) != resolved.program_protocol || |lowered|::boundary_owner_at(typed, slot) != resolved.program_protocol ->
                     Request::Unsupported,
-                count != 2 || limit > arguments.length || first > limit || count > limit - first -> Request::Unsupported,
+                count != 2 || limit > arguments.length || first > limit || count > limit - first || first >= arguments.length || first + 1 >= arguments.length ->
+                    Request::Unsupported,
                 |types|::type_kind(@typed.pool, result) != |types|::TY_KIND_DATA || |types|::type_data_a(@typed.pool, result) != resolved.program_result ->
                     Request::Unsupported,
                 !|views|::shared_bytes(@typed.pool, arguments[first]) || !|views|::shared_byte_list(@typed.pool, arguments[first + 1]) -> Request::Unsupported,

@@ -25,7 +25,12 @@ machine build(
         Build::service::<|fs|::FilesystemMetadataQuery>(builder)
     ];
 
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../.." }), @reach[..]);
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../../../../../../../application/project_build/entry/host/program" }),
+        @reach[..]
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../.." }));
     let system_reach: [BoundaryServiceReference; 10] = [
         Build::service::<|process_exit|::ProcessExit>(builder),
         Build::service::<|authority|::ProgramLaunch>(builder),

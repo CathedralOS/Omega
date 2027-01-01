@@ -1,6 +1,6 @@
-use program.omg;
+use {build_authority_program}/program.omg;
 use worker.omg;
-use ipc_codec.omg as ipc;
+use {build_authority_program}/ipc_codec.omg as ipc;
 use {omega}/language/core/collections/slice.omg;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/authority/filesystem_authority.omg as fs;
@@ -220,7 +220,7 @@ machine batch(
         offset == entries.length || table.programs >= 64 -> true,
         entries.length - offset < 20 || parent.length >= path.length -> false,
         _ -> {
-            let length: u64 = |program|::word(entries, offset + 16) as u64;
+            let length: u64 = (entries[offset + 16] as u64) | ((entries[offset + 17] as u64) << 8);
             let kind: u8 = entries[offset + 18];
             match length >= 20 && length <= entries.length - offset {
                 false -> false,

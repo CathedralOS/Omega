@@ -3,7 +3,6 @@ use {wire}/codec_bytes.omg as wire;
 
 use {wire}/hashes/blake3.omg;
 use program.omg as prog;
-use worker.omg;
 use ipc_codec.omg as ipc;
 
 public trait BuildAuthorityProgramTests {
@@ -162,7 +161,7 @@ public machine test_worker_argument_boundaries()
     require_ok(request.valid && request.arguments.count == 3 && request.inputs.count == 1 && request.outputs.count == 2);
     require_ok(!|ipc|::decode_request(@message[..encoded.next_pos + 1]).valid);
     mutable offsets: [u64; 4];
-    require_ok(|worker|::pack(@mutable message[..encoded.next_pos], request.arguments, @mutable offsets[..]));
+    require_ok(|ipc|::pack(@mutable message[..encoded.next_pos], request.arguments, @mutable offsets[..]));
     require_ok(offsets[0] == 0 && offsets[1] == 20 && offsets[2] == 29 && offsets[3] == 33);
     require_ok(message[7] == 0u8 && message[25] == 0u8 && message[29] == 0u8 && message[42] == 0u8);
 }

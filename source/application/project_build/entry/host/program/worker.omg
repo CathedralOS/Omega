@@ -1,10 +1,9 @@
 use {omega}/language/core/collections/slice.omg;
-use ipc_codec.omg as ipc;
+use {build_authority_program}/ipc_codec.omg as ipc;
 use {bounded_process}/linux/worker.omg;
 use {bounded_process}/linux/private_files.omg as files;
 use {wire}/cursor.omg;
 use {wire}/codec_bytes.omg as wire;
-use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/authority/filesystem_authority.omg as fs;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/process/program_launch.omg as authority;
@@ -189,7 +188,7 @@ machine prepare(
         |buffers|::CreateOutcome::<u64>::Failed -> |ipc|::SupervisorStatus::Invalid,
         |buffers|::CreateOutcome::<u64>::Ok { buffer as owned } -> {
             mutable offsets: |buffers|::DynamicBuffer<u64> = move owned;
-            let ready: bool8 = pack(message, request.arguments, |buffers|::as_mut_slice::<u64>(@mutable offsets));
+            let ready: bool8 = |ipc|::pack(message, request.arguments, |buffers|::as_mut_slice::<u64>(@mutable offsets));
             let outcome: |ipc|::SupervisorStatus = match ready {
                 false -> |ipc|::SupervisorStatus::StartFailed,
                 true ->
@@ -220,60 +219,6 @@ machine prepare(
         }
     };
     result_status
-}
-
-// The message is private. Reuse its header for argv[0] and the next
-// length prefix for each terminator, after reading all field offsets.
-machine pack(
-    message: @mutable [u8],
-    arguments: |ipc|::FieldList,
-    offsets: @mutable [u64]
-) -> bool8 {
-    mutable reader: |cursor|::Cursor = |cursor|::Cursor { offset: arguments.start };
-    let name: |wire|::WriteResult = |wire|::write_bytes(message, 0, "program\0");
-    let valid: bool8 = match offsets.length > 0 && offsets.length - 1 == arguments.count && name.ok && message.length > 0 {
-        false -> false,
-        true -> {
-            offsets[0] = 0;
-            message[message.length - 1] = 0u8;
-            fields(message, @mutable reader, offsets, 1)
-        }
-    };
-    valid
-
-    machine fields(
-        message: @mutable [u8],
-        reader: @mutable |cursor|::Cursor,
-        offsets: @mutable [u64],
-        index: u64
-    ) -> bool8
-        requires index <= offsets.length
-        terminates by offsets.length - index
-    {
-        let ok: bool8 = match index == offsets.length {
-            true -> true,
-            false -> {
-                let prefix: u64 = reader.offset;
-                let field: |cursor|::TakeRangeResult = |ipc|::next_field(message, reader);
-                match {
-                    !field.ok || prefix >= message.length || field.start > field.end || field.end >= message.length -> false,
-                    !|bytes|::no_nul(@message[field.start..field.end]) -> false,
-                    _ -> {
-                        offsets[index] = field.start;
-                        message[prefix] = 0u8;
-                        match index + 1 == offsets.length {
-                            true -> {
-                                message[field.end] = 0u8;
-                                true
-                            },
-                            false -> fields(message, reader, offsets, index + 1)
-                        }
-                    }
-                }
-            }
-        };
-        ok
-    }
 }
 
 public machine run_staged(

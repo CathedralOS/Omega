@@ -1,4 +1,4 @@
-use {build_authority_program}/grants.omg as launch_grants;
+use {hosted_build_program}/grants.omg as launch_grants;
 use {build_evaluation_host_results}/wire_product.omg;
 use project_build/queries/wire_demands.omg;
 use commands/run/directories.omg as mapped;

@@ -3,8 +3,8 @@
 // transitively import hosted `DirectoryHost` adapters under `commands/run/`.
 use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/console/stderr.omg;
-use {build_authority_program}/grants.omg;
-use {build_authority_program}/worker.omg;
+use {hosted_build_program}/grants.omg;
+use {hosted_build_program}/worker.omg;
 use {build_authority_program}/program.omg as images;
 use {build_authority_program}/ipc_codec.omg as ipc;
 use {build_entry}/host/bindings/selected_requests.omg as selected;
