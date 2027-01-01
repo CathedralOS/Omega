@@ -1,0 +1,88 @@
+use machine_provenance.omg as provenance;
+use {omega_record_storage}/limits.omg;
+use {omega_record_storage}/reader.omg;
+use {omega_record_storage}/writer.omg;
+
+public trait ProvenanceTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_provenance()
+    satisfies ProvenanceTests::run
+    crashes? Trap
+{
+    // The same dense name vector as the Rust fixture: entry, helper.
+    let dense: [u8; 19] = [
+        128, 0, 2, 5, 101, 110, 116, 114, 121, 0, 6, 104, 101, 108, 112, 101, 114, 0, 0
+    ];
+    exercise(@dense[..], true);
+    // Name 2, callee 2, caller 256 (the caller is not named in this table).
+    let sparse: [u8; 12] = [133, 0, 1, 2, 0, 0, 0, 1, 2, 0, 0, 1];
+    exercise(@sparse[..], true);
+    let wide: [u8; 8] = [129, 0, 0, 1, 1, 0, 2, 0];
+    let redundant: [u8; 7] = [132, 0, 1, 1, 0, 0, 0];
+    let self_edge: [u8; 6] = [128, 0, 0, 1, 2, 2];
+    exercise(@wide[..], false);
+    exercise(@redundant[..], false);
+    exercise(@self_edge[..], false);
+}
+
+machine exercise(
+    bytes: @[u8],
+    valid: bool8
+)
+    crashes? Trap
+{
+    mutable source: |reader|::RecordReader;
+    mutable target: |writer|::RecordWriter;
+    mutable output: [u8; 32];
+    mutable header: |provenance|::ProvenanceHeader;
+    mutable names: [|provenance|::MachineNameEntry; 2];
+    mutable edges: [|provenance|::CallerEdge; 1];
+    mutable pool: [u8; 11];
+    let budget: |limits|::RecordLimits = |limits|::record_limits_default();
+    |writer|::rw_init(@mutable target, budget);
+    check(|reader|::rr_init(@mutable source, bytes.length, budget).code == |limits|::REC_OK);
+    check((|provenance|::prov_read_slices(@mutable source, bytes, @mutable header, @mutable names[..], @mutable edges[..], @mutable pool[..]).code == |limits|::REC_OK) == valid);
+    check(|reader|::rr_init(@mutable source, bytes.length, budget).code == |limits|::REC_OK);
+    check((|provenance|::prov_replay(@mutable source, bytes, @mutable target, @mutable output[..]).code == |limits|::REC_OK) == valid);
+    match valid {
+        true -> {
+            check(target.pos == bytes.length && same(bytes, @output[..], 0));
+            mutable fresh: [u8; 32];
+            |writer|::rw_init(@mutable target, budget);
+            check(|provenance|::prov_write_slices(@header, @names[..], @edges[..], @pool[..], @mutable target, @mutable fresh[..]).code == |limits|::REC_OK);
+            check(target.pos == bytes.length && same(bytes, @fresh[..], 0));
+        },
+        false -> {}
+    };
+}
+
+machine same(
+    expected: @[u8],
+    actual: @[u8],
+    offset: u64
+) -> bool8
+    requires offset <= expected.length
+    terminates by expected.length - offset
+{
+    transition {
+        offset == expected.length -> true,
+        offset >= actual.length || expected[offset] != actual[offset] -> false,
+        _ -> same(expected, actual, offset + 1u64)
+    }
+}

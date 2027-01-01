@@ -10,14 +10,57 @@ pub struct TerminalMachineProvenance {
     callers: Vec<(MachineId, MachineId)>, // Strictly ascending by callee `MachineId`, mapping callee -> first-seen caller in BFS from root.
 }
 
+// The prefix is distinct from every canonical sequence count: a continuation
+// byte followed by zero cannot begin a minimally encoded unsigned length.
+const PROVENANCE_FORMAT: u8 = 0x80;
+const EXPLICIT_NAMES: u8 = 4;
+
+fn id_width(maximum: u64) -> u8 {
+    match maximum {
+        0..=0xff => 0,
+        0x100..=0xffff => 1,
+        0x10000..=0xffff_ffff => 2,
+        _ => 3,
+    }
+}
+
+impl TerminalMachineProvenance {
+    fn layout(&self) -> u8 {
+        let mut maximum = 0;
+        let mut dense = true;
+        for (slot, (machine, _)) in self.machines.iter().enumerate() {
+            dense &= machine.get() == slot as u64 + 1;
+            maximum = maximum.max(machine.get());
+        }
+        for &(machine, caller) in &self.callers {
+            maximum = maximum.max(machine.get()).max(caller.get());
+        }
+        PROVENANCE_FORMAT | id_width(maximum) | if dense { 0 } else { EXPLICIT_NAMES }
+    }
+}
+
 impl record_storage::Record for TerminalMachineProvenance {
     fn write(
         &self,
         output: &mut record_storage::RecordWriter,
     ) -> Result<(), record_storage::RecordError> {
         output.record(|output| {
-            self.machines.write(output)?;
-            self.callers.write(output)
+            let layout = self.layout();
+            let width = 1usize << (layout & 3);
+            output.extend(&[layout, 0])?;
+            output.sequence(self.machines.len())?;
+            for (machine, label) in &self.machines {
+                if layout & EXPLICIT_NAMES != 0 {
+                    output.extend(&machine.get().to_le_bytes()[..width])?;
+                }
+                label.write(output)?;
+            }
+            output.sequence(self.callers.len())?;
+            for (machine, caller) in &self.callers {
+                output.extend(&machine.get().to_le_bytes()[..width])?;
+                output.extend(&caller.get().to_le_bytes()[..width])?;
+            }
+            Ok(())
         })
     }
 
@@ -25,11 +68,36 @@ impl record_storage::Record for TerminalMachineProvenance {
         input: &mut record_storage::RecordReader<'_, Context>,
     ) -> Result<Self, record_storage::RecordError> {
         input.record(|input| {
-            let machines = Vec::<(MachineId, (Box<str>, Option<SourceSpan>))>::read(input)?;
+            let layout = input.take_byte()?;
+            if layout & !7 != PROVENANCE_FORMAT || input.take_byte()? != 0 {
+                return Err(input.error("invalid machine provenance layout"));
+            }
+            let width = 1usize << (layout & 3);
+            let read_id = |input: &mut record_storage::RecordReader<'_, Context>| {
+                let mut bytes = [0; 8];
+                bytes[..width].copy_from_slice(input.take(width)?);
+                MachineId::new(u64::from_le_bytes(bytes))
+                    .ok_or_else(|| input.error("zero machine provenance ID"))
+            };
+            let count = input.sequence::<(MachineId, (Box<str>, Option<SourceSpan>))>()?;
+            let mut machines = Vec::with_capacity(count.min(1024));
+            for slot in 0..count {
+                let machine = if layout & EXPLICIT_NAMES == 0 {
+                    MachineId::new(slot as u64 + 1)
+                        .ok_or_else(|| input.error("machine provenance count overflow"))?
+                } else {
+                    read_id(input)?
+                };
+                machines.push((machine, <(Box<str>, Option<SourceSpan>)>::read(input)?));
+            }
             if !machines.windows(2).all(|pair| pair[0].0 < pair[1].0) {
                 return Err(input.error("machine provenance rows are not strictly ascending"));
             }
-            let callers = Vec::<(MachineId, MachineId)>::read(input)?;
+            let count = input.sequence::<(MachineId, MachineId)>()?;
+            let mut callers = Vec::with_capacity(count.min(1024));
+            for _ in 0..count {
+                callers.push((read_id(input)?, read_id(input)?));
+            }
             if !callers.windows(2).all(|pair| pair[0].0 < pair[1].0) {
                 return Err(
                     input.error("machine provenance caller rows are not strictly ascending")
@@ -38,7 +106,11 @@ impl record_storage::Record for TerminalMachineProvenance {
             if callers.iter().any(|&(callee, caller)| callee == caller) {
                 return Err(input.error("machine provenance caller row is self-referential"));
             }
-            Ok(Self { machines, callers })
+            let provenance = Self { machines, callers };
+            if provenance.layout() != layout {
+                return Err(input.error("noncanonical machine provenance layout"));
+            }
+            Ok(provenance)
         })
     }
 }
@@ -578,12 +650,6 @@ mod tests {
         );
     }
 
-    #[derive(record_storage::Record)]
-    struct RawTerminalMachineProvenance {
-        machines: Vec<(MachineId, (String, Option<source_text::SourceSpan>))>,
-        callers: Vec<(MachineId, MachineId)>,
-    }
-
     #[test]
     fn publication_checks_names_and_both_ends_of_retained_caller_edges() {
         let entry = MachineId::new(1).unwrap();
@@ -622,7 +688,46 @@ mod tests {
     }
 
     #[test]
-    fn provenance_wire_decode_preserves_layout_and_rejects_malformed_tables() {
+    fn provenance_round_trips_sparse_ids_and_callers_without_labels() {
+        let label = MachineId::new(2).unwrap();
+        for (maximum, layout) in [
+            (255, 132),
+            (256, 133),
+            (65535, 133),
+            (65536, 134),
+            (u32::MAX as u64 + 1, 135),
+            (u64::MAX, 135),
+        ] {
+            let mut value = TerminalMachineProvenance::default();
+            value.name(label, "helper", None);
+            value
+                .callers
+                .push((label, MachineId::new(maximum).unwrap()));
+            let bytes = record_storage::encode(&value, Default::default()).unwrap();
+            assert_eq!(bytes[0], layout);
+            assert_eq!(
+                record_storage::decode::<TerminalMachineProvenance>(&bytes, Default::default())
+                    .unwrap(),
+                value
+            );
+        }
+        for bad in [
+            &[128, 0, 0, 1, 0, 1][..],   // zero callee
+            &[129, 0, 0, 1, 1, 0, 2, 0], // unnecessary width
+            &[132, 0, 1, 1, 0, 0, 0],    // explicit dense name
+            &[0, 0],                     // obsolete empty tables
+            &[136, 0, 0, 0],             // unknown layout
+            &[128, 0, 0, 1, 1],          // missing caller
+        ] {
+            assert!(
+                record_storage::decode::<TerminalMachineProvenance>(bad, Default::default())
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn provenance_wire_omits_dense_ids_and_rejects_malformed_tables() {
         let machine_1 = MachineId::new(1).unwrap();
         let machine_2 = MachineId::new(2).unwrap();
         let machine_3 = MachineId::new(3).unwrap();
@@ -631,28 +736,17 @@ mod tests {
         valid.name(machine_2, "helper", None);
         valid.name(machine_1, "entry", None);
         let valid_bytes = record_storage::encode(&valid, Default::default()).unwrap();
-        let raw_valid = RawTerminalMachineProvenance {
-            machines: vec![
-                (machine_1, ("entry".into(), None)),
-                (machine_2, ("helper".into(), None)),
-            ],
-            callers: Vec::new(),
-        };
-        assert_eq!(
-            valid_bytes,
-            record_storage::encode(&raw_valid, Default::default()).unwrap(),
-            "manual Record impl must preserve exact wire layout"
-        );
+        assert_eq!(&valid_bytes, b"\x80\x00\x02\x05entry\x00\x06helper\x00\x00");
         let decoded: TerminalMachineProvenance =
             record_storage::decode(&valid_bytes, Default::default()).unwrap();
         assert_eq!(decoded, valid);
         assert_eq!(decoded.exact_name(machine_1), Some("entry"));
         assert_eq!(decoded.exact_name(machine_2), Some("helper"));
 
-        let forged_cases: &[(&str, RawTerminalMachineProvenance)] = &[
+        let forged_cases: &[(&str, TerminalMachineProvenance)] = &[
             (
                 "unsorted machine names",
-                RawTerminalMachineProvenance {
+                TerminalMachineProvenance {
                     machines: vec![
                         (machine_2, ("helper".into(), None)),
                         (machine_1, ("entry".into(), None)),
@@ -662,7 +756,7 @@ mod tests {
             ),
             (
                 "duplicate machine ID",
-                RawTerminalMachineProvenance {
+                TerminalMachineProvenance {
                     machines: vec![
                         (machine_1, ("entry".into(), None)),
                         (machine_1, ("duplicate".into(), None)),
@@ -672,21 +766,21 @@ mod tests {
             ),
             (
                 "unsorted callers",
-                RawTerminalMachineProvenance {
+                TerminalMachineProvenance {
                     machines: vec![(machine_1, ("entry".into(), None))],
                     callers: vec![(machine_3, machine_2), (machine_2, machine_1)],
                 },
             ),
             (
                 "duplicate caller callee ID",
-                RawTerminalMachineProvenance {
+                TerminalMachineProvenance {
                     machines: vec![(machine_1, ("entry".into(), None))],
                     callers: vec![(machine_2, machine_1), (machine_2, machine_3)],
                 },
             ),
             (
                 "self-referential caller edge",
-                RawTerminalMachineProvenance {
+                TerminalMachineProvenance {
                     machines: vec![(machine_1, ("entry".into(), None))],
                     callers: vec![(machine_2, machine_2)],
                 },

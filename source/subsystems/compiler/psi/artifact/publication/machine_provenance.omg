@@ -1483,6 +1483,189 @@ machine write_opt_span(
 }
 
 // Write provenance over caller-owned unbounded slices in canonical `record_storage` wire format.
+// Low two bits select one width across machine IDs and both caller columns.
+// Bit 2 means the sorted name rows need explicit IDs. The high bit and a
+// zero second byte distinguish this from a canonical sequence length.
+data IdShape {
+    largest: u64;
+    explicit_names: bool8;
+}
+
+machine descriptor(
+    shape: @IdShape
+) -> u16 {
+    let width: u16 = match {
+        shape.largest <= 255u64 -> 0u16,
+        shape.largest <= 65535u64 -> 1u16,
+        shape.largest <= 4294967295u64 -> 2u16,
+        _ -> 3u16
+    };
+    let flags: u16 = match shape.explicit_names {
+        true -> 132u16,
+        false -> 128u16
+    };
+    flags | width
+}
+
+machine observe_name(
+    shape: @mutable IdShape,
+    slot: u64,
+    identity: u64
+) {
+    match identity == 0u64 || slot != identity - 1u64 {
+        true -> {
+            shape.explicit_names = true;
+        },
+        false -> {}
+    };
+    observe_id(shape, identity);
+}
+
+machine observe_id(
+    shape: @mutable IdShape,
+    identity: u64
+) {
+    match identity > shape.largest {
+        true -> {
+            shape.largest = identity;
+        },
+        false -> {}
+    };
+}
+
+machine read_layout(
+    reader: @mutable |reader|::RecordReader,
+    bytes: @[u8]
+) -> |reader|::ReadU16Res {
+    let layout: |reader|::ReadU16Res = |reader|::rr_read_u16(reader, bytes);
+    let outcome: |reader|::ReadU16Res = match layout.status.code == |rlim|::REC_OK && (layout.value < 128u16 || layout.value > 135u16) {
+        true -> |reader|::ReadU16Res {
+                status: |rlim|::status_err(|rlim|::REC_ERR_SHARED_ORDER, reader.position),
+                value: 0u16
+            },
+        false -> layout
+    };
+    outcome
+}
+
+machine write_id(
+    writer: @mutable |writer|::RecordWriter,
+    out: @mutable [u8],
+    layout: u16,
+    identity: u64
+) -> |rlim|::RecordStatus {
+    let width: u16 = layout & 3u16;
+    transition {
+        identity == 0u64 -> |rlim|::status_err(|rlim|::REC_ERR_ZERO_NONZERO, writer.pos),
+        width == 0u16 && identity <= 255u64 -> |writer|::rw_write_u8(writer, out, identity as u8),
+        width == 1u16 && identity <= 65535u64 -> |writer|::rw_write_u16(writer, out, identity as u16),
+        width == 2u16 && identity <= 4294967295u64 -> |writer|::rw_write_u32(writer, out, identity as u32),
+        width == 3u16 -> |writer|::rw_write_nonzero_u64(writer, out, identity),
+        _ -> |rlim|::status_err(|rlim|::REC_ERR_SHARED_ORDER, writer.pos)
+    }
+}
+
+machine read_id(
+    reader: @mutable |reader|::RecordReader,
+    bytes: @[u8],
+    layout: u16
+) -> |reader|::ReadU64Res {
+    let raw: |reader|::ReadU64Res = match layout & 3u16 {
+        0u16 -> {
+            let part: |reader|::ReadU8Res = |reader|::rr_read_u8(reader, bytes);
+            |reader|::ReadU64Res { status: part.status, value: part.value as u64 }
+        },
+        1u16 -> {
+            let part: |reader|::ReadU16Res = |reader|::rr_read_u16(reader, bytes);
+            |reader|::ReadU64Res { status: part.status, value: part.value as u64 }
+        },
+        2u16 -> {
+            let part: |reader|::ReadU32Res = |reader|::rr_read_u32(reader, bytes);
+            |reader|::ReadU64Res { status: part.status, value: part.value as u64 }
+        },
+        _ -> |reader|::rr_read_nonzero_u64(reader, bytes)
+    };
+    let result: |reader|::ReadU64Res = match raw.status.code == |rlim|::REC_OK && raw.value == 0u64 {
+        true -> |reader|::ReadU64Res {
+                status: |rlim|::status_err(|rlim|::REC_ERR_ZERO_NONZERO, reader.position),
+                value: 0u64
+            },
+        false -> raw
+    };
+    result
+}
+
+machine record_layout(
+    machines: @[MachineNameEntry],
+    callers: @[CallerEdge]
+) -> u16 {
+    mutable shape: IdShape;
+    visit_names(machines, @mutable shape, 0);
+    visit_callers(callers, @mutable shape, 0);
+    descriptor(@shape)
+
+    machine visit_names(
+        machines: @[MachineNameEntry],
+        shape: @mutable IdShape,
+        slot: u64
+    )
+        requires slot <= machines.length
+        terminates by machines.length - slot
+    {
+        match slot < machines.length {
+            true -> {
+                observe_name(shape, slot, machines[slot].machine);
+            },
+            false -> {}
+        };
+        transition slot < machines.length {
+            true -> visit_names(machines, shape, slot + 1u64),
+            false -> {}
+        }
+    }
+
+    machine visit_callers(
+        callers: @[CallerEdge],
+        shape: @mutable IdShape,
+        slot: u64
+    )
+        requires slot <= callers.length
+        terminates by callers.length - slot
+    {
+        match slot < callers.length {
+            true -> {
+                observe_id(shape, callers[slot].machine);
+                observe_id(shape, callers[slot].caller);
+            },
+            false -> {}
+        };
+        transition slot < callers.length {
+            true -> visit_callers(callers, shape, slot + 1u64),
+            false -> {}
+        }
+    }
+}
+
+machine read_name_id(
+    reader: @mutable |reader|::RecordReader,
+    bytes: @[u8],
+    layout: u16,
+    slot: u64
+) -> |reader|::ReadU64Res {
+    let outcome: |reader|::ReadU64Res = match {
+        (layout & 4u16) != 0u16 -> read_id(reader, bytes, layout),
+        slot < 18446744073709551615u64 -> |reader|::ReadU64Res {
+                status: |rlim|::status_ok(reader.position),
+                value: slot + 1u64
+            },
+        _ -> |reader|::ReadU64Res {
+                status: |rlim|::status_err(|rlim|::REC_ERR_SHARED_ORDER, reader.position),
+                value: 0u64
+            }
+    };
+    outcome
+}
+
 public machine prov_write_slices(
     header: @ProvenanceHeader,
     machines: @[MachineNameEntry],
@@ -1499,14 +1682,19 @@ public machine prov_write_slices(
             let caller_count: u64 = header.caller_count;
             match machine_count <= machines.length && caller_count <= callers.length && header.string_len <= strings.length {
                 true -> {
-                    let st1: |rlim|::RecordStatus = |writer|::rw_sequence(writer, out, machine_count);
+                    let layout: u16 = record_layout(@machines[..machine_count], @callers[..caller_count]);
+                    let header_status: |rlim|::RecordStatus = |writer|::rw_write_u16(writer, out, layout);
+                    let st1: |rlim|::RecordStatus = match header_status.code == |rlim|::REC_OK {
+                        true -> |writer|::rw_sequence(writer, out, machine_count),
+                        false -> header_status
+                    };
                     match st1.code != |rlim|::REC_OK {
                         true -> {
                             |writer|::rw_leave_record(writer);
                             st1
                         },
                         false -> {
-                            let machines_write_status: |rlim|::RecordStatus = write_machines(machines, strings, writer, out, machine_count, 0u64);
+                            let machines_write_status: |rlim|::RecordStatus = write_machines(machines, strings, writer, out, layout, machine_count, 0u64);
                             match machines_write_status.code != |rlim|::REC_OK {
                                 true -> {
                                     |writer|::rw_leave_record(writer);
@@ -1520,7 +1708,7 @@ public machine prov_write_slices(
                                             record_status
                                         },
                                         false -> {
-                                            let callers_write_status: |rlim|::RecordStatus = write_callers(callers, writer, out, caller_count, 0u64);
+                                            let callers_write_status: |rlim|::RecordStatus = write_callers(callers, writer, out, layout, caller_count, 0u64);
                                             |writer|::rw_leave_record(writer);
                                             callers_write_status
                                         }
@@ -1544,6 +1732,7 @@ public machine prov_write_slices(
         strings: @[u8],
         writer: @mutable |writer|::RecordWriter,
         out: @mutable [u8],
+        layout: u16,
         machine_count: u64,
         machine_index: u64
     ) -> |rlim|::RecordStatus
@@ -1553,7 +1742,10 @@ public machine prov_write_slices(
         let outcome: |rlim|::RecordStatus = match machine_index < machine_count {
             true -> {
                 let entry: MachineNameEntry = machines[machine_index];
-                let st_id: |rlim|::RecordStatus = |writer|::rw_write_nonzero_u64(writer, out, entry.machine);
+                let st_id: |rlim|::RecordStatus = match (layout & 4u16) == 0u16 {
+                    true -> |rlim|::status_ok(writer.pos),
+                    false -> write_id(writer, out, layout, entry.machine)
+                };
                 match st_id.code != |rlim|::REC_OK {
                     true -> st_id,
                     false -> {
@@ -1568,7 +1760,7 @@ public machine prov_write_slices(
                                         let st_sp: |rlim|::RecordStatus = write_opt_span(entry.has_span, entry.span, writer, out);
                                         match st_sp.code != |rlim|::REC_OK {
                                             true -> st_sp,
-                                            false -> write_machines(machines, strings, writer, out, machine_count, machine_index + 1u64)
+                                            false -> write_machines(machines, strings, writer, out, layout, machine_count, machine_index + 1u64)
                                         }
                                     }
                                 }
@@ -1587,6 +1779,7 @@ public machine prov_write_slices(
         callers: @[CallerEdge],
         writer: @mutable |writer|::RecordWriter,
         out: @mutable [u8],
+        layout: u16,
         caller_count: u64,
         caller_index: u64
     ) -> |rlim|::RecordStatus
@@ -1596,14 +1789,14 @@ public machine prov_write_slices(
         let outcome: |rlim|::RecordStatus = match caller_index < caller_count {
             true -> {
                 let caller_edge: CallerEdge = callers[caller_index];
-                let st0: |rlim|::RecordStatus = |writer|::rw_write_nonzero_u64(writer, out, caller_edge.machine);
+                let st0: |rlim|::RecordStatus = write_id(writer, out, layout, caller_edge.machine);
                 match st0.code != |rlim|::REC_OK {
                     true -> st0,
                     false -> {
-                        let st1: |rlim|::RecordStatus = |writer|::rw_write_nonzero_u64(writer, out, caller_edge.caller);
+                        let st1: |rlim|::RecordStatus = write_id(writer, out, layout, caller_edge.caller);
                         match st1.code != |rlim|::REC_OK {
                             true -> st1,
-                            false -> write_callers(callers, writer, out, caller_count, caller_index + 1u64)
+                            false -> write_callers(callers, writer, out, layout, caller_count, caller_index + 1u64)
                         }
                     }
                 }
@@ -1631,11 +1824,7 @@ public machine prov_replay(
             let status: |rlim|::RecordStatus = match writing.code == |rlim|::REC_OK {
                 false -> writing,
                 true -> {
-                    let machines: |rlim|::RecordStatus = replay_sequence(reader, bytes, writer, output, false);
-                    let result: |rlim|::RecordStatus = match machines.code == |rlim|::REC_OK {
-                        false -> machines,
-                        true -> replay_sequence(reader, bytes, writer, output, true)
-                    };
+                    let result: |rlim|::RecordStatus = replay_tables(reader, bytes, writer, output);
                     |writer|::rw_leave_record(writer);
                     result
                 }
@@ -1647,29 +1836,55 @@ public machine prov_replay(
     outcome
 }
 
+machine replay_tables(
+    reader: @mutable |reader|::RecordReader,
+    bytes: @[u8],
+    writer: @mutable |writer|::RecordWriter,
+    output: @mutable [u8]
+) -> |rlim|::RecordStatus {
+    mutable shape: IdShape;
+    let layout: |reader|::ReadU16Res = read_layout(reader, bytes);
+    let written: |rlim|::RecordStatus = match layout.status.code == |rlim|::REC_OK {
+        false -> layout.status,
+        true -> |writer|::rw_write_u16(writer, output, layout.value)
+    };
+    let machines: |rlim|::RecordStatus = match written.code == |rlim|::REC_OK {
+        false -> written,
+        true -> replay_sequence(reader, bytes, writer, output, false, layout.value, @mutable shape)
+    };
+    let callers: |rlim|::RecordStatus = match machines.code == |rlim|::REC_OK {
+        false -> machines,
+        true -> replay_sequence(reader, bytes, writer, output, true, layout.value, @mutable shape)
+    };
+    let outcome: |rlim|::RecordStatus = match callers.code == |rlim|::REC_OK && descriptor(@shape) != layout.value {
+        true -> |rlim|::status_err(|rlim|::REC_ERR_SHARED_ORDER, reader.position),
+        false -> callers
+    };
+    outcome
+}
+
 machine replay_sequence(
     reader: @mutable |reader|::RecordReader,
     bytes: @[u8],
     writer: @mutable |writer|::RecordWriter,
     output: @mutable [u8],
-    callers: bool8
+    callers: bool8,
+    layout: u16,
+    shape: @mutable IdShape
 ) -> |rlim|::RecordStatus {
     let cost: u64 = match callers {
         true -> 16,
         false -> 24
     };
     let count: |reader|::ReadU64Res = |reader|::rr_sequence(reader, bytes, cost);
-    let outcome: |rlim|::RecordStatus = match count.status.code == |rlim|::REC_OK {
+    let written: |rlim|::RecordStatus = match count.status.code == |rlim|::REC_OK {
         false -> count.status,
-        true -> {
-            let written: |rlim|::RecordStatus = |writer|::rw_sequence(writer, output, count.value);
-            match written.code == |rlim|::REC_OK {
-                false -> written,
-                true -> replay_rows(reader, bytes, writer, output, callers, count.value)
-            }
-        }
+        true -> |writer|::rw_sequence(writer, output, count.value)
     };
-    outcome
+    transition written.code == |rlim|::REC_OK {
+        false -> written,
+        true -> replay_rows(reader, bytes, writer, output, callers, layout, shape, count.value, 0, 0)
+    }
 }
 
 machine replay_rows(
@@ -1678,41 +1893,48 @@ machine replay_rows(
     writer: @mutable |writer|::RecordWriter,
     output: @mutable [u8],
     callers: bool8,
-    remaining: u64
+    layout: u16,
+    shape: @mutable IdShape,
+    count: u64,
+    slot: u64,
+    previous: u64
 ) -> |rlim|::RecordStatus
-    terminates by remaining
+    requires slot <= count
+    terminates by count - slot
 {
-    let outcome: |rlim|::RecordStatus = match remaining == 0 {
-        true -> |rlim|::status_ok(reader.position),
-        false -> {
-            let machine_id: |rlim|::RecordStatus = replay_id(reader, bytes, writer, output);
-            let row: |rlim|::RecordStatus = match machine_id.code == |rlim|::REC_OK {
-                false -> machine_id,
-                true ->
-                    match callers {
-                        true -> replay_id(reader, bytes, writer, output),
-                        false -> replay_name(reader, bytes, writer, output)
-                    }
-            };
-            match row.code == |rlim|::REC_OK {
-                false -> row,
-                true -> replay_rows(reader, bytes, writer, output, callers, remaining - 1)
+    let id: |reader|::ReadU64Res = match {
+        slot == count -> |reader|::ReadU64Res { status: |rlim|::status_ok(reader.position), value: 0u64 },
+        callers -> read_id(reader, bytes, layout),
+        _ -> read_name_id(reader, bytes, layout, slot)
+    };
+    let first: |rlim|::RecordStatus = match {
+        slot == count || id.status.code != |rlim|::REC_OK -> id.status,
+        id.value <= previous -> |rlim|::status_err(|rlim|::REC_ERR_SHARED_ORDER, reader.position),
+        !callers && (layout & 4u16) == 0u16 -> |rlim|::status_ok(writer.pos),
+        _ -> write_id(writer, output, layout, id.value)
+    };
+    let row: |rlim|::RecordStatus = match {
+        slot == count || first.code != |rlim|::REC_OK -> first,
+        !callers -> {
+            observe_name(shape, slot, id.value);
+            replay_name(reader, bytes, writer, output)
+        },
+        _ -> {
+            let caller: |reader|::ReadU64Res = read_id(reader, bytes, layout);
+            match {
+                caller.status.code != |rlim|::REC_OK -> caller.status,
+                caller.value == id.value -> |rlim|::status_err(|rlim|::REC_ERR_SHARED_DUPLICATE, reader.position),
+                _ -> {
+                    observe_id(shape, id.value);
+                    observe_id(shape, caller.value);
+                    write_id(writer, output, layout, caller.value)
+                }
             }
         }
     };
-    outcome
-}
-
-machine replay_id(
-    reader: @mutable |reader|::RecordReader,
-    bytes: @[u8],
-    writer: @mutable |writer|::RecordWriter,
-    output: @mutable [u8]
-) -> |rlim|::RecordStatus {
-    let id: |reader|::ReadU64Res = |reader|::rr_read_nonzero_u64(reader, bytes);
-    transition id.status.code == |rlim|::REC_OK {
-        false -> id.status,
-        true -> |writer|::rw_write_nonzero_u64(writer, output, id.value)
+    transition {
+        slot < count && row.code == |rlim|::REC_OK -> replay_rows(reader, bytes, writer, output, callers, layout, shape, count, slot + 1u64, id.value),
+        _ -> row
     }
 }
 
@@ -1802,7 +2024,11 @@ public machine prov_read_slices(
     let outcome: |rlim|::RecordStatus = match record_status.code != |rlim|::REC_OK {
         true -> record_status,
         false -> {
-            let mseq: |reader|::ReadU64Res = |reader|::rr_sequence(reader, bytes, 24u64);
+            let layout: |reader|::ReadU16Res = read_layout(reader, bytes);
+            let mseq: |reader|::ReadU64Res = match layout.status.code == |rlim|::REC_OK {
+                true -> |reader|::rr_sequence(reader, bytes, 24u64),
+                false -> |reader|::ReadU64Res { status: layout.status, value: 0u64 }
+            };
             match mseq.status.code != |rlim|::REC_OK {
                 true -> {
                     |reader|::rr_leave_record(reader);
@@ -1811,7 +2037,17 @@ public machine prov_read_slices(
                 false ->
                     match mseq.value <= out_machines.length {
                         true -> {
-                            let record_status_2: |rlim|::RecordStatus = read_machines(reader, bytes, out_hdr, out_machines, out_strings, mseq.value, 0u64, 0u64);
+                            let record_status_2: |rlim|::RecordStatus = read_machines(
+                                reader,
+                                bytes,
+                                out_hdr,
+                                out_machines,
+                                out_strings,
+                                layout.value,
+                                mseq.value,
+                                0u64,
+                                0u64
+                            );
                             match record_status_2.code != |rlim|::REC_OK {
                                 true -> {
                                     |reader|::rr_leave_record(reader);
@@ -1832,12 +2068,19 @@ public machine prov_read_slices(
                                                         bytes,
                                                         out_hdr,
                                                         out_callers,
+                                                        layout.value,
                                                         cseq.value,
                                                         0u64,
                                                         0u64
                                                     );
                                                     |reader|::rr_leave_record(reader);
-                                                    record_status_3
+                                                    match record_status_3.code == |rlim|::REC_OK && record_layout(
+                                                            @out_machines[..mseq.value],
+                                                            @out_callers[..cseq.value]
+                                                        ) != layout.value {
+                                                        true -> |rlim|::status_err(|rlim|::REC_ERR_SHARED_ORDER, reader.position),
+                                                        false -> record_status_3
+                                                    }
                                                 },
                                                 false -> {
                                                     |reader|::rr_leave_record(reader);
@@ -1864,6 +2107,7 @@ public machine prov_read_slices(
         out_hdr: @mutable ProvenanceHeader,
         out_machines: @mutable [MachineNameEntry],
         out_strings: @mutable [u8],
+        layout: u16,
         machine_count: u64,
         machine_index: u64,
         previous_machine: u64
@@ -1873,7 +2117,7 @@ public machine prov_read_slices(
     {
         let outcome: |rlim|::RecordStatus = match machine_index < machine_count {
             true -> {
-                let mid: |reader|::ReadU64Res = |reader|::rr_read_nonzero_u64(reader, bytes);
+                let mid: |reader|::ReadU64Res = read_name_id(reader, bytes, layout, machine_index);
                 match mid.status.code != |rlim|::REC_OK {
                     true -> mid.status,
                     false ->
@@ -1907,6 +2151,7 @@ public machine prov_read_slices(
                                                                     out_hdr,
                                                                     out_machines,
                                                                     out_strings,
+                                                                    layout,
                                                                     machine_count,
                                                                     machine_index + 1u64,
                                                                     mid.value
@@ -1934,6 +2179,7 @@ public machine prov_read_slices(
         bytes: @[u8],
         out_hdr: @mutable ProvenanceHeader,
         out_callers: @mutable [CallerEdge],
+        layout: u16,
         caller_count: u64,
         caller_index: u64,
         previous_callee: u64
@@ -1943,11 +2189,11 @@ public machine prov_read_slices(
     {
         let outcome: |rlim|::RecordStatus = match caller_index < caller_count {
             true -> {
-                let mid: |reader|::ReadU64Res = |reader|::rr_read_nonzero_u64(reader, bytes);
+                let mid: |reader|::ReadU64Res = read_id(reader, bytes, layout);
                 match mid.status.code != |rlim|::REC_OK {
                     true -> mid.status,
                     false -> {
-                        let cid: |reader|::ReadU64Res = |reader|::rr_read_nonzero_u64(reader, bytes);
+                        let cid: |reader|::ReadU64Res = read_id(reader, bytes, layout);
                         match cid.status.code != |rlim|::REC_OK {
                             true -> cid.status,
                             false ->
@@ -1957,7 +2203,7 @@ public machine prov_read_slices(
                                     _ -> {
                                         out_callers[caller_index] = CallerEdge { machine: mid.value, caller: cid.value };
                                         out_hdr.caller_count = caller_index + 1u64;
-                                        read_callers(reader, bytes, out_hdr, out_callers, caller_count, caller_index + 1u64, mid.value)
+                                        read_callers(reader, bytes, out_hdr, out_callers, layout, caller_count, caller_index + 1u64, mid.value)
                                     }
                                 }
                         }

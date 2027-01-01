@@ -4085,6 +4085,22 @@ the module and validates the evidence seals when present. Each provenance
 name and both endpoints of each caller row must identify a machine in the
 module's executable machine table or its retained unoptimized behavior table.
 
+Machine provenance begins with a little-endian `u16` layout word in
+`128..=135`. This two-byte prefix cannot be a canonical sequence count.
+Bits 0–1 select a uniform little-endian ID width (1, 2, 4 or 8 bytes).
+Use the smallest width covering every machine ID in the names and caller
+tables, including implicit IDs and both ends of links. Empty tables use
+width 1. Bit 2 is set exactly when the name IDs are not `1..=count` in order.
+
+1. Write a sequence of names. Each row has an explicit ID only when bit 2
+   is set, then its string and optional source span in record-storage form.
+2. Write a sequence of (callee, caller) ID pairs. Both IDs are always explicit;
+   a retained machine need not have a name.
+
+IDs are nonzero. Name IDs and callee IDs must each increase strictly. Reject
+self-links, invalid descriptors, unnecessary width or explicit dense IDs.
+Allocation charges use the expanded rows, not their stored widths.
+
 The receiver validates the semantic module, rebinds the optimization and debug
 sections to it, and reconstructs the artifact manifest. It rejects unknown
 markers and debug tags, truncated sections, trailing bytes and sections that
