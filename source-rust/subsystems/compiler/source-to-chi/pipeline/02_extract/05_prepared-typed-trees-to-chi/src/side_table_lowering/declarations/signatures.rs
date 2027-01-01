@@ -1623,10 +1623,9 @@ pub(in crate::side_table_lowering) fn is_directly_recursive_proof_data(
     data_symbol_id: u32,
     definition: &syntax_trees::item::DataDefinition,
 ) -> bool {
-    let data_name = definition.name.as_str(context.syntax);
-    let mut visited = Vec::new();
-    let mut stack = vec![(data_symbol_id, definition, true)];
-    while let Some((current_symbol, current_def, is_root)) = stack.pop() {
+    let mut visited = vec![data_symbol_id];
+    let mut stack = vec![definition];
+    while let Some(current_def) = stack.pop() {
         let members = context.syntax.items.data_members(current_def.members);
         for member in members {
             let fields = match member {
@@ -1637,60 +1636,47 @@ pub(in crate::side_table_lowering) fn is_directly_recursive_proof_data(
                 syntax_trees::item::DataMember::Retired { .. } => continue,
             };
             for field in fields {
-                if type_ref_mentions_self_data(
-                    context,
-                    field.type_reference,
-                    data_symbol_id,
-                    data_name,
-                ) {
+                let reference = field.type_reference;
+                if !reference.is_valid() {
+                    continue;
+                }
+                // Follow declarations, not spellings: a nested field can name an
+                // unrelated record with the same local name as the root.
+                let target = match context
+                    .type_reference_type(reference)
+                    .and_then(|ty| context.typed.type_pool.row(ty))
+                {
+                    Some(row) => (row.kind == typed_trees::side_table::TypeKind::Data)
+                        .then_some(row.data_first),
+                    // Mathematical references can have a resolved symbol but no runtime type.
+                    None if matches!(
+                        context.syntax.type_references.type_reference(reference),
+                        syntax_trees::types::TypeReferenceNode::Named(_)
+                    ) =>
+                    {
+                        context
+                            .resolved
+                            .type_symbol(context.dense_index, reference)
+                            .map(|symbol| symbol.raw())
+                    }
+                    None => None,
+                };
+                if target == Some(data_symbol_id) {
                     return true;
                 }
-                let next_sym = context
-                    .type_reference_type(field.type_reference)
-                    .and_then(|ty| context.typed.type_pool.row(ty))
-                    .and_then(|row| {
-                        (row.kind == typed_trees::side_table::TypeKind::Data)
-                            .then_some(row.data_first)
-                    });
-                if let Some(target_sym) = next_sym
-                    && target_sym != current_symbol
-                    && (is_root || target_sym != data_symbol_id)
-                    && !visited.contains(&target_sym)
-                    && let Some(item_handle) = context.item_for_symbol(target_sym)
+                if let Some(target_symbol) = target
+                    && !visited.contains(&target_symbol)
+                    && let Some(item_handle) = context.item_for_symbol(target_symbol)
                     && let syntax_trees::item::Item::Data(target_def) =
                         context.syntax.items.item(item_handle)
                 {
-                    visited.push(target_sym);
-                    stack.push((target_sym, target_def, false));
+                    visited.push(target_symbol);
+                    stack.push(target_def);
                 }
             }
         }
     }
     false
-}
-
-pub(super) fn type_ref_mentions_self_data(
-    context: &SideTableContext<'_>,
-    type_ref: syntax_trees::types::TypeReferenceHandle,
-    data_symbol_id: u32,
-    data_name: &str,
-) -> bool {
-    if !type_ref.is_valid() {
-        return false;
-    }
-    if let Some(type_id) = context.type_reference_type(type_ref)
-        && let Some(row) = context.typed.type_pool.row(type_id)
-        && row.kind == typed_trees::side_table::TypeKind::Data
-        && row.data_first == data_symbol_id
-    {
-        return true;
-    }
-    match context.syntax.type_references.type_reference(type_ref) {
-        syntax_trees::types::TypeReferenceNode::Named(ident) => {
-            ident.as_str(context.syntax) == data_name
-        }
-        _ => false,
-    }
 }
 
 pub(in super::super) fn data_references_any_symbol(

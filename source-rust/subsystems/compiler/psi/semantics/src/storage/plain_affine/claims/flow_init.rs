@@ -226,6 +226,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
             return Err(Error::malformed("block claim names an absent formal"));
         }
         let mut fresh_results = BindingTable::default();
+        let mut guarded_calls = Vec::new();
         let mut last_structural_op: Option<OperationId> = None;
         let mut needs_op_dup_check = false;
         for block_slot in 0..body.block_count() {
@@ -259,6 +260,13 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                         )
                     }
                 };
+                if is_call_result
+                    && expected
+                        .iter()
+                        .any(|path| matches!(path.first(), Some(Path::Case(_))))
+                {
+                    guarded_calls.push((result.place, op_id));
+                }
                 if mode == Mode::Publish {
                     if !expected.is_empty() {
                         let rows = expected
@@ -306,6 +314,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
             }
         }
         fresh_results.sort_unique("claim results repeat an operation")?;
+        guarded_calls.sort_unstable();
         // A runtime-indexed stable write or swap re-issues its whole array
         // field's claims. Publication reserves those names for every such
         // accessor; verification reads the rows the walk must reproduce.
@@ -633,6 +642,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                 mode,
                 catalogues: catalogue,
                 fresh_results,
+                guarded_calls: guarded_calls.into_boxed_slice(),
                 indexed_reserved,
                 indexed_published,
                 disposable_type_parameters,

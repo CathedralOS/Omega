@@ -62,14 +62,15 @@ public machine write_identity_table(
     live_identities: @[IdentitySlot]
 ) -> |bytes|::WriteResult {
     mutable writer: |records|::WireWriter = |records|::writer_new();
-    let first: u64 = collect_owners(out, identity_text, live_identities, 0, out.length);
+    let first: u64 = collect_owners(out, identity_text, live_identities, 0, out.length, IdentitySlot { .. });
     let count: u64 = (out.length -| first) / 32;
     let outcome: |bytes|::WriteResult = match {
         first < 8 || first > out.length -> |bytes|::WriteResult { ok: false, next_pos: 0 },
         live_identities.length >= |records|::U32_MAX_U64 -> |bytes|::WriteResult { ok: false, next_pos: 0 },
         |records|::write_len(@mutable writer, out, live_identities.length + 1) != |err|::CODEC_OK -> |bytes|::WriteResult { ok: false, next_pos: 0 },
         |records|::write_len(@mutable writer, out, count) != |err|::CODEC_OK -> |bytes|::WriteResult { ok: false, next_pos: 0 },
-        !write_identities(out, @mutable writer, identity_text, live_identities, 0, first) -> |bytes|::WriteResult { ok: false, next_pos: 0 },
+        !write_identities(out, @mutable writer, identity_text, live_identities, 0, first, IdentitySlot { .. }) ->
+            |bytes|::WriteResult { ok: false, next_pos: 0 },
         writer.offset > first || !|owners|::slide(out, first, writer.offset, out.length - first) -> |bytes|::WriteResult { ok: false, next_pos: 0 },
         _ -> |bytes|::WriteResult { ok: true, next_pos: writer.offset +| (out.length - first) }
     };
@@ -104,7 +105,8 @@ machine collect_owners(
     text: @[u8],
     slots: @[IdentitySlot],
     index: u64,
-    first: u64
+    first: u64,
+    previous: IdentitySlot
 ) -> u64
     requires index <= slots.length
     terminates by slots.length - index
@@ -112,6 +114,7 @@ machine collect_owners(
     let result_position: u64 = match {
         first < 8 || first > out.length -> 0,
         index == slots.length -> first,
+        previous.start > previous.end || previous.end > text.length -> 0,
         _ -> {
             let row: IdentitySlot = slots[index];
             match row.start >= row.end || row.end > text.length {
@@ -122,7 +125,18 @@ machine collect_owners(
                         true -> first,
                         false -> |owners|::insert(out, first, @item.key[..])
                     };
-                    collect_owners(out, text, slots, index + 1, next)
+                    let tail: u64 = row.start +| item.prefix;
+                    match tail > row.end {
+                        true -> 0,
+                        false -> {
+                            let common: u64 = |owners|::shared(@text[previous.start..previous.end], @text[tail..row.end], 0);
+                            let result: u64 = match common > row.end - tail {
+                                true -> 0,
+                                false -> |owners|::collect_keys(out, @text[tail..row.end], common, next)
+                            };
+                            collect_owners(out, text, slots, index + 1, result, IdentitySlot { start: tail, end: row.end })
+                        }
+                    }
                 }
             }
         }
@@ -130,27 +144,71 @@ machine collect_owners(
     result_position
 }
 
+machine write_suffix(
+    out: @mutable [u8],
+    writer: @mutable |records|::WireWriter,
+    input: @[u8],
+    start: u64,
+    first: u64
+) -> bool8
+    requires start <= input.length
+    requires first <= out.length
+    terminates by input.length - start
+{
+    let item: |owners|::KeyAtom = |owners|::atom(input, start);
+    let offset: u64 = item.offset;
+    let count: u64 = (out.length - first) / 32;
+    let outcome: bool8 = match {
+        offset < start || offset > input.length -> false,
+        |records|::write_bytes(writer, @mutable out[..first], @input[start..offset]) != |err|::CODEC_OK -> false,
+        offset == input.length -> true,
+        input.length - offset < 68 -> false,
+        _ -> {
+            let owner: u64 = |owners|::lookup(@out[first..], @item.key[..], 0, count);
+            match {
+                owner >= count -> false,
+                |records|::write_bytes(writer, @mutable out[..first], "\xff") != |err|::CODEC_OK -> false,
+                |records|::write_len(writer, @mutable out[..first], owner) != |err|::CODEC_OK -> false,
+                _ -> write_suffix(out, writer, input, offset + 68, first)
+            }
+        }
+    };
+    outcome
+}
+
 machine write_coordinate(
     out: @mutable [u8],
     writer: @mutable |records|::WireWriter,
-    name: @[u8],
+    item: |owners|::Coordinate,
+    tail: @[u8],
+    common: u64,
     first: u64
 ) -> bool8
     requires first <= out.length
 {
-    let item: |owners|::Coordinate = |owners|::coordinate(name);
     let count: u64 = (out.length - first) / 32;
+    let start: u64 = writer.offset;
     let outcome: bool8 = match {
-        item.tag == 0 -> |records|::write_string(writer, @mutable out[..first], name) == |err|::CODEC_OK,
-        item.tag > 3 || item.prefix > name.length || name.length > |records|::CONTENT_IDENTITY_BYTE_LIMIT || !|records|::is_valid_utf8_slice(name) -> false,
+        item.tag > 3 || common > 511 || common > tail.length -> false,
+        |records|::write_u32(writer, @mutable out[..first], 0) != |err|::CODEC_OK -> false,
         _ -> {
-            let owner: u64 = |owners|::lookup(@out[first..], @item.key[..], 0, count);
-            let header: u32 = (item.tag << 30u32) | ((name.length - item.prefix) as u32);
-            owner < count && |records|::write_u32(writer, @mutable out[..first], header) == |err|::CODEC_OK && |records|::write_len(
-                writer,
-                @mutable out[..first],
-                owner
-            ) == |err|::CODEC_OK && |records|::write_bytes(writer, @mutable out[..first], @name[item.prefix..]) == |err|::CODEC_OK
+            let selected: bool8 = match item.tag == 0 {
+                true -> true,
+                false -> {
+                    let owner: u64 = |owners|::lookup(@out[first..], @item.key[..], 0, count);
+                    owner < count && |records|::write_len(writer, @mutable out[..first], owner) == |err|::CODEC_OK
+                }
+            };
+            let body: u64 = writer.offset;
+            match {
+                !selected || !write_suffix(out, writer, tail, common, first) -> false,
+                start > first || first - start < 4 || writer.offset < body || writer.offset - body > 1048576 -> false,
+                _ -> {
+                    let header: u32 = (item.tag << 30u32) | ((common as u32) << 21u32) | ((writer.offset - body) as u32);
+                    |byte_obs|::store_u32_le(out, start, header);
+                    true
+                }
+            }
         }
     };
     outcome
@@ -162,22 +220,46 @@ machine write_identities(
     identity_text: @[u8],
     live_identities: @[IdentitySlot],
     identity_index: u64,
-    first: u64
+    first: u64,
+    previous: IdentitySlot
 ) -> bool8
     requires first <= output_bytes.length
     requires identity_index <= live_identities.length
     terminates by live_identities.length - identity_index
 {
-    let outcome: bool8 = match identity_index < live_identities.length {
-        true -> {
+    let outcome: bool8 = match {
+        identity_index == live_identities.length -> true,
+        previous.start > previous.end || previous.end > identity_text.length -> false,
+        _ -> {
             let row: IdentitySlot = live_identities[identity_index];
             match {
                 row.start >= row.end || row.end > identity_text.length -> false,
-                !write_coordinate(output_bytes, writer, @identity_text[row.start..row.end], first) -> false,
-                _ -> write_identities(output_bytes, writer, identity_text, live_identities, identity_index + 1, first)
+                row.end - row.start > |records|::CONTENT_IDENTITY_BYTE_LIMIT || !|records|::is_valid_utf8_slice(@identity_text[row.start..row.end]) -> false,
+                _ -> {
+                    let item: |owners|::Coordinate = |owners|::coordinate(@identity_text[row.start..row.end]);
+                    let tail: u64 = row.start +| item.prefix;
+                    match tail > row.end {
+                        true -> false,
+                        false -> {
+                            let common: u64 = |owners|::shared(@identity_text[previous.start..previous.end], @identity_text[tail..row.end], 0);
+                            match write_coordinate(output_bytes, writer, item, @identity_text[tail..row.end], common, first) {
+                                false -> false,
+                                true ->
+                                    write_identities(
+                                        output_bytes,
+                                        writer,
+                                        identity_text,
+                                        live_identities,
+                                        identity_index + 1,
+                                        first,
+                                        IdentitySlot { start: tail, end: row.end }
+                                    )
+                            }
+                        }
+                    }
+                }
             }
-        },
-        false -> true
+        }
     };
     outcome
 }
