@@ -1,0 +1,91 @@
+// Package entry point for `compiler_chi` (`source/subsystems/compiler/chi`).
+//
+// Directory map:
+// - `vocabulary.omg`           — public Chi tag constants, cold `ChiOrigin`, fail-closed predicates
+// - `ir.omg`                   — flat-table `DynamicBuffer`-backed `ChiModule` and zero-copy `@[Row]` views
+// - `builder.omg`              — pure `reaches none` `ChiBuilder` (caller-owned slices) and growable `ChiModule` append helpers
+// - `admission/environment.omg` — `ReceivingEnvironment` host declarations and Build reach grants
+// - `admission/checks.omg`     — structural, type, borrow, secrecy, SIMD, contract, and cycle-ranking checks
+// - `admission/admission.omg`  — sealed `AdmittedChi` and fail-closed `admit_external_chi`
+// - `wire/limits.omg`          — `ChiDecodeLimits` and strict RFC 3629 UTF-8 validation
+// - `wire/encoder.omg`         — deterministic `CHI\0` v1 wire encoder
+// - `wire/decoder.omg`         — fail-closed budgeted `CHI\0` v1 wire decoder and `decode_and_admit_chi`
+// - `wire/wire.omg`            — wire codec entry facade
+
+use vocabulary.omg as vocab;
+use ir.omg;
+use builder.omg;
+use admission/environment.omg as env;
+use admission/admission.omg;
+use wire/limits.omg;
+use wire/encoder.omg as enc;
+use wire/decoder.omg as dec;
+use wire/wire.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public machine chi_new_builder(
+) -> |builder|::ChiBuilder
+    reaches none
+{
+    |builder|::chi_builder_new()
+}
+
+public machine chi_allocate_module(
+) -> |ir|::ChiModuleOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |ir|::allocate_chi_module()
+}
+
+public machine chi_release_module(
+    module: |ir|::ChiModule
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |ir|::release_chi_module(move module);
+}
+
+public machine chi_admit_external(
+    module: |ir|::ChiModule,
+    environment: @|env|::ReceivingEnvironment
+) -> |admission|::ChiAdmissionOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |admission|::admit_external_chi(move module, environment)
+}
+
+public machine chi_encode_wire(
+    module: @|ir|::ChiModule,
+    output: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+) -> |enc|::ChiEncodeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    |wire|::wire_encode(module, output)
+}
+
+public machine chi_decode_wire(
+    encoded: @[u8],
+    limits_cfg: @|limits|::ChiDecodeLimits
+) -> |dec|::ChiDecodeOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |wire|::wire_decode(encoded, limits_cfg)
+}
+
+public machine chi_decode_and_admit_wire(
+    encoded: @[u8],
+    limits_cfg: @|limits|::ChiDecodeLimits,
+    environment: @|env|::ReceivingEnvironment
+) -> |dec|::ChiDecodeAndAdmitOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |wire|::wire_decode_and_admit(encoded, limits_cfg, environment)
+}
+
+public machine chi_origin_none(
+) -> |vocab|::ChiOrigin
+    reaches none
+{
+    |vocab|::origin_none()
+}

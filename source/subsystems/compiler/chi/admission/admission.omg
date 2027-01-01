@@ -1,0 +1,323 @@
+// Sealed external Chi admission boundary (`admit_external_chi`).
+//
+// `AdmissionSeal` is module-private to this file: neither `ChiBuilder` nor the
+// wire decoder can construct `AdmittedChi`. Every external Chi module must pass
+// all structural, resolution, typing, borrow, secrecy, SIMD, contract, reach,
+// crash, and cycle-ranking checks against the active `ReceivingEnvironment`.
+
+use vocabulary.omg as vocab;
+use ir.omg;
+use admission/environment.omg as env;
+use admission/checks.omg;
+use admission/body_checks.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Module-private seal: external modules cannot construct `AdmittedChi`.
+data AdmissionSeal [copy] {
+    case Sealed(epoch: u64);
+}
+
+public data AdmittedChi [linear] {
+    module: |ir|::ChiModule;
+    environment_epoch: u64;
+    resolved_nominal_host_ids: |dynamic_buffer|::DynamicBuffer<u32>;
+    resolved_machine_host_ids: |dynamic_buffer|::DynamicBuffer<u32>;
+    seal: AdmissionSeal;
+}
+
+public data ChiAdmissionOutcome {
+    case Admitted(chi: AdmittedChi);
+    case Refused(module: |ir|::ChiModule, refusal: |checks|::ChiRefusal);
+}
+
+// Fail-closed external Chi admission entry point.
+// On refusal, returns the caller's `ChiModule` storage back alongside the
+// structured `ChiRefusal` (preserving exact `ChiOrigin`).
+public machine admit_external_chi(
+    module: |ir|::ChiModule,
+    environment: @|env|::ReceivingEnvironment
+) -> ChiAdmissionOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let strings_refusal: |checks|::ChiRefusal = |checks|::validate_string_pool(@module);
+    transition strings_refusal.code != |checks|::REFUSAL_OK {
+        true -> ChiAdmissionOutcome::Refused { module: move module, refusal: strings_refusal },
+        false -> admit_after_strings(move module, environment)
+    }
+
+    machine admit_after_strings(
+        module_val: |ir|::ChiModule,
+        env_ref: @|env|::ReceivingEnvironment
+    ) -> ChiAdmissionOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let types_refusal: |checks|::ChiRefusal = |checks|::validate_types(@module_val);
+        let outcome: ChiAdmissionOutcome = match types_refusal.code != |checks|::REFUSAL_OK {
+            true -> ChiAdmissionOutcome::Refused { module: move module_val, refusal: types_refusal },
+            false -> {
+                let local_nom_refusal: |checks|::ChiRefusal = |checks|::validate_local_nominals(@module_val);
+                match local_nom_refusal.code != |checks|::REFUSAL_OK {
+                    true -> ChiAdmissionOutcome::Refused { module: move module_val, refusal: local_nom_refusal },
+                    false -> admit_imports_and_bodies(move module_val, env_ref)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine populate_host_ids(
+        env_ref: @|env|::ReceivingEnvironment,
+        resolved_indices: @[u32],
+        host_ids_out: @mutable [u32],
+        is_machine: bool8,
+        slot_index: u64
+    )
+        requires slot_index <= resolved_indices.length && resolved_indices.length == host_ids_out.length
+        terminates by resolved_indices.length - slot_index
+        reaches none
+    {
+        let has_next: bool8 = slot_index < resolved_indices.length;
+        match has_next {
+            false -> {},
+            true -> {
+                let env_idx: u64 = resolved_indices[slot_index] as u64;
+                let host_id: u32 = match is_machine {
+                    true -> {
+                        let env_machs: @[|env|::HostMachineDecl] = |env|::env_machines_view(env_ref);
+                        match env_idx < env_machs.length {
+                            true -> env_machs[env_idx].host_id,
+                            false -> 0u32
+                        }
+                    },
+                    false -> {
+                        let env_noms: @[|env|::HostNominalDecl] = |env|::env_nominals_view(env_ref);
+                        match env_idx < env_noms.length {
+                            true -> env_noms[env_idx].host_id,
+                            false -> 0u32
+                        }
+                    }
+                };
+                host_ids_out[slot_index] = host_id;
+            }
+        };
+        transition has_next {
+            true -> populate_host_ids(env_ref, resolved_indices, host_ids_out, is_machine, slot_index + 1u64),
+            false -> {}
+        }
+    }
+
+    machine admit_imports_and_bodies(
+        module_val: |ir|::ChiModule,
+        env_ref: @|env|::ReceivingEnvironment
+    ) -> ChiAdmissionOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let nom_count: u64 = |ir|::imported_nominals_view(@module_val).length;
+        let mach_count: u64 = |ir|::imported_machines_view(@module_val).length;
+        let outcome: ChiAdmissionOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(nom_count) {
+            |dynamic_buffer|::CreateOutcome::Failed ->
+                ChiAdmissionOutcome::Refused {
+                    module: move module_val,
+                    refusal: |checks|::refusal_at(|checks|::REFUSAL_ALLOCATION_FAILED, 0u32, |vocab|::origin_none())
+                },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as nom_idx_buf } ->
+                match |dynamic_buffer|::allocate_zeroed::<u32>(mach_count) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<u32>(move nom_idx_buf);
+                        ChiAdmissionOutcome::Refused {
+                            module: move module_val,
+                            refusal: |checks|::refusal_at(|checks|::REFUSAL_ALLOCATION_FAILED, 0u32, |vocab|::origin_none())
+                        }
+                    },
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as mach_idx_buf } -> {
+                        mutable resolved_nom_indices: |dynamic_buffer|::DynamicBuffer<u32> = move nom_idx_buf;
+                        mutable resolved_mach_indices: |dynamic_buffer|::DynamicBuffer<u32> = move mach_idx_buf;
+                        let nom_res: |checks|::ChiRefusal = |checks|::resolve_imported_nominals(
+                            @module_val,
+                            env_ref,
+                            |dynamic_buffer|::as_mut_slice::<u32>(@mutable resolved_nom_indices)
+                        );
+                        match nom_res.code != |checks|::REFUSAL_OK {
+                            true -> {
+                                |dynamic_buffer|::release::<u32>(move resolved_nom_indices);
+                                |dynamic_buffer|::release::<u32>(move resolved_mach_indices);
+                                ChiAdmissionOutcome::Refused { module: move module_val, refusal: nom_res }
+                            },
+                            false -> {
+                                let mach_res: |checks|::ChiRefusal = |checks|::resolve_imported_machines(
+                                    @module_val,
+                                    env_ref,
+                                    |dynamic_buffer|::as_slice::<u32>(@resolved_nom_indices),
+                                    |dynamic_buffer|::as_mut_slice::<u32>(@mutable resolved_mach_indices)
+                                );
+                                match mach_res.code != |checks|::REFUSAL_OK {
+                                    true -> {
+                                        |dynamic_buffer|::release::<u32>(move resolved_nom_indices);
+                                        |dynamic_buffer|::release::<u32>(move resolved_mach_indices);
+                                        ChiAdmissionOutcome::Refused { module: move module_val, refusal: mach_res }
+                                    },
+                                    false -> {
+                                        let tp_res: |checks|::ChiRefusal = |checks|::validate_terms_and_props(@module_val);
+                                        match tp_res.code != |checks|::REFUSAL_OK {
+                                            true -> {
+                                                |dynamic_buffer|::release::<u32>(move resolved_nom_indices);
+                                                |dynamic_buffer|::release::<u32>(move resolved_mach_indices);
+                                                ChiAdmissionOutcome::Refused { module: move module_val, refusal: tp_res }
+                                            },
+                                            false -> {
+                                                let es_res: |checks|::ChiRefusal = |checks|::validate_exprs_and_stmts_structure(@module_val);
+                                                match es_res.code != |checks|::REFUSAL_OK {
+                                                    true -> {
+                                                        |dynamic_buffer|::release::<u32>(move resolved_nom_indices);
+                                                        |dynamic_buffer|::release::<u32>(move resolved_mach_indices);
+                                                        ChiAdmissionOutcome::Refused { module: move module_val, refusal: es_res }
+                                                    },
+                                                    false -> {
+                                                        let body_res: |checks|::ChiRefusal = |body_checks|::validate_machines(
+                                                            @module_val,
+                                                            env_ref,
+                                                            |dynamic_buffer|::as_slice::<u32>(@resolved_nom_indices),
+                                                            |dynamic_buffer|::as_slice::<u32>(@resolved_mach_indices)
+                                                        );
+                                                        match body_res.code != |checks|::REFUSAL_OK {
+                                                            true -> {
+                                                                |dynamic_buffer|::release::<u32>(move resolved_nom_indices);
+                                                                |dynamic_buffer|::release::<u32>(move resolved_mach_indices);
+                                                                ChiAdmissionOutcome::Refused { module: move module_val, refusal: body_res }
+                                                            },
+                                                            false ->
+                                                                seal_admitted(move module_val, env_ref, move resolved_nom_indices, move resolved_mach_indices)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine seal_admitted(
+        module_val: |ir|::ChiModule,
+        env_ref: @|env|::ReceivingEnvironment,
+        resolved_nom_indices: |dynamic_buffer|::DynamicBuffer<u32>,
+        resolved_mach_indices: |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> ChiAdmissionOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let nom_len: u64 = |dynamic_buffer|::len::<u32>(@resolved_nom_indices);
+        let mach_len: u64 = |dynamic_buffer|::len::<u32>(@resolved_mach_indices);
+        let outcome: ChiAdmissionOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(nom_len) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<u32>(move resolved_nom_indices);
+                |dynamic_buffer|::release::<u32>(move resolved_mach_indices);
+                ChiAdmissionOutcome::Refused {
+                    module: move module_val,
+                    refusal: |checks|::refusal_at(|checks|::REFUSAL_ALLOCATION_FAILED, 0u32, |vocab|::origin_none())
+                }
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as nom_ids_buf } ->
+                match |dynamic_buffer|::allocate_zeroed::<u32>(mach_len) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<u32>(move nom_ids_buf);
+                        |dynamic_buffer|::release::<u32>(move resolved_nom_indices);
+                        |dynamic_buffer|::release::<u32>(move resolved_mach_indices);
+                        ChiAdmissionOutcome::Refused {
+                            module: move module_val,
+                            refusal: |checks|::refusal_at(|checks|::REFUSAL_ALLOCATION_FAILED, 0u32, |vocab|::origin_none())
+                        }
+                    },
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as mach_ids_buf } -> {
+                        mutable host_nom_ids: |dynamic_buffer|::DynamicBuffer<u32> = move nom_ids_buf;
+                        mutable host_mach_ids: |dynamic_buffer|::DynamicBuffer<u32> = move mach_ids_buf;
+                        populate_host_ids(
+                            env_ref,
+                            |dynamic_buffer|::as_slice::<u32>(@resolved_nom_indices),
+                            |dynamic_buffer|::as_mut_slice::<u32>(@mutable host_nom_ids),
+                            false,
+                            0u64
+                        );
+                        populate_host_ids(
+                            env_ref,
+                            |dynamic_buffer|::as_slice::<u32>(@resolved_mach_indices),
+                            |dynamic_buffer|::as_mut_slice::<u32>(@mutable host_mach_ids),
+                            true,
+                            0u64
+                        );
+                        |dynamic_buffer|::release::<u32>(move resolved_nom_indices);
+                        |dynamic_buffer|::release::<u32>(move resolved_mach_indices);
+                        let epoch: u64 = env_ref.environment_epoch;
+                        ChiAdmissionOutcome::Admitted {
+                            chi: AdmittedChi {
+                                module: move module_val,
+                                environment_epoch: epoch,
+                                resolved_nominal_host_ids: move host_nom_ids,
+                                resolved_machine_host_ids: move host_mach_ids,
+                                seal: AdmissionSeal::Sealed { epoch: epoch }
+                            }
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Zero-copy read-only views over `AdmittedChi` (`reaches none`)
+// ---------------------------------------------------------------------------
+
+public machine admitted_module_view<'view>(
+    admitted: @'view AdmittedChi
+) -> @'view |ir|::ChiModule
+    reaches none
+{
+    @admitted.module
+}
+
+public machine admitted_resolved_nominals_view<'view>(
+    admitted: @'view AdmittedChi
+) -> @'view [u32]
+    reaches none
+{
+    |dynamic_buffer|::as_slice::<u32>(@admitted.resolved_nominal_host_ids)
+}
+
+public machine admitted_resolved_machines_view<'view>(
+    admitted: @'view AdmittedChi
+) -> @'view [u32]
+    reaches none
+{
+    |dynamic_buffer|::as_slice::<u32>(@admitted.resolved_machine_host_ids)
+}
+
+public machine admitted_environment_epoch(
+    admitted: @AdmittedChi
+) -> u64
+    reaches none
+{
+    admitted.environment_epoch
+}
+
+public machine release_admitted_chi(
+    admitted: AdmittedChi
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        module,
+        environment_epoch as _,
+        resolved_nominal_host_ids,
+        resolved_machine_host_ids,
+        seal as _
+    } = move admitted;
+    |ir|::release_chi_module(move module);
+    |dynamic_buffer|::release::<u32>(move resolved_nominal_host_ids);
+    |dynamic_buffer|::release::<u32>(move resolved_machine_host_ids);
+}

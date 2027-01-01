@@ -1,0 +1,1730 @@
+// Chi builders:
+// 1. `ChiBuilder` (`[copy]` cursors): 100% pure `reaches none` builder writing
+//    directly into caller-owned `@mutable [Row]` slices with zero allocation.
+// 2. Growable `ChiModule` append helpers backed by `DynamicBuffer<T>`
+//    (`reaches |virtual_memory|::OsPageMemory`) for arbitrary dynamic modules.
+//
+// Neither builder can mint `AdmittedChi` (admission is sealed in
+// `admission/admission.omg`).
+
+use vocabulary.omg as vocab;
+use ir.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// ---------------------------------------------------------------------------
+// Common row constructors (`reaches none`)
+// ---------------------------------------------------------------------------
+
+public machine make_type_unit(
+) -> |ir|::ChiType
+    reaches none
+{
+    |ir|::ChiType {
+        tag: |vocab|::TYPE_UNIT,
+        scalar: 0u8,
+        secrecy: 0u8,
+        policy: 0u8,
+        lanes: 0u16,
+        target_id: 0u32,
+        array_length: 0u64
+    }
+}
+
+public machine make_type_scalar(
+    scalar: u8,
+    secrecy: u8,
+    policy: u8
+) -> |ir|::ChiType
+    reaches none
+{
+    |ir|::ChiType {
+        tag: |vocab|::TYPE_SCALAR,
+        scalar: scalar,
+        secrecy: secrecy,
+        policy: policy,
+        lanes: 0u16,
+        target_id: 0u32,
+        array_length: 0u64
+    }
+}
+
+public machine make_type_fixed_array(
+    element_type: u32,
+    length: u64
+) -> |ir|::ChiType
+    reaches none
+{
+    |ir|::ChiType {
+        tag: |vocab|::TYPE_FIXED_ARRAY,
+        scalar: 0u8,
+        secrecy: 0u8,
+        policy: 0u8,
+        lanes: 0u16,
+        target_id: element_type,
+        array_length: length
+    }
+}
+
+public machine make_type_shared_slice(
+    element_type: u32
+) -> |ir|::ChiType
+    reaches none
+{
+    |ir|::ChiType {
+        tag: |vocab|::TYPE_SHARED_SLICE,
+        scalar: 0u8,
+        secrecy: 0u8,
+        policy: 0u8,
+        lanes: 0u16,
+        target_id: element_type,
+        array_length: 0u64
+    }
+}
+
+public machine make_type_mutable_slice(
+    element_type: u32
+) -> |ir|::ChiType
+    reaches none
+{
+    |ir|::ChiType {
+        tag: |vocab|::TYPE_MUTABLE_SLICE,
+        scalar: 0u8,
+        secrecy: 0u8,
+        policy: 0u8,
+        lanes: 0u16,
+        target_id: element_type,
+        array_length: 0u64
+    }
+}
+
+public machine make_type_shared_ref(
+    target_type: u32
+) -> |ir|::ChiType
+    reaches none
+{
+    |ir|::ChiType {
+        tag: |vocab|::TYPE_SHARED_REF,
+        scalar: 0u8,
+        secrecy: 0u8,
+        policy: 0u8,
+        lanes: 0u16,
+        target_id: target_type,
+        array_length: 0u64
+    }
+}
+
+public machine make_type_mutable_ref(
+    target_type: u32
+) -> |ir|::ChiType
+    reaches none
+{
+    |ir|::ChiType {
+        tag: |vocab|::TYPE_MUTABLE_REF,
+        scalar: 0u8,
+        secrecy: 0u8,
+        policy: 0u8,
+        lanes: 0u16,
+        target_id: target_type,
+        array_length: 0u64
+    }
+}
+
+public machine make_type_local_nominal(
+    decl_index: u32
+) -> |ir|::ChiType
+    reaches none
+{
+    |ir|::ChiType {
+        tag: |vocab|::TYPE_LOCAL_NOMINAL,
+        scalar: 0u8,
+        secrecy: 0u8,
+        policy: 0u8,
+        lanes: 0u16,
+        target_id: decl_index,
+        array_length: 0u64
+    }
+}
+
+public machine make_type_imported_nominal(
+    import_index: u32
+) -> |ir|::ChiType
+    reaches none
+{
+    |ir|::ChiType {
+        tag: |vocab|::TYPE_IMPORTED_NOMINAL,
+        scalar: 0u8,
+        secrecy: 0u8,
+        policy: 0u8,
+        lanes: 0u16,
+        target_id: import_index,
+        array_length: 0u64
+    }
+}
+
+public machine make_type_packed_vector(
+    element_scalar: u8,
+    lanes: u16,
+    secrecy: u8
+) -> |ir|::ChiType
+    reaches none
+{
+    |ir|::ChiType {
+        tag: |vocab|::TYPE_PACKED_VECTOR,
+        scalar: element_scalar,
+        secrecy: secrecy,
+        policy: 0u8,
+        lanes: lanes,
+        target_id: 0u32,
+        array_length: 0u64
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Term & Prop constructors (`reaches none`)
+// ---------------------------------------------------------------------------
+
+public machine make_term_int(
+    value_lo: u64,
+    value_hi: i64
+) -> |ir|::ChiTerm
+    reaches none
+{
+    |ir|::ChiTerm {
+        tag: |vocab|::TERM_INT_CONST,
+        operator_tag: 0u8,
+        int_lo: value_lo,
+        int_hi: value_hi,
+        left_id: 0u32,
+        right_id: 0u32,
+        field_name: 0u32,
+        origin: |vocab|::origin_none()
+    }
+}
+
+public machine make_term_param(
+    param_index: u32
+) -> |ir|::ChiTerm
+    reaches none
+{
+    |ir|::ChiTerm {
+        tag: |vocab|::TERM_PARAM,
+        operator_tag: 0u8,
+        int_lo: 0u64,
+        int_hi: 0i64,
+        left_id: param_index,
+        right_id: 0u32,
+        field_name: 0u32,
+        origin: |vocab|::origin_none()
+    }
+}
+
+public machine make_term_result(
+) -> |ir|::ChiTerm
+    reaches none
+{
+    |ir|::ChiTerm {
+        tag: |vocab|::TERM_RESULT,
+        operator_tag: 0u8,
+        int_lo: 0u64,
+        int_hi: 0i64,
+        left_id: 0u32,
+        right_id: 0u32,
+        field_name: 0u32,
+        origin: |vocab|::origin_none()
+    }
+}
+
+public machine make_term_slice_length(
+    inner_term: u32
+) -> |ir|::ChiTerm
+    reaches none
+{
+    |ir|::ChiTerm {
+        tag: |vocab|::TERM_SLICE_LENGTH,
+        operator_tag: 0u8,
+        int_lo: 0u64,
+        int_hi: 0i64,
+        left_id: inner_term,
+        right_id: 0u32,
+        field_name: 0u32,
+        origin: |vocab|::origin_none()
+    }
+}
+
+public machine make_term_field(
+    base_term: u32,
+    field_name: u32
+) -> |ir|::ChiTerm
+    reaches none
+{
+    |ir|::ChiTerm {
+        tag: |vocab|::TERM_FIELD,
+        operator_tag: 0u8,
+        int_lo: 0u64,
+        int_hi: 0i64,
+        left_id: base_term,
+        right_id: 0u32,
+        field_name: field_name,
+        origin: |vocab|::origin_none()
+    }
+}
+
+public machine make_term_binary(
+    operator_tag: u8,
+    left_term: u32,
+    right_term: u32
+) -> |ir|::ChiTerm
+    reaches none
+{
+    |ir|::ChiTerm {
+        tag: |vocab|::TERM_BINARY,
+        operator_tag: operator_tag,
+        int_lo: 0u64,
+        int_hi: 0i64,
+        left_id: left_term,
+        right_id: right_term,
+        field_name: 0u32,
+        origin: |vocab|::origin_none()
+    }
+}
+
+public machine make_term_old(
+    inner_term: u32
+) -> |ir|::ChiTerm
+    reaches none
+{
+    |ir|::ChiTerm {
+        tag: |vocab|::TERM_OLD,
+        operator_tag: 0u8,
+        int_lo: 0u64,
+        int_hi: 0i64,
+        left_id: inner_term,
+        right_id: 0u32,
+        field_name: 0u32,
+        origin: |vocab|::origin_none()
+    }
+}
+
+public machine with_term_origin(
+    term: |ir|::ChiTerm,
+    origin: |vocab|::ChiOrigin
+) -> |ir|::ChiTerm
+    reaches none
+{
+    mutable updated: |ir|::ChiTerm = term;
+    updated.origin = origin;
+    updated
+}
+
+public machine make_prop_bool(
+    value: bool8
+) -> |ir|::ChiProp
+    reaches none
+{
+    |ir|::ChiProp {
+        tag: |vocab|::PROP_BOOL_CONST,
+        bool_value: value,
+        compare_op: 0u8,
+        left_id: 0u32,
+        right_id: 0u32,
+        origin: |vocab|::origin_none()
+    }
+}
+
+public machine make_prop_compare(
+    compare_op: u8,
+    left_term: u32,
+    right_term: u32
+) -> |ir|::ChiProp
+    reaches none
+{
+    |ir|::ChiProp {
+        tag: |vocab|::PROP_COMPARE,
+        bool_value: false,
+        compare_op: compare_op,
+        left_id: left_term,
+        right_id: right_term,
+        origin: |vocab|::origin_none()
+    }
+}
+
+public machine make_prop_binary(
+    prop_tag: u8,
+    left_prop: u32,
+    right_prop: u32
+) -> |ir|::ChiProp
+    reaches none
+{
+    |ir|::ChiProp {
+        tag: prop_tag,
+        bool_value: false,
+        compare_op: 0u8,
+        left_id: left_prop,
+        right_id: right_prop,
+        origin: |vocab|::origin_none()
+    }
+}
+
+public machine make_prop_not(
+    inner_prop: u32
+) -> |ir|::ChiProp
+    reaches none
+{
+    |ir|::ChiProp {
+        tag: |vocab|::PROP_NOT,
+        bool_value: false,
+        compare_op: 0u8,
+        left_id: inner_prop,
+        right_id: 0u32,
+        origin: |vocab|::origin_none()
+    }
+}
+
+public machine with_prop_origin(
+    prop: |ir|::ChiProp,
+    origin: |vocab|::ChiOrigin
+) -> |ir|::ChiProp
+    reaches none
+{
+    mutable updated: |ir|::ChiProp = prop;
+    updated.origin = origin;
+    updated
+}
+
+// ---------------------------------------------------------------------------
+// Expression constructors (`reaches none`)
+// ---------------------------------------------------------------------------
+
+machine empty_expr(
+    tag: u8,
+    origin: |vocab|::ChiOrigin
+) -> |ir|::ChiExpr
+    reaches none
+{
+    |ir|::ChiExpr {
+        tag: tag,
+        bool_value: false,
+        scalar: 0u8,
+        secrecy: 0u8,
+        policy: 0u8,
+        operator_tag: 0u8,
+        call_target_kind: 0u8,
+        int_lo: 0u64,
+        int_hi: 0i64,
+        first_id: 0u32,
+        second_id: 0u32,
+        third_id: 0u32,
+        items: |ir|::ChiRange { start: 0u32, count: 0u32 },
+        origin: origin
+    }
+}
+
+public machine make_expr_const_bool(
+    value: bool8,
+    origin: |vocab|::ChiOrigin
+) -> |ir|::ChiExpr
+    reaches none
+{
+    mutable row: |ir|::ChiExpr = empty_expr(|vocab|::EXPR_CONST_BOOL, origin);
+    row.bool_value = value;
+    row
+}
+
+public machine make_expr_const_int(
+    value_lo: u64,
+    value_hi: i64,
+    scalar: u8,
+    secrecy: u8,
+    policy: u8,
+    origin: |vocab|::ChiOrigin
+) -> |ir|::ChiExpr
+    reaches none
+{
+    mutable row: |ir|::ChiExpr = empty_expr(|vocab|::EXPR_CONST_INT, origin);
+    row.int_lo = value_lo;
+    row.int_hi = value_hi;
+    row.scalar = scalar;
+    row.secrecy = secrecy;
+    row.policy = policy;
+    row
+}
+
+public machine make_expr_const_float(
+    bits: u64,
+    scalar: u8,
+    origin: |vocab|::ChiOrigin
+) -> |ir|::ChiExpr
+    reaches none
+{
+    mutable row: |ir|::ChiExpr = empty_expr(|vocab|::EXPR_CONST_FLOAT, origin);
+    row.int_lo = bits;
+    row.scalar = scalar;
+    row
+}
+
+public machine make_expr_param(
+    param_index: u32,
+    origin: |vocab|::ChiOrigin
+) -> |ir|::ChiExpr
+    reaches none
+{
+    mutable row: |ir|::ChiExpr = empty_expr(|vocab|::EXPR_PARAM, origin);
+    row.first_id = param_index;
+    row
+}
+
+public machine make_expr_local(
+    local_index: u32,
+    origin: |vocab|::ChiOrigin
+) -> |ir|::ChiExpr
+    reaches none
+{
+    mutable row: |ir|::ChiExpr = empty_expr(|vocab|::EXPR_LOCAL, origin);
+    row.first_id = local_index;
+    row
+}
+
+public machine make_expr_binary(
+    operator_tag: u8,
+    left_expr: u32,
+    right_expr: u32,
+    origin: |vocab|::ChiOrigin
+) -> |ir|::ChiExpr
+    reaches none
+{
+    mutable row: |ir|::ChiExpr = empty_expr(|vocab|::EXPR_BINARY, origin);
+    row.operator_tag = operator_tag;
+    row.first_id = left_expr;
+    row.second_id = right_expr;
+    row
+}
+
+public machine make_expr_unary(
+    operator_tag: u8,
+    operand_expr: u32,
+    origin: |vocab|::ChiOrigin
+) -> |ir|::ChiExpr
+    reaches none
+{
+    mutable row: |ir|::ChiExpr = empty_expr(|vocab|::EXPR_UNARY, origin);
+    row.operator_tag = operator_tag;
+    row.first_id = operand_expr;
+    row
+}
+
+public machine make_expr_cast(
+    operand_expr: u32,
+    target_type: u32,
+    origin: |vocab|::ChiOrigin
+) -> |ir|::ChiExpr
+    reaches none
+{
+    mutable row: |ir|::ChiExpr = empty_expr(|vocab|::EXPR_CAST, origin);
+    row.first_id = operand_expr;
+    row.second_id = target_type;
+    row
+}
+
+public machine make_expr_classify(
+    operand_expr: u32,
+    origin: |vocab|::ChiOrigin
+) -> |ir|::ChiExpr
+    reaches none
+{
+    mutable row: |ir|::ChiExpr = empty_expr(|vocab|::EXPR_CLASSIFY, origin);
+    row.first_id = operand_expr;
+    row
+}
+
+public machine make_expr_declassify(
+    operand_expr: u32,
+    service_import: u32,
+    origin: |vocab|::ChiOrigin
+) -> |ir|::ChiExpr
+    reaches none
+{
+    mutable row: |ir|::ChiExpr = empty_expr(|vocab|::EXPR_DECLASSIFY, origin);
+    row.first_id = operand_expr;
+    row.second_id = service_import;
+    row
+}
+
+public machine make_expr_select(
+    condition_expr: u32,
+    when_true_expr: u32,
+    when_false_expr: u32,
+    origin: |vocab|::ChiOrigin
+) -> |ir|::ChiExpr
+    reaches none
+{
+    mutable row: |ir|::ChiExpr = empty_expr(|vocab|::EXPR_SELECT, origin);
+    row.first_id = condition_expr;
+    row.second_id = when_true_expr;
+    row.third_id = when_false_expr;
+    row
+}
+
+public machine make_expr_slice_length(
+    slice_expr: u32,
+    origin: |vocab|::ChiOrigin
+) -> |ir|::ChiExpr
+    reaches none
+{
+    mutable row: |ir|::ChiExpr = empty_expr(|vocab|::EXPR_SLICE_LENGTH, origin);
+    row.first_id = slice_expr;
+    row
+}
+
+public machine make_expr_index_load(
+    base_expr: u32,
+    index_expr: u32,
+    origin: |vocab|::ChiOrigin
+) -> |ir|::ChiExpr
+    reaches none
+{
+    mutable row: |ir|::ChiExpr = empty_expr(|vocab|::EXPR_INDEX_LOAD, origin);
+    row.first_id = base_expr;
+    row.second_id = index_expr;
+    row
+}
+
+public machine make_expr_subslice(
+    base_expr: u32,
+    start_expr: u32,
+    end_expr: u32,
+    is_mutable: bool8,
+    origin: |vocab|::ChiOrigin
+) -> |ir|::ChiExpr
+    reaches none
+{
+    mutable row: |ir|::ChiExpr = empty_expr(|vocab|::EXPR_SUBSLICE, origin);
+    row.bool_value = is_mutable;
+    row.first_id = base_expr;
+    row.second_id = start_expr;
+    row.third_id = end_expr;
+    row
+}
+
+public machine make_expr_field_read(
+    base_expr: u32,
+    field_name: u32,
+    origin: |vocab|::ChiOrigin
+) -> |ir|::ChiExpr
+    reaches none
+{
+    mutable row: |ir|::ChiExpr = empty_expr(|vocab|::EXPR_FIELD_READ, origin);
+    row.first_id = base_expr;
+    row.second_id = field_name;
+    row
+}
+
+public machine make_expr_borrow_place(
+    base_expr: u32,
+    is_mutable: bool8,
+    origin: |vocab|::ChiOrigin
+) -> |ir|::ChiExpr
+    reaches none
+{
+    mutable row: |ir|::ChiExpr = empty_expr(|vocab|::EXPR_BORROW_PLACE, origin);
+    row.bool_value = is_mutable;
+    row.first_id = base_expr;
+    row
+}
+
+public machine make_expr_record_literal(
+    nominal_type: u32,
+    fields: |ir|::ChiRange,
+    origin: |vocab|::ChiOrigin
+) -> |ir|::ChiExpr
+    reaches none
+{
+    mutable row: |ir|::ChiExpr = empty_expr(|vocab|::EXPR_RECORD_LITERAL, origin);
+    row.first_id = nominal_type;
+    row.items = fields;
+    row
+}
+
+public machine make_expr_sum_literal(
+    nominal_type: u32,
+    case_name: u32,
+    payload_expr: u32,
+    origin: |vocab|::ChiOrigin
+) -> |ir|::ChiExpr
+    reaches none
+{
+    mutable row: |ir|::ChiExpr = empty_expr(|vocab|::EXPR_SUM_LITERAL, origin);
+    row.first_id = nominal_type;
+    row.second_id = case_name;
+    row.third_id = payload_expr;
+    row
+}
+
+public machine make_expr_array_literal(
+    element_type: u32,
+    elements: |ir|::ChiRange,
+    origin: |vocab|::ChiOrigin
+) -> |ir|::ChiExpr
+    reaches none
+{
+    mutable row: |ir|::ChiExpr = empty_expr(|vocab|::EXPR_ARRAY_LITERAL, origin);
+    row.first_id = element_type;
+    row.items = elements;
+    row
+}
+
+public machine make_expr_call(
+    target_kind: u8,
+    target_index: u32,
+    arguments: |ir|::ChiRange,
+    origin: |vocab|::ChiOrigin
+) -> |ir|::ChiExpr
+    reaches none
+{
+    mutable row: |ir|::ChiExpr = empty_expr(|vocab|::EXPR_CALL, origin);
+    row.call_target_kind = target_kind;
+    row.first_id = target_index;
+    row.items = arguments;
+    row
+}
+
+public machine make_expr_simd_op(
+    simd_op: u8,
+    lane_mask: u32,
+    arguments: |ir|::ChiRange,
+    origin: |vocab|::ChiOrigin
+) -> |ir|::ChiExpr
+    reaches none
+{
+    mutable row: |ir|::ChiExpr = empty_expr(|vocab|::EXPR_SIMD_OP, origin);
+    row.operator_tag = simd_op;
+    row.first_id = lane_mask;
+    row.items = arguments;
+    row
+}
+
+public machine make_expr_move(
+    operand_expr: u32,
+    origin: |vocab|::ChiOrigin
+) -> |ir|::ChiExpr
+    reaches none
+{
+    mutable row: |ir|::ChiExpr = empty_expr(|vocab|::EXPR_MOVE, origin);
+    row.first_id = operand_expr;
+    row
+}
+
+// ---------------------------------------------------------------------------
+// Statement constructors (`reaches none`)
+// ---------------------------------------------------------------------------
+
+machine empty_stmt(
+    tag: u8,
+    origin: |vocab|::ChiOrigin
+) -> |ir|::ChiStmt
+    reaches none
+{
+    |ir|::ChiStmt {
+        tag: tag,
+        mutable_flag: false,
+        call_target_kind: 0u8,
+        crash_cause: 0u8,
+        first_id: 0u32,
+        second_id: 0u32,
+        third_id: 0u32,
+        fourth_id: 0u32,
+        items: |ir|::ChiRange { start: 0u32, count: 0u32 },
+        origin: origin
+    }
+}
+
+public machine make_stmt_let(
+    local_index: u32,
+    name: u32,
+    value_type: u32,
+    is_mutable: bool8,
+    init_expr: u32,
+    origin: |vocab|::ChiOrigin
+) -> |ir|::ChiStmt
+    reaches none
+{
+    mutable row: |ir|::ChiStmt = empty_stmt(|vocab|::STMT_LET, origin);
+    row.mutable_flag = is_mutable;
+    row.first_id = local_index;
+    row.second_id = name;
+    row.third_id = value_type;
+    row.fourth_id = init_expr;
+    row
+}
+
+public machine make_stmt_assign_local(
+    local_index: u32,
+    value_expr: u32,
+    origin: |vocab|::ChiOrigin
+) -> |ir|::ChiStmt
+    reaches none
+{
+    mutable row: |ir|::ChiStmt = empty_stmt(|vocab|::STMT_ASSIGN_LOCAL, origin);
+    row.first_id = local_index;
+    row.second_id = value_expr;
+    row
+}
+
+public machine make_stmt_assign_field(
+    base_expr: u32,
+    field_name: u32,
+    value_expr: u32,
+    origin: |vocab|::ChiOrigin
+) -> |ir|::ChiStmt
+    reaches none
+{
+    mutable row: |ir|::ChiStmt = empty_stmt(|vocab|::STMT_ASSIGN_FIELD, origin);
+    row.first_id = base_expr;
+    row.second_id = field_name;
+    row.third_id = value_expr;
+    row
+}
+
+public machine make_stmt_index_store(
+    base_expr: u32,
+    index_expr: u32,
+    value_expr: u32,
+    origin: |vocab|::ChiOrigin
+) -> |ir|::ChiStmt
+    reaches none
+{
+    mutable row: |ir|::ChiStmt = empty_stmt(|vocab|::STMT_INDEX_STORE, origin);
+    row.first_id = base_expr;
+    row.second_id = index_expr;
+    row.third_id = value_expr;
+    row
+}
+
+public machine make_stmt_expr(
+    expr_id: u32,
+    origin: |vocab|::ChiOrigin
+) -> |ir|::ChiStmt
+    reaches none
+{
+    mutable row: |ir|::ChiStmt = empty_stmt(|vocab|::STMT_EXPR, origin);
+    row.first_id = expr_id;
+    row
+}
+
+public machine make_stmt_local_match(
+    scrutinee_expr: u32,
+    arms: |ir|::ChiRange,
+    origin: |vocab|::ChiOrigin
+) -> |ir|::ChiStmt
+    reaches none
+{
+    mutable row: |ir|::ChiStmt = empty_stmt(|vocab|::STMT_LOCAL_MATCH, origin);
+    row.first_id = scrutinee_expr;
+    row.items = arms;
+    row
+}
+
+public machine make_stmt_return(
+    value_expr: u32,
+    origin: |vocab|::ChiOrigin
+) -> |ir|::ChiStmt
+    reaches none
+{
+    mutable row: |ir|::ChiStmt = empty_stmt(|vocab|::STMT_RETURN, origin);
+    row.first_id = value_expr;
+    row
+}
+
+public machine make_stmt_transition(
+    target_kind: u8,
+    target_index: u32,
+    arguments: |ir|::ChiRange,
+    origin: |vocab|::ChiOrigin
+) -> |ir|::ChiStmt
+    reaches none
+{
+    mutable row: |ir|::ChiStmt = empty_stmt(|vocab|::STMT_TRANSITION, origin);
+    row.call_target_kind = target_kind;
+    row.first_id = target_index;
+    row.items = arguments;
+    row
+}
+
+public machine make_stmt_crash(
+    cause: u8,
+    origin: |vocab|::ChiOrigin
+) -> |ir|::ChiStmt
+    reaches none
+{
+    mutable row: |ir|::ChiStmt = empty_stmt(|vocab|::STMT_CRASH, origin);
+    row.crash_cause = cause;
+    row
+}
+
+// ---------------------------------------------------------------------------
+// 1. Pure `reaches none` `ChiBuilder` writing into caller-owned slices
+// ---------------------------------------------------------------------------
+
+public data ChiBuilder [copy] {
+    string_byte_count: u64;
+    string_count: u64;
+    type_count: u64;
+    local_nominal_count: u64;
+    record_field_count: u64;
+    sum_case_count: u64;
+    imported_nominal_count: u64;
+    type_arg_count: u64;
+    imported_machine_count: u64;
+    param_count: u64;
+    reach_count: u64;
+    term_count: u64;
+    prop_count: u64;
+    expr_count: u64;
+    field_init_count: u64;
+    expr_arg_count: u64;
+    stmt_count: u64;
+    match_arm_count: u64;
+    stmt_list_count: u64;
+    machine_count: u64;
+    prop_list_count: u64;
+    crash_list_count: u64;
+    ranking_term_count: u64;
+    entry_machine: u32;
+}
+
+public data ChiAppendIdResult [copy] {
+    ok: bool8;
+    id: u32;
+}
+
+public data ChiAppendRangeResult [copy] {
+    ok: bool8;
+    range: |ir|::ChiRange;
+}
+
+public machine chi_builder_new(
+) -> ChiBuilder
+    reaches none
+{
+    ChiBuilder {
+        string_byte_count: 0u64,
+        string_count: 0u64,
+        type_count: 0u64,
+        local_nominal_count: 0u64,
+        record_field_count: 0u64,
+        sum_case_count: 0u64,
+        imported_nominal_count: 0u64,
+        type_arg_count: 0u64,
+        imported_machine_count: 0u64,
+        param_count: 0u64,
+        reach_count: 0u64,
+        term_count: 0u64,
+        prop_count: 0u64,
+        expr_count: 0u64,
+        field_init_count: 0u64,
+        expr_arg_count: 0u64,
+        stmt_count: 0u64,
+        match_arm_count: 0u64,
+        stmt_list_count: 0u64,
+        machine_count: 0u64,
+        prop_list_count: 0u64,
+        crash_list_count: 0u64,
+        ranking_term_count: 0u64,
+        entry_machine: |vocab|::CHI_NONE_ID
+    }
+}
+
+machine copy_bytes_into_slice(
+    destination: @mutable [u8],
+    destination_offset: u64,
+    source: @[u8],
+    byte_index: u64
+)
+    requires byte_index <= source.length
+    requires destination_offset <= destination.length
+    requires source.length <= destination.length - destination_offset
+    terminates by source.length - byte_index
+    reaches none
+{
+    let has_next: bool8 = byte_index < source.length;
+    match has_next {
+        false -> {},
+        true -> {
+            destination[destination_offset + byte_index] = source[byte_index];
+        }
+    };
+    transition has_next {
+        true -> copy_bytes_into_slice(destination, destination_offset, source, byte_index + 1u64),
+        false -> {}
+    }
+}
+
+public machine builder_add_string(
+    builder: @mutable ChiBuilder,
+    string_bytes_storage: @mutable [u8],
+    strings_storage: @mutable [|ir|::ChiStringSpan],
+    text: @[u8]
+) -> ChiAppendIdResult
+    reaches none
+{
+    let byte_offset: u64 = builder.string_byte_count;
+    let string_slot: u64 = builder.string_count;
+    let outcome: ChiAppendIdResult = match text.length == 0u64 {
+        true -> ChiAppendIdResult { ok: true, id: |vocab|::CHI_NONE_ID },
+        false ->
+            match string_slot < strings_storage.length && byte_offset <= string_bytes_storage.length && text.length <= string_bytes_storage.length - byte_offset
+                    && string_slot < 4294967294u64 && byte_offset <= 4294967295u64 && text.length <= 4294967295u64 {
+                false -> ChiAppendIdResult { ok: false, id: 0u32 },
+                true -> {
+                    copy_bytes_into_slice(string_bytes_storage, byte_offset, text, 0u64);
+                    strings_storage[string_slot] = |ir|::ChiStringSpan { offset: byte_offset as u32, length: text.length as u32 };
+                    builder.string_byte_count = byte_offset + text.length;
+                    builder.string_count = string_slot + 1u64;
+                    ChiAppendIdResult { ok: true, id: (string_slot + 1u64) as u32 }
+                }
+            }
+    };
+    outcome
+}
+
+public machine builder_add_type(
+    builder: @mutable ChiBuilder,
+    types_storage: @mutable [|ir|::ChiType],
+    row: |ir|::ChiType
+) -> ChiAppendIdResult
+    reaches none
+{
+    let slot: u64 = builder.type_count;
+    let outcome: ChiAppendIdResult = match slot < types_storage.length && slot < 4294967294u64 {
+        false -> ChiAppendIdResult { ok: false, id: 0u32 },
+        true -> {
+            types_storage[slot] = row;
+            builder.type_count = slot + 1u64;
+            ChiAppendIdResult { ok: true, id: (slot + 1u64) as u32 }
+        }
+    };
+    outcome
+}
+
+public machine builder_add_term(
+    builder: @mutable ChiBuilder,
+    terms_storage: @mutable [|ir|::ChiTerm],
+    row: |ir|::ChiTerm
+) -> ChiAppendIdResult
+    reaches none
+{
+    let slot: u64 = builder.term_count;
+    let outcome: ChiAppendIdResult = match slot < terms_storage.length && slot < 4294967294u64 {
+        false -> ChiAppendIdResult { ok: false, id: 0u32 },
+        true -> {
+            terms_storage[slot] = row;
+            builder.term_count = slot + 1u64;
+            ChiAppendIdResult { ok: true, id: (slot + 1u64) as u32 }
+        }
+    };
+    outcome
+}
+
+public machine builder_add_prop(
+    builder: @mutable ChiBuilder,
+    props_storage: @mutable [|ir|::ChiProp],
+    row: |ir|::ChiProp
+) -> ChiAppendIdResult
+    reaches none
+{
+    let slot: u64 = builder.prop_count;
+    let outcome: ChiAppendIdResult = match slot < props_storage.length && slot < 4294967294u64 {
+        false -> ChiAppendIdResult { ok: false, id: 0u32 },
+        true -> {
+            props_storage[slot] = row;
+            builder.prop_count = slot + 1u64;
+            ChiAppendIdResult { ok: true, id: (slot + 1u64) as u32 }
+        }
+    };
+    outcome
+}
+
+public machine builder_add_expr(
+    builder: @mutable ChiBuilder,
+    exprs_storage: @mutable [|ir|::ChiExpr],
+    row: |ir|::ChiExpr
+) -> ChiAppendIdResult
+    reaches none
+{
+    let slot: u64 = builder.expr_count;
+    let outcome: ChiAppendIdResult = match slot < exprs_storage.length && slot < 4294967294u64 {
+        false -> ChiAppendIdResult { ok: false, id: 0u32 },
+        true -> {
+            exprs_storage[slot] = row;
+            builder.expr_count = slot + 1u64;
+            ChiAppendIdResult { ok: true, id: (slot + 1u64) as u32 }
+        }
+    };
+    outcome
+}
+
+public machine builder_add_stmt(
+    builder: @mutable ChiBuilder,
+    stmts_storage: @mutable [|ir|::ChiStmt],
+    row: |ir|::ChiStmt
+) -> ChiAppendIdResult
+    reaches none
+{
+    let slot: u64 = builder.stmt_count;
+    let outcome: ChiAppendIdResult = match slot < stmts_storage.length && slot < 4294967294u64 {
+        false -> ChiAppendIdResult { ok: false, id: 0u32 },
+        true -> {
+            stmts_storage[slot] = row;
+            builder.stmt_count = slot + 1u64;
+            ChiAppendIdResult { ok: true, id: (slot + 1u64) as u32 }
+        }
+    };
+    outcome
+}
+
+public machine builder_add_param(
+    builder: @mutable ChiBuilder,
+    params_storage: @mutable [|ir|::ChiParam],
+    row: |ir|::ChiParam
+) -> ChiAppendIdResult
+    reaches none
+{
+    let slot: u64 = builder.param_count;
+    let outcome: ChiAppendIdResult = match slot < params_storage.length && slot < 4294967294u64 {
+        false -> ChiAppendIdResult { ok: false, id: 0u32 },
+        true -> {
+            params_storage[slot] = row;
+            builder.param_count = slot + 1u64;
+            ChiAppendIdResult { ok: true, id: slot as u32 }
+        }
+    };
+    outcome
+}
+
+public machine builder_add_prop_ref(
+    builder: @mutable ChiBuilder,
+    prop_lists_storage: @mutable [u32],
+    prop_id: u32
+) -> ChiAppendIdResult
+    reaches none
+{
+    let slot: u64 = builder.prop_list_count;
+    let outcome: ChiAppendIdResult = match slot < prop_lists_storage.length && slot < 4294967294u64 {
+        false -> ChiAppendIdResult { ok: false, id: 0u32 },
+        true -> {
+            prop_lists_storage[slot] = prop_id;
+            builder.prop_list_count = slot + 1u64;
+            ChiAppendIdResult { ok: true, id: slot as u32 }
+        }
+    };
+    outcome
+}
+
+public machine builder_add_stmt_ref(
+    builder: @mutable ChiBuilder,
+    stmt_lists_storage: @mutable [u32],
+    stmt_id: u32
+) -> ChiAppendIdResult
+    reaches none
+{
+    let slot: u64 = builder.stmt_list_count;
+    let outcome: ChiAppendIdResult = match slot < stmt_lists_storage.length && slot < 4294967294u64 {
+        false -> ChiAppendIdResult { ok: false, id: 0u32 },
+        true -> {
+            stmt_lists_storage[slot] = stmt_id;
+            builder.stmt_list_count = slot + 1u64;
+            ChiAppendIdResult { ok: true, id: slot as u32 }
+        }
+    };
+    outcome
+}
+
+public machine builder_add_machine(
+    builder: @mutable ChiBuilder,
+    machines_storage: @mutable [|ir|::ChiMachine],
+    row: |ir|::ChiMachine
+) -> ChiAppendIdResult
+    reaches none
+{
+    let slot: u64 = builder.machine_count;
+    let outcome: ChiAppendIdResult = match slot < machines_storage.length && slot < 4294967294u64 {
+        false -> ChiAppendIdResult { ok: false, id: 0u32 },
+        true -> {
+            machines_storage[slot] = row;
+            builder.machine_count = slot + 1u64;
+            ChiAppendIdResult { ok: true, id: slot as u32 }
+        }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// 2. Growable `DynamicBuffer`-backed `ChiModule` append helpers
+// ---------------------------------------------------------------------------
+
+// Interns UTF-8 text into `module`'s string pool (deduplicating identical
+// strings; returns `0` for empty string `""`).
+public machine module_intern_string(
+    module: @mutable |ir|::ChiModule,
+    text: @[u8]
+) -> ChiAppendIdResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ChiAppendIdResult = match text.length == 0u64 {
+        true -> ChiAppendIdResult { ok: true, id: |vocab|::CHI_NONE_ID },
+        false -> {
+            let existing: u32 = find_existing_string(@$module, text, 0u64);
+            match existing != |vocab|::CHI_NONE_ID {
+                true -> ChiAppendIdResult { ok: true, id: existing },
+                false -> module_push_raw_string(module, text)
+            }
+        }
+    };
+    outcome
+
+    machine find_existing_string(
+        module_ref: @|ir|::ChiModule,
+        needle: @[u8],
+        slot_index: u64
+    ) -> u32
+        requires slot_index <= module_ref.strings.length
+        terminates by module_ref.strings.length - slot_index
+        reaches none
+    {
+        let spans: @[|ir|::ChiStringSpan] = |ir|::strings_view(module_ref);
+        let outcome: u32 = match slot_index < spans.length && slot_index < 4294967295u64 {
+            false -> |vocab|::CHI_NONE_ID,
+            true -> {
+                let candidate_id: u32 = (slot_index + 1u64) as u32;
+                let candidate: @[u8] = |ir|::string_bytes_for_id(module_ref, candidate_id);
+                match |ir|::bytes_equal(candidate, needle) {
+                    true -> candidate_id,
+                    false -> find_existing_string(module_ref, needle, slot_index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Appends a raw string entry without deduplication (used by wire decoder to
+// preserve exact producer string IDs).
+public machine module_push_raw_string(
+    module: @mutable |ir|::ChiModule,
+    text: @[u8]
+) -> ChiAppendIdResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let byte_offset: u64 = |dynamic_buffer|::len::<u8>(@module.string_bytes);
+    let string_count: u64 = |dynamic_buffer|::len::<|ir|::ChiStringSpan>(@module.strings);
+    let outcome: ChiAppendIdResult = match byte_offset > 4294967295u64 || text.length > 4294967295u64 || string_count >= 4294967294u64 {
+        true -> ChiAppendIdResult { ok: false, id: 0u32 },
+        false ->
+            match |dynamic_buffer|::extend_bytes_in_place(@mutable module.string_bytes, text) {
+                false -> ChiAppendIdResult { ok: false, id: 0u32 },
+                true -> {
+                    let span: |ir|::ChiStringSpan = |ir|::ChiStringSpan { offset: byte_offset as u32, length: text.length as u32 };
+                    match |dynamic_buffer|::push_in_place::<|ir|::ChiStringSpan>(@mutable module.strings, span) {
+                        false -> ChiAppendIdResult { ok: false, id: 0u32 },
+                        true -> ChiAppendIdResult { ok: true, id: (string_count + 1u64) as u32 }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+public machine module_add_type(
+    module: @mutable |ir|::ChiModule,
+    row: |ir|::ChiType
+) -> ChiAppendIdResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let count: u64 = |dynamic_buffer|::len::<|ir|::ChiType>(@module.types);
+    let outcome: ChiAppendIdResult = match count >= 4294967294u64 {
+        true -> ChiAppendIdResult { ok: false, id: 0u32 },
+        false ->
+            match |dynamic_buffer|::push_in_place::<|ir|::ChiType>(@mutable module.types, row) {
+                false -> ChiAppendIdResult { ok: false, id: 0u32 },
+                true -> ChiAppendIdResult { ok: true, id: (count + 1u64) as u32 }
+            }
+    };
+    outcome
+}
+
+public machine module_add_record_fields(
+    module: @mutable |ir|::ChiModule,
+    fields: @[|ir|::ChiRecordField]
+) -> ChiAppendRangeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start: u64 = |dynamic_buffer|::len::<|ir|::ChiRecordField>(@module.record_fields);
+    let outcome: ChiAppendRangeResult = match start > 4294967295u64 || fields.length > 4294967295u64 {
+        true -> ChiAppendRangeResult {
+                ok: false,
+                range: |ir|::ChiRange { start: 0u32, count: 0u32 }
+            },
+        false ->
+            match |dynamic_buffer|::extend_from_slice_in_place::<|ir|::ChiRecordField>(@mutable module.record_fields, fields) {
+                false -> ChiAppendRangeResult {
+                        ok: false,
+                        range: |ir|::ChiRange { start: 0u32, count: 0u32 }
+                    },
+                true -> ChiAppendRangeResult {
+                        ok: true,
+                        range: |ir|::ChiRange { start: start as u32, count: fields.length as u32 }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine module_add_sum_cases(
+    module: @mutable |ir|::ChiModule,
+    cases: @[|ir|::ChiSumCase]
+) -> ChiAppendRangeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start: u64 = |dynamic_buffer|::len::<|ir|::ChiSumCase>(@module.sum_cases);
+    let outcome: ChiAppendRangeResult = match start > 4294967295u64 || cases.length > 4294967295u64 {
+        true -> ChiAppendRangeResult {
+                ok: false,
+                range: |ir|::ChiRange { start: 0u32, count: 0u32 }
+            },
+        false ->
+            match |dynamic_buffer|::extend_from_slice_in_place::<|ir|::ChiSumCase>(@mutable module.sum_cases, cases) {
+                false -> ChiAppendRangeResult {
+                        ok: false,
+                        range: |ir|::ChiRange { start: 0u32, count: 0u32 }
+                    },
+                true -> ChiAppendRangeResult {
+                        ok: true,
+                        range: |ir|::ChiRange { start: start as u32, count: cases.length as u32 }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine module_add_local_nominal(
+    module: @mutable |ir|::ChiModule,
+    row: |ir|::ChiLocalNominal
+) -> ChiAppendIdResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let index: u64 = |dynamic_buffer|::len::<|ir|::ChiLocalNominal>(@module.local_nominals);
+    let outcome: ChiAppendIdResult = match index >= 4294967294u64 {
+        true -> ChiAppendIdResult { ok: false, id: 0u32 },
+        false ->
+            match |dynamic_buffer|::push_in_place::<|ir|::ChiLocalNominal>(@mutable module.local_nominals, row) {
+                false -> ChiAppendIdResult { ok: false, id: 0u32 },
+                true -> ChiAppendIdResult { ok: true, id: index as u32 }
+            }
+    };
+    outcome
+}
+
+public machine module_add_type_args(
+    module: @mutable |ir|::ChiModule,
+    args: @[u32]
+) -> ChiAppendRangeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start: u64 = |dynamic_buffer|::len::<u32>(@module.type_args);
+    let outcome: ChiAppendRangeResult = match start > 4294967295u64 || args.length > 4294967295u64 {
+        true -> ChiAppendRangeResult {
+                ok: false,
+                range: |ir|::ChiRange { start: 0u32, count: 0u32 }
+            },
+        false ->
+            match |dynamic_buffer|::extend_from_slice_in_place::<u32>(@mutable module.type_args, args) {
+                false -> ChiAppendRangeResult {
+                        ok: false,
+                        range: |ir|::ChiRange { start: 0u32, count: 0u32 }
+                    },
+                true -> ChiAppendRangeResult {
+                        ok: true,
+                        range: |ir|::ChiRange { start: start as u32, count: args.length as u32 }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine module_add_imported_nominal(
+    module: @mutable |ir|::ChiModule,
+    row: |ir|::ChiImportedNominal
+) -> ChiAppendIdResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let index: u64 = |dynamic_buffer|::len::<|ir|::ChiImportedNominal>(@module.imported_nominals);
+    let outcome: ChiAppendIdResult = match index >= 4294967294u64 {
+        true -> ChiAppendIdResult { ok: false, id: 0u32 },
+        false ->
+            match |dynamic_buffer|::push_in_place::<|ir|::ChiImportedNominal>(@mutable module.imported_nominals, row) {
+                false -> ChiAppendIdResult { ok: false, id: 0u32 },
+                true -> ChiAppendIdResult { ok: true, id: index as u32 }
+            }
+    };
+    outcome
+}
+
+public machine module_add_params(
+    module: @mutable |ir|::ChiModule,
+    params: @[|ir|::ChiParam]
+) -> ChiAppendRangeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start: u64 = |dynamic_buffer|::len::<|ir|::ChiParam>(@module.params);
+    let outcome: ChiAppendRangeResult = match start > 4294967295u64 || params.length > 4294967295u64 {
+        true -> ChiAppendRangeResult {
+                ok: false,
+                range: |ir|::ChiRange { start: 0u32, count: 0u32 }
+            },
+        false ->
+            match |dynamic_buffer|::extend_from_slice_in_place::<|ir|::ChiParam>(@mutable module.params, params) {
+                false -> ChiAppendRangeResult {
+                        ok: false,
+                        range: |ir|::ChiRange { start: 0u32, count: 0u32 }
+                    },
+                true -> ChiAppendRangeResult {
+                        ok: true,
+                        range: |ir|::ChiRange { start: start as u32, count: params.length as u32 }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine module_add_reaches(
+    module: @mutable |ir|::ChiModule,
+    services: @[u32]
+) -> ChiAppendRangeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start: u64 = |dynamic_buffer|::len::<u32>(@module.reaches);
+    let outcome: ChiAppendRangeResult = match start > 4294967295u64 || services.length > 4294967295u64 {
+        true -> ChiAppendRangeResult {
+                ok: false,
+                range: |ir|::ChiRange { start: 0u32, count: 0u32 }
+            },
+        false ->
+            match |dynamic_buffer|::extend_from_slice_in_place::<u32>(@mutable module.reaches, services) {
+                false -> ChiAppendRangeResult {
+                        ok: false,
+                        range: |ir|::ChiRange { start: 0u32, count: 0u32 }
+                    },
+                true -> ChiAppendRangeResult {
+                        ok: true,
+                        range: |ir|::ChiRange { start: start as u32, count: services.length as u32 }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine module_add_imported_machine(
+    module: @mutable |ir|::ChiModule,
+    row: |ir|::ChiImportedMachine
+) -> ChiAppendIdResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let index: u64 = |dynamic_buffer|::len::<|ir|::ChiImportedMachine>(@module.imported_machines);
+    let outcome: ChiAppendIdResult = match index >= 4294967294u64 {
+        true -> ChiAppendIdResult { ok: false, id: 0u32 },
+        false ->
+            match |dynamic_buffer|::push_in_place::<|ir|::ChiImportedMachine>(@mutable module.imported_machines, row) {
+                false -> ChiAppendIdResult { ok: false, id: 0u32 },
+                true -> ChiAppendIdResult { ok: true, id: index as u32 }
+            }
+    };
+    outcome
+}
+
+public machine module_add_term(
+    module: @mutable |ir|::ChiModule,
+    row: |ir|::ChiTerm
+) -> ChiAppendIdResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let count: u64 = |dynamic_buffer|::len::<|ir|::ChiTerm>(@module.terms);
+    let outcome: ChiAppendIdResult = match count >= 4294967294u64 {
+        true -> ChiAppendIdResult { ok: false, id: 0u32 },
+        false ->
+            match |dynamic_buffer|::push_in_place::<|ir|::ChiTerm>(@mutable module.terms, row) {
+                false -> ChiAppendIdResult { ok: false, id: 0u32 },
+                true -> ChiAppendIdResult { ok: true, id: (count + 1u64) as u32 }
+            }
+    };
+    outcome
+}
+
+public machine module_add_prop(
+    module: @mutable |ir|::ChiModule,
+    row: |ir|::ChiProp
+) -> ChiAppendIdResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let count: u64 = |dynamic_buffer|::len::<|ir|::ChiProp>(@module.props);
+    let outcome: ChiAppendIdResult = match count >= 4294967294u64 {
+        true -> ChiAppendIdResult { ok: false, id: 0u32 },
+        false ->
+            match |dynamic_buffer|::push_in_place::<|ir|::ChiProp>(@mutable module.props, row) {
+                false -> ChiAppendIdResult { ok: false, id: 0u32 },
+                true -> ChiAppendIdResult { ok: true, id: (count + 1u64) as u32 }
+            }
+    };
+    outcome
+}
+
+public machine module_add_field_inits(
+    module: @mutable |ir|::ChiModule,
+    fields: @[|ir|::ChiFieldInit]
+) -> ChiAppendRangeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start: u64 = |dynamic_buffer|::len::<|ir|::ChiFieldInit>(@module.field_inits);
+    let outcome: ChiAppendRangeResult = match start > 4294967295u64 || fields.length > 4294967295u64 {
+        true -> ChiAppendRangeResult {
+                ok: false,
+                range: |ir|::ChiRange { start: 0u32, count: 0u32 }
+            },
+        false ->
+            match |dynamic_buffer|::extend_from_slice_in_place::<|ir|::ChiFieldInit>(@mutable module.field_inits, fields) {
+                false -> ChiAppendRangeResult {
+                        ok: false,
+                        range: |ir|::ChiRange { start: 0u32, count: 0u32 }
+                    },
+                true -> ChiAppendRangeResult {
+                        ok: true,
+                        range: |ir|::ChiRange { start: start as u32, count: fields.length as u32 }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine module_add_expr_args(
+    module: @mutable |ir|::ChiModule,
+    args: @[u32]
+) -> ChiAppendRangeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start: u64 = |dynamic_buffer|::len::<u32>(@module.expr_args);
+    let outcome: ChiAppendRangeResult = match start > 4294967295u64 || args.length > 4294967295u64 {
+        true -> ChiAppendRangeResult {
+                ok: false,
+                range: |ir|::ChiRange { start: 0u32, count: 0u32 }
+            },
+        false ->
+            match |dynamic_buffer|::extend_from_slice_in_place::<u32>(@mutable module.expr_args, args) {
+                false -> ChiAppendRangeResult {
+                        ok: false,
+                        range: |ir|::ChiRange { start: 0u32, count: 0u32 }
+                    },
+                true -> ChiAppendRangeResult {
+                        ok: true,
+                        range: |ir|::ChiRange { start: start as u32, count: args.length as u32 }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine module_add_expr(
+    module: @mutable |ir|::ChiModule,
+    row: |ir|::ChiExpr
+) -> ChiAppendIdResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let count: u64 = |dynamic_buffer|::len::<|ir|::ChiExpr>(@module.exprs);
+    let outcome: ChiAppendIdResult = match count >= 4294967294u64 {
+        true -> ChiAppendIdResult { ok: false, id: 0u32 },
+        false ->
+            match |dynamic_buffer|::push_in_place::<|ir|::ChiExpr>(@mutable module.exprs, row) {
+                false -> ChiAppendIdResult { ok: false, id: 0u32 },
+                true -> ChiAppendIdResult { ok: true, id: (count + 1u64) as u32 }
+            }
+    };
+    outcome
+}
+
+public machine module_add_match_arms(
+    module: @mutable |ir|::ChiModule,
+    arms: @[|ir|::ChiMatchArm]
+) -> ChiAppendRangeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start: u64 = |dynamic_buffer|::len::<|ir|::ChiMatchArm>(@module.match_arms);
+    let outcome: ChiAppendRangeResult = match start > 4294967295u64 || arms.length > 4294967295u64 {
+        true -> ChiAppendRangeResult {
+                ok: false,
+                range: |ir|::ChiRange { start: 0u32, count: 0u32 }
+            },
+        false ->
+            match |dynamic_buffer|::extend_from_slice_in_place::<|ir|::ChiMatchArm>(@mutable module.match_arms, arms) {
+                false -> ChiAppendRangeResult {
+                        ok: false,
+                        range: |ir|::ChiRange { start: 0u32, count: 0u32 }
+                    },
+                true -> ChiAppendRangeResult {
+                        ok: true,
+                        range: |ir|::ChiRange { start: start as u32, count: arms.length as u32 }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine module_add_stmt_list(
+    module: @mutable |ir|::ChiModule,
+    stmt_ids: @[u32]
+) -> ChiAppendRangeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start: u64 = |dynamic_buffer|::len::<u32>(@module.stmt_lists);
+    let outcome: ChiAppendRangeResult = match start > 4294967295u64 || stmt_ids.length > 4294967295u64 {
+        true -> ChiAppendRangeResult {
+                ok: false,
+                range: |ir|::ChiRange { start: 0u32, count: 0u32 }
+            },
+        false ->
+            match |dynamic_buffer|::extend_from_slice_in_place::<u32>(@mutable module.stmt_lists, stmt_ids) {
+                false -> ChiAppendRangeResult {
+                        ok: false,
+                        range: |ir|::ChiRange { start: 0u32, count: 0u32 }
+                    },
+                true -> ChiAppendRangeResult {
+                        ok: true,
+                        range: |ir|::ChiRange { start: start as u32, count: stmt_ids.length as u32 }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine module_add_stmt(
+    module: @mutable |ir|::ChiModule,
+    row: |ir|::ChiStmt
+) -> ChiAppendIdResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let count: u64 = |dynamic_buffer|::len::<|ir|::ChiStmt>(@module.stmts);
+    let outcome: ChiAppendIdResult = match count >= 4294967294u64 {
+        true -> ChiAppendIdResult { ok: false, id: 0u32 },
+        false ->
+            match |dynamic_buffer|::push_in_place::<|ir|::ChiStmt>(@mutable module.stmts, row) {
+                false -> ChiAppendIdResult { ok: false, id: 0u32 },
+                true -> ChiAppendIdResult { ok: true, id: (count + 1u64) as u32 }
+            }
+    };
+    outcome
+}
+
+public machine module_add_prop_list(
+    module: @mutable |ir|::ChiModule,
+    prop_ids: @[u32]
+) -> ChiAppendRangeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start: u64 = |dynamic_buffer|::len::<u32>(@module.prop_lists);
+    let outcome: ChiAppendRangeResult = match start > 4294967295u64 || prop_ids.length > 4294967295u64 {
+        true -> ChiAppendRangeResult {
+                ok: false,
+                range: |ir|::ChiRange { start: 0u32, count: 0u32 }
+            },
+        false ->
+            match |dynamic_buffer|::extend_from_slice_in_place::<u32>(@mutable module.prop_lists, prop_ids) {
+                false -> ChiAppendRangeResult {
+                        ok: false,
+                        range: |ir|::ChiRange { start: 0u32, count: 0u32 }
+                    },
+                true -> ChiAppendRangeResult {
+                        ok: true,
+                        range: |ir|::ChiRange { start: start as u32, count: prop_ids.length as u32 }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine module_add_crash_list(
+    module: @mutable |ir|::ChiModule,
+    causes: @[u8]
+) -> ChiAppendRangeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start: u64 = |dynamic_buffer|::len::<u8>(@module.crash_lists);
+    let outcome: ChiAppendRangeResult = match start > 4294967295u64 || causes.length > 4294967295u64 {
+        true -> ChiAppendRangeResult {
+                ok: false,
+                range: |ir|::ChiRange { start: 0u32, count: 0u32 }
+            },
+        false ->
+            match |dynamic_buffer|::extend_bytes_in_place(@mutable module.crash_lists, causes) {
+                false -> ChiAppendRangeResult {
+                        ok: false,
+                        range: |ir|::ChiRange { start: 0u32, count: 0u32 }
+                    },
+                true -> ChiAppendRangeResult {
+                        ok: true,
+                        range: |ir|::ChiRange { start: start as u32, count: causes.length as u32 }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine module_add_ranking_terms(
+    module: @mutable |ir|::ChiModule,
+    term_ids: @[u32]
+) -> ChiAppendRangeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start: u64 = |dynamic_buffer|::len::<u32>(@module.ranking_terms);
+    let outcome: ChiAppendRangeResult = match start > 4294967295u64 || term_ids.length > 4294967295u64 {
+        true -> ChiAppendRangeResult {
+                ok: false,
+                range: |ir|::ChiRange { start: 0u32, count: 0u32 }
+            },
+        false ->
+            match |dynamic_buffer|::extend_from_slice_in_place::<u32>(@mutable module.ranking_terms, term_ids) {
+                false -> ChiAppendRangeResult {
+                        ok: false,
+                        range: |ir|::ChiRange { start: 0u32, count: 0u32 }
+                    },
+                true -> ChiAppendRangeResult {
+                        ok: true,
+                        range: |ir|::ChiRange { start: start as u32, count: term_ids.length as u32 }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine module_add_machine(
+    module: @mutable |ir|::ChiModule,
+    row: |ir|::ChiMachine
+) -> ChiAppendIdResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let index: u64 = |dynamic_buffer|::len::<|ir|::ChiMachine>(@module.machines);
+    let outcome: ChiAppendIdResult = match index >= 4294967294u64 {
+        true -> ChiAppendIdResult { ok: false, id: 0u32 },
+        false ->
+            match |dynamic_buffer|::push_in_place::<|ir|::ChiMachine>(@mutable module.machines, row) {
+                false -> ChiAppendIdResult { ok: false, id: 0u32 },
+                true -> ChiAppendIdResult { ok: true, id: index as u32 }
+            }
+    };
+    outcome
+}
+
+public machine module_set_entry_machine(
+    module: @mutable |ir|::ChiModule,
+    machine_one_based_id: u32
+)
+    reaches none
+{
+    module.entry_machine = machine_one_based_id;
+}

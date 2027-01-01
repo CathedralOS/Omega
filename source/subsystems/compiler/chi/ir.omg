@@ -1,0 +1,1018 @@
+// Flat-table in-memory Chi IR backed by growable `DynamicBuffer<T>` arenas,
+// dense `u32` handles, and zero-copy borrowed read-only slice views.
+//
+// Zero fixed-capacity arrays and zero `MAX_*` constants. All table accessors
+// are `reaches none` and return borrowed `@[Row]` views for consumption by
+// `admission`, `wire`, and `chi-to-psi`.
+
+use vocabulary.omg as vocab;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// ---------------------------------------------------------------------------
+// Flat table row records (all `[copy]`)
+// ---------------------------------------------------------------------------
+
+public data ChiRange [copy] {
+    start: u32;
+    count: u32;
+}
+
+public data ChiStringSpan [copy] {
+    offset: u32;
+    length: u32;
+}
+
+public data ChiType [copy] {
+    tag: u8;
+    scalar: u8;
+    secrecy: u8;
+    policy: u8;
+    lanes: u16;
+    target_id: u32;
+    array_length: u64;
+}
+
+public data ChiRecordField [copy] {
+    name: u32;
+    field_type: u32;
+}
+
+public data ChiSumCase [copy] {
+    name: u32;
+    payload_type: u32;
+}
+
+public data ChiLocalNominal [copy] {
+    name: u32;
+    kind: u8;
+    multiplicity: u8;
+    members: ChiRange;
+    origin: |vocab|::ChiOrigin;
+}
+
+public data ChiImportedNominal [copy] {
+    package_name: u32;
+    module_path: u32;
+    declaration_name: u32;
+    type_args: ChiRange;
+    origin: |vocab|::ChiOrigin;
+}
+
+public data ChiParam [copy] {
+    name: u32;
+    param_type: u32;
+    borrow_mode: u8;
+}
+
+public data ChiImportedMachine [copy] {
+    package_name: u32;
+    module_path: u32;
+    declaration_name: u32;
+    is_requirement_slot: bool8;
+    parameters: ChiRange;
+    return_type: u32;
+    declared_reaches: ChiRange;
+    origin: |vocab|::ChiOrigin;
+}
+
+public data ChiTerm [copy] {
+    tag: u8;
+    operator_tag: u8;
+    int_lo: u64;
+    int_hi: i64;
+    left_id: u32;
+    right_id: u32;
+    field_name: u32;
+    origin: |vocab|::ChiOrigin;
+}
+
+public data ChiProp [copy] {
+    tag: u8;
+    bool_value: bool8;
+    compare_op: u8;
+    left_id: u32;
+    right_id: u32;
+    origin: |vocab|::ChiOrigin;
+}
+
+public data ChiFieldInit [copy] {
+    field_name: u32;
+    value_expr: u32;
+}
+
+public data ChiExpr [copy] {
+    tag: u8;
+    bool_value: bool8;
+    scalar: u8;
+    secrecy: u8;
+    policy: u8;
+    operator_tag: u8;
+    call_target_kind: u8;
+    int_lo: u64;
+    int_hi: i64;
+    first_id: u32;
+    second_id: u32;
+    third_id: u32;
+    items: ChiRange;
+    origin: |vocab|::ChiOrigin;
+}
+
+public data ChiMatchArm [copy] {
+    pattern_tag: u8;
+    bool_value: bool8;
+    has_binding: bool8;
+    int_lo: u64;
+    int_hi: i64;
+    case_name: u32;
+    binding_local: u32;
+    result_expr: u32;
+    body_stmts: ChiRange;
+    origin: |vocab|::ChiOrigin;
+}
+
+public data ChiStmt [copy] {
+    tag: u8;
+    mutable_flag: bool8;
+    call_target_kind: u8;
+    crash_cause: u8;
+    first_id: u32;
+    second_id: u32;
+    third_id: u32;
+    fourth_id: u32;
+    items: ChiRange;
+    origin: |vocab|::ChiOrigin;
+}
+
+public data ChiMachine [copy] {
+    name: u32;
+    is_public: bool8;
+    parent_machine: u32;
+    parameters: ChiRange;
+    return_type: u32;
+    requires_props: ChiRange;
+    ensures_props: ChiRange;
+    reaches_services: ChiRange;
+    crashes_causes: ChiRange;
+    ranking_tag: u8;
+    ranking_term: u32;
+    ranking_terms: ChiRange;
+    body_stmts: ChiRange;
+    origin: |vocab|::ChiOrigin;
+}
+
+// ---------------------------------------------------------------------------
+// Growable linear ChiModule owning flat `DynamicBuffer<T>` tables
+// ---------------------------------------------------------------------------
+
+public data ChiModule [linear] {
+    string_bytes: |dynamic_buffer|::DynamicBuffer<u8>;
+    strings: |dynamic_buffer|::DynamicBuffer<ChiStringSpan>;
+    types: |dynamic_buffer|::DynamicBuffer<ChiType>;
+    local_nominals: |dynamic_buffer|::DynamicBuffer<ChiLocalNominal>;
+    record_fields: |dynamic_buffer|::DynamicBuffer<ChiRecordField>;
+    sum_cases: |dynamic_buffer|::DynamicBuffer<ChiSumCase>;
+    imported_nominals: |dynamic_buffer|::DynamicBuffer<ChiImportedNominal>;
+    type_args: |dynamic_buffer|::DynamicBuffer<u32>;
+    imported_machines: |dynamic_buffer|::DynamicBuffer<ChiImportedMachine>;
+    params: |dynamic_buffer|::DynamicBuffer<ChiParam>;
+    reaches: |dynamic_buffer|::DynamicBuffer<u32>;
+    terms: |dynamic_buffer|::DynamicBuffer<ChiTerm>;
+    props: |dynamic_buffer|::DynamicBuffer<ChiProp>;
+    exprs: |dynamic_buffer|::DynamicBuffer<ChiExpr>;
+    field_inits: |dynamic_buffer|::DynamicBuffer<ChiFieldInit>;
+    expr_args: |dynamic_buffer|::DynamicBuffer<u32>;
+    stmts: |dynamic_buffer|::DynamicBuffer<ChiStmt>;
+    match_arms: |dynamic_buffer|::DynamicBuffer<ChiMatchArm>;
+    stmt_lists: |dynamic_buffer|::DynamicBuffer<u32>;
+    machines: |dynamic_buffer|::DynamicBuffer<ChiMachine>;
+    prop_lists: |dynamic_buffer|::DynamicBuffer<u32>;
+    crash_lists: |dynamic_buffer|::DynamicBuffer<u8>;
+    ranking_terms: |dynamic_buffer|::DynamicBuffer<u32>;
+    entry_machine: u32;
+}
+
+public data ChiModuleOutcome {
+    case Ok(module: ChiModule);
+    case Failed;
+}
+
+// Grouped internal sub-bundles keep linear allocation/cleanup shallow and readable.
+data CoreTables [linear] {
+    string_bytes: |dynamic_buffer|::DynamicBuffer<u8>;
+    strings: |dynamic_buffer|::DynamicBuffer<ChiStringSpan>;
+    types: |dynamic_buffer|::DynamicBuffer<ChiType>;
+    local_nominals: |dynamic_buffer|::DynamicBuffer<ChiLocalNominal>;
+    record_fields: |dynamic_buffer|::DynamicBuffer<ChiRecordField>;
+    sum_cases: |dynamic_buffer|::DynamicBuffer<ChiSumCase>;
+}
+
+data CoreTablesOutcome {
+    case Ok(tables: CoreTables);
+    case Failed;
+}
+
+data ImportTables [linear] {
+    imported_nominals: |dynamic_buffer|::DynamicBuffer<ChiImportedNominal>;
+    type_args: |dynamic_buffer|::DynamicBuffer<u32>;
+    imported_machines: |dynamic_buffer|::DynamicBuffer<ChiImportedMachine>;
+    params: |dynamic_buffer|::DynamicBuffer<ChiParam>;
+    reaches: |dynamic_buffer|::DynamicBuffer<u32>;
+    terms: |dynamic_buffer|::DynamicBuffer<ChiTerm>;
+}
+
+data ImportTablesOutcome {
+    case Ok(tables: ImportTables);
+    case Failed;
+}
+
+data BodyTables [linear] {
+    props: |dynamic_buffer|::DynamicBuffer<ChiProp>;
+    exprs: |dynamic_buffer|::DynamicBuffer<ChiExpr>;
+    field_inits: |dynamic_buffer|::DynamicBuffer<ChiFieldInit>;
+    expr_args: |dynamic_buffer|::DynamicBuffer<u32>;
+    stmts: |dynamic_buffer|::DynamicBuffer<ChiStmt>;
+    match_arms: |dynamic_buffer|::DynamicBuffer<ChiMatchArm>;
+}
+
+data BodyTablesOutcome {
+    case Ok(tables: BodyTables);
+    case Failed;
+}
+
+data MachineTables [linear] {
+    stmt_lists: |dynamic_buffer|::DynamicBuffer<u32>;
+    machines: |dynamic_buffer|::DynamicBuffer<ChiMachine>;
+    prop_lists: |dynamic_buffer|::DynamicBuffer<u32>;
+    crash_lists: |dynamic_buffer|::DynamicBuffer<u8>;
+    ranking_terms: |dynamic_buffer|::DynamicBuffer<u32>;
+}
+
+data MachineTablesOutcome {
+    case Ok(tables: MachineTables);
+    case Failed;
+}
+
+machine release_core_tables(
+    tables: CoreTables
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        string_bytes,
+        strings,
+        types,
+        local_nominals,
+        record_fields,
+        sum_cases
+    } = move tables;
+    |dynamic_buffer|::release::<u8>(move string_bytes);
+    |dynamic_buffer|::release::<ChiStringSpan>(move strings);
+    |dynamic_buffer|::release::<ChiType>(move types);
+    |dynamic_buffer|::release::<ChiLocalNominal>(move local_nominals);
+    |dynamic_buffer|::release::<ChiRecordField>(move record_fields);
+    |dynamic_buffer|::release::<ChiSumCase>(move sum_cases);
+}
+
+machine release_import_tables(
+    tables: ImportTables
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        imported_nominals,
+        type_args,
+        imported_machines,
+        params,
+        reaches,
+        terms
+    } = move tables;
+    |dynamic_buffer|::release::<ChiImportedNominal>(move imported_nominals);
+    |dynamic_buffer|::release::<u32>(move type_args);
+    |dynamic_buffer|::release::<ChiImportedMachine>(move imported_machines);
+    |dynamic_buffer|::release::<ChiParam>(move params);
+    |dynamic_buffer|::release::<u32>(move reaches);
+    |dynamic_buffer|::release::<ChiTerm>(move terms);
+}
+
+machine release_body_tables(
+    tables: BodyTables
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { props, exprs, field_inits, expr_args, stmts, match_arms } = move tables;
+    |dynamic_buffer|::release::<ChiProp>(move props);
+    |dynamic_buffer|::release::<ChiExpr>(move exprs);
+    |dynamic_buffer|::release::<ChiFieldInit>(move field_inits);
+    |dynamic_buffer|::release::<u32>(move expr_args);
+    |dynamic_buffer|::release::<ChiStmt>(move stmts);
+    |dynamic_buffer|::release::<ChiMatchArm>(move match_arms);
+}
+
+machine allocate_core_tables(
+) -> CoreTablesOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: CoreTablesOutcome = match |dynamic_buffer|::allocate::<u8>(256u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> CoreTablesOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as string_bytes } ->
+            match |dynamic_buffer|::allocate::<ChiStringSpan>(32u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move string_bytes);
+                    CoreTablesOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as strings } ->
+                    match |dynamic_buffer|::allocate::<ChiType>(32u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u8>(move string_bytes);
+                            |dynamic_buffer|::release::<ChiStringSpan>(move strings);
+                            CoreTablesOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as types } ->
+                            match |dynamic_buffer|::allocate::<ChiLocalNominal>(16u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u8>(move string_bytes);
+                                    |dynamic_buffer|::release::<ChiStringSpan>(move strings);
+                                    |dynamic_buffer|::release::<ChiType>(move types);
+                                    CoreTablesOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as local_nominals } ->
+                                    match |dynamic_buffer|::allocate::<ChiRecordField>(32u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u8>(move string_bytes);
+                                            |dynamic_buffer|::release::<ChiStringSpan>(move strings);
+                                            |dynamic_buffer|::release::<ChiType>(move types);
+                                            |dynamic_buffer|::release::<ChiLocalNominal>(move local_nominals);
+                                            CoreTablesOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as record_fields } ->
+                                            match |dynamic_buffer|::allocate::<ChiSumCase>(16u64) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<u8>(move string_bytes);
+                                                    |dynamic_buffer|::release::<ChiStringSpan>(move strings);
+                                                    |dynamic_buffer|::release::<ChiType>(move types);
+                                                    |dynamic_buffer|::release::<ChiLocalNominal>(move local_nominals);
+                                                    |dynamic_buffer|::release::<ChiRecordField>(move record_fields);
+                                                    CoreTablesOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as sum_cases } ->
+                                                    CoreTablesOutcome::Ok {
+                                                        tables: CoreTables {
+                                                            string_bytes: move string_bytes,
+                                                            strings: move strings,
+                                                            types: move types,
+                                                            local_nominals: move local_nominals,
+                                                            record_fields: move record_fields,
+                                                            sum_cases: move sum_cases
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine allocate_import_tables(
+) -> ImportTablesOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ImportTablesOutcome = match |dynamic_buffer|::allocate::<ChiImportedNominal>(16u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> ImportTablesOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as imported_nominals } ->
+            match |dynamic_buffer|::allocate::<u32>(32u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<ChiImportedNominal>(move imported_nominals);
+                    ImportTablesOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as type_args } ->
+                    match |dynamic_buffer|::allocate::<ChiImportedMachine>(16u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<ChiImportedNominal>(move imported_nominals);
+                            |dynamic_buffer|::release::<u32>(move type_args);
+                            ImportTablesOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as imported_machines } ->
+                            match |dynamic_buffer|::allocate::<ChiParam>(32u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<ChiImportedNominal>(move imported_nominals);
+                                    |dynamic_buffer|::release::<u32>(move type_args);
+                                    |dynamic_buffer|::release::<ChiImportedMachine>(move imported_machines);
+                                    ImportTablesOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as params } ->
+                                    match |dynamic_buffer|::allocate::<u32>(32u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<ChiImportedNominal>(move imported_nominals);
+                                            |dynamic_buffer|::release::<u32>(move type_args);
+                                            |dynamic_buffer|::release::<ChiImportedMachine>(move imported_machines);
+                                            |dynamic_buffer|::release::<ChiParam>(move params);
+                                            ImportTablesOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as reaches } ->
+                                            match |dynamic_buffer|::allocate::<ChiTerm>(32u64) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<ChiImportedNominal>(move imported_nominals);
+                                                    |dynamic_buffer|::release::<u32>(move type_args);
+                                                    |dynamic_buffer|::release::<ChiImportedMachine>(move imported_machines);
+                                                    |dynamic_buffer|::release::<ChiParam>(move params);
+                                                    |dynamic_buffer|::release::<u32>(move reaches);
+                                                    ImportTablesOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as terms } ->
+                                                    ImportTablesOutcome::Ok {
+                                                        tables: ImportTables {
+                                                            imported_nominals: move imported_nominals,
+                                                            type_args: move type_args,
+                                                            imported_machines: move imported_machines,
+                                                            params: move params,
+                                                            reaches: move reaches,
+                                                            terms: move terms
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine allocate_body_tables(
+) -> BodyTablesOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: BodyTablesOutcome = match |dynamic_buffer|::allocate::<ChiProp>(32u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> BodyTablesOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as props } ->
+            match |dynamic_buffer|::allocate::<ChiExpr>(64u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<ChiProp>(move props);
+                    BodyTablesOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as exprs } ->
+                    match |dynamic_buffer|::allocate::<ChiFieldInit>(32u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<ChiProp>(move props);
+                            |dynamic_buffer|::release::<ChiExpr>(move exprs);
+                            BodyTablesOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as field_inits } ->
+                            match |dynamic_buffer|::allocate::<u32>(64u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<ChiProp>(move props);
+                                    |dynamic_buffer|::release::<ChiExpr>(move exprs);
+                                    |dynamic_buffer|::release::<ChiFieldInit>(move field_inits);
+                                    BodyTablesOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as expr_args } ->
+                                    match |dynamic_buffer|::allocate::<ChiStmt>(64u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<ChiProp>(move props);
+                                            |dynamic_buffer|::release::<ChiExpr>(move exprs);
+                                            |dynamic_buffer|::release::<ChiFieldInit>(move field_inits);
+                                            |dynamic_buffer|::release::<u32>(move expr_args);
+                                            BodyTablesOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as stmts } ->
+                                            match |dynamic_buffer|::allocate::<ChiMatchArm>(16u64) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<ChiProp>(move props);
+                                                    |dynamic_buffer|::release::<ChiExpr>(move exprs);
+                                                    |dynamic_buffer|::release::<ChiFieldInit>(move field_inits);
+                                                    |dynamic_buffer|::release::<u32>(move expr_args);
+                                                    |dynamic_buffer|::release::<ChiStmt>(move stmts);
+                                                    BodyTablesOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as match_arms } ->
+                                                    BodyTablesOutcome::Ok {
+                                                        tables: BodyTables {
+                                                            props: move props,
+                                                            exprs: move exprs,
+                                                            field_inits: move field_inits,
+                                                            expr_args: move expr_args,
+                                                            stmts: move stmts,
+                                                            match_arms: move match_arms
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine allocate_machine_tables(
+) -> MachineTablesOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: MachineTablesOutcome = match |dynamic_buffer|::allocate::<u32>(64u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> MachineTablesOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as stmt_lists } ->
+            match |dynamic_buffer|::allocate::<ChiMachine>(16u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move stmt_lists);
+                    MachineTablesOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as machines } ->
+                    match |dynamic_buffer|::allocate::<u32>(32u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move stmt_lists);
+                            |dynamic_buffer|::release::<ChiMachine>(move machines);
+                            MachineTablesOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as prop_lists } ->
+                            match |dynamic_buffer|::allocate::<u8>(16u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u32>(move stmt_lists);
+                                    |dynamic_buffer|::release::<ChiMachine>(move machines);
+                                    |dynamic_buffer|::release::<u32>(move prop_lists);
+                                    MachineTablesOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as crash_lists } ->
+                                    match |dynamic_buffer|::allocate::<u32>(16u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u32>(move stmt_lists);
+                                            |dynamic_buffer|::release::<ChiMachine>(move machines);
+                                            |dynamic_buffer|::release::<u32>(move prop_lists);
+                                            |dynamic_buffer|::release::<u8>(move crash_lists);
+                                            MachineTablesOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as ranking_terms } ->
+                                            MachineTablesOutcome::Ok {
+                                                tables: MachineTables {
+                                                    stmt_lists: move stmt_lists,
+                                                    machines: move machines,
+                                                    prop_lists: move prop_lists,
+                                                    crash_lists: move crash_lists,
+                                                    ranking_terms: move ranking_terms
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine allocate_chi_module(
+) -> ChiModuleOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ChiModuleOutcome = match allocate_core_tables() {
+        CoreTablesOutcome::Failed -> ChiModuleOutcome::Failed,
+        CoreTablesOutcome::Ok { tables as core } ->
+            match allocate_import_tables() {
+                ImportTablesOutcome::Failed -> {
+                    release_core_tables(move core);
+                    ChiModuleOutcome::Failed
+                },
+                ImportTablesOutcome::Ok { tables as imports } ->
+                    match allocate_body_tables() {
+                        BodyTablesOutcome::Failed -> {
+                            release_core_tables(move core);
+                            release_import_tables(move imports);
+                            ChiModuleOutcome::Failed
+                        },
+                        BodyTablesOutcome::Ok { tables as bodies } ->
+                            match allocate_machine_tables() {
+                                MachineTablesOutcome::Failed -> {
+                                    release_core_tables(move core);
+                                    release_import_tables(move imports);
+                                    release_body_tables(move bodies);
+                                    ChiModuleOutcome::Failed
+                                },
+                                MachineTablesOutcome::Ok { tables as machine_tables } -> {
+                                    let {
+                                        string_bytes,
+                                        strings,
+                                        types,
+                                        local_nominals,
+                                        record_fields,
+                                        sum_cases
+                                    } = move core;
+                                    let {
+                                        imported_nominals,
+                                        type_args,
+                                        imported_machines,
+                                        params,
+                                        reaches,
+                                        terms
+                                    } = move imports;
+                                    let { props, exprs, field_inits, expr_args, stmts, match_arms } = move bodies;
+                                    let { stmt_lists, machines, prop_lists, crash_lists, ranking_terms } = move machine_tables;
+                                    ChiModuleOutcome::Ok {
+                                        module: ChiModule {
+                                            string_bytes: move string_bytes,
+                                            strings: move strings,
+                                            types: move types,
+                                            local_nominals: move local_nominals,
+                                            record_fields: move record_fields,
+                                            sum_cases: move sum_cases,
+                                            imported_nominals: move imported_nominals,
+                                            type_args: move type_args,
+                                            imported_machines: move imported_machines,
+                                            params: move params,
+                                            reaches: move reaches,
+                                            terms: move terms,
+                                            props: move props,
+                                            exprs: move exprs,
+                                            field_inits: move field_inits,
+                                            expr_args: move expr_args,
+                                            stmts: move stmts,
+                                            match_arms: move match_arms,
+                                            stmt_lists: move stmt_lists,
+                                            machines: move machines,
+                                            prop_lists: move prop_lists,
+                                            crash_lists: move crash_lists,
+                                            ranking_terms: move ranking_terms,
+                                            entry_machine: |vocab|::CHI_NONE_ID
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine clear_chi_module(
+    module: @mutable ChiModule
+)
+    reaches none
+{
+    |dynamic_buffer|::clear::<u8>(@mutable module.string_bytes);
+    |dynamic_buffer|::clear::<ChiStringSpan>(@mutable module.strings);
+    |dynamic_buffer|::clear::<ChiType>(@mutable module.types);
+    |dynamic_buffer|::clear::<ChiLocalNominal>(@mutable module.local_nominals);
+    |dynamic_buffer|::clear::<ChiRecordField>(@mutable module.record_fields);
+    |dynamic_buffer|::clear::<ChiSumCase>(@mutable module.sum_cases);
+    |dynamic_buffer|::clear::<ChiImportedNominal>(@mutable module.imported_nominals);
+    |dynamic_buffer|::clear::<u32>(@mutable module.type_args);
+    |dynamic_buffer|::clear::<ChiImportedMachine>(@mutable module.imported_machines);
+    |dynamic_buffer|::clear::<ChiParam>(@mutable module.params);
+    |dynamic_buffer|::clear::<u32>(@mutable module.reaches);
+    |dynamic_buffer|::clear::<ChiTerm>(@mutable module.terms);
+    |dynamic_buffer|::clear::<ChiProp>(@mutable module.props);
+    |dynamic_buffer|::clear::<ChiExpr>(@mutable module.exprs);
+    |dynamic_buffer|::clear::<ChiFieldInit>(@mutable module.field_inits);
+    |dynamic_buffer|::clear::<u32>(@mutable module.expr_args);
+    |dynamic_buffer|::clear::<ChiStmt>(@mutable module.stmts);
+    |dynamic_buffer|::clear::<ChiMatchArm>(@mutable module.match_arms);
+    |dynamic_buffer|::clear::<u32>(@mutable module.stmt_lists);
+    |dynamic_buffer|::clear::<ChiMachine>(@mutable module.machines);
+    |dynamic_buffer|::clear::<u32>(@mutable module.prop_lists);
+    |dynamic_buffer|::clear::<u8>(@mutable module.crash_lists);
+    |dynamic_buffer|::clear::<u32>(@mutable module.ranking_terms);
+    module.entry_machine = |vocab|::CHI_NONE_ID;
+}
+
+public machine release_chi_module(
+    module: ChiModule
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        string_bytes,
+        strings,
+        types,
+        local_nominals,
+        record_fields,
+        sum_cases,
+        imported_nominals,
+        type_args,
+        imported_machines,
+        params,
+        reaches,
+        terms,
+        props,
+        exprs,
+        field_inits,
+        expr_args,
+        stmts,
+        match_arms,
+        stmt_lists,
+        machines,
+        prop_lists,
+        crash_lists,
+        ranking_terms,
+        entry_machine as _
+    } = move module;
+    |dynamic_buffer|::release::<u8>(move string_bytes);
+    |dynamic_buffer|::release::<ChiStringSpan>(move strings);
+    |dynamic_buffer|::release::<ChiType>(move types);
+    |dynamic_buffer|::release::<ChiLocalNominal>(move local_nominals);
+    |dynamic_buffer|::release::<ChiRecordField>(move record_fields);
+    |dynamic_buffer|::release::<ChiSumCase>(move sum_cases);
+    |dynamic_buffer|::release::<ChiImportedNominal>(move imported_nominals);
+    |dynamic_buffer|::release::<u32>(move type_args);
+    |dynamic_buffer|::release::<ChiImportedMachine>(move imported_machines);
+    |dynamic_buffer|::release::<ChiParam>(move params);
+    |dynamic_buffer|::release::<u32>(move reaches);
+    |dynamic_buffer|::release::<ChiTerm>(move terms);
+    |dynamic_buffer|::release::<ChiProp>(move props);
+    |dynamic_buffer|::release::<ChiExpr>(move exprs);
+    |dynamic_buffer|::release::<ChiFieldInit>(move field_inits);
+    |dynamic_buffer|::release::<u32>(move expr_args);
+    |dynamic_buffer|::release::<ChiStmt>(move stmts);
+    |dynamic_buffer|::release::<ChiMatchArm>(move match_arms);
+    |dynamic_buffer|::release::<u32>(move stmt_lists);
+    |dynamic_buffer|::release::<ChiMachine>(move machines);
+    |dynamic_buffer|::release::<u32>(move prop_lists);
+    |dynamic_buffer|::release::<u8>(move crash_lists);
+    |dynamic_buffer|::release::<u32>(move ranking_terms);
+}
+
+// ---------------------------------------------------------------------------
+// Zero-copy borrowed read-only view helpers (`reaches none`)
+// ---------------------------------------------------------------------------
+
+public machine string_bytes_view<'view>(
+    module: @'view ChiModule
+) -> @'view [u8]
+    reaches none
+    ensures result.length == module.string_bytes.length
+{
+    |dynamic_buffer|::as_slice::<u8>(@module.string_bytes)
+}
+
+public machine strings_view<'view>(
+    module: @'view ChiModule
+) -> @'view [ChiStringSpan]
+    reaches none
+    ensures result.length == module.strings.length
+{
+    |dynamic_buffer|::as_slice::<ChiStringSpan>(@module.strings)
+}
+
+public machine types_view<'view>(
+    module: @'view ChiModule
+) -> @'view [ChiType]
+    reaches none
+    ensures result.length == module.types.length
+{
+    |dynamic_buffer|::as_slice::<ChiType>(@module.types)
+}
+
+public machine local_nominals_view<'view>(
+    module: @'view ChiModule
+) -> @'view [ChiLocalNominal]
+    reaches none
+    ensures result.length == module.local_nominals.length
+{
+    |dynamic_buffer|::as_slice::<ChiLocalNominal>(@module.local_nominals)
+}
+
+public machine record_fields_view<'view>(
+    module: @'view ChiModule
+) -> @'view [ChiRecordField]
+    reaches none
+    ensures result.length == module.record_fields.length
+{
+    |dynamic_buffer|::as_slice::<ChiRecordField>(@module.record_fields)
+}
+
+public machine sum_cases_view<'view>(
+    module: @'view ChiModule
+) -> @'view [ChiSumCase]
+    reaches none
+    ensures result.length == module.sum_cases.length
+{
+    |dynamic_buffer|::as_slice::<ChiSumCase>(@module.sum_cases)
+}
+
+public machine imported_nominals_view<'view>(
+    module: @'view ChiModule
+) -> @'view [ChiImportedNominal]
+    reaches none
+    ensures result.length == module.imported_nominals.length
+{
+    |dynamic_buffer|::as_slice::<ChiImportedNominal>(@module.imported_nominals)
+}
+
+public machine type_args_view<'view>(
+    module: @'view ChiModule
+) -> @'view [u32]
+    reaches none
+    ensures result.length == module.type_args.length
+{
+    |dynamic_buffer|::as_slice::<u32>(@module.type_args)
+}
+
+public machine imported_machines_view<'view>(
+    module: @'view ChiModule
+) -> @'view [ChiImportedMachine]
+    reaches none
+    ensures result.length == module.imported_machines.length
+{
+    |dynamic_buffer|::as_slice::<ChiImportedMachine>(@module.imported_machines)
+}
+
+public machine params_view<'view>(
+    module: @'view ChiModule
+) -> @'view [ChiParam]
+    reaches none
+    ensures result.length == module.params.length
+{
+    |dynamic_buffer|::as_slice::<ChiParam>(@module.params)
+}
+
+public machine reaches_view<'view>(
+    module: @'view ChiModule
+) -> @'view [u32]
+    reaches none
+    ensures result.length == module.
+    reaches.length
+{
+    |dynamic_buffer|::as_slice::<u32>(@module.reaches)
+}
+
+public machine terms_view<'view>(
+    module: @'view ChiModule
+) -> @'view [ChiTerm]
+    reaches none
+    ensures result.length == module.terms.length
+{
+    |dynamic_buffer|::as_slice::<ChiTerm>(@module.terms)
+}
+
+public machine props_view<'view>(
+    module: @'view ChiModule
+) -> @'view [ChiProp]
+    reaches none
+    ensures result.length == module.props.length
+{
+    |dynamic_buffer|::as_slice::<ChiProp>(@module.props)
+}
+
+public machine exprs_view<'view>(
+    module: @'view ChiModule
+) -> @'view [ChiExpr]
+    reaches none
+    ensures result.length == module.exprs.length
+{
+    |dynamic_buffer|::as_slice::<ChiExpr>(@module.exprs)
+}
+
+public machine field_inits_view<'view>(
+    module: @'view ChiModule
+) -> @'view [ChiFieldInit]
+    reaches none
+    ensures result.length == module.field_inits.length
+{
+    |dynamic_buffer|::as_slice::<ChiFieldInit>(@module.field_inits)
+}
+
+public machine expr_args_view<'view>(
+    module: @'view ChiModule
+) -> @'view [u32]
+    reaches none
+    ensures result.length == module.expr_args.length
+{
+    |dynamic_buffer|::as_slice::<u32>(@module.expr_args)
+}
+
+public machine stmts_view<'view>(
+    module: @'view ChiModule
+) -> @'view [ChiStmt]
+    reaches none
+    ensures result.length == module.stmts.length
+{
+    |dynamic_buffer|::as_slice::<ChiStmt>(@module.stmts)
+}
+
+public machine match_arms_view<'view>(
+    module: @'view ChiModule
+) -> @'view [ChiMatchArm]
+    reaches none
+    ensures result.length == module.match_arms.length
+{
+    |dynamic_buffer|::as_slice::<ChiMatchArm>(@module.match_arms)
+}
+
+public machine stmt_lists_view<'view>(
+    module: @'view ChiModule
+) -> @'view [u32]
+    reaches none
+    ensures result.length == module.stmt_lists.length
+{
+    |dynamic_buffer|::as_slice::<u32>(@module.stmt_lists)
+}
+
+public machine machines_view<'view>(
+    module: @'view ChiModule
+) -> @'view [ChiMachine]
+    reaches none
+    ensures result.length == module.machines.length
+{
+    |dynamic_buffer|::as_slice::<ChiMachine>(@module.machines)
+}
+
+public machine prop_lists_view<'view>(
+    module: @'view ChiModule
+) -> @'view [u32]
+    reaches none
+    ensures result.length == module.prop_lists.length
+{
+    |dynamic_buffer|::as_slice::<u32>(@module.prop_lists)
+}
+
+public machine crash_lists_view<'view>(
+    module: @'view ChiModule
+) -> @'view [u8]
+    reaches none
+    ensures result.length == module.crash_lists.length
+{
+    |dynamic_buffer|::as_slice::<u8>(@module.crash_lists)
+}
+
+public machine ranking_terms_view<'view>(
+    module: @'view ChiModule
+) -> @'view [u32]
+    reaches none
+    ensures result.length == module.ranking_terms.length
+{
+    |dynamic_buffer|::as_slice::<u32>(@module.ranking_terms)
+}
+
+// Resolves a 1-based `ChiStrId` to a borrowed UTF-8 byte slice (`0` -> `""`).
+public machine string_bytes_for_id<'view>(
+    module: @'view ChiModule,
+    string_id: u32
+) -> @'view [u8]
+    reaches none
+{
+    let spans: @'view [ChiStringSpan] = strings_view(module);
+    let raw_bytes: @'view [u8] = string_bytes_view(module);
+    let outcome: @'view [u8] = match string_id == 0u32 || (string_id as u64) > spans.length {
+        true -> @raw_bytes[0u64..0u64],
+        false -> {
+            let span: ChiStringSpan = spans[(string_id - 1u32) as u64];
+            let start: u64 = span.offset as u64;
+            let span_len: u64 = span.length as u64;
+            match start <= raw_bytes.length && span_len <= raw_bytes.length - start {
+                true -> @raw_bytes[start..start + span_len],
+                false -> @raw_bytes[0u64..0u64]
+            }
+        }
+    };
+    outcome
+}
+
+public machine bytes_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool8
+    reaches none
+{
+    transition left.length == right.length {
+        false -> false,
+        true -> compare_bytes(left, right, 0u64)
+    }
+
+    machine compare_bytes(
+        left: @[u8],
+        right: @[u8],
+        byte_index: u64
+    ) -> bool8
+        requires left.length == right.length
+        requires byte_index <= left.length
+        terminates by left.length - byte_index
+        reaches none
+    {
+        let outcome: bool8 = match byte_index < left.length {
+            false -> true,
+            true ->
+                match left[byte_index] == right[byte_index] {
+                    false -> false,
+                    true -> compare_bytes(left, right, byte_index + 1u64)
+                }
+        };
+        outcome
+    }
+}
+
+public machine range_within(
+    range: ChiRange,
+    table_len: u64
+) -> bool8
+    reaches none
+    ensures !result || ((range.start as u64) <= table_len && (range.count as u64) <= table_len - (range.start as u64))
+{
+    let outcome: bool8 = match (range.start as u64) <= table_len {
+        false -> false,
+        true ->
+            match (range.count as u64) <= table_len - (range.start as u64) {
+                true -> true,
+                false -> false
+            }
+    };
+    outcome
+}

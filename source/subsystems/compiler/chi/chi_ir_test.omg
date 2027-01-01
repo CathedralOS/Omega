@@ -1,0 +1,256 @@
+// Unit tests for Chi vocabulary, pure `reaches none` `ChiBuilder` writing
+// into caller-owned slices, growable `DynamicBuffer`-backed `ChiModule`, and
+// zero-copy borrowed `@[Row]` views.
+
+use vocabulary.omg as vocab;
+use ir.omg;
+use builder.omg;
+use chi.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public trait ChiIrTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine expect(
+    condition: bool8
+)
+    crashes? Trap
+    reaches none
+    ensures condition
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// Pure `reaches none` helper proving `ChiBuilder` builds a complete `read_byte`
+// machine into caller-owned slices with ZERO allocation or OS reach.
+machine build_read_byte_in_caller_slices(
+    string_bytes: @mutable [u8],
+    strings: @mutable [|ir|::ChiStringSpan],
+    types: @mutable [|ir|::ChiType],
+    params: @mutable [|ir|::ChiParam],
+    terms: @mutable [|ir|::ChiTerm],
+    props: @mutable [|ir|::ChiProp],
+    prop_lists: @mutable [u32],
+    exprs: @mutable [|ir|::ChiExpr],
+    stmts: @mutable [|ir|::ChiStmt],
+    stmt_lists: @mutable [u32],
+    machines: @mutable [|ir|::ChiMachine]
+) -> |builder|::ChiBuilder
+    reaches none
+{
+    mutable chi_builder: |builder|::ChiBuilder = |chi|::chi_new_builder();
+    let name_read_byte: |builder|::ChiAppendIdResult = |builder|::builder_add_string(@mutable chi_builder, string_bytes, strings, "read_byte");
+    let name_bytes: |builder|::ChiAppendIdResult = |builder|::builder_add_string(@mutable chi_builder, string_bytes, strings, "bytes");
+    let name_index: |builder|::ChiAppendIdResult = |builder|::builder_add_string(@mutable chi_builder, string_bytes, strings, "index");
+    let tag_load: |builder|::ChiAppendIdResult = |builder|::builder_add_string(@mutable chi_builder, string_bytes, strings, "load_u8");
+
+    let type_u8: |builder|::ChiAppendIdResult = |builder|::builder_add_type(
+        @mutable chi_builder,
+        types,
+        |builder|::make_type_scalar(|vocab|::SCALAR_U8, |vocab|::SECRECY_PUBLIC, |vocab|::OVERFLOW_EXACT)
+    );
+    let type_u64: |builder|::ChiAppendIdResult = |builder|::builder_add_type(
+        @mutable chi_builder,
+        types,
+        |builder|::make_type_scalar(|vocab|::SCALAR_U64, |vocab|::SECRECY_PUBLIC, |vocab|::OVERFLOW_EXACT)
+    );
+    let type_slice_u8: |builder|::ChiAppendIdResult = |builder|::builder_add_type(@mutable chi_builder, types, |builder|::make_type_shared_slice(type_u8.id));
+
+    let param_start: u32 = 0u32;
+    _ = |builder|::builder_add_param(
+        @mutable chi_builder,
+        params,
+        |ir|::ChiParam {
+            name: name_bytes.id,
+            param_type: type_slice_u8.id,
+            borrow_mode: |vocab|::BORROW_SHARED
+        }
+    );
+    _ = |builder|::builder_add_param(
+        @mutable chi_builder,
+        params,
+        |ir|::ChiParam {
+            name: name_index.id,
+            param_type: type_u64.id,
+            borrow_mode: |vocab|::BORROW_OWNED
+        }
+    );
+
+    let term_bytes: |builder|::ChiAppendIdResult = |builder|::builder_add_term(@mutable chi_builder, terms, |builder|::make_term_param(0u32));
+    let term_len: |builder|::ChiAppendIdResult = |builder|::builder_add_term(@mutable chi_builder, terms, |builder|::make_term_slice_length(term_bytes.id));
+    let term_index: |builder|::ChiAppendIdResult = |builder|::builder_add_term(@mutable chi_builder, terms, |builder|::make_term_param(1u32));
+    let prop_bound: |builder|::ChiAppendIdResult = |builder|::builder_add_prop(
+        @mutable chi_builder,
+        props,
+        |builder|::make_prop_compare(|vocab|::COMPARE_LT, term_index.id, term_len.id)
+    );
+    let req_start: u32 = 0u32;
+    _ = |builder|::builder_add_prop_ref(@mutable chi_builder, prop_lists, prop_bound.id);
+
+    let load_origin: |vocab|::ChiOrigin = |vocab|::origin_generator_location(2147483904u64, 3u32, tag_load.id);
+    let expr_bytes: |builder|::ChiAppendIdResult = |builder|::builder_add_expr(@mutable chi_builder, exprs, |builder|::make_expr_param(0u32, load_origin));
+    let expr_index: |builder|::ChiAppendIdResult = |builder|::builder_add_expr(@mutable chi_builder, exprs, |builder|::make_expr_param(1u32, load_origin));
+    let expr_load: |builder|::ChiAppendIdResult = |builder|::builder_add_expr(
+        @mutable chi_builder,
+        exprs,
+        |builder|::make_expr_index_load(expr_bytes.id, expr_index.id, load_origin)
+    );
+
+    let stmt_ret: |builder|::ChiAppendIdResult = |builder|::builder_add_stmt(
+        @mutable chi_builder,
+        stmts,
+        |builder|::make_stmt_return(expr_load.id, load_origin)
+    );
+    let body_start: u32 = 0u32;
+    _ = |builder|::builder_add_stmt_ref(@mutable chi_builder, stmt_lists, stmt_ret.id);
+
+    let mach: |builder|::ChiAppendIdResult = |builder|::builder_add_machine(
+        @mutable chi_builder,
+        machines,
+        |ir|::ChiMachine {
+            name: name_read_byte.id,
+            is_public: true,
+            parent_machine: 0u32,
+            parameters: |ir|::ChiRange { start: param_start, count: 2u32 },
+            return_type: type_u8.id,
+            requires_props: |ir|::ChiRange { start: req_start, count: 1u32 },
+            ensures_props: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            reaches_services: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            crashes_causes: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            ranking_tag: |vocab|::RANKING_NONE,
+            ranking_term: 0u32,
+            ranking_terms: |ir|::ChiRange { start: 0u32, count: 0u32 },
+            body_stmts: |ir|::ChiRange { start: body_start, count: 1u32 },
+            origin: load_origin
+        }
+    );
+    chi_builder.entry_machine = mach.id +| 1u32;
+    chi_builder
+}
+
+public machine test_pure_slice_builder_reaches_none()
+    satisfies ChiIrTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable string_bytes: [u8; 64];
+    mutable strings: [|ir|::ChiStringSpan; 8];
+    mutable types: [|ir|::ChiType; 8];
+    mutable params: [|ir|::ChiParam; 4];
+    mutable terms: [|ir|::ChiTerm; 8];
+    mutable props: [|ir|::ChiProp; 4];
+    mutable prop_lists: [u32; 4];
+    mutable exprs: [|ir|::ChiExpr; 8];
+    mutable stmts: [|ir|::ChiStmt; 4];
+    mutable stmt_lists: [u32; 4];
+    mutable machines: [|ir|::ChiMachine; 2];
+
+    let built: |builder|::ChiBuilder = build_read_byte_in_caller_slices(
+        @mutable string_bytes[..],
+        @mutable strings[..],
+        @mutable types[..],
+        @mutable params[..],
+        @mutable terms[..],
+        @mutable props[..],
+        @mutable prop_lists[..],
+        @mutable exprs[..],
+        @mutable stmts[..],
+        @mutable stmt_lists[..],
+        @mutable machines[..]
+    );
+    expect(built.string_count == 4u64);
+    expect(built.type_count == 3u64);
+    expect(built.term_count == 3u64);
+    expect(built.prop_count == 1u64);
+    expect(built.expr_count == 3u64);
+    expect(built.stmt_count == 1u64);
+    expect(built.machine_count == 1u64);
+    expect(built.entry_machine == 1u32);
+    expect(exprs[2].tag == |vocab|::EXPR_INDEX_LOAD);
+    expect(exprs[2].origin.kind == |vocab|::ORIGIN_GENERATOR_LOCATION);
+    expect(exprs[2].origin.guest_pc == 2147483904u64);
+    expect(exprs[2].origin.op_index == 3u32);
+}
+
+public machine test_vocabulary_predicates_fail_closed()
+    satisfies ChiIrTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    expect(!|vocab|::scalar_type_is_valid(0u8));
+    expect(|vocab|::scalar_type_is_valid(|vocab|::SCALAR_BOOL8));
+    expect(|vocab|::scalar_type_is_valid(|vocab|::SCALAR_F16));
+    expect(!|vocab|::scalar_type_is_valid(17u8));
+
+    expect(|vocab|::secrecy_is_valid(|vocab|::SECRECY_PUBLIC));
+    expect(|vocab|::secrecy_is_valid(|vocab|::SECRECY_SECRET));
+    expect(!|vocab|::secrecy_is_valid(2u8));
+
+    expect(|vocab|::overflow_policy_is_valid(|vocab|::OVERFLOW_EXACT));
+    expect(|vocab|::overflow_policy_is_valid(|vocab|::OVERFLOW_WRAPPING));
+    expect(|vocab|::overflow_policy_is_valid(|vocab|::OVERFLOW_SATURATING));
+    expect(!|vocab|::overflow_policy_is_valid(3u8));
+
+    expect(|vocab|::packed_vector_is_valid(|vocab|::SCALAR_F32, 2u16, |vocab|::SECRECY_PUBLIC));
+    expect(|vocab|::packed_vector_is_valid(|vocab|::SCALAR_U32, 4u16, |vocab|::SECRECY_SECRET));
+    expect(!|vocab|::packed_vector_is_valid(|vocab|::SCALAR_BOOL8, 4u16, |vocab|::SECRECY_PUBLIC));
+    expect(!|vocab|::packed_vector_is_valid(|vocab|::SCALAR_F32, 3u16, |vocab|::SECRECY_PUBLIC));
+    expect(!|vocab|::packed_vector_is_valid(|vocab|::SCALAR_F64, 16u16, |vocab|::SECRECY_PUBLIC));
+
+    expect(!|vocab|::expr_kind_is_valid(0u8));
+    expect(|vocab|::expr_kind_is_valid(|vocab|::EXPR_MOVE));
+    expect(!|vocab|::expr_kind_is_valid(23u8));
+
+    expect(!|vocab|::stmt_kind_is_valid(0u8));
+    expect(|vocab|::stmt_kind_is_valid(|vocab|::STMT_CRASH));
+    expect(!|vocab|::stmt_kind_is_valid(10u8));
+}
+
+public machine test_dynamic_module_views_and_string_interning()
+    satisfies ChiIrTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |chi|::chi_allocate_module() {
+        |ir|::ChiModuleOutcome::Failed -> {
+            crash Trap;
+        },
+        |ir|::ChiModuleOutcome::Ok { module as allocated } -> {
+            mutable module: |ir|::ChiModule = move allocated;
+            let empty_id: |builder|::ChiAppendIdResult = |builder|::module_intern_string(@mutable module, "");
+            expect(empty_id.ok && empty_id.id == 0u32);
+            let s1: |builder|::ChiAppendIdResult = |builder|::module_intern_string(@mutable module, "GuestState");
+            let s2: |builder|::ChiAppendIdResult = |builder|::module_intern_string(@mutable module, "GuestState");
+            let s3: |builder|::ChiAppendIdResult = |builder|::module_intern_string(@mutable module, "mmio_read");
+            expect(s1.ok && s2.ok && s3.ok);
+            expect(s1.id == s2.id);
+            expect(s3.id != s1.id);
+            expect(|ir|::bytes_equal(|ir|::string_bytes_for_id(@module, s1.id), "GuestState"));
+            expect(|ir|::bytes_equal(|ir|::string_bytes_for_id(@module, s3.id), "mmio_read"));
+
+            let t_unit: |builder|::ChiAppendIdResult = |builder|::module_add_type(@mutable module, |builder|::make_type_unit());
+            let t_vec: |builder|::ChiAppendIdResult = |builder|::module_add_type(
+                @mutable module,
+                |builder|::make_type_packed_vector(|vocab|::SCALAR_F32, 2u16, |vocab|::SECRECY_PUBLIC)
+            );
+            expect(t_unit.ok && t_unit.id == 1u32);
+            expect(t_vec.ok && t_vec.id == 2u32);
+            let types_slice: @[|ir|::ChiType] = |ir|::types_view(@module);
+            expect(types_slice.length == 2u64);
+            expect(types_slice[1].lanes == 2u16);
+
+            |ir|::clear_chi_module(@mutable module);
+            expect(|ir|::strings_view(@module).length == 0u64);
+            expect(|ir|::types_view(@module).length == 0u64);
+            |chi|::chi_release_module(move module);
+        }
+    };
+}
