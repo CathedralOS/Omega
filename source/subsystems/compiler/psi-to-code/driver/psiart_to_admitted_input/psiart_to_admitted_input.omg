@@ -650,6 +650,25 @@ machine float_operands(
 
 // Psi IntegerConstant carries one compact i128/u128. Extend it according
 // to its declared sign. Full limb payloads enter admission already expanded.
+machine write_compact_integer(
+    words: @mutable [u32],
+    low: u64,
+    high: u64,
+    signed: bool8
+)
+    requires words.length >= 4
+{
+    words[0] = (low & 4294967295u64) as u32;
+    words[1] = (low >> 32u32) as u32;
+    words[2] = (high & 4294967295u64) as u32;
+    words[3] = (high >> 32u32) as u32;
+    let extension: u32 = match signed && (high >> 63u32) != 0 {
+        true -> 4294967295u32,
+        false -> 0
+    };
+    extend_compact_integer(words, 4, extension);
+}
+
 machine extend_compact_integer(
     words: @mutable [u32],
     index: u64,
@@ -1084,7 +1103,7 @@ machine lower_one_scalar_op(
                 false -> |abstract_ir|::SCALAR_TYPE_WIDE_UNSIGNED
             };
             match {
-                carrier.tag != |scalar_body|::unsigned_type(64).tag || carrier.is_address || carrier.width > |abstract_ir|::WIDE_INTEGER_BITS_LIMIT || operation.result.id == 0 || operation.id == 0 || operation.obligation != 0 || destination_cursor >= admitted_operations.length || start > admitted_arguments.length || count < 4 || count > admitted_arguments.length - start || limbs > 64 ->
+                carrier.tag != |scalar_body|::unsigned_type(64).tag || carrier.is_address || carrier.width > |abstract_ir|::WIDE_INTEGER_BITS_LIMIT || operation.result.id == 0 || operation.id == 0 || operation.obligation != 0 || destination_cursor >= admitted_operations.length || start > 4294967295u64 || start > admitted_arguments.length || count < 4 || count > admitted_arguments.length - start || limbs > 64 ->
                     failed_scalar_op(destination_cursor),
                 _ -> {
                     let span: |abstract_ir|::WideIntegerSpan = |abstract_ir|::WideIntegerSpan {
@@ -1092,15 +1111,7 @@ machine lower_one_scalar_op(
                         bits: carrier.width,
                         limbs: limbs as u16
                     };
-                    admitted_arguments[start] = (operation.constant & 4294967295u64) as u32;
-                    admitted_arguments[start + 1] = (operation.constant >> 32u32) as u32;
-                    admitted_arguments[start + 2] = (operation.constant_high & 4294967295u64) as u32;
-                    admitted_arguments[start + 3] = (operation.constant_high >> 32u32) as u32;
-                    let extension: u32 = match carrier.signed && (operation.constant_high >> 63u32) != 0 {
-                        true -> 4294967295u32,
-                        false -> 0
-                    };
-                    extend_compact_integer(@mutable admitted_arguments[start..start + count], 4, extension);
+                    write_compact_integer(@mutable admitted_arguments[start..start + count], operation.constant, operation.constant_high, carrier.signed);
                     match |abstract_ir|::wide_integer_limbs_valid(scalar, span, @admitted_arguments[..], start + count) {
                         false -> failed_scalar_op(destination_cursor),
                         true -> {
