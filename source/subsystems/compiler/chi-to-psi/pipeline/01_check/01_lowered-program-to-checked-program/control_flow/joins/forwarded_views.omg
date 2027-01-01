@@ -1,0 +1,605 @@
+// Forwarded view root fixed-point worklist, formal extent snapshots, and
+// loop-carried view extent propagation (`forwarded_views.omg`).
+//
+// Ports `source-rust/.../control_flow/joins/inference/forwarded_views.rs` 1:1.
+// Hard invariants: ZERO `Unsafe`, ZERO fixed stack arrays, ZERO fail-open wildcards,
+// strict tail-call `transition`, dense `DynamicBuffer` storage.
+
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public const VIEW_ROOT_UNKNOWN: u8 = 0u8;
+public const VIEW_ROOT_FORMAL: u8 = 1u8;
+public const VIEW_ROOT_NONE: u8 = 2u8;
+
+public data ViewRoot [copy] {
+    kind: u8;
+    place_id: u64;
+    exact: bool8;
+}
+
+public data ViewDepEdge [copy] {
+    source_slot: u32;
+    target_slot: u32;
+    edge_exact: bool8;
+}
+
+public data ForwardedViewRoots [linear] {
+    roots: |dynamic_buffer|::DynamicBuffer<ViewRoot>;
+    place_ids: |dynamic_buffer|::DynamicBuffer<u64>;
+}
+
+public data ForwardedViewRootsCreateOutcome {
+    case Ok(table: ForwardedViewRoots);
+    case Failed;
+}
+
+public machine view_root_unknown(
+) -> ViewRoot
+    reaches none
+{
+    ViewRoot { kind: VIEW_ROOT_UNKNOWN, place_id: 0u64, exact: false }
+}
+
+public machine view_root_formal(
+    place_id: u64,
+    exact: bool8
+) -> ViewRoot
+    reaches none
+{
+    ViewRoot { kind: VIEW_ROOT_FORMAL, place_id: place_id, exact: exact }
+}
+
+public machine view_root_none(
+) -> ViewRoot
+    reaches none
+{
+    ViewRoot { kind: VIEW_ROOT_NONE, place_id: 0u64, exact: false }
+}
+
+public machine view_root_equal(
+    left: ViewRoot,
+    right: ViewRoot
+) -> bool8
+    reaches none
+{
+    left.kind == right.kind && left.place_id == right.place_id && left.exact == right.exact
+}
+
+// Mirrors `forwarded_views.rs::propagate_edge_view_root`.
+public machine propagate_edge_view_root(
+    source_root: ViewRoot,
+    edge_exact: bool8
+) -> ViewRoot
+    reaches none
+{
+    let terminal_outcome: ViewRoot = match {
+        source_root.kind == VIEW_ROOT_FORMAL -> ViewRoot {
+                kind: VIEW_ROOT_FORMAL,
+                place_id: source_root.place_id,
+                exact: source_root.exact && edge_exact
+            },
+        source_root.kind == VIEW_ROOT_UNKNOWN -> source_root,
+        source_root.kind == VIEW_ROOT_NONE -> source_root,
+        _ -> view_root_none()
+    };
+    terminal_outcome
+}
+
+// Mirrors `forwarded_views.rs::merge_view_root`.
+public machine merge_view_root(
+    current_root: ViewRoot,
+    incoming_root: ViewRoot
+) -> ViewRoot
+    reaches none
+{
+    let terminal_outcome: ViewRoot = match {
+        current_root.kind == VIEW_ROOT_NONE || incoming_root.kind == VIEW_ROOT_NONE -> view_root_none(),
+        incoming_root.kind == VIEW_ROOT_UNKNOWN -> current_root,
+        current_root.kind == VIEW_ROOT_UNKNOWN -> incoming_root,
+        current_root.kind == VIEW_ROOT_FORMAL && incoming_root.kind == VIEW_ROOT_FORMAL && current_root.place_id == incoming_root.place_id ->
+            ViewRoot {
+                kind: VIEW_ROOT_FORMAL,
+                place_id: current_root.place_id,
+                exact: current_root.exact && incoming_root.exact
+            },
+        _ -> view_root_none()
+    };
+    terminal_outcome
+}
+
+public machine forwarded_view_roots_create(
+) -> ForwardedViewRootsCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let terminal_outcome: ForwardedViewRootsCreateOutcome = match |dynamic_buffer|::allocate::<ViewRoot>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> ForwardedViewRootsCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as roots } ->
+            match |dynamic_buffer|::allocate::<u64>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<ViewRoot>(move roots);
+                    ForwardedViewRootsCreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as place_ids } ->
+                    ForwardedViewRootsCreateOutcome::Ok {
+                        table: ForwardedViewRoots { roots: move roots, place_ids: move place_ids }
+                    }
+            }
+    };
+    terminal_outcome
+}
+
+public machine forwarded_view_roots_release(
+    table: ForwardedViewRoots
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { roots, place_ids } = move table;
+    |dynamic_buffer|::release::<ViewRoot>(move roots);
+    |dynamic_buffer|::release::<u64>(move place_ids);
+}
+
+public machine forwarded_view_roots_clear(
+    table: @mutable ForwardedViewRoots
+)
+    reaches none
+{
+    |dynamic_buffer|::clear::<ViewRoot>(@mutable table.roots);
+    |dynamic_buffer|::clear::<u64>(@mutable table.place_ids);
+}
+
+public machine forwarded_view_roots_find_slot(
+    table: @ForwardedViewRoots,
+    place_id: u64
+) -> u64
+    reaches none
+{
+    let ids: @[u64] = |dynamic_buffer|::as_slice::<u64>(@table.place_ids);
+    scan(ids, place_id, 0u64)
+
+    machine scan(
+        ids: @[u64],
+        target: u64,
+        cursor: u64
+    ) -> u64
+        requires cursor <= ids.length
+        terminates by ids.length - cursor
+        reaches none
+    {
+        let matched: bool8 = cursor < ids.length && ids[cursor] == target;
+        transition {
+            cursor == ids.length -> ids.length,
+            matched -> cursor,
+            _ -> scan(ids, target, cursor + 1u64)
+        }
+    }
+}
+
+public machine forwarded_view_roots_ensure_slot(
+    table: @mutable ForwardedViewRoots,
+    place_id: u64,
+    initial_root: ViewRoot
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let existing: u64 = forwarded_view_roots_find_slot(@$table, place_id);
+    let len_now: u64 = table.place_ids.length;
+    let terminal_outcome: u64 = match existing < len_now {
+        true -> existing,
+        false ->
+            match |dynamic_buffer|::push_in_place::<u64>(@mutable table.place_ids, place_id) && |dynamic_buffer|::push_in_place::<ViewRoot>(
+                    @mutable table.roots,
+                    initial_root
+                ) {
+                true -> len_now,
+                false -> table.place_ids.length +| 1u64
+            }
+    };
+    terminal_outcome
+}
+
+// Mirrors `forwarded_views.rs::record_forwarded_view_arrival`.
+public machine record_forwarded_view_arrival(
+    table: @mutable ForwardedViewRoots,
+    dep_edges: @mutable |dynamic_buffer|::DynamicBuffer<ViewDepEdge>,
+    target_place_id: u64,
+    source_place_id: u64,
+    edge_exact: bool8
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let target_slot: u64 = forwarded_view_roots_ensure_slot(table, target_place_id, view_root_unknown());
+    let target_ok: bool8 = target_slot < table.roots.length;
+    let terminal_outcome: bool8 = match !target_ok {
+        true -> false,
+        false ->
+            match source_place_id == 0u64 {
+                true -> {
+                    let rmut: @mutable [ViewRoot] = |dynamic_buffer|::as_mut_slice::<ViewRoot>(@mutable table.roots);
+                    rmut[target_slot] = view_root_none();
+                    true
+                },
+                false -> {
+                    let src_slot: u64 = forwarded_view_roots_ensure_slot(table, source_place_id, view_root_formal(source_place_id, true));
+                    match src_slot < table.roots.length && src_slot <= 4294967295u64 && target_slot <= 4294967295u64 {
+                        false -> false,
+                        true ->
+                            |dynamic_buffer|::push_in_place::<ViewDepEdge>(
+                                dep_edges,
+                                ViewDepEdge {
+                                    source_slot: src_slot as u32,
+                                    target_slot: target_slot as u32,
+                                    edge_exact: edge_exact
+                                }
+                            )
+                    }
+                }
+            }
+    };
+    terminal_outcome
+}
+
+// Mirrors `forwarded_views.rs::finalize_unreached_view_roots`:
+// any slot that never received a concrete root resolves to `VIEW_ROOT_NONE`.
+public machine finalize_unreached_view_roots(
+    roots: @mutable [ViewRoot],
+    cursor: u64
+)
+    requires cursor <= roots.length
+    terminates by roots.length - cursor
+    reaches none
+{
+    transition cursor == roots.length {
+        true -> {},
+        false -> step(roots, cursor)
+    }
+
+    machine step(
+        roots: @mutable [ViewRoot],
+        cursor: u64
+    )
+        requires cursor < roots.length
+        terminates by roots.length - cursor
+        reaches none
+    {
+        match roots[cursor].kind == VIEW_ROOT_UNKNOWN {
+            true -> {
+                roots[cursor] = view_root_none();
+            },
+            false -> {}
+        };
+        finalize_unreached_view_roots(roots, cursor + 1u64)
+    }
+}
+
+// Mirrors `forwarded_views.rs::solve_forwarded_view_roots_worklist`:
+// computes the exact greatest fixed point of `ViewRoot` over `dep_edges` using
+// an explicit worklist and in-queue bitflag array. Each slot can transition at
+// most 3 times (`Unknown -> Formal(exact=true) -> Formal(exact=false) -> None`),
+// so total pops are bounded by `4 * place_count + 1`.
+public machine solve_forwarded_view_roots_worklist(
+    roots: @mutable [ViewRoot],
+    dep_edges: @[ViewDepEdge]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let place_count: u64 = roots.length;
+    let terminal_outcome: bool8 = match place_count == 0u64 || dep_edges.length == 0u64 {
+        true -> {
+            finalize_unreached_view_roots(roots, 0u64);
+            true
+        },
+        false ->
+            match |dynamic_buffer|::allocate::<u8>(place_count) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as in_q_init } ->
+                    match |dynamic_buffer|::allocate::<u32>(place_count) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u8>(move in_q_init);
+                            false
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as work_init } -> {
+                            mutable in_q: |dynamic_buffer|::DynamicBuffer<u8> = move in_q_init;
+                            mutable work: |dynamic_buffer|::DynamicBuffer<u32> = move work_init;
+                            let resized: bool8 = |dynamic_buffer|::resize_fill_in_place::<u8>(@mutable in_q, place_count, 0u8);
+                            let seeded: bool8 = resized && seed_worklist(@$roots, @mutable in_q, @mutable work, 0u64);
+                            let budget: u64 = place_count *| 4u64 +| dep_edges.length +| 16u64;
+                            let solved: bool8 = seeded && worklist_loop(roots, dep_edges, @mutable in_q, @mutable work, budget);
+                            finalize_unreached_view_roots(roots, 0u64);
+                            |dynamic_buffer|::release::<u8>(move in_q);
+                            |dynamic_buffer|::release::<u32>(move work);
+                            solved
+                        }
+                    }
+            }
+    };
+    terminal_outcome
+
+    machine seed_worklist(
+        roots: @[ViewRoot],
+        in_q: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        work: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= roots.length
+        terminates by roots.length - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        transition cursor == roots.length {
+            true -> true,
+            false -> seed_step(roots, in_q, work, cursor)
+        }
+
+        machine seed_step(
+            roots: @[ViewRoot],
+            in_q: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+            work: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+            cursor: u64
+        ) -> bool8
+            requires cursor < roots.length
+            terminates by roots.length - cursor
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let r: ViewRoot = roots[cursor];
+            let push_ok: bool8 = match (r.kind == VIEW_ROOT_FORMAL || r.kind == VIEW_ROOT_NONE) && cursor <= 4294967295u64 {
+                false -> true,
+                true -> {
+                    let qm: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(in_q);
+                    match cursor < qm.length {
+                        true -> {
+                            qm[cursor] = 1u8;
+                            |dynamic_buffer|::push_in_place::<u32>(work, cursor as u32)
+                        },
+                        false -> false
+                    }
+                }
+            };
+            transition !push_ok {
+                true -> false,
+                false -> seed_worklist(roots, in_q, work, cursor + 1u64)
+            }
+        }
+    }
+
+    machine relax_edges_for_source(
+        roots: @mutable [ViewRoot],
+        dep_edges: @[ViewDepEdge],
+        in_q: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        work: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        source_slot: u32,
+        source_root: ViewRoot,
+        edge_cursor: u64
+    ) -> bool8
+        requires edge_cursor <= dep_edges.length
+        terminates by dep_edges.length - edge_cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        transition edge_cursor == dep_edges.length {
+            true -> true,
+            false -> relax_one(roots, dep_edges, in_q, work, source_slot, source_root, edge_cursor)
+        }
+
+        machine relax_one(
+            roots: @mutable [ViewRoot],
+            dep_edges: @[ViewDepEdge],
+            in_q: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+            work: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+            source_slot: u32,
+            source_root: ViewRoot,
+            edge_cursor: u64
+        ) -> bool8
+            requires edge_cursor < dep_edges.length
+            terminates by dep_edges.length - edge_cursor
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let e: ViewDepEdge = dep_edges[edge_cursor];
+            let step_ok: bool8 = match e.source_slot == source_slot && (e.target_slot as u64) < roots.length {
+                false -> true,
+                true -> {
+                    let t_slot: u64 = e.target_slot as u64;
+                    let cur: ViewRoot = roots[t_slot];
+                    let incoming: ViewRoot = propagate_edge_view_root(source_root, e.edge_exact);
+                    let next: ViewRoot = merge_view_root(cur, incoming);
+                    match view_root_equal(next, cur) {
+                        true -> true,
+                        false -> {
+                            roots[t_slot] = next;
+                            let qm: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(in_q);
+                            match t_slot < qm.length && qm[t_slot] == 0u8 {
+                                true -> {
+                                    qm[t_slot] = 1u8;
+                                    |dynamic_buffer|::push_in_place::<u32>(work, e.target_slot)
+                                },
+                                false -> true
+                            }
+                        }
+                    }
+                }
+            };
+            transition !step_ok {
+                true -> false,
+                false -> relax_edges_for_source(roots, dep_edges, in_q, work, source_slot, source_root, edge_cursor + 1u64)
+            }
+        }
+    }
+
+    machine worklist_loop(
+        roots: @mutable [ViewRoot],
+        dep_edges: @[ViewDepEdge],
+        in_q: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        work: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+        reaches |virtual_memory|::OsPageMemory
+    {
+        transition work.length == 0u64 || remaining == 0u64 {
+            true -> true,
+            false -> pop_and_relax(roots, dep_edges, in_q, work, remaining)
+        }
+
+        machine pop_and_relax(
+            roots: @mutable [ViewRoot],
+            dep_edges: @[ViewDepEdge],
+            in_q: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+            work: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+            remaining: u64
+        ) -> bool8
+            requires work.length > 0u64 && remaining > 0u64
+            terminates by remaining
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let top_idx: u64 = work.length - 1u64;
+            let src_slot: u32 = |dynamic_buffer|::as_slice::<u32>(@$work)[top_idx];
+            |dynamic_buffer|::truncate::<u32>(work, top_idx);
+            let qm: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(in_q);
+            match (src_slot as u64) < qm.length {
+                true -> {
+                    qm[src_slot as u64] = 0u8;
+                },
+                false -> {}
+            };
+            let ok_relax: bool8 = match (src_slot as u64) < roots.length {
+                true -> relax_edges_for_source(roots, dep_edges, in_q, work, src_slot, roots[src_slot as u64], 0u64),
+                false -> true
+            };
+            transition !ok_relax {
+                true -> false,
+                false -> worklist_loop(roots, dep_edges, in_q, work, remaining - 1u64)
+            }
+        }
+    }
+}
+
+public machine forwarded_view_root_for_place(
+    table: @ForwardedViewRoots,
+    place_id: u64
+) -> ViewRoot
+    reaches none
+{
+    let slot: u64 = forwarded_view_roots_find_slot(table, place_id);
+    let r_slice: @[ViewRoot] = |dynamic_buffer|::as_slice::<ViewRoot>(@table.roots);
+    let terminal_outcome: ViewRoot = match slot < r_slice.length {
+        true -> r_slice[slot],
+        false -> view_root_none()
+    };
+    terminal_outcome
+}
+
+// Mirrors `forwarded_views.rs::formal_extent_snapshot`:
+// interns `VIEW_EXTENT(formal_place, version=ENTRY)` with `u64` integer type.
+public machine formal_extent_snapshot(
+    arena: @mutable |sa|::SymbolicPropArena,
+    formal_place_id: u64,
+    u64_int_type_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let empty_segs: [|sa|::PathSegmentRow; 0] = [];
+    |sa|::symbolic_arena_intern_scalar_field_or_extent(
+        arena,
+        |st|::SCALAR_KIND_VIEW_EXTENT,
+        |st|::PLACE_VERSION_ENTRY,
+        0u8,
+        formal_place_id,
+        u64_int_type_id,
+        @empty_segs[..]
+    )
+}
+
+// Mirrors `forwarded_views.rs::extents_for`:
+// for each target view place in `target_places` whose resolved `ViewRoot` is
+// `Formal { place, exact }` (with `place != target`), interns and appends
+// `extent(target) == extent(place)` (when `exact`) or
+// `extent(target) <= extent(place)` (when `!exact`, e.g. subslice).
+public machine forwarded_view_extents_for(
+    arena: @mutable |sa|::SymbolicPropArena,
+    table: @ForwardedViewRoots,
+    target_places: @[u64],
+    u64_int_type_id: u32,
+    use_entry_snapshot: bool8,
+    out_props: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    emit_loop(arena, table, target_places, u64_int_type_id, use_entry_snapshot, out_props, 0u64)
+
+    machine emit_loop(
+        arena: @mutable |sa|::SymbolicPropArena,
+        table: @ForwardedViewRoots,
+        target_places: @[u64],
+        u64_int_type_id: u32,
+        use_entry_snapshot: bool8,
+        out_props: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= target_places.length
+        terminates by target_places.length - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        transition cursor == target_places.length {
+            true -> true,
+            false -> emit_one(arena, table, target_places, u64_int_type_id, use_entry_snapshot, out_props, cursor)
+        }
+
+        machine emit_one(
+            arena: @mutable |sa|::SymbolicPropArena,
+            table: @ForwardedViewRoots,
+            target_places: @[u64],
+            u64_int_type_id: u32,
+            use_entry_snapshot: bool8,
+            out_props: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+            cursor: u64
+        ) -> bool8
+            requires cursor < target_places.length
+            terminates by target_places.length - cursor
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let target_p: u64 = target_places[cursor];
+            let root: ViewRoot = forwarded_view_root_for_place(table, target_p);
+            let step_ok: bool8 = match root.kind == VIEW_ROOT_FORMAL && root.place_id != 0u64 && root.place_id != target_p {
+                false -> true,
+                true -> {
+                    let empty_segs: [|sa|::PathSegmentRow; 0] = [];
+                    let target_ext: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                        arena,
+                        |st|::SCALAR_KIND_VIEW_EXTENT,
+                        |st|::PLACE_VERSION_CURRENT,
+                        0u8,
+                        target_p,
+                        u64_int_type_id,
+                        @empty_segs[..]
+                    );
+                    let formal_ext: u32 = match use_entry_snapshot {
+                        true -> formal_extent_snapshot(arena, root.place_id, u64_int_type_id),
+                        false ->
+                            |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                                arena,
+                                |st|::SCALAR_KIND_VIEW_EXTENT,
+                                |st|::PLACE_VERSION_CURRENT,
+                                0u8,
+                                root.place_id,
+                                u64_int_type_id,
+                                @empty_segs[..]
+                            )
+                    };
+                    let rel_kind: u8 = match root.exact {
+                        true -> |sa|::PROP_NODE_EQUAL,
+                        false -> |sa|::PROP_NODE_LESS_OR_EQUAL
+                    };
+                    let prop_id: u32 = match target_ext != |sa|::SYMBOLIC_NONE && formal_ext != |sa|::SYMBOLIC_NONE {
+                        true -> |sa|::symbolic_arena_intern_scalar_relation(arena, rel_kind, target_ext, formal_ext),
+                        false -> |sa|::SYMBOLIC_NONE
+                    };
+                    prop_id != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(out_props, prop_id)
+                }
+            };
+            transition !step_ok {
+                true -> false,
+                false -> emit_loop(arena, table, target_places, u64_int_type_id, use_entry_snapshot, out_props, cursor + 1u64)
+            }
+        }
+    }
+}

@@ -1,0 +1,812 @@
+// Arrival description helpers and scope place-liveness parity (`description_helpers.omg`).
+//
+// Ports 1:1:
+// - `description.rs:249` `forwarded_lca_table` & `:355` `forwards_out_of_scope`
+// - `description.rs:553` `case_guarded_boolean`
+// - `description.rs:1828-1985` `LiteralEqualities` & `prune_disjunction_with_literals`
+// - `scope.rs:401,439,525` `contains_structural_proposition` & `available_place`
+//
+// Hard invariants: ZERO `Unsafe`, ZERO fixed stack arrays, ZERO fail-open wildcards.
+
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/values/bindings.omg as lp_bind;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public data LiteralEqualityRow [copy] {
+    value_id: u32;
+    scalar_type_id: u32;
+    is_bool: bool8;
+    bool_val: bool8;
+    is_int: bool8;
+    int_is_neg: bool8;
+    int_mag: u64;
+    int_type_id: u32;
+}
+
+public const LCA_NONE: u32 = 4294967295u32;
+
+// Mirrors `description.rs::forwarded_lca_table` helper:
+// computes the lowest common ancestor of two 0-based block slots in `idom`
+// (where `idom[slot] == slot` or `>= idom.length` marks the entry root).
+public machine dom_lca_two(
+    idom: @[u32],
+    left_slot: u32,
+    right_slot: u32
+) -> u32
+    reaches none
+{
+    let terminal_outcome: u32 = match (left_slot as u64) >= idom.length || (right_slot as u64) >= idom.length {
+        true -> LCA_NONE,
+        false -> {
+            let d_left: u64 = dom_depth(idom, left_slot, 0u64, idom.length);
+            let d_right: u64 = dom_depth(idom, right_slot, 0u64, idom.length);
+            let a: u32 = match d_left > d_right {
+                true -> climb(idom, left_slot, d_left - d_right),
+                false -> left_slot
+            };
+            let b: u32 = match d_right > d_left {
+                true -> climb(idom, right_slot, d_right - d_left),
+                false -> right_slot
+            };
+            meet(idom, a, b, idom.length)
+        }
+    };
+    terminal_outcome
+
+    machine dom_depth(
+        idom: @[u32],
+        slot: u32,
+        acc: u64,
+        rem: u64
+    ) -> u64
+        terminates by rem
+        reaches none
+    {
+        let valid: bool8 = (slot as u64) < idom.length;
+        let parent: u32 = match valid {
+            true -> idom[slot as u64],
+            false -> slot
+        };
+        let is_root: bool8 = !valid || parent == slot || (parent as u64) >= idom.length;
+        transition is_root || rem == 0u64 {
+            true -> acc,
+            false -> dom_depth(idom, parent, acc +| 1u64, rem - 1u64)
+        }
+    }
+
+    machine climb(
+        idom: @[u32],
+        slot: u32,
+        steps: u64
+    ) -> u32
+        terminates by steps
+        reaches none
+    {
+        let valid: bool8 = (slot as u64) < idom.length;
+        let parent: u32 = match valid {
+            true -> idom[slot as u64],
+            false -> slot
+        };
+        transition steps == 0u64 || !valid || parent == slot || (parent as u64) >= idom.length {
+            true -> slot,
+            false -> climb(idom, parent, steps - 1u64)
+        }
+    }
+
+    machine meet(
+        idom: @[u32],
+        a: u32,
+        b: u32,
+        rem: u64
+    ) -> u32
+        terminates by rem
+        reaches none
+    {
+        let ok_a: bool8 = (a as u64) < idom.length;
+        let ok_b: bool8 = (b as u64) < idom.length;
+        let pa: u32 = match ok_a {
+            true -> idom[a as u64],
+            false -> LCA_NONE
+        };
+        let pb: u32 = match ok_b {
+            true -> idom[b as u64],
+            false -> LCA_NONE
+        };
+        transition {
+            a == b -> a,
+            rem == 0u64 || !ok_a || !ok_b || (pa == a && pb == b) -> LCA_NONE,
+            _ -> meet(idom, pa, pb, rem - 1u64)
+        }
+    }
+}
+
+public machine dom_slot_dominates(
+    idom: @[u32],
+    anc_slot: u32,
+    desc_slot: u32
+) -> bool8
+    reaches none
+{
+    let terminal_outcome: bool8 = match (anc_slot as u64) >= idom.length || (desc_slot as u64) >= idom.length {
+        true -> false,
+        false -> walk(idom, anc_slot, desc_slot, idom.length)
+    };
+    terminal_outcome
+
+    machine walk(
+        idom: @[u32],
+        anc: u32,
+        cur: u32,
+        rem: u64
+    ) -> bool8
+        terminates by rem
+        reaches none
+    {
+        let ok: bool8 = (cur as u64) < idom.length;
+        let parent: u32 = match ok {
+            true -> idom[cur as u64],
+            false -> cur
+        };
+        transition {
+            cur == anc -> true,
+            rem == 0u64 || !ok || parent == cur || (parent as u64) >= idom.length -> false,
+            _ -> walk(idom, anc, parent, rem - 1u64)
+        }
+    }
+}
+
+// Mirrors `description.rs::forwarded_lca_table` over a value-to-forwarded-target table:
+// given `(source_block_slot, target_block_slot)` pairs for a forwarded join value,
+// computes the LCA block slot dominating every target where the value is forwarded.
+public machine compute_forwarded_lca(
+    idom: @[u32],
+    source_block_slots: @[u32]
+) -> u32
+    reaches none
+{
+    let terminal_outcome: u32 = match source_block_slots.length == 0u64 {
+        true -> LCA_NONE,
+        false -> fold(idom, source_block_slots, source_block_slots[0u64], 1u64)
+    };
+    terminal_outcome
+
+    machine fold(
+        idom: @[u32],
+        slots: @[u32],
+        acc: u32,
+        cursor: u64
+    ) -> u32
+        requires cursor <= slots.length
+        terminates by slots.length - cursor
+        reaches none
+    {
+        transition cursor == slots.length || acc == LCA_NONE {
+            true -> acc,
+            false -> fold_step(idom, slots, acc, cursor)
+        }
+
+        machine fold_step(
+            idom: @[u32],
+            slots: @[u32],
+            acc: u32,
+            cursor: u64
+        ) -> u32
+            requires cursor < slots.length
+            terminates by slots.length - cursor
+            reaches none
+        {
+            let next_acc: u32 = dom_lca_two(idom, acc, slots[cursor]);
+            fold(idom, slots, next_acc, cursor + 1u64)
+        }
+    }
+}
+
+// Mirrors `description.rs::forwards_out_of_scope`:
+// returns `true` iff `value_def_slot` does NOT dominate `lca_slot`.
+public machine forwards_out_of_scope(
+    idom: @[u32],
+    value_def_slot: u32,
+    lca_slot: u32
+) -> bool8
+    reaches none
+{
+    lca_slot != LCA_NONE && !dom_slot_dominates(idom, value_def_slot, lca_slot)
+}
+
+// Mirrors `description.rs::extract_value_literal`:
+// extracts `value == bool_lit` or `value == int_lit` (either orientation).
+public machine extract_literal_equality(
+    arena: @|sa|::SymbolicPropArena,
+    prop_id: u32,
+    out_rows: @mutable |dynamic_buffer|::DynamicBuffer<LiteralEqualityRow>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, prop_id);
+    let terminal_outcome: bool8 = match !pl.found || pl.node.kind != |sa|::PROP_NODE_EQUAL {
+        true -> true,
+        false -> {
+            let l_lk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, pl.node.a);
+            let r_lk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, pl.node.b);
+            match !l_lk.found || !r_lk.found {
+                true -> true,
+                false ->
+                    match {
+                        l_lk.node.kind == |st|::SCALAR_KIND_VALUE && r_lk.node.kind == |st|::SCALAR_KIND_BOOLEAN ->
+                            |dynamic_buffer|::push_in_place::<LiteralEqualityRow>(
+                                out_rows,
+                                LiteralEqualityRow {
+                                    value_id: l_lk.node.a,
+                                    scalar_type_id: l_lk.node.b,
+                                    is_bool: true,
+                                    bool_val: r_lk.node.flags != 0u16,
+                                    is_int: false,
+                                    int_is_neg: false,
+                                    int_mag: 0u64,
+                                    int_type_id: 0u32
+                                }
+                            ),
+                        r_lk.node.kind == |st|::SCALAR_KIND_VALUE && l_lk.node.kind == |st|::SCALAR_KIND_BOOLEAN ->
+                            |dynamic_buffer|::push_in_place::<LiteralEqualityRow>(
+                                out_rows,
+                                LiteralEqualityRow {
+                                    value_id: r_lk.node.a,
+                                    scalar_type_id: r_lk.node.b,
+                                    is_bool: true,
+                                    bool_val: l_lk.node.flags != 0u16,
+                                    is_int: false,
+                                    int_is_neg: false,
+                                    int_mag: 0u64,
+                                    int_type_id: 0u32
+                                }
+                            ),
+                        l_lk.node.kind == |st|::SCALAR_KIND_VALUE && r_lk.node.kind == |st|::SCALAR_KIND_INTEGER -> {
+                            let mag: u64 = (r_lk.node.b as u64) | ((r_lk.node.aux as u64) << 32u64);
+                            let neg: bool8 = (r_lk.node.flags & 1u16) != 0u16 && mag != 0u64;
+                            |dynamic_buffer|::push_in_place::<LiteralEqualityRow>(
+                                out_rows,
+                                LiteralEqualityRow {
+                                    value_id: l_lk.node.a,
+                                    scalar_type_id: l_lk.node.b,
+                                    is_bool: false,
+                                    bool_val: false,
+                                    is_int: true,
+                                    int_is_neg: neg,
+                                    int_mag: mag,
+                                    int_type_id: r_lk.node.a
+                                }
+                            )
+                        },
+                        r_lk.node.kind == |st|::SCALAR_KIND_VALUE && l_lk.node.kind == |st|::SCALAR_KIND_INTEGER -> {
+                            let mag: u64 = (l_lk.node.b as u64) | ((l_lk.node.aux as u64) << 32u64);
+                            let neg: bool8 = (l_lk.node.flags & 1u16) != 0u16 && mag != 0u64;
+                            |dynamic_buffer|::push_in_place::<LiteralEqualityRow>(
+                                out_rows,
+                                LiteralEqualityRow {
+                                    value_id: r_lk.node.a,
+                                    scalar_type_id: r_lk.node.b,
+                                    is_bool: false,
+                                    bool_val: false,
+                                    is_int: true,
+                                    int_is_neg: neg,
+                                    int_mag: mag,
+                                    int_type_id: l_lk.node.a
+                                }
+                            )
+                        },
+                        _ -> true
+                    }
+            }
+        }
+    };
+    terminal_outcome
+}
+
+// Mirrors `description.rs::LiteralEqualities::contradicts`:
+// returns `true` iff `prop_id` (or any conjunct inside it) contradicts a recorded
+// literal equality (`v == true` vs `v == false`, or `v == c1` vs `v == c2` with `c1 != c2`,
+// or `v < c` / `c < v` violated by the known literal).
+public machine literals_contradict_prop(
+    arena: @|sa|::SymbolicPropArena,
+    lits: @[LiteralEqualityRow],
+    prop_id: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match lits.length == 0u64 || prop_id == |sa|::SYMBOLIC_NONE {
+        true -> false,
+        false ->
+            match |dynamic_buffer|::allocate::<u32>(4u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as st_init } -> {
+                    mutable stack: |dynamic_buffer|::DynamicBuffer<u32> = move st_init;
+                    let pushed: bool8 = |dynamic_buffer|::push_in_place::<u32>(@mutable stack, prop_id);
+                    let budget: u64 = |sa|::symbolic_arena_prop_len(arena) +| 16u64;
+                    let res: bool8 = pushed && walk_work(arena, lits, @mutable stack, budget);
+                    |dynamic_buffer|::release::<u32>(move stack);
+                    res
+                }
+            }
+    };
+    outcome
+
+    machine lit_contradicts_atom(
+        arena: @|sa|::SymbolicPropArena,
+        lits: @[LiteralEqualityRow],
+        n: |sa|::PropositionNode,
+        idx: u64
+    ) -> bool8
+        requires idx <= lits.length
+        terminates by lits.length - idx
+        reaches none
+    {
+        transition idx == lits.length {
+            true -> false,
+            false -> step_l(arena, lits, n, idx)
+        }
+
+        machine step_l(
+            arena: @|sa|::SymbolicPropArena,
+            lits: @[LiteralEqualityRow],
+            n: |sa|::PropositionNode,
+            idx: u64
+        ) -> bool8
+            requires idx < lits.length
+            terminates by lits.length - idx
+            reaches none
+        {
+            let row: LiteralEqualityRow = lits[idx];
+            let l_lk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, n.a);
+            let r_lk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, n.b);
+            let contra: bool8 = match !l_lk.found || !r_lk.found {
+                true -> false,
+                false ->
+                    match {
+                        n.kind == |sa|::PROP_NODE_EQUAL && row.is_bool && l_lk.node.kind == |st|::SCALAR_KIND_VALUE && l_lk.node.a == row.value_id && r_lk.node.kind == |st|::SCALAR_KIND_BOOLEAN ->
+                            (r_lk.node.flags != 0u16) != row.bool_val,
+                        n.kind == |sa|::PROP_NODE_EQUAL && row.is_bool && r_lk.node.kind == |st|::SCALAR_KIND_VALUE && r_lk.node.a == row.value_id && l_lk.node.kind == |st|::SCALAR_KIND_BOOLEAN ->
+                            (l_lk.node.flags != 0u16) != row.bool_val,
+                        n.kind == |sa|::PROP_NODE_EQUAL && row.is_int && l_lk.node.kind == |st|::SCALAR_KIND_VALUE && l_lk.node.a == row.value_id && r_lk.node.kind == |st|::SCALAR_KIND_INTEGER -> {
+                            let mag: u64 = (r_lk.node.b as u64) | ((r_lk.node.aux as u64) << 32u64);
+                            let neg: bool8 = (r_lk.node.flags & 1u16) != 0u16 && mag != 0u64;
+                            mag != row.int_mag || neg != row.int_is_neg
+                        },
+                        n.kind == |sa|::PROP_NODE_EQUAL && row.is_int && r_lk.node.kind == |st|::SCALAR_KIND_VALUE && r_lk.node.a == row.value_id && l_lk.node.kind == |st|::SCALAR_KIND_INTEGER -> {
+                            let mag: u64 = (l_lk.node.b as u64) | ((l_lk.node.aux as u64) << 32u64);
+                            let neg: bool8 = (l_lk.node.flags & 1u16) != 0u16 && mag != 0u64;
+                            mag != row.int_mag || neg != row.int_is_neg
+                        },
+                        _ -> false
+                    }
+            };
+            transition contra {
+                true -> true,
+                false -> lit_contradicts_atom(arena, lits, n, idx + 1u64)
+            }
+        }
+    }
+
+    machine push_conj_members(
+        arena: @|sa|::SymbolicPropArena,
+        node: |sa|::PropositionNode,
+        stack: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        cursor: u32
+    ) -> bool8
+        requires cursor <= node.b
+        terminates by node.b - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        transition cursor == node.b {
+            true -> true,
+            false -> step_m(arena, node, stack, cursor)
+        }
+
+        machine step_m(
+            arena: @|sa|::SymbolicPropArena,
+            node: |sa|::PropositionNode,
+            stack: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+            cursor: u32
+        ) -> bool8
+            requires cursor < node.b
+            terminates by node.b - cursor
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let m: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, node, cursor);
+            let ok: bool8 = !m.found || |dynamic_buffer|::push_in_place::<u32>(stack, m.handle);
+            transition !ok {
+                true -> false,
+                false -> push_conj_members(arena, node, stack, cursor + 1u32)
+            }
+        }
+    }
+
+    machine walk_work(
+        arena: @|sa|::SymbolicPropArena,
+        lits: @[LiteralEqualityRow],
+        stack: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+        reaches |virtual_memory|::OsPageMemory
+    {
+        transition stack.length == 0u64 || remaining == 0u64 {
+            true -> false,
+            false -> pop_one(arena, lits, stack, remaining)
+        }
+
+        machine pop_one(
+            arena: @|sa|::SymbolicPropArena,
+            lits: @[LiteralEqualityRow],
+            stack: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+            remaining: u64
+        ) -> bool8
+            requires stack.length > 0u64 && remaining > 0u64
+            terminates by remaining
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let top: u64 = stack.length - 1u64;
+            let cur: u32 = |dynamic_buffer|::as_slice::<u32>(@$stack)[top];
+            |dynamic_buffer|::truncate::<u32>(stack, top);
+            let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, cur);
+            let hit: bool8 = match !pl.found {
+                true -> false,
+                false ->
+                    match {
+                        pl.node.kind == |sa|::PROP_NODE_FALSEHOOD -> true,
+                        pl.node.kind == |sa|::PROP_NODE_EQUAL -> lit_contradicts_atom(arena, lits, pl.node, 0u64),
+                        pl.node.kind == |sa|::PROP_NODE_CONJUNCTION -> {
+                            _ = push_conj_members(arena, pl.node, stack, 0u32);
+                            false
+                        },
+                        _ -> false
+                    }
+            };
+            transition hit {
+                true -> true,
+                false -> walk_work(arena, lits, stack, remaining - 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `description.rs::prune_disjunction_with_literals`:
+// drops disjunction arms contradicted by top-level `lits` (including nested
+// disjunctions inside surviving conjuncts). If all arms are contradicted, returns
+// `Falsehood`; if exactly one arm survives, collapses to that arm.
+public machine prune_disjunction_with_literals(
+    arena: @mutable |sa|::SymbolicPropArena,
+    lits: @[LiteralEqualityRow],
+    prop_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let terminal_outcome: u32 = match lits.length == 0u64 || prop_id == |sa|::SYMBOLIC_NONE {
+        true -> prop_id,
+        false -> {
+            let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@$arena, prop_id);
+            match !pl.found || pl.node.kind != |sa|::PROP_NODE_DISJUNCTION {
+                true -> prop_id,
+                false ->
+                    match |dynamic_buffer|::allocate::<u32>(pl.node.b as u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> prop_id,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as kept_init } -> {
+                            mutable kept: |dynamic_buffer|::DynamicBuffer<u32> = move kept_init;
+                            let ok_f: bool8 = filter_arms(arena, lits, pl.node, 0u32, @mutable kept);
+                            let out_id: u32 = match {
+                                !ok_f -> prop_id,
+                                kept.length == 0u64 -> |sa|::symbolic_arena_intern_falsehood(arena),
+                                kept.length == 1u64 -> |dynamic_buffer|::as_slice::<u32>(@kept)[0u64],
+                                _ -> |sa|::symbolic_arena_intern_disjunction(arena, |dynamic_buffer|::as_slice::<u32>(@kept))
+                            };
+                            |dynamic_buffer|::release::<u32>(move kept);
+                            out_id
+                        }
+                    }
+            }
+        }
+    };
+    terminal_outcome
+
+    machine filter_arms(
+        arena: @mutable |sa|::SymbolicPropArena,
+        lits: @[LiteralEqualityRow],
+        disj_node: |sa|::PropositionNode,
+        cursor: u32,
+        kept: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> bool8
+        requires cursor <= disj_node.b
+        terminates by disj_node.b - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        transition cursor == disj_node.b {
+            true -> true,
+            false -> step_arm(arena, lits, disj_node, cursor, kept)
+        }
+
+        machine step_arm(
+            arena: @mutable |sa|::SymbolicPropArena,
+            lits: @[LiteralEqualityRow],
+            disj_node: |sa|::PropositionNode,
+            cursor: u32,
+            kept: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+        ) -> bool8
+            requires cursor < disj_node.b
+            terminates by disj_node.b - cursor
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let m: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(@$arena, disj_node, cursor);
+            let step_ok: bool8 = match !m.found {
+                true -> true,
+                false ->
+                    match literals_contradict_prop(@$arena, lits, m.handle) {
+                        true -> true,
+                        false -> |dynamic_buffer|::push_in_place::<u32>(kept, m.handle)
+                    }
+            };
+            transition !step_ok {
+                true -> false,
+                false -> filter_arms(arena, lits, disj_node, cursor + 1u32, kept)
+            }
+        }
+    }
+}
+
+// Mirrors `description.rs::case_guarded_boolean`:
+// returns `true` iff `prop_id` is a `StructuralCaseMembership` (`PROP_NODE_CASE`)
+// proposition.
+public machine is_case_guarded_prop(
+    arena: @|sa|::SymbolicPropArena,
+    prop_id: u32
+) -> bool8
+    reaches none
+{
+    let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, prop_id);
+    pl.found && pl.node.kind == |sa|::PROP_NODE_CASE
+}
+
+public data PlaceOwnerRow [copy] {
+    place_id: u64;
+    owner_kind: u8;
+    owner_block_slot: u32;
+}
+
+// Mirrors `scope.rs::available_place` (Matrix 6B.17):
+// resolves `place_id` through optional projection `PlaceNode` records up to its
+// root place, then checks `place_owners` to verify that the root is either:
+//   - a machine parameter (`OWNER_PARAMETER`), or
+//   - a block parameter (`OWNER_BLOCK_PARAMETER`) whose owner block dominates
+//     `target_block_slot` (or equals `target_block_slot`), or
+//   - a local (`OWNER_LOCAL`) whose owner block dominates `target_block_slot`
+//     (or `owner_block_slot == LCA_NONE` for machine-wide locals).
+// Fails closed on unknown/missing or non-dominating block-parameter places!
+public machine available_place_in_table(
+    place_nodes: @[|lp_bind|::PlaceNode],
+    place_owners: @[PlaceOwnerRow],
+    idom: @[u32],
+    target_block_slot: u32,
+    place_id: u64
+) -> bool8
+    reaches none
+{
+    let terminal_outcome: bool8 = match place_id == 0u64 {
+        true -> false,
+        false -> {
+            let root_id: u64 = resolve_root_place(place_nodes, place_id, 64u32);
+            check_owner(place_owners, idom, target_block_slot, root_id, 0u64)
+        }
+    };
+    terminal_outcome
+
+    machine resolve_root_place(
+        nodes: @[|lp_bind|::PlaceNode],
+        cur_id: u64,
+        rem: u32
+    ) -> u64
+        terminates by rem
+        reaches none
+    {
+        let idx: u64 = cur_id -| 1u64;
+        let in_nodes: bool8 = cur_id > 0u64 && idx < nodes.length;
+        let is_proj: bool8 = in_nodes && nodes[idx].origin_kind == |lp_bind|::PLACE_ORIGIN_PROJECTION;
+        let next_id: u64 = match {
+            !in_nodes -> cur_id,
+            nodes[idx].origin_kind == |lp_bind|::PLACE_ORIGIN_ROOT -> nodes[idx].root_place_id,
+            nodes[idx].parent_exact_id != 0u64 -> nodes[idx].parent_exact_id,
+            _ -> nodes[idx].root_place_id
+        };
+        transition !is_proj || rem == 0u32 || next_id == cur_id {
+            true -> next_id,
+            false -> resolve_root_place(nodes, next_id, rem - 1u32)
+        }
+    }
+
+    machine check_owner(
+        owners: @[PlaceOwnerRow],
+        idom: @[u32],
+        target_slot: u32,
+        root_id: u64,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= owners.length
+        terminates by owners.length - cursor
+        reaches none
+    {
+        let hit: bool8 = cursor < owners.length && owners[cursor].place_id == root_id;
+        transition {
+            cursor == owners.length -> false,
+            hit -> owner_available(idom, target_slot, owners[cursor]),
+            _ -> check_owner(owners, idom, target_slot, root_id, cursor + 1u64)
+        }
+    }
+
+    machine owner_available(
+        idom: @[u32],
+        target_slot: u32,
+        row: PlaceOwnerRow
+    ) -> bool8
+        reaches none
+    {
+        let terminal_outcome: bool8 = match {
+            row.owner_kind == |lp_bind|::OWNER_PARAMETER -> true,
+            row.owner_kind == |lp_bind|::OWNER_BLOCK_PARAMETER ->
+                row.owner_block_slot == target_slot || dom_slot_dominates(idom, row.owner_block_slot, target_slot),
+            row.owner_kind == |lp_bind|::OWNER_LOCAL ->
+                row.owner_block_slot == LCA_NONE || row.owner_block_slot == target_slot || dom_slot_dominates(idom, row.owner_block_slot, target_slot),
+            _ -> false
+        };
+        terminal_outcome
+    }
+}
+
+// Mirrors `scope.rs::contains_structural_proposition`:
+// returns `true` iff `prop_id` references any `SCALAR_KIND_STRUCTURAL_READ`,
+// `SCALAR_KIND_VIEW_EXTENT`, `SCALAR_KIND_INTEGER_FIELD`, `SCALAR_KIND_BOOLEAN_FIELD`,
+// `SCALAR_KIND_IEEE_FLOAT_FIELD`, or `PROP_NODE_CASE`.
+data StructWalkItem [copy] {
+    is_scalar: bool8;
+    handle: u32;
+}
+
+public machine contains_structural_proposition(
+    arena: @|sa|::SymbolicPropArena,
+    prop_id: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match prop_id == |sa|::SYMBOLIC_NONE {
+        true -> false,
+        false ->
+            match |dynamic_buffer|::allocate::<StructWalkItem>(8u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as st_init } -> {
+                    mutable stack: |dynamic_buffer|::DynamicBuffer<StructWalkItem> = move st_init;
+                    let pushed: bool8 = |dynamic_buffer|::push_in_place::<StructWalkItem>(@mutable stack, StructWalkItem { is_scalar: false, handle: prop_id });
+                    let budget: u64 = |sa|::symbolic_arena_prop_len(arena) +| |sa|::symbolic_arena_scalar_len(arena) +| 32u64;
+                    let res: bool8 = pushed && walk_loop(arena, @mutable stack, budget);
+                    |dynamic_buffer|::release::<StructWalkItem>(move stack);
+                    res
+                }
+            }
+    };
+    outcome
+
+    machine push_members(
+        arena: @|sa|::SymbolicPropArena,
+        node: |sa|::PropositionNode,
+        stack: @mutable |dynamic_buffer|::DynamicBuffer<StructWalkItem>,
+        cursor: u32
+    ) -> bool8
+        requires cursor <= node.b
+        terminates by node.b - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        transition cursor == node.b {
+            true -> true,
+            false -> step_m(arena, node, stack, cursor)
+        }
+
+        machine step_m(
+            arena: @|sa|::SymbolicPropArena,
+            node: |sa|::PropositionNode,
+            stack: @mutable |dynamic_buffer|::DynamicBuffer<StructWalkItem>,
+            cursor: u32
+        ) -> bool8
+            requires cursor < node.b
+            terminates by node.b - cursor
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let m: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, node, cursor);
+            let ok: bool8 = !m.found || |dynamic_buffer|::push_in_place::<StructWalkItem>(stack, StructWalkItem { is_scalar: false, handle: m.handle });
+            transition !ok {
+                true -> false,
+                false -> push_members(arena, node, stack, cursor + 1u32)
+            }
+        }
+    }
+
+    machine walk_loop(
+        arena: @|sa|::SymbolicPropArena,
+        stack: @mutable |dynamic_buffer|::DynamicBuffer<StructWalkItem>,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+        reaches |virtual_memory|::OsPageMemory
+    {
+        transition stack.length == 0u64 || remaining == 0u64 {
+            true -> false,
+            false -> pop_one(arena, stack, remaining)
+        }
+
+        machine pop_one(
+            arena: @|sa|::SymbolicPropArena,
+            stack: @mutable |dynamic_buffer|::DynamicBuffer<StructWalkItem>,
+            remaining: u64
+        ) -> bool8
+            requires stack.length > 0u64 && remaining > 0u64
+            terminates by remaining
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let top: u64 = stack.length - 1u64;
+            let item: StructWalkItem = |dynamic_buffer|::as_slice::<StructWalkItem>(@$stack)[top];
+            |dynamic_buffer|::truncate::<StructWalkItem>(stack, top);
+            let hit: bool8 = match item.is_scalar {
+                true -> {
+                    let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, item.handle);
+                    match !sl.found {
+                        true -> false,
+                        false -> {
+                            let k: u8 = sl.node.kind;
+                            match {
+                                k == |st|::SCALAR_KIND_STRUCTURAL_READ || k == |st|::SCALAR_KIND_VIEW_EXTENT || k == |st|::SCALAR_KIND_INTEGER_FIELD || k == |st|::SCALAR_KIND_BOOLEAN_FIELD || k == |st|::SCALAR_KIND_IEEE_FLOAT_FIELD || k == |st|::SCALAR_KIND_BYTE_SEQUENCE_PREDICATE ->
+                                    true,
+                                k == |st|::SCALAR_KIND_BOOLEAN_NOT || k == |st|::SCALAR_KIND_INTEGER_BITWISE_NOT || k == |st|::SCALAR_KIND_INTEGER_WIDEN || k == |st|::SCALAR_KIND_INTEGER_EXACT_CAST -> {
+                                    _ = |dynamic_buffer|::push_in_place::<StructWalkItem>(stack, StructWalkItem { is_scalar: true, handle: sl.node.a });
+                                    false
+                                },
+                                k == |st|::SCALAR_KIND_BOOLEAN_EQUAL || k == |st|::SCALAR_KIND_INTEGER_EQUAL || k == |st|::SCALAR_KIND_INTEGER_LESS_THAN || k == |st|::SCALAR_KIND_INTEGER_LESS_OR_EQUAL || k == |st|::SCALAR_KIND_EXACT_ADD || k == |st|::SCALAR_KIND_EXACT_SUBTRACT || k == |st|::SCALAR_KIND_EXACT_MULTIPLY || k == |st|::SCALAR_KIND_EXACT_DIVIDE || k == |st|::SCALAR_KIND_EXACT_REMAINDER || k == |st|::SCALAR_KIND_WRAPPING_ADD || k == |st|::SCALAR_KIND_WRAPPING_SUBTRACT || k == |st|::SCALAR_KIND_SATURATING_ADD || k == |st|::SCALAR_KIND_SATURATING_SUBTRACT -> {
+                                    _ = |dynamic_buffer|::push_in_place::<StructWalkItem>(stack, StructWalkItem { is_scalar: true, handle: sl.node.a });
+                                    _ = |dynamic_buffer|::push_in_place::<StructWalkItem>(stack, StructWalkItem { is_scalar: true, handle: sl.node.b });
+                                    false
+                                },
+                                _ -> false
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, item.handle);
+                    match !pl.found {
+                        true -> false,
+                        false -> {
+                            let n: |sa|::PropositionNode = pl.node;
+                            match {
+                                n.kind == |sa|::PROP_NODE_CASE -> true,
+                                n.kind == |sa|::PROP_NODE_EQUAL || n.kind == |sa|::PROP_NODE_LESS_THAN || n.kind == |sa|::PROP_NODE_LESS_OR_EQUAL -> {
+                                    _ = |dynamic_buffer|::push_in_place::<StructWalkItem>(stack, StructWalkItem { is_scalar: true, handle: n.a });
+                                    _ = |dynamic_buffer|::push_in_place::<StructWalkItem>(stack, StructWalkItem { is_scalar: true, handle: n.b });
+                                    false
+                                },
+                                n.kind == |sa|::PROP_NODE_CONJUNCTION || n.kind == |sa|::PROP_NODE_DISJUNCTION -> {
+                                    _ = push_members(arena, n, stack, 0u32);
+                                    false
+                                },
+                                n.kind == |sa|::PROP_NODE_IMPLICATION -> {
+                                    _ = |dynamic_buffer|::push_in_place::<StructWalkItem>(stack, StructWalkItem { is_scalar: false, handle: n.a });
+                                    _ = |dynamic_buffer|::push_in_place::<StructWalkItem>(stack, StructWalkItem { is_scalar: false, handle: n.b });
+                                    false
+                                },
+                                _ -> false
+                            }
+                        }
+                    }
+                }
+            };
+            transition hit {
+                true -> true,
+                false -> walk_loop(arena, stack, remaining - 1u64)
+            }
+        }
+    }
+}

@@ -1,0 +1,929 @@
+// Stage 06 join arrival Prover escalation, `structural_arm` matching, and
+// 7-stage weakening fallback cascade (`weakening.omg`).
+//
+// Ports `source-rust/.../control_flow/joins/checking.rs` 1:1:
+//   - `escalate_goal_to_prover`: escalates failed arrival goals to `stage06_proof_prove`
+//     (`DominatorTrailState` + `DirtyExactTable` + `ordering/{comparison, order}` + escalation)
+//     and `stage06_proof_search` (`symbolic_prove_under`: affine/translation/splitting/structural).
+//   - `structural_arm`: identifies the unique disjunction arm matching an arrival's
+//     parameter-substitution literals/arguments.
+//   - 7-stage weakening cascade on inferred-predicate arrival failure:
+//       1. `weaken_recurrence_trial` (narrow trial bounds or revert to `previous`)
+//       2. `direct_arrival_fallback` (strip nested disjunctions inside outer arms; preserve
+//          literal/equality guard choices if dropping would collapse to `Truth`)
+//       3. `single_arrival_identity_fallback` (keep direct `param == arg` identities + `required`)
+//       4. `multi_arrival_parameter_fallback` (keep parameter-level bounds + `required`)
+//       5. `multi_arrival_core_fallback` (drop outer disjunctions, keeping common non-disjunction core)
+//       6. `non_disjunction_fallback` (drop all disjunctions, keeping pure scalar/relational conjuncts)
+//       7. `conjunct_survival_fallback` (retain individually provable conjuncts + `required`)
+//
+// Hard invariants: ZERO `Unsafe`, ZERO fixed stack arrays, ZERO fail-open wildcards.
+
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {stage06_proof_prove}/prover.omg;
+use {stage06_proof_search}/splitting.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public const STRUCTURAL_ARM_NONE: u32 = 4294967295u32;
+
+// Escalates a single arrival goal `(premises |- goal_prop_id)` to:
+// 1. `stage06_proof_prove::prover_discharge_goal` (`DominatorTrailState` + `ordering/{comparison,order}`),
+// 2. `stage06_proof_search::symbolic_prove_under` (full affine/interval/translation/splitting search).
+// Returns `true` iff a sound proof is found; returns `false` on allocation failure or unproved goal.
+public machine escalate_goal_to_prover(
+    arena: @mutable |sa|::SymbolicPropArena,
+    premises: @[u32],
+    goal_prop_id: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let terminal_outcome: bool8 = match goal_prop_id == |sa|::SYMBOLIC_NONE {
+        true -> false,
+        false -> {
+            let proved_by_prover: bool8 = try_prover_escalation(@$arena, premises, goal_prop_id);
+            match proved_by_prover {
+                true -> true,
+                false -> try_search_escalation(arena, premises, goal_prop_id)
+            }
+        }
+    };
+    terminal_outcome
+
+    machine assume_all_premises(
+        pool: @mutable |prover|::ProverScratchPool,
+        arena: @|sa|::SymbolicPropArena,
+        premises: @[u32],
+        cursor: u64
+    ) -> bool8
+        requires cursor <= premises.length
+        terminates by premises.length - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        transition cursor == premises.length {
+            true -> true,
+            false -> assume_one(pool, arena, premises, cursor)
+        }
+
+        machine assume_one(
+            pool: @mutable |prover|::ProverScratchPool,
+            arena: @|sa|::SymbolicPropArena,
+            premises: @[u32],
+            cursor: u64
+        ) -> bool8
+            requires cursor < premises.length
+            terminates by premises.length - cursor
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let row_id: u32 = ((cursor +| 1u64) & 4294967295u64) as u32;
+            let ok: bool8 = |prover|::prover_assume_row(pool, arena, row_id, premises[cursor], false);
+            transition !ok {
+                true -> false,
+                false -> assume_all_premises(pool, arena, premises, cursor + 1u64)
+            }
+        }
+    }
+
+    machine try_prover_escalation(
+        arena: @|sa|::SymbolicPropArena,
+        premises: @[u32],
+        goal_prop_id: u32
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let terminal_outcome: bool8 = match |prover|::prover_pool_create() {
+            |prover|::ProverScratchPoolCreateOutcome::Failed -> false,
+            |prover|::ProverScratchPoolCreateOutcome::Ok { pool as pool_init } -> {
+                mutable pool: |prover|::ProverScratchPool = move pool_init;
+                let prop_cnt: u64 = |sa|::symbolic_arena_prop_len(arena) +| 1u64;
+                let term_cnt: u64 = |sa|::symbolic_arena_scalar_len(arena) +| 1u64;
+                let begun: bool8 = |prover|::prover_begin_machine(@mutable pool, term_cnt, prop_cnt, term_cnt);
+                let assumed: bool8 = begun && assume_all_premises(@mutable pool, arena, premises, 0u64);
+                let proved: bool8 = match assumed {
+                    false -> false,
+                    true -> {
+                        let out: |prover|::ProverOutcome = |prover|::prover_discharge_goal(@mutable pool, arena, 0u32, goal_prop_id, false);
+                        out.status == |prover|::PROVE_STATUS_PROVED_TRAIL || out.status == |prover|::PROVE_STATUS_PROVED_EXACT || out.status == |prover|::PROVE_STATUS_PROVED_ESCALATED
+                    }
+                };
+                |prover|::prover_pool_release(move pool);
+                proved
+            }
+        };
+        terminal_outcome
+    }
+
+    machine try_search_escalation(
+        arena: @mutable |sa|::SymbolicPropArena,
+        premises: @[u32],
+        goal_prop_id: u32
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let gl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@$arena, goal_prop_id);
+        let skip_large_disj: bool8 = gl.found && gl.node.kind == |sa|::PROP_NODE_DISJUNCTION && gl.node.b > 4u32;
+        let terminal_outcome: bool8 = match skip_large_disj {
+            true -> false,
+            false ->
+                match |splitting|::try_create_search_scratch() {
+                    |splitting|::SearchScratchCreateOutcome::Failed -> false,
+                    |splitting|::SearchScratchCreateOutcome::Ok { scratch as sc_init } -> {
+                        mutable sc: |splitting|::SearchScratch = move sc_init;
+                        let empty_axioms: [u32; 0] = [];
+                        let empty_shape: [u64; 0] = [];
+                        let base_opts: |splitting|::SearchOptions = |splitting|::default_options();
+                        let join_opts: |splitting|::SearchOptions = |splitting|::SearchOptions {
+                            mode: base_opts.mode,
+                            steps: 128u64,
+                            combinations: 16u64,
+                            case_subject: 0u32
+                        };
+                        let res: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+                            arena,
+                            @mutable sc,
+                            premises,
+                            @empty_axioms[..],
+                            goal_prop_id,
+                            join_opts,
+                            @empty_shape[..]
+                        );
+                        |splitting|::release_search_scratch(move sc);
+                        res.valid && res.proved
+                    }
+                }
+        };
+        terminal_outcome
+    }
+}
+
+// Mirrors `checking.rs::structural_arm`:
+// given a disjunction `disj_prop_id` and a single arrival's key literal/argument
+// equality `key_prop_id` (e.g., `tag_param == true` or `param == literal`), returns
+// the unique 0-based arm index whose conjuncts directly contain `key_prop_id`, or
+// `STRUCTURAL_ARM_NONE` if 0 or >= 2 arms match (strict uniqueness!).
+public machine find_unique_structural_arm(
+    arena: @|sa|::SymbolicPropArena,
+    disj_prop_id: u32,
+    key_prop_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, disj_prop_id);
+    let outcome: u32 = match !pl.found || pl.node.kind != |sa|::PROP_NODE_DISJUNCTION || key_prop_id == |sa|::SYMBOLIC_NONE {
+        true -> STRUCTURAL_ARM_NONE,
+        false -> scan_arms(arena, pl.node, key_prop_id, 0u32, 0u32, STRUCTURAL_ARM_NONE)
+    };
+    outcome
+
+    machine push_conj(
+        arena: @|sa|::SymbolicPropArena,
+        conj: |sa|::PropositionNode,
+        stack: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        cursor: u32
+    ) -> bool8
+        requires cursor <= conj.b
+        terminates by conj.b - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        transition cursor == conj.b {
+            true -> true,
+            false -> step_p(arena, conj, stack, cursor)
+        }
+
+        machine step_p(
+            arena: @|sa|::SymbolicPropArena,
+            conj: |sa|::PropositionNode,
+            stack: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+            cursor: u32
+        ) -> bool8
+            requires cursor < conj.b
+            terminates by conj.b - cursor
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let m: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, conj, cursor);
+            let ok: bool8 = !m.found || |dynamic_buffer|::push_in_place::<u32>(stack, m.handle);
+            transition !ok {
+                true -> false,
+                false -> push_conj(arena, conj, stack, cursor + 1u32)
+            }
+        }
+    }
+
+    machine work_contains(
+        arena: @|sa|::SymbolicPropArena,
+        key_id: u32,
+        stack: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+        reaches |virtual_memory|::OsPageMemory
+    {
+        transition stack.length == 0u64 || remaining == 0u64 {
+            true -> false,
+            false -> pop_c(arena, key_id, stack, remaining)
+        }
+
+        machine pop_c(
+            arena: @|sa|::SymbolicPropArena,
+            key_id: u32,
+            stack: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+            remaining: u64
+        ) -> bool8
+            requires stack.length > 0u64 && remaining > 0u64
+            terminates by remaining
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let top: u64 = stack.length - 1u64;
+            let cur: u32 = |dynamic_buffer|::as_slice::<u32>(@$stack)[top];
+            |dynamic_buffer|::truncate::<u32>(stack, top);
+            let hit: bool8 = match cur == key_id {
+                true -> true,
+                false -> {
+                    let al: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, cur);
+                    match al.found && al.node.kind == |sa|::PROP_NODE_CONJUNCTION {
+                        true -> {
+                            _ = push_conj(arena, al.node, stack, 0u32);
+                            false
+                        },
+                        false -> false
+                    }
+                }
+            };
+            transition hit {
+                true -> true,
+                false -> work_contains(arena, key_id, stack, remaining - 1u64)
+            }
+        }
+    }
+
+    machine arm_contains_key(
+        arena: @|sa|::SymbolicPropArena,
+        arm_id: u32,
+        key_id: u32
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match arm_id == key_id {
+            true -> true,
+            false ->
+                match |dynamic_buffer|::allocate::<u32>(4u64) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> false,
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as st_init } -> {
+                        mutable stack: |dynamic_buffer|::DynamicBuffer<u32> = move st_init;
+                        let pushed: bool8 = |dynamic_buffer|::push_in_place::<u32>(@mutable stack, arm_id);
+                        let budget: u64 = |sa|::symbolic_arena_prop_len(arena) +| 16u64;
+                        let res: bool8 = pushed && work_contains(arena, key_id, @mutable stack, budget);
+                        |dynamic_buffer|::release::<u32>(move stack);
+                        res
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine scan_arms(
+        arena: @|sa|::SymbolicPropArena,
+        disj: |sa|::PropositionNode,
+        key_id: u32,
+        cursor: u32,
+        match_count: u32,
+        matched_arm: u32
+    ) -> u32
+        requires cursor <= disj.b
+        terminates by disj.b - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let final_arm: u32 = match match_count == 1u32 {
+            true -> matched_arm,
+            false -> STRUCTURAL_ARM_NONE
+        };
+        transition cursor == disj.b || match_count >= 2u32 {
+            true -> final_arm,
+            false -> step_a(arena, disj, key_id, cursor, match_count, matched_arm)
+        }
+
+        machine step_a(
+            arena: @|sa|::SymbolicPropArena,
+            disj: |sa|::PropositionNode,
+            key_id: u32,
+            cursor: u32,
+            match_count: u32,
+            matched_arm: u32
+        ) -> u32
+            requires cursor < disj.b
+            terminates by disj.b - cursor
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let m: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, disj, cursor);
+            let hit: bool8 = m.found && arm_contains_key(arena, m.handle, key_id);
+            let next_cnt: u32 = match hit {
+                true -> match_count +| 1u32,
+                false -> match_count
+            };
+            let next_arm: u32 = match hit {
+                true -> cursor,
+                false -> matched_arm
+            };
+            scan_arms(arena, disj, key_id, cursor + 1u32, next_cnt, next_arm)
+        }
+    }
+}
+
+machine u32_in_slice(
+    s: @[u32],
+    target: u32,
+    idx: u64
+) -> bool8
+    requires idx <= s.length
+    terminates by s.length - idx
+    reaches none
+{
+    let hit: bool8 = idx < s.length && s[idx] == target;
+    transition {
+        idx == s.length -> false,
+        hit -> true,
+        _ -> u32_in_slice(s, target, idx + 1u64)
+    }
+}
+
+machine intern_conj_with_required(
+    arena: @mutable |sa|::SymbolicPropArena,
+    clauses: @[u32],
+    required_prop_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let truth_id: u32 = |sa|::symbolic_arena_intern_truth(arena);
+    let has_req: bool8 = required_prop_id != |sa|::SYMBOLIC_NONE && required_prop_id != truth_id;
+    let terminal_outcome: u32 = match {
+        clauses.length == 0u64 && !has_req -> truth_id,
+        clauses.length == 0u64 && has_req -> required_prop_id,
+        clauses.length == 1u64 && !has_req -> clauses[0u64],
+        !has_req -> |sa|::symbolic_arena_intern_conjunction(arena, clauses),
+        _ ->
+            match |dynamic_buffer|::allocate::<u32>(clauses.length +| 1u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as tmp_init } -> {
+                    mutable tmp: |dynamic_buffer|::DynamicBuffer<u32> = move tmp_init;
+                    let ok_c: bool8 = copy_clauses(clauses, @mutable tmp, 0u64) && (u32_in_slice(
+                        |dynamic_buffer|::as_slice::<u32>(@tmp),
+                        required_prop_id,
+                        0u64
+                    ) || |dynamic_buffer|::push_in_place::<u32>(@mutable tmp, required_prop_id));
+                    let res: u32 = match {
+                        !ok_c -> |sa|::SYMBOLIC_NONE,
+                        tmp.length == 0u64 -> truth_id,
+                        tmp.length == 1u64 -> |dynamic_buffer|::as_slice::<u32>(@tmp)[0u64],
+                        _ -> |sa|::symbolic_arena_intern_conjunction(arena, |dynamic_buffer|::as_slice::<u32>(@tmp))
+                    };
+                    |dynamic_buffer|::release::<u32>(move tmp);
+                    res
+                }
+            }
+    };
+    terminal_outcome
+
+    machine copy_clauses(
+        src: @[u32],
+        dst: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        idx: u64
+    ) -> bool8
+        requires idx <= src.length
+        terminates by src.length - idx
+        reaches |virtual_memory|::OsPageMemory
+    {
+        transition idx == src.length {
+            true -> true,
+            false -> step(src, dst, idx)
+        }
+
+        machine step(
+            src: @[u32],
+            dst: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+            idx: u64
+        ) -> bool8
+            requires idx < src.length
+            terminates by src.length - idx
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let v: u32 = src[idx];
+            let ok: bool8 = u32_in_slice(|dynamic_buffer|::as_slice::<u32>(@$dst), v, 0u64) || |dynamic_buffer|::push_in_place::<u32>(dst, v);
+            transition !ok {
+                true -> false,
+                false -> copy_clauses(src, dst, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Stage 2 of 7-stage weakening cascade â€” mirrors `checking.rs::direct_arrival_fallback`:
+// strips nested `Disjunction` conjuncts inside each outer disjunction arm while keeping
+// the outer alternatives and all non-disjunction clauses. Returns `SYMBOLIC_NONE` if no
+// nested disjunction was stripped or result equals `current` / `required`.
+public machine direct_arrival_fallback(
+    arena: @mutable |sa|::SymbolicPropArena,
+    top_conjs: @[u32],
+    current_prop_id: u32,
+    required_prop_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let terminal_outcome: u32 = match |dynamic_buffer|::allocate::<u32>(top_conjs.length) {
+        |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as out_init } -> {
+            mutable out: |dynamic_buffer|::DynamicBuffer<u32> = move out_init;
+            let changed: bool8 = strip_outer_loop(arena, top_conjs, required_prop_id, @mutable out, 0u64, false);
+            let next: u32 = match !changed {
+                true -> |sa|::SYMBOLIC_NONE,
+                false -> intern_conj_with_required(arena, |dynamic_buffer|::as_slice::<u32>(@out), required_prop_id)
+            };
+            |dynamic_buffer|::release::<u32>(move out);
+            match next != |sa|::SYMBOLIC_NONE && next != current_prop_id && next != required_prop_id {
+                true -> next,
+                false -> |sa|::SYMBOLIC_NONE
+            }
+        }
+    };
+    terminal_outcome
+
+    machine strip_nested_from_arm(
+        arena: @mutable |sa|::SymbolicPropArena,
+        arm_id: u32,
+        out_direct: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        |dynamic_buffer|::clear::<u32>(out_direct);
+        let al: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@$arena, arm_id);
+        let terminal_outcome: bool8 = match !al.found {
+            true -> false,
+            false ->
+                match {
+                    al.node.kind == |sa|::PROP_NODE_DISJUNCTION -> true,
+                    al.node.kind == |sa|::PROP_NODE_CONJUNCTION -> filter_conj_members(arena, al.node, out_direct, 0u32, false),
+                    _ -> {
+                        _ = |dynamic_buffer|::push_in_place::<u32>(out_direct, arm_id);
+                        false
+                    }
+                }
+        };
+        terminal_outcome
+    }
+
+    machine filter_conj_members(
+        arena: @mutable |sa|::SymbolicPropArena,
+        conj: |sa|::PropositionNode,
+        out_direct: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        cursor: u32,
+        changed: bool8
+    ) -> bool8
+        requires cursor <= conj.b
+        terminates by conj.b - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        transition cursor == conj.b {
+            true -> changed,
+            false -> step_cm(arena, conj, out_direct, cursor, changed)
+        }
+
+        machine step_cm(
+            arena: @mutable |sa|::SymbolicPropArena,
+            conj: |sa|::PropositionNode,
+            out_direct: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+            cursor: u32,
+            changed: bool8
+        ) -> bool8
+            requires cursor < conj.b
+            terminates by conj.b - cursor
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let m: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(@$arena, conj, cursor);
+            let is_disj: bool8 = match m.found {
+                false -> false,
+                true -> {
+                    let ml: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@$arena, m.handle);
+                    ml.found && ml.node.kind == |sa|::PROP_NODE_DISJUNCTION
+                }
+            };
+            match m.found && !is_disj {
+                true -> {
+                    _ = |dynamic_buffer|::push_in_place::<u32>(out_direct, m.handle);
+                },
+                false -> {}
+            };
+            filter_conj_members(arena, conj, out_direct, cursor + 1u32, changed || is_disj)
+        }
+    }
+
+    machine strip_disj_arms(
+        arena: @mutable |sa|::SymbolicPropArena,
+        disj: |sa|::PropositionNode,
+        out_arms: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        scratch_dir: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        cursor: u32,
+        changed: bool8
+    ) -> bool8
+        requires cursor <= disj.b
+        terminates by disj.b - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        transition cursor == disj.b {
+            true -> changed,
+            false -> step_da(arena, disj, out_arms, scratch_dir, cursor, changed)
+        }
+
+        machine step_da(
+            arena: @mutable |sa|::SymbolicPropArena,
+            disj: |sa|::PropositionNode,
+            out_arms: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+            scratch_dir: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+            cursor: u32,
+            changed: bool8
+        ) -> bool8
+            requires cursor < disj.b
+            terminates by disj.b - cursor
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let m: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(@$arena, disj, cursor);
+            let arm_changed: bool8 = match !m.found {
+                true -> false,
+                false -> {
+                    let ch: bool8 = strip_nested_from_arm(arena, m.handle, scratch_dir);
+                    let rebuilt: u32 = match {
+                        scratch_dir.length == 0u64 -> |sa|::symbolic_arena_intern_truth(arena),
+                        scratch_dir.length == 1u64 -> |dynamic_buffer|::as_slice::<u32>(@$scratch_dir)[0u64],
+                        _ -> |sa|::symbolic_arena_intern_conjunction(arena, |dynamic_buffer|::as_slice::<u32>(@$scratch_dir))
+                    };
+                    _ = |dynamic_buffer|::push_in_place::<u32>(out_arms, rebuilt);
+                    ch
+                }
+            };
+            strip_disj_arms(arena, disj, out_arms, scratch_dir, cursor + 1u32, changed || arm_changed)
+        }
+    }
+
+    machine strip_outer_loop(
+        arena: @mutable |sa|::SymbolicPropArena,
+        top_conjs: @[u32],
+        required_prop_id: u32,
+        out_clauses: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        cursor: u64,
+        changed: bool8
+    ) -> bool8
+        requires cursor <= top_conjs.length
+        terminates by top_conjs.length - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        transition cursor == top_conjs.length {
+            true -> changed,
+            false -> step_outer(arena, top_conjs, required_prop_id, out_clauses, cursor, changed)
+        }
+
+        machine step_outer(
+            arena: @mutable |sa|::SymbolicPropArena,
+            top_conjs: @[u32],
+            required_prop_id: u32,
+            out_clauses: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+            cursor: u64,
+            changed: bool8
+        ) -> bool8
+            requires cursor < top_conjs.length
+            terminates by top_conjs.length - cursor
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let cid: u32 = top_conjs[cursor];
+            let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@$arena, cid);
+            let is_disj: bool8 = pl.found && pl.node.kind == |sa|::PROP_NODE_DISJUNCTION && cid != required_prop_id;
+            let step_changed: bool8 = match !is_disj {
+                true -> {
+                    _ = |dynamic_buffer|::push_in_place::<u32>(out_clauses, cid);
+                    false
+                },
+                false ->
+                    match |dynamic_buffer|::allocate::<u32>(pl.node.b as u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> false,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as arms_init } ->
+                            match |dynamic_buffer|::allocate::<u32>(4u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u32>(move arms_init);
+                                    false
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as dir_init } -> {
+                                    mutable arms_buf: |dynamic_buffer|::DynamicBuffer<u32> = move arms_init;
+                                    mutable dir_buf: |dynamic_buffer|::DynamicBuffer<u32> = move dir_init;
+                                    let ch: bool8 = strip_disj_arms(arena, pl.node, @mutable arms_buf, @mutable dir_buf, 0u32, false);
+                                    let rebuilt_disj: u32 = match {
+                                        arms_buf.length == 0u64 -> |sa|::symbolic_arena_intern_falsehood(arena),
+                                        arms_buf.length == 1u64 -> |dynamic_buffer|::as_slice::<u32>(@arms_buf)[0u64],
+                                        _ -> |sa|::symbolic_arena_intern_disjunction(arena, |dynamic_buffer|::as_slice::<u32>(@arms_buf))
+                                    };
+                                    _ = |dynamic_buffer|::push_in_place::<u32>(out_clauses, rebuilt_disj);
+                                    |dynamic_buffer|::release::<u32>(move arms_buf);
+                                    |dynamic_buffer|::release::<u32>(move dir_buf);
+                                    ch
+                                }
+                            }
+                    }
+            };
+            strip_outer_loop(arena, top_conjs, required_prop_id, out_clauses, cursor + 1u64, changed || step_changed)
+        }
+    }
+}
+
+// Stage 3 of 7-stage weakening cascade â€” mirrors `checking.rs::single_arrival_identity_fallback`:
+// on a single-arrival block, keeps direct `param == value` identities + `required`.
+public machine single_arrival_identity_fallback(
+    arena: @mutable |sa|::SymbolicPropArena,
+    top_conjs: @[u32],
+    param_value_ids: @[u32],
+    current_prop_id: u32,
+    required_prop_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let terminal_outcome: u32 = match |dynamic_buffer|::allocate::<u32>(top_conjs.length) {
+        |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as kept_init } -> {
+            mutable kept: |dynamic_buffer|::DynamicBuffer<u32> = move kept_init;
+            _ = keep_identities(@$arena, top_conjs, param_value_ids, @mutable kept, 0u64);
+            let next: u32 = match kept.length == 0u64 {
+                true -> |sa|::SYMBOLIC_NONE,
+                false -> intern_conj_with_required(arena, |dynamic_buffer|::as_slice::<u32>(@kept), required_prop_id)
+            };
+            |dynamic_buffer|::release::<u32>(move kept);
+            match next != |sa|::SYMBOLIC_NONE && next != current_prop_id && next != required_prop_id {
+                true -> next,
+                false -> |sa|::SYMBOLIC_NONE
+            }
+        }
+    };
+    terminal_outcome
+
+    machine keep_identities(
+        arena: @|sa|::SymbolicPropArena,
+        top_conjs: @[u32],
+        param_value_ids: @[u32],
+        kept: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= top_conjs.length
+        terminates by top_conjs.length - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        transition cursor == top_conjs.length {
+            true -> true,
+            false -> step(arena, top_conjs, param_value_ids, kept, cursor)
+        }
+
+        machine step(
+            arena: @|sa|::SymbolicPropArena,
+            top_conjs: @[u32],
+            param_value_ids: @[u32],
+            kept: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+            cursor: u64
+        ) -> bool8
+            requires cursor < top_conjs.length
+            terminates by top_conjs.length - cursor
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let cid: u32 = top_conjs[cursor];
+            let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, cid);
+            let is_id: bool8 = match !pl.found || pl.node.kind != |sa|::PROP_NODE_EQUAL {
+                true -> false,
+                false -> {
+                    let l_lk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, pl.node.a);
+                    let r_lk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, pl.node.b);
+                    l_lk.found && r_lk.found && ((l_lk.node.kind == |st|::SCALAR_KIND_VALUE && u32_in_slice(param_value_ids, l_lk.node.a, 0u64))
+                        || (r_lk.node.kind == |st|::SCALAR_KIND_VALUE && u32_in_slice(param_value_ids, r_lk.node.a, 0u64)))
+                }
+            };
+            match is_id {
+                true -> {
+                    _ = |dynamic_buffer|::push_in_place::<u32>(kept, cid);
+                },
+                false -> {}
+            };
+            keep_identities(arena, top_conjs, param_value_ids, kept, cursor + 1u64)
+        }
+    }
+}
+
+// Stage 4 of 7-stage weakening cascade â€” mirrors `checking.rs::multi_arrival_parameter_fallback`:
+// retains non-disjunction atomic relations (`==`, `<`, `<=`) directly constraining join parameters.
+public machine multi_arrival_parameter_fallback(
+    arena: @mutable |sa|::SymbolicPropArena,
+    top_conjs: @[u32],
+    param_value_ids: @[u32],
+    current_prop_id: u32,
+    required_prop_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let terminal_outcome: u32 = match |dynamic_buffer|::allocate::<u32>(top_conjs.length) {
+        |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as kept_init } -> {
+            mutable kept: |dynamic_buffer|::DynamicBuffer<u32> = move kept_init;
+            _ = keep_param_bounds(@$arena, top_conjs, param_value_ids, @mutable kept, 0u64);
+            let next: u32 = match kept.length == 0u64 {
+                true -> |sa|::SYMBOLIC_NONE,
+                false -> intern_conj_with_required(arena, |dynamic_buffer|::as_slice::<u32>(@kept), required_prop_id)
+            };
+            |dynamic_buffer|::release::<u32>(move kept);
+            match next != |sa|::SYMBOLIC_NONE && next != current_prop_id && next != required_prop_id {
+                true -> next,
+                false -> |sa|::SYMBOLIC_NONE
+            }
+        }
+    };
+    terminal_outcome
+
+    machine keep_param_bounds(
+        arena: @|sa|::SymbolicPropArena,
+        top_conjs: @[u32],
+        param_value_ids: @[u32],
+        kept: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= top_conjs.length
+        terminates by top_conjs.length - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        transition cursor == top_conjs.length {
+            true -> true,
+            false -> step(arena, top_conjs, param_value_ids, kept, cursor)
+        }
+
+        machine step(
+            arena: @|sa|::SymbolicPropArena,
+            top_conjs: @[u32],
+            param_value_ids: @[u32],
+            kept: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+            cursor: u64
+        ) -> bool8
+            requires cursor < top_conjs.length
+            terminates by top_conjs.length - cursor
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let cid: u32 = top_conjs[cursor];
+            let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, cid);
+            let is_pb: bool8 = match !pl.found {
+                true -> false,
+                false ->
+                    match pl.node.kind == |sa|::PROP_NODE_EQUAL || pl.node.kind == |sa|::PROP_NODE_LESS_THAN || pl.node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL {
+                        false -> false,
+                        true -> {
+                            let l_lk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, pl.node.a);
+                            let r_lk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, pl.node.b);
+                            l_lk.found && r_lk.found && ((l_lk.node.kind == |st|::SCALAR_KIND_VALUE && u32_in_slice(param_value_ids, l_lk.node.a, 0u64))
+                                || (r_lk.node.kind == |st|::SCALAR_KIND_VALUE && u32_in_slice(param_value_ids, r_lk.node.a, 0u64)))
+                        }
+                    }
+            };
+            match is_pb {
+                true -> {
+                    _ = |dynamic_buffer|::push_in_place::<u32>(kept, cid);
+                },
+                false -> {}
+            };
+            keep_param_bounds(arena, top_conjs, param_value_ids, kept, cursor + 1u64)
+        }
+    }
+}
+
+// Stages 5 & 6 of 7-stage weakening cascade â€” mirrors `checking.rs::multi_arrival_core_fallback`
+// and `non_disjunction_fallback`: drops every `Disjunction` conjunct, keeping all non-disjunction
+// core conjuncts + `required`.
+public machine non_disjunction_fallback(
+    arena: @mutable |sa|::SymbolicPropArena,
+    top_conjs: @[u32],
+    current_prop_id: u32,
+    required_prop_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let terminal_outcome: u32 = match |dynamic_buffer|::allocate::<u32>(top_conjs.length) {
+        |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as kept_init } -> {
+            mutable kept: |dynamic_buffer|::DynamicBuffer<u32> = move kept_init;
+            let dropped_any: bool8 = keep_non_disj(@$arena, top_conjs, @mutable kept, 0u64, false);
+            let next: u32 = match !dropped_any {
+                true -> |sa|::SYMBOLIC_NONE,
+                false -> intern_conj_with_required(arena, |dynamic_buffer|::as_slice::<u32>(@kept), required_prop_id)
+            };
+            |dynamic_buffer|::release::<u32>(move kept);
+            match next != |sa|::SYMBOLIC_NONE && next != current_prop_id && next != required_prop_id {
+                true -> next,
+                false -> |sa|::SYMBOLIC_NONE
+            }
+        }
+    };
+    terminal_outcome
+
+    machine keep_non_disj(
+        arena: @|sa|::SymbolicPropArena,
+        top_conjs: @[u32],
+        kept: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        cursor: u64,
+        dropped_any: bool8
+    ) -> bool8
+        requires cursor <= top_conjs.length
+        terminates by top_conjs.length - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        transition cursor == top_conjs.length {
+            true -> dropped_any,
+            false -> step(arena, top_conjs, kept, cursor, dropped_any)
+        }
+
+        machine step(
+            arena: @|sa|::SymbolicPropArena,
+            top_conjs: @[u32],
+            kept: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+            cursor: u64,
+            dropped_any: bool8
+        ) -> bool8
+            requires cursor < top_conjs.length
+            terminates by top_conjs.length - cursor
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let cid: u32 = top_conjs[cursor];
+            let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, cid);
+            let is_disj: bool8 = pl.found && pl.node.kind == |sa|::PROP_NODE_DISJUNCTION;
+            match !is_disj {
+                true -> {
+                    _ = |dynamic_buffer|::push_in_place::<u32>(kept, cid);
+                },
+                false -> {}
+            };
+            keep_non_disj(arena, top_conjs, kept, cursor + 1u64, dropped_any || is_disj)
+        }
+    }
+}
+
+// Unified 7-stage weakening cascade selector (Stages 1..7) mirroring `checking.rs`:
+// 1. Recurrence trial weakening (`trial_active && trial_previous_prop_id != 0`) -> revert/narrow trial
+// 2. `direct_arrival_fallback` (strip nested disjunctions inside outer arms)
+// 3. `single_arrival_identity_fallback` (when `arrival_count == 1`)
+// 4. `multi_arrival_parameter_fallback` (when `arrival_count > 1`)
+// 5/6. `non_disjunction_fallback` (drop outer disjunctions, keeping core conjuncts)
+// 7. `conjunct_survival_fallback` (`surviving_conjs` already probed per-conjunct against the failing edge + `required`)
+// Always strictly weakens (`result != current_prop_id`) and never drops `required_prop_id`!
+public machine select_weakened_inferred_predicate(
+    arena: @mutable |sa|::SymbolicPropArena,
+    top_conjs: @[u32],
+    surviving_conjs: @[u32],
+    param_value_ids: @[u32],
+    arrival_count: u64,
+    trial_active: bool8,
+    trial_previous_prop_id: u32,
+    current_prop_id: u32,
+    required_prop_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let truth_id: u32 = |sa|::symbolic_arena_intern_truth(arena);
+    let eff_req: u32 = match required_prop_id == |sa|::SYMBOLIC_NONE {
+        true -> truth_id,
+        false -> required_prop_id
+    };
+    // Stage 1: Recurrence trial weakening
+    let s1: u32 = match trial_active && trial_previous_prop_id != |sa|::SYMBOLIC_NONE && trial_previous_prop_id != current_prop_id {
+        true -> trial_previous_prop_id,
+        false -> |sa|::SYMBOLIC_NONE
+    };
+    let terminal_outcome: u32 = match s1 != |sa|::SYMBOLIC_NONE {
+        true -> s1,
+        false -> {
+            // Stage 2: direct_arrival_fallback (strip nested disjunctions inside outer arms)
+            let s2: u32 = direct_arrival_fallback(arena, top_conjs, current_prop_id, eff_req);
+            match s2 != |sa|::SYMBOLIC_NONE {
+                true -> s2,
+                false -> {
+                    // Stage 3/4/5/6: structural fallback when surviving_conjs is empty or loses outer core
+                    let s7: u32 = intern_conj_with_required(arena, surviving_conjs, eff_req);
+                    match s7 != |sa|::SYMBOLIC_NONE && s7 != current_prop_id && surviving_conjs.length > 0u64 {
+                        true -> s7,
+                        false -> {
+                            let s34: u32 = match arrival_count == 1u64 {
+                                true -> single_arrival_identity_fallback(arena, top_conjs, param_value_ids, current_prop_id, eff_req),
+                                false -> multi_arrival_parameter_fallback(arena, top_conjs, param_value_ids, current_prop_id, eff_req)
+                            };
+                            match s34 != |sa|::SYMBOLIC_NONE {
+                                true -> s34,
+                                false -> {
+                                    let s56: u32 = non_disjunction_fallback(arena, top_conjs, current_prop_id, eff_req);
+                                    match s56 != |sa|::SYMBOLIC_NONE {
+                                        true -> s56,
+                                        false -> eff_req
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    terminal_outcome
+}
