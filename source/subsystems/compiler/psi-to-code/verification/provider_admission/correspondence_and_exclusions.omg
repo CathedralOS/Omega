@@ -1,6 +1,8 @@
 // Behavior exclusions, provider correspondence, and runtime publication verification.
 // Mirrors `verification/{behavior-exclusions, provider-correspondence, runtime-publication}`.
 
+use provider_admission.omg as root;
+
 public const EXCLUSION_CRASH_CAUSE: u8 = 1u8;
 public const EXCLUSION_SERVICE: u8 = 2u8;
 public const EXCLUSION_AUTHORITY_CLASS: u8 = 3u8;
@@ -15,13 +17,68 @@ const STATUS_EXCLUSION_VIOLATION: u8 = 7u8;
 const STATUS_RUNTIME_ISSUER: u8 = 10u8;
 const STATUS_UNSORTED_INPUT: u8 = 11u8;
 
+public data ClosureCoverage [copy] {
+    missing_unoptimized_bodies: u64;
+    unknown_boundaries: u64;
+    unclassified_leaves: u64;
+}
+
 public data BehaviorExclusionEntry [copy] {
     kind: u8;
     target_id: u64;
 }
 
+// Candidate and declaration use the same intern table. Callback identities
+// include the placement index and the owning registrar operation.
+public const DIRECT: u8 = 1u8;
+public const CALLBACK: u8 = 2u8;
+public const NUMERIC: u8 = 3u8;
+
+public data ProviderProjection [copy] {
+    subject: u64;
+    owner_package: u64;
+    requirement: u64;
+    schema: u64;
+    method: u64;
+    application: u64;
+    body: u64;
+    plan: u64;
+    route: u8;
+    registrar_machine: u64;
+    registrar_operation: u64;
+    thunk: u64;
+    numeric_operation: u64;
+}
+
+machine valid_projection(
+    row: ProviderProjection
+) -> bool8 {
+    let no_callback: bool8 = row.registrar_machine == 0u64 && row.registrar_operation == 0u64 && row.thunk == 0u64;
+    let decision: bool8 = match {
+        row.subject == 0u64 || row.owner_package == 0u64 || row.requirement == 0u64 || row.schema == 0u64 || row.method == 0u64 || row.application == 0u64 || row.body == 0u64 || row.plan == 0u64 ->
+            false,
+        row.route == DIRECT -> no_callback && row.numeric_operation == 0u64,
+        row.route == CALLBACK -> row.registrar_machine != 0u64 && row.registrar_operation != 0u64 && row.thunk != 0u64 && row.numeric_operation == 0u64,
+        row.route == NUMERIC -> no_callback && row.numeric_operation != 0u64,
+        _ -> false
+    };
+    decision
+}
+
+machine matches_projection(
+    declared: ProviderProjection,
+    selected: ProviderProjection
+) -> bool8 {
+    valid_projection(declared) && declared.subject == selected.subject && declared.owner_package == selected.owner_package && declared.requirement == selected.requirement
+        && declared.schema == selected.schema && declared.method == selected.method && declared.application == selected.application && declared.body == selected.body
+        && declared.plan == selected.plan && declared.route == selected.route && declared.registrar_machine == selected.registrar_machine && declared.registrar_operation == selected.registrar_operation
+        && declared.thunk == selected.thunk && declared.numeric_operation == selected.numeric_operation
+}
+
 public data ProviderCorrespondenceRow [copy] {
     provider_id: u64;
+    declared: ProviderProjection;
+    selected: ProviderProjection;
     declared_digest_lo: u64;
     declared_digest_hi: u64;
     realized_digest_lo: u64;
@@ -29,7 +86,23 @@ public data ProviderCorrespondenceRow [copy] {
     target_profile: u8;
 }
 
+public data RuntimeEntry [copy] {
+    subject: u64;
+    checked_entry: u64;
+    native_entry: u64;
+    adapter_subject: u64;
+    signature: u64;
+    selected_providers: u64;
+    source_providers: u64;
+    native_bindings: u64;
+    manifest_lo: u64;
+    manifest_hi: u64;
+    target_profile: u8;
+}
+
 public data RuntimePublicationReceipt [copy] {
+    checked: RuntimeEntry;
+    lowered: RuntimeEntry;
     issuer_tag: u64;
     target_profile: u8;
     artifact_digest_lo: u64;
@@ -37,10 +110,19 @@ public data RuntimePublicationReceipt [copy] {
     authorized: bool8;
 }
 
-machine exclusion_is_valid_kind(
-    kind: u8
+// Schema v1 encodes Trap and Abort as 1 and 2. Physical authority
+// classes use their canonical bit positions (0 through 15).
+public machine valid_target(
+    kind: u8,
+    identity: u64
 ) -> bool8 {
-    kind == EXCLUSION_CRASH_CAUSE || kind == EXCLUSION_SERVICE || kind == EXCLUSION_AUTHORITY_CLASS
+    let decision: bool8 = match {
+        kind == EXCLUSION_CRASH_CAUSE -> identity == 1u64 || identity == 2u64,
+        kind == EXCLUSION_SERVICE -> identity != 0u64,
+        kind == EXCLUSION_AUTHORITY_CLASS -> identity < 16u64,
+        _ -> false
+    };
+    decision
 }
 
 machine exclusion_strictly_less(
@@ -57,21 +139,24 @@ machine check_exclusions_sorted_step(
     requires index <= entries.length
     terminates by entries.length - index
 {
-    let outcome: bool8 = match index >= entries.length {
+    let decision: bool8 = match index >= entries.length {
         true -> true,
         false -> {
-            let cur: BehaviorExclusionEntry = entries[index];
-            match !exclusion_is_valid_kind(cur.kind) {
+            let current: BehaviorExclusionEntry = entries[index];
+            match !valid_target(current.kind, current.target_id) {
                 true -> false,
                 false ->
-                    match index > 0u64 && !exclusion_strictly_less(entries[index - 1u64], cur) {
+                    match index > 0u64 && !exclusion_strictly_less(entries[index - 1u64], current) {
                         true -> false,
-                        false -> check_exclusions_sorted_step(entries, index + 1u64)
+                        false -> true
                     }
             }
         }
     };
-    outcome
+    transition {
+        decision && index < entries.length -> check_exclusions_sorted_step(entries, index + 1u64),
+        _ -> decision
+    }
 }
 
 public machine exclusions_are_strictly_sorted(
@@ -80,45 +165,60 @@ public machine exclusions_are_strictly_sorted(
     check_exclusions_sorted_step(entries, 0u64)
 }
 
+// Search the canonical table without rescanning it for every demand.
 machine contains_exclusion_step(
     entries: @[BehaviorExclusionEntry],
     kind: u8,
     target_id: u64,
-    index: u64
+    lower: u64,
+    upper: u64
 ) -> bool8
-    requires index <= entries.length
-    terminates by entries.length - index
+    requires lower <= upper
+    requires upper <= entries.length
+    terminates by upper - lower
 {
-    let outcome: bool8 = match index >= entries.length {
-        true -> false,
-        false ->
-            match entries[index].kind == kind && entries[index].target_id == target_id {
-                true -> true,
-                false -> contains_exclusion_step(entries, kind, target_id, index + 1u64)
+    let middle: u64 = lower + (upper - lower) / 2u64;
+    let direction: u8 = match lower < upper {
+        true -> {
+            let wanted: BehaviorExclusionEntry = BehaviorExclusionEntry { kind: kind, target_id: target_id };
+            match {
+                exclusion_strictly_less(entries[middle], wanted) -> 1u8,
+                _ ->
+                    match exclusion_strictly_less(wanted, entries[middle]) {
+                        true -> 2u8,
+                        false -> 0u8
+                    }
             }
+        },
+        false -> 0u8
     };
-    outcome
+    transition {
+        lower == upper -> false,
+        direction == 1u8 -> contains_exclusion_step(entries, kind, target_id, middle + 1u64, upper),
+        direction == 2u8 -> contains_exclusion_step(entries, kind, target_id, lower, middle),
+        _ -> entries[middle].kind == kind && entries[middle].target_id == target_id
+    }
 }
 
 public machine excludes_crash_cause(
     entries: @[BehaviorExclusionEntry],
     cause_id: u64
 ) -> bool8 {
-    contains_exclusion_step(entries, EXCLUSION_CRASH_CAUSE, cause_id, 0u64)
+    contains_exclusion_step(entries, EXCLUSION_CRASH_CAUSE, cause_id, 0u64, entries.length)
 }
 
 public machine excludes_service(
     entries: @[BehaviorExclusionEntry],
     service_id: u64
 ) -> bool8 {
-    contains_exclusion_step(entries, EXCLUSION_SERVICE, service_id, 0u64)
+    contains_exclusion_step(entries, EXCLUSION_SERVICE, service_id, 0u64, entries.length)
 }
 
 public machine excludes_physical_authority_class(
     entries: @[BehaviorExclusionEntry],
     class_id: u64
 ) -> bool8 {
-    contains_exclusion_step(entries, EXCLUSION_AUTHORITY_CLASS, class_id, 0u64)
+    contains_exclusion_step(entries, EXCLUSION_AUTHORITY_CLASS, class_id, 0u64, entries.length)
 }
 
 machine demand_hits_exclusion_step(
@@ -130,31 +230,38 @@ machine demand_hits_exclusion_step(
     requires index <= demands.length
     terminates by demands.length - index
 {
-    let outcome: bool8 = match index >= demands.length {
+    let decision: bool8 = match index >= demands.length {
         true -> false,
         false ->
-            match contains_exclusion_step(entries, kind, demands[index], 0u64) {
+            match !valid_target(kind, demands[index]) || contains_exclusion_step(entries, kind, demands[index], 0u64, entries.length) {
                 true -> true,
-                false -> demand_hits_exclusion_step(entries, kind, demands, index + 1u64)
+                false -> false
             }
     };
-    outcome
+    transition {
+        !decision && index < demands.length -> demand_hits_exclusion_step(entries, kind, demands, index + 1u64),
+        _ -> decision
+    }
 }
 
 public machine check_behavior_exclusions_against_demand(
     exclusions: @[BehaviorExclusionEntry],
+    coverage: ClosureCoverage,
     demanded_crashes: @[u64],
     demanded_services: @[u64],
     demanded_authorities: @[u64]
 ) -> u8 {
-    let outcome: u8 = match {
+    let decision: u8 = match {
         !exclusions_are_strictly_sorted(exclusions) -> STATUS_UNSORTED_INPUT,
+        exclusions.length > 0u64 && (coverage.missing_unoptimized_bodies != 0u64 || coverage.unknown_boundaries != 0u64) -> STATUS_EXCLUSION_VIOLATION,
+        exclusions.length > 0u64 && exclusions[exclusions.length - 1u64].kind == EXCLUSION_AUTHORITY_CLASS && coverage.unclassified_leaves != 0u64 ->
+            STATUS_EXCLUSION_VIOLATION,
         demand_hits_exclusion_step(exclusions, EXCLUSION_CRASH_CAUSE, demanded_crashes, 0u64) -> STATUS_EXCLUSION_VIOLATION,
         demand_hits_exclusion_step(exclusions, EXCLUSION_SERVICE, demanded_services, 0u64) -> STATUS_EXCLUSION_VIOLATION,
-        demand_hits_exclusion_step(exclusions, EXCLUSION_AUTHORITY_CLASS, demanded_authorities, 0u64) -> STATUS_EXCLUSION_VIOLATION,
-        _ -> STATUS_OK
+        !demand_hits_exclusion_step(exclusions, EXCLUSION_AUTHORITY_CLASS, demanded_authorities, 0u64) -> STATUS_OK,
+        _ -> STATUS_EXCLUSION_VIOLATION
     };
-    outcome
+    decision
 }
 
 machine verify_correspondence_step(
@@ -165,26 +272,50 @@ machine verify_correspondence_step(
     requires index <= rows.length
     terminates by rows.length - index
 {
-    let outcome: u8 = match index >= rows.length {
+    let decision: u8 = match index >= rows.length {
         true -> STATUS_OK,
         false -> {
             let row: ProviderCorrespondenceRow = rows[index];
             match {
                 row.provider_id == 0u64 || (index > 0u64 && rows[index - 1u64].provider_id >= row.provider_id) -> STATUS_DUPLICATE_BINDING,
                 row.target_profile != expected_profile -> STATUS_UNSUPPORTED_TARGET,
-                row.declared_digest_lo != row.realized_digest_lo || row.declared_digest_hi != row.realized_digest_hi -> STATUS_DIGEST_MISMATCH,
-                _ -> verify_correspondence_step(rows, expected_profile, index + 1u64)
+                !matches_projection(row.declared, row.selected) -> STATUS_DIGEST_MISMATCH,
+                (row.declared_digest_lo != 0u64 || row.declared_digest_hi != 0u64) && row.declared_digest_lo == row.realized_digest_lo && row.declared_digest_hi == row.realized_digest_hi ->
+                    STATUS_OK,
+                _ -> STATUS_DIGEST_MISMATCH
             }
         }
     };
-    outcome
+    transition {
+        decision == 0u8 && index < rows.length -> verify_correspondence_step(rows, expected_profile, index + 1u64),
+        _ -> decision
+    }
 }
 
 public machine verify_provider_correspondence(
     rows: @[ProviderCorrespondenceRow],
     expected_profile: u8
 ) -> u8 {
-    verify_correspondence_step(rows, expected_profile, 0u64)
+    let decision: u8 = match |root|::is_admissible_target_profile(expected_profile) {
+        true -> verify_correspondence_step(rows, expected_profile, 0u64),
+        false -> STATUS_UNSUPPORTED_TARGET
+    };
+    decision
+}
+
+machine same_runtime_entry(
+    checked: RuntimeEntry,
+    lowered: RuntimeEntry
+) -> bool8 {
+    let adapter_valid: bool8 = match checked.adapter_subject == 0u64 {
+        true -> checked.native_entry == checked.checked_entry,
+        false -> checked.adapter_subject == checked.subject
+    };
+    adapter_valid && checked.adapter_subject == lowered.adapter_subject && checked.target_profile == lowered.target_profile && checked.manifest_lo == lowered.manifest_lo
+        && checked.manifest_hi == lowered.manifest_hi && checked.subject != 0u64 && checked.subject == lowered.subject && checked.checked_entry != 0u64
+        && checked.checked_entry == lowered.checked_entry && checked.native_entry != 0u64 && checked.native_entry == lowered.native_entry && checked.signature != 0u64
+        && checked.signature == lowered.signature && checked.selected_providers != 0u64 && checked.selected_providers == lowered.selected_providers
+        && checked.source_providers != 0u64 && checked.source_providers == lowered.source_providers && checked.native_bindings != 0u64 && checked.native_bindings == lowered.native_bindings
 }
 
 public machine verify_runtime_publication(
@@ -192,11 +323,84 @@ public machine verify_runtime_publication(
     expected_profile: u8
 ) -> u8 {
     let digest_non_zero: bool8 = receipt.artifact_digest_lo != 0u64 || receipt.artifact_digest_hi != 0u64;
-    let outcome: u8 = match {
+    let decision: u8 = match {
         receipt.issuer_tag != RUNTIME_INPUT_ISSUER_TAG || !receipt.authorized -> STATUS_RUNTIME_ISSUER,
-        receipt.target_profile != expected_profile -> STATUS_UNSUPPORTED_TARGET,
-        !digest_non_zero -> STATUS_DIGEST_MISMATCH,
-        _ -> STATUS_OK
+        !|root|::is_admissible_target_profile(expected_profile) || receipt.target_profile != expected_profile -> STATUS_UNSUPPORTED_TARGET,
+        receipt.checked.target_profile != expected_profile || receipt.lowered.target_profile != expected_profile -> STATUS_UNSUPPORTED_TARGET,
+        !digest_non_zero || receipt.checked.manifest_lo != receipt.artifact_digest_lo || receipt.checked.manifest_hi != receipt.artifact_digest_hi ->
+            STATUS_DIGEST_MISMATCH,
+        same_runtime_entry(receipt.checked, receipt.lowered) -> STATUS_OK,
+        _ -> STATUS_RUNTIME_ISSUER
     };
-    outcome
+    decision
+}
+
+// The current scope is rebuilt from the artifact and selected plans. Identity
+// handles include the complete interned machine set and review, not their counts.
+public data ExclusionScope [copy] {
+    artifact: u64;
+    subject: u64;
+    target_profile: u8;
+    entry: u64;
+    selected_machines: u64;
+    providers: u64;
+    review: u64;
+    realization: u64;
+}
+
+public data SavedExclusions [copy] {
+    schema: u32;
+    scope: ExclusionScope;
+    evidence: u64;
+}
+
+machine covers_required(
+    claimed: @[BehaviorExclusionEntry],
+    required: @[BehaviorExclusionEntry],
+    index: u64
+) -> bool8
+    requires index <= required.length
+    terminates by required.length - index
+{
+    let decision: bool8 = match index == required.length {
+        true -> true,
+        false ->
+            match contains_exclusion_step(claimed, required[index].kind, required[index].target_id, 0u64, claimed.length) {
+                false -> false,
+                true -> true
+            }
+    };
+    transition {
+        decision && index < required.length -> covers_required(claimed, required, index + 1u64),
+        _ -> decision
+    }
+}
+
+public machine verify_saved_publication_exclusions(
+    receipt: SavedExclusions,
+    current: ExclusionScope,
+    reconstructed_evidence: u64,
+    claimed: @[BehaviorExclusionEntry],
+    required: @[BehaviorExclusionEntry],
+    coverage: ClosureCoverage,
+    crashes_in_scope: @[u64],
+    services: @[u64],
+    authorities: @[u64]
+) -> u8 {
+    let saved: ExclusionScope = receipt.scope;
+    let decision: u8 = match {
+        receipt.schema != 1u32 || receipt.evidence == 0u64 || receipt.evidence != reconstructed_evidence -> STATUS_DIGEST_MISMATCH,
+        !|root|::is_admissible_target_profile(current.target_profile) || saved.target_profile != current.target_profile -> STATUS_UNSUPPORTED_TARGET,
+        saved.artifact == 0u64 || saved.artifact != current.artifact -> STATUS_DIGEST_MISMATCH,
+        saved.subject == 0u64 || saved.subject != current.subject -> STATUS_DIGEST_MISMATCH,
+        saved.entry == 0u64 || saved.entry != current.entry -> STATUS_DIGEST_MISMATCH,
+        saved.selected_machines == 0u64 || saved.selected_machines != current.selected_machines -> STATUS_DIGEST_MISMATCH,
+        saved.providers == 0u64 || saved.providers != current.providers -> STATUS_DIGEST_MISMATCH,
+        saved.review == 0u64 || saved.review != current.review -> STATUS_DIGEST_MISMATCH,
+        saved.realization != current.realization -> STATUS_DIGEST_MISMATCH,
+        !exclusions_are_strictly_sorted(required) || !exclusions_are_strictly_sorted(claimed) -> STATUS_UNSORTED_INPUT,
+        !covers_required(claimed, required, 0u64) -> STATUS_EXCLUSION_VIOLATION,
+        _ -> check_behavior_exclusions_against_demand(claimed, coverage, crashes_in_scope, services, authorities)
+    };
+    decision
 }

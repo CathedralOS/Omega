@@ -6,7 +6,11 @@ use provider_admission.omg as root;
 
 public data InstallationGuardInput [copy] {
     target_profile: u8;
+    subject: u64;
+    interrupt_subject: u64;
+    callback_subject: u64;
     handler_count: u64;
+    restores_vector_registers: bool8;
     max_handler_stack_bytes: u64;
     available_ram_bytes: u64;
     required_cpu_features: u64;
@@ -22,17 +26,110 @@ public data InstallationGuardOutcome [copy] {
     permits_opportunistic_vector_registers: bool8;
 }
 
+public data HandlerPlacement [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    placement_index: u64;
+    entry: u64;
+    entry_plan: u64;
+}
+
+public data HandlerMeasurement [copy] {
+    placement: HandlerPlacement;
+    subject: u64;
+    target_profile: u8;
+    body_bytes: u64;
+    bridge_bytes: u64;
+    call_stack_bias: u64;
+    alignment: u64;
+    arrival_domain_bytes: u64;
+    backing_bytes: u64;
+}
+
+machine placement_before(
+    left: HandlerPlacement,
+    right: HandlerPlacement
+) -> bool8 {
+    left.machine_id < right.machine_id || (left.machine_id == right.machine_id && (left.operation_id < right.operation_id || (left.operation_id == right.operation_id
+        && left.placement_index < right.placement_index)))
+}
+
+// Compare own = body + bridge + bias and arrival independently with the
+// smaller budget. Subtracting each charge also rejects overflowing totals.
+machine fits_handler_stack(
+    row: HandlerMeasurement,
+    budget: u64
+) -> bool8 {
+    let decision: bool8 = match {
+        row.arrival_domain_bytes > budget || row.body_bytes > budget -> false,
+        row.bridge_bytes > budget - row.body_bytes -> false,
+        _ -> row.call_stack_bias <= budget - row.body_bytes - row.bridge_bytes
+    };
+    decision
+}
+
+machine check_handlers(
+    input: InstallationGuardInput,
+    active: @[HandlerPlacement],
+    measured: @[HandlerMeasurement],
+    index: u64
+) -> u8
+    requires index <= active.length
+    terminates by active.length - index
+{
+    let decision: u8 = match {
+        index == active.length -> |root|::ADMIT_OK,
+        index >= measured.length -> |root|::ADMIT_ERR_GUARD_FAILED,
+        _ -> {
+            let expected: HandlerPlacement = active[index];
+            let row: HandlerMeasurement = measured[index];
+            let budget: u64 = match row.backing_bytes < input.max_handler_stack_bytes {
+                true -> row.backing_bytes,
+                false -> input.max_handler_stack_bytes
+            };
+            match {
+                index > 0u64 && !placement_before(active[index - 1u64], expected) -> |root|::ADMIT_ERR_UNSORTED_INPUT,
+                row.subject != input.subject || row.target_profile != input.target_profile -> |root|::ADMIT_ERR_GUARD_FAILED,
+                expected.entry == 0u64 || expected.machine_id == 0u64 || expected.entry_plan == 0u64 -> |root|::ADMIT_ERR_GUARD_FAILED,
+                row.placement.entry != expected.entry || row.placement.entry_plan != expected.entry_plan || row.placement.machine_id != expected.machine_id || row.placement.operation_id != expected.operation_id || row.placement.placement_index != expected.placement_index ->
+                    |root|::ADMIT_ERR_GUARD_FAILED,
+                row.alignment == 0u64 || (row.alignment & (row.alignment - 1u64)) != 0u64 -> |root|::ADMIT_ERR_GUARD_FAILED,
+                fits_handler_stack(row, budget) -> |root|::ADMIT_OK,
+                _ -> |root|::ADMIT_ERR_STACK_OVERFLOW
+            }
+        }
+    };
+    transition {
+        decision == 0u8 && index < active.length -> check_handlers(input, active, measured, index + 1u64),
+        _ -> decision
+    }
+}
+
 public machine admit_planned_guards(
-    input: InstallationGuardInput
+    input: InstallationGuardInput,
+    active: @[HandlerPlacement],
+    measured: @[HandlerMeasurement]
 ) -> InstallationGuardOutcome {
     let cpu_ok: bool8 = (input.required_cpu_features & input.supported_cpu_features) == input.required_cpu_features;
     let ram_ok: bool8 = input.max_handler_stack_bytes <= input.available_ram_bytes;
-    let vec_ok: bool8 = !input.uses_vector_registers || input.permits_vector_registers;
+    let vectors: bool8 = input.permits_vector_registers && input.restores_vector_registers;
+    let vec_ok: bool8 = !input.uses_vector_registers || vectors;
+    let handler_status: u8 = match {
+        input.subject == 0u64 || input.interrupt_subject != input.subject || input.callback_subject != input.subject -> |root|::ADMIT_ERR_GUARD_FAILED,
+        input.handler_count != active.length || measured.length != active.length -> |root|::ADMIT_ERR_GUARD_FAILED,
+        _ -> check_handlers(input, active, measured, 0u64)
+    };
     let outcome: InstallationGuardOutcome = match {
         !|root|::is_admissible_target_profile(input.target_profile) ->
             InstallationGuardOutcome {
                 admitted: false,
                 status: |root|::ADMIT_ERR_UNSUPPORTED_TARGET,
+                permits_opportunistic_vector_registers: false
+            },
+        handler_status != |root|::ADMIT_OK ->
+            InstallationGuardOutcome {
+                admitted: false,
+                status: handler_status,
                 permits_opportunistic_vector_registers: false
             },
         !input.arrival_verified || !cpu_ok || !ram_ok || !vec_ok ->
@@ -44,8 +141,68 @@ public machine admit_planned_guards(
         _ -> InstallationGuardOutcome {
                 admitted: true,
                 status: |root|::ADMIT_OK,
-                permits_opportunistic_vector_registers: input.permits_vector_registers
+                permits_opportunistic_vector_registers: vectors
             }
     };
     outcome
+}
+
+// Closed RAM sources. Context, arrival frame and completion helpers belong
+// to the current installation. A nested install or external placed backing
+// cannot serve as one of those helpers.
+public const CONTEXT: u8 = 1u8;
+public const ARRIVAL_FRAME: u8 = 2u8;
+public const BEGIN_COMPLETION: u8 = 3u8;
+public const FINISH_COMPLETION: u8 = 4u8;
+public const BOUNDARY_CALL: u8 = 5u8;
+public const EXTERNAL_COMPLETION: u8 = 6u8;
+
+public data RamSource [copy] {
+    owner: u64;
+    kind: u8;
+    placement: u64;
+    target_index: u64;
+    target_machine: u64;
+    matching_calls: u64;
+}
+
+machine check_sources(
+    placement: u64,
+    closure: @[u64],
+    obligations: @[u64],
+    sources: @[RamSource],
+    index: u64
+) -> bool8
+    requires index <= sources.length
+    terminates by sources.length - index
+{
+    let decision: bool8 = match {
+        index == sources.length -> true,
+        index >= obligations.length -> false,
+        _ -> {
+            let row: RamSource = sources[index];
+            let helper: bool8 = row.kind == CONTEXT || row.kind == ARRIVAL_FRAME || row.kind == BEGIN_COMPLETION || row.kind == FINISH_COMPLETION;
+            match {
+                row.owner == 0u64 || row.owner != obligations[index] || row.placement != placement -> false,
+                index > 0u64 && sources[index - 1u64].owner >= row.owner -> false,
+                helper -> true,
+                row.kind != BOUNDARY_CALL && row.kind != EXTERNAL_COMPLETION -> false,
+                row.matching_calls != 1u64 || row.target_index >= closure.length -> false,
+                _ -> row.target_machine != 0u64 && row.target_machine == closure[row.target_index]
+            }
+        }
+    };
+    transition {
+        decision && index < sources.length -> check_sources(placement, closure, obligations, sources, index + 1u64),
+        _ -> decision
+    }
+}
+
+public machine validate_ram_sources(
+    placement: u64,
+    closure: @[u64],
+    obligations: @[u64],
+    sources: @[RamSource]
+) -> bool8 {
+    obligations.length == sources.length && check_sources(placement, closure, obligations, sources, 0u64)
 }

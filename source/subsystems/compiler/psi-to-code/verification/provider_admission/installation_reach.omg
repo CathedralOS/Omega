@@ -1,0 +1,157 @@
+// Check transitive installation reach over a canonical publisher index.
+// Each row owns a contiguous dependency range and a slice of 64-service
+// words. The word count is determined by the active service vocabulary.
+// A strict decrease in rank proves the union equations have one solution.
+// No unchecked upper bound is substituted for an unresolved dependency.
+public data Publisher [copy] {
+    requirement: u64;
+    plan: u64;
+    rank: u64;
+    word_start: u64;
+    dependency_end: u64;
+}
+
+public data Dependency [copy] {
+    requirement: u64;
+    publisher: u64;
+}
+
+public data ServiceWord [copy] {
+    direct: u64;
+    resolved: u64;
+}
+
+machine check_union(
+    rows: @[Publisher],
+    edges: @[Dependency],
+    words: @[ServiceWord],
+    owner: Publisher,
+    edge_index: u64,
+    width: u64,
+    column: u64,
+    accumulated: u64,
+    expected: u64
+) -> bool8
+    requires edge_index <= edges.length
+    requires width > 0u64
+    requires column < width
+    terminates by edges.length - edge_index
+{
+    mutable next_accumulated: u64 = accumulated;
+    let decision: bool8 = match {
+        edge_index == owner.dependency_end -> accumulated == expected,
+        edge_index == edges.length -> false,
+        _ -> {
+            let dependency: Dependency = edges[edge_index];
+            let child: u64 = dependency.publisher;
+            match {
+                child >= rows.length -> false,
+                rows[child].rank >= owner.rank || rows[child].requirement != dependency.requirement -> false,
+                rows[child].plan != owner.plan && child > 0u64 && rows[child - 1u64].requirement == dependency.requirement -> false,
+                rows[child].plan != owner.plan && child + 1u64 < rows.length && rows[child + 1u64].requirement == dependency.requirement -> false,
+                rows[child].word_start > 18446744073709551615u64 - column -> false,
+                _ -> {
+                    let position: u64 = rows[child].word_start + column;
+                    match position < words.length {
+                        false -> false,
+                        true -> {
+                            next_accumulated = accumulated | words[position].resolved;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    };
+    transition {
+        decision && edge_index < edges.length && edge_index < owner.dependency_end ->
+            check_union(rows, edges, words, owner, edge_index + 1u64, width, column, next_accumulated, expected),
+        _ -> decision
+    }
+}
+
+machine verify_columns(
+    rows: @[Publisher],
+    edges: @[Dependency],
+    words: @[ServiceWord],
+    row: Publisher,
+    start: u64,
+    width: u64,
+    column: u64
+) -> bool8
+    requires column <= width
+    requires start <= edges.length
+    terminates by width - column
+{
+    let decision: bool8 = match {
+        column == width -> true,
+        row.word_start > 18446744073709551615u64 - column -> false,
+        _ -> {
+            let position: u64 = row.word_start + column;
+            match {
+                position >= words.length -> false,
+                _ -> check_union(rows, edges, words, row, start, width, column, words[position].direct, words[position].resolved)
+            }
+        }
+    };
+    transition {
+        decision && column < width -> verify_columns(rows, edges, words, row, start, width, column + 1u64),
+        _ -> decision
+    }
+}
+
+machine verify_rows(
+    rows: @[Publisher],
+    edges: @[Dependency],
+    words: @[ServiceWord],
+    width: u64,
+    index: u64,
+    start: u64,
+    offset: u64
+) -> bool8
+    requires index <= rows.length
+    requires start <= edges.length
+    terminates by rows.length - index
+{
+    mutable next_start: u64 = start;
+    mutable next_offset: u64 = offset;
+    let decision: bool8 = match index == rows.length {
+        true -> start == edges.length && offset == words.length,
+        false -> {
+            let row: Publisher = rows[index];
+            match {
+                row.requirement == 0u64 || row.plan == 0u64 -> false,
+                index > 0u64 && rows[index - 1u64].requirement > row.requirement -> false,
+                index > 0u64 && rows[index - 1u64].requirement == row.requirement && rows[index - 1u64].plan >= row.plan -> false,
+                start > row.dependency_end || row.dependency_end > edges.length -> false,
+                row.word_start != offset || offset > words.length || width > words.length - offset -> false,
+                !verify_columns(rows, edges, words, row, start, width, 0u64) -> false,
+                _ -> {
+                    next_start = row.dependency_end;
+                    next_offset = offset + width;
+                    true
+                }
+            }
+        }
+    };
+    let cursor: u64 = next_start;
+    transition {
+        decision && index < rows.length && cursor <= edges.length -> verify_rows(rows, edges, words, width, index + 1u64, cursor, next_offset),
+        cursor > edges.length -> false,
+        _ -> decision
+    }
+}
+
+public machine verify_installation_reach(
+    rows: @[Publisher],
+    edges: @[Dependency],
+    words: @[ServiceWord],
+    width: u64
+) -> bool8 {
+    let decision: bool8 = match {
+        rows.length == 0u64 -> edges.length == 0u64 && words.length == 0u64,
+        width == 0u64 -> false,
+        _ -> verify_rows(rows, edges, words, width, 0u64, 0u64, 0u64)
+    };
+    decision
+}

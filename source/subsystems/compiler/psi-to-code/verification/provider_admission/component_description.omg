@@ -1,0 +1,236 @@
+use component_wire.omg as framing;
+// Admission consumes two canonical slices. The first is the decoded carrier.
+// The second is the inventory independently derived from checked Psi, provider
+// plans and accepted assumptions. Interned keys retain full identities. Import
+// identities name requirements. Payloads bind slots and contracts, plan inputs, sorted
+// service sets, physical premises or assumption digests as appropriate.
+use {wire}/record_views.omg as views;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use component_and_bindings.omg as bindings;
+use provider_admission.omg as root;
+
+public const IMPORT_SLOT: u8 = 1u8;
+public const EXPORT_SURFACE: u8 = 2u8;
+public const ENTRY: u8 = 3u8;
+public const OUTGOING: u8 = 4u8;
+public const SERVICE_BOUND: u8 = 5u8;
+public const CUSTODY: u8 = 6u8;
+public const PROVIDER: u8 = 7u8;
+public const OBLIGATION: u8 = 8u8;
+public const ASSUMPTION: u8 = 9u8;
+
+public data InventoryRow [copy] {
+    section: u8;
+    kind: u8;
+    identity: u64;
+    evidence: u8;
+    payload: u64;
+}
+
+machine canonical_row(
+    row: InventoryRow
+) -> bool8 {
+    let plain: bool8 = row.kind == 0u8 && row.evidence == 0u8;
+    let derived: bool8 = row.evidence == 0u8 && row.payload == 0u64;
+    let assumption: bool8 = row.evidence == 1u8 && row.payload != 0u64;
+    let decision: bool8 = match {
+        row.section == IMPORT_SLOT -> plain && row.payload != 0u64,
+        row.section == EXPORT_SURFACE -> plain && derived,
+        row.section == ENTRY -> row.kind > 0u8 && row.kind <= 7u8 && (derived || assumption),
+        row.section == OUTGOING ->
+            match {
+                row.kind == 0u8 || row.kind > 4u8 -> false,
+                row.evidence == 3u8 -> row.payload != 0u64,
+                row.kind == 1u8 -> derived || (row.evidence == 1u8 && row.payload != 0u64),
+                row.kind == 3u8 -> derived,
+                _ -> row.evidence == 2u8 && row.payload != 0u64
+            },
+        row.section == SERVICE_BOUND -> plain && row.payload != 0u64,
+        row.section == CUSTODY -> row.kind > 0u8 && row.kind <= 8u8 && (derived || assumption),
+        row.section == PROVIDER -> plain && row.payload != 0u64,
+        row.section == OBLIGATION -> row.kind > 0u8 && row.kind <= 6u8 && derived,
+        row.section == ASSUMPTION -> plain && derived,
+        _ -> false
+    };
+    decision
+}
+
+machine row_before(
+    left: InventoryRow,
+    right: InventoryRow
+) -> bool8 {
+    left.section < right.section || (left.section == right.section && (left.kind < right.kind || (left.kind == right.kind && left.identity < right.identity)))
+}
+
+// Require an actual reference in the carrier, even if two otherwise identical
+// inventories repeat the same unbound assumption or missing obligation.
+machine lookup(
+    rows: @[InventoryRow],
+    section: u8,
+    kind: u8,
+    identity: u64,
+    lower: u64,
+    upper: u64
+) -> u64
+    requires lower <= upper
+    requires upper <= rows.length
+    terminates by upper - lower
+{
+    let middle: u64 = lower + (upper - lower) / 2u64;
+    let direction: u8 = match lower < upper {
+        true -> {
+            let key: InventoryRow = InventoryRow {
+                section: section,
+                kind: kind,
+                identity: identity,
+                evidence: 0u8,
+                payload: 0u64
+            };
+            match {
+                row_before(rows[middle], key) -> 1u8,
+                _ ->
+                    match row_before(key, rows[middle]) {
+                        true -> 2u8,
+                        false -> 0u8
+                    }
+            }
+        },
+        false -> 0u8
+    };
+    transition {
+        lower == upper -> rows.length,
+        direction == 1u8 -> lookup(rows, section, kind, identity, middle + 1u64, upper),
+        direction == 2u8 -> lookup(rows, section, kind, identity, lower, middle),
+        _ -> middle
+    }
+}
+
+machine bound(
+    rows: @[InventoryRow],
+    row: InventoryRow
+) -> bool8 {
+    let decision: bool8 = match {
+        row.section == IMPORT_SLOT -> {
+            let outgoing: u64 = lookup(rows, OUTGOING, 1u8, row.identity, 0u64, rows.length);
+            outgoing < rows.length && rows[outgoing].evidence == 0u8 && lookup(rows, OBLIGATION, 3u8, row.identity, 0u64, rows.length) < rows.length
+        },
+        row.section == PROVIDER -> lookup(rows, OBLIGATION, 2u8, row.payload, 0u64, rows.length) < rows.length,
+        row.section == CUSTODY && row.kind == 4u8 && row.evidence == 0u8 -> lookup(rows, OBLIGATION, 4u8, row.identity, 0u64, rows.length) < rows.length,
+        row.section == OUTGOING && row.kind == 1u8 && row.evidence == 0u8 -> lookup(rows, IMPORT_SLOT, 0u8, row.identity, 0u64, rows.length) < rows.length,
+        row.section == OUTGOING && row.evidence == 1u8 -> {
+            let provider: u64 = lookup(rows, PROVIDER, 0u8, row.payload, 0u64, rows.length);
+            provider < rows.length
+        },
+        _ -> row.evidence == 0u8 || lookup(rows, ASSUMPTION, 0u8, row.payload, 0u64, rows.length) < rows.length
+    };
+    decision
+}
+
+machine compare_inventory(
+    published: @[InventoryRow],
+    derived: @[InventoryRow],
+    index: u64,
+    section_start: u64,
+    imports: u32,
+    exports: u32
+) -> bool8
+    requires index <= published.length
+    requires section_start <= index
+    terminates by published.length - index
+{
+    mutable next_section_start: u64 = section_start;
+    mutable next_imports: u32 = imports;
+    mutable next_exports: u32 = exports;
+    let decision: bool8 = match {
+        index == published.length -> imports == 0u32 && exports == 0u32,
+        index >= derived.length -> false,
+        _ -> {
+            let row: InventoryRow = published[index];
+            let expected: InventoryRow = derived[index];
+            let start: u64 = match index > 0u64 && published[index - 1u64].section == row.section {
+                true -> section_start,
+                false -> index
+            };
+            match {
+                index - start >= 4096u64 || row.identity == 0u64 || !canonical_row(row) || !bound(published, row) -> false,
+                index > 0u64 && !row_before(published[index - 1u64], row) -> false,
+                row.section != expected.section || row.kind != expected.kind || row.identity != expected.identity || row.evidence != expected.evidence || row.payload != expected.payload ->
+                    false,
+                row.section == IMPORT_SLOT ->
+                    match imports > 0u32 {
+                        true -> {
+                            next_section_start = start;
+                            next_imports = imports - 1u32;
+                            true
+                        },
+                        false -> false
+                    },
+                row.section == EXPORT_SURFACE ->
+                    match exports > 0u32 {
+                        true -> {
+                            next_section_start = start;
+                            next_exports = exports - 1u32;
+                            true
+                        },
+                        false -> false
+                    },
+                _ -> {
+                    next_section_start = start;
+                    true
+                }
+            }
+        }
+    };
+    let cursor: u64 = next_section_start;
+    transition {
+        decision && index < published.length && cursor <= index -> compare_inventory(published, derived, index + 1u64, cursor, next_imports, next_exports),
+        cursor > index -> false,
+        _ -> decision
+    }
+}
+
+public machine verify_component(
+    description: |bindings|::ComponentDescriptionRecord,
+    budget: u64,
+    expected_subject: u64,
+    reconstructed_subject: u64,
+    published: @[InventoryRow],
+    derived: @[InventoryRow]
+) -> u8 {
+    let status: u8 = |bindings|::verify_component_description(description, budget);
+    let decision: u8 = match {
+        status != |root|::ADMIT_OK -> status,
+        expected_subject == 0u64 || expected_subject != reconstructed_subject || description.component_id != reconstructed_subject ->
+            |root|::ADMIT_ERR_INVALID_SUBJECT,
+        published.length != derived.length -> |root|::ADMIT_ERR_COMPONENT_SCHEMA,
+        compare_inventory(published, derived, 0u64, 0u64, description.import_count, description.export_count) -> |root|::ADMIT_OK,
+        _ -> |root|::ADMIT_ERR_COMPONENT_SCHEMA
+    };
+    decision
+}
+
+// Re-encoding is owned by the checked artifact producer. Compare every wire
+// byte, including variable-length payloads, closure digest and optional
+// realization identity. The caller supplies the canonical embedded artifact.
+public machine verify_component_wire(
+    wire: @[u8],
+    canonical: @[u8],
+    artifact: @[u8]
+) -> bool8 {
+    let magic: [u8; 8] = "OMGCMPD\0";
+    let decision: bool8 = match {
+        wire.length < 86u64 || wire.length > 67108864u64 || wire.length != canonical.length -> false,
+        !|views|::view_bytes_equal(wire, |views|::FieldSpan { offset: 0u64, length: 8u64 }, @magic[..]) -> false,
+        |bytes|::load_u32_le(wire, 8u64) != 4u32 || wire[12u64] != 3u8 -> false,
+        artifact.length == 0u64 || artifact.length > wire.length - 86u64 -> false,
+        (|bytes|::load_u32_le(wire, 13u64) as u64) != artifact.length -> false,
+        !|framing|::valid_sections(wire, 17u64 + artifact.length, 1u8) -> false,
+        _ ->
+            |views|::view_bytes_equal(wire, |views|::FieldSpan { offset: 17u64, length: artifact.length }, artifact) && |views|::view_bytes_equal(
+                wire,
+                |views|::FieldSpan { offset: 0u64, length: wire.length },
+                canonical
+            )
+    };
+    decision
+}

@@ -1,6 +1,8 @@
 // Native binding retention/validation and component description verification.
 // Mirrors `verification/{native-bindings/bindings.rs, component-description/description.rs}`.
 
+use provider_admission.omg as root;
+
 public const SUPPLIER_DIRECT_MACHINE: u8 = 1u8;
 public const SUPPLIER_ENTRY_TABLE: u8 = 2u8;
 public const SUPPLIER_EXTERNAL_HOST: u8 = 3u8;
@@ -11,10 +13,50 @@ const STATUS_DIGEST_MISMATCH: u8 = 6u8;
 const STATUS_COMPONENT_SCHEMA: u8 = 9u8;
 const STATUS_STACK_OVERFLOW: u8 = 12u8;
 
+// Nonzero handles refer to interned full identities in the same admission arena.
+// The boundary projection comes from checked Psi and the selected Build plan.
+// Retained records must agree with that projection at every coordinate.
+public data BoundaryContract [copy] {
+    boundary_machine_id: u64;
+    requirement: u64;
+    service_schema: u64;
+    method: u64;
+    calling_application: u64;
+    layout: u64;
+    parameter_telescope: u64;
+    result_type: u64;
+    completion_contract: u64;
+    specialization: u64;
+    template: u64;
+    callback_binders: u64;
+    table_issuer: u64;
+    field_offset: u64;
+    dispatch_only: bool8;
+    erased_result: bool8;
+    external_completion: bool8;
+    result_proved_empty: bool8;
+    provider_plan: u64;
+    plan_report: u64;
+    stack_alignment: u64;
+    producer_package: u64;
+    producer_callable: u64;
+    build_occurrence: u64;
+    locator: u64;
+    target_profile: u8;
+    supplier_kind: u8;
+    requires_non_observation: bool8;
+    qualified_result: bool8;
+}
+
+public const SUPPLIER_COMPONENT: u8 = 4u8;
+public const SUPPLIER_INTERRUPT_CONTEXT: u8 = 5u8;
+public const STATUS_BOUNDARY_MISMATCH: u8 = 13u8;
+public const STATUS_PROVENANCE: u8 = 14u8;
+
 public data NativeBindingRecord [copy] {
     binding_id: u64;
-    boundary_machine_id: u64;
-    supplier_kind: u8;
+    authority_index: u64;
+    retained: BoundaryContract;
     caller_stack_bytes: u64;
     stack_limit_bytes: u64;
     receipt_digest_lo: u64;
@@ -22,11 +64,15 @@ public data NativeBindingRecord [copy] {
     expected_digest_lo: u64;
     expected_digest_hi: u64;
     realized: bool8;
+    closed_binders: u64;
+    materializations: u64;
+    recomputed_calling_application: u64;
 }
 
 public data ComponentDescriptionRecord [copy] {
     component_id: u64;
-    schema_version: u16;
+    schema_version: u32;
+    frontier: u8;
     import_count: u32;
     export_count: u32;
     schema_digest_lo: u64;
@@ -37,36 +83,95 @@ public data ComponentDescriptionRecord [copy] {
 machine valid_supplier_kind(
     kind: u8
 ) -> bool8 {
-    kind == SUPPLIER_DIRECT_MACHINE || kind == SUPPLIER_ENTRY_TABLE || kind == SUPPLIER_EXTERNAL_HOST
+    kind == SUPPLIER_DIRECT_MACHINE || kind == SUPPLIER_ENTRY_TABLE || kind == SUPPLIER_EXTERNAL_HOST || kind == SUPPLIER_COMPONENT || kind == SUPPLIER_INTERRUPT_CONTEXT
+}
+
+machine valid_contract(
+    contract: BoundaryContract
+) -> bool8 {
+    let decision: bool8 = match {
+        contract.parameter_telescope == 0u64 || contract.result_type == 0u64 || contract.completion_contract == 0u64 -> false,
+        contract.plan_report == 0u64 || contract.stack_alignment == 0u64 || (contract.stack_alignment & (contract.stack_alignment - 1u64)) != 0u64 -> false,
+        (contract.specialization == 0u64) != (contract.template == 0u64) -> false,
+        contract.erased_result && !contract.external_completion && !contract.result_proved_empty -> false,
+        contract.supplier_kind == SUPPLIER_ENTRY_TABLE -> contract.table_issuer != 0u64 && contract.field_offset <= 4294967295u64,
+        _ -> !contract.dispatch_only && contract.table_issuer == 0u64 && contract.field_offset == 0u64
+    };
+    decision
+}
+
+machine matches_boundary(
+    declared: BoundaryContract,
+    retained: BoundaryContract,
+    profile: u8
+) -> bool8 {
+    valid_contract(declared) && declared.target_profile == profile && retained.target_profile == profile && declared.supplier_kind == retained.supplier_kind
+        && valid_supplier_kind(declared.supplier_kind) && declared.parameter_telescope == retained.parameter_telescope && declared.result_type == retained.result_type
+        && declared.completion_contract == retained.completion_contract && declared.specialization == retained.specialization && declared.template == retained.template
+        && declared.callback_binders == retained.callback_binders && declared.table_issuer == retained.table_issuer && declared.field_offset == retained.field_offset
+        && declared.dispatch_only == retained.dispatch_only && declared.erased_result == retained.erased_result && declared.external_completion == retained.external_completion
+        && declared.result_proved_empty == retained.result_proved_empty && declared.plan_report == retained.plan_report && declared.stack_alignment == retained.stack_alignment
+        && declared.requires_non_observation == retained.requires_non_observation && declared.qualified_result == retained.qualified_result && declared.boundary_machine_id != 0u64
+        && declared.boundary_machine_id == retained.boundary_machine_id && declared.requirement != 0u64 && declared.requirement == retained.requirement
+        && declared.service_schema != 0u64 && declared.service_schema == retained.service_schema && declared.method != 0u64 && declared.method == retained.method
+        && declared.calling_application != 0u64 && declared.calling_application == retained.calling_application && declared.layout != 0u64 && declared.layout == retained.layout
+        && declared.provider_plan != 0u64 && declared.provider_plan == retained.provider_plan && declared.producer_package != 0u64 && declared.producer_package == retained.producer_package
+        && declared.producer_callable != 0u64 && declared.producer_callable == retained.producer_callable && declared.build_occurrence != 0u64
+        && declared.build_occurrence == retained.build_occurrence && declared.locator != 0u64 && declared.locator == retained.locator
 }
 
 machine validate_bindings_step(
+    profile: u8,
+    required: @[BoundaryContract],
     bindings: @[NativeBindingRecord],
     index: u64
 ) -> u8
     requires index <= bindings.length
     terminates by bindings.length - index
 {
-    let outcome: u8 = match index >= bindings.length {
+    let decision: u8 = match index >= bindings.length {
         true -> STATUS_OK,
-        false -> {
-            let row: NativeBindingRecord = bindings[index];
-            match {
-                row.binding_id == 0u64 || row.boundary_machine_id == 0u64 || !valid_supplier_kind(row.supplier_kind) -> STATUS_DUPLICATE_BINDING,
-                index > 0u64 && bindings[index - 1u64].binding_id >= row.binding_id -> STATUS_DUPLICATE_BINDING,
-                row.caller_stack_bytes > row.stack_limit_bytes -> STATUS_STACK_OVERFLOW,
-                !row.realized || row.receipt_digest_lo != row.expected_digest_lo || row.receipt_digest_hi != row.expected_digest_hi -> STATUS_DIGEST_MISMATCH,
-                _ -> validate_bindings_step(bindings, index + 1u64)
+        false ->
+            match index >= required.length {
+                true -> STATUS_BOUNDARY_MISMATCH,
+                false -> {
+                    let row: NativeBindingRecord = bindings[index];
+                    match {
+                        row.binding_id == 0u64 -> STATUS_DUPLICATE_BINDING,
+                        index > 0u64 && bindings[index - 1u64].binding_id >= row.binding_id -> STATUS_DUPLICATE_BINDING,
+                        !matches_boundary(required[index], row.retained, profile) -> STATUS_BOUNDARY_MISMATCH,
+                        index > 0u64 && bindings[index - 1u64].retained.boundary_machine_id >= row.retained.boundary_machine_id -> STATUS_DUPLICATE_BINDING,
+                        row.closed_binders != row.retained.callback_binders || row.materializations != row.retained.callback_binders -> STATUS_BOUNDARY_MISMATCH,
+                        row.recomputed_calling_application != row.retained.calling_application -> STATUS_DIGEST_MISMATCH,
+                        row.retained.requires_non_observation && (row.retained.supplier_kind == SUPPLIER_EXTERNAL_HOST || row.retained.supplier_kind == SUPPLIER_ENTRY_TABLE) ->
+                            STATUS_PROVENANCE,
+                        row.retained.qualified_result && row.retained.supplier_kind != SUPPLIER_COMPONENT && row.retained.supplier_kind != SUPPLIER_INTERRUPT_CONTEXT ->
+                            STATUS_PROVENANCE,
+                        row.caller_stack_bytes > row.stack_limit_bytes -> STATUS_STACK_OVERFLOW,
+                        row.realized && (row.receipt_digest_lo != 0u64 || row.receipt_digest_hi != 0u64) && row.receipt_digest_lo == row.expected_digest_lo && row.receipt_digest_hi == row.expected_digest_hi ->
+                            STATUS_OK,
+                        _ -> STATUS_DIGEST_MISMATCH
+                    }
+                }
             }
-        }
     };
-    outcome
+    transition {
+        decision == 0u8 && index < bindings.length -> validate_bindings_step(profile, required, bindings, index + 1u64),
+        _ -> decision
+    }
 }
 
 public machine retain_and_validate_native_bindings(
+    profile: u8,
+    required: @[BoundaryContract],
     bindings: @[NativeBindingRecord]
 ) -> u8 {
-    validate_bindings_step(bindings, 0u64)
+    let decision: u8 = match {
+        !|root|::is_admissible_target_profile(profile) -> |root|::ADMIT_ERR_UNSUPPORTED_TARGET,
+        required.length != bindings.length -> STATUS_BOUNDARY_MISMATCH,
+        _ -> validate_bindings_step(profile, required, bindings, 0u64)
+    };
+    decision
 }
 
 public machine verify_component_description(
@@ -74,10 +179,11 @@ public machine verify_component_description(
     max_wire_bytes: u64
 ) -> u8 {
     let digest_ok: bool8 = description.schema_digest_lo != 0u64 || description.schema_digest_hi != 0u64;
-    let outcome: u8 = match {
-        description.component_id == 0u64 || description.schema_version == 0u16 || !digest_ok -> STATUS_COMPONENT_SCHEMA,
-        description.wire_byte_length == 0u64 || description.wire_byte_length > max_wire_bytes -> STATUS_COMPONENT_SCHEMA,
-        _ -> STATUS_OK
+    let decision: u8 = match {
+        description.component_id == 0u64 || description.schema_version != 4u32 || description.frontier != 3u8 || !digest_ok -> STATUS_COMPONENT_SCHEMA,
+        description.import_count > 4096u32 || description.export_count > 4096u32 || description.wire_byte_length > 67108864u64 -> STATUS_COMPONENT_SCHEMA,
+        description.wire_byte_length >= 87u64 && description.wire_byte_length <= max_wire_bytes -> STATUS_OK,
+        _ -> STATUS_COMPONENT_SCHEMA
     };
-    outcome
+    decision
 }

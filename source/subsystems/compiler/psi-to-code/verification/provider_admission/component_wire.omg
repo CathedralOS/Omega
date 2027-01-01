@@ -1,0 +1,161 @@
+// Validate schema 4 framing in place before comparing canonical bytes.
+// Zero is a refusal sentinel. Every valid cursor follows the artifact header.
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/collections/slice.omg as slices;
+
+machine advance(
+    wire: @[u8],
+    offset: u64,
+    size: u64
+) -> u64 {
+    transition {
+        offset == 0u64 || offset > wire.length -> 0u64,
+        size > wire.length - offset -> 0u64,
+        _ -> offset + size
+    }
+}
+
+machine field_end(
+    wire: @[u8],
+    offset: u64,
+    identity: bool8
+) -> u64 {
+    let result: u64 = match {
+        offset == 0u64 || offset > wire.length || wire.length - offset < 4u64 -> 0u64,
+        _ -> {
+            let size: u64 = |bytes|::load_u32_le(wire, offset) as u64;
+            let start: u64 = offset + 4u64;
+            let end: u64 = advance(wire, start, size);
+            match {
+                end < start || end > wire.length -> 0u64,
+                identity && !|bytes|::valid_utf8(@wire[start..end]) -> 0u64,
+                _ -> end
+            }
+        }
+    };
+    result
+}
+
+machine nested_rows(
+    wire: @[u8],
+    offset: u64,
+    remaining: u32,
+    services: bool8,
+    previous: u64
+) -> u64
+    terminates by remaining
+{
+    mutable prior: u64 = previous;
+    let next: u64 = match {
+        offset == 0u64 || offset > wire.length || remaining > 4096u32 -> 0u64,
+        remaining == 0u32 -> offset,
+        services && wire.length - offset >= 8u64 -> {
+            let service: u64 = |bytes|::load_u64_le(wire, offset);
+            prior = service;
+            match service > previous {
+                true -> offset + 8u64,
+                false -> 0u64
+            }
+        },
+        services -> 0u64,
+        _ -> {
+            let end: u64 = field_end(wire, offset, true);
+            prior = offset;
+            match {
+                end <= offset || end > wire.length || end - offset < 4u64 -> 0u64,
+                previous == 0u64 -> end,
+                previous > offset || offset - previous < 4u64 -> 0u64,
+                |slices|::bytes_compare(@wire[previous + 4u64..offset], @wire[offset + 4u64..end]) < 0i8 -> end,
+                _ -> 0u64
+            }
+        }
+    };
+    transition {
+        remaining > 0u32 && next > offset -> nested_rows(wire, next, remaining - 1u32, services, prior),
+        _ -> next
+    }
+}
+
+machine nested_end(
+    wire: @[u8],
+    offset: u64,
+    services: bool8
+) -> u64 {
+    let result: u64 = match {
+        offset == 0u64 || offset > wire.length || wire.length - offset < 4u64 -> 0u64,
+        _ -> nested_rows(wire, offset + 4u64, |bytes|::load_u32_le(wire, offset), services, 0u64)
+    };
+    result
+}
+
+machine tagged_end(
+    wire: @[u8],
+    offset: u64,
+    section: u8
+) -> u64 {
+    let result: u64 = match {
+        offset == 0u64 || offset >= wire.length -> 0u64,
+        _ -> {
+            let tag: u8 = wire[offset];
+            let end: u64 = field_end(wire, offset + 1u64, true);
+            match {
+                tag == 0u8 || end == 0u64 || end >= wire.length -> 0u64,
+                section == 8u8 && tag <= 6u8 -> field_end(wire, end, true),
+                section == 8u8 || (section == 3u8 && tag > 7u8) || (section == 4u8 && tag > 4u8) || (section == 6u8 && tag > 8u8) -> 0u64,
+                wire[end] == 0u8 -> end + 1u64,
+                wire[end] == 1u8 || (section == 4u8 && wire[end] <= 3u8) -> advance(wire, end + 1u64, 32u64),
+                _ -> 0u64
+            }
+        }
+    };
+    result
+}
+
+machine rows_end(
+    wire: @[u8],
+    offset: u64,
+    section: u8,
+    remaining: u32
+) -> u64
+    terminates by remaining
+{
+    let next: u64 = match {
+        offset == 0u64 || remaining > 4096u32 -> 0u64,
+        remaining == 0u32 -> offset,
+        section == 1u8 -> advance(wire, field_end(wire, advance(wire, offset, 4u64), true), 32u64),
+        section == 2u8 -> field_end(wire, offset, true),
+        section == 3u8 || section == 4u8 || section == 6u8 || section == 8u8 -> tagged_end(wire, offset, section),
+        section == 5u8 -> nested_end(wire, field_end(wire, offset, true), true),
+        section == 7u8 -> nested_end(wire, field_end(wire, advance(wire, offset, 40u64), false), false),
+        section == 9u8 -> advance(wire, offset, 32u64),
+        _ -> 0u64
+    };
+    transition {
+        next > offset && remaining > 0u32 -> rows_end(wire, next, section, remaining - 1u32),
+        _ -> next
+    }
+}
+
+public machine valid_sections(
+    wire: @[u8],
+    offset: u64,
+    section: u8
+) -> bool8
+    requires section >= 1u8
+    requires section <= 9u8
+    terminates by 9u8 - section
+{
+    let end: u64 = match {
+        offset == 0u64 || offset > wire.length || wire.length - offset < 4u64 -> 0u64,
+        _ -> rows_end(wire, offset + 4u64, section, |bytes|::load_u32_le(wire, offset))
+    };
+    let next: u64 = match section == 7u8 {
+        true -> advance(wire, end, 32u64),
+        false -> end
+    };
+    transition {
+        next == 0u64 || next >= wire.length -> false,
+        section < 9u8 -> valid_sections(wire, next, section + 1u8),
+        _ -> (wire[next] == 0u8 && wire.length - next == 1u64) || (wire[next] == 1u8 && wire.length - next == 33u64)
+    }
+}

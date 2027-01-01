@@ -1,0 +1,139 @@
+// Resolve authored root grants against a sorted index of all selected rows.
+// Application zero names an unspecialized provider. A boundary's application
+// is its exact callable and cannot be absent.
+use provider_admission.omg as admission;
+
+public const NAMED_PROVIDER: u8 = 1u8;
+public const NATIVE_REQUIREMENT: u8 = 2u8;
+
+public data GrantKey [copy] {
+    kind: u8;
+    declaration: u64;
+    application: u64;
+}
+
+public data Grant [copy] {
+    key: GrantKey;
+    package_id: u64;
+    selected_targets: u64;
+}
+
+public data SelectedOwner [copy] {
+    key: GrantKey;
+    package_id: u64;
+    profile: u8;
+    contract: u64;
+    occurrence: u64;
+    receipt_callable: u64;
+}
+
+machine before(
+    left: GrantKey,
+    right: GrantKey
+) -> bool8 {
+    left.kind < right.kind || (left.kind == right.kind && (left.declaration < right.declaration || (left.declaration == right.declaration && left.application < right.application)))
+}
+
+machine unique_owners(
+    owners: @[SelectedOwner],
+    profile: u8,
+    index: u64
+) -> bool8
+    requires index <= owners.length
+    terminates by owners.length - index
+{
+    let decision: bool8 = match index == owners.length {
+        true -> true,
+        false -> {
+            let row: SelectedOwner = owners[index];
+            match {
+                row.profile != profile || row.key.declaration == 0u64 -> false,
+                index > 0u64 && !before(owners[index - 1u64].key, row.key) -> false,
+                row.key.kind == NAMED_PROVIDER -> true,
+                row.key.kind != NATIVE_REQUIREMENT || row.package_id == 0u64 || row.contract == 0u64 || row.occurrence == 0u64 -> false,
+                _ -> row.key.application != 0u64 && row.receipt_callable == row.key.application
+            }
+        }
+    };
+    transition {
+        decision && index < owners.length -> unique_owners(owners, profile, index + 1u64),
+        _ -> decision
+    }
+}
+
+machine lookup_owner(
+    owners: @[SelectedOwner],
+    key: GrantKey,
+    lower: u64,
+    upper: u64
+) -> u64
+    requires lower <= upper
+    requires upper <= owners.length
+    terminates by upper - lower
+{
+    let middle: u64 = lower + (upper - lower) / 2u64;
+    let direction: u8 = match lower < upper {
+        true -> {
+            match {
+                before(owners[middle].key, key) -> 1u8,
+                _ ->
+                    match before(key, owners[middle].key) {
+                        true -> 2u8,
+                        false -> 0u8
+                    }
+            }
+        },
+        false -> 0u8
+    };
+    transition {
+        lower == upper -> owners.length,
+        direction == 1u8 -> lookup_owner(owners, key, middle + 1u64, upper),
+        direction == 2u8 -> lookup_owner(owners, key, lower, middle),
+        _ -> middle
+    }
+}
+
+machine check_grants(
+    owners: @[SelectedOwner],
+    grants: @[Grant],
+    target_bit: u64,
+    index: u64
+) -> bool8
+    requires index <= grants.length
+    terminates by grants.length - index
+{
+    let decision: bool8 = match index == grants.length {
+        true -> true,
+        false -> {
+            let grant: Grant = grants[index];
+            let position: u64 = lookup_owner(owners, grant.key, 0u64, owners.length);
+            let valid: bool8 = match {
+                grant.key.declaration == 0u64 -> false,
+                position < owners.length -> owners[position].package_id == grant.package_id,
+                _ -> grant.key.kind == NAMED_PROVIDER && grant.selected_targets != 0u64 && (grant.selected_targets & target_bit) == 0u64
+            };
+            match valid {
+                true -> true,
+                false -> false
+            }
+        }
+    };
+    transition {
+        decision && index < grants.length -> check_grants(owners, grants, target_bit, index + 1u64),
+        _ -> decision
+    }
+}
+
+public machine selected_provider_grants(
+    owners: @[SelectedOwner],
+    grants: @[Grant],
+    profile: u8
+) -> bool8 {
+    let decision: bool8 = match {
+        !|admission|::is_admissible_target_profile(profile) || profile >= 64u8 -> false,
+        grants.length == 0u64 -> true,
+        !unique_owners(owners, profile, 0u64) -> false,
+        _ -> check_grants(owners, grants, 1u64 << (profile as u64), 0u64)
+    };
+    decision
+}

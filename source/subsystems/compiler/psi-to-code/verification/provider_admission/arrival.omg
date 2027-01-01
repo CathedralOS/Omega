@@ -1,0 +1,209 @@
+// x86 fatal arrival checks. Slot zero denotes the interrupted stack. The
+// other slots are dense dedicated domains. Gate order gives direct access
+// to NMI (2) and machine check (18) after validating architectural coverage.
+public data Arrival [copy] {
+    gate_offset: u64;
+    placement: u64;
+    domain: u64;
+    bytes: u64;
+    alignment: u64;
+    fault_excluded: bool8;
+}
+
+public data Delivery [copy] {
+    subject: u64;
+    installation: u64;
+    anchor: u64;
+    semantic_entry: u64;
+    physical_adapter: u64;
+}
+
+machine clear_peaks(
+    peaks: @mutable [u64],
+    index: u64
+)
+    requires index <= peaks.length
+    terminates by peaks.length - index
+{
+    match index < peaks.length {
+        true -> {
+            peaks[index] = 0u64;
+        },
+        false -> {}
+    };
+    transition index < peaks.length {
+        true -> clear_peaks(peaks, index + 1u64),
+        false -> {}
+    }
+}
+
+machine gates_valid(
+    rows: @[Arrival],
+    placements: @[u64],
+    domains: u64,
+    index: u64
+) -> bool8
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    let decision: bool8 = match index == rows.length {
+        true -> true,
+        false -> {
+            let row: Arrival = rows[index];
+            match {
+                !row.fault_excluded || row.domain >= domains || row.placement >= placements.length -> false,
+                placements[row.placement] != index || row.gate_offset > 4080u64 || row.gate_offset % 16u64 != 0u64 -> false,
+                index < 32u64 && row.gate_offset / 16u64 != index -> false,
+                index > 0u64 && rows[index - 1u64].gate_offset >= row.gate_offset -> false,
+                _ -> row.alignment != 0u64 && (row.alignment & (row.alignment - 1u64)) == 0u64
+            }
+        }
+    };
+    transition {
+        decision && index < rows.length -> gates_valid(rows, placements, domains, index + 1u64),
+        _ -> decision
+    }
+}
+
+data StackSum [copy] {
+    valid: bool8;
+    bytes: u64;
+}
+
+machine add_bytes(
+    used: u64,
+    charge: u64
+) -> StackSum {
+    let decision: StackSum = match used > 18446744073709551615u64 - charge {
+        true -> StackSum { valid: false, bytes: 0u64 },
+        false -> StackSum { valid: true, bytes: used + charge }
+    };
+    decision
+}
+
+// Dedicated reloads always switch to a fresh stack. A repeated domain in
+// a simultaneous history would overwrite a live handler and is refused.
+machine history(
+    first: Arrival,
+    second: Arrival,
+    third: Arrival,
+    peaks: @mutable [u64],
+    step: u64,
+    active: u64,
+    occupied: u64
+) -> bool8
+    requires step <= 3u64
+    terminates by 3u64 - step
+{
+    let row: Arrival = match {
+        step == 0u64 -> first,
+        step == 1u64 -> second,
+        _ -> third
+    };
+    let domain: u64 = match row.domain == 0u64 {
+        true -> active,
+        false -> row.domain
+    };
+    let used: u64 = match row.domain == 0u64 {
+        true -> occupied,
+        false -> 0u64
+    };
+    mutable next_active: u64 = active;
+    mutable next_occupied: u64 = occupied;
+    let decision: bool8 = match {
+        step == 3u64 -> true,
+        step > 0u64 && first.gate_offset == row.gate_offset -> true,
+        domain >= peaks.length || row.alignment == 0u64 -> false,
+        row.domain != 0u64 && step > 0u64 && row.domain == first.domain -> false,
+        row.domain != 0u64 && step == 2u64 && row.domain == second.domain -> false,
+        _ -> {
+            let mask: u64 = row.alignment - 1u64;
+            match used > 18446744073709551615u64 - mask {
+                true -> false,
+                false -> {
+                    let padded: u64 = used + mask;
+                    let aligned: u64 = padded & (18446744073709551615u64 - mask);
+                    let sum: StackSum = add_bytes(aligned, row.bytes);
+                    match !sum.valid {
+                        true -> false,
+                        false -> {
+                            let total: u64 = sum.bytes;
+                            match total > peaks[domain] {
+                                true -> {
+                                    peaks[domain] = total;
+                                },
+                                false -> {}
+                            };
+                            next_active = domain;
+                            next_occupied = total;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    };
+    transition {
+        decision && step < 3u64 -> history(first, second, third, peaks, step + 1u64, next_active, next_occupied),
+        _ -> decision
+    }
+}
+
+machine compose(
+    rows: @[Arrival],
+    peaks: @mutable [u64],
+    index: u64
+) -> bool8
+    requires index <= rows.length
+    requires rows.length >= 32u64
+    terminates by rows.length - index
+{
+    let decision: bool8 = match {
+        index == rows.length -> true,
+        !history(rows[index], rows[2u64], rows[18u64], peaks, 0u64, 0u64, 0u64) -> false,
+        _ -> history(rows[index], rows[18u64], rows[2u64], peaks, 0u64, 0u64, 0u64)
+    };
+    transition {
+        decision && index < rows.length -> compose(rows, peaks, index + 1u64),
+        _ -> decision
+    }
+}
+
+machine peaks_match(
+    expected: @[u64],
+    peaks: @[u64],
+    index: u64
+) -> bool8
+    requires index <= expected.length
+    terminates by expected.length - index
+{
+    transition {
+        index == expected.length -> true,
+        index >= peaks.length || expected[index] != peaks[index] -> false,
+        _ -> peaks_match(expected, peaks, index + 1u64)
+    }
+}
+
+public machine verify_fatal_arrival(
+    delivery: Delivery,
+    installed: Delivery,
+    rows: @[Arrival],
+    placements: @[u64],
+    expected: @[u64],
+    peaks: @mutable [u64]
+) -> bool8 {
+    let decision: bool8 = match {
+        delivery.subject == 0u64 || delivery.subject != installed.subject || delivery.installation != installed.installation -> false,
+        delivery.anchor == 0u64 || delivery.anchor != installed.anchor || delivery.semantic_entry == 0u64 || delivery.semantic_entry != installed.semantic_entry ->
+            false,
+        delivery.physical_adapter == 0u64 || delivery.physical_adapter != installed.physical_adapter -> false,
+        rows.length < 32u64 || rows.length > 256u64 || placements.length != rows.length -> false,
+        expected.length != peaks.length || peaks.length == 0u64 || !gates_valid(rows, placements, peaks.length, 0u64) -> false,
+        _ -> {
+            clear_peaks(peaks, 0u64);
+            let valid: bool8 = compose(rows, peaks, 0u64);
+            valid && peaks_match(expected, peaks, 0u64)
+        }
+    };
+    decision
+}
