@@ -1377,6 +1377,313 @@ machine main() crashes? Trap {
 }
 
 #[test]
+fn x86_double_width_div_and_idiv_check_results_traps_and_refusals() {
+    let source = r#"
+data Pair32 [copy] {
+    quotient: u32;
+    remainder: u32;
+}
+data Pair64 [copy] {
+    quotient: u64;
+    remainder: u64;
+}
+
+asm machine div32_proved(high: u32, low: u32, divisor: u32, out_rem: @mutable u32) -> u32
+requires divisor != 0 && high < divisor
+{
+    mov edx, high;
+    mov eax, low;
+    mov ecx, divisor;
+    div ecx;
+    mov $out_rem, edx;
+    ret;
+}
+
+asm machine div32_alias_edx(high: u32, low: u32, out_rem: @mutable u32) -> u32
+crashes? Trap
+{
+    mov edx, high;
+    mov eax, low;
+    div edx;
+    mov $out_rem, edx;
+    ret;
+}
+
+asm machine div64_proved(high: u64, low: u64, divisor: u64, out_rem: @mutable u64) -> u64
+requires divisor != 0 && high < divisor
+{
+    mov rdx, high;
+    mov rax, low;
+    mov rcx, divisor;
+    div rcx;
+    mov $out_rem, rdx;
+    ret;
+}
+
+asm machine div64_trapping(high: u64, low: u64, divisor: u64, out_rem: @mutable u64) -> u64
+crashes? Trap
+{
+    mov rdx, high;
+    mov rax, low;
+    mov rcx, divisor;
+    div rcx;
+    mov $out_rem, rdx;
+    ret;
+}
+
+asm machine idiv32_trapping(high: u32, low: u32, divisor: u32, out_rem: @mutable u32) -> u32
+crashes? Trap
+{
+    mov edx, high;
+    mov eax, low;
+    mov ecx, divisor;
+    idiv ecx;
+    mov $out_rem, edx;
+    ret;
+}
+
+asm machine idiv64_trapping(high: u64, low: u64, divisor: u64, out_rem: @mutable u64) -> u64
+crashes? Trap
+{
+    mov rdx, high;
+    mov rax, low;
+    mov rcx, divisor;
+    idiv rcx;
+    mov $out_rem, rdx;
+    ret;
+}
+
+asm machine idiv64_alias_rax(high: u64, low: u64, out_rem: @mutable u64) -> u64
+crashes? Trap
+{
+    mov rdx, high;
+    mov rax, low;
+    idiv rax;
+    mov $out_rem, rdx;
+    ret;
+}
+
+machine main() crashes? Trap {
+    mutable rem32: u32 = 0u32;
+    // (1 * 2^32 + 5) / 3 = 1431655767 rem 0
+    let q32: u32 = div32_proved(1u32, 5u32, 3u32, @mutable rem32);
+
+    // Aliasing divisor with `edx`: (0 * 2^32 + 20) / 0 would trap; use non-zero `high = 2` -> wait: high >= high traps!
+    // So use `div32_alias_edx` only for valid aliasing? Note `high == divisor` ALWAYS overflows unsigned `div edx`,
+    // whereas `idiv64_alias_rax` with `high = 0, low = 5` computes `(0:5) / 5 = 1 rem 0`!
+    mutable rem_alias: u64 = 99u64;
+    let q_alias: u64 = idiv64_alias_rax(0u64, 5u64, @mutable rem_alias);
+
+    // 64-bit unsigned double-width division exercising Knuth 2-digit normalization & correction:
+    // (0x7fff_ffff_ffff_fffe * 2^64 + 0xffff_ffff_ffff_ffff) / 0x8000_0000_0000_0001
+    // = 0xffff_ffff_ffff_fffc rem 3
+    mutable rem64: u64 = 0u64;
+    let q64: u64 = div64_proved(
+        9223372036854775806u64,
+        18446744073709551615u64,
+        9223372036854775809u64,
+        @mutable rem64
+    );
+
+    // 32-bit signed IDIV: (-7) / 3 = -2 (0xfffffffe) rem -1 (0xffffffff), and (-2^32 - 1) / 2 = INT32_MIN rem -1.
+    mutable srem32_a: u32 = 0u32;
+    let sq32_a: u32 = idiv32_trapping(4294967295u32, 4294967289u32, 3u32, @mutable srem32_a);
+    mutable srem32_b: u32 = 0u32;
+    let sq32_b: u32 = idiv32_trapping(4294967294u32, 4294967295u32, 2u32, @mutable srem32_b);
+
+    // 64-bit signed IDIV: (-7) / (-3) = 2 rem -1, and INT64_MIN / 1 = INT64_MIN rem 0.
+    mutable srem64_a: u64 = 0u64;
+    let sq64_a: u64 = idiv64_trapping(
+        18446744073709551615u64,
+        18446744073709551609u64,
+        18446744073709551613u64,
+        @mutable srem64_a
+    );
+    mutable srem64_b: u64 = 77u64;
+    let sq64_b: u64 = idiv64_trapping(
+        18446744073709551615u64,
+        9223372036854775808u64,
+        1u64,
+        @mutable srem64_b
+    );
+
+    transition q32 == 1431655767u32 && rem32 == 0u32
+        && q_alias == 1u64 && rem_alias == 0u64
+        && q64 == 18446744073709551612u64 && rem64 == 3u64
+        && sq32_a == 4294967294u32 && srem32_a == 4294967295u32
+        && sq32_b == 2147483648u32 && srem32_b == 4294967295u32
+        && sq64_a == 2u64 && srem64_a == 18446744073709551615u64
+        && sq64_b == 9223372036854775808u64 && srem64_b == 0u64
+    {
+        true -> ok(),
+        false -> bad()
+    }
+    machine ok() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    check_assembly_program(stage_source(source).path(), "linux_x86_64", "main.omg");
+
+    // Runtime trap checks: divide-by-zero, unsigned quotient overflow (`high >= divisor`),
+    // `INT32_MIN / -1`, `INT64_MIN / -1`, and `div edx` (`high >= high` overflow).
+    for trap_call in [
+        "mutable r: u64 = 0u64; _ = div64_trapping(0u64, 10u64, 0u64, @mutable r);",
+        "mutable r: u64 = 0u64; _ = div64_trapping(3u64, 0u64, 3u64, @mutable r);",
+        "mutable r: u32 = 0u32; _ = div32_alias_edx(5u32, 10u32, @mutable r);",
+        "mutable r: u32 = 0u32; _ = idiv32_trapping(4294967295u32, 2147483648u32, 4294967295u32, @mutable r);",
+        "mutable r: u64 = 0u64; _ = idiv64_trapping(18446744073709551615u64, 9223372036854775808u64, 18446744073709551615u64, @mutable r);",
+        "mutable r: u64 = 0u64; _ = idiv64_trapping(0u64, 7u64, 0u64, @mutable r);",
+    ] {
+        let trap_program = format!(
+            "{prefix}\nmachine main() crashes? Trap {{\n    {trap_call}\n}}\n",
+            prefix = source.split("machine main()").next().expect("main"),
+        );
+        let staged = stage_source(&trap_program);
+        let (output, report) =
+            observations::run(&staged, &["run", "--target", "linux_x86_64"], &["main.omg"]);
+        assert!(
+            !output.status.success() && !report.contains("internal compiler error"),
+            "expected Psi trap for `{trap_call}`, got: {report}"
+        );
+    }
+
+    // Negative compile-time controls: missing proof/crash declaration, undefined status read,
+    // uninitialized implicit dividend half, wrong arity, immediate divisor, verbatim form,
+    // and cross-target register.
+    let invalid_programs = [
+        // Missing `high < divisor` on crash-free unsigned `div`.
+        source.replace(
+            "requires divisor != 0 && high < divisor",
+            "requires divisor != 0",
+        ),
+        // Off-by-one `high <= divisor` allows `high == divisor` overflow on crash-free unsigned `div`.
+        source.replace(
+            "requires divisor != 0 && high < divisor",
+            "requires divisor != 0 && high <= divisor",
+        ),
+        // Omitting `requires` altogether on crash-free unsigned `div`.
+        source.replace("requires divisor != 0 && high < divisor", ""),
+        // Reading ZF after `div` must fail because `div` leaves all arithmetic flags undefined.
+        r#"
+asm machine stale_flag(high: u32, low: u32, divisor: u32) -> u32
+crashes? Trap
+{
+    mov edx, high;
+    mov eax, low;
+    mov ecx, divisor;
+    cmp eax, ecx;
+    div ecx;
+    cmovz eax, edx;
+    ret;
+}
+machine main() crashes? Trap { _ = stale_flag(0u32, 10u32, 2u32); }
+"#
+        .to_owned(),
+        // Missing initialization of implicit `edx`.
+        r#"
+asm machine missing_high(low: u32, divisor: u32) -> u32
+crashes? Trap
+{
+    mov eax, low;
+    mov ecx, divisor;
+    div ecx;
+    ret;
+}
+machine main() crashes? Trap { _ = missing_high(10u32, 2u32); }
+"#
+        .to_owned(),
+        // Verbatim `div` must remain refused without exact encoding certification.
+        r#"
+asm machine verbatim_div(low: u32, divisor: u32) -> u32
+verbatim
+crashes? Trap
+{
+    mov edx, 0;
+    mov eax, low;
+    mov ecx, divisor;
+    div ecx;
+    ret;
+}
+machine main() crashes? Trap { _ = verbatim_div(10u32, 2u32); }
+"#
+        .to_owned(),
+        // Two-operand `div` or immediate `div` must fail closed.
+        r#"
+asm machine bad_arity(low: u32, divisor: u32) -> u32
+crashes? Trap
+{
+    mov edx, 0;
+    mov eax, low;
+    mov ecx, divisor;
+    div eax, ecx;
+    ret;
+}
+machine main() crashes? Trap { _ = bad_arity(10u32, 2u32); }
+"#
+        .to_owned(),
+        r#"
+asm machine bad_imm(low: u32) -> u32
+crashes? Trap
+{
+    mov edx, 0;
+    mov eax, low;
+    div 3;
+    ret;
+}
+machine main() crashes? Trap { _ = bad_imm(10u32); }
+"#
+        .to_owned(),
+        // Snapshotting undefined RFLAGS after `div` via `pushfq` must reject.
+        r#"
+asm machine bad_snapshot(low: u32, divisor: u32, out_flags: @mutable u64) -> u32
+crashes? Trap
+{
+    mov edx, 0;
+    mov eax, low;
+    mov ecx, divisor;
+    div ecx;
+    pushfq $out_flags;
+    ret;
+}
+machine main() crashes? Trap {
+    mutable flags: u64 = 0u64;
+    _ = bad_snapshot(10u32, 2u32, @mutable flags);
+}
+"#
+        .to_owned(),
+        // Secret operands must not reach faulting `div` without explicit Declassification.
+        r#"
+use {omega}/language/core/secret.omg as secret;
+asm machine secret_div(low: u32, divisor: |secret|::Secret<u32>) -> u32
+crashes? Trap
+{
+    mov edx, 0;
+    mov eax, low;
+    mov ecx, divisor;
+    div ecx;
+    ret;
+}
+machine main() crashes? Trap {
+    let secret_divisor: |secret|::Secret<u32> = 2u32 as |secret|::Secret<u32>;
+    _ = secret_div(10u32, secret_divisor);
+}
+"#
+        .to_owned(),
+    ];
+    for invalid in invalid_programs {
+        let (output, report) = observations::run(
+            &stage_source(&invalid),
+            &["--check", "--target", "linux_x86_64"],
+            &["main.omg"],
+        );
+        assert!(
+            !output.status.success() && !report.contains("internal compiler error"),
+            "{report}"
+        );
+    }
+}
+
+#[test]
 fn arm_writeback_scales_bytes_and_keeps_the_access_order() {
     let source = r#"
 asm machine copy(input: @[u64; 4], output: @mutable [u64; 4]) -> u64 {

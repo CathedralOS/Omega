@@ -493,6 +493,52 @@ machine product(
     refusal
 }
 
+machine divide(
+    program: @|ir|::LoweredProgram,
+    scope: |places|::Scope,
+    state: @mutable [|scalar|::Value],
+    signed: bool8,
+    high: u32,
+    low: u32,
+    divisor: u32
+) -> u8 {
+    let hi_val: |scalar|::Value = |places|::read(program, scope, state, high);
+    let lo_val: |scalar|::Value = |places|::read(program, scope, state, low);
+    let div_val: |scalar|::Value = |places|::read(program, scope, state, divisor);
+    let upper: |plan|::Row = |plan|::read(@program.types.assembly, high);
+    let lower: |plan|::Row = |plan|::read(@program.types.assembly, low);
+    let denom: |plan|::Row = |plan|::read(@program.types.assembly, divisor);
+    let valid: bool8 = scope.target == |registers|::ASM_TARGET_X86_64 && (upper in |plan|::Row::Register) && (lower in |plan|::Row::Register)
+        && (denom in |plan|::Row::Register) && |registers|::parent(upper.view) == 3 && |registers|::parent(lower.view) == 0 && |places|::view_carrier(upper.view) == |places|::view_carrier(lower.view)
+        && |places|::view_carrier(lower.view) == |places|::view_carrier(denom.view);
+    let refusal: u8 = match {
+        !valid -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+        hi_val.carrier == 0 || lo_val.carrier == 0 || div_val.carrier == 0 -> |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL,
+        state.length <= |registers|::ASM_ZERO_FLAG_SLOT -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+        _ -> {
+            let divided: |scalar|::DivideOutcome = |scalar|::divide_double(hi_val, lo_val, div_val, signed);
+            match {
+                divided.may_trap && !scope.allows_trap -> |verdict|::CHECK_REFUSAL_UNCOVERED_CRASH,
+                divided.must_trap -> {
+                    forget_zero_source(state, state.length);
+                    state[|registers|::ASM_ZERO_FLAG_SLOT] = |scalar|::clobbered_status();
+                    |verdict|::CHECK_REFUSAL_NONE
+                },
+                _ -> {
+                    forget_zero_source(state, state.length);
+                    state[|registers|::ASM_ZERO_FLAG_SLOT] = |scalar|::clobbered_status();
+                    let wrote_q: u8 = |places|::write(program, scope, state, low, divided.quotient, false);
+                    match wrote_q == |verdict|::CHECK_REFUSAL_NONE {
+                        true -> |places|::write(program, scope, state, high, divided.remainder, false),
+                        false -> wrote_q
+                    }
+                }
+            }
+        }
+    };
+    refusal
+}
+
 machine control_write(
     program: @|ir|::LoweredProgram,
     scope: |places|::Scope,
@@ -673,6 +719,7 @@ public machine block(
                 |plan|::Row::Initialize { destination, source } -> transfer(program, before, state, destination, source, true),
                 |plan|::Row::Move { destination, source } -> transfer(program, before, state, destination, source, false),
                 |plan|::Row::Product { operation, high, low, left, right } -> product(program, before, state, operation, high, low, left, right),
+                |plan|::Row::Divide { signed, high, low, divisor } -> divide(program, before, state, signed, high, low, divisor),
                 |plan|::Row::Address { destination, base, index, scale, displacement, subtract } ->
                     address(program, before, state, destination, base, index, scale, displacement, subtract),
                 |plan|::Row::AtomicUpdate { operation, ordering, input, output, place } ->

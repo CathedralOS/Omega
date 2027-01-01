@@ -211,3 +211,279 @@ public machine emit(
     };
     ready && |values|::store(program, typed, body, frame, destination, carrier, result)
 }
+
+public data WideDivision [copy] {
+    quotient: u32;
+    remainder: u32;
+}
+
+machine sat_at_least_one(
+    program: @mutable |ir|::LoweredProgram,
+    block: u32,
+    value: u32
+) -> u32
+    reaches |memory|::OsPageMemory
+{
+    let one: u32 = |flags|::constant(program, block, |types|::TYPE_U64, 1);
+    let predecessor: u32 = |ir|::append_inst(program, block, |ir|::OP_SUB, |types|::TYPE_U64, value, one, 2u64);
+    |ir|::append_inst(program, block, |ir|::OP_ADD, |types|::TYPE_U64, predecessor, one, 2u64)
+}
+
+machine gt_u64(
+    program: @mutable |ir|::LoweredProgram,
+    block: u32,
+    left: u32,
+    right: u32
+) -> u32
+    reaches |memory|::OsPageMemory
+{
+    let all_ones: u32 = |flags|::constant(program, block, |types|::TYPE_U64, 18446744073709551615u64);
+    let shift63: u32 = |flags|::constant(program, block, |types|::TYPE_U64, 63);
+    let diff: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_SUB, right, left);
+    let not_right: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_BIT_XOR, right, all_ones);
+    let xor_pair: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_BIT_XOR, right, left);
+    let not_xor: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_BIT_XOR, xor_pair, all_ones);
+    let term_a: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_BIT_AND, not_right, left);
+    let term_b: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_BIT_AND, not_xor, diff);
+    let combined: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_BIT_OR, term_a, term_b);
+    |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_SHR, combined, shift63)
+}
+
+machine ge_base32(
+    program: @mutable |ir|::LoweredProgram,
+    block: u32,
+    value: u32
+) -> u32
+    reaches |memory|::OsPageMemory
+{
+    let zero: u32 = |flags|::constant(program, block, |types|::TYPE_U64, 0);
+    let shift32: u32 = |flags|::constant(program, block, |types|::TYPE_U64, 32);
+    let shift63: u32 = |flags|::constant(program, block, |types|::TYPE_U64, 63);
+    let upper: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_SHR, value, shift32);
+    let neg: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_SUB, zero, upper);
+    let either: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_BIT_OR, upper, neg);
+    |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_SHR, either, shift63)
+}
+
+data DigitStep [copy] {
+    q: u32;
+    r: u32;
+}
+
+machine refine_digit_once(
+    program: @mutable |ir|::LoweredProgram,
+    block: u32,
+    q: u32,
+    r: u32,
+    low_limb: u32,
+    vn1: u32,
+    vn0: u32
+) -> DigitStep
+    reaches |memory|::OsPageMemory
+{
+    let zero: u32 = |flags|::constant(program, block, |types|::TYPE_U64, 0);
+    let one: u32 = |flags|::constant(program, block, |types|::TYPE_U64, 1);
+    let shift32: u32 = |flags|::constant(program, block, |types|::TYPE_U64, 32);
+    let r_hi: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_SHL, r, shift32);
+    let rhs: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_ADD, r_hi, low_limb);
+    let prod: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_MUL, q, vn0);
+    let prod_gt: u32 = gt_u64(program, block, prod, rhs);
+    let r_lt: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_BIT_XOR, ge_base32(program, block, r), one);
+    let prod_cond: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_BIT_AND, r_lt, prod_gt);
+    let need_dec: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_BIT_OR, ge_base32(program, block, q), prod_cond);
+    let dec_mask: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_SUB, zero, need_dec);
+    let next_q: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_SUB, q, need_dec);
+    let delta_r: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_BIT_AND, vn1, dec_mask);
+    let next_r: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_ADD, r, delta_r);
+    DigitStep { q: next_q, r: next_r }
+}
+
+machine divide_unsigned_wide(
+    program: @mutable |ir|::LoweredProgram,
+    block: u32,
+    carrier: u32,
+    high: u32,
+    low: u32,
+    divisor: u32
+) -> WideDivision
+    reaches |memory|::OsPageMemory
+{
+    let outcome: WideDivision = match carrier == |types|::TYPE_U32 {
+        true -> {
+            let high64: u32 = |ir|::append_inst(program, block, |ir|::OP_CAST, |types|::TYPE_U64, high, 0, 0);
+            let low64: u32 = |ir|::append_inst(program, block, |ir|::OP_CAST, |types|::TYPE_U64, low, 0, 0);
+            let div64: u32 = sat_at_least_one(program, block, |ir|::append_inst(program, block, |ir|::OP_CAST, |types|::TYPE_U64, divisor, 0, 0));
+            let shift32: u32 = |flags|::constant(program, block, |types|::TYPE_U64, 32);
+            let mask32: u32 = |flags|::constant(program, block, |types|::TYPE_U64, 4294967295u64);
+            let shifted: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_SHL, high64, shift32);
+            let dividend: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_BIT_OR, shifted, low64);
+            let q64: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_DIV, dividend, div64);
+            let prod: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_MUL, q64, div64);
+            let r64: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_SUB, dividend, prod);
+            let q_lo: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_BIT_AND, q64, mask32);
+            let r_lo: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_BIT_AND, r64, mask32);
+            WideDivision {
+                quotient: |ir|::append_inst(program, block, |ir|::OP_CAST, |types|::TYPE_U32, q_lo, 0, 0),
+                remainder: |ir|::append_inst(program, block, |ir|::OP_CAST, |types|::TYPE_U32, r_lo, 0, 0)
+            }
+        },
+        false -> {
+            let zero: u32 = |flags|::constant(program, block, |types|::TYPE_U64, 0);
+            let shift32: u32 = |flags|::constant(program, block, |types|::TYPE_U64, 32);
+            let shift63: u32 = |flags|::constant(program, block, |types|::TYPE_U64, 63);
+            let width64: u32 = |flags|::constant(program, block, |types|::TYPE_U64, 64);
+            let mask32: u32 = |flags|::constant(program, block, |types|::TYPE_U64, 4294967295u64);
+            let safe_d: u32 = sat_at_least_one(program, block, divisor);
+            let shift: u32 = |ir|::append_inst(program, block, |ir|::OP_SCALAR_BIT, |types|::TYPE_U64, |ir|::SCALAR_BIT_OP_LEADING_ZEROS, safe_d, 0u64);
+            let vn: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_SHL, safe_d, shift);
+            let neg_s: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_SUB, zero, shift);
+            let s_nz_bit: u32 = |flags|::word(
+                program,
+                block,
+                |types|::TYPE_U64,
+                |ir|::OP_SHR,
+                |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_BIT_OR, shift, neg_s),
+                shift63
+            );
+            let s_nz_mask: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_SUB, zero, s_nz_bit);
+            let rshift: u32 = |flags|::word(
+                program,
+                block,
+                |types|::TYPE_U64,
+                |ir|::OP_BIT_AND,
+                |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_SUB, width64, shift),
+                shift63
+            );
+            let lo_top: u32 = |flags|::word(
+                program,
+                block,
+                |types|::TYPE_U64,
+                |ir|::OP_BIT_AND,
+                |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_SHR, low, rshift),
+                s_nz_mask
+            );
+            let un32: u32 = |flags|::word(
+                program,
+                block,
+                |types|::TYPE_U64,
+                |ir|::OP_BIT_OR,
+                |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_SHL, high, shift),
+                lo_top
+            );
+            let un10: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_SHL, low, shift);
+            let vn1: u32 = sat_at_least_one(program, block, |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_SHR, vn, shift32));
+            let vn0: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_BIT_AND, vn, mask32);
+            let un1: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_SHR, un10, shift32);
+            let un0: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_BIT_AND, un10, mask32);
+
+            let q1_raw: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_DIV, un32, vn1);
+            let r1_raw: u32 = |flags|::word(
+                program,
+                block,
+                |types|::TYPE_U64,
+                |ir|::OP_SUB,
+                un32,
+                |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_MUL, q1_raw, vn1)
+            );
+            let step1a: DigitStep = refine_digit_once(program, block, q1_raw, r1_raw, un1, vn1, vn0);
+            let step1b: DigitStep = refine_digit_once(program, block, step1a.q, step1a.r, un1, vn1, vn0);
+            let un21_base: u32 = |flags|::word(
+                program,
+                block,
+                |types|::TYPE_U64,
+                |ir|::OP_ADD,
+                |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_SHL, un32, shift32),
+                un1
+            );
+            let un21: u32 = |flags|::word(
+                program,
+                block,
+                |types|::TYPE_U64,
+                |ir|::OP_SUB,
+                un21_base,
+                |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_MUL, step1b.q, vn)
+            );
+
+            let q0_raw: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_DIV, un21, vn1);
+            let r0_raw: u32 = |flags|::word(
+                program,
+                block,
+                |types|::TYPE_U64,
+                |ir|::OP_SUB,
+                un21,
+                |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_MUL, q0_raw, vn1)
+            );
+            let step0a: DigitStep = refine_digit_once(program, block, q0_raw, r0_raw, un0, vn1, vn0);
+            let step0b: DigitStep = refine_digit_once(program, block, step0a.q, step0a.r, un0, vn1, vn0);
+
+            let quotient: u32 = |flags|::word(
+                program,
+                block,
+                |types|::TYPE_U64,
+                |ir|::OP_ADD,
+                |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_SHL, step1b.q, shift32),
+                step0b.q
+            );
+            let rem_base: u32 = |flags|::word(
+                program,
+                block,
+                |types|::TYPE_U64,
+                |ir|::OP_ADD,
+                |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_SHL, un21, shift32),
+                un0
+            );
+            let rem_shifted: u32 = |flags|::word(
+                program,
+                block,
+                |types|::TYPE_U64,
+                |ir|::OP_SUB,
+                rem_base,
+                |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_MUL, step0b.q, vn)
+            );
+            let remainder: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_SHR, rem_shifted, shift);
+            WideDivision { quotient: quotient, remainder: remainder }
+        }
+    };
+    outcome
+}
+
+public machine divide_wide(
+    program: @mutable |ir|::LoweredProgram,
+    block: u32,
+    carrier: u32,
+    high: u32,
+    low: u32,
+    divisor: u32,
+    signed: bool8
+) -> WideDivision
+    reaches |memory|::OsPageMemory
+{
+    let outcome: WideDivision = match signed {
+        false -> divide_unsigned_wide(program, block, carrier, high, low, divisor),
+        true -> {
+            let top: u64 = match carrier == |types|::TYPE_U64 {
+                true -> 63u64,
+                false -> 31u64
+            };
+            let count: u32 = |flags|::constant(program, block, carrier, top);
+            let zero: u32 = |flags|::constant(program, block, carrier, 0);
+            let neg_n_bit: u32 = |flags|::word(program, block, carrier, |ir|::OP_SHR, high, count);
+            let neg_n_mask: u32 = |flags|::word(program, block, carrier, |ir|::OP_SUB, zero, neg_n_bit);
+            let neg_d_bit: u32 = |flags|::word(program, block, carrier, |ir|::OP_SHR, divisor, count);
+            let neg_d_mask: u32 = |flags|::word(program, block, carrier, |ir|::OP_SUB, zero, neg_d_bit);
+            let low_neg: u32 = |flags|::word(program, block, carrier, |ir|::OP_SUB, zero, low);
+            let low_nz: u32 = |flags|::word(program, block, carrier, |ir|::OP_SHR, |flags|::word(program, block, carrier, |ir|::OP_BIT_OR, low, low_neg), count);
+            let borrow: u32 = |flags|::word(program, block, carrier, |ir|::OP_BIT_AND, low_nz, neg_n_bit);
+            let abs_low: u32 = apply_sign(program, block, carrier, low, neg_n_mask);
+            let abs_high: u32 = |flags|::word(program, block, carrier, |ir|::OP_SUB, apply_sign(program, block, carrier, high, neg_n_mask), borrow);
+            let abs_div: u32 = apply_sign(program, block, carrier, divisor, neg_d_mask);
+            let mag: WideDivision = divide_unsigned_wide(program, block, carrier, abs_high, abs_low, abs_div);
+            let q_sign: u32 = |flags|::word(program, block, carrier, |ir|::OP_BIT_XOR, neg_n_mask, neg_d_mask);
+            WideDivision {
+                quotient: apply_sign(program, block, carrier, mag.quotient, q_sign),
+                remainder: apply_sign(program, block, carrier, mag.remainder, neg_n_mask)
+            }
+        }
+    };
+    outcome
+}

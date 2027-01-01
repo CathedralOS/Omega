@@ -72,6 +72,27 @@ machine permits(
     }
 }
 
+machine permits_trap(
+    program: @|ir|::LoweredProgram,
+    machine_id: u32,
+    remaining: u64
+) -> bool8
+    requires remaining <= program.crash_routes.length
+    terminates by remaining
+{
+    let ok: bool8 = match remaining > 0u64 {
+        false -> false,
+        true -> {
+            let route: |ir|::LoweredCrashRoute = |ir|::crash_routes_at(program, remaining - 1u64);
+            match route.machine_id == machine_id && route.cause == |ir|::CRASH_TRAP && route.unconditional {
+                true -> true,
+                false -> permits_trap(program, machine_id, remaining - 1u64)
+            }
+        }
+    };
+    ok
+}
+
 machine directory(
     program: @|ir|::LoweredProgram,
     graph: u32,
@@ -353,13 +374,18 @@ public machine verify(
                 !permits(@program.reach, slot, service) -> |verdict|::CHECK_REFUSAL_PRECONDITION,
                 _ -> {
                     let routine: |ir|::LoweredMachine = |ir|::machines_at(program, slot);
+                    let trap_limit: u64 = match program.crash_route_count <= program.crash_routes.length {
+                        true -> program.crash_route_count,
+                        false -> program.crash_routes.length
+                    };
                     let scope: |places|::Scope = |places|::Scope {
                         machine: routine,
                         first: first as u32,
                         limit: limit,
                         target: target,
                         available_features: available_features,
-                        service: service
+                        service: service,
+                        allows_trap: permits_trap(program, machine_id, trap_limit)
                     };
                     match inputs == routine.param_count && state.length == state_size(routine) {
                         false -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,

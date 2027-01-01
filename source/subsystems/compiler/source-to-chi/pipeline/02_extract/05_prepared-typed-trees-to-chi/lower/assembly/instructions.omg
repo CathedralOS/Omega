@@ -380,6 +380,27 @@ machine operation(
                 false -> |plan|::Row::Invalid
             }
         },
+        form.operation == |catalog|::ASM_WORD_DIVIDE_SIGNED || form.operation == |catalog|::ASM_WORD_DIVIDE_UNSIGNED -> {
+            let input: |plan|::Row = |plan|::read(@program.types.assembly, first);
+            match target == |registers|::ASM_TARGET_X86_64 && count == 1 && (input in |plan|::Row::Register) {
+                true -> {
+                    let wide: bool8 = input.view >= 128u32;
+                    let accumulator: u32 = |plan|::append(@mutable program.types.assembly, |plan|::Row::Register { view: |registers|::tag(0u64, wide) });
+                    let data: u32 = |plan|::append(@mutable program.types.assembly, |plan|::Row::Register { view: |registers|::tag(3u64, wide) });
+                    match accumulator != 0 && data != 0 {
+                        true ->
+                            |plan|::Row::Divide {
+                                signed: form.operation == |catalog|::ASM_WORD_DIVIDE_SIGNED,
+                                high: data,
+                                low: accumulator,
+                                divisor: first
+                            },
+                        false -> |plan|::Row::Invalid
+                    }
+                },
+                false -> |plan|::Row::Invalid
+            }
+        },
         count != 2 && !three -> |plan|::Row::Invalid,
         three && count != 3 -> |plan|::Row::Invalid,
         !(|plan|::read(@program.types.assembly, first) in |plan|::Row::Register) || !(|plan|::read(@program.types.assembly, left) in |plan|::Row::Register) ->
