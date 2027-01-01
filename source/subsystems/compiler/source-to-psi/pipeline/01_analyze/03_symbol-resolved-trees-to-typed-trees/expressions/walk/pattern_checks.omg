@@ -236,11 +236,28 @@ machine check_destructure(
         decl_slot: u32,
         span: |relocation|::SyntaxSpan
     ) {
+        let field_slot: u64 = (symbol as u64) -| 1u64;
+        let field_domain: u32 = match symbol != 0u32 && field_slot < typed.binding_domains.length {
+            true -> |typed_syntax_side_table|::binding_domains_get(typed, field_slot),
+            false -> 0u32
+        };
         let field_type: u32 = |type_declarations|::get_sym_type(typed, symbol);
-        match |type_declarations|::is_callable_binding_type(@typed.pool, field_type) {
+        let needs_callable_check: bool8 = |type_declarations|::is_callable_binding_type(@typed.pool, field_type);
+        match field_domain != 0u32 || needs_callable_check {
             true -> {
                 let bind_symbol: u32 = find_pattern_binding_symbol(resolved, decl_slot);
-                |type_declarations|::check_callable_binding_collision(resolved, bind_symbol, field_type, span, typed);
+                let bind_slot: u64 = (bind_symbol as u64) -| 1u64;
+                match field_domain != 0u32 && bind_symbol != |resolved_syntax_side_table|::SYMBOL_NONE && bind_slot < typed.binding_domains.length {
+                    true -> {
+                        |typed_syntax_side_table|::binding_domains_set(typed, bind_slot, field_domain);
+                        |typed_syntax_side_table|::mark_symbol_dirty(typed, |typed_syntax_side_table|::COLD_BINDING_DOMAINS, bind_slot);
+                    },
+                    false -> {}
+                };
+                match needs_callable_check {
+                    true -> |type_declarations|::check_callable_binding_collision(resolved, bind_symbol, field_type, span, typed),
+                    false -> {}
+                };
             },
             false -> {}
         };
