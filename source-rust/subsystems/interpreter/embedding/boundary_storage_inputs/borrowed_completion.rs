@@ -828,6 +828,57 @@ pub(crate) fn stage(
             Some(contents::describe(execution, &binding.referent, binding.access, None)?.leaves);
         return Ok(());
     }
+    if binding.is_mutable_element_view {
+        let [outer] = buffer.values.as_ref() else {
+            return Err(malformed());
+        };
+        let TerminalStorageContents::Elements { length, values } = &outer.contents else {
+            return Err(malformed());
+        };
+        if !outer.path.is_empty()
+            || *length != binding.element_bindings.len()
+            || values.windows(2).any(|pair| pair[0].path >= pair[1].path)
+        {
+            return Err(malformed());
+        }
+        let mut cursor = 0usize;
+        for (element_index, child_binding) in binding.element_bindings.iter_mut().enumerate() {
+            let expected_index = u64::try_from(element_index).map_err(|_| malformed())?;
+            let mut child_values = Vec::new();
+            while let Some(entry) = values.get(cursor) {
+                let Some((CanonicalStructuralPathSegment::FixedIndex(actual_index), rest)) =
+                    entry.path.split_first()
+                else {
+                    return Err(malformed());
+                };
+                if *actual_index < expected_index {
+                    return Err(malformed());
+                }
+                if *actual_index > expected_index {
+                    break;
+                }
+                child_values.push(TerminalBoundaryStorageValue {
+                    path: rest.to_vec(),
+                    contents: entry.contents.clone(),
+                });
+                cursor += 1;
+            }
+            let child_buffer = TerminalBoundaryStructuralBuffer {
+                original_storage: None,
+                identity: Arc::clone(&child_binding.identity),
+                argument_index: child_binding.argument_index,
+                access: child_binding.access,
+                structural_type: child_binding.referent.structural_type,
+                values: Arc::from(child_values),
+                references: Vec::new(),
+            };
+            stage(execution, &child_buffer, child_binding)?;
+        }
+        if cursor != values.len() {
+            return Err(malformed());
+        }
+        return Ok(());
+    }
     let leaves = contents::describe(
         execution,
         &binding.referent,
@@ -1169,6 +1220,12 @@ pub(crate) fn commit(
     if binding.access == StructuralAccess::SharedBorrow {
         return Ok(());
     }
+    if binding.is_mutable_element_view {
+        for child_binding in binding.element_bindings {
+            commit(execution, child_binding)?;
+        }
+        return Ok(());
+    }
     if let Some(replacement) = binding.replacement {
         replacement.publish(execution)?;
     } else {
@@ -1374,6 +1431,8 @@ mod case_replacement_tests {
             replacement: None,
             reference_replacement: None,
             stores: Vec::new(),
+            is_mutable_element_view: false,
+            element_bindings: Vec::new(),
         };
         (binding, buffer)
     }

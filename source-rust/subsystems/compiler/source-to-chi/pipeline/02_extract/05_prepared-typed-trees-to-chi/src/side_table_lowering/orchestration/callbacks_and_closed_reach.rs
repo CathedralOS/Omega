@@ -289,8 +289,14 @@ pub(in crate::side_table_lowering) fn core_marker_revision(
     source: source_text::SourceId,
     name: &str,
 ) -> Option<&'static [u8; 32]> {
+    use language_core::bundled_files::CompilerLibraryFile;
     use language_core::core_vocabulary::{CoreVocabulary, CoreVocabularyCatalog};
 
+    if sources.compiler_library_file(source) == Some(CompilerLibraryFile::Compiler)
+        && name == "CompilerInvocation"
+    {
+        return Some(CompilerLibraryFile::Compiler.revision_digest());
+    }
     let file = sources.bundled_core_file(source)?;
     if file == language_core::bundled_files::BundledFile::CoreProgramLaunch
         && name == "ProgramLaunch"

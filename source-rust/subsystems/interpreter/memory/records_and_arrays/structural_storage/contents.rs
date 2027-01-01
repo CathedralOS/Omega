@@ -1512,8 +1512,73 @@ impl OwnedDirectState<'_> {
                 self.walk_fields(&selected.fields, destination, path, true)?;
                 path.pop();
             }
-            StructuralTypeShape::ElementView { .. }
-            | StructuralTypeShape::Opaque
+            StructuralTypeShape::ElementView {
+                element,
+                access: view_access,
+            } => {
+                if declaration.shape.is_shared_readable_byte_view() {
+                    let leaf = StorageLeaf {
+                        path: path.clone(),
+                        kind: StorageLeafKind::Opaque {
+                            destination: destination.clone(),
+                            declaration: root,
+                        },
+                    };
+                    self.capture_readable_bytes(&leaf, path)?;
+                } else if matches!(view_access, None | Some(StructuralAccess::SharedBorrow)) {
+                    let descriptor = TerminalStructuralValue {
+                        opaque_identity: destination.opaque_identity,
+                        structural_type: root,
+                        qualifications: Vec::new(),
+                        projected_qualifications: Vec::new(),
+                        path: destination.path.clone(),
+                    };
+                    if let Ok(view) = self.execution.element_view_at_resolved_home(&descriptor) {
+                        let element_count = view.len();
+                        let saved_values = std::mem::take(&mut self.values);
+                        let saved_pushed = self.pushed_bytes;
+                        self.pushed_bytes = false;
+                        let mut sub_path = Vec::new();
+                        let walk_result = (|| -> Result<(), TerminalInterpretError> {
+                            for element_index in 0..element_count {
+                                let index_u64 =
+                                    u64::try_from(element_index).map_err(|_| malformed())?;
+                                let (collection, suffix) = view.structural_projection(
+                                    &self.execution.structural_types(),
+                                    &[StructuralPathSegment::FixedIndex(index_u64)],
+                                    false,
+                                )?;
+                                let mut child_destination =
+                                    StructuralRuntimePlace::from(&collection);
+                                child_destination.path.extend_from_slice(&suffix);
+                                sub_path.clear();
+                                sub_path.push(Path::FixedIndex(index_u64));
+                                self.walk_type(*element, &mut child_destination, &mut sub_path)?;
+                            }
+                            Ok(())
+                        })();
+                        let mut element_values = std::mem::replace(&mut self.values, saved_values);
+                        let element_pushed = self.pushed_bytes;
+                        self.pushed_bytes = saved_pushed;
+                        walk_result?;
+                        if element_pushed
+                            && !element_values.is_sorted_by(|left, right| left.path <= right.path)
+                        {
+                            element_values
+                                .sort_unstable_by(|left, right| left.path.cmp(&right.path));
+                        }
+                        self.values.push(TerminalBoundaryStorageValue {
+                            path: path.clone(),
+                            contents: TerminalStorageContents::Elements {
+                                length: element_count,
+                                values: element_values.into(),
+                            },
+                        });
+                        self.pushed_bytes = true;
+                    }
+                }
+            }
+            StructuralTypeShape::Opaque
             | StructuralTypeShape::BorrowingOpaque { .. }
             | StructuralTypeShape::Reference { .. }
             | StructuralTypeShape::ByteSequence(_)

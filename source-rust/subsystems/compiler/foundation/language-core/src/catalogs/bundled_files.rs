@@ -299,6 +299,16 @@ impl CompilerLibraryFile {
         }
     }
 
+    /// Exact toolchain-source identity digest for `{omega}/compiler/*` files
+    /// pinned by `build.rs`.
+    pub const fn revision_digest(self) -> &'static [u8; 32] {
+        match self {
+            Self::Chi => &compiler_revision::CHI,
+            Self::Psi => &compiler_revision::PSI,
+            Self::Compiler => &compiler_revision::COMPILER,
+        }
+    }
+
     /// Match a package directory name and package-relative path.
     pub fn from_package_path(directory: &std::ffi::OsStr, path: &std::path::Path) -> Option<Self> {
         if let (Some(dir), Some(rel)) = (directory.to_str(), path.to_str()) {
@@ -328,4 +338,10 @@ impl CompilerLibraryFile {
 /// Expected source revisions for the core owners retained in saved programs.
 pub mod core_revision {
     include!(concat!(env!("OUT_DIR"), "/core_revisions.rs"));
+}
+
+/// Expected source revisions for `{omega}/compiler/*` toolchain libraries
+/// retained in saved programs.
+pub mod compiler_revision {
+    include!(concat!(env!("OUT_DIR"), "/compiler_revisions.rs"));
 }

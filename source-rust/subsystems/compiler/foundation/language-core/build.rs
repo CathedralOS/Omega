@@ -74,5 +74,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let output = std::env::var_os("OUT_DIR").expect("Cargo provides OUT_DIR");
     std::fs::write(Path::new(&output).join("core_revisions.rs"), constants)?;
+
+    let compiler_library = Path::new("../../../../../source/library/compiler");
+    let mut compiler_constants = String::new();
+    // @Volatile: keep this list in sync with `CompilerLibraryFile::revision_digest`
+    // in `src/catalogs/bundled_files.rs`.
+    for (name, filename) in [
+        ("CHI", "chi.omg"),
+        ("PSI", "psi.omg"),
+        ("COMPILER", "compiler.omg"),
+    ] {
+        let path = compiler_library.join(filename);
+        println!("cargo:rerun-if-changed={}", path.display());
+        let source = std::fs::read(path)?;
+        let revision =
+            toolchain_owned_identity_digest("compiler", vec![filename.to_owned()], &source)?;
+        writeln!(
+            compiler_constants,
+            "pub const {name}: [u8; 32] = {revision:?};"
+        )?;
+    }
+    std::fs::write(
+        Path::new(&output).join("compiler_revisions.rs"),
+        compiler_constants,
+    )?;
     Ok(())
 }
