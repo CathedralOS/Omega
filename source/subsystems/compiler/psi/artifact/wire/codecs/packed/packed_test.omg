@@ -420,6 +420,27 @@ public machine test_recent_distance_and_lookahead_thresholds(
     }
 }
 
+// Four newer occurrences evict the first prefix from the short bucket.
+// The long bucket must still recover its eight-byte match.
+public machine test_evicted_short_prefix(
+    bufs: @mutable PackedTestBufs
+)
+    satisfies PackedCodecTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "abcdefghabcd1111abcd2222abcd3333abcd4444abcdefgh";
+    let buckets: u64 = |dictionary|::bucket_count(bytes.length);
+    let table: @mutable [u32] = @mutable bufs.dictionary[..];
+    fill_u32(table, 0u32, buckets *% 8u64);
+    require_ok(|dictionary|::remember_epoch(bytes, 0, table, buckets, 0u32));
+    require_ok(|dictionary|::remember_epoch(bytes, 8, table, buckets, 0u32));
+    require_ok(|dictionary|::remember_epoch(bytes, 16, table, buckets, 0u32));
+    require_ok(|dictionary|::remember_epoch(bytes, 24, table, buckets, 0u32));
+    require_ok(|dictionary|::remember_epoch(bytes, 32, table, buckets, 0u32));
+    let selected: |dictionary|::CopyRun = |dictionary|::select_copy_epoch(bytes, 40, |dictionary|::initial(), table, buckets, 0u32);
+    require_ok(selected.distance == 40 && selected.length == 8);
+}
+
 // Eight equal bytes followed by a unique delimiter force more than two
 // turns of the bounded copy-selection window, including a final literal.
 public machine test_copy_selection_rollover(

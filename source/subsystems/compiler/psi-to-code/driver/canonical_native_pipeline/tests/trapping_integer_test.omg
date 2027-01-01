@@ -357,7 +357,9 @@ public machine test_trapping_shift_reaches_checked_x86_emission_without_wrapping
     );
     require_ok(arm_linux.admitted && arm_linux.failed_stage == |driver|::STAGE_NONE);
     require_ok(arm_linux.text_byte_length > 0u64 && arm_linux.text_byte_length <= 4096u64);
-    require_ok(arm_linux.image_byte_length > 64u64 && arm_linux.image_byte_length <= 131072u64);
+    require_ok(arm_linux.image_byte_length > 64u64);
+    require_ok(arm_linux.image_byte_length <= 131072u64);
+    require_ok(arm_linux.image_byte_length <= bufs.image_output.length);
     // Verify `cmp x15, #16`, `b.lo +2`, and `brk #0` in emitted AArch64 ELF image.
     require_ok(text_has_u32(@bufs.image_output[..], arm_linux.image_byte_length, 4043325951u32, 0u64));
     require_ok(text_has_u32(@bufs.image_output[..], arm_linux.image_byte_length, 1409286211u32, 0u64));
