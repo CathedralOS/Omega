@@ -1,0 +1,368 @@
+use {backend_calling_conventions}/plans.omg;
+use {backend_calling_conventions}/plans/plan_identity.omg as rows;
+use {compiler_foundation}/native_bindings/foreign_locator.omg as normalized;
+use {backend_target}/target_profile.omg;
+use {backend_calling_conventions}/vocabulary.omg as abi;
+use {compiler_foundation}/language-core/machine/native_arch.omg as arch;
+use {compiler_foundation}/semantic-records/scalars/scalars.omg;
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg;
+use {omega}/language/core/collections/slice.omg as slices;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/cryptography/blake3_portable.omg as blake3;
+
+public const FOREIGN_ADAPTER_OK: u8 = 0u8;
+public const FOREIGN_ADAPTER_ERR_INVALID_REQUEST: u8 = 1u8;
+public const FOREIGN_ADAPTER_ERR_TARGET_UNSUPPORTED: u8 = 2u8;
+public const FOREIGN_ADAPTER_ERR_ABI_LIMIT: u8 = 3u8;
+
+// Keep the selected import's normalized identity and its exact coordinates.
+// PE ordinals have no symbol. Only versioned ELF has a version.
+public data Locator<'arena> [copy] {
+    selection: |normalized|::NormalizedForeignLocator;
+    library: @'arena [u8];
+    symbol: @'arena [u8];
+    version: @'arena [u8];
+}
+
+public data ScalarParameter [copy] {
+    present: bool8;
+    scalar: |scalars|::ScalarTypeDesc;
+}
+
+// Borrow the admitted plan's ordered rows. Slices carry their own bounds,
+// so neither pool offsets nor allocation identity participate in equality.
+public data BoundaryEntryPlan<'arena> [copy] {
+    entry: |plans|::BoundaryEntryResult;
+    parameters: @'arena [|rows|::PlacementRef];
+    locations: @'arena [|abi|::ValueLocation];
+    callbacks: @'arena [|rows|::CallbackMatRef];
+    slots: @'arena [u64];
+    ordinary_clobbers: @'arena [|arch|::MachineRegister];
+    has_frame_register: bool8;
+    frame_register: |arch|::MachineRegister;
+}
+
+public data Bridge<'arena> [copy] {
+    locator: Locator<'arena>;
+    target: |target_profile|::NativeTarget;
+    foreign: BoundaryEntryPlan<'arena>;
+    scalar_parameters: @'arena [ScalarParameter];
+}
+
+public data Identity<'arena> [copy] {
+    image_digest: [u8; 32];
+    application: [u8; 32];
+    bridge: Bridge<'arena>;
+}
+
+public data ForeignAdapterPlan<'arena> [copy] {
+    boundary_id: u64;
+    identity: Identity<'arena>;
+    export_name: @'arena [u8];
+    contents: @'arena [u8];
+    optional_adapter: bool8;
+    status: u8;
+}
+
+machine valid_locator<'arena>(
+    locator: @Locator<'arena>,
+    format: u8
+) -> bool8
+    reaches none
+{
+    let named: bool8 = locator.symbol.length > 0 && locator.selection.ordinal == 0;
+    let coordinates: bool8 = match locator.selection.kind {
+        |normalized|::FOREIGN_LOC_ELF_VERSIONED -> format == |target_profile|::FMT_ELF && named && locator.version.length > 0,
+        |normalized|::FOREIGN_LOC_MACHO_DYLIB_SYMBOL -> format == |target_profile|::FMT_MACHO && named && locator.version.length == 0,
+        |normalized|::FOREIGN_LOC_PE_BY_NAME -> format == |target_profile|::FMT_COFF && named && locator.version.length == 0,
+        |normalized|::FOREIGN_LOC_PE_BY_ORDINAL ->
+            format == |target_profile|::FMT_COFF && locator.version.length == 0 && locator.symbol.length == 0 && locator.selection.ordinal > 0,
+        _ -> false
+    };
+    locator.selection.error == |normalized|::FOREIGN_LOC_OK && coordinates && locator.library.length > 0 && |bytes|::no_nul(locator.library) && |bytes|::no_nul(locator.symbol)
+        && |bytes|::no_nul(locator.version)
+}
+
+machine valid_entry<'arena>(
+    plan: @BoundaryEntryPlan<'arena>
+) -> bool8
+    reaches none
+{
+    plan.entry.error == 0 && plan.entry.call_error == 0 && plan.entry.callback_error == 0 && plan.entry.state_error == 0 && plan.entry.call.error == 0
+        && plan.entry.call.param_count == plan.parameters.length && plan.entry.call.loc_count == plan.locations.length && plan.entry.call.clobber_count == plan.ordinary_clobbers.length
+}
+
+machine valid_parameters(
+    parameters: @[ScalarParameter],
+    index: u64
+) -> bool8
+    requires index <= parameters.length
+    terminates by parameters.length - index
+    reaches none
+{
+    let advance: bool8 = index < parameters.length && (!parameters[index].present || |scalars|::scalar_type_is_valid(parameters[index].scalar));
+    transition advance {
+        true -> valid_parameters(parameters, index + 1),
+        false -> index == parameters.length
+    }
+}
+
+// Publication takes the admitted bridge and the exact emitted image. Hash once,
+// after the structural checks, and never on a sponsor lookup.
+public machine plan_foreign_runtime_adapter<'arena>(
+    boundary_id: u64,
+    bridge: Bridge<'arena>,
+    application: [u8; 32],
+    export_name: @'arena [u8],
+    contents: @'arena [u8],
+    return_kind: u8,
+    optional_adapter: bool8
+) -> ForeignAdapterPlan<'arena>
+    reaches none
+{
+    let profile: u8 = bridge.locator.selection.target;
+    let hosted: bool8 = profile == |target_profile|::PROFILE_LINUX_ARM64 || profile == |target_profile|::PROFILE_LINUX_X64 || profile == |target_profile|::PROFILE_MACOS_ARM64
+        || profile == |target_profile|::PROFILE_MACOS_X64 || profile == |target_profile|::PROFILE_WINDOWS_ARM64 || profile == |target_profile|::PROFILE_WINDOWS_X64;
+    let status: u8 = match {
+        boundary_id == 0 || export_name.length == 0 || !|bytes|::no_nul(export_name) || !|bytes|::valid_utf8(export_name) || contents.length == 0 ->
+            FOREIGN_ADAPTER_ERR_INVALID_REQUEST,
+        !hosted || !|target_profile|::native_target_eq(bridge.target, |target_profile|::profile_native_target(profile, |target_profile|::target_invalid())) ->
+            FOREIGN_ADAPTER_ERR_TARGET_UNSUPPORTED,
+        !valid_entry(@bridge.foreign) || !valid_locator(@bridge.locator, bridge.target.object_format) || bridge.foreign.parameters.length != bridge.scalar_parameters.length ->
+            FOREIGN_ADAPTER_ERR_INVALID_REQUEST,
+        bridge.foreign.parameters.length > 16 || return_kind > 2 -> FOREIGN_ADAPTER_ERR_ABI_LIMIT,
+        valid_parameters(bridge.scalar_parameters, 0) -> FOREIGN_ADAPTER_OK,
+        _ -> FOREIGN_ADAPTER_ERR_INVALID_REQUEST
+    };
+    let digest: [u8; 32] = match status == FOREIGN_ADAPTER_OK {
+        true -> |blake3|::hash_slice(contents),
+        false -> zero_value::<[u8; 32]>()
+    };
+    ForeignAdapterPlan {
+        boundary_id: boundary_id,
+        identity: Identity {
+            image_digest: digest,
+            application: application,
+            bridge: bridge
+        },
+        export_name: export_name,
+        contents: contents,
+        optional_adapter: optional_adapter,
+        status: status
+    }
+}
+
+machine same_locations(
+    left: @[|abi|::ValueLocation],
+    right: @[|abi|::ValueLocation],
+    index: u64
+) -> bool8
+    requires index <= left.length
+    terminates by left.length - index
+    reaches none
+{
+    let advance: bool8 = index < left.length && index < right.length && |abi|::loc_eq(left[index], right[index]);
+    transition advance {
+        true -> same_locations(left, right, index + 1),
+        false -> index == left.length && index == right.length
+    }
+}
+
+machine same_registers(
+    left: @[|arch|::MachineRegister],
+    right: @[|arch|::MachineRegister],
+    index: u64
+) -> bool8
+    requires index <= left.length
+    terminates by left.length - index
+    reaches none
+{
+    let advance: bool8 = index < left.length && index < right.length && |abi|::reg_eq(left[index], right[index]);
+    transition advance {
+        true -> same_registers(left, right, index + 1),
+        false -> index == left.length && index == right.length
+    }
+}
+
+machine same_path(
+    left: @[u64],
+    right: @[u64],
+    index: u64
+) -> bool8
+    requires index <= left.length
+    terminates by left.length - index
+    reaches none
+{
+    transition {
+        left.length != right.length -> false,
+        index >= left.length -> true,
+        left[index] != right[index] -> false,
+        _ -> same_path(left, right, index + 1)
+    }
+}
+
+machine same_callback<'first, 'second>(
+    left: @BoundaryEntryPlan<'first>,
+    right: @BoundaryEntryPlan<'second>,
+    index: u64
+) -> bool8
+    requires index < left.callbacks.length, index < right.callbacks.length
+    reaches none
+{
+    let first: |rows|::CallbackMatRef = left.callbacks[index];
+    let second: |rows|::CallbackMatRef = right.callbacks[index];
+    let path: |rows|::SliceRange = first.field_path;
+    let other: |rows|::SliceRange = second.field_path;
+    first.binder == second.binder && first.place_kind == second.place_kind && first.parameter == second.parameter && first.layout == second.layout
+        && path.start <= path.end && path.end <= left.slots.length && other.start <= other.end && other.end <= right.slots.length && same_path(
+        @left.slots[path.start..path.end],
+        @right.slots[other.start..other.end],
+        0
+    )
+}
+
+machine same_callbacks<'first, 'second>(
+    left: @BoundaryEntryPlan<'first>,
+    right: @BoundaryEntryPlan<'second>,
+    index: u64
+) -> bool8
+    requires index <= left.callbacks.length
+    terminates by left.callbacks.length - index
+    reaches none
+{
+    let advance: bool8 = index < left.callbacks.length && index < right.callbacks.length && same_callback(left, right, index);
+    transition advance {
+        true -> same_callbacks(left, right, index + 1),
+        false -> index == left.callbacks.length && index == right.callbacks.length
+    }
+}
+
+machine same_placement(
+    left: |rows|::PlacementRef,
+    right: |rows|::PlacementRef,
+    locations: @[|abi|::ValueLocation],
+    other_locations: @[|abi|::ValueLocation]
+) -> bool8
+    reaches none
+{
+    let first: |rows|::SliceRange = left.locations;
+    let second: |rows|::SliceRange = right.locations;
+    |abi|::shape_eq(left.shape, right.shape) && first.start <= first.end && first.end <= locations.length && second.start <= second.end && second.end <= other_locations.length
+        && same_locations(@locations[first.start..first.end], @other_locations[second.start..second.end], 0)
+}
+
+machine same_parameters<'first, 'second>(
+    left: @BoundaryEntryPlan<'first>,
+    right: @BoundaryEntryPlan<'second>,
+    index: u64
+) -> bool8
+    requires index <= left.parameters.length
+    terminates by left.parameters.length - index
+    reaches none
+{
+    let advance: bool8 = index < left.parameters.length && index < right.parameters.length && same_placement(
+        left.parameters[index],
+        right.parameters[index],
+        left.locations,
+        right.locations
+    );
+    transition advance {
+        true -> same_parameters(left, right, index + 1),
+        false -> index == left.parameters.length && index == right.parameters.length
+    }
+}
+
+machine same_scalar(
+    left: @ScalarParameter,
+    right: @ScalarParameter
+) -> bool8
+    reaches none
+{
+    left.present == right.present && (!left.present || |scalar_terms|::scalar_type_equals(left.scalar, right.scalar))
+}
+
+machine same_scalars(
+    left: @[ScalarParameter],
+    right: @[ScalarParameter],
+    index: u64
+) -> bool8
+    requires index <= left.length
+    terminates by left.length - index
+    reaches none
+{
+    let advance: bool8 = index < left.length && index < right.length && same_scalar(@left[index], @right[index]);
+    transition advance {
+        true -> same_scalars(left, right, index + 1),
+        false -> index == left.length && index == right.length
+    }
+}
+
+machine same_state(
+    left: @|abi|::StatePlan,
+    right: @|abi|::StatePlan
+) -> bool8
+    reaches none
+{
+    left.initial_regime.kind == right.initial_regime.kind && left.initial_regime.exception_level == right.initial_regime.exception_level && left.interrupted_state.bits == right.interrupted_state.bits
+        && left.saved_state.bits == right.saved_state.bits && left.restored_state.bits == right.restored_state.bits && left.permitted_transitive_use.bits == right.permitted_transitive_use.bits
+        && left.stack.kind == right.stack.kind && left.stack.dedicated_class == right.stack.dedicated_class && left.preemption.kind == right.preemption.kind
+        && left.preemption.maximum_depth == right.preemption.maximum_depth
+}
+
+machine same_boundary<'first, 'second>(
+    left: @BoundaryEntryPlan<'first>,
+    right: @BoundaryEntryPlan<'second>
+) -> bool8
+    reaches none
+{
+    valid_entry(left) && valid_entry(right) && left.entry.call.policy == right.entry.call.policy && left.entry.call.stack_alignment == right.entry.call.stack_alignment
+        && left.entry.call.shadow_bytes == right.entry.call.shadow_bytes && left.entry.call.entry_control.kind == right.entry.call.entry_control.kind
+        && left.entry.call.entry_control.immediate == right.entry.call.entry_control.immediate && left.has_frame_register == right.has_frame_register
+        && left.entry.call.has_result == right.entry.call.has_result && |abi|::reg_eq(
+        left.entry.call.entry_control.number_register,
+        right.entry.call.entry_control.number_register
+    ) && (!left.has_frame_register || |abi|::reg_eq(left.frame_register, right.frame_register)) && same_state(@left.entry.state, @right.entry.state)
+        && (!left.entry.call.has_result || same_placement(left.entry.call.result, right.entry.call.result, left.locations, right.locations)) && same_parameters(
+        left,
+        right,
+        0
+    ) && same_callbacks(left, right, 0) && same_registers(left.ordinary_clobbers, right.ordinary_clobbers, 0)
+}
+
+machine same_locator<'first, 'second>(
+    left: @Locator<'first>,
+    right: @Locator<'second>
+) -> bool8
+    reaches none
+{
+    right.selection.error == |normalized|::FOREIGN_LOC_OK && left.selection.error == |normalized|::FOREIGN_LOC_OK && left.selection.kind == right.selection.kind
+        && left.selection.target == right.selection.target && left.selection.ordinal == right.selection.ordinal && |slices|::bytes_equal(
+        @left.selection.identity_digest[..],
+        @right.selection.identity_digest[..]
+    ) && |slices|::bytes_equal(left.library, right.library) && |slices|::bytes_equal(left.symbol, right.symbol) && |slices|::bytes_equal(
+        left.version,
+        right.version
+    )
+}
+
+public machine matches_runtime_identity<'published, 'request>(
+    plan: @ForeignAdapterPlan<'published>,
+    wanted: @Identity<'request>
+) -> bool8
+    reaches none
+{
+    plan.status == FOREIGN_ADAPTER_OK && plan.boundary_id != 0 && plan.contents.length > 0 && plan.export_name.length > 0 && |slices|::bytes_equal(
+        @plan.identity.image_digest[..],
+        @wanted.image_digest[..]
+    ) && |slices|::bytes_equal(@plan.identity.application[..], @wanted.application[..]) && valid_locator(
+        @plan.identity.bridge.locator,
+        plan.identity.bridge.target.object_format
+    ) && same_locator(@plan.identity.bridge.locator, @wanted.bridge.locator) && |target_profile|::native_target_eq(
+        plan.identity.bridge.target,
+        wanted.bridge.target
+    ) && same_boundary(@plan.identity.bridge.foreign, @wanted.bridge.foreign) && same_scalars(
+        plan.identity.bridge.scalar_parameters,
+        wanted.bridge.scalar_parameters,
+        0
+    )
+}

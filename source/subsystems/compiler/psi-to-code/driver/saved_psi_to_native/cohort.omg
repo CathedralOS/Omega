@@ -1,0 +1,151 @@
+use synchronization.omg as driver_sync;
+use {native_foreign_adapters}/foreign_adapters.omg as adapter;
+
+public const COHORT_PLAN_OK: u8 = 0u8;
+public const COHORT_PLAN_ERR_EMPTY: u8 = 1u8;
+public const COHORT_PLAN_ERR_INVALID_COMPONENT: u8 = 2u8;
+public const COHORT_PLAN_ERR_INVALID_CALLBACK: u8 = 3u8;
+public const COHORT_PLAN_ERR_REQUIRED_ADAPTER_FAILED: u8 = 4u8;
+
+public data CallbackThunkPlan [copy] {
+    registrar_machine: u64;
+    registrar_op: u64;
+    application_index: u32;
+    thunk_entry_machine: u64;
+    abi_target_profile: u8;
+    stack_frame_bytes: u32;
+    admitted: bool8;
+}
+
+public data CohortCompilationPlan [copy] {
+    component_count: u64;
+    callback_count: u64;
+    admitted_adapter_count: u64;
+    skipped_optional_adapters: u64;
+    target_profile: u8;
+    admitted: bool8;
+    refusal_code: u8;
+}
+
+public machine plan_callback_thunk(
+    registrar_machine: u64,
+    registrar_op: u64,
+    application_index: u32,
+    thunk_entry_machine: u64,
+    abi_target_profile: u8,
+    stack_frame_bytes: u32
+) -> CallbackThunkPlan {
+    let valid_ids: bool8 = registrar_machine != 0u64 && registrar_op != 0u64 && thunk_entry_machine != 0u64;
+    let aligned_frame: bool8 = (stack_frame_bytes & 15u32) == 0u32 && stack_frame_bytes <= 65536u32;
+    let supported_target: bool8 = abi_target_profile <= 5u8;
+    CallbackThunkPlan {
+        registrar_machine: registrar_machine,
+        registrar_op: registrar_op,
+        application_index: application_index,
+        thunk_entry_machine: thunk_entry_machine,
+        abi_target_profile: abi_target_profile,
+        stack_frame_bytes: stack_frame_bytes,
+        admitted: valid_ids && aligned_frame && supported_target
+    }
+}
+
+machine verify_cohort_callbacks_loop(
+    callbacks: @[CallbackThunkPlan],
+    target_profile: u8,
+    cursor: u64
+) -> bool8
+    requires cursor <= callbacks.length
+    terminates by callbacks.length - cursor
+{
+    transition {
+        cursor >= callbacks.length -> true,
+        !callbacks[cursor].admitted || callbacks[cursor].abi_target_profile != target_profile -> false,
+        _ -> verify_cohort_callbacks_loop(callbacks, target_profile, cursor + 1u64)
+    }
+}
+
+machine verify_cohort_adapters_loop<'published>(
+    adapters: @[|adapter|::ForeignAdapterPlan<'published>],
+    target_profile: u8,
+    cursor: u64,
+    admitted_count: u64,
+    skipped_optional: u64
+) -> CohortCompilationPlan
+    requires cursor <= adapters.length
+    terminates by adapters.length - cursor
+{
+    let outcome: CohortCompilationPlan = match cursor >= adapters.length {
+        true ->
+            CohortCompilationPlan {
+                component_count: 0u64,
+                callback_count: 0u64,
+                admitted_adapter_count: admitted_count,
+                skipped_optional_adapters: skipped_optional,
+                target_profile: target_profile,
+                admitted: true,
+                refusal_code: COHORT_PLAN_OK
+            },
+        false -> {
+            let row: @|adapter|::ForeignAdapterPlan<'published> = @adapters[cursor];
+            let ok_row: bool8 = row.status == |adapter|::FOREIGN_ADAPTER_OK && row.identity.bridge.locator.selection.target == target_profile;
+            match {
+                ok_row -> verify_cohort_adapters_loop(adapters, target_profile, cursor + 1u64, admitted_count +| 1u64, skipped_optional),
+                row.optional_adapter -> verify_cohort_adapters_loop(adapters, target_profile, cursor + 1u64, admitted_count, skipped_optional +| 1u64),
+                _ ->
+                    CohortCompilationPlan {
+                        component_count: 0u64,
+                        callback_count: 0u64,
+                        admitted_adapter_count: admitted_count,
+                        skipped_optional_adapters: skipped_optional,
+                        target_profile: target_profile,
+                        admitted: false,
+                        refusal_code: COHORT_PLAN_ERR_REQUIRED_ADAPTER_FAILED
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine plan_multi_component_cohort_compilation<'published>(
+    components: @[|driver_sync|::CohortComponentRow],
+    callbacks: @[CallbackThunkPlan],
+    adapters: @[|adapter|::ForeignAdapterPlan<'published>],
+    target_profile: u8
+) -> CohortCompilationPlan {
+    let outcome: CohortCompilationPlan = match {
+        components.length == 0u64 ->
+            CohortCompilationPlan {
+                component_count: 0u64,
+                callback_count: 0u64,
+                admitted_adapter_count: 0u64,
+                skipped_optional_adapters: 0u64,
+                target_profile: target_profile,
+                admitted: false,
+                refusal_code: COHORT_PLAN_ERR_EMPTY
+            },
+        !verify_cohort_callbacks_loop(callbacks, target_profile, 0u64) ->
+            CohortCompilationPlan {
+                component_count: components.length,
+                callback_count: callbacks.length,
+                admitted_adapter_count: 0u64,
+                skipped_optional_adapters: 0u64,
+                target_profile: target_profile,
+                admitted: false,
+                refusal_code: COHORT_PLAN_ERR_INVALID_CALLBACK
+            },
+        _ -> {
+            let adapter_res: CohortCompilationPlan = verify_cohort_adapters_loop(adapters, target_profile, 0u64, 0u64, 0u64);
+            CohortCompilationPlan {
+                component_count: components.length,
+                callback_count: callbacks.length,
+                admitted_adapter_count: adapter_res.admitted_adapter_count,
+                skipped_optional_adapters: adapter_res.skipped_optional_adapters,
+                target_profile: target_profile,
+                admitted: adapter_res.admitted,
+                refusal_code: adapter_res.refusal_code
+            }
+        }
+    };
+    outcome
+}

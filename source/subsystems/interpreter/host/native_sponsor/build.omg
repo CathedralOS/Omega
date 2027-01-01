@@ -6,6 +6,10 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "interpreter_host_native_sponsor" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../compiler/psi-to-code/targets/calling-conventions" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../compiler/psi-to-code/targets/target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../compiler/foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../compiler/psi-to-code/driver/foreign_adapters" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../native_worker" }));
     let reach: [BoundaryServiceReference; 1] = [Build::service::<|authority|::ProgramLaunch>(builder)];
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation/bounded-process" }), @reach[..]);

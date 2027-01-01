@@ -1,6 +1,6 @@
 # Native provider sponsor
 
-An embedding host calls `native_sponsor.omg` with a fixed roster of compiler-published images and their immutable byte arena. It passes the absolute, NUL-terminated path of a worker-aware executable to `launch`. The session owns one bounded child and one private channel. Use `home_directory` for shared backing files, `install` for admitted adapter storage, and `exchange` for worker operations. A shutdown request (tag 4) waits for normal exit. Use `release` to abandon a running session. A transport failure or worker error retires the session. If reaping fails the child remains owned for a release retry.
+An embedding host calls `native_sponsor.omg` with a fixed slice of compiler-published adapter plans. It passes the absolute, NUL-terminated path of a worker-aware executable to `launch`. The session owns one bounded child and one private channel. Use `home_directory` for shared backing files, `install` for admitted adapter storage, and `exchange` for worker operations. A shutdown request (tag 4) waits for normal exit. Use `release` to abandon a running session. A transport failure or worker error retires the session. If reaping fails the child remains owned for a release retry.
 
 The caller supplies reusable packet and response slices. An install takes 65 bytes plus the export, image and storage lengths. Responses expose a range in the caller's buffer. The worker protocol limits each payload to 16 MiB. The worker verifies the image digest and decodes storage before loading code. The interpreter remains responsible for admission, target compatibility, parameter geometry, ordinal assignment and lifetime obligations.
 
@@ -8,9 +8,9 @@ Linux and macOS pass a private stream socket as descriptor 3. Windows starts the
 
 ## Wave 5 publication contract
 
-The current compiler-side `ForeignAdapterPlan` lacks the complete published identity. The producer must supply the 32-byte image digest, 32-byte application identity, normalized locator, complete native target, full foreign boundary entry plan and ordered scalar parameters including absent entries. Each variable field needs a canonical, lossless representation shared by publication and the runtime request. The image row also needs the export and exact emitted contents. All ranges are half-open. Locator hashes, parameter counts and target profile numbers alone cannot establish equality.
+[The native driver](../../../compiler/psi-to-code/driver/foreign_adapters/foreign_adapters.omg) publishes a `ForeignAdapterPlan` from the admitted bridge, application commitment, export and emitted bytes. It computes the 32-byte BLAKE3 image digest once. Pass the plans directly to `for_adapters` and keep their borrowed storage live for the session.
 
-Connect the admitted publication to `for_adapters` when the compiler supplies those fields. The package dependency alone does not route interpreted calls to a native provider.
+`install` takes a compiler `Identity`. Only successful plans can match. Lookup compares both 32-byte values, all normalized locator coordinates, native target geometry, call placements, callbacks, clobbers, entry control, state, adapter frame register and ordered optional scalar types. Slices compare by content across arenas. The matched row supplies the export, image and digest. The embedding host still selects the admitted provider and initiates installation.
 
 ## Checks from the worktree root
 

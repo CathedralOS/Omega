@@ -1,3 +1,6 @@
+use {omega}/language/core/collections/slice.omg as slices;
+use {native_foreign_adapters}/foreign_adapters.omg as adapter;
+use {native_foreign_adapters}/tests/fixture.omg;
 use roster.omg;
 use native_sponsor.omg as sponsor;
 use {interpreter_host_native_worker}/ipc_wire.omg as wire;
@@ -24,81 +27,90 @@ machine require_sponsor(
     }
 }
 
-machine span(
-    start: u64,
-    end: u64
-) -> |roster|::Range
-    reaches none
-{
-    |roster|::Range { start: start, end: end }
-}
-
 public machine published_identity_and_packet()
     satisfies SponsorTests::run
     reaches none
     crashes? Trap
 {
-    let arena: @[u8] = "01234567890123456789012345678901abcdefghijklmnopqrstuvwxyzABCDEFgetpidlinuxplanSentryELF";
-    let identity: |roster|::Identity = |roster|::Identity {
-        digest: span(0, 32),
-        application: span(32, 64),
-        locator: span(64, 70),
-        target: span(70, 75),
-        foreign_plan: span(75, 79),
-        scalar_parameters: span(79, 80)
-    };
-    let published: |roster|::Image = |roster|::Image {
-        identity: identity,
-        symbol: span(80, 85),
-        contents: span(85, 88)
-    };
-    mutable other: |roster|::Image = published;
-    other.identity.locator = span(65, 71);
-    other.contents = span(80, 81);
-    let catalog: [|roster|::Image; 2] = [other, published];
-    let images: @[|roster|::Image] = @catalog[1..];
+    mutable arena: |fixture|::Storage;
+    require_sponsor(|fixture|::prepare(@mutable arena));
+    require_sponsor(arena.entry.call.clobber_count <= 42);
+    mutable scalars: [|adapter|::ScalarParameter; 2];
+    scalars[0].present = true;
+    scalars[0].scalar.kind = 2;
+    scalars[0].scalar.int_carrier = 1;
+    scalars[0].scalar.int_bits = 32;
+    let published: |adapter|::ForeignAdapterPlan = |fixture|::publish(@arena, @scalars[..]);
+    require_sponsor(published.status == |adapter|::FOREIGN_ADAPTER_OK);
+    let identity: |adapter|::Identity = published.identity;
+    mutable other: |adapter|::ForeignAdapterPlan = published;
+    other.identity.bridge.locator.symbol = "getuid";
+    other.contents = "x";
+    let catalog: [|adapter|::ForeignAdapterPlan; 2] = [other, published];
+    let images: @[|adapter|::ForeignAdapterPlan] = @catalog[1..];
     mutable packet: [u8; 82];
     mutable storage: [u8; 9];
-    let encoded: |wire|::IpcFrameEncodeResult = |roster|::prepare_install(@catalog[..], arena, arena, identity, 257, @storage[..], @mutable packet[..]);
+    let encoded: |wire|::IpcFrameEncodeResult = |roster|::prepare_install(@catalog[..], @identity, 257, @storage[..], @mutable packet[..]);
     require_sponsor(encoded.status == |wire|::IPC_OK && encoded.written == 82);
     require_sponsor(packet[0] == 1u8 && |wire|::cursor_read_u64(@packet[..], 1).value == 257);
     let symbol: |wire|::CursorBytesResult = |wire|::cursor_read_bytes(@packet[..], 9);
     let image: |wire|::CursorBytesResult = |wire|::cursor_read_bytes(@packet[..], symbol.next_offset);
     let digest: |wire|::CursorBytesResult = |wire|::cursor_read_bytes(@packet[..], image.next_offset);
     require_sponsor(symbol.status == 0 && symbol.length == 5 && packet[17] == 101u8 && packet[21] == 121u8);
-    require_sponsor(image.status == 0 && image.length == 3 && packet[30] == 69u8 && packet[32] == 70u8);
-    require_sponsor(digest.status == 0 && digest.length == 32 && digest.next_offset == 73 && packet[41] == 48u8 && packet[72] == 49u8);
+    require_sponsor(image.status == 0 && image.length == 3 && packet[30] == 97u8 && packet[32] == 99u8);
+    // BLAKE3("abc"), independent of the publication implementation.
+    let expected: [u8; 32] = [
+        100u8, 55u8, 179u8, 172u8, 56u8, 70u8, 81u8, 51u8, 255u8, 182u8, 59u8, 117u8, 39u8, 58u8, 141u8, 181u8, 72u8, 197u8, 88u8, 70u8, 93u8, 121u8, 219u8,
+        3u8, 253u8, 53u8, 156u8, 108u8, 213u8, 189u8, 157u8, 133u8
+    ];
+    require_sponsor(digest.status == 0 && digest.length == 32 && digest.next_offset == 73 && |slices|::bytes_equal(@packet[41..73], @expected[..]));
     require_sponsor(packet[73] == 0u8 && packet[81] == 0u8);
     require_sponsor(!|commands|::ordinary_request(@packet[..]));
     packet[0] = 255u8;
-    require_sponsor(|roster|::prepare_install(@images[..0], arena, arena, identity, 0, @storage[..], @mutable packet[..]).status == |roster|::NOT_PUBLISHED);
-    require_sponsor(|roster|::prepare_install(@images[..], arena, arena, identity, 0, @storage[..], @mutable packet[..81]).status == |wire|::IPC_ERR_BUFFER_TOO_SMALL);
-    mutable different: |roster|::Identity = identity;
-    different.digest = span(1, 33);
-    require_sponsor(|roster|::prepare_install(@images[..], arena, arena, different, 0, @storage[..], @mutable packet[..]).status == |roster|::NOT_PUBLISHED);
+    require_sponsor(|roster|::prepare_install(@images[..0], @identity, 0, @storage[..], @mutable packet[..]).status == |roster|::NOT_PUBLISHED);
+    require_sponsor(|roster|::prepare_install(@images[..], @identity, 0, @storage[..], @mutable packet[..81]).status == |wire|::IPC_ERR_BUFFER_TOO_SMALL);
+    let reordered: [|adapter|::ScalarParameter; 2] = [scalars[1], scalars[0]];
+    mutable different: |adapter|::Identity = identity;
+    mutable copied: [|adapter|::ScalarParameter; 2] = scalars;
+    different.bridge.scalar_parameters = @copied[..];
+    require_sponsor(|adapter|::matches_runtime_identity(@published, @different));
     different = identity;
-    different.application = span(33, 65);
-    require_sponsor(|roster|::prepare_install(@images[..], arena, arena, different, 0, @storage[..], @mutable packet[..]).status == |roster|::NOT_PUBLISHED);
+    different.image_digest[31] = 0;
+    require_sponsor(|roster|::prepare_install(images, @different, 0, @storage[..], @mutable packet[..]).status == |roster|::NOT_PUBLISHED);
     different = identity;
-    different.locator = span(65, 71);
-    require_sponsor(|roster|::prepare_install(@images[..], arena, arena, different, 0, @storage[..], @mutable packet[..]).status == |roster|::NOT_PUBLISHED);
+    different.application[31] = 1;
+    require_sponsor(|roster|::prepare_install(images, @different, 0, @storage[..], @mutable packet[..]).status == |roster|::NOT_PUBLISHED);
     different = identity;
-    different.target = span(71, 76);
-    require_sponsor(|roster|::prepare_install(@images[..], arena, arena, different, 0, @storage[..], @mutable packet[..]).status == |roster|::NOT_PUBLISHED);
+    different.bridge.locator.symbol = "getuid";
+    require_sponsor(|roster|::prepare_install(images, @different, 0, @storage[..], @mutable packet[..]).status == |roster|::NOT_PUBLISHED);
     different = identity;
-    different.foreign_plan = span(76, 80);
-    require_sponsor(|roster|::prepare_install(@images[..], arena, arena, different, 0, @storage[..], @mutable packet[..]).status == |roster|::NOT_PUBLISHED);
+    different.bridge.locator.version = "GLIBC_2.2.6";
+    require_sponsor(|roster|::prepare_install(images, @different, 0, @storage[..], @mutable packet[..]).status == |roster|::NOT_PUBLISHED);
     different = identity;
-    different.scalar_parameters = span(79, 81);
-    require_sponsor(|roster|::prepare_install(@images[..], arena, arena, different, 0, @storage[..], @mutable packet[..]).status == |roster|::NOT_PUBLISHED);
+    different.bridge.target.pointer_alignment = 4;
+    require_sponsor(|roster|::prepare_install(images, @different, 0, @storage[..], @mutable packet[..]).status == |roster|::NOT_PUBLISHED);
     different = identity;
-    different.digest = span(0, 31);
-    require_sponsor(|roster|::prepare_install(@images[..], arena, arena, different, 0, @storage[..], @mutable packet[..]).status == |roster|::NOT_PUBLISHED);
+    different.bridge.foreign.entry.call.result.shape.byte_size = 8;
+    require_sponsor(|roster|::prepare_install(images, @different, 0, @storage[..], @mutable packet[..]).status == |roster|::NOT_PUBLISHED);
     different = identity;
-    different.locator = span(64, 99);
-    require_sponsor(|roster|::prepare_install(@images[..], arena, arena, different, 0, @storage[..], @mutable packet[..]).status == |roster|::NOT_PUBLISHED);
-    let changed_bytes: @[u8] = "012X4567890123456789012345678901abcdefghijklmnopqrstuvwxyzABCDEFgetpidlinuxplanS";
-    require_sponsor(|roster|::prepare_install(images, arena, changed_bytes, identity, 0, @storage[..], @mutable packet[..]).status == |roster|::NOT_PUBLISHED);
+    different.bridge.foreign.entry.state.saved_state.bits = 1;
+    require_sponsor(|roster|::prepare_install(images, @different, 0, @storage[..], @mutable packet[..]).status == |roster|::NOT_PUBLISHED);
+    different = identity;
+    different.bridge.foreign.has_frame_register = true;
+    require_sponsor(|roster|::prepare_install(images, @different, 0, @storage[..], @mutable packet[..]).status == |roster|::NOT_PUBLISHED);
+    different = identity;
+    different.bridge.foreign.entry.call.shadow_bytes = 32;
+    require_sponsor(|roster|::prepare_install(images, @different, 0, @storage[..], @mutable packet[..]).status == |roster|::NOT_PUBLISHED);
+    different = identity;
+    different.bridge.scalar_parameters = @reordered[..];
+    require_sponsor(|roster|::prepare_install(images, @different, 0, @storage[..], @mutable packet[..]).status == |roster|::NOT_PUBLISHED);
+    different = identity;
+    different.bridge.scalar_parameters = @scalars[..1];
+    require_sponsor(|roster|::prepare_install(images, @different, 0, @storage[..], @mutable packet[..]).status == |roster|::NOT_PUBLISHED);
+    let refused: |adapter|::ForeignAdapterPlan = |fixture|::publish(@arena, @scalars[..1]);
+    require_sponsor(refused.status == |adapter|::FOREIGN_ADAPTER_ERR_INVALID_REQUEST);
+    let failed: [|adapter|::ForeignAdapterPlan; 1] = [refused];
+    require_sponsor(|roster|::prepare_install(@failed[..], @refused.identity, 0, @storage[..], @mutable packet[..]).status == |roster|::NOT_PUBLISHED);
     require_sponsor(packet[0] == 255u8);
 }
 

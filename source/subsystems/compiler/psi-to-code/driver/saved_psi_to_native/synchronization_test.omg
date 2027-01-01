@@ -2,6 +2,9 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/driver/synchronization.rs`.
 
 use {psi_artifact_codec}/publication/synchronization.omg as codec_sync;
+use cohort.omg;
+use {native_foreign_adapters}/foreign_adapters.omg as adapter;
+use {native_foreign_adapters}/tests/fixture.omg;
 use synchronization.omg as driver_sync;
 
 public trait DriverSynchronizationTests {
@@ -292,4 +295,25 @@ public machine test_synchronization_engine_selection()
         99u8
     );
     require_true(!bad_sync.admitted && bad_sync.refusal_kind == |driver_sync|::REFUSAL_NATIVE_INPUT_ADMISSION_FAILED);
+}
+
+public machine cohort_uses_published_target_and_status()
+    satisfies DriverSynchronizationTests::run
+    crashes? Trap
+{
+    mutable storage: |fixture|::Storage;
+    require_true(|fixture|::prepare(@mutable storage));
+    require_true(storage.entry.call.clobber_count <= 42);
+    mutable scalars: [|adapter|::ScalarParameter; 2];
+    let published: |adapter|::ForeignAdapterPlan = |fixture|::publish(@storage, @scalars[..]);
+    mutable refused: |adapter|::ForeignAdapterPlan = |fixture|::publish(@storage, @scalars[..1]);
+    refused.optional_adapter = true;
+    let plans: [|adapter|::ForeignAdapterPlan; 2] = [published, refused];
+    let profile: u8 = published.identity.bridge.locator.selection.target;
+    let callbacks: [|cohort|::CallbackThunkPlan; 0] = [];
+    mutable components: [|driver_sync|::CohortComponentRow; 1];
+    let accepted: |cohort|::CohortCompilationPlan = |cohort|::plan_multi_component_cohort_compilation(@components[..], @callbacks[..], @plans[..], profile);
+    require_true(accepted.admitted && accepted.admitted_adapter_count == 1 && accepted.skipped_optional_adapters == 1);
+    let wrong_target: |cohort|::CohortCompilationPlan = |cohort|::plan_multi_component_cohort_compilation(@components[..], @callbacks[..], @plans[..], 0);
+    require_true(!wrong_target.admitted && wrong_target.refusal_code == |cohort|::COHORT_PLAN_ERR_REQUIRED_ADAPTER_FAILED);
 }

@@ -1,3 +1,4 @@
+use {native_foreign_adapters}/foreign_adapters.omg as adapter;
 use {omega}/language/core/collections/slice.omg as slices;
 use roster.omg;
 use {bounded_process}/duplex.omg;
@@ -11,18 +12,16 @@ public const TRANSPORT_FAILURE: u8 = 9u8;
 public const CLEANUP_FAILURE: u8 = 10u8;
 
 public data Session<'published> {
-    images: @'published [|roster|::Image];
-    arena: @'published [u8];
+    images: @'published [|adapter|::ForeignAdapterPlan<'published>];
     child: |duplex|::Child;
 }
 
 public machine for_adapters<'published>(
-    images: @'published [|roster|::Image],
-    arena: @'published [u8]
+    images: @'published [|adapter|::ForeignAdapterPlan<'published>]
 ) -> Session<'published>
     reaches none
 {
-    Session { images: images, arena: arena, child: |duplex|::vacant() }
+    Session { images: images, child: |duplex|::vacant() }
 }
 
 public machine deadline_ms(
@@ -140,10 +139,9 @@ public machine exchange<'published>(
     result_code
 }
 
-public machine install<'published>(
+public machine install<'published, 'request>(
     session: @mutable Session<'published>,
-    request: @[u8],
-    wanted: |roster|::Identity,
+    wanted: @|adapter|::Identity<'request>,
     ordinal: u64,
     storage: @[u8],
     scratch: @mutable [u8],
@@ -156,7 +154,7 @@ public machine install<'published>(
     let result_code: |wire|::IpcResponseDecodeResult = match |duplex|::connected(@session.child) {
         false -> failed(CLOSED),
         true -> {
-            let encoded: |wire|::IpcFrameEncodeResult = |roster|::prepare_install(session.images, session.arena, request, wanted, ordinal, storage, scratch);
+            let encoded: |wire|::IpcFrameEncodeResult = |roster|::prepare_install(session.images, wanted, ordinal, storage, scratch);
             let outcome: |wire|::IpcResponseDecodeResult = match {
                 encoded.status != |wire|::IPC_OK -> failed(encoded.status),
                 encoded.written > scratch.length -> failed(|wire|::IPC_ERR_BUFFER_TOO_SMALL),

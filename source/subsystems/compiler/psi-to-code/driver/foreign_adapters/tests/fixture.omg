@@ -1,0 +1,82 @@
+use {backend_calling_conventions}/plans.omg;
+use {backend_calling_conventions}/plans/plan_identity.omg as rows;
+use {backend_calling_conventions}/plans/call_plan_evaluation.omg as evaluation;
+use {wire}/hashes/digest_encoder.omg;
+use {compiler_foundation}/native_bindings/foreign_locator.omg;
+use foreign_adapters.omg as adapter;
+use {backend_target}/target_profile.omg;
+use {backend_calling_conventions}/vocabulary.omg as abi;
+use {compiler_foundation}/language-core/machine/native_arch.omg as arch;
+
+public data Storage {
+    entry: |plans|::BoundaryEntryResult;
+    parameters: [|rows|::PlacementRef; 2];
+    locations: [|abi|::ValueLocation; 3];
+    registers: [|arch|::MachineRegister; 42];
+    callbacks: [|rows|::CallbackMatRef; 0];
+    slots: [u64; 0];
+}
+
+public machine prepare(
+    storage: @mutable Storage
+) -> bool8
+    reaches none
+{
+    let shapes: [|abi|::ValueShape; 2] = [
+        |abi|::shape_integer(4, 4),
+        |abi|::shape_borrowed_scalar_reference()
+    ];
+    mutable ranges: [|evaluation|::ByteInterval; 3];
+    mutable stack: [|evaluation|::ByteInterval; 3];
+    let entry: |plans|::BoundaryEntryResult = |plans|::evaluate_ordinary_boundary_entry_plan(
+        |abi|::POLICY_SYSTEM_V_AMD64,
+        @shapes[..],
+        true,
+        |abi|::shape_integer(4, 4),
+        @mutable storage.parameters[..],
+        @mutable storage.locations[..],
+        @mutable storage.registers[..],
+        @mutable ranges[..],
+        @mutable stack[..]
+    );
+    storage.entry = entry;
+    entry.error == 0 && entry.call.param_count == 2 && entry.call.loc_count == 3
+}
+
+public machine publish<'arena>(
+    storage: @'arena Storage,
+    scalars: @'arena [|adapter|::ScalarParameter]
+) -> |adapter|::ForeignAdapterPlan<'arena>
+    requires storage.entry.call.clobber_count <= 42
+    reaches none
+{
+    mutable application: [u8; 32];
+    mutable frame: |arch|::MachineRegister;
+    mutable encoder: |digest_encoder|::DomainDigestEncoder;
+    let library: @[u8] = "libc.so.6";
+    let symbol: @[u8] = "getpid";
+    let version: @[u8] = "GLIBC_2.2.5";
+    let locator: |adapter|::Locator<'arena> = |adapter|::Locator {
+        selection: |foreign_locator|::normalize_elf_versioned(@mutable encoder, |target_profile|::PROFILE_LINUX_X64, library, symbol, version),
+        library: library,
+        symbol: symbol,
+        version: version
+    };
+    let foreign: |adapter|::BoundaryEntryPlan<'arena> = |adapter|::BoundaryEntryPlan {
+        entry: storage.entry,
+        parameters: @storage.parameters[..],
+        locations: @storage.locations[..],
+        callbacks: @storage.callbacks[..],
+        slots: @storage.slots[..],
+        ordinary_clobbers: @storage.registers[..storage.entry.call.clobber_count],
+        has_frame_register: false,
+        frame_register: frame
+    };
+    let bridge: |adapter|::Bridge<'arena> = |adapter|::Bridge {
+        locator: locator,
+        target: |target_profile|::target_linux_x64(),
+        foreign: foreign,
+        scalar_parameters: scalars
+    };
+    |adapter|::plan_foreign_runtime_adapter(1, bridge, application, "entry", "abc", 1, false)
+}

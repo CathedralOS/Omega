@@ -1,0 +1,67 @@
+use foreign_adapters.omg as adapter;
+use tests/fixture.omg;
+use {backend_calling_conventions}/plans/plan_identity.omg as rows;
+
+public trait PublicationTests {
+    machine run()
+        reaches none
+        crashes? Trap;
+}
+
+machine expect(
+    condition: bool8
+)
+    ensures condition
+    reaches none
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine retained_rows_and_refusals()
+    satisfies PublicationTests::run
+    reaches none
+    crashes? Trap
+{
+    mutable arena: |fixture|::Storage;
+    expect(|fixture|::prepare(@mutable arena));
+    expect(arena.entry.call.clobber_count <= 42);
+    mutable scalars: [|adapter|::ScalarParameter; 2];
+    let plan: |adapter|::ForeignAdapterPlan = |fixture|::publish(@arena, @scalars[..]);
+    expect(plan.status == |adapter|::FOREIGN_ADAPTER_OK);
+
+    mutable independent: |fixture|::Storage;
+    expect(|fixture|::prepare(@mutable independent));
+    expect(independent.entry.call.clobber_count <= 42);
+    let exact: |adapter|::ForeignAdapterPlan = |fixture|::publish(@independent, @scalars[..]);
+    expect(|adapter|::matches_runtime_identity(@plan, @exact.identity));
+
+    mutable changed: |adapter|::Identity = plan.identity;
+    changed.bridge.foreign.entry.call.result.locations.end = 4;
+    expect(!|adapter|::matches_runtime_identity(@plan, @changed));
+    changed = plan.identity;
+    changed.bridge.foreign.entry.call.result.locations.start = 4;
+    expect(!|adapter|::matches_runtime_identity(@plan, @changed));
+
+    mutable parameters: [|rows|::PlacementRef; 2] = arena.parameters;
+    parameters[0].locations = parameters[1].locations;
+    changed = plan.identity;
+    changed.bridge.foreign.parameters = @parameters[..];
+    expect(!|adapter|::matches_runtime_identity(@plan, @changed));
+
+    mutable bridge: |adapter|::Bridge = plan.identity.bridge;
+    bridge.target.pointer_size = 4;
+    expect(|adapter|::plan_foreign_runtime_adapter(1, bridge, plan.identity.application, "entry", "abc", 1, false).status == |adapter|::FOREIGN_ADAPTER_ERR_TARGET_UNSUPPORTED);
+    bridge = plan.identity.bridge;
+    bridge.locator.version = "";
+    expect(|adapter|::plan_foreign_runtime_adapter(1, bridge, plan.identity.application, "entry", "abc", 1, false).status == |adapter|::FOREIGN_ADAPTER_ERR_INVALID_REQUEST);
+    bridge = plan.identity.bridge;
+    bridge.foreign.entry.callback_error = 1;
+    expect(|adapter|::plan_foreign_runtime_adapter(1, bridge, plan.identity.application, "entry", "abc", 1, false).status == |adapter|::FOREIGN_ADAPTER_ERR_INVALID_REQUEST);
+    expect(|adapter|::plan_foreign_runtime_adapter(1, plan.identity.bridge, plan.identity.application, "entry", "abc", 3, false).status == |adapter|::FOREIGN_ADAPTER_ERR_ABI_LIMIT);
+}
