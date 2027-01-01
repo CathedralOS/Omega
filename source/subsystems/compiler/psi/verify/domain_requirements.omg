@@ -1,0 +1,373 @@
+use {psi_artifact_wire}/codecs/sections/contracts/service_reach_catalog.omg as changes;
+// Resolve sparse semantic identities once into a carrier-specific CSR graph.
+// The declaration checker shares completed visits across roots and diamonds.
+use {psi_semantics_structural_qualifications}/declarations.omg as decl;
+use {psi_artifact_wire}/codecs/sections/structure/structural_domain_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
+use {psi_publication_records}/metadata_arena.omg as arena;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use refusals.omg;
+
+machine earlier(
+    left: |catalog|::StructuralDomainRow,
+    right: |catalog|::StructuralDomainRow
+) -> bool8 {
+    left.carrier < right.carrier || (left.carrier == right.carrier && left.semantic_domain < right.semantic_domain)
+}
+
+machine sift(
+    rows: @[|catalog|::StructuralDomainRow],
+    order: @mutable [u64],
+    root: u64,
+    end: u64
+) -> bool8
+    requires end <= order.length
+    terminates by end -| root
+{
+    let valid: bool8 = match root >= end / 2u64 {
+        true -> true,
+        false -> {
+            let left: u64 = (root *| 2u64) +| 1u64;
+            let right: u64 = left +| 1u64;
+            match {
+                root >= end || left >= end || order[root] >= rows.length || order[left] >= rows.length -> false,
+                right < end && order[right] >= rows.length -> false,
+                _ -> {
+                    let child: u64 = match right < end && order[right] < rows.length && earlier(rows[order[left]], rows[order[right]]) {
+                        true -> right,
+                        false -> left
+                    };
+                    match {
+                        child <= root || child >= end || order[child] >= rows.length -> false,
+                        !earlier(rows[order[root]], rows[order[child]]) -> true,
+                        _ -> {
+                            let saved: u64 = order[root];
+                            order[root] = order[child];
+                            order[child] = saved;
+                            sift(rows, order, child, end)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    valid
+}
+
+machine sort_slots(
+    rows: @[|catalog|::StructuralDomainRow],
+    order: @mutable [u64],
+    count: u64,
+    building: bool8
+) -> bool8
+    requires count <= order.length
+    terminates by count
+{
+    let ok: bool8 = match count == 0u64 {
+        true -> true,
+        false -> {
+            let index: u64 = count - 1u64;
+            match building {
+                true -> {
+                    order[index] = index;
+                    sift(rows, order, index, order.length)
+                },
+                false -> {
+                    let last: u64 = order[index];
+                    order[index] = order[0];
+                    order[0] = last;
+                    sift(rows, order, 0u64, index)
+                }
+            }
+        }
+    };
+    transition {
+        !ok || count == 0u64 -> ok,
+        _ -> sort_slots(rows, order, count - 1u64, building)
+    }
+}
+
+machine resolve(
+    rows: @[|catalog|::StructuralDomainRow],
+    order: @[u64],
+    carrier: u64,
+    semantic: u64,
+    low: u64,
+    high: u64
+) -> u64
+    requires low <= high && high <= order.length
+    terminates by high - low
+{
+    let slot: u64 = match low == high {
+        true -> rows.length,
+        false -> {
+            let middle: u64 = low + (high - low) / 2u64;
+            let index: u64 = order[middle];
+            match index >= rows.length {
+                true -> rows.length,
+                false -> {
+                    let row: |catalog|::StructuralDomainRow = rows[index];
+                    match {
+                        row.carrier == carrier && row.semantic_domain == semantic -> index,
+                        row.carrier < carrier || (row.carrier == carrier && row.semantic_domain < semantic) ->
+                            resolve(rows, order, carrier, semantic, middle + 1u64, high),
+                        _ -> resolve(rows, order, carrier, semantic, low, middle)
+                    }
+                }
+            }
+        }
+    };
+    slot
+}
+
+machine edges(
+    bytes: @[u8],
+    reader: @mutable |wire|::WireReader,
+    rows: @[|catalog|::StructuralDomainRow],
+    order: @[u64],
+    carrier: u64,
+    members: @mutable [u64],
+    index: u64,
+    previous: u64
+) -> bool8
+    requires index <= members.length
+    terminates by members.length - index
+{
+    let next: u64 = match index == members.length {
+        true -> 0u64,
+        false -> {
+            let id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            match id.status != |codec|::CODEC_OK || id.value <= previous {
+                true -> 0u64,
+                false -> {
+                    let slot: u64 = resolve(rows, order, carrier, id.value, 0u64, order.length);
+                    members[index] = slot;
+                    match slot < rows.length {
+                        true -> id.value,
+                        false -> 0u64
+                    }
+                }
+            }
+        }
+    };
+    transition {
+        index == members.length -> true,
+        next == 0u64 -> false,
+        _ -> edges(bytes, reader, rows, order, carrier, members, index + 1u64, next)
+    }
+}
+
+machine project(
+    identity_count: u64,
+    bytes: @[u8],
+    rows: @[|catalog|::StructuralDomainRow],
+    types: @[|structural|::StructuralRow],
+    order: @[u64],
+    domains: @mutable [|decl|::StructuralDomainDecl],
+    members: @mutable [u64],
+    index: u64,
+    used: u64
+) -> bool8
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    let valid: bool8 = match {
+        index == rows.length -> used == members.length,
+        index >= domains.length || index >= order.length || order[index] >= rows.length -> false,
+        index > 0u64 && (order[index - 1u64] >= rows.length || !earlier(rows[order[index - 1u64]], rows[order[index]])) -> false,
+        _ -> {
+            let row: |catalog|::StructuralDomainRow = rows[index];
+            let count: u64 = row.required_membership_count;
+            match {
+                used > members.length || count > members.length - used -> false,
+                |structural|::structural_type_position(types, row.carrier) >= types.length -> false,
+                row.has_access_policy && (row.caller_kind_mismatch || row.caller_has_absent_identity || (row.greatest_caller_identity as u64) >= identity_count) ->
+                    false,
+                row.has_access_policy && (row.access_policy_start <= row.start || row.access_policy_start >= row.access_policy_end || row.access_policy_end != row.end || row.end > bytes.length) ->
+                    false,
+                !row.has_required_memberships && count != 0u64 -> false,
+                count > 0u64 && (row.required_memberships_start <= row.start || row.required_memberships_start > row.end || count >(row.end - row.required_memberships_start) / 8u64) ->
+                    false,
+                _ -> {
+                    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.required_memberships_start };
+                    domains[index] = |decl|::StructuralDomainDecl {
+                        id: row.id,
+                        semantic_domain: row.semantic_domain,
+                        carrier: row.carrier,
+                        required_start: used,
+                        required_len: count,
+                        has_required_memberships: row.has_required_memberships,
+                        has_establishment_routes: row.has_establishment_routes,
+                        ..
+                    };
+                    edges(bytes, @mutable reader, rows, order, row.carrier, @mutable members[used..used + count], 0u64, 0u64)
+                }
+            }
+        }
+    };
+    transition {
+        !valid || index == rows.length -> valid,
+        _ -> project(identity_count, bytes, rows, types, order, domains, members, index + 1u64, used +| rows[index].required_membership_count)
+    }
+}
+
+machine roots(
+    domains: @[|decl|::StructuralDomainDecl],
+    members: @[u64],
+    visits: @mutable [|decl|::Visit],
+    index: u64
+) -> bool8
+    requires index <= domains.length
+    terminates by domains.length - index
+{
+    let budget: u64 = 1u64 +| (domains.length *| 3u64) +| members.length;
+    let valid: bool8 = match {
+        index == domains.length -> true,
+        domains[index].has_required_memberships && !|decl|::check_closure(domains, members, visits, index, domains.length, budget) -> false,
+        _ -> roots(domains, members, visits, index + 1u64)
+    };
+    valid
+}
+
+public machine check(
+    identity_count: u64,
+    bytes: @[u8],
+    rows: @[|catalog|::StructuralDomainRow],
+    types: @[|structural|::StructuralRow],
+    order: @mutable [u64],
+    domains: @mutable [|decl|::StructuralDomainDecl],
+    visits: @mutable [|decl|::Visit],
+    members: @mutable [u64]
+) -> |refusals|::AspectVerifyOutcome {
+    let valid: bool8 = match order.length != rows.length || domains.length != rows.length || visits.length < rows.length {
+        true -> false,
+        false -> {
+            |decl|::clear(visits, rows.length);
+            sort_slots(rows, order, order.length, true) && sort_slots(rows, order, order.length, false) && project(
+                identity_count,
+                bytes,
+                rows,
+                types,
+                @order[..],
+                domains,
+                members,
+                0u64,
+                0u64
+            ) && roots(@domains[..], @members[..], visits, 0u64)
+        }
+    };
+    transition valid {
+        true -> |refusals|::AspectVerifyOutcome::Admitted,
+        false -> |refusals|::AspectVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::QualificationUnauthorized }
+    }
+}
+
+machine total(
+    rows: @[|catalog|::StructuralDomainRow],
+    index: u64,
+    count: u64
+) -> u64
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    transition {
+        index == rows.length -> count,
+        _ -> total(rows, index + 1u64, count +| rows[index].required_membership_count)
+    }
+}
+
+public machine validate(
+    identity_count: u64,
+    bytes: @[u8],
+    rows: @[|catalog|::StructuralDomainRow],
+    types: @[|structural|::StructuralRow]
+) -> |refusals|::AspectVerifyOutcome {
+    let exhausted: |refusals|::AspectVerifyOutcome = |refusals|::AspectVerifyOutcome::Refused {
+        reason: |refusals|::VerifyRefusal::ResourceLimitExceeded { status: 1u8 }
+    };
+    let capacity: u64 = total(rows, 0u64, 0u64);
+    let verdict: |refusals|::AspectVerifyOutcome = match {
+        rows.length == 0u64 -> |refusals|::AspectVerifyOutcome::Admitted,
+        capacity > bytes.length / 8u64 -> exhausted,
+        _ ->
+            match |arena|::create_scratch_zeroed::<u64>(rows.length) {
+                |arena|::ScratchAllocation::Failed -> exhausted,
+                |arena|::ScratchAllocation::Ok { storage as order_buffer } -> {
+                    mutable order_storage: |arena|::ScratchBuffer<u64> = move order_buffer;
+                    let order_result: |refusals|::AspectVerifyOutcome = match |arena|::create_scratch_zeroed::<|decl|::StructuralDomainDecl>(rows.length) {
+                        |arena|::ScratchAllocation::Failed -> exhausted,
+                        |arena|::ScratchAllocation::Ok { storage as domains_buffer } -> {
+                            mutable domains_storage: |arena|::ScratchBuffer<|decl|::StructuralDomainDecl> = move domains_buffer;
+                            let domains_result: |refusals|::AspectVerifyOutcome = match |arena|::create_scratch_zeroed::<|decl|::Visit>(rows.length) {
+                                |arena|::ScratchAllocation::Failed -> exhausted,
+                                |arena|::ScratchAllocation::Ok { storage as visits_buffer } -> {
+                                    mutable visits_storage: |arena|::ScratchBuffer<|decl|::Visit> = move visits_buffer;
+                                    let visits_result: |refusals|::AspectVerifyOutcome = match |arena|::create_scratch_zeroed::<u64>(capacity) {
+                                        |arena|::ScratchAllocation::Failed -> exhausted,
+                                        |arena|::ScratchAllocation::Ok { storage as members_buffer } -> {
+                                            mutable members_storage: |arena|::ScratchBuffer<u64> = move members_buffer;
+                                            let members_result: |refusals|::AspectVerifyOutcome = check(
+                                                identity_count,
+                                                bytes,
+                                                rows,
+                                                types,
+                                                |arena|::scratch_as_mut_slice::<u64>(@mutable order_storage),
+                                                |arena|::scratch_as_mut_slice::<|decl|::StructuralDomainDecl>(@mutable domains_storage),
+                                                |arena|::scratch_as_mut_slice::<|decl|::Visit>(@mutable visits_storage),
+                                                |arena|::scratch_as_mut_slice::<u64>(@mutable members_storage)
+                                            );
+                                            |arena|::release_scratch::<u64>(move members_storage);
+                                            members_result
+                                        }
+                                    };
+                                    |arena|::release_scratch::<|decl|::Visit>(move visits_storage);
+                                    visits_result
+                                }
+                            };
+                            |arena|::release_scratch::<|decl|::StructuralDomainDecl>(move domains_storage);
+                            domains_result
+                        }
+                    };
+                    |arena|::release_scratch::<u64>(move order_storage);
+                    order_result
+                }
+            }
+    };
+    verdict
+}
+
+// Establishments use local domain IDs and zero-based route ordinals.
+public machine valid_routes(
+    rows: @[|catalog|::StructuralDomainRow],
+    establishments: @[|changes|::QualificationEstablishmentRow],
+    index: u64
+) -> bool8
+    requires index <= establishments.length
+    terminates by establishments.length - index
+{
+    let valid: bool8 = match {
+        index == establishments.length -> true,
+        !has_route(rows, establishments[index], 0u64, rows.length) -> false,
+        _ -> valid_routes(rows, establishments, index + 1u64)
+    };
+    valid
+}
+
+machine has_route(
+    rows: @[|catalog|::StructuralDomainRow],
+    item: |changes|::QualificationEstablishmentRow,
+    low: u64,
+    high: u64
+) -> bool8
+    requires low <= high && high <= rows.length
+    terminates by high - low
+{
+    let middle: u64 = low + (high - low) / 2u64;
+    transition {
+        low == high -> false,
+        rows[middle].id < item.domain_id -> has_route(rows, item, middle + 1u64, high),
+        rows[middle].id > item.domain_id -> has_route(rows, item, low, middle),
+        _ -> rows[middle].has_establishment_routes && (item.route_index as u64) < rows[middle].route_count
+    }
+}

@@ -1,0 +1,245 @@
+use storage_graph.omg as graph;
+use {psi_artifact_wire}/codecs/sections/structure/layout_catalog.omg as layouts;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/sections/contracts/provider_and_schema_catalog.omg as providers;
+use {psi_publication_records}/metadata_arena.omg as arena;
+use abi_demand.omg as demand;
+use {psi_execution_inputs}/abi_storage.omg as abi;
+use {psi_semantics_calling_storage}/calling_storage.omg as storage;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+
+// The entry contract has already admitted the unique policy application.
+// Its method IDs include inherited signatures from other applications.
+machine methods(
+    bytes: @[u8],
+    reader: @mutable |wire|::WireReader,
+    application: u32,
+    remaining: u64
+) -> |calling|::PolicyInstance
+    terminates by remaining
+{
+    mutable item: |calling|::PolicyInstance;
+    let valid: bool8 = remaining != 0u64 && |calling|::read_policy_instance(reader, bytes, @mutable item) == |codec|::CODEC_OK;
+    transition {
+        !valid -> |calling|::PolicyInstance { .. },
+        item.application == application -> item,
+        _ -> methods(bytes, reader, application, remaining - 1u64)
+    }
+}
+
+machine policy(
+    bytes: @[u8],
+    requests: @[|calling|::CallingPolicyRequestRow],
+    contract: |providers|::ProgramEntryContractRow,
+    index: u64
+) -> |calling|::PolicyInstance
+    requires index <= requests.length
+    terminates by requests.length - index
+{
+    let selected: |calling|::PolicyInstance = match index == requests.length {
+        true -> |calling|::PolicyInstance { .. },
+        false -> {
+            let request: |calling|::CallingPolicyRequestRow = requests[index];
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: request.instances_start };
+            match request.declaration_ok && request.declaration_identity == contract.schema_declaration && request.instances_ok && request.end <= bytes.length {
+                true -> methods(@bytes[..request.end], @mutable reader, contract.schema_application, request.instance_or_refusal_count),
+                false -> |calling|::PolicyInstance { .. }
+            }
+        }
+    };
+    transition {
+        index == requests.length || selected.application != 0u32 -> selected,
+        _ -> policy(bytes, requests, contract, index + 1u64)
+    }
+}
+
+machine parameter_capacity(
+    signatures: @[|calling|::CallingAbiSignatureRow],
+    index: u64,
+    largest: u64
+) -> u64
+    requires index <= signatures.length
+    terminates by signatures.length - index
+{
+    transition {
+        index == signatures.length -> largest,
+        signatures[index].storage_parameter_count > largest -> parameter_capacity(signatures, index + 1u64, signatures[index].storage_parameter_count),
+        _ -> parameter_capacity(signatures, index + 1u64, largest)
+    }
+}
+
+machine signature_slot(
+    signatures: @[|calling|::CallingAbiSignatureRow],
+    identity: u64,
+    index: u64
+) -> u64
+    requires index <= signatures.length
+    terminates by signatures.length - index
+{
+    transition {
+        index == signatures.length || signatures[index].signature_id == identity -> index,
+        _ -> signature_slot(signatures, identity, index + 1u64)
+    }
+}
+
+machine verify_methods(
+    bytes: @[u8],
+    reader: @mutable |wire|::WireReader,
+    remaining: u64,
+    key: |abi|::Declaration,
+    signatures: @[|calling|::CallingAbiSignatureRow],
+    declared: u64,
+    rows: @[|structural|::StructuralRow],
+    nodes: @[|storage|::Storage],
+    fields: @[|storage|::Field],
+    parameters: @mutable [|storage|::Parameter],
+    visits: @mutable [|storage|::Visit],
+    applications: @mutable [u64]
+) -> u8
+    terminates by remaining
+{
+    let status: u8 = match remaining == 0u64 {
+        true -> |storage|::OK,
+        false -> {
+            let identity: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            let slot: u64 = signature_slot(signatures, identity.value, 0u64);
+            match {
+                identity.status != |codec|::CODEC_OK || slot >= signatures.length -> |storage|::INVALID_SIGNATURE,
+                _ -> {
+                    let row: |calling|::CallingAbiSignatureRow = signatures[slot];
+                    mutable requested: |abi|::Declaration = key;
+                    requested.signature = identity.value;
+                    requested.requirement = row.requirement_identity;
+                    requested.application = row.declaring_application;
+                    let result_demand: |abi|::Demand = |demand|::signature_demand(
+                        bytes,
+                        row,
+                        key,
+                        requested,
+                        rows,
+                        declared,
+                        nodes,
+                        fields,
+                        parameters,
+                        visits,
+                        applications
+                    );
+                    result_demand.status
+                }
+            }
+        }
+    };
+    transition {
+        status != |storage|::OK || remaining == 0u64 -> status,
+        _ -> verify_methods(bytes, reader, remaining - 1u64, key, signatures, declared, rows, nodes, fields, parameters, visits, applications)
+    }
+}
+
+public machine admit(
+    bytes: @[u8],
+    key: |abi|::Declaration,
+    contract: |providers|::ProgramEntryContractRow,
+    counts: @|catalog|::ModuleSectionCounts,
+    tables: @|catalog|::ModuleCatalogTables,
+    signatures: @[|calling|::CallingAbiSignatureRow],
+    requests: @[|calling|::CallingPolicyRequestRow],
+    rows: @[|structural|::StructuralRow],
+    native: @[|layouts|::NativeLayoutRecordRow]
+) -> u8 {
+    let answer: u8 = match {
+        key.target_length == 0u64 || key.target_length > key.target.length || contract.schema_application == 0u32 -> |storage|::INVALID_SIGNATURE,
+        counts.calling_abi_signature_count > signatures.length || counts.calling_policy_request_count > requests.length || counts.structural_type_count > rows.length || counts.native_layout_record_count > native.length || counts.target_layout_application_count > tables.target_layout_applications.length || counts.opaque_representation_count > tables.opaque_representations.length ->
+            |storage|::CAPACITY,
+        _ -> {
+            let instance: |calling|::PolicyInstance = policy(bytes, @requests[..counts.calling_policy_request_count], contract, 0u64);
+            let active: @[|structural|::StructuralRow] = @rows[..counts.structural_type_count];
+            let retained: @[|calling|::CallingAbiSignatureRow] = @signatures[..counts.calling_abi_signature_count];
+            let field_count: u64 = |graph|::field_count(active, 0u64, 0u64);
+            let maximum: u64 = parameter_capacity(retained, 0u64, 0u64);
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: instance.signatures_start };
+            match {
+                instance.application != contract.schema_application || instance.signature_count == 0u64 || instance.signature_count > retained.length ->
+                    |storage|::INVALID_SIGNATURE,
+                field_count > bytes.length || maximum > bytes.length -> |storage|::CAPACITY,
+                _ ->
+                    match |arena|::create_scratch_zeroed::<|storage|::Storage>(active.length) {
+                        |arena|::ScratchAllocation::Failed -> |storage|::CAPACITY,
+                        |arena|::ScratchAllocation::Ok { storage as nodes_buffer } -> {
+                            mutable nodes_storage: |arena|::ScratchBuffer<|storage|::Storage> = move nodes_buffer;
+                            let nodes_result: u8 = match |arena|::create_scratch_zeroed::<|storage|::Field>(field_count) {
+                                |arena|::ScratchAllocation::Failed -> |storage|::CAPACITY,
+                                |arena|::ScratchAllocation::Ok { storage as fields_buffer } -> {
+                                    mutable fields_storage: |arena|::ScratchBuffer<|storage|::Field> = move fields_buffer;
+                                    let fields_result: u8 = match |arena|::create_scratch_zeroed::<|storage|::Parameter>(maximum) {
+                                        |arena|::ScratchAllocation::Failed -> |storage|::CAPACITY,
+                                        |arena|::ScratchAllocation::Ok { storage as parameters_buffer } -> {
+                                            mutable parameters_storage: |arena|::ScratchBuffer<|storage|::Parameter> = move parameters_buffer;
+                                            let parameters_result: u8 = match |arena|::create_scratch_zeroed::<|storage|::Visit>(active.length) {
+                                                |arena|::ScratchAllocation::Failed -> |storage|::CAPACITY,
+                                                |arena|::ScratchAllocation::Ok { storage as visits_buffer } -> {
+                                                    mutable visits_storage: |arena|::ScratchBuffer<|storage|::Visit> = move visits_buffer;
+                                                    let visits_result: u8 = match |arena|::create_scratch_zeroed::<u64>(active.length) {
+                                                        |arena|::ScratchAllocation::Failed -> |storage|::CAPACITY,
+                                                        |arena|::ScratchAllocation::Ok { storage as applications_buffer } -> {
+                                                            mutable applications_storage: |arena|::ScratchBuffer<u64> = move applications_buffer;
+
+                                                            let nodes: @mutable [|storage|::Storage] = |arena|::scratch_as_mut_slice::<|storage|::Storage>(@mutable nodes_storage);
+                                                            let fields: @mutable [|storage|::Field] = |arena|::scratch_as_mut_slice::<|storage|::Field>(@mutable fields_storage);
+                                                            let parameters: @mutable [|storage|::Parameter] = |arena|::scratch_as_mut_slice::<|storage|::Parameter>(@mutable parameters_storage);
+                                                            let visits: @mutable [|storage|::Visit] = |arena|::scratch_as_mut_slice::<|storage|::Visit>(@mutable visits_storage);
+                                                            let applications: @mutable [u64] = |arena|::scratch_as_mut_slice::<u64>(@mutable applications_storage);
+                                                            let applications_result: u8 = match |graph|::build_graph(
+                                                                    bytes,
+                                                                    @key.target [..key.target_length],
+                                                                    active,
+                                                                    @tables.target_layout_applications[..counts.target_layout_application_count],
+                                                                    @native[..counts.native_layout_record_count],
+                                                                    @tables.opaque_representations[..counts.opaque_representation_count],
+                                                                    nodes,
+                                                                    fields
+                                                                ) {
+                                                                false -> |storage|::LAYOUT,
+                                                                true ->
+                                                                    verify_methods(
+                                                                        bytes,
+                                                                        @mutable reader,
+                                                                        instance.signature_count,
+                                                                        key,
+                                                                        retained,
+                                                                        counts.scalar_application_count,
+                                                                        active,
+                                                                        @nodes[..],
+                                                                        @fields[..],
+                                                                        parameters,
+                                                                        visits,
+                                                                        applications
+                                                                    )
+                                                            };
+                                                            |arena|::release_scratch::<u64>(move applications_storage);
+                                                            applications_result
+                                                        }
+                                                    };
+                                                    |arena|::release_scratch::<|storage|::Visit>(move visits_storage);
+                                                    visits_result
+                                                }
+                                            };
+                                            |arena|::release_scratch::<|storage|::Parameter>(move parameters_storage);
+                                            parameters_result
+                                        }
+                                    };
+                                    |arena|::release_scratch::<|storage|::Field>(move fields_storage);
+                                    fields_result
+                                }
+                            };
+                            |arena|::release_scratch::<|storage|::Storage>(move nodes_storage);
+                            nodes_result
+                        }
+                    }
+            }
+        }
+    };
+    answer
+}

@@ -1,3 +1,4 @@
+use abi_storage.omg as abi;
 use target_layouts.omg as tl;
 use providers.omg as prov;
 use entry_memory.omg as em;
@@ -34,6 +35,8 @@ public machine test_target_layouts_admit_and_lookup()
         profile_tag: 1u32,
         pointer_width_bytes: 8u8,
         pointer_alignment: 8u8,
+        case_tag_size: 4u8,
+        case_tag_alignment: 4u8,
         is_little_endian: true
     };
     mutable records: [|tl|::StructuralRecordLayout; 4];
@@ -62,12 +65,28 @@ public machine test_target_layouts_admit_and_lookup()
         is_target_resolved: true
     };
 
+    mutable record_order: [u64; 4];
+    mutable lifecycle_order: [u64; 1];
+    mutable keys: [u32; 2];
     mutable closures: [|tl|::TargetLayoutClosure; 2];
-    closures[0] = |tl|::TargetLayoutClosure { application_id: 10u32, record_id: 1u32, policy_index: 1u32 };
-    closures[1] = |tl|::TargetLayoutClosure { application_id: 11u32, record_id: 5u32, policy_index: 2u32 };
+    closures[0] = |tl|::TargetLayoutClosure {
+        realization: target,
+        matching_realizations: 1u64,
+        application_id: 10u32,
+        record_id: 1u32,
+        policy_index: 1u32
+    };
+    closures[1] = |tl|::TargetLayoutClosure {
+        realization: target,
+        matching_realizations: 1u64,
+        application_id: 11u32,
+        record_id: 5u32,
+        policy_index: 2u32
+    };
 
     mutable lifecycles: [|tl|::AccessLifecyclePlacement; 1];
     lifecycles[0] = |tl|::AccessLifecyclePlacement {
+        realization: target,
         boundary_id: 3u32,
         base_modulus: 8u64,
         base_offset: 0u64,
@@ -84,7 +103,10 @@ public machine test_target_layouts_admit_and_lookup()
         @records[..],
         4u64,
         @lifecycles[..],
-        1u64
+        1u64,
+        @mutable keys[..],
+        @mutable record_order[..],
+        @mutable lifecycle_order[..]
     );
     require_true(admitted.status == |tl|::TARGET_LAYOUT_OK);
     let r1: |tl|::RecordLookupResult = |tl|::resolve_admitted_record(@admitted.layouts, 0xCAFEu64, 1u32);
@@ -97,6 +119,7 @@ public machine test_target_layouts_admit_and_lookup()
     require_true(lc.found && lc.placement.byte_extent == 16u64);
 
     // Negative twin 1: artifact identity mismatch fails closed on admission and lookup.
+    require_true(!|tl|::resolve_admitted_record(@admitted.layouts, 0xBEEFu64, 1u32).found);
     let bad_id: |tl|::TargetLayoutAdmitResult = |tl|::admit_target_layouts(
         0xCAFEu64,
         0xBEEFu64,
@@ -106,12 +129,68 @@ public machine test_target_layouts_admit_and_lookup()
         @records[..],
         4u64,
         @lifecycles[..],
-        1u64
+        1u64,
+        @mutable keys[..],
+        @mutable record_order[..],
+        @mutable lifecycle_order[..]
     );
     require_true(bad_id.status == |tl|::TARGET_LAYOUT_ERR_IDENTITY_MISMATCH);
-    require_true(!|tl|::resolve_admitted_record(@admitted.layouts, 0xBEEFu64, 1u32).found);
 
-    // Negative twin 2: unsorted records fail closed.
+    closures[0].realization.is_little_endian = false;
+    let wrong_target: |tl|::TargetLayoutAdmitResult = |tl|::admit_target_layouts(
+        0xCAFEu64,
+        0xCAFEu64,
+        target,
+        @closures[..],
+        2u64,
+        @records[..],
+        4u64,
+        @lifecycles[..],
+        1u64,
+        @mutable keys[..],
+        @mutable record_order[..],
+        @mutable lifecycle_order[..]
+    );
+    require_true(wrong_target.status == |tl|::TARGET_LAYOUT_ERR_STALE_APPLICATION);
+    closures[0].realization = target;
+    lifecycles[0].realization.pointer_alignment = 4u8;
+    let wrong_lifecycle: |tl|::TargetLayoutAdmitResult = |tl|::admit_target_layouts(
+        0xCAFEu64,
+        0xCAFEu64,
+        target,
+        @closures[..],
+        2u64,
+        @records[..],
+        4u64,
+        @lifecycles[..],
+        1u64,
+        @mutable keys[..],
+        @mutable record_order[..],
+        @mutable lifecycle_order[..]
+    );
+    require_true(wrong_lifecycle.status == |tl|::TARGET_LAYOUT_ERR_INVALID_LIFECYCLE);
+    lifecycles[0].realization = target;
+
+    // Resolve sparse IDs in unsorted input, but reject duplicates.
+    let first: |tl|::StructuralRecordLayout = records[0];
+    records[0] = records[3];
+    records[3] = first;
+    closures[0].application_id = 0u32;
+    let reordered: |tl|::TargetLayoutAdmitResult = |tl|::admit_target_layouts(
+        0xCAFEu64,
+        0xCAFEu64,
+        target,
+        @closures[..],
+        2u64,
+        @records[..],
+        4u64,
+        @lifecycles[..],
+        1u64,
+        @mutable keys[..],
+        @mutable record_order[..],
+        @mutable lifecycle_order[..]
+    );
+    require_true(reordered.status == |tl|::TARGET_LAYOUT_OK && |tl|::resolve_admitted_record(@reordered.layouts, 0xCAFEu64, 1u32).record.byte_size == 16u64);
     records[2].record_id = 1u32;
     let bad_sort: |tl|::TargetLayoutAdmitResult = |tl|::admit_target_layouts(
         0xCAFEu64,
@@ -122,15 +201,21 @@ public machine test_target_layouts_admit_and_lookup()
         @records[..],
         4u64,
         @lifecycles[..],
-        1u64
+        1u64,
+        @mutable keys[..],
+        @mutable record_order[..],
+        @mutable lifecycle_order[..]
     );
-    require_true(bad_sort.status == |tl|::TARGET_LAYOUT_ERR_UNSORTED_RECORDS);
+    require_true(bad_sort.status == |tl|::TARGET_LAYOUT_ERR_INVALID_RECORD);
 }
 
 public machine test_providers_admit_subset_reach_and_component()
     satisfies ExecutionInputsTests::run
     crashes? Trap
 {
+    mutable order: [u64; 2];
+    mutable historical_order: [u64; 2];
+    mutable candidate_keys: [u64; 2];
     mutable catalog: [|prov|::BoundaryCatalogRow; 2];
     catalog[0] = |prov|::BoundaryCatalogRow {
         boundary_id: 1u32,
@@ -147,11 +232,19 @@ public machine test_providers_admit_subset_reach_and_component()
 
     mutable candidates: [|prov|::CandidateBodyRow; 2];
     candidates[0] = |prov|::CandidateBodyRow {
+        boundary_id: 1u32,
+        provider_identity_digest: 100u64,
+        provider_declaration_digest: 200u64,
+        receiving_application_index: 1u32,
         candidate_id: 10u32,
         unconditional_termination: true,
         conservation_digest: 0xAAu64
     };
     candidates[1] = |prov|::CandidateBodyRow {
+        boundary_id: 4u32,
+        provider_identity_digest: 101u64,
+        provider_declaration_digest: 201u64,
+        receiving_application_index: 2u32,
         candidate_id: 20u32,
         unconditional_termination: false,
         conservation_digest: 0xBBu64
@@ -173,22 +266,86 @@ public machine test_providers_admit_subset_reach_and_component()
         receiving_application_index: 2u32
     };
 
+    let first: |prov|::ProviderInstallationSelection = selections[0];
+    selections[0] = selections[1];
+    selections[1] = first;
     // Positive: admit + dense/binary lookup + folded-constant closure.
-    let res: |prov|::ProviderAdmitResult = |prov|::admit_provider_selections(0x1234u64, @selections[..], 2u64, @catalog[..], 2u64, @candidates[..], 2u64);
+    let res: |prov|::ProviderAdmitResult = |prov|::admit_provider_selections(
+        0x1234u64,
+        @selections[..],
+        2u64,
+        @catalog[..],
+        2u64,
+        @candidates[..],
+        2u64,
+        @mutable order[..],
+        @mutable candidate_keys[..]
+    );
     require_true(res.status == |prov|::PROVIDER_OK);
     let p4: |prov|::ProviderLookupResult = |prov|::lookup_provider_entry(@res.admitted, 4u32);
     require_true(p4.found && p4.selection.candidate_id == 20u32);
 
-    let sub_res: |prov|::ProviderAdmitResult = |prov|::admit_provider_selections(0x1234u64, @selections[..], 1u64, @catalog[..], 2u64, @candidates[..], 2u64);
+    let sub_res: |prov|::ProviderAdmitResult = |prov|::admit_provider_selections(
+        0x1234u64,
+        @selections[..],
+        1u64,
+        @catalog[..],
+        2u64,
+        @candidates[..],
+        2u64,
+        @mutable historical_order[..],
+        @mutable candidate_keys[..]
+    );
     require_true(sub_res.status == |prov|::PROVIDER_OK);
     let folded: |prov|::ProviderAdmitResult = |prov|::admit_folded_constant_closure(@res.admitted, @sub_res.admitted, 7u32);
     require_true(folded.status == |prov|::PROVIDER_OK && folded.admitted.has_folded_constant_target);
 
+    let historical_only: |prov|::ProviderAdmitResult = |prov|::admit_folded_constant_closure(@sub_res.admitted, @res.admitted, 7u32);
+    require_true(historical_only.status == |prov|::PROVIDER_OK && historical_only.admitted.selection_count == 1u64);
+    require_true(|prov|::admit_folded_constant_closure(@folded.admitted, @sub_res.admitted, 8u32).status == |prov|::PROVIDER_ERR_FOLDED_CONSTANT_MISMATCH);
+
     // Negative twin 1: weakened termination fails closed.
     candidates[0].unconditional_termination = false;
-    let weak: |prov|::ProviderAdmitResult = |prov|::admit_provider_selections(0x1234u64, @selections[..], 2u64, @catalog[..], 2u64, @candidates[..], 2u64);
+    let weak: |prov|::ProviderAdmitResult = |prov|::admit_provider_selections(
+        0x1234u64,
+        @selections[..],
+        2u64,
+        @catalog[..],
+        2u64,
+        @candidates[..],
+        2u64,
+        @mutable order[..],
+        @mutable candidate_keys[..]
+    );
     require_true(weak.status == |prov|::PROVIDER_ERR_WEAKENED_TERMINATION);
 
+    candidates[0].unconditional_termination = true;
+    candidates[1] = candidates[0];
+    let ambiguous: |prov|::ProviderAdmitResult = |prov|::admit_provider_selections(
+        0x1234u64,
+        @selections[1u64..],
+        1u64,
+        @catalog[..],
+        2u64,
+        @candidates[..],
+        2u64,
+        @mutable order[..],
+        @mutable candidate_keys[..]
+    );
+    require_true(ambiguous.status == |prov|::PROVIDER_ERR_MISSING_CANDIDATE);
+    selections[0] = selections[1];
+    let duplicate: |prov|::ProviderAdmitResult = |prov|::admit_provider_selections(
+        0x1234u64,
+        @selections[..],
+        2u64,
+        @catalog[..],
+        2u64,
+        @candidates[..],
+        1u64,
+        @mutable order[..],
+        @mutable candidate_keys[..]
+    );
+    require_true(duplicate.status == |prov|::PROVIDER_ERR_DUPLICATE_BOUNDARY);
     // Negative twin 2: dependency reach ceiling & Unsafe opt-in fail closed.
     mutable edges: [|prov|::DependencyReachEdge; 1];
     edges[0] = |prov|::DependencyReachEdge {
@@ -240,19 +397,32 @@ public machine test_entry_memory_admit_and_refusals()
     let row: |em|::EntryBorrowRow = |em|::EntryBorrowRow {
         entry_machine_id: 7u32,
         borrow_kind: |em|::BORROW_KIND_SHARED,
+        little_endian: true,
+        matching_plans: 1u64,
+        schema_alignment: 8u64,
+        plain_record: true,
+        no_code_cleanup: true,
+        has_declaration_predicates: false,
         has_qualifications: false,
         is_linear: false,
         base_modulus: 8u64,
         base_offset: 0u64,
         byte_extent: 8u64
     };
+    mutable ids: [u64; 2];
     mutable fields: [|em|::EntryScalarFieldSpec; 2];
     fields[0] = |em|::EntryScalarFieldSpec {
         byte_offset: 0u64,
         byte_width: 1u64,
-        scalar_kind: |em|::SCALAR_KIND_BOOL8,
-        min_value: 0i64,
-        max_value: 1i64,
+        field_id: 1u64,
+        logical_width: 1u64,
+        stored_kind: |em|::BOOL_BITS,
+        logical_kind: |em|::BOOL_BITS,
+        erased: false,
+        has_qualifications: false,
+        negative_max: 0i128,
+        min_value: 0i128,
+        max_value: 1u128,
         is_writable: false,
         requires_evidence: false,
         in_schema_requires: false
@@ -260,42 +430,50 @@ public machine test_entry_memory_admit_and_refusals()
     fields[1] = |em|::EntryScalarFieldSpec {
         byte_offset: 4u64,
         byte_width: 4u64,
-        scalar_kind: |em|::SCALAR_KIND_U32_LE,
-        min_value: 1i64,
-        max_value: 100i64,
+        field_id: 2u64,
+        logical_width: 4u64,
+        stored_kind: |em|::UNSIGNED_INTEGER,
+        logical_kind: |em|::UNSIGNED_INTEGER,
+        erased: false,
+        has_qualifications: false,
+        negative_max: 0i128,
+        min_value: 1i128,
+        max_value: 100u128,
         is_writable: false,
         requires_evidence: true,
         in_schema_requires: false
     };
 
+    mutable coverage: [u64; 1];
     mutable bytes: [u8; 8];
     bytes[0] = 1u8;
     bytes[4] = 42u8;
 
     // Positive: canonical bool, in-range u32, zeroed padding bytes [1..4].
-    let ok: |em|::EntryRamCheckResult = |em|::admit_private_entry_ram(7u32, @row, @fields[..], 2u64, @bytes[..], 8u64);
+    let ok: |em|::EntryRamCheckResult = |em|::admit_private_entry_ram(7u32, @row, @fields[..], 2u64, @bytes[..], 8u64, @mutable coverage[..], @mutable ids[..]);
     require_true(ok.status == |em|::ENTRY_RAM_OK && ok.decoded_field_count == 2u64 && ok.covered_byte_count == 5u64);
 
     // Negative twin 1: non-zero padding byte fails closed.
     bytes[2] = 0xFFu8;
-    require_true(|em|::admit_private_entry_ram(7u32, @row, @fields[..], 2u64, @bytes[..], 8u64).status == |em|::ENTRY_RAM_ERR_NONZERO_PADDING);
+    require_true(|em|::admit_private_entry_ram(7u32, @row, @fields[..], 2u64, @bytes[..], 8u64, @mutable coverage[..], @mutable ids[..]).status == |em|::ENTRY_RAM_ERR_NONZERO_PADDING);
     bytes[2] = 0u8;
 
     // Negative twin 2: non-canonical boolean byte fails closed.
     bytes[0] = 2u8;
-    require_true(|em|::admit_private_entry_ram(7u32, @row, @fields[..], 2u64, @bytes[..], 8u64).status == |em|::ENTRY_RAM_ERR_INVALID_BOOL_BYTE);
+    require_true(|em|::admit_private_entry_ram(7u32, @row, @fields[..], 2u64, @bytes[..], 8u64, @mutable coverage[..], @mutable ids[..]).status == |em|::ENTRY_RAM_ERR_INVALID_BOOL_BYTE);
     bytes[0] = 1u8;
 
     // Negative twin 3: writable field with evidence obligation fails closed.
     fields[1].is_writable = true;
-    require_true(|em|::admit_private_entry_ram(7u32, @row, @fields[..], 2u64, @bytes[..], 8u64).status == |em|::ENTRY_RAM_ERR_WRITABLE_EVIDENCE_FIELD);
+    require_true(|em|::admit_private_entry_ram(7u32, @row, @fields[..], 2u64, @bytes[..], 8u64, @mutable coverage[..], @mutable ids[..]).status == |em|::ENTRY_RAM_ERR_WRITABLE_EVIDENCE_FIELD);
 }
 
 public machine test_scalar_applications_and_inherited_baseline()
     satisfies ExecutionInputsTests::run
     crashes? Trap
 {
-    mutable table: |sa|::ScalarObservationTable = |sa|::init_observation_table(|sa|::SCOPE_INVOCATION, 3u64);
+    mutable slots: [|sa|::ScalarObservationSlot; 3];
+    mutable table: |sa|::ScalarObservationTable = |sa|::init_observation_table(|sa|::SCOPE_SOURCE_ROOTS, @mutable slots[..]);
     require_true(|sa|::seed_inherited_observation(@mutable table, 1u32, 10i64) == |sa|::SCALAR_APP_OK);
     // Re-executing inherited slot with same value succeeds.
     require_true(|sa|::record_scalar_observation(@mutable table, 1u32, 10i64) == |sa|::SCALAR_APP_OK);
@@ -306,10 +484,10 @@ public machine test_scalar_applications_and_inherited_baseline()
 
     mutable ranges: [|sa|::ScalarRangeCondition; 1];
     ranges[0] = |sa|::ScalarRangeCondition {
+        subject: |sa|::Subject::Module,
         application_id: 2u32,
         min_value: 0i64,
-        max_value: 30i64,
-        already_completed: false
+        max_value: 30i64
     };
     require_true(|sa|::discharge_range_conditions(@table, @ranges[..], 1u64) == |sa|::SCALAR_APP_OK);
 
@@ -319,14 +497,123 @@ public machine test_scalar_applications_and_inherited_baseline()
 
     mutable preds: [|sa|::ScalarPredicateCondition; 1];
     preds[0] = |sa|::ScalarPredicateCondition {
+        subject: |sa|::Subject::Module,
         left_application_id: 1u32,
         right_application_id: 2u32,
-        require_equal: false,
-        already_completed: false
+        require_equal: false
     };
     require_true(|sa|::discharge_predicate_conditions(@table, @preds[..], 1u64) == |sa|::SCALAR_APP_OK);
 
     // Negative twin: missing observation fails closed.
     preds[0].right_application_id = 3u32;
     require_true(|sa|::discharge_predicate_conditions(@table, @preds[..], 1u64) == |sa|::SCALAR_APP_ERR_MISSING_OBSERVATION);
+}
+
+public machine abi_storage_requires_exact_extent_roster()
+    satisfies ExecutionInputsTests::run
+    crashes? Trap
+{
+    mutable key: |abi|::Declaration = |abi|::Declaration {
+        marker: 1u16,
+        target_length: 1u64,
+        signature: 42u64,
+        requirement: 5u32,
+        application: 4u32,
+        ..
+    };
+    key.target [0] = 97u8;
+    let applications: [u64; 1] = [65u64];
+    let demand: |abi|::Demand = |abi|::Demand {
+        status: |abi|::OK,
+        declaration: key,
+        applications: @applications[..]
+    };
+    mutable slots: [|sa|::ScalarObservationSlot; 65];
+    mutable table: |sa|::ScalarObservationTable = |sa|::abi_observations(@demand, @mutable slots[..]);
+    let ranges: [|sa|::ScalarRangeCondition; 0] = [];
+    let predicates: [|sa|::ScalarPredicateCondition; 0] = [];
+    let requested: [u64; 1] = [65u64];
+    let debts: [|sa|::Completion; 1] = [|sa|::Completion { subject: |sa|::Subject::Application { id: 65u64 }, application: 65u64 }];
+    require_true(|sa|::finish_abi_storage(@table, @demand, key, @requested[..], @debts[..], @ranges[..], @predicates[..]) == |sa|::SCALAR_APP_ERR_MISSING_OBSERVATION);
+    require_true(|sa|::record_scalar_observation(@mutable table, 65u32, 8i64) == |sa|::SCALAR_APP_OK);
+    require_true(|sa|::record_scalar_observation(@mutable table, 65u32, 8i64) == |sa|::SCALAR_APP_ERR_DUPLICATE);
+    require_true(|sa|::finish_abi_storage(@table, @demand, key, @requested[..], @debts[..], @ranges[..], @predicates[..]) == |sa|::SCALAR_APP_OK);
+    require_true(!|abi|::admits_request(@demand, key, @requested[..0u64]));
+    let false_debt: [|sa|::ScalarRangeCondition; 1] = [|sa|::ScalarRangeCondition { subject: |sa|::Subject::Module, application_id: 65u32, min_value: 0i64, max_value: 7i64 }];
+    require_true(|sa|::finish_abi_storage(@table, @demand, key, @requested[..], @debts[..], @false_debt[..], @predicates[..]) == |sa|::SCALAR_APP_ERR_RANGE_VIOLATION);
+    key.requirement = 9u32;
+    require_true(|sa|::finish_abi_storage(@table, @demand, key, @requested[..], @debts[..], @ranges[..], @predicates[..]) == |sa|::SCALAR_APP_ERR_SCOPE);
+    key.requirement = 5u32;
+    key.fingerprint[31] = 1u8;
+    require_true(!|abi|::admits_request(@demand, key, @requested[..]));
+    key.fingerprint[31] = 0u8;
+    key.target [0] = 98u8;
+    require_true(!|abi|::admits_request(@demand, key, @requested[..]));
+}
+
+public machine private_entry_ram_crosses_coverage_words()
+    satisfies ExecutionInputsTests::run
+    crashes? Trap
+{
+    mutable row: |em|::EntryBorrowRow = |em|::EntryBorrowRow {
+        entry_machine_id: 1u32,
+        borrow_kind: |em|::BORROW_KIND_SHARED,
+        little_endian: true,
+        matching_plans: 1u64,
+        schema_alignment: 4u64,
+        plain_record: true,
+        no_code_cleanup: true,
+        base_modulus: 4u64,
+        byte_extent: 260u64,
+        ..
+    };
+    mutable ids: [u64; 2];
+    mutable fields: [|em|::EntryScalarFieldSpec; 2];
+    fields[0] = |em|::EntryScalarFieldSpec {
+        byte_offset: 256u64,
+        byte_width: 4u64,
+        field_id: 2u64,
+        logical_width: 4u64,
+        stored_kind: |em|::UNSIGNED_INTEGER,
+        logical_kind: |em|::UNSIGNED_INTEGER,
+        erased: false,
+        has_qualifications: false,
+        negative_max: 0i128,
+        min_value: 1i128,
+        max_value: 10u128,
+        ..
+    };
+    fields[1] = fields[0];
+    fields[1].field_id = 3u64;
+    mutable bytes: [u8; 260];
+    bytes[256] = 4u8;
+    mutable words: [u64; 5];
+    require_true(|em|::admit_private_entry_ram(1u32, @row, @fields[..], 1u64, @bytes[..], 260u64, @mutable words[..], @mutable ids[..]).status == |em|::ENTRY_RAM_OK);
+    require_true(|em|::admit_private_entry_ram(1u32, @row, @fields[..], 2u64, @bytes[..], 260u64, @mutable words[..], @mutable ids[..]).status == |em|::ENTRY_RAM_ERR_FIELD_OVERLAP);
+    row.little_endian = false;
+    require_true(|em|::admit_private_entry_ram(1u32, @row, @fields[..], 1u64, @bytes[..], 260u64, @mutable words[..], @mutable ids[..]).status == |em|::ENTRY_RAM_ERR_INVALID_BORROW_ROW);
+}
+
+public machine selected_scalar_debts()
+    satisfies ExecutionInputsTests::run
+    crashes? Trap
+{
+    mutable slots: [|sa|::ScalarObservationSlot; 2];
+    mutable table: |sa|::ScalarObservationTable = |sa|::init_observation_table(|sa|::SCOPE_INVOCATION, @mutable slots[..]);
+    require_true(|sa|::seed_inherited_observation(@mutable table, 1u32, 2i64) == |sa|::SCALAR_APP_ERR_SCOPE);
+    let requested: [u64; 1] = [1u64];
+    let ranges: [|sa|::ScalarRangeCondition; 0] = [];
+    let predicates: [|sa|::ScalarPredicateCondition; 0] = [];
+    mutable membership: [|sa|::DeclarationMembership; 1];
+    let debts: [|sa|::Completion; 1] = [|sa|::Completion { subject: |sa|::Subject::Declaration { slot: 0u64, address_model: false }, application: 2u64 }];
+    require_true(|sa|::finish_scope(@table, |sa|::SCOPE_INVOCATION, @requested[..], true, @membership[..], @debts[..], @ranges[..], @predicates[..]) == |sa|::SCALAR_APP_OK);
+    membership[0].
+
+    machine = true;
+
+    require_true(|sa|::finish_scope(@table, |sa|::SCOPE_INVOCATION, @requested[..], true, @membership[..], @debts[..], @ranges[..], @predicates[..]) == |sa|::SCALAR_APP_ERR_MISSING_OBSERVATION);
+    require_true(|sa|::record_scalar_observation(@mutable table, 2u32, 9i64) == |sa|::SCALAR_APP_OK);
+    require_true(|sa|::finish_scope(@table, |sa|::SCOPE_INVOCATION, @requested[..], true, @membership[..], @debts[..], @ranges[..], @predicates[..]) == |sa|::SCALAR_APP_OK);
+    let unselected: [|sa|::Completion; 1] = [|sa|::Completion { subject: |sa|::Subject::Application { id: 2u64 }, application: 2u64 }];
+    require_true(|sa|::finish_scope(@table, |sa|::SCOPE_INVOCATION, @requested[..], true, @membership[..], @unselected[..], @ranges[..], @predicates[..]) == |sa|::SCALAR_APP_ERR_SCOPE);
 }

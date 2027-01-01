@@ -1,0 +1,90 @@
+// The layout owner supplies one target's borrowed storage graph. Bind the
+// resulting canonical extents to the declaration in this artifact.
+
+public data Declaration [copy] {
+    marker: u16;
+    fingerprint: [u8; 32];
+    target: [u8; 64];
+    target_length: u64;
+    signature: u64;
+    requirement: u32;
+    application: u32;
+}
+
+public data Demand<'scope> {
+    declaration: Declaration;
+    status: u8;
+    applications: @'scope [u64];
+}
+
+public const OK: u8 = 0u8;
+public const INVALID_BINDING: u8 = 11u8;
+public const UNKNOWN_APPLICATION: u8 = 12u8;
+
+public machine matches(
+    left: Declaration,
+    right: Declaration
+) -> bool8 {
+    left.marker != 0u16 && left.marker == right.marker && equal_bytes(@left.fingerprint[..], @right.fingerprint[..], 32u64) && left.target_length > 0u64
+        && left.target_length == right.target_length && equal_bytes(@left.target [..], @right.target [..], left.target_length) && left.signature != 0u64
+        && left.signature == right.signature && left.requirement == right.requirement && left.application == right.application
+}
+
+public machine valid_roster(
+    applications: @[u64],
+    count: u64,
+    declared: u64,
+    index: u64
+) -> bool8
+    requires index <= count && count <= applications.length
+    terminates by count - index
+{
+    transition {
+        index == count -> true,
+        applications[index] == 0u64 || applications[index] > declared -> false,
+        index > 0u64 && applications[index - 1u64] >= applications[index] -> false,
+        _ -> valid_roster(applications, count, declared, index + 1u64)
+    }
+}
+
+public machine admits_request(
+    demand: @Demand,
+    selected: Declaration,
+    requested: @[u64]
+) -> bool8 {
+    demand.status == OK && matches(demand.declaration, selected) && demand.applications.length == requested.length && same_roster(
+        demand.applications,
+        requested,
+        0u64
+    )
+}
+
+machine same_roster(
+    canonical: @[u64],
+    requested: @[u64],
+    index: u64
+) -> bool8
+    requires index <= requested.length
+    terminates by requested.length - index
+{
+    transition {
+        index == requested.length -> true,
+        index >= canonical.length || canonical[index] != requested[index] -> false,
+        _ -> same_roster(canonical, requested, index + 1u64)
+    }
+}
+
+machine equal_bytes(
+    left: @[u8],
+    right: @[u8],
+    count: u64
+) -> bool8
+    terminates by count
+{
+    transition {
+        count == 0u64 -> true,
+        count > left.length || count > right.length -> false,
+        left[count - 1u64] != right[count - 1u64] -> false,
+        _ -> equal_bytes(left, right, count - 1u64)
+    }
+}

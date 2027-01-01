@@ -252,6 +252,7 @@ public machine test_domain_memberships_predicates_and_byte_masks()
             );
             |support|::require_true(ok_result.status == |codec|::CODEC_OK && ok_result.domain_count == 1u64 && ok_result.next == total_length);
             |support|::require_true(rows[0u64].has_required_memberships && rows[0u64].required_membership_count == 3u64);
+            |support|::require_true(rows[0].required_memberships_start +| 8u64 == second_membership_offset);
             |support|::require_true(rows[0u64].complete_predicate_theory && rows[0u64].has_predicate);
             |support|::require_true(rows[0u64].byte_predicate_mask == |domain_catalog|::BYTE_PREDICATE_NO_NUL);
 
@@ -617,6 +618,8 @@ public machine test_domain_access_policy_and_observations()
             |support|::require_true(ok_result.status == |codec|::CODEC_OK && ok_result.domain_count == 1u64 && ok_result.next == total_length);
             |support|::require_true(rows[0u64].has_access_policy && rows[0u64].id == 7u64 && rows[0u64].carrier == 700u64);
             |support|::require_true(rows[0u64].access_policy_consumer_row_count == 2u64 && rows[0u64].access_policy_has_auto_cleanup);
+            |support|::require_true(rows[0].caller_kind_mismatch && !rows[0].caller_has_absent_identity && rows[0].greatest_caller_identity == 15u32);
+            |support|::require_true(rows[0].access_policy_start > rows[0].start && rows[0].access_policy_start < rows[0].access_policy_end && rows[0].access_policy_end == rows[0].end);
 
             // Negative mutations on Marker 328 consumers and auto_cleanup fields.
             buffer[consumer_caller_request_offset] = 2u8;

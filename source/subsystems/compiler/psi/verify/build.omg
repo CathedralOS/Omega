@@ -45,6 +45,7 @@ machine build(
     let vm_services: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
     let system_dep: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     _ = |dependency|::add(builder, system_dep, @vm_services[..]);
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../artifact/wire/codecs/packed" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation/wire" }));
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../artifact/codec" }), @vm_services[..]);
@@ -72,6 +73,9 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "stages/ownership_and_sync" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "stages/descriptors_calls_and_scalars" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "stages/content_proofs_and_admission" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/structural/declarations/structural_qualifications" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/storage/activation/calling_storage" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../execution-inputs" }));
     _ = builder.tests.group::<|verify_test|::PsiVerifyTests::run, |verify_test|::with_verify_test_buffers>();
     _ = builder.tests.group::<|semantic_and_debug_test|::SemanticAndDebugVerifyTests::run>();
     // End-to-end 2,050-machine and 1,030-machine directory publication exceeds
