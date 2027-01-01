@@ -728,6 +728,8 @@ pub(crate) fn validate_structural_foundation(
         analyses,
     )
     .map_err(CodecError::MalformedStructuralFoundation)?;
+    terminal_semantics::secret_flow::validate_module_admission(module)
+        .map_err(|violation| CodecError::MalformedStructuralFoundation(violation.detail))?;
     Ok(())
 }
 

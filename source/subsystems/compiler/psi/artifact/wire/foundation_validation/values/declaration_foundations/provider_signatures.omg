@@ -134,9 +134,13 @@ machine result(
                 tag == |tags|::CALL_RESULT_SCALAR -> {
                     let scalar_type_read: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable first, required);
                     let quals: |wire|::ReadU64Result = |wire|::read_u64(@mutable first, required);
+                    let secrecy: |wire|::ReadU8Result = |wire|::read_u8(@mutable first, required);
                     let decode_value_declaration_result: |contracts|::ScalarDeclaration = |contracts|::decode_value_declaration(@mutable second, actual);
-                    scalar_type_read.status == |codec|::CODEC_OK && quals.status == |codec|::CODEC_OK && decode_value_declaration_result.status == |codec|::CODEC_OK
-                        && same_type(scalar_type_read.value, decode_value_declaration_result.scalar_type) && quals.value == decode_value_declaration_result.qualifications
+                    scalar_type_read.status == |codec|::CODEC_OK && quals.status == |codec|::CODEC_OK && secrecy.status == |codec|::CODEC_OK && secrecy.value < 2u8
+                        && decode_value_declaration_result.status == |codec|::CODEC_OK && same_type(
+                        scalar_type_read.value,
+                        decode_value_declaration_result.scalar_type
+                    ) && quals.value == decode_value_declaration_result.qualifications && secrecy.value == decode_value_declaration_result.secrecy
                 },
                 tag == |tags|::CALL_RESULT_STRUCTURAL -> {
                     let place: |wire|::ReadU64Result = |wire|::read_id(@mutable second, actual);

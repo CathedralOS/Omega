@@ -848,6 +848,43 @@ public machine read_boundary_machine_row(
     outcome
 }
 
+machine skip_boundary_secret_parameters(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    scalar_parameter_count: u64
+) -> u8 {
+    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 4u64);
+    transition count.status != |codec|::CODEC_OK {
+        true -> count.status,
+        false -> skip_loop(reader, bytes, scalar_parameter_count, count.value, false, 0u32)
+    }
+
+    machine skip_loop(
+        reader: @mutable |wire|::WireReader,
+        bytes: @[u8],
+        scalar_parameter_count: u64,
+        remaining: u64,
+        has_previous: bool8,
+        previous: u32
+    ) -> u8
+        terminates by remaining
+    {
+        let outcome: u8 = match remaining == 0u64 {
+            true -> |codec|::CODEC_OK,
+            false -> {
+                let item: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+                match {
+                    item.status != |codec|::CODEC_OK -> item.status,
+                    has_previous && item.value <= previous -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                    item.value as u64 >= scalar_parameter_count -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                    _ -> skip_loop(reader, bytes, scalar_parameter_count, remaining - 1u64, true, item.value)
+                }
+            }
+        };
+        outcome
+    }
+}
+
 machine read_boundary_machine_signature_and_contracts(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
@@ -868,8 +905,12 @@ machine read_boundary_machine_signature_and_contracts(
                         true -> scalar_parameter_count.status,
                         false -> {
                             let scalar_parameters_status: u8 = |boundary_machines|::skip_scalar_types(reader, bytes, scalar_parameter_count.value);
-                            match scalar_parameters_status != |codec|::CODEC_OK {
-                                true -> scalar_parameters_status,
+                            let secret_params_status: u8 = match scalar_parameters_status == |codec|::CODEC_OK {
+                                true -> skip_boundary_secret_parameters(reader, bytes, scalar_parameter_count.value),
+                                false -> scalar_parameters_status
+                            };
+                            match secret_params_status != |codec|::CODEC_OK {
+                                true -> secret_params_status,
                                 false -> {
                                     row.crash_routes_start = reader.offset;
                                     let route_list: |wire|::ReadU64Result = |routes|::read(reader, bytes);

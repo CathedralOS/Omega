@@ -377,6 +377,10 @@ operation_wire! {
         155 => IntegerBitOp { operation: wire_fields::ScalarBitOp, operand: Id },
         156 => PackedIntegerTernary { operation: wire_fields::PackedIntegerTernary, a: Argument, b: Argument, c: Argument },
         159 => CpuSupports { feature: CpuFeatureField },
+        161 => ScalarSelect { condition: Id, when_true: Id, when_false: Id },
+        162 => ScalarClassify { value: Id },
+        163 => ScalarDeclassify { value: Id, service: OptionalId },
+        164 => ReclassifyStorage { source: Argument },
     }
     encode(writer) {
         OperationKind::Call {
@@ -517,14 +521,6 @@ operation_wire! {
         OperationKind::AtomicAccess { place, path, event, resident_obligation } => {
             atomic_operations::encode_atomic_access(writer, *place, path, *event, *resident_obligation)?
         },
-        OperationKind::ScalarSelect { .. }
-        | OperationKind::ScalarClassify { .. }
-        | OperationKind::ScalarDeclassify { .. }
-        | OperationKind::ReclassifyStorage { .. } => {
-            return Err(CodecError::MalformedStructuralFoundation(
-                "classified secret operation wire serialization is not yet supported",
-            ))
-        },
     }
     decode(reader) {
         33 => call_operations::decode_direct_call(reader)?,
@@ -584,15 +580,16 @@ fn write_operation_fields(
         suspension_crossing,
     } = header;
     columns.widths.put(writer, Family::Operation, id.get());
-    let tag = match &result {
-        ResultFields::Unit => 0,
-        ResultFields::Scalar(_) => 1,
-        ResultFields::Structural(_) => 2,
+    let (tag, secret_result) = match &result {
+        ResultFields::Unit => (0, false),
+        ResultFields::Scalar(value) => (1, value.secrecy.is_secret()),
+        ResultFields::Structural(_) => (2, false),
     };
     writer.u8(tag
         | (u8::from(static_reach_binding.is_some()) << 2)
         | (u8::from(required_contract.is_some()) << 3)
-        | (u8::from(suspension_crossing.is_some()) << 4));
+        | (u8::from(suspension_crossing.is_some()) << 4)
+        | (u8::from(secret_result) << 5));
     if let Some(binding) = static_reach_binding {
         put(writer, u64::from(binding));
     }
@@ -605,11 +602,6 @@ fn write_operation_fields(
     match result {
         ResultFields::Unit => Ok(()),
         ResultFields::Scalar(value) => {
-            if value.secrecy.is_secret() {
-                return Err(CodecError::MalformedStructuralFoundation(
-                    "classified secret scalar wire serialization is not yet supported",
-                ));
-            }
             columns.widths.put(writer, Family::Value, value.id.get());
             crate::scalar_wire::encode_scalar_type(writer, value.scalar_type)?;
             columns
@@ -645,7 +637,7 @@ fn read_operation_fields(
     )?)
     .ok_or(CodecError::ZeroIdentity("operation"))?;
     let flags = reader.u8()?;
-    if flags >= 32 || flags & 3 == 3 {
+    if flags >= 64 || flags & 3 == 3 || (flags & 3 != 1 && flags & 32 != 0) {
         return Err(CodecError::InvalidTag("OperationFlags", flags));
     }
     let static_reach_binding = if flags & 4 != 0 {
@@ -692,7 +684,11 @@ fn read_operation_fields(
                     .widths
                     .read(reader, &mut columns.observed, Family::Qualification)?,
             ),
-            secrecy: semantic_vocabulary::ScalarSecrecy::Public,
+            secrecy: if flags & 32 != 0 {
+                semantic_vocabulary::ScalarSecrecy::Secret
+            } else {
+                semantic_vocabulary::ScalarSecrecy::Public
+            },
         }),
         2 => ResultFields::Structural(std::borrow::Cow::Owned(columns.projections.read(
             reader,

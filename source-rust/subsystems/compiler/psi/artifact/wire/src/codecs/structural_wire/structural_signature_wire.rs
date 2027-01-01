@@ -41,20 +41,26 @@ pub(crate) mod reference_outputs;
 
 type ReferenceOutputs = List<reference_outputs::ReferenceOutput>;
 
-struct RejectSecretParameters;
+struct ScalarSecretParameters;
 
-impl Field<Vec<u32>> for RejectSecretParameters {
-    fn write(_writer: &mut Writer, value: &Vec<u32>) -> Result<(), CodecError> {
-        if !value.is_empty() {
+impl Field<Vec<u32>> for ScalarSecretParameters {
+    fn write(writer: &mut Writer, value: &Vec<u32>) -> Result<(), CodecError> {
+        if !value.windows(2).all(|pair| pair[0] < pair[1]) {
             return Err(CodecError::MalformedStructuralFoundation(
-                "boundary secret scalar parameter wire serialization is not yet supported",
+                "boundary secret scalar parameter indices must be strictly increasing",
             ));
         }
-        Ok(())
+        List::<U32>::write(writer, value)
     }
 
-    fn read(_reader: &mut Reader<'_>) -> Result<Vec<u32>, CodecError> {
-        Ok(Vec::new())
+    fn read(reader: &mut Reader<'_>) -> Result<Vec<u32>, CodecError> {
+        let indices: Vec<u32> = List::<U32>::read(reader)?;
+        if !indices.windows(2).all(|pair| pair[0] < pair[1]) {
+            return Err(CodecError::MalformedStructuralFoundation(
+                "boundary secret scalar parameter indices must be strictly increasing",
+            ));
+        }
+        Ok(indices)
     }
 }
 
@@ -72,7 +78,7 @@ wire_record! {
         attachment: OptionalId,
         parameter_order: List<ParameterKind>,
         scalar_parameters: List<Scalar>,
-        scalar_secret_parameters: RejectSecretParameters,
+        scalar_secret_parameters: ScalarSecretParameters,
         crash_routes: CrashRoutes,
         structural_parameters: List<StructuralParameter>,
         result: CallResult,

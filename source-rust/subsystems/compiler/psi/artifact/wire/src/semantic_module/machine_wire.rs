@@ -583,23 +583,30 @@ pub(crate) fn encode_declaration(
     writer: &mut Writer,
     declaration: ValueDeclaration,
 ) -> Result<(), CodecError> {
-    if declaration.secrecy.is_secret() {
-        return Err(CodecError::MalformedStructuralFoundation(
-            "classified secret scalar wire serialization is not yet supported",
-        ));
-    }
     writer.id(declaration.id);
     encode_scalar_type(writer, declaration.scalar_type)?;
     writer.u64(declaration.qualifications.get());
+    writer.u8(match declaration.secrecy {
+        semantic_vocabulary::ScalarSecrecy::Public => 0,
+        semantic_vocabulary::ScalarSecrecy::Secret => 1,
+    });
     Ok(())
 }
 
 pub(crate) fn decode_declaration(reader: &mut Reader<'_>) -> Result<ValueDeclaration, CodecError> {
+    let id = reader.id("ValueId")?;
+    let scalar_type = decode_scalar_type(reader)?;
+    let qualifications = semantic_vocabulary::ScalarQualificationSetId::new(reader.u64()?);
+    let secrecy = match reader.u8()? {
+        0 => semantic_vocabulary::ScalarSecrecy::Public,
+        1 => semantic_vocabulary::ScalarSecrecy::Secret,
+        tag => return Err(CodecError::InvalidTag("ScalarSecrecy", tag)),
+    };
     Ok(ValueDeclaration {
-        id: reader.id("ValueId")?,
-        scalar_type: decode_scalar_type(reader)?,
-        qualifications: semantic_vocabulary::ScalarQualificationSetId::new(reader.u64()?),
-        secrecy: semantic_vocabulary::ScalarSecrecy::Public,
+        id,
+        scalar_type,
+        qualifications,
+        secrecy,
     })
 }
 

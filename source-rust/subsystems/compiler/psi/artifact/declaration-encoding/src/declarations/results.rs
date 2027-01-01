@@ -181,20 +181,27 @@ wire_record! {
 pub struct QualifiedScalar;
 impl Field<QualifiedScalarType> for QualifiedScalar {
     fn write(writer: &mut Writer, value: &QualifiedScalarType) -> Result<(), CodecError> {
-        if value.secrecy.is_secret() {
-            return Err(CodecError::MalformedStructuralFoundation(
-                "classified secret scalar wire serialization is not yet supported",
-            ));
-        }
         Scalar::write(writer, &value.scalar_type)?;
-        QualificationSet::write(writer, &value.qualifications)
+        QualificationSet::write(writer, &value.qualifications)?;
+        writer.u8(match value.secrecy {
+            semantic_vocabulary::ScalarSecrecy::Public => 0,
+            semantic_vocabulary::ScalarSecrecy::Secret => 1,
+        });
+        Ok(())
     }
 
     fn read(reader: &mut Reader<'_>) -> Result<QualifiedScalarType, CodecError> {
+        let scalar_type = Scalar::read(reader)?;
+        let qualifications = QualificationSet::read(reader)?;
+        let secrecy = match reader.u8()? {
+            0 => semantic_vocabulary::ScalarSecrecy::Public,
+            1 => semantic_vocabulary::ScalarSecrecy::Secret,
+            tag => return Err(CodecError::InvalidTag("ScalarSecrecy", tag)),
+        };
         Ok(QualifiedScalarType {
-            scalar_type: Scalar::read(reader)?,
-            qualifications: QualificationSet::read(reader)?,
-            secrecy: semantic_vocabulary::ScalarSecrecy::Public,
+            scalar_type,
+            qualifications,
+            secrecy,
         })
     }
 }

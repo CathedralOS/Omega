@@ -1690,6 +1690,73 @@ machine write_extended_op_kind(
             |term_w|::write_cpu_feature_debug(cursor, output_bytes, reader, bytes);
             |format_primitives|::write_slice(cursor, output_bytes, " }");
         },
+        161u8 -> {
+            let cond: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            let when_true: |wire|::ReadU64Result = match cond.status == |codec|::CODEC_OK {
+                true -> |wire|::read_id(reader, bytes),
+                false -> |wire|::ReadU64Result { status: cond.status, value: 0u64 }
+            };
+            let when_false: |wire|::ReadU64Result = match when_true.status == |codec|::CODEC_OK {
+                true -> |wire|::read_id(reader, bytes),
+                false -> |wire|::ReadU64Result { status: when_true.status, value: 0u64 }
+            };
+            match when_false.status == |codec|::CODEC_OK {
+                true -> {
+                    |format_primitives|::write_slice(cursor, output_bytes, "ScalarSelect { condition: ValueId(");
+                    |format_primitives|::write_u64(cursor, output_bytes, cond.value);
+                    |format_primitives|::write_slice(cursor, output_bytes, "), when_true: ValueId(");
+                    |format_primitives|::write_u64(cursor, output_bytes, when_true.value);
+                    |format_primitives|::write_slice(cursor, output_bytes, "), when_false: ValueId(");
+                    |format_primitives|::write_u64(cursor, output_bytes, when_false.value);
+                    |format_primitives|::write_slice(cursor, output_bytes, ") }");
+                },
+                false -> {
+                    cursor.ok = false;
+                }
+            };
+        },
+        162u8 -> {
+            let value: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            match value.status == |codec|::CODEC_OK {
+                true -> {
+                    |format_primitives|::write_slice(cursor, output_bytes, "ScalarClassify { value: ValueId(");
+                    |format_primitives|::write_u64(cursor, output_bytes, value.value);
+                    |format_primitives|::write_slice(cursor, output_bytes, ") }");
+                },
+                false -> {
+                    cursor.ok = false;
+                }
+            };
+        },
+        163u8 -> {
+            let value: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            let service: |wire|::ReadOptIdResult = match value.status == |codec|::CODEC_OK {
+                true -> |wire|::read_optional_id(reader, bytes),
+                false -> |wire|::ReadOptIdResult { status: value.status, present: false, value: 0u64 }
+            };
+            match service.status == |codec|::CODEC_OK {
+                true -> {
+                    |format_primitives|::write_slice(cursor, output_bytes, "ScalarDeclassify { value: ValueId(");
+                    |format_primitives|::write_u64(cursor, output_bytes, value.value);
+                    match service.present {
+                        true -> {
+                            |format_primitives|::write_slice(cursor, output_bytes, "), service: Some(ServiceId(");
+                            |format_primitives|::write_u64(cursor, output_bytes, service.value);
+                            |format_primitives|::write_slice(cursor, output_bytes, ")) }");
+                        },
+                        false -> |format_primitives|::write_slice(cursor, output_bytes, "), service: None }")
+                    };
+                },
+                false -> {
+                    cursor.ok = false;
+                }
+            };
+        },
+        164u8 -> {
+            |format_primitives|::write_slice(cursor, output_bytes, "ReclassifyStorage { source: ");
+            |term_w|::write_structural_argument_debug(cursor, output_bytes, reader, bytes);
+            |format_primitives|::write_slice(cursor, output_bytes, " }");
+        },
         // Retired (51, 55-57, 61, 63, 67, 73, 74, 76, 80-82, 87, 92), unassigned, and unknown tags fail closed.
         _ -> {
             cursor.ok = false;

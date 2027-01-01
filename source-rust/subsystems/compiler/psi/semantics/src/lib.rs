@@ -51,7 +51,8 @@ pub use content_transformations::{domain_preservation, quotients};
 pub use domain_issuance::DeniedEstablishment;
 pub(crate) use execution::operations;
 pub use execution::{
-    control_graph, evaluation_crashes, evaluation_scope, static_reach, suspension_frontier,
+    control_graph, evaluation_crashes, evaluation_scope, secret_flow, static_reach,
+    suspension_frontier,
 };
 pub use invocations::{
     call_projection, callable_envelopes, callable_values, calls, entry_values,

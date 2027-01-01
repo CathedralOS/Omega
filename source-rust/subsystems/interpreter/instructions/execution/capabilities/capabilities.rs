@@ -639,6 +639,51 @@ fn check_reach(
                 "assembly catalog target requirement is not established by the target environment",
             ));
         }
+        if terminal_semantics::secret_flow::machine_contains_secret(&program.catalogs, machine) {
+            terminal_semantics::secret_flow::validate_module_admission(&program.catalogs).map_err(
+                |_| {
+                    TerminalInterpretError::UnsupportedSemanticVariant(
+                        "program failed secret-flow admission for compliant interpretation",
+                    )
+                },
+            )?;
+            let check_secret_scalar_width = |decl: terminal_psi::ValueDeclaration| {
+                if decl.secrecy.is_secret() {
+                    let supported = match decl.scalar_type {
+                        semantic_vocabulary::ScalarType::Integer(int_ty) => {
+                            int_ty.carrier() == semantic_vocabulary::IntegerCarrier::Fixed
+                                && int_ty.bits().is_some_and(|bits| bits <= 128)
+                        }
+                        semantic_vocabulary::ScalarType::BooleanBits(_)
+                        | semantic_vocabulary::ScalarType::UnsizedBoolean => true,
+                        semantic_vocabulary::ScalarType::IeeeFloat(_)
+                        | semantic_vocabulary::ScalarType::Callable(_) => false,
+                    };
+                    if !supported {
+                        return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                            "secret scalar carrier is not supported by the compliant interpreter",
+                        ));
+                    }
+                }
+                Ok(())
+            };
+            for &param in &machine.contract.parameters {
+                check_secret_scalar_width(param)?;
+            }
+            if let terminal_psi::TerminalMachineResult::Scalar(result) = machine.contract.result {
+                check_secret_scalar_width(result)?;
+            }
+            for block in &machine.blocks {
+                for &param in &block.parameters {
+                    check_secret_scalar_width(param)?;
+                }
+                for op in &block.operations {
+                    if let Some(result) = op.result.scalar() {
+                        check_secret_scalar_width(result)?;
+                    }
+                }
+            }
+        }
         let body = program
             .machine_body(machine_id)
             .ok_or(TerminalInterpretError::VerifiedBlockMissing)?;
@@ -995,6 +1040,38 @@ fn check_reach(
                                 ),
                                 *boundary,
                                 structural_arguments.to_vec(),
+                            ));
+                        }
+                        let boundary_touches_secret = !declaration
+                            .scalar_secret_parameters
+                            .is_empty()
+                            || matches!(
+                                &declaration.result,
+                                terminal_psi::BoundaryMachineResult::Scalar(result)
+                                    if result.secrecy.is_secret()
+                            )
+                            || declaration.structural_parameters.iter().any(|param| {
+                                terminal_semantics::secret_flow::type_contains_secret_in_module(
+                                    &program.catalogs,
+                                    param.structural_type,
+                                )
+                            })
+                            || matches!(
+                                &declaration.result,
+                                terminal_psi::BoundaryMachineResult::Structural(result)
+                                    if terminal_semantics::secret_flow::type_contains_secret_in_module(
+                                        &program.catalogs,
+                                        result.structural_type,
+                                    )
+                            );
+                        if boundary_touches_secret
+                            && !matches!(
+                                supply,
+                                Some(AdmittedBoundarySupply::CheckedProvider(_))
+                            )
+                        {
+                            return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                                "opaque boundary execution over secret data is not supported by the interpreter",
                             ));
                         }
                         match supply {

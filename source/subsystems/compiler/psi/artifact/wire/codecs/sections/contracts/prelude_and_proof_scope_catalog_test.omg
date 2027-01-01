@@ -509,12 +509,14 @@ machine put_populated_section_7_to_9(
     |support|::put_id(writer, buffer, 30u64);
     |support|::put_u64_scalar_type(writer, buffer);
     |support|::put_u64(writer, buffer, 5u64);
+    |support|::put_u8(writer, buffer, 0u8);
 
     // 7.5 primitives (1 row)
     |support|::put_u32(writer, buffer, 1u32);
     |support|::put_id(writer, buffer, 40u64);
     put_scalar_bool(writer, buffer);
     |support|::put_u64(writer, buffer, 0u64);
+    |support|::put_u8(writer, buffer, 0u8);
 
     // 7.6 coercions (1 row)
     |support|::put_u32(writer, buffer, 1u32);

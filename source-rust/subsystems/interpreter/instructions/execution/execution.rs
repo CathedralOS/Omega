@@ -1547,13 +1547,151 @@ impl<'artifact> TerminalExecution<'artifact> {
                             OperationKind::AtomicFence { .. } => {
                                 OperationFlow::Advance
                             }
-                            OperationKind::ScalarSelect { .. }
-                            | OperationKind::ScalarClassify { .. }
-                            | OperationKind::ScalarDeclassify { .. }
-                            | OperationKind::ReclassifyStorage { .. } => {
-                                return Err(TerminalInterpretError::UnsupportedSemanticVariant(
-                                    "classified scalar operations require interpreter secret support (#30773)",
-                                ));
+                            OperationKind::ScalarSelect {
+                                condition,
+                                when_true,
+                                when_false,
+                            } => {
+                                let result_decl = operation.result.scalar().ok_or_else(malformed)?;
+                                let cond_val = self.scalar_value(condition)?;
+                                let cond_bit: u128 = match cond_val {
+                                    TerminalScalarValue::UnsizedBoolean(flag)
+                                    | TerminalScalarValue::BooleanBits(flag, _) => u128::from(flag),
+                                    TerminalScalarValue::Integer { .. }
+                                    | TerminalScalarValue::WideInteger { .. }
+                                    | TerminalScalarValue::IeeeFloat(_)
+                                    | TerminalScalarValue::Callable { .. }
+                                    | TerminalScalarValue::HostAddress { .. }
+                                    | TerminalScalarValue::UndeterminedNaN(_) => {
+                                        return Err(malformed());
+                                    }
+                                };
+                                let mask: u128 = 0u128.wrapping_sub(cond_bit);
+                                let true_val = self.scalar_value(when_true)?;
+                                let false_val = self.scalar_value(when_false)?;
+                                let selected = match (true_val, false_val) {
+                                    (
+                                        TerminalScalarValue::Integer {
+                                            scalar_type: left_type,
+                                            value: left_val,
+                                        },
+                                        TerminalScalarValue::Integer {
+                                            scalar_type: right_type,
+                                            value: right_val,
+                                        },
+                                    ) if left_type == right_type
+                                        && semantic_vocabulary::ScalarType::Integer(left_type)
+                                            == result_decl.scalar_type =>
+                                    {
+                                        match (left_val, right_val) {
+                                            (
+                                                semantic_vocabulary::IntegerValue::Unsigned(left_bits),
+                                                semantic_vocabulary::IntegerValue::Unsigned(right_bits),
+                                            ) => TerminalScalarValue::Integer {
+                                                scalar_type: left_type,
+                                                value: semantic_vocabulary::IntegerValue::Unsigned(
+                                                    (left_bits & mask) | (right_bits & !mask),
+                                                ),
+                                            },
+                                            (
+                                                semantic_vocabulary::IntegerValue::Signed(left_bits),
+                                                semantic_vocabulary::IntegerValue::Signed(right_bits),
+                                            ) => {
+                                                let bits = ((left_bits as u128) & mask)
+                                                    | ((right_bits as u128) & !mask);
+                                                TerminalScalarValue::Integer {
+                                                    scalar_type: left_type,
+                                                    value: semantic_vocabulary::IntegerValue::Signed(
+                                                        bits as i128,
+                                                    ),
+                                                }
+                                            }
+                                            _ => return Err(malformed()),
+                                        }
+                                    }
+                                    (
+                                        TerminalScalarValue::UnsizedBoolean(left_flag),
+                                        TerminalScalarValue::UnsizedBoolean(right_flag),
+                                    ) if result_decl.scalar_type
+                                        == semantic_vocabulary::ScalarType::UnsizedBoolean =>
+                                    {
+                                        let bit = (u8::from(left_flag) & (mask as u8))
+                                            | (u8::from(right_flag) & !(mask as u8));
+                                        TerminalScalarValue::UnsizedBoolean(bit != 0)
+                                    }
+                                    (
+                                        TerminalScalarValue::BooleanBits(left_flag, left_width),
+                                        TerminalScalarValue::BooleanBits(right_flag, right_width),
+                                    ) if left_width == right_width
+                                        && result_decl.scalar_type
+                                            == semantic_vocabulary::ScalarType::BooleanBits(
+                                                left_width,
+                                            ) =>
+                                    {
+                                        let bit = (u8::from(left_flag) & (mask as u8))
+                                            | (u8::from(right_flag) & !(mask as u8));
+                                        TerminalScalarValue::BooleanBits(bit != 0, left_width)
+                                    }
+                                    (
+                                        TerminalScalarValue::WideInteger { .. },
+                                        TerminalScalarValue::WideInteger { .. },
+                                    ) if result_decl.secrecy.is_secret() => {
+                                        return Err(
+                                            TerminalInterpretError::UnsupportedSemanticVariant(
+                                                "secret wide integer selection is not supported by the compliant interpreter",
+                                            ),
+                                        );
+                                    }
+                                    (
+                                        TerminalScalarValue::WideInteger {
+                                            scalar_type: left_type,
+                                            value: left_val,
+                                        },
+                                        TerminalScalarValue::WideInteger {
+                                            scalar_type: right_type,
+                                            value: right_val,
+                                        },
+                                    ) if left_type == right_type
+                                        && semantic_vocabulary::ScalarType::Integer(left_type)
+                                            == result_decl.scalar_type =>
+                                    {
+                                        TerminalScalarValue::WideInteger {
+                                            scalar_type: left_type,
+                                            value: if cond_bit != 0 { left_val } else { right_val },
+                                        }
+                                    }
+                                    _ => return Err(malformed()),
+                                };
+                                self.store_scalar(operation, selected)?
+                            }
+                            OperationKind::ScalarClassify { value } => {
+                                let result_decl = operation.result.scalar().ok_or_else(malformed)?;
+                                if !result_decl.secrecy.is_secret() {
+                                    return Err(malformed());
+                                }
+                                let runtime_value = self.scalar_value(value)?;
+                                if matches!(runtime_value, TerminalScalarValue::WideInteger { .. }) {
+                                    return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                                        "secret scalar wider than 128 bits is not supported by the compliant interpreter",
+                                    ));
+                                }
+                                self.store_scalar(operation, runtime_value)?
+                            }
+                            OperationKind::ScalarDeclassify { value, service } => {
+                                let result_decl = operation.result.scalar().ok_or_else(malformed)?;
+                                let Some(service_id) = service else {
+                                    return Err(malformed());
+                                };
+                                if !result_decl.secrecy.is_public()
+                                    || !program.catalogs.is_core_declassification_service(service_id)
+                                {
+                                    return Err(malformed());
+                                }
+                                let runtime_value = self.scalar_value(value)?;
+                                self.store_scalar(operation, runtime_value)?
+                            }
+                            OperationKind::ReclassifyStorage { .. } => {
+                                self.execute_reclassify_storage(operation)?
                             }
                             OperationKind::AtomicAccess {
                                 place,

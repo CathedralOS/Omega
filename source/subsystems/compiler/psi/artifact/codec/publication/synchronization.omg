@@ -447,6 +447,10 @@ public machine sync_row_for_wire_op(
             156u8 -> true,
             159u8 -> true,
             160u8 -> true,
+            161u8 -> true,
+            162u8 -> true,
+            163u8 -> true,
+            164u8 -> true,
             _ -> false
         }
     }

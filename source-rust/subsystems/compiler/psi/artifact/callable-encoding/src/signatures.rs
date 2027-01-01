@@ -16,22 +16,30 @@ use terminal_psi::{
 pub struct Declaration;
 impl Field<ValueDeclaration> for Declaration {
     fn write(writer: &mut Writer, value: &ValueDeclaration) -> Result<(), CodecError> {
-        if value.secrecy.is_secret() {
-            return Err(CodecError::MalformedStructuralFoundation(
-                "classified secret scalar wire serialization is not yet supported",
-            ));
-        }
         Id::write(writer, &value.id)?;
         Scalar::write(writer, &value.scalar_type)?;
-        QualificationSet::write(writer, &value.qualifications)
+        QualificationSet::write(writer, &value.qualifications)?;
+        writer.u8(match value.secrecy {
+            semantic_vocabulary::ScalarSecrecy::Public => 0,
+            semantic_vocabulary::ScalarSecrecy::Secret => 1,
+        });
+        Ok(())
     }
 
     fn read(reader: &mut Reader<'_>) -> Result<ValueDeclaration, CodecError> {
+        let id = Id::read(reader)?;
+        let scalar_type = Scalar::read(reader)?;
+        let qualifications = QualificationSet::read(reader)?;
+        let secrecy = match reader.u8()? {
+            0 => semantic_vocabulary::ScalarSecrecy::Public,
+            1 => semantic_vocabulary::ScalarSecrecy::Secret,
+            tag => return Err(CodecError::InvalidTag("ScalarSecrecy", tag)),
+        };
         Ok(ValueDeclaration {
-            id: Id::read(reader)?,
-            scalar_type: Scalar::read(reader)?,
-            qualifications: QualificationSet::read(reader)?,
-            secrecy: semantic_vocabulary::ScalarSecrecy::Public,
+            id,
+            scalar_type,
+            qualifications,
+            secrecy,
         })
     }
 }

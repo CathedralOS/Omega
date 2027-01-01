@@ -128,7 +128,7 @@ machine resolve_machine_sig(
                                 first_declaration.scalar_type.width_bits
                             );
                             let first_declaration_valid: bool8 = scalar_parameter_count.value < 1u32 || (first_declaration.status == |codec|::CODEC_OK
-                                && first_declaration.qualifications == 0u64 && |scalar_values|::is_supported_scalar_type(first_declaration.scalar_type)
+                                && first_declaration.qualifications == 0u64 && first_declaration.secrecy == 0u8 && |scalar_values|::is_supported_scalar_type(first_declaration.scalar_type)
                                 && first_not_wide);
                             let second_declaration: |callable|::ScalarDeclaration = match first_declaration_valid && scalar_parameter_count.value >= 2u32 {
                                 true -> |callable|::decode_value_declaration(@mutable parameter_reader, semantic),
@@ -139,7 +139,7 @@ machine resolve_machine_sig(
                                 second_declaration.scalar_type.width_bits
                             );
                             let second_declaration_valid: bool8 = first_declaration_valid && (scalar_parameter_count.value < 2u32 || (second_declaration.status == |codec|::CODEC_OK
-                                && second_declaration.qualifications == 0u64 && |scalar_values|::is_supported_scalar_type(second_declaration.scalar_type)
+                                && second_declaration.qualifications == 0u64 && second_declaration.secrecy == 0u8 && |scalar_values|::is_supported_scalar_type(second_declaration.scalar_type)
                                 && second_not_wide));
                             mutable structural_parameter_reader: |wire|::WireReader = |wire|::WireReader { offset: entry.contract.structural_parameters_start };
                             let structural_parameter_count: |wire|::ReadU32Result = match second_declaration_valid {

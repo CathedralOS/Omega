@@ -497,8 +497,8 @@ fn public_specialization_compiles_and_secret_execution_fails_closed() {
     let stage = build_secret_stage(public_only);
     compile(stage, None).expect("public specialization compiles cleanly through checked Psi");
 
-    // Live secret execution lowers and checks through Stage 06 (#30771), and
-    // fails closed at Stage 07 until #30773 defines a classified wire form.
+    // Live secret execution now lowers, checks through Stage 06 (#30771), and
+    // serializes through Format 341 saved Psi (#30773) while keeping secrecy intact.
     let live_secret = r#"
         machine mix<const S: |secret|::Secrecy>(
             left: |secret|::Classified<u32, S>,
@@ -515,10 +515,29 @@ fn public_specialization_compiles_and_secret_execution_fails_closed() {
         }
     "#;
     let stage = build_secret_stage(live_secret);
-    let errors = compile(stage, None)
-        .expect_err("wire serialization of secret execution must fail closed until #30773");
+    let published = compile(stage, None)
+        .expect("live secret execution compiles and publishes through Format 341 saved Psi");
+    let round_tripped =
+        terminal_codec::CanonicalTerminalArtifact::from_bytes(&published.to_bytes())
+            .expect("Format 341 secret artifact reopens cleanly without source");
+    assert_eq!(round_tripped.to_bytes(), published.to_bytes());
     assert!(
-        !errors.is_empty(),
-        "expected fail-closed wire serialization error for live secret execution"
+        round_tripped
+            .semantic_module()
+            .machines
+            .iter()
+            .any(|machine| {
+                machine
+                    .contract
+                    .parameters
+                    .iter()
+                    .any(|param| param.secrecy.is_secret())
+                    && machine
+                        .contract
+                        .result
+                        .scalar_ref()
+                        .is_some_and(|result| result.secrecy.is_secret())
+            }),
+        "saved Psi must retain Secret classification on main's parameter and return value"
     );
 }

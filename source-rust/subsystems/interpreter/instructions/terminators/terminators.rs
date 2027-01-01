@@ -227,6 +227,20 @@ impl TerminalExecution<'_> {
         else {
             unreachable!("dispatched settle_conditional")
         };
+        let (machine, body) = self
+            .program
+            .verified_machine_with_body(self.current_machine)?;
+        let condition_is_secret = machine
+            .contract
+            .parameters
+            .iter()
+            .any(|param| param.id == *condition && param.secrecy.is_secret())
+            || body.scalar_value_is_secret(*condition);
+        if condition_is_secret {
+            return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                "conditional branch cannot depend on a secret Boolean",
+            ));
+        }
         let condition = self
             .values
             .get(condition)

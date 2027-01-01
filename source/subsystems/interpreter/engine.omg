@@ -176,7 +176,7 @@ machine bind_value_decl_params_loop(
         false -> {
             let declaration: |callable|::ScalarDeclaration = |callable|::decode_value_declaration(reader, semantic);
             let temporary_scalars: @[|scalar_values|::ScalarVal] = |storage|::opt_as_slice::<|scalar_values|::ScalarVal>(@interpreter.tmp_scalars);
-            match declaration.status == |codec|::CODEC_OK && index < temporary_scalars.length {
+            match declaration.status == |codec|::CODEC_OK && declaration.secrecy == 0u8 && index < temporary_scalars.length {
                 false -> false,
                 true -> {
                     let value: |scalar_values|::ScalarVal = temporary_scalars[index];
@@ -1502,6 +1502,7 @@ machine exec_with_requests_mode(
             match {
                 frame_operations_remaining == 0u64 -> yield_op(RunEvent::Malformed { code: 2u8 }),
                 site.error != |codec|::CODEC_OK -> yield_op(RunEvent::Malformed { code: 6u8 }),
+                site.scalar.secrecy != 0u8 || (site.tag >= 161u8 && site.tag <= 164u8) -> yield_op(RunEvent::Unavailable),
                 !use_indexed && !frame_contains(@frames_read_only[frame_index], machines, vm, reader.offset) -> yield_op(RunEvent::Malformed { code: 6u8 }),
                 site.tag == 35u8 && calls.length != 0 && !|indexing|::mapped_call(semantic, site, vm) ->
                     |calls_and_control|::stage_request(

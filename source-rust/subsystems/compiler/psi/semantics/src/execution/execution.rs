@@ -12,6 +12,7 @@ pub mod control_graph;
 pub mod evaluation_crashes;
 pub mod evaluation_scope;
 pub(crate) mod operations;
+pub mod secret_flow;
 pub mod static_reach;
 #[path = "suspension_frontier/suspension_frontier.rs"]
 pub mod suspension_frontier;

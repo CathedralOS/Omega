@@ -94,6 +94,26 @@ public machine decode_operation_payload(
         operation_tag == 152u8 -> decode_byte_sequence_write(reader, bytes, keys, sites, psi_operation, goals),
         operation_tag == 35u8 -> decode_boundary_call(reader, bytes, keys, sites, psi_operation, goals),
         operation_tag == 160u8 -> decode_element_view_read(reader, bytes, keys, sites, psi_operation, goals),
+        operation_tag == 161u8 -> {
+            let s0: u8 = |wire|::read_id(reader, bytes).status;
+            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                true -> |wire|::read_id(reader, bytes).status,
+                false -> s0
+            };
+            match s1 == |codec|::CODEC_OK {
+                true -> |wire|::read_id(reader, bytes).status,
+                false -> s1
+            }
+        },
+        operation_tag == 162u8 -> |wire|::read_id(reader, bytes).status,
+        operation_tag == 163u8 -> {
+            let s0: u8 = |wire|::read_id(reader, bytes).status;
+            match s0 == |codec|::CODEC_OK {
+                true -> |wire|::read_optional_id(reader, bytes).status,
+                false -> s0
+            }
+        },
+        operation_tag == 164u8 -> |mb_leaf|::read_structural_argument_with_goals(reader, bytes, keys, sites, psi_operation, goals),
         operation_tag == 97u8 -> decode_element_view_write(reader, bytes, keys, sites, psi_operation, goals),
         operation_tag == 62u8 -> decode_place_with_path(reader, bytes, keys, sites, psi_operation, goals),
         operation_tag == 70u8 -> decode_place_with_path(reader, bytes, keys, sites, 0u64, goals),

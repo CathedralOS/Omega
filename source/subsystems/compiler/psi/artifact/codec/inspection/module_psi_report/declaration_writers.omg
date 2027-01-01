@@ -1453,7 +1453,11 @@ machine write_value_declarations_reader(
                     true -> |wire|::read_u64(reader, bytes),
                     false -> |wire|::ReadU64Result { status: scalar.status, value: 0u64 }
                 };
-                match quals.status == |codec|::CODEC_OK {
+                let secrecy: |wire|::ReadU8Result = match quals.status == |codec|::CODEC_OK {
+                    true -> |wire|::read_u8(reader, bytes),
+                    false -> |wire|::ReadU8Result { status: quals.status, value: 0u8 }
+                };
+                match secrecy.status == |codec|::CODEC_OK && secrecy.value < 2u8 {
                     false -> {
                         cursor.ok = false;
                     },
@@ -1468,7 +1472,12 @@ machine write_value_declarations_reader(
                         write_scalar_type(cursor, out, scalar.value);
                         |format_primitives|::write_slice(cursor, out, ", qualifications: ScalarQualificationSetId(");
                         |format_primitives|::write_u64(cursor, out, quals.value);
-                        |format_primitives|::write_slice(cursor, out, ") }");
+                        |format_primitives|::write_slice(cursor, out, "), secrecy: ");
+                        match secrecy.value == 1u8 {
+                            true -> |format_primitives|::write_slice(cursor, out, "Secret"),
+                            false -> |format_primitives|::write_slice(cursor, out, "Public")
+                        };
+                        |format_primitives|::write_slice(cursor, out, " }");
                         write_values_loop(cursor, out, reader, bytes, index + 1u64, count)
                     }
                 }

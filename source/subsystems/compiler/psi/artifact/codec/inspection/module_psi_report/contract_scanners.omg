@@ -508,9 +508,18 @@ machine skip_value_declaration(
         true -> |places|::decode_scalar_type_wire(reader, bytes).status,
         false -> id_s
     };
-    let outcome: u8 = match sc_s != |codec|::CODEC_OK {
+    let qual_s: u8 = match sc_s != |codec|::CODEC_OK {
         true -> sc_s,
         false -> |wire|::read_u64(reader, bytes).status
+    };
+    let secrecy: |wire|::ReadU8Result = match qual_s == |codec|::CODEC_OK {
+        true -> |wire|::read_u8(reader, bytes),
+        false -> |wire|::ReadU8Result { status: qual_s, value: 0u8 }
+    };
+    let outcome: u8 = match {
+        secrecy.status != |codec|::CODEC_OK -> secrecy.status,
+        secrecy.value >= 2u8 -> |codec|::CODEC_ERR_INVALID_TAG,
+        _ -> |codec|::CODEC_OK
     };
     outcome
 }

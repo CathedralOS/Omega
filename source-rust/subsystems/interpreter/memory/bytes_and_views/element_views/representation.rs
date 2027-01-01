@@ -28,6 +28,25 @@ pub(crate) struct RepresentationView {
     layout: RepresentationElementLayout,
 }
 
+impl RepresentationView {
+    pub(crate) fn from_immutable_bytes(
+        bytes: ByteSequenceView,
+        layout: RepresentationElementLayout,
+    ) -> Result<Self, TerminalInterpretError> {
+        let stride = usize::try_from(layout.size).map_err(|_| malformed())?;
+        let byte_len = bytes.bytes().len();
+        if stride == 0 || !byte_len.is_multiple_of(stride) {
+            return Err(malformed());
+        }
+        Ok(Self {
+            storage: ByteStorage::Immutable(bytes),
+            start: 0,
+            length: byte_len / stride,
+            layout,
+        })
+    }
+}
+
 enum ByteStorage {
     Empty,
     Array {

@@ -625,13 +625,17 @@ machine encode_boundary_signature(
         true -> write_scalar_type_list(writer, buffer, scalar_parameters),
         false -> parameter_order_write_status
     };
-    let u32_write_status: u8 = match scalar_parameters_write_status == |codec|::CODEC_OK {
+    let secret_parameters_write_status: u8 = match scalar_parameters_write_status == |codec|::CODEC_OK {
+        true -> |wire|::write_len(writer, buffer, 0),
+        false -> scalar_parameters_write_status
+    };
+    let u32_write_status: u8 = match secret_parameters_write_status == |codec|::CODEC_OK {
         true ->
             match numeric.some && |float_equation|::has_trapping_crash_route(numeric.value) {
                 true -> |float_equation|::write_crash_routes(writer, buffer, numeric.value),
                 false -> write_boundary_crash_routes(writer, buffer, crash_mask)
             },
-        false -> scalar_parameters_write_status
+        false -> secret_parameters_write_status
     };
     let boundary_write_status: u8 = match u32_write_status == |codec|::CODEC_OK {
         true -> write_structural_param_list(writer, buffer, structural_parameters, |cat_root|::ParameterRecord::Boundary),
@@ -893,9 +897,13 @@ machine write_call_result_wire(
                 true -> |places|::encode_scalar_type_wire(writer, buffer, result.scalar_type),
                 false -> s0
             };
-            match s1 == |codec|::CODEC_OK {
+            let s2: u8 = match s1 == |codec|::CODEC_OK {
                 true -> |wire|::write_u64(writer, buffer, 0u64),
                 false -> s1
+            };
+            match s2 == |codec|::CODEC_OK {
+                true -> |wire|::write_u8(writer, buffer, 0u8),
+                false -> s2
             }
         },
         result.tag == |tags|::CALL_RESULT_STRUCTURAL -> {

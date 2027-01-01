@@ -791,9 +791,24 @@ pub(in crate::foundation_validation) fn validate_operation_foundation(
         }
         OperationKind::ScalarSelect { .. }
         | OperationKind::ScalarClassify { .. }
-        | OperationKind::ScalarDeclassify { .. }
-        | OperationKind::ReclassifyStorage { .. } => {
-            return malformed("classified secret operation wire admission is not yet supported");
+        | OperationKind::ScalarDeclassify { .. } => {
+            if operation.result.scalar().is_none() {
+                return malformed("classified scalar operation requires a scalar result");
+            }
+        }
+        OperationKind::ReclassifyStorage { source } => {
+            let Some(result) = operation.result.structural() else {
+                return malformed("storage reclassification requires a structural result");
+            };
+            if !is_op_result_place(machine, operation, result) {
+                return malformed(
+                    "storage reclassification result must target its operation result place",
+                );
+            }
+            let Some(root_type) = structural_place_type(machine, source.place) else {
+                return malformed("storage reclassification source place is undeclared");
+            };
+            validate_structural_path_in(analyses, root_type, &source.path)?;
         }
         OperationKind::AtomicAccess {
             place,

@@ -551,11 +551,16 @@ machine decode_value_declarations_loop(
                     match scalar_result.status != |codec|::CODEC_OK {
                         true -> scalar_result.status,
                         false -> {
-                            // QualificationSet is a raw u64 (0 means empty qualification set).
+                            // QualificationSet is a raw u64 (0 means empty qualification set), followed by ScalarSecrecy byte.
                             let qualification_set: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
-                            match qualification_set.status != |codec|::CODEC_OK {
-                                true -> qualification_set.status,
-                                false -> decode_value_declarations_loop(reader, bytes, parameter_index + 1u64, parameter_count, value_id.value)
+                            let secrecy: |wire|::ReadU8Result = match qualification_set.status == |codec|::CODEC_OK {
+                                true -> |wire|::read_u8(reader, bytes),
+                                false -> |wire|::ReadU8Result { status: qualification_set.status, value: 0u8 }
+                            };
+                            match {
+                                secrecy.status != |codec|::CODEC_OK -> secrecy.status,
+                                secrecy.value >= 2u8 -> |codec|::CODEC_ERR_INVALID_TAG,
+                                _ -> decode_value_declarations_loop(reader, bytes, parameter_index + 1u64, parameter_count, value_id.value)
                             }
                         }
                     }

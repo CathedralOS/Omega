@@ -937,7 +937,16 @@ public machine decode_scalar_qualifications(
                             true -> |wire|::read_u64(reader, bytes),
                             false -> |wire|::ReadU64Result { status: scalar_status, value: 0u64 }
                         };
-                        match field && qual_set.status == |codec|::CODEC_OK && qual_set.value != 0 && rows.field_count < rows.fields.length {
+                        let secrecy: |wire|::ReadU8Result = match qual_set.status == |codec|::CODEC_OK {
+                            true -> |wire|::read_u8(reader, bytes),
+                            false -> |wire|::ReadU8Result { status: qual_set.status, value: 0u8 }
+                        };
+                        let row_status: u8 = match {
+                            secrecy.status != |codec|::CODEC_OK -> secrecy.status,
+                            secrecy.value >= 2u8 -> |codec|::CODEC_ERR_INVALID_TAG,
+                            _ -> |codec|::CODEC_OK
+                        };
+                        match field && row_status == |codec|::CODEC_OK && qual_set.value != 0 && rows.field_count < rows.fields.length {
                             true -> {
                                 rows.fields[rows.field_count] = |cat_root|::QualifiedField {
                                     id: key_id.value,
@@ -948,8 +957,8 @@ public machine decode_scalar_qualifications(
                             },
                             false -> {}
                         };
-                        match qual_set.status != |codec|::CODEC_OK {
-                            true -> qual_set.status,
+                        match row_status != |codec|::CODEC_OK {
+                            true -> row_status,
                             false -> read_qualified_rows(rows, field, reader, bytes, remaining_rows - 1u64, true, key_id.value)
                         }
                     }

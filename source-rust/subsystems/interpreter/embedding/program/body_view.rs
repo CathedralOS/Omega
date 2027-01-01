@@ -309,6 +309,32 @@ impl<'a> MachineBodyView<'a> {
         Some((operation, structural_type))
     }
 
+    pub(crate) fn scalar_value_is_secret(self, id: semantic_vocabulary::ValueId) -> bool {
+        let block_count = self.block_count();
+        for block_index in 0..block_count {
+            if let Some(fields) = self.block_fields(block_index)
+                && fields
+                    .parameters
+                    .iter()
+                    .any(|param| param.id == id && param.secrecy.is_secret())
+            {
+                return true;
+            }
+            let op_count = self.block_operation_count(block_index);
+            for op_index in 0..op_count {
+                if let Some(op) = self.operation_at(block_index, op_index)
+                    && op
+                        .result
+                        .scalar()
+                        .is_some_and(|decl| decl.id == id && decl.secrecy.is_secret())
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     /// Mirrors `TerminalMachine::structural_parameter(place)` without reading `machine.blocks`.
     pub(crate) fn structural_parameter(
         self,

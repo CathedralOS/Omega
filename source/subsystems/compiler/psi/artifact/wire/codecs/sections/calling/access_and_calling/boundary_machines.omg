@@ -532,7 +532,16 @@ public machine read_call_result(
                 true -> |wire|::read_u64(reader, bytes).status,
                 false -> scalar_status
             };
-            |wire|::ReadU8Result { status: quals_status, value: result_tag.value }
+            let secrecy: |wire|::ReadU8Result = match quals_status == |codec|::CODEC_OK {
+                true -> |wire|::read_u8(reader, bytes),
+                false -> |wire|::ReadU8Result { status: quals_status, value: 0u8 }
+            };
+            let scalar_result_status: u8 = match {
+                secrecy.status != |codec|::CODEC_OK -> secrecy.status,
+                secrecy.value >= 2u8 -> |codec|::CODEC_ERR_INVALID_TAG,
+                _ -> |codec|::CODEC_OK
+            };
+            |wire|::ReadU8Result { status: scalar_result_status, value: result_tag.value }
         },
         result_tag.value == |tags|::CALL_RESULT_STRUCTURAL -> {
             let storage: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);

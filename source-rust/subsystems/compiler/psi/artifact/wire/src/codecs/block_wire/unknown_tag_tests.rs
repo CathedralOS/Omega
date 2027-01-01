@@ -42,7 +42,17 @@ fn compact_operations_cannot_publish_secret_results_as_public() {
         panic!("expected scalar")
     };
     value.secrecy = semantic_vocabulary::ScalarSecrecy::Secret;
-    assert!(encode_module(&module).is_err());
+    let bytes = encode_module(&module).expect("format 341 encodes secret flag bit");
+    let rows = unpack(&bytes, OPERATIONS);
+    assert_ne!(
+        rows[1] & 32,
+        0,
+        "secret result must set bit 5 of OperationFlags and never degrade to public"
+    );
+    assert!(
+        decode_module(&bytes).is_err(),
+        "receiver admission must reject a secret BooleanConstant result"
+    );
 }
 
 #[test]
@@ -183,11 +193,43 @@ fn cpu_feature_query_rejects_unknown_isa_and_feature_tags() {
 #[test]
 fn invalid_result_and_reserved_flag_bits_reject_before_payload() {
     let (_, bytes, _) = module_with_one_operation();
-    for flags in (0..=u8::MAX).filter(|flags| *flags >= 32 || flags & 3 == 3) {
+    for flags in (0..=u8::MAX)
+        .filter(|flags| *flags >= 64 || flags & 3 == 3 || (flags & 3 != 1 && flags & 32 != 0))
+    {
         let changed = replace_table(&bytes, OPERATIONS, |rows| rows[1] = flags);
         assert_eq!(
             decode_module(&changed),
             Err(CodecError::InvalidTag("OperationFlags", flags))
+        );
+    }
+}
+
+#[test]
+fn invalid_scalar_secrecy_tags_and_boundary_secret_parameters_reject() {
+    use super::Reader;
+    use crate::machine_wire::{decode_declaration, encode_declaration};
+    use semantic_vocabulary::{BooleanWidth, ScalarSecrecy};
+
+    let decl = ValueDeclaration {
+        id: ValueId::new(1).unwrap(),
+        scalar_type: ScalarType::BooleanBits(BooleanWidth::BYTE),
+        qualifications: ScalarQualificationSetId::ZERO,
+        secrecy: ScalarSecrecy::Public,
+    };
+    let mut writer = Writer::default();
+    encode_declaration(&mut writer, decl).unwrap();
+    let encoded = writer.finish();
+    assert_eq!(
+        decode_declaration(&mut Reader::new(&encoded)).unwrap(),
+        decl
+    );
+
+    for bad_tag in 2u8..=u8::MAX {
+        let mut corrupted = encoded.clone();
+        *corrupted.last_mut().unwrap() = bad_tag;
+        assert_eq!(
+            decode_declaration(&mut Reader::new(&corrupted)),
+            Err(CodecError::InvalidTag("ScalarSecrecy", bad_tag))
         );
     }
 }

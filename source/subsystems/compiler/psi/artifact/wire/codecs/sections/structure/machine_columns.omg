@@ -427,9 +427,10 @@ machine read_operation(
                 value_id: scalar.identity,
                 qualification: scalar.qualifications,
                 type_start: scalar_start +| 8,
-                type_end: start -| 8,
+                type_end: start -| 9,
                 identity: identity.value,
                 result_tag: tag.value,
+                secret_result: scalar.secrecy == 1u8,
                 has_binding: bound.value,
                 binding: binding.value,
                 contract: required.value,
@@ -454,7 +455,8 @@ machine expand_scalar(
     input: @[u8],
     reader: @mutable |fields|::WireReader,
     output: @mutable [u8],
-    writer: @mutable |fields|::WireWriter
+    writer: @mutable |fields|::WireWriter,
+    secret_result: bool8
 ) -> bool8 {
     let identity: |varint|::Number = |ids|::get(input, reader.offset, directory, |ids|::VALUE);
     reader.offset = identity.next;
@@ -462,8 +464,13 @@ machine expand_scalar(
     let end: u64 = reader.offset;
     let qualification: |varint|::Number = |ids|::get(input, end, directory, |ids|::QUALIFICATION);
     reader.offset = qualification.next;
+    let secrecy: u8 = match secret_result {
+        true -> 1u8,
+        false -> 0u8
+    };
     identity.ok && identity.value != 0 && scalar.status == |err|::CODEC_OK && qualification.ok && |fields|::write_id(writer, output, identity.value) == |err|::CODEC_OK
         && transfer(input, identity.next, end, output, writer) && |fields|::write_u64(writer, output, qualification.value) == |err|::CODEC_OK
+        && |fields|::write_u8(writer, output, secrecy) == |err|::CODEC_OK
 }
 
 machine join_operation(
@@ -490,7 +497,7 @@ machine join_operation(
                 _ -> {
                     reader.offset = offset + header.next;
                     let ok: bool8 = match row.result_tag {
-                        1u8 -> expand_scalar(directory, input, reader, output, writer),
+                        1u8 -> expand_scalar(directory, input, reader, output, writer, row.secret_result),
                         2u8 -> |results|::expand(directory, input, reader, output, writer, previous),
                         0u8 -> true,
                         _ -> false

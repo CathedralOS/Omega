@@ -36,8 +36,13 @@ size and count limits stated for each section bound a term.
 ### Flat tables in format 340
 
 Repeated structural rows and proof terms occupy most of a large artifact.
-Format 340 stores six independent tables after the magic and little-endian
-`u16` format and vocabulary markers. It retains `ScalarType` tag `6`
+Format 341 stores six independent tables after the magic and little-endian
+`u16` format and vocabulary markers. It encodes scalar secrecy (`0 = Public`,
+`1 = Secret`) on `ValueDeclaration`, `QualifiedScalarType`, operation result
+flags (bit 5, valid only for scalar results), and strictly increasing
+`scalar_secret_parameters` indices on `BoundaryMachineDeclaration`, alongside
+operation tags `161`–`164` (`ScalarSelect`, `ScalarClassify`, `ScalarDeclassify`,
+`ReclassifyStorage`). It retains `ScalarType` tag `6`
 (`UnsizedBoolean`) so bare `bool` retains its unsized computational identity
 distinct from every explicitly sized `bool<N>` through publication, alongside
 format 336's omission of absent block parameter lists and format 334's portable
@@ -45,7 +50,7 @@ format 336's omission of absent block parameter lists and format 334's portable
 carries the same content place version as scalar fields. Its selectors are
 separate terms, each with its own observations.
 It shares repeated byte sequences within each page, including repeated parts
-of otherwise distinct records. Marker 338 and older payloads must be
+of otherwise distinct records. Marker 339 and older payloads must be
 regenerated. Rust and Omega both use the flat layout and the same scalar tags.
 
 1. Identities start with two `u32` counts: identities including the implicit
@@ -1547,6 +1552,10 @@ addition requires both operands and the result to share an integer carrier.
 | 158 | retired | former bounded-slice BorrowAt; rejected (tag 145 carries optional element count value id) |
 | 159 | CpuSupports | architecture byte (0 x86-64, 1 AArch64), then ISA catalog feature tag byte |
 | 160 | ElementViewRead | shared structural argument + index value id + length value id + obligation id + structural path within the element |
+| 161 | ScalarSelect | condition value id + when_true value id + when_false value id |
+| 162 | ScalarClassify | source value id |
+| 163 | ScalarDeclassify | source value id + optional Core Declassification service id |
+| 164 | ReclassifyStorage | source structural argument |
 
 <a id="direct-call-kinds"></a>
 
@@ -4069,7 +4078,7 @@ proof kernel.
 
 ### Modular proof ledger
 
-Format 340 permits one optional trailing Section 6 after the last declared
+Format 341 permits one optional trailing Section 6 after the last declared
 section of a marker 5 artifact. The six packed semantic tables, program
 fingerprint, manifest and execution authority are unchanged. By default
 `--emit-psi` includes the ledger. With `--omit-proof-certificates`, the file
@@ -4275,7 +4284,7 @@ outside this codec.
 <!-- envelope-markers -->
 | Envelope | Magic | `u16` marker | Vocabulary field |
 | --- | --- | --- | --- |
-| semantic module | `PSITERM\0` | 340 | yes |
+| semantic module | `PSITERM\0` | 341 | yes |
 | canonical artifact | `PSIART\0\0` | 5 | no |
 | operation evidence | `PSIOEVD\0` | 3 | yes |
 | debug map | `PSIDBG\0\0` | 1 | yes |

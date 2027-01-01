@@ -64,7 +64,13 @@ public machine write_value_decl(
             writer.offset = w_id.next_pos;
             let encode_scalar_type_wire_status: u8 = |places|::encode_scalar_type_wire(@mutable writer, output_bytes, scalar_type_to_wire(value.scalar_type));
             match encode_scalar_type_wire_status == |err|::CODEC_OK {
-                true -> |codec_bytes|::write_u64(output_bytes, writer.offset, value.scalar_type.qualifications),
+                true -> {
+                    let w_qual: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(output_bytes, writer.offset, value.scalar_type.qualifications);
+                    match w_qual.ok {
+                        true -> |codec_bytes|::write_byte(output_bytes, w_qual.next_pos, 0u8),
+                        false -> w_qual
+                    }
+                },
                 false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
             }
         }

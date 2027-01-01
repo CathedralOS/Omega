@@ -51,8 +51,12 @@ public const OP_TRANSFORM_CONTENT: u8 = 125u8;
 
 public const OP_BORROW_AT: u8 = 145u8;
 public const OP_CPU_SUPPORTS: u8 = 159u8;
+public const OP_SCALAR_SELECT: u8 = 161u8;
+public const OP_SCALAR_CLASSIFY: u8 = 162u8;
+public const OP_SCALAR_DECLASSIFY: u8 = 163u8;
+public const OP_RECLASSIFY_STORAGE: u8 = 164u8;
 
-public const LAST_ASSIGNED_OP_TAG: u8 = OP_ELEMENT_VIEW_READ;
+public const LAST_ASSIGNED_OP_TAG: u8 = OP_RECLASSIFY_STORAGE;
 
 public data WireCursor [copy] {
     code: u32;

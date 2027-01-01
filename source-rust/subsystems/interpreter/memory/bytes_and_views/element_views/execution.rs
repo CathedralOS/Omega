@@ -1765,6 +1765,184 @@ impl TerminalExecution<'_> {
         self.track_affine_result(result);
         Ok(())
     }
+    pub(crate) fn execute_reclassify_storage(
+        &mut self,
+        operation: &Operation,
+    ) -> Result<OperationFlow, TerminalInterpretError> {
+        let OperationKind::ReclassifyStorage { source } = &operation.kind else {
+            return Err(malformed());
+        };
+        let result = operation.result.structural().ok_or(malformed())?;
+        if self.structural_values.contains_key(&result.place)
+            || self.scalar_array_values.contains_key(&result.place)
+            || self.byte_sequence_values.contains_key(&result.place)
+            || self.element_view_values.contains_key(&result.place)
+        {
+            return Err(malformed());
+        }
+        let root_type = self.live_structural_type(source.place)?;
+        let source_type = crate::engine::custody::resolve_structural_path_type(
+            &self.structural_types(),
+            root_type,
+            &source.path,
+        )?;
+        let source_shape = self
+            .program
+            .structural_declaration(source_type)?
+            .shape
+            .clone();
+        let dest_shape = self
+            .program
+            .structural_declaration(result.structural_type)?
+            .shape
+            .clone();
+
+        match (&source_shape, &dest_shape) {
+            (StructuralTypeShape::ElementView { .. }, StructuralTypeShape::ElementView { .. })
+                if source.access == StructuralAccess::SharedBorrow =>
+            {
+                let selected =
+                    self.resolve_live_projection(source.place, &source.path, source.access)?;
+                let view = self.element_view_argument(source, &selected)?;
+                let reclassified = view
+                    .subslice(0, view.len(), StructuralAccess::SharedBorrow)
+                    .ok_or(malformed())?;
+                let mut cursor = self.local_structural_identities.cursor();
+                let descriptor_value = TerminalStructuralValue {
+                    opaque_identity: self
+                        .local_structural_identities
+                        .allocate_staged(&mut cursor)?,
+                    structural_type: result.structural_type,
+                    qualifications: result.qualifications.to_vec(),
+                    projected_qualifications: result.projected_qualifications.to_vec(),
+                    path: Vec::new(),
+                };
+                let mut view_row = crate::storage::runtime_rows::DensePlaceRows::from_rows(
+                    self.account.as_ref(),
+                    [(
+                        result.place,
+                        reclassified.with_descriptor_home(descriptor_value.clone()),
+                    )],
+                )?;
+                let mut value_row = crate::storage::runtime_rows::DensePlaceRows::from_rows_local(
+                    self.local_account.as_ref(),
+                    [(result.place, descriptor_value)],
+                )?;
+                self.element_view_values.validate_append(&view_row)?;
+                self.structural_values.validate_append(&value_row)?;
+                self.element_view_values.append(&mut view_row)?;
+                self.structural_values.append(&mut value_row)?;
+                self.local_structural_identities.commit_cursor(cursor);
+                self.track_affine_result(result);
+                Ok(OperationFlow::Advance)
+            }
+            (
+                StructuralTypeShape::ByteSequence(carrier),
+                StructuralTypeShape::ElementView {
+                    element: dest_element,
+                    ..
+                },
+            ) if source.access == StructuralAccess::SharedBorrow
+                && carrier.is_shared_readable_view() =>
+            {
+                let (selected, binding) = self.readable_byte_descriptor(source)?;
+                let shared = self.reborrow_byte_sequence_binding(
+                    &binding,
+                    &selected,
+                    StructuralAccess::SharedBorrow,
+                )?;
+                let bytes = shared.snapshot(self)?;
+                let layout = terminal_semantics::representation_element_layout(
+                    self.structural_types(),
+                    *dest_element,
+                )
+                .ok_or(malformed())?;
+                let representation =
+                    super::representation::RepresentationView::from_immutable_bytes(bytes, layout)?;
+                let extent = representation.length;
+                let mut cursor = self.local_structural_identities.cursor();
+                let descriptor_value = TerminalStructuralValue {
+                    opaque_identity: self
+                        .local_structural_identities
+                        .allocate_staged(&mut cursor)?,
+                    structural_type: result.structural_type,
+                    qualifications: result.qualifications.to_vec(),
+                    projected_qualifications: result.projected_qualifications.to_vec(),
+                    path: Vec::new(),
+                };
+                let mut view_row = crate::storage::runtime_rows::DensePlaceRows::from_rows(
+                    self.account.as_ref(),
+                    [(
+                        result.place,
+                        ElementView {
+                            diagnostic_source: source.place,
+                            backing: ElementViewBacking::Representation(Arc::new(representation)),
+                            window: 0..extent,
+                            home: None,
+                            descriptor_home: Some(descriptor_value.clone()),
+                            access: StructuralAccess::SharedBorrow,
+                        },
+                    )],
+                )?;
+                let mut value_row = crate::storage::runtime_rows::DensePlaceRows::from_rows_local(
+                    self.local_account.as_ref(),
+                    [(result.place, descriptor_value)],
+                )?;
+                self.element_view_values.validate_append(&view_row)?;
+                self.structural_values.validate_append(&value_row)?;
+                self.element_view_values.append(&mut view_row)?;
+                self.structural_values.append(&mut value_row)?;
+                self.local_structural_identities.commit_cursor(cursor);
+                self.track_affine_result(result);
+                Ok(OperationFlow::Advance)
+            }
+            (
+                StructuralTypeShape::FixedArray {
+                    length: src_len, ..
+                },
+                StructuralTypeShape::FixedArray {
+                    length: dst_len, ..
+                },
+            ) if source.access == StructuralAccess::Owned && src_len == dst_len => {
+                let mut copied = self.scalar_array_snapshot(source, source_type)?;
+                copied.structural_type = result.structural_type;
+                copied.qualifications = result.qualifications.to_vec();
+                let mut frontier = self.live_affine_frontier.clone();
+                let mut consumed = Vec::new();
+                if self
+                    .live_affine_frontier
+                    .iter()
+                    .any(|discard| discard.place == source.place)
+                {
+                    let transfers_custody =
+                        self.stage_constructor_operand(source, &mut frontier, &mut consumed)?;
+                    if !transfers_custody {
+                        return Err(TerminalInterpretError::AffineFrontierMismatch);
+                    }
+                    let claims = self.stage_constructor_claims(
+                        crate::storage::record::ResultClaimOrigin::Transfer,
+                        result,
+                        &[(source, Vec::new())],
+                        &mut frontier,
+                        &|_| None,
+                    )?;
+                    let retirement =
+                        self.prepare_constructor_operands(frontier, &consumed, claims)?;
+                    self.scalar_array_values.publish(result.place, copied)?;
+                    retirement.commit(self)?;
+                } else {
+                    self.scalar_array_values.publish(result.place, copied)?;
+                    if source.path.is_empty() {
+                        self.scalar_array_values.remove(&source.place);
+                        self.structural_values.remove(&source.place);
+                    }
+                }
+                self.track_affine_result(result);
+                Ok(OperationFlow::Advance)
+            }
+            _ => Err(malformed()),
+        }
+    }
 }
 
 fn is_unrestricted_unsigned_byte(declaration: &StructuralTypeDeclaration) -> bool {
