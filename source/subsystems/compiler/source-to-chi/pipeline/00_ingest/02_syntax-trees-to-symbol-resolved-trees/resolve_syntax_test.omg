@@ -6,6 +6,8 @@ use prelude/build_prelude.omg;
 use lookup/declaration_lookup.omg as declarations;
 use resolve/declared_types.omg as decl_types;
 use resolve_syntax.omg as resolver;
+use resolve/resolve_syntax_table_primitives.omg as table_prims;
+use {compiler_foundation}/language-core/bundled_files.omg;
 use resolve/resolve_syntax_calls_and_demands.omg as calls;
 use resolve/resolve_syntax_worklist_enqueue.omg as enqueue;
 use resolve/resolve_syntax_table_primitives.omg as work_primitives;
@@ -6788,4 +6790,73 @@ public machine test_quotient_evidence_builtins_are_seeded()
     require_ok(bogus_sym == |resolver|::SYMBOL_NONE);
 
     |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+}
+
+// Positive and fail-closed negative twins for `SealedBoundaryIntrinsic` (Matrix F.3).
+public machine test_sealed_boundary_intrinsic_registration_twins()
+    satisfies QuotientEvidenceResolveTests::run
+    crashes? Trap
+{
+    // Positive 1: Sealed boundary intrinsics classify 1:1 with Rust `sealed_boundary_intrinsic`.
+    let act_park: |table_prims|::SealedBoundaryIntrinsicResult = |table_prims|::classify_sealed_boundary_intrinsic(|bundled_files|::BF_CORE_ACTIVATION, "park");
+    require_ok(act_park.found && act_park.kind == |table_prims|::SBI_ACTIVATION_PARK);
+
+    let res_init: |table_prims|::SealedBoundaryIntrinsicResult = |table_prims|::classify_sealed_boundary_intrinsic(
+        |bundled_files|::BF_CORE_RESIDENT,
+        "initialize"
+    );
+    require_ok(res_init.found && res_init.kind == |table_prims|::SBI_CORE_RESIDENT_INITIALIZE);
+
+    let nb_shared: |table_prims|::SealedBoundaryIntrinsicResult = |table_prims|::classify_sealed_boundary_intrinsic(
+        |bundled_files|::BF_CORE_UNSAFE,
+        "borrow_at"
+    );
+    require_ok(nb_shared.found && nb_shared.kind == |table_prims|::SBI_NATIVE_BORROW_SHARED_AT);
+
+    let static_int: |table_prims|::SealedBoundaryIntrinsicResult = |table_prims|::classify_sealed_boundary_intrinsic(
+        |bundled_files|::BF_CORE_STATIC_INTERRUPT,
+        "view_static_interrupt_context"
+    );
+    require_ok(static_int.found && static_int.kind == |table_prims|::SBI_STATIC_INTERRUPT_CONTEXT);
+
+    // Negative 1: Non-boundary or unknown bundled names fail closed.
+    let unknown_act: |table_prims|::SealedBoundaryIntrinsicResult = |table_prims|::classify_sealed_boundary_intrinsic(
+        |bundled_files|::BF_CORE_ACTIVATION,
+        "not_a_real_intrinsic"
+    );
+    require_ok(!unknown_act.found && unknown_act.kind == |table_prims|::SBI_NONE);
+}
+
+// Positive and fail-closed negative twins for `CryptoRound` (Matrix F.3).
+public machine test_crypto_round_registration_twins()
+    satisfies QuotientEvidenceResolveTests::run
+    crashes? Trap
+{
+    // Positive 1: FIPS 180-4 SHA-256 self-check on "abc" matches NIST vector ba7816bf...f20015ad.
+    let abc_digest: [u8; 32] = |table_prims|::sha256_digest_bytes("abc");
+    require_ok(abc_digest[0u64] == 186u8 && abc_digest[1u64] == 120u8 && abc_digest[2u64] == 22u8 && abc_digest[3u64] == 191u8);
+    require_ok(abc_digest[30u64] == 21u8 && abc_digest[31u64] == 173u8);
+
+    // Positive 2: Authenticated `CryptoRound` succeeds with exact AES/SHA256 digests.
+    let aes_digest: [u8; 32] = [
+        245u8, 128u8, 204u8, 107u8, 64u8, 24u8, 174u8, 245u8, 66u8, 10u8, 223u8, 191u8, 24u8, 251u8, 222u8, 174u8, 15u8, 138u8, 219u8, 169u8, 90u8, 131u8, 82u8,
+        168u8, 164u8, 241u8, 15u8, 143u8, 116u8, 31u8, 138u8, 85u8
+    ];
+    let aes_ok: |table_prims|::CryptoRoundResult = |table_prims|::checked_crypto_round_with_digest("simd/aes.omg", "aes_encrypt_round", @aes_digest);
+    require_ok(aes_ok.found && aes_ok.round == |table_prims|::CRYPTO_ROUND_AES_ENCRYPT);
+
+    let sha_digest: [u8; 32] = [
+        97u8, 208u8, 81u8, 176u8, 178u8, 78u8, 51u8, 141u8, 122u8, 45u8, 18u8, 179u8, 233u8, 29u8, 191u8, 116u8, 224u8, 87u8, 84u8, 196u8, 118u8, 239u8, 154u8,
+        42u8, 241u8, 41u8, 200u8, 86u8, 196u8, 155u8, 173u8, 96u8
+    ];
+    let sha_ok: |table_prims|::CryptoRoundResult = |table_prims|::checked_crypto_round_with_digest("simd/sha256.omg", "sha256_rounds2", @sha_digest);
+    require_ok(sha_ok.found && sha_ok.round == |table_prims|::CRYPTO_ROUND_SHA256_ROUNDS2);
+
+    // Negative 1: Matching filename + symbol name with tampered source bytes MUST fail closed.
+    let forged_aes: |table_prims|::CryptoRoundResult = |table_prims|::checked_crypto_round("simd/aes.omg", "aes_encrypt_round", "forged implementation");
+    require_ok(!forged_aes.found && forged_aes.round == |table_prims|::CRYPTO_ROUND_NONE);
+
+    // Negative 2: Cross-digest swap (SHA-256 digest supplied for AES) fails closed.
+    let swapped: |table_prims|::CryptoRoundResult = |table_prims|::checked_crypto_round_with_digest("simd/aes.omg", "aes_encrypt_round", @sha_digest);
+    require_ok(!swapped.found && swapped.round == |table_prims|::CRYPTO_ROUND_NONE);
 }

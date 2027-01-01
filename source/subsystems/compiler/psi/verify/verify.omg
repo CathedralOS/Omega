@@ -6796,3 +6796,97 @@ machine run_wire_bodies_and_v24_admission(
         outcome
     }
 }
+
+// Independently decodes and verifies the optional `PSIMEX\0\0` named mathematical
+// exports section of a saved `PSIART\0\0` v5 artifact under `limits`, matching
+// `verify_named_mathematical_exports_from_bytes` (`codec.rs:1431`, Matrix T.13).
+public machine verify_named_mathematical_exports_from_bytes(
+    artifact_bytes: @[u8],
+    limits: |closed_module|::PsiLoadLimits,
+    expected_module_path: @[u8],
+    expected_canonical_name: @[u8],
+    expected_level_arity: u32,
+    expected_type_row_bytes: @[u8],
+    allow_assumptions: bool8
+) -> |artifact_envelope|::MathExportVerifyResult
+    reaches none
+{
+    let insp: |artifact_envelope|::EnvelopeLedgerInspect = |artifact_envelope|::envelope_inspect_ledger(artifact_bytes, limits);
+    let outcome: |artifact_envelope|::MathExportVerifyResult = match insp.status != |artifact_envelope|::ENV_OK {
+        true ->
+            |artifact_envelope|::MathExportVerifyResult {
+                status: |artifact_envelope|::MATH_EXPORT_MALFORMED_WIRE,
+                declaration_count: 0u32,
+                root_declaration_index: 0u32,
+                root_level_arity: 0u32,
+                root_assumption_count: 0u32
+            },
+        false -> {
+            let prefix_end: u64 = match insp.has_ledger && insp.prefix_offset <= artifact_bytes.length {
+                true -> insp.prefix_offset,
+                false -> artifact_bytes.length
+            };
+            mutable empty_rows: [u8; 0];
+            mutable empty_dict: [u32; 0];
+            mutable empty_model: [u32; 0];
+            mutable empty_handles: [u32; 0];
+            mutable empty_spans: [|oracle|::ByteSpan; 0];
+            mutable read_core: |prop_pool|::EvidenceReadCore;
+            let decoded: |artifact_envelope|::EnvelopeDecodeResult = |artifact_envelope|::envelope_decode_within_in_slices(
+                @artifact_bytes[..prefix_end],
+                limits,
+                @mutable empty_rows[..],
+                @mutable empty_dict[..],
+                @mutable empty_model[..],
+                @mutable read_core,
+                @mutable empty_handles[..],
+                @mutable empty_spans[..]
+            );
+            match decoded.status != |artifact_envelope|::ENV_OK {
+                true ->
+                    |artifact_envelope|::MathExportVerifyResult {
+                        status: |artifact_envelope|::MATH_EXPORT_MALFORMED_WIRE,
+                        declaration_count: 0u32,
+                        root_declaration_index: 0u32,
+                        root_level_arity: 0u32,
+                        root_assumption_count: 0u32
+                    },
+                false ->
+                    match !decoded.slices.has_named_mathematical_exports {
+                        true ->
+                            |artifact_envelope|::MathExportVerifyResult {
+                                status: |artifact_envelope|::MATH_EXPORT_MISSING_SECTION,
+                                declaration_count: 0u32,
+                                root_declaration_index: 0u32,
+                                root_level_arity: 0u32,
+                                root_assumption_count: 0u32
+                            },
+                        false -> {
+                            let math_start: u64 = decoded.slices.named_mathematical_exports_start;
+                            let math_len: u64 = decoded.slices.named_mathematical_exports_len;
+                            match math_start > prefix_end || math_len > prefix_end - math_start {
+                                true ->
+                                    |artifact_envelope|::MathExportVerifyResult {
+                                        status: |artifact_envelope|::MATH_EXPORT_MALFORMED_WIRE,
+                                        declaration_count: 0u32,
+                                        root_declaration_index: 0u32,
+                                        root_level_arity: 0u32,
+                                        root_assumption_count: 0u32
+                                    },
+                                false ->
+                                    |artifact_envelope|::verify_named_mathematical_exports_section(
+                                        @artifact_bytes[math_start..math_start + math_len],
+                                        expected_module_path,
+                                        expected_canonical_name,
+                                        expected_level_arity,
+                                        expected_type_row_bytes,
+                                        allow_assumptions
+                                    )
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
