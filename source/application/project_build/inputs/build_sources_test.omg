@@ -925,7 +925,11 @@ machine run_calling_policy_plan_case(
                     };
                     let empty_bindings: [|resolver|::ResolvedPage; 0] = [];
                     |calling_policies|::plan_calling_policy_specs(
-                        @($inputs),
+                        |sources|::ProductView {
+                            workspace: @($inputs),
+                            files: @inputs.files[..],
+                            executable: @inputs.captured.executable[..]
+                        },
                         source_bytes,
                         @($root_parsed),
                         additional_view,
