@@ -653,7 +653,7 @@ mod termination_tests {
             machine.contract.id = ContractId::new(ordinal).unwrap();
             module.machines.push(machine);
         }
-        let mut serial = StreamingModuleEncoder::new(module.machines.len()).unwrap();
+        let mut serial = StreamingModuleEncoder::new(&module).unwrap();
         for machine in &module.machines {
             serial.push_machine(machine).unwrap();
         }

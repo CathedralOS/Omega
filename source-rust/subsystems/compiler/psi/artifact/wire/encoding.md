@@ -33,10 +33,22 @@ their declared order. Recursive terms are encoded as flat tables whose entries
 refer only to earlier entries, so nesting depth is unbounded: only the encoded
 size and count limits stated for each section bound a term.
 
-### Flat tables in format 345
+### Flat tables in format 346
+
+The physical machine contract starts with its contract ID and one declaration
+tag. Tag 0 means absent. Tag 2 reuses the complete checked declaration at the
+same zero-based position in the leading consecutive callable rows of the
+proof scope in `DECLARATIONS`. The first non-callable ends that prefix;
+positions never reset at a page, batch, or wave. Tag 1 carries a complete
+inline declaration only if that slot is unavailable or differs in any field,
+including the contract commitment. Reject tag 2 without a corresponding row,
+an inline duplicate, and every other tag. The scope still owns the original
+record. Neither the proof table nor the proof ledger is needed to expand it.
+Interleaved digest records and standalone contracts retain their ordinary
+optional declaration (0/1), independent of sharing.
 
 Repeated structural rows and proof terms occupy most of a large artifact.
-Format 345 stores six independent tables after the magic and little-endian
+Format 346 stores six independent tables after the magic and little-endian
 `u16` format and vocabulary markers. It elides successive operation and
 scalar-result IDs. Six-byte width directories cover 24 semantic ID families
 across all physically present typed ID fields
@@ -1987,7 +1999,7 @@ contributes range clauses to the operation's index obligation.
 
 Module bytes start with `PSITERM\0`, the `u16` format and vocabulary
 markers (see [Section identities](#section-identities)), then
-[six packed tables](#flat-tables-in-format-345). The declarations table
+[six packed tables](#flat-tables-in-format-346). The declarations table
 begins with a Boolean presence flag and, when present, the entry callable.
 The entry callable uses its ordinary machine-or-boundary tag and identifier
 encoding. An absent default entry requires empty root-service reach; it does
@@ -2145,7 +2157,7 @@ Older markers are rejected before their payload is read.
 | 58 | per-value packages | counted schemas, counted openings, counted operation sites (`DECLARATIONS`) |
 | 59 | assembly linear disposals | counted `(machine_id, parameter_id)` rows (`PROOFS`) |
 
-Format 345 partitions these tables across the six-table flat header (`IDENTITIES`, `DECLARATIONS`, `PROOFS`, plus `MACHINES`, `BLOCKS`, and `OPERATIONS` for machines). Legacy dynamic dispatch was retired at marker 319 and has no wire table.
+Format 346 partitions these tables across the six-table flat header (`IDENTITIES`, `DECLARATIONS`, `PROOFS`, plus `MACHINES`, `BLOCKS`, and `OPERATIONS` for machines). Legacy dynamic dispatch was retired at marker 319 and has no wire table.
 
 A schema holds its public record storage ID and a counted list of abstract
 storage type IDs in hidden-parameter order. Schemas are sorted by record ID.
@@ -2241,7 +2253,7 @@ successful recursive components with exact member and operational-call ordinals,
 and pending target-condition owners. Calling policy instances name their exact
 proof declaration independently of their optional emitted callable.
 
-In format 345 the evaluation byte in a proof callable header is 0 for a
+In format 346 the evaluation byte in a proof callable header is 0 for a
 nonempty refusal, 1 for a nonempty explicit display name, or 2 to reuse
 the resolved callable's identity text. Use 2 exactly when those bytes
 match. A receiver charges the restored name against the load budget.
@@ -2759,7 +2771,7 @@ record whose geometry remains target dependent uses structural shape tag `13`,
 a nonzero layout-application `u32`, and its counted structural fields. It has
 no packed or host-selected geometry in the portable artifact.
 
-A record's or sum's invariant must survive its chosen physical layout. In Format 345,
+A record's or sum's invariant must survive its chosen physical layout. In Format 346,
 structural shape tags `1` (packed record), `3` (sum), `10` (authored record), `13` (target
 layout record), `14` (access view), `15` (accessor), and `22` (pending sum) unconditionally
 carry their counted `requires` clauses as canonical propositions in authored order immediately
@@ -4134,7 +4146,7 @@ proof kernel.
 
 ### Modular proof ledger
 
-Format 345 permits one optional trailing Section 6 after the last declared
+Format 346 permits one optional trailing Section 6 after the last declared
 section of a marker 5 artifact. The six packed semantic tables, program
 fingerprint, manifest and execution authority are unchanged. By default
 `--emit-psi` includes the ledger. With `--omit-proof-certificates`, the file
@@ -4358,7 +4370,7 @@ outside this codec.
 <!-- envelope-markers -->
 | Envelope | Magic | `u16` marker | Vocabulary field |
 | --- | --- | --- | --- |
-| semantic module | `PSITERM\0` | 345 | yes |
+| semantic module | `PSITERM\0` | 346 | yes |
 | canonical artifact | `PSIART\0\0` | 5 | no |
 | operation evidence | `PSIOEVD\0` | 4 | yes |
 | debug map | `PSIDBG\0\0` | 1 | yes |

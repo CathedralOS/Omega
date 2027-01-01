@@ -1,5 +1,7 @@
 // Unified 3-mode (measure, narrow, expand) wire transcoder for the MACHINES
 // table parent row (machine header + machine contract).
+use {wire}/codec_bytes.omg as bytes;
+use {wire}/record_views.omg as views;
 use {psi_callable_encoding}/machine_declarations.omg as decls;
 use {psi_packed_tables}/id_widths.omg as ids;
 use codecs/sections/structure/id_transcode/primitives.omg as prim;
@@ -440,17 +442,46 @@ public machine step_machine_header(
 // MachineContract (callable-encoding/src/contracts.rs)
 // ============================================================================
 
+// A shared marker expands into the ordinary present flag and the exact
+// declaration bytes. Narrowing sees marker 2 only from the checked publisher.
 machine step_checked_machine_declaration(
     state: @mutable |prim|::State,
     input: @[u8],
-    output: @mutable [u8]
+    output: @mutable [u8],
+    shared: @[u8]
 ) -> bool8 {
+    let flag: u64 = state.output_pos;
+    let tag: |prim|::U8Step = |prim|::step_u8(state, input, output);
     let start: u64 = state.input_pos;
-    let decoded: |decls|::DecodeMachineDeclResult = |decls|::read_machine_declaration(input, start);
-    transition decoded.status == |decls|::CALLABLE_OK && decoded.next_offset >= start {
-        true -> |prim|::copy_fixed(state, input, output, decoded.next_offset - start),
-        false -> false
-    }
+    let outcome: bool8 = match {
+        !tag.ok -> false,
+        tag.value == 0 -> true,
+        tag.value == 1 -> {
+            let decoded: |decls|::DecodeMachineDeclResult = |decls|::read_machine_declaration(input, start);
+            match decoded.status != |decls|::CALLABLE_OK || decoded.next_offset < start {
+                true -> false,
+                false -> {
+                    let length: u64 = decoded.next_offset - start;
+                    let duplicate: bool8 = shared.length == length && |views|::view_bytes_equal(
+                        input,
+                        |views|::FieldSpan { offset: start, length: length },
+                        shared
+                    );
+                    !duplicate && |prim|::copy_fixed(state, input, output, length)
+                }
+            }
+        },
+        tag.value != 2 -> false,
+        state.mode != |prim|::MODE_EXPAND -> true,
+        shared.length == 0 || flag >= output.length -> false,
+        _ -> {
+            output[flag] = 1;
+            let stored: |bytes|::WriteResult = |bytes|::write_bytes(output, state.output_pos, shared);
+            state.output_pos = stored.next_pos;
+            stored.ok
+        }
+    };
+    outcome
 }
 
 machine step_parameter_order(
@@ -1258,14 +1289,10 @@ machine step_optional_bool(
 public machine step_machine_contract(
     state: @mutable |prim|::State,
     input: @[u8],
-    output: @mutable [u8]
+    output: @mutable [u8],
+    shared: @[u8]
 ) -> bool8 {
-    let id_ok: bool8 = |prim|::step_id(state, input, output, |ids|::CONTRACT);
-    let has_decl: |prim|::BoolStep = match id_ok {
-        true -> |prim|::step_bool(state, input, output),
-        false -> |prim|::BoolStep { .. }
-    };
-    let decl_ok: bool8 = has_decl.ok && (!has_decl.value || step_checked_machine_declaration(state, input, output));
+    let decl_ok: bool8 = |prim|::step_id(state, input, output, |ids|::CONTRACT) && step_checked_machine_declaration(state, input, output, shared);
     let has_dispatch: |prim|::BoolStep = match decl_ok {
         true -> |prim|::step_bool(state, input, output),
         false -> |prim|::BoolStep { .. }
@@ -1317,7 +1344,7 @@ public machine parent_codes(
     let head: HeaderResult = step_machine_header(@mutable state, header, @mutable empty[..]);
     let head_done: bool8 = head.valid && state.input_pos == header.length;
     state.input_pos = 0u64;
-    let tail_done: bool8 = head_done && step_machine_contract(@mutable state, contract, @mutable empty[..]) && state.input_pos == contract.length;
+    let tail_done: bool8 = head_done && step_machine_contract(@mutable state, contract, @mutable empty[..], @contract[..0]) && state.input_pos == contract.length;
     transition tail_done {
         true -> state.directory.codes,
         false -> |ids|::INVALID_CODES

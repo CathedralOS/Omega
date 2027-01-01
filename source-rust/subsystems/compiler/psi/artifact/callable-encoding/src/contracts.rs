@@ -18,6 +18,22 @@ type CrashRoutes = List<psi_declaration_encoding::crash_routes::Bucket>;
 pub struct Contract;
 impl Field<MachineContract> for Contract {
     fn write(writer: &mut Writer, value: &MachineContract) -> Result<(), CodecError> {
+        Self::write_with_declaration(writer, value, None)
+    }
+
+    fn read(reader: &mut Reader<'_>) -> Result<MachineContract, CodecError> {
+        Self::read_with_declaration(reader, None)
+    }
+}
+
+impl Contract {
+    /// Only physical machine rows have a corresponding proof-scope slot.
+    /// Digest and stand-alone contracts always include the full declaration.
+    pub fn write_with_declaration(
+        writer: &mut Writer,
+        value: &MachineContract,
+        shared: Option<&terminal_psi::CheckedMachineDeclaration>,
+    ) -> Result<(), CodecError> {
         let MachineContract {
             id,
             declaration,
@@ -56,7 +72,11 @@ impl Field<MachineContract> for Contract {
             outcome_specific_ensures,
         } = value;
         Id::write(writer, id)?;
-        Optional::<MachineDeclaration>::write(writer, declaration)?;
+        if shared.is_some() && declaration.as_ref() == shared {
+            writer.u8(2);
+        } else {
+            Optional::<MachineDeclaration>::write(writer, declaration)?;
+        }
         Optional::<crate::signatures::Dispatch>::write(
             writer,
             &selected_application.as_ref().cloned(),
@@ -98,9 +118,23 @@ impl Field<MachineContract> for Contract {
         List::<OutcomeEnsure>::write(writer, outcome_specific_ensures)
     }
 
-    fn read(reader: &mut Reader<'_>) -> Result<MachineContract, CodecError> {
+    pub fn read_with_declaration(
+        reader: &mut Reader<'_>,
+        shared: Option<&terminal_psi::CheckedMachineDeclaration>,
+    ) -> Result<MachineContract, CodecError> {
         let id = Id::read(reader)?;
-        let declaration = Optional::<MachineDeclaration>::read(reader)?;
+        let declaration = match reader.u8()? {
+            0 => None,
+            1 => {
+                let row = MachineDeclaration::read(reader)?;
+                if shared == Some(&row) {
+                    return Err(CodecError::NonCanonicalEncoding);
+                }
+                Some(row)
+            }
+            2 => Some(shared.ok_or(CodecError::NonCanonicalEncoding)?.clone()),
+            _ => return Err(CodecError::NonCanonicalEncoding),
+        };
         let selected_application = Optional::<crate::signatures::Dispatch>::read(reader)?;
         let parameters = List::<Declaration>::read(reader)?;
         let parameter_order = List::<ParameterKind>::read(reader)?;

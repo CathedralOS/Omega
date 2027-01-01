@@ -243,18 +243,10 @@ public machine decode_prelude_and_proof_scope(
         false -> |pre_wire|::failed_section_count(carriers.status, offset)
     };
     $proof = formations.next;
-    let qualifications: ScalarQualificationsResult = match formations.status == |codec|::CODEC_OK {
-        true -> decode_scalar_qualifications(bytes, offset, identity_count),
-        false -> |pre_wire|::failed_scalar_qualifications(formations.status, offset)
-    };
-    let quotients: QuotientCatalogResult = match qualifications.status == |codec|::CODEC_OK {
-        true -> decode_quotient_catalog(bytes, qualifications.next, identity_count),
-        false -> |pre_wire|::failed_quotient_catalog(qualifications.status, offset)
-    };
-    let folded: FoldedConstantsResult = match quotients.status == |codec|::CODEC_OK {
-        true -> decode_folded_constants(bytes, quotients.next, identity_count),
-        false -> |pre_wire|::failed_folded_constants(quotients.status, offset)
-    };
+    let catalogs: ScalarCatalogs = scalar_catalogs(bytes, offset, identity_count, formations.status);
+    let qualifications: ScalarQualificationsResult = catalogs.qualifications;
+    let quotients: QuotientCatalogResult = catalogs.quotients;
+    let folded: FoldedConstantsResult = catalogs.folded;
     let applications: ScalarApplicationsResult = match folded.status == |codec|::CODEC_OK {
         true -> decode_scalar_applications(bytes, folded.next, identity_count, parameter_types_scratch),
         false -> |pre_wire|::failed_scalar_applications(folded.status, offset)
@@ -299,6 +291,59 @@ public machine decode_prelude_and_proof_scope(
                 proof_pending_evaluation_condition_count: applications.proof_scope.pending_evaluation_condition_count,
                 proof_recursive_component_count: applications.proof_scope.recursive_component_count
             }
+    }
+}
+
+data ScalarCatalogs [copy] {
+    qualifications: ScalarQualificationsResult;
+    quotients: QuotientCatalogResult;
+    folded: FoldedConstantsResult;
+}
+
+machine scalar_catalogs(
+    bytes: @[u8],
+    offset: u64,
+    identity_count: u64,
+    status: u8
+) -> ScalarCatalogs {
+    let qualifications: ScalarQualificationsResult = match status == |codec|::CODEC_OK {
+        true -> decode_scalar_qualifications(bytes, offset, identity_count),
+        false -> |pre_wire|::failed_scalar_qualifications(status, offset)
+    };
+    let quotients: QuotientCatalogResult = match qualifications.status == |codec|::CODEC_OK {
+        true -> decode_quotient_catalog(bytes, qualifications.next, identity_count),
+        false -> |pre_wire|::failed_quotient_catalog(qualifications.status, offset)
+    };
+    let folded: FoldedConstantsResult = match quotients.status == |codec|::CODEC_OK {
+        true -> decode_folded_constants(bytes, quotients.next, identity_count),
+        false -> |pre_wire|::failed_folded_constants(quotients.status, offset)
+    };
+    ScalarCatalogs {
+        qualifications: qualifications,
+        quotients: quotients,
+        folded: folded
+    }
+}
+
+public machine scope_declarations(
+    bytes: @[u8],
+    offset: u64,
+    identity_count: u64
+) -> SectionCountResult {
+    let catalogs: ScalarCatalogs = scalar_catalogs(bytes, offset, identity_count, |codec|::CODEC_OK);
+    let applications: ScalarApplicationsResult = match catalogs.folded.status == |codec|::CODEC_OK {
+        true -> |pre_scope|::application_prefix(bytes, catalogs.folded.next),
+        false -> |pre_wire|::failed_scalar_applications(catalogs.folded.status, offset)
+    };
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: applications.next };
+    let count: |wire|::ReadU64Result = match applications.status == |codec|::CODEC_OK {
+        true -> |wire|::read_bounded_count(@mutable reader, bytes, 5u64),
+        false -> |wire|::ReadU64Result { status: applications.status, value: 0 }
+    };
+    SectionCountResult {
+        status: count.status,
+        count: count.value,
+        next: reader.offset
     }
 }
 
