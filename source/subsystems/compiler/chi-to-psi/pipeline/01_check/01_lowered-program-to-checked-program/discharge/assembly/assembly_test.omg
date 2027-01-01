@@ -391,3 +391,100 @@ public machine test_memory_index_modes()
     require_true(|catalog|::asm_catalog_entry("ldr.pre.post").entry_kind != |catalog|::ASM_CATALOG_CONTRACT);
     require_true(|catalog|::asm_catalog_entry("lea.pre").entry_kind != |catalog|::ASM_CATALOG_CONTRACT);
 }
+
+public machine test_x86_double_width_divide_catalog_and_scalar_semantics()
+    satisfies AssemblyTests::run
+    crashes? Trap
+{
+    let udiv_entry: |catalog|::AsmCatalogEntry = |catalog|::asm_catalog_entry("div");
+    let sdiv_entry: |catalog|::AsmCatalogEntry = |catalog|::asm_catalog_entry("idiv");
+    let udiv_form: |catalog|::WordForm = |catalog|::word_form(udiv_entry.contract);
+    let sdiv_form: |catalog|::WordForm = |catalog|::word_form(sdiv_entry.contract);
+    require_true(udiv_entry.entry_kind == |catalog|::ASM_CATALOG_CONTRACT && sdiv_entry.entry_kind == |catalog|::ASM_CATALOG_CONTRACT);
+    require_true(udiv_form.valid && udiv_form.operation == |catalog|::ASM_WORD_DIVIDE_UNSIGNED);
+    require_true(sdiv_form.valid && sdiv_form.operation == |catalog|::ASM_WORD_DIVIDE_SIGNED);
+    require_true(udiv_entry.contract.target == |registers|::ASM_TARGET_X86_64 && sdiv_entry.contract.target == |registers|::ASM_TARGET_X86_64);
+    require_true(udiv_entry.contract.flags_data_flow == |catalog|::ASM_FLAGS_FLOW_ARITHMETIC_RESULT);
+    require_true(sdiv_entry.contract.flags_data_flow == |catalog|::ASM_FLAGS_FLOW_ARITHMETIC_RESULT);
+
+    // Unsigned 64-by-32: ((2 << 32) | 5) / 3 = 2863311532 rem 1
+    let u32_ok: |scalar|::DivideOutcome = |scalar|::divide_words(
+        |scalar|::exact(|types|::TYPE_U32, 2u64),
+        |scalar|::exact(|types|::TYPE_U32, 5u64),
+        |scalar|::exact(|types|::TYPE_U32, 3u64),
+        false
+    );
+    require_true(!u32_ok.may_fault && u32_ok.quotient.minimum == 2863311532u64 && u32_ok.remainder.minimum == 1u64);
+    let u32_zero: |scalar|::DivideOutcome = |scalar|::divide_words(
+        |scalar|::exact(|types|::TYPE_U32, 0u64),
+        |scalar|::exact(|types|::TYPE_U32, 7u64),
+        |scalar|::exact(|types|::TYPE_U32, 0u64),
+        false
+    );
+    require_true(u32_zero.may_fault);
+    let u32_ovf: |scalar|::DivideOutcome = |scalar|::divide_words(
+        |scalar|::exact(|types|::TYPE_U32, 3u64),
+        |scalar|::exact(|types|::TYPE_U32, 0u64),
+        |scalar|::exact(|types|::TYPE_U32, 3u64),
+        false
+    );
+    require_true(u32_ovf.may_fault);
+
+    // Signed 64-by-32: -7 / 3 = -2 rem -1, and i32::MIN / -1 faults
+    let s32_neg: |scalar|::DivideOutcome = |scalar|::divide_words(
+        |scalar|::exact(|types|::TYPE_U32, 4294967295u64),
+        |scalar|::exact(|types|::TYPE_U32, 4294967289u64),
+        |scalar|::exact(|types|::TYPE_U32, 3u64),
+        true
+    );
+    require_true(!s32_neg.may_fault && s32_neg.quotient.minimum == 4294967294u64 && s32_neg.remainder.minimum == 4294967295u64);
+    let s32_min_ovf: |scalar|::DivideOutcome = |scalar|::divide_words(
+        |scalar|::exact(|types|::TYPE_U32, 4294967295u64),
+        |scalar|::exact(|types|::TYPE_U32, 2147483648u64),
+        |scalar|::exact(|types|::TYPE_U32, 4294967295u64),
+        true
+    );
+    require_true(s32_min_ovf.may_fault);
+
+    // Unsigned 128-by-64 Knuth D: ((d - 1) << 64 | u64::MAX) / d = u64::MAX rem (d - 1)
+    let knuth_d: u64 = 9223372041149743103u64; // 0x8000_0000_ffff_ffff
+    let u64_max_q: |scalar|::DivideOutcome = |scalar|::divide_words(
+        |scalar|::exact(|types|::TYPE_U64, knuth_d - 1u64),
+        |scalar|::exact(|types|::TYPE_U64, 18446744073709551615u64),
+        |scalar|::exact(|types|::TYPE_U64, knuth_d),
+        false
+    );
+    require_true(!u64_max_q.may_fault && u64_max_q.quotient.minimum == 18446744073709551615u64 && u64_max_q.remainder.minimum == knuth_d - 1u64);
+
+    // Signed 128-by-64: -7 / 3 = -2 rem -1, and i64::MIN / -1 faults
+    let s64_neg: |scalar|::DivideOutcome = |scalar|::divide_words(
+        |scalar|::exact(|types|::TYPE_U64, 18446744073709551615u64),
+        |scalar|::exact(|types|::TYPE_U64, 18446744073709551609u64),
+        |scalar|::exact(|types|::TYPE_U64, 3u64),
+        true
+    );
+    require_true(!s64_neg.may_fault && s64_neg.quotient.minimum == 18446744073709551614u64 && s64_neg.remainder.minimum == 18446744073709551615u64);
+    let s64_min_ovf: |scalar|::DivideOutcome = |scalar|::divide_words(
+        |scalar|::exact(|types|::TYPE_U64, 18446744073709551615u64),
+        |scalar|::exact(|types|::TYPE_U64, 9223372036854775808u64),
+        |scalar|::exact(|types|::TYPE_U64, 18446744073709551615u64),
+        true
+    );
+    require_true(s64_min_ovf.may_fault);
+
+    // Interval safety proof: high < divisor && divisor > 0 proves no fault
+    let safe_interval: |scalar|::DivideOutcome = |scalar|::divide_words(
+        |scalar|::interval(|types|::TYPE_U64, 0u64, 9u64),
+        |scalar|::interval(|types|::TYPE_U64, 0u64, 18446744073709551615u64),
+        |scalar|::interval(|types|::TYPE_U64, 10u64, 100u64),
+        false
+    );
+    require_true(!safe_interval.may_fault && safe_interval.remainder.maximum == 99u64);
+    let unsafe_interval: |scalar|::DivideOutcome = |scalar|::divide_words(
+        |scalar|::interval(|types|::TYPE_U64, 0u64, 10u64),
+        |scalar|::interval(|types|::TYPE_U64, 0u64, 18446744073709551615u64),
+        |scalar|::interval(|types|::TYPE_U64, 10u64, 100u64),
+        false
+    );
+    require_true(unsafe_interval.may_fault);
+}

@@ -12,6 +12,7 @@ use lower/authored_assembly_lower.omg as hardware;
 use lower/assembly/values.omg;
 use lower/assembly/flags.omg;
 use lower/assembly/transform.omg;
+use lower/assembly/divide.omg;
 
 // Discover the largest view before binding inputs. Allocation must not
 // depend on which spelling the source happens to use first.
@@ -181,6 +182,10 @@ machine reserve(
                 },
                 |plan|::Row::Product { operation,.. } -> {
                     frame.has_flag_producer = frame.has_flag_producer || (operation != |catalog|::ASM_WORD_PRODUCT_HIGH && operation != |catalog|::ASM_WORD_PRODUCT_SPLIT);
+                    true
+                },
+                |plan|::Row::Divide { .. } -> {
+                    frame.has_flag_producer = true;
                     true
                 },
                 |plan|::Row::Calculate { chain, writes_flags,.. } -> {
@@ -615,89 +620,107 @@ machine effects(
     frame: @mutable |hardware|::AsmRegisterState,
     cursor: u32,
     limit: u32
-) -> bool8
+) -> u32
     reaches |memory|::OsPageMemory
     requires cursor <= limit
     terminates by limit - cursor
 {
-    let ok: bool8 = match cursor == limit {
-        true -> true,
+    let active: u32 = match cursor == limit {
+        true -> body.id,
         false -> {
             let row: |plan|::Row = |plan|::read(@program.types.assembly, cursor);
-            let valid: bool8 = match row {
-                |plan|::Row::Move { destination, source } -> transfer(program, typed, body, frame, destination, source),
-                |plan|::Row::Product { operation, high, low, left, right } -> product(program, typed, body, frame, operation, high, low, left, right),
-                |plan|::Row::Address { destination, base, index, scale, displacement, subtract } ->
-                    |values|::address(program, typed, body, frame, destination, base, index, scale, displacement, subtract),
-                |plan|::Row::AtomicUpdate { operation, ordering, input, output, place } ->
-                    atomic_update(program, typed, body, frame, operation, ordering, input, output, place),
-                |plan|::Row::PairTransfer { store, first, second, place } -> |values|::pair(program, typed, body, frame, store, first, second, place),
-                |plan|::Row::NarrowTransfer { access, carrier, register, place } ->
-                    narrow_transfer(program, typed, body, frame, access, carrier, register, place),
-                |plan|::Row::Transform { operation, writes_flags, destination, input, other } ->
-                    |transform|::emit(program, typed, body, frame, operation, writes_flags, destination, input, other),
-                |plan|::Row::Select { test, destination, on_set, on_clear } -> select_word(program, typed, body, frame, test, destination, on_set, on_clear),
-                |plan|::Row::Calculate { kind, writes_flags, chain, destination, left, right } ->
-                    calculate(program, typed, body, frame, kind, writes_flags, chain, destination, left, right),
-                |plan|::Row::Snapshot { destination } -> {
-                    let image: u32 = |flags|::snapshot(program, body.id, frame);
-                    |values|::store(program, typed, body, frame, destination, |types|::TYPE_U64, image)
-                },
-                |plan|::Row::Restore { source } -> {
-                    let image: u32 = |values|::source(program, typed, body, frame, source, |types|::TYPE_U64);
-                    system_write(program, body, frame, image, |operations|::SYSREG_RFLAGS) && |hardware|::restore_zero_flag(program, body.id, frame, image)
-                        && |flags|::restore(program, body.id, frame, image)
-                },
-                |plan|::Row::ControlWrite { source, register } -> {
-                    let code: u8 = match frame.target == |ir|::ASM_WIRE_TARGET_X86_64 && register <= |catalog|::ASM_CTRL_REG_CR4 {
-                        true -> |operations|::SYSREG_CR0 + register,
-                        false -> register
-                    };
-                    let value: u32 = |values|::source(program, typed, body, frame, source, |types|::TYPE_U64);
-                    system_write(program, body, frame, value, code)
-                },
-                |plan|::Row::Clobber { view } ->
-                    match (view as u64) < |registers|::ASM_SCRATCH_SLOT_COUNT {
-                        true -> {
-                            frame.initialized[view as u64] = false;
-                            true
+            let next_block: u32 = match row {
+                |plan|::Row::Divide { signed, high, low, divisor } -> |divide|::emit(program, typed, body, frame, signed, high, low, divisor),
+                _ -> {
+                    let valid: bool8 = match row {
+                        |plan|::Row::Move { destination, source } -> transfer(program, typed, body, frame, destination, source),
+                        |plan|::Row::Product { operation, high, low, left, right } -> product(program, typed, body, frame, operation, high, low, left, right),
+                        |plan|::Row::Address { destination, base, index, scale, displacement, subtract } ->
+                            |values|::address(program, typed, body, frame, destination, base, index, scale, displacement, subtract),
+                        |plan|::Row::AtomicUpdate { operation, ordering, input, output, place } ->
+                            atomic_update(program, typed, body, frame, operation, ordering, input, output, place),
+                        |plan|::Row::PairTransfer { store, first, second, place } -> |values|::pair(program, typed, body, frame, store, first, second, place),
+                        |plan|::Row::NarrowTransfer { access, carrier, register, place } ->
+                            narrow_transfer(program, typed, body, frame, access, carrier, register, place),
+                        |plan|::Row::Transform { operation, writes_flags, destination, input, other } ->
+                            |transform|::emit(program, typed, body, frame, operation, writes_flags, destination, input, other),
+                        |plan|::Row::Select { test, destination, on_set, on_clear } ->
+                            select_word(program, typed, body, frame, test, destination, on_set, on_clear),
+                        |plan|::Row::Calculate { kind, writes_flags, chain, destination, left, right } ->
+                            calculate(program, typed, body, frame, kind, writes_flags, chain, destination, left, right),
+                        |plan|::Row::Snapshot { destination } -> {
+                            let image: u32 = |flags|::snapshot(program, body.id, frame);
+                            |values|::store(program, typed, body, frame, destination, |types|::TYPE_U64, image)
                         },
-                        false -> false
-                    },
-                |plan|::Row::Fence { kind } ->
-                    kind <= |operations|::FENCE_AARCH64_FULL && |hardware|::emit_register_access_inst(
-                        program,
-                        body.id,
-                        |types|::TYPE_UNIT,
-                        0x0500u16 | (kind as u16),
-                        0,
-                        0,
-                        0,
-                        0
-                    ) != 0,
-                |plan|::Row::Nop -> |hardware|::emit_register_access_inst(program, body.id, |types|::TYPE_UNIT, |hardware|::TAG_CPU_NOP, 0, 0, 0, 0) != 0,
-                // Inputs were bound once on entry. Predicate terms and their
-                // obligations are consumed only by the proof engine.
-                |plan|::Row::Initialize { .. } -> true,
-                |plan|::Row::Require { .. } -> true,
-                |plan|::Row::Ensure { .. } -> true,
-                |plan|::Row::Register { .. } -> true,
-                |plan|::Row::Parameter { .. } -> true,
-                |plan|::Row::Dereference { .. } -> true,
-                |plan|::Row::Element { .. } -> true,
-                |plan|::Row::Field { .. } -> true,
-                |plan|::Row::Integer { .. } -> true,
-                |plan|::Row::Truth { .. } -> true,
-                |plan|::Row::Binary { .. } -> true,
-                _ -> false
+                        |plan|::Row::Restore { source } -> {
+                            let image: u32 = |values|::source(program, typed, body, frame, source, |types|::TYPE_U64);
+                            system_write(program, body, frame, image, |operations|::SYSREG_RFLAGS) && |hardware|::restore_zero_flag(
+                                program,
+                                body.id,
+                                frame,
+                                image
+                            ) && |flags|::restore(program, body.id, frame, image)
+                        },
+                        |plan|::Row::ControlWrite { source, register } -> {
+                            let code: u8 = match frame.target == |ir|::ASM_WIRE_TARGET_X86_64 && register <= |catalog|::ASM_CTRL_REG_CR4 {
+                                true -> |operations|::SYSREG_CR0 + register,
+                                false -> register
+                            };
+                            let value: u32 = |values|::source(program, typed, body, frame, source, |types|::TYPE_U64);
+                            system_write(program, body, frame, value, code)
+                        },
+                        |plan|::Row::Clobber { view } ->
+                            match (view as u64) < |registers|::ASM_SCRATCH_SLOT_COUNT {
+                                true -> {
+                                    frame.initialized[view as u64] = false;
+                                    true
+                                },
+                                false -> false
+                            },
+                        |plan|::Row::Fence { kind } ->
+                            kind <= |operations|::FENCE_AARCH64_FULL && |hardware|::emit_register_access_inst(
+                                program,
+                                body.id,
+                                |types|::TYPE_UNIT,
+                                0x0500u16 | (kind as u16),
+                                0,
+                                0,
+                                0,
+                                0
+                            ) != 0,
+                        |plan|::Row::Nop ->
+                            |hardware|::emit_register_access_inst(program, body.id, |types|::TYPE_UNIT, |hardware|::TAG_CPU_NOP, 0, 0, 0, 0) != 0,
+                        // Inputs were bound once on entry. Predicate terms and their
+                        // obligations are consumed only by the proof engine.
+                        |plan|::Row::Initialize { .. } -> true,
+                        |plan|::Row::Require { .. } -> true,
+                        |plan|::Row::Ensure { .. } -> true,
+                        |plan|::Row::Register { .. } -> true,
+                        |plan|::Row::Parameter { .. } -> true,
+                        |plan|::Row::Dereference { .. } -> true,
+                        |plan|::Row::Element { .. } -> true,
+                        |plan|::Row::Field { .. } -> true,
+                        |plan|::Row::Integer { .. } -> true,
+                        |plan|::Row::Truth { .. } -> true,
+                        |plan|::Row::Binary { .. } -> true,
+                        _ -> false
+                    };
+                    match valid {
+                        true -> body.id,
+                        false -> 0u32
+                    }
+                }
             };
-            match valid && |ir|::is_ok(program) {
-                true -> effects(program, typed, body, frame, cursor + 1u32, limit),
-                false -> false
+            match next_block != 0u32 && |ir|::is_ok(program) {
+                true -> {
+                    let next_body: |values|::Block = |values|::Block { id: next_block, base: body.base, inputs: body.inputs };
+                    effects(program, typed, next_body, frame, cursor + 1u32, limit)
+                },
+                false -> 0u32
             }
         }
     };
-    ok
+    active
 }
 
 public machine block(
@@ -711,33 +734,49 @@ public machine block(
     reaches |memory|::OsPageMemory
 {
     let handle: u64 = (frame.graph as u64) + (offset as u64) + 1;
+    mutable exit_block: u32 = block_id;
     let exit: |plan|::Exit = match |plan|::read(@program.types.assembly, frame.graph) {
         |plan|::Row::Graph { blocks as count, inputs, limit as end,.. } if offset < count && handle <= 4294967295u64 -> {
             let body: |values|::Block = |values|::Block { id: block_id, base: local_start, inputs: inputs };
             match |plan|::read(@program.types.assembly, handle as u32) {
-                |plan|::Row::Block { first, limit, exit as branch,.. } if first <= limit && limit <= end && effects(program, typed, body, frame, first, limit) ->
-                    branch,
+                |plan|::Row::Block { first, limit, exit as branch,.. } if first <= limit && limit <= end -> {
+                    let final_block: u32 = effects(program, typed, body, frame, first, limit);
+                    match final_block != 0u32 {
+                        true -> {
+                            exit_block = final_block;
+                            branch
+                        },
+                        false -> |plan|::Exit::Missing
+                    }
+                },
                 _ -> |plan|::Exit::Missing
             }
         },
         _ -> |plan|::Exit::Missing
     };
     let result: |hardware|::AsmBlockExit = match exit {
-        |plan|::Exit::ReturnRegister { .. } -> |hardware|::AsmBlockExit { kind: |hardware|::ASM_EXIT_RETURN, .. },
-        |plan|::Exit::Return -> |hardware|::AsmBlockExit { kind: |hardware|::ASM_EXIT_RETURN, .. },
-        |plan|::Exit::Jump { target } -> |hardware|::AsmBlockExit { kind: |hardware|::ASM_EXIT_JUMP, target_offset: target, .. },
+        |plan|::Exit::ReturnRegister { .. } -> |hardware|::AsmBlockExit { kind: |hardware|::ASM_EXIT_RETURN, exit_block: exit_block, .. },
+        |plan|::Exit::Return -> |hardware|::AsmBlockExit { kind: |hardware|::ASM_EXIT_RETURN, exit_block: exit_block, .. },
+        |plan|::Exit::Jump { target } -> |hardware|::AsmBlockExit {
+                kind: |hardware|::ASM_EXIT_JUMP,
+                target_offset: target,
+                exit_block: exit_block,
+                ..
+            },
         |plan|::Exit::Branch { test, when_set, taken,.. } -> {
-            let condition: u32 = |flags|::predicate(program, block_id, frame, test);
+            let condition: u32 = |flags|::predicate(program, exit_block, frame, test);
             match condition == 0 {
                 true -> {
                     |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, offset);
                     |hardware|::fallthrough_exit()
                 },
-                false -> |hardware|::AsmBlockExit {
+                false ->
+                    |hardware|::AsmBlockExit {
                         kind: |hardware|::ASM_EXIT_ZERO_FLAG,
                         target_offset: taken,
                         when_set: when_set,
-                        condition_value: condition
+                        condition_value: condition,
+                        exit_block: exit_block
                     }
             }
         },

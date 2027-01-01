@@ -264,6 +264,22 @@ impl WordResult<'_> {
         );
     }
 
+    pub(super) fn invalidate_status(flags: &ObservedFlags<'_>, out: &mut Vec<Statement>) {
+        for slot in [
+            flags.chains.zero,
+            flags.chains.carry,
+            flags.chains.overflow,
+            flags.chains.sign,
+            flags.chains.parity,
+            flags.zero,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            out.push(Statement::AssemblyRegister { slot });
+        }
+    }
+
     pub(super) fn publish_count(
         &self,
         flags: &ObservedFlags<'_>,

@@ -355,6 +355,7 @@ public machine verify(
                     let routine: |ir|::LoweredMachine = |ir|::machines_at(program, slot);
                     let scope: |places|::Scope = |places|::Scope {
                         machine: routine,
+                        machine_id: machine_id,
                         first: first as u32,
                         limit: limit,
                         target: target,

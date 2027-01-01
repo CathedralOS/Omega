@@ -460,6 +460,13 @@ public machine product_status(
     ))
 }
 
+public machine invalidate_status(
+    frame: @mutable |hardware|::AsmRegisterState
+) -> bool8 {
+    frame.zf_initialized = false;
+    frame.flags_image == 0
+}
+
 public machine count_status(
     program: @mutable |ir|::LoweredProgram,
     block: u32,

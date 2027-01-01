@@ -589,3 +589,313 @@ public machine update_flags(
     };
     result
 }
+
+public data DivideOutcome [copy] {
+    quotient: Value;
+    remainder: Value;
+    may_fault: bool8;
+}
+
+data RawPair [copy] {
+    quotient: u64;
+    remainder: u64;
+}
+
+machine leading_zeros_u64(
+    value: u64
+) -> u64 {
+    mutable remaining: u64 = value;
+    mutable count: u64 = 0u64;
+    match remaining <= 4294967295u64 {
+        true -> {
+            count = count +| 32u64;
+            remaining = remaining <<% 32u64;
+        },
+        false -> {}
+    };
+    match remaining <= 281474976710655u64 {
+        true -> {
+            count = count +| 16u64;
+            remaining = remaining <<% 16u64;
+        },
+        false -> {}
+    };
+    match remaining <= 72057594037927935u64 {
+        true -> {
+            count = count +| 8u64;
+            remaining = remaining <<% 8u64;
+        },
+        false -> {}
+    };
+    match remaining <= 1152921504606846975u64 {
+        true -> {
+            count = count +| 4u64;
+            remaining = remaining <<% 4u64;
+        },
+        false -> {}
+    };
+    match remaining <= 4611686018427387903u64 {
+        true -> {
+            count = count +| 2u64;
+            remaining = remaining <<% 2u64;
+        },
+        false -> {}
+    };
+    match remaining <= 9223372036854775807u64 {
+        true -> {
+            count = count +| 1u64;
+        },
+        false -> {}
+    };
+    count
+}
+
+machine refine_knuth_digit(
+    top_word: u64,
+    low_digit: u64,
+    dn_hi: u64,
+    dn_lo: u64,
+    dn: u64
+) -> RawPair
+    requires dn_hi > 0u64
+{
+    mutable q: u64 = top_word / dn_hi;
+    mutable rhat: u64 = top_word % dn_hi;
+    match (q >> 32u64) != 0u64 || ((rhat >> 32u64) == 0u64 && (q & WORD) *% dn_lo >((rhat <<% 32u64) | low_digit)) {
+        true -> {
+            q = q -% 1u64;
+            rhat = rhat +% dn_hi;
+        },
+        false -> {}
+    };
+    match (q >> 32u64) != 0u64 || ((rhat >> 32u64) == 0u64 && (q & WORD) *% dn_lo >((rhat <<% 32u64) | low_digit)) {
+        true -> {
+            q = q -% 1u64;
+            rhat = rhat +% dn_hi;
+        },
+        false -> {}
+    };
+    let next_rem: u64 = ((top_word <<% 32u64) | low_digit) -% (q *% dn);
+    RawPair { quotient: q, remainder: next_rem }
+}
+
+machine exact_div_128_by_64(
+    high: u64,
+    low: u64,
+    divisor: u64
+) -> RawPair
+    requires divisor > 0u64
+    requires high < divisor
+{
+    let shift: u64 = leading_zeros_u64(divisor) & 63u64;
+    let dn: u64 = divisor <<% shift;
+    let dn_hi: u64 = dn >> 32u64;
+    let dn_lo: u64 = dn & WORD;
+    let safe_dn_hi: u64 = (dn_hi -| 1u64) +| 1u64;
+    let comp: u64 = (63u64 -% shift) & 63u64;
+    let un_hi: u64 = (high <<% shift) | ((low >> 1u64) >> comp);
+    let un_lo: u64 = low <<% shift;
+    let d1: RawPair = refine_knuth_digit(un_hi, un_lo >> 32u64, safe_dn_hi, dn_lo, dn);
+    let d0: RawPair = refine_knuth_digit(d1.remainder, un_lo & WORD, safe_dn_hi, dn_lo, dn);
+    RawPair {
+        quotient: (d1.quotient <<% 32u64) | d0.quotient,
+        remainder: d0.remainder >> shift
+    }
+}
+
+public machine divide_words(
+    high: Value,
+    low: Value,
+    divisor: Value,
+    signed: bool8
+) -> DivideOutcome {
+    let carrier: u32 = divisor.carrier;
+    let limit: u64 = |known|::all_bits_u64(width(carrier));
+    let wide: bool8 = carrier == |types|::TYPE_U64;
+    let valid: bool8 = (carrier == |types|::TYPE_U32 || wide) && high.carrier == carrier && low.carrier == carrier && high.minimum <= high.maximum
+        && low.minimum <= low.maximum && divisor.minimum <= divisor.maximum && high.maximum <= limit && low.maximum <= limit && divisor.maximum <= limit;
+    let fixed: bool8 = valid && high.minimum == high.maximum && low.minimum == low.maximum && divisor.minimum == divisor.maximum;
+    let outcome: DivideOutcome = match {
+        !valid -> DivideOutcome { may_fault: true, .. },
+        fixed && !signed && !wide -> {
+            let h: u64 = high.minimum;
+            let l: u64 = low.minimum;
+            let d: u64 = divisor.minimum;
+            match d == 0u64 || h >= d {
+                true -> DivideOutcome {
+                        quotient: interval(carrier, 0, limit),
+                        remainder: interval(carrier, 0, limit),
+                        may_fault: true
+                    },
+                false -> {
+                    let dividend: u64 = (h <<% 32u64) | l;
+                    DivideOutcome {
+                        quotient: exact(carrier, (dividend / d) & WORD),
+                        remainder: exact(carrier, (dividend % d) & WORD),
+                        may_fault: false
+                    }
+                }
+            }
+        },
+        fixed && signed && !wide -> {
+            let h: u64 = high.minimum;
+            let l: u64 = low.minimum;
+            let d: u64 = divisor.minimum;
+            match d == 0u64 {
+                true -> DivideOutcome {
+                        quotient: interval(carrier, 0, limit),
+                        remainder: interval(carrier, 0, limit),
+                        may_fault: true
+                    },
+                false -> {
+                    let dividend_bits: u64 = (h <<% 32u64) | l;
+                    let dividend_neg: u64 = h >> 31u64;
+                    let divisor_neg: u64 = d >> 31u64;
+                    let quotient_neg: u64 = dividend_neg ^ divisor_neg;
+                    let d_mask: u64 = 0u64 -% dividend_neg;
+                    let v_mask: u64 = 0u64 -% divisor_neg;
+                    let q_mask: u64 = 0u64 -% quotient_neg;
+                    let abs_dividend: u64 = (dividend_bits ^ d_mask) -% d_mask;
+                    let abs_div_raw: u64 = ((d ^ v_mask) -% v_mask) & WORD;
+                    let safe_div: u64 = (abs_div_raw -| 1u64) +| 1u64;
+                    let abs_q: u64 = abs_dividend / safe_div;
+                    let abs_r: u64 = abs_dividend % safe_div;
+                    let max_q: u64 = 2147483647u64 +% quotient_neg;
+                    match abs_q > max_q {
+                        true -> DivideOutcome {
+                                quotient: interval(carrier, 0, limit),
+                                remainder: interval(carrier, 0, limit),
+                                may_fault: true
+                            },
+                        false ->
+                            DivideOutcome {
+                                quotient: exact(carrier, ((abs_q ^ q_mask) -% q_mask) & WORD),
+                                remainder: exact(carrier, ((abs_r ^ d_mask) -% d_mask) & WORD),
+                                may_fault: false
+                            }
+                    }
+                }
+            }
+        },
+        fixed && !signed -> {
+            let h: u64 = high.minimum;
+            let l: u64 = low.minimum;
+            let d: u64 = divisor.minimum;
+            match d == 0u64 || h >= d {
+                true -> DivideOutcome {
+                        quotient: interval(carrier, 0, limit),
+                        remainder: interval(carrier, 0, limit),
+                        may_fault: true
+                    },
+                false -> {
+                    let pair: RawPair = exact_div_128_by_64(h, l, d);
+                    DivideOutcome {
+                        quotient: exact(carrier, pair.quotient),
+                        remainder: exact(carrier, pair.remainder),
+                        may_fault: false
+                    }
+                }
+            }
+        },
+        fixed -> {
+            let h: u64 = high.minimum;
+            let l: u64 = low.minimum;
+            let d: u64 = divisor.minimum;
+            match d == 0u64 {
+                true -> DivideOutcome {
+                        quotient: interval(carrier, 0, limit),
+                        remainder: interval(carrier, 0, limit),
+                        may_fault: true
+                    },
+                false -> {
+                    let dividend_neg: u64 = h >> 63u64;
+                    let divisor_neg: u64 = d >> 63u64;
+                    let quotient_neg: u64 = dividend_neg ^ divisor_neg;
+                    let d_mask: u64 = 0u64 -% dividend_neg;
+                    let v_mask: u64 = 0u64 -% divisor_neg;
+                    let q_mask: u64 = 0u64 -% quotient_neg;
+                    let neg_l: u64 = 0u64 -% l;
+                    let borrow: u64 = match l != 0u64 {
+                        true -> 1u64,
+                        false -> 0u64
+                    };
+                    let neg_h: u64 = (0u64 -% h) -% borrow;
+                    let abs_l: u64 = match dividend_neg != 0u64 {
+                        true -> neg_l,
+                        false -> l
+                    };
+                    let abs_h: u64 = match dividend_neg != 0u64 {
+                        true -> neg_h,
+                        false -> h
+                    };
+                    let abs_d: u64 = (d ^ v_mask) -% v_mask;
+                    match abs_d == 0u64 || abs_h >= abs_d {
+                        true -> DivideOutcome {
+                                quotient: interval(carrier, 0, limit),
+                                remainder: interval(carrier, 0, limit),
+                                may_fault: true
+                            },
+                        false -> {
+                            let pair: RawPair = exact_div_128_by_64(abs_h, abs_l, abs_d);
+                            let max_q: u64 = 9223372036854775807u64 +% quotient_neg;
+                            match pair.quotient > max_q {
+                                true -> DivideOutcome {
+                                        quotient: interval(carrier, 0, limit),
+                                        remainder: interval(carrier, 0, limit),
+                                        may_fault: true
+                                    },
+                                false ->
+                                    DivideOutcome {
+                                        quotient: exact(carrier, (pair.quotient ^ q_mask) -% q_mask),
+                                        remainder: exact(carrier, (pair.remainder ^ d_mask) -% d_mask),
+                                        may_fault: false
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        !signed -> {
+            let safe: bool8 = divisor.minimum > 0u64 && high.maximum < divisor.minimum;
+            let rem_upper: u64 = match divisor.maximum > 0u64 {
+                true -> divisor.maximum -| 1u64,
+                false -> limit
+            };
+            let q_val: Value = match safe && !wide && divisor.maximum > 0u64 {
+                true -> {
+                    let min_div: u64 = (high.minimum <<% 32u64) | low.minimum;
+                    let max_div: u64 = (high.maximum <<% 32u64) | low.maximum;
+                    let q_lo: u64 = min_div / divisor.maximum;
+                    let q_hi_raw: u64 = max_div / divisor.minimum;
+                    let q_hi: u64 = match q_hi_raw <= WORD {
+                        true -> q_hi_raw,
+                        false -> WORD
+                    };
+                    interval(carrier, q_lo, q_hi)
+                },
+                false -> interval(carrier, 0, limit)
+            };
+            DivideOutcome {
+                quotient: q_val,
+                remainder: interval(carrier, 0, rem_upper),
+                may_fault: !safe
+            }
+        },
+        _ -> {
+            let half_max: u64 = limit >> 1u64;
+            let non_negative: bool8 = high.maximum <= half_max && divisor.minimum > 0u64 && divisor.maximum <= half_max && high.maximum < divisor.minimum;
+            let safe: bool8 = match {
+                !non_negative -> false,
+                !wide -> (((high.maximum <<% 32u64) | low.maximum) / divisor.minimum) <= half_max,
+                _ -> high.maximum == 0u64 && low.maximum <= half_max
+            };
+            DivideOutcome {
+                quotient: interval(carrier, 0, limit),
+                remainder: interval(carrier, 0, limit),
+                may_fault: !safe
+            }
+        }
+    };
+    outcome
+}

@@ -11,6 +11,7 @@ use {stage06_proof_counterexample}/known_bits.omg as known;
 public data Scope [copy] {
     machine: |ir|::LoweredMachine;
 
+    machine_id: u32;
     first: u32;
     limit: u32;
     target: u8;

@@ -64,6 +64,7 @@ public data AsmBlockExit [copy] {
     target_offset: u32;
     when_set: bool8;
     condition_value: u32;
+    exit_block: u32;
 }
 
 public data AsmRegisterState [copy] {
@@ -221,7 +222,8 @@ public machine fallthrough_exit(
         kind: ASM_EXIT_FALLTHROUGH,
         target_offset: 0u32,
         condition_value: 0,
-        when_set: false
+        when_set: false,
+        exit_block: 0u32
     }
 }
 
@@ -1190,7 +1192,8 @@ public machine emit_asm_instruction(
                                 kind: ASM_EXIT_JUMP,
                                 target_offset: target_offset,
                                 condition_value: 0,
-                                when_set: false
+                                when_set: false,
+                                exit_block: 0u32
                             },
                         false -> {
                             |lowered_program|::record_refusal(
@@ -1312,7 +1315,8 @@ machine emit_contract_instruction(
                         kind: ASM_EXIT_RETURN,
                         target_offset: 0u32,
                         condition_value: 0,
-                        when_set: false
+                        when_set: false,
+                        exit_block: 0u32
                     },
                 false -> {
                     |lowered_program|::record_refusal(
@@ -1335,7 +1339,8 @@ machine emit_contract_instruction(
                         kind: ASM_EXIT_JUMP,
                         target_offset: target_offset,
                         condition_value: 0,
-                        when_set: false
+                        when_set: false,
+                        exit_block: 0u32
                     },
                 false -> {
                     |lowered_program|::record_refusal(
@@ -1355,11 +1360,13 @@ machine emit_contract_instruction(
                 false -> 0u32
             };
             match contract.shape_payload <= 1u16 && target_offset != 0u32 && reg_state.zf_local != |lowered_program|::LOCAL_NONE && reg_state.has_flag_producer {
-                true -> AsmBlockExit {
+                true ->
+                    AsmBlockExit {
                         kind: ASM_EXIT_ZERO_FLAG,
                         target_offset: target_offset,
                         condition_value: 0,
-                        when_set: contract.shape_payload != 0u16
+                        when_set: contract.shape_payload != 0u16,
+                        exit_block: 0u32
                     },
                 false -> {
                     |lowered_program|::record_refusal(
@@ -2691,7 +2698,10 @@ public machine terminate_asm_block(
     reaches |virtual_memory|::OsPageMemory
 {
     let block_index: u64 = (graph_blocks.start.arena_index as u64) + (block_offset as u64);
-    let cur_cfg_block: u32 = cfg_block_base +| block_offset;
+    let cur_cfg_block: u32 = match block_exit.exit_block != 0u32 {
+        true -> block_exit.exit_block,
+        false -> cfg_block_base +| block_offset
+    };
     match block_offset >= graph_blocks.count || block_index == 0u64 || block_index >(tables.statements.assembly.used.blocks as u64) || block_index > tables.statements.assembly.blocks.length {
         true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, block_offset),
         false -> {

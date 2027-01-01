@@ -1,0 +1,416 @@
+// Double-width x86-64 unsigned (`div`) and signed (`idiv`) lowering.
+// Snapshots all three inputs before any trap check or register write,
+// guards `#DE` divide-by-zero and quotient overflow with ordinary Trap
+// blocks, invalidates status flags, and writes quotient (rax/eax) and
+// remainder (rdx/edx).
+use {system}/virtual_memory/virtual_memory.omg as memory;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typing;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_types.omg as types;
+use {lowered_program_names}/assembly_contracts.omg as plan;
+use lower/authored_assembly_lower.omg as hardware;
+use lower/assembly/values.omg;
+use lower/assembly/flags.omg;
+
+data QuotientRemainder [copy] {
+    quotient: u32;
+    remainder: u32;
+}
+
+machine trap_when(
+    program: @mutable |ir|::LoweredProgram,
+    block: u32,
+    condition: u32
+) -> u32
+    reaches |memory|::OsPageMemory
+{
+    let next_block: u32 = match block == 0u32 || condition == 0u32 {
+        true -> 0u32,
+        false -> {
+            let trap_block: u32 = |ir|::append_block(program);
+            let cont_block: u32 = |ir|::append_block(program);
+            match trap_block == |ir|::BLOCK_NONE || cont_block == |ir|::BLOCK_NONE {
+                true -> 0u32,
+                false -> {
+                    |ir|::set_block_terminator(program, trap_block, |ir|::TERM_CRASH, |ir|::CRASH_TRAP, 0u32, 0u32, 0u32);
+                    |ir|::set_block_terminator(program, block, |ir|::TERM_BRANCH, condition, 0u32, trap_block, cont_block);
+                    |ir|::begin_block_insts(program, cont_block);
+                    cont_block
+                }
+            }
+        }
+    };
+    next_block
+}
+
+machine safe_nonzero_u64(
+    program: @mutable |ir|::LoweredProgram,
+    block: u32,
+    value: u32
+) -> u32
+    reaches |memory|::OsPageMemory
+{
+    let one: u32 = |flags|::constant(program, block, |types|::TYPE_U64, 1u64);
+    let predecessor: u32 = |ir|::append_inst(program, block, |ir|::OP_SUB, |types|::TYPE_U64, value, one, 2u64);
+    |ir|::append_inst(program, block, |ir|::OP_ADD, |types|::TYPE_U64, predecessor, one, 2u64)
+}
+
+machine nonzero_bit_u64(
+    program: @mutable |ir|::LoweredProgram,
+    block: u32,
+    value: u32
+) -> u32
+    reaches |memory|::OsPageMemory
+{
+    let zero: u32 = |flags|::constant(program, block, |types|::TYPE_U64, 0u64);
+    let shift: u32 = |flags|::constant(program, block, |types|::TYPE_U64, 63u64);
+    let negated: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_SUB, zero, value);
+    let combined: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_BIT_OR, value, negated);
+    |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_SHR, combined, shift)
+}
+
+machine gt_bit_u64(
+    program: @mutable |ir|::LoweredProgram,
+    block: u32,
+    left: u32,
+    right: u32
+) -> u32
+    reaches |memory|::OsPageMemory
+{
+    let excess: u32 = |ir|::append_inst(program, block, |ir|::OP_SUB, |types|::TYPE_U64, left, right, 2u64);
+    nonzero_bit_u64(program, block, excess)
+}
+
+machine apply_sign_u64(
+    program: @mutable |ir|::LoweredProgram,
+    block: u32,
+    value: u32,
+    mask: u32
+) -> u32
+    reaches |memory|::OsPageMemory
+{
+    let flipped: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_BIT_XOR, value, mask);
+    |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_SUB, flipped, mask)
+}
+
+machine select_u64(
+    program: @mutable |ir|::LoweredProgram,
+    block: u32,
+    when_zero: u32,
+    when_all_ones: u32,
+    mask: u32
+) -> u32
+    reaches |memory|::OsPageMemory
+{
+    let diff: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_BIT_XOR, when_zero, when_all_ones);
+    let masked: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_BIT_AND, diff, mask);
+    |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_BIT_XOR, when_zero, masked)
+}
+
+machine narrow_u32(
+    program: @mutable |ir|::LoweredProgram,
+    block: u32,
+    value: u32
+) -> u32
+    reaches |memory|::OsPageMemory
+{
+    let mask: u32 = |flags|::constant(program, block, |types|::TYPE_U64, 4294967295u64);
+    let low: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_BIT_AND, value, mask);
+    |ir|::append_inst(program, block, |ir|::OP_CAST, |types|::TYPE_U32, low, 0u32, 0u64)
+}
+
+machine refine_digit_step(
+    program: @mutable |ir|::LoweredProgram,
+    block: u32,
+    quotient: u32,
+    rhat: u32,
+    low_digit: u32,
+    dn_hi: u32,
+    dn_lo: u32
+) -> QuotientRemainder
+    reaches |memory|::OsPageMemory
+{
+    let full: u32 = |types|::TYPE_U64;
+    let zero: u32 = |flags|::constant(program, block, full, 0u64);
+    let one: u32 = |flags|::constant(program, block, full, 1u64);
+    let shift32: u32 = |flags|::constant(program, block, full, 32u64);
+    let mask32: u32 = |flags|::constant(program, block, full, 4294967295u64);
+    let q_upper: u32 = |flags|::word(program, block, full, |ir|::OP_SHR, quotient, shift32);
+    let q_too_big: u32 = nonzero_bit_u64(program, block, q_upper);
+    let rhat_upper: u32 = |flags|::word(program, block, full, |ir|::OP_SHR, rhat, shift32);
+    let rhat_fits: u32 = |flags|::word(program, block, full, |ir|::OP_BIT_XOR, one, nonzero_bit_u64(program, block, rhat_upper));
+    let q_low: u32 = |flags|::word(program, block, full, |ir|::OP_BIT_AND, quotient, mask32);
+    let lhs: u32 = |flags|::word(program, block, full, |ir|::OP_MUL, q_low, dn_lo);
+    let rhat_shifted: u32 = |flags|::word(program, block, full, |ir|::OP_SHL, rhat, shift32);
+    let rhs: u32 = |flags|::word(program, block, full, |ir|::OP_BIT_OR, rhat_shifted, low_digit);
+    let product_too_big: u32 = |flags|::word(program, block, full, |ir|::OP_BIT_AND, rhat_fits, gt_bit_u64(program, block, lhs, rhs));
+    let adjust: u32 = |flags|::word(program, block, full, |ir|::OP_BIT_OR, q_too_big, product_too_big);
+    let adjust_mask: u32 = |flags|::word(program, block, full, |ir|::OP_SUB, zero, adjust);
+    let next_q: u32 = |flags|::word(program, block, full, |ir|::OP_SUB, quotient, adjust);
+    let add_hi: u32 = |flags|::word(program, block, full, |ir|::OP_BIT_AND, dn_hi, adjust_mask);
+    let next_rhat: u32 = |flags|::word(program, block, full, |ir|::OP_ADD, rhat, add_hi);
+    QuotientRemainder { quotient: next_q, remainder: next_rhat }
+}
+
+machine refine_digit(
+    program: @mutable |ir|::LoweredProgram,
+    block: u32,
+    top_word: u32,
+    low_digit: u32,
+    safe_dn_hi: u32,
+    dn_hi: u32,
+    dn_lo: u32,
+    dn: u32
+) -> QuotientRemainder
+    reaches |memory|::OsPageMemory
+{
+    let full: u32 = |types|::TYPE_U64;
+    let shift32: u32 = |flags|::constant(program, block, full, 32u64);
+    let q_trial: u32 = |ir|::append_inst(program, block, |ir|::OP_DIV, full, top_word, safe_dn_hi, 1u64);
+    let rhat_trial: u32 = |ir|::append_inst(program, block, |ir|::OP_MOD, full, top_word, safe_dn_hi, 1u64);
+    let step1: QuotientRemainder = refine_digit_step(program, block, q_trial, rhat_trial, low_digit, dn_hi, dn_lo);
+    let step2: QuotientRemainder = refine_digit_step(program, block, step1.quotient, step1.remainder, low_digit, dn_hi, dn_lo);
+    let top_shifted: u32 = |flags|::word(program, block, full, |ir|::OP_SHL, top_word, shift32);
+    let dividend_word: u32 = |flags|::word(program, block, full, |ir|::OP_BIT_OR, top_shifted, low_digit);
+    let product: u32 = |flags|::word(program, block, full, |ir|::OP_MUL, step2.quotient, dn);
+    let next_rem: u32 = |flags|::word(program, block, full, |ir|::OP_SUB, dividend_word, product);
+    QuotientRemainder { quotient: step2.quotient, remainder: next_rem }
+}
+
+// Straight-line Knuth Algorithm D (base 2^32) for unsigned 128-by-64 division
+// assuming `high < divisor` (and therefore `divisor > 0`).
+machine div_128_by_64(
+    program: @mutable |ir|::LoweredProgram,
+    block: u32,
+    high: u32,
+    low: u32,
+    divisor: u32
+) -> QuotientRemainder
+    reaches |memory|::OsPageMemory
+{
+    let full: u32 = |types|::TYPE_U64;
+    let one: u32 = |flags|::constant(program, block, full, 1u64);
+    let shift32: u32 = |flags|::constant(program, block, full, 32u64);
+    let mask32: u32 = |flags|::constant(program, block, full, 4294967295u64);
+    let mask63: u32 = |flags|::constant(program, block, full, 63u64);
+    let safe_divisor: u32 = safe_nonzero_u64(program, block, divisor);
+    let raw_shift: u32 = |ir|::append_inst(program, block, |ir|::OP_SCALAR_BIT, full, |ir|::SCALAR_BIT_OP_LEADING_ZEROS, safe_divisor, 0u64);
+    let shift: u32 = |flags|::word(program, block, full, |ir|::OP_BIT_AND, raw_shift, mask63);
+    let dn: u32 = |flags|::word(program, block, full, |ir|::OP_SHL, safe_divisor, shift);
+    let dn_hi: u32 = |flags|::word(program, block, full, |ir|::OP_SHR, dn, shift32);
+    let dn_lo: u32 = |flags|::word(program, block, full, |ir|::OP_BIT_AND, dn, mask32);
+    let safe_dn_hi: u32 = safe_nonzero_u64(program, block, dn_hi);
+    let comp_raw: u32 = |flags|::word(program, block, full, |ir|::OP_SUB, mask63, shift);
+    let comp_shift: u32 = |flags|::word(program, block, full, |ir|::OP_BIT_AND, comp_raw, mask63);
+    let low_half: u32 = |flags|::word(program, block, full, |ir|::OP_SHR, low, one);
+    let low_carry: u32 = |flags|::word(program, block, full, |ir|::OP_SHR, low_half, comp_shift);
+    let high_shifted: u32 = |flags|::word(program, block, full, |ir|::OP_SHL, high, shift);
+    let un_hi: u32 = |flags|::word(program, block, full, |ir|::OP_BIT_OR, high_shifted, low_carry);
+    let un_lo: u32 = |flags|::word(program, block, full, |ir|::OP_SHL, low, shift);
+    let un1: u32 = |flags|::word(program, block, full, |ir|::OP_SHR, un_lo, shift32);
+    let un0: u32 = |flags|::word(program, block, full, |ir|::OP_BIT_AND, un_lo, mask32);
+    let digit1: QuotientRemainder = refine_digit(program, block, un_hi, un1, safe_dn_hi, dn_hi, dn_lo, dn);
+    let digit0: QuotientRemainder = refine_digit(program, block, digit1.remainder, un0, safe_dn_hi, dn_hi, dn_lo, dn);
+    let q_high: u32 = |flags|::word(program, block, full, |ir|::OP_SHL, digit1.quotient, shift32);
+    let quotient: u32 = |flags|::word(program, block, full, |ir|::OP_BIT_OR, q_high, digit0.quotient);
+    let remainder: u32 = |flags|::word(program, block, full, |ir|::OP_SHR, digit0.remainder, shift);
+    QuotientRemainder { quotient: quotient, remainder: remainder }
+}
+
+public machine emit(
+    program: @mutable |ir|::LoweredProgram,
+    typed: @|typing|::TypedSyntaxSideTable,
+    body: |values|::Block,
+    frame: @mutable |hardware|::AsmRegisterState,
+    signed: bool8,
+    high: u32,
+    low: u32,
+    divisor: u32
+) -> u32
+    reaches |memory|::OsPageMemory
+{
+    let carrier: u32 = |values|::carrier(program, typed, body, |plan|::read(@program.types.assembly, divisor));
+    let high_in: u32 = |values|::source(program, typed, body, frame, high, carrier);
+    let low_in: u32 = |values|::source(program, typed, body, frame, low, carrier);
+    let divisor_in: u32 = |values|::source(program, typed, body, frame, divisor, carrier);
+    let full: u32 = |types|::TYPE_U64;
+    let out_block: u32 = match {
+        high_in == 0u32 || low_in == 0u32 || divisor_in == 0u32 || (carrier != |types|::TYPE_U32 && carrier != full) -> 0u32,
+        !signed && carrier == |types|::TYPE_U32 -> {
+            let zero32: u32 = |flags|::constant(program, body.id, carrier, 0u64);
+            let is_zero: u32 = |ir|::append_inst(program, body.id, |ir|::OP_EQ, |types|::TYPE_BOOL, divisor_in, zero32, 0u64);
+            let b1: u32 = trap_when(program, body.id, is_zero);
+            let overflows: u32 = match b1 != 0u32 {
+                true -> |ir|::append_inst(program, b1, |ir|::OP_GE, |types|::TYPE_BOOL, high_in, divisor_in, 0u64),
+                false -> 0u32
+            };
+            let b2: u32 = trap_when(program, b1, overflows);
+            match b2 == 0u32 {
+                true -> 0u32,
+                false -> {
+                    let shift32: u32 = |flags|::constant(program, b2, full, 32u64);
+                    let high_u64: u32 = |ir|::append_inst(program, b2, |ir|::OP_CAST, full, high_in, 0u32, 0u64);
+                    let low_u64: u32 = |ir|::append_inst(program, b2, |ir|::OP_CAST, full, low_in, 0u32, 0u64);
+                    let div_u64: u32 = |ir|::append_inst(program, b2, |ir|::OP_CAST, full, divisor_in, 0u32, 0u64);
+                    let high_shifted: u32 = |flags|::word(program, b2, full, |ir|::OP_SHL, high_u64, shift32);
+                    let dividend: u32 = |flags|::word(program, b2, full, |ir|::OP_BIT_OR, high_shifted, low_u64);
+                    let safe_div: u32 = safe_nonzero_u64(program, b2, div_u64);
+                    let q_u64: u32 = |ir|::append_inst(program, b2, |ir|::OP_DIV, full, dividend, safe_div, 1u64);
+                    let r_u64: u32 = |ir|::append_inst(program, b2, |ir|::OP_MOD, full, dividend, safe_div, 1u64);
+                    let q32: u32 = narrow_u32(program, b2, q_u64);
+                    let r32: u32 = narrow_u32(program, b2, r_u64);
+                    let out_body: |values|::Block = |values|::Block { id: b2, base: body.base, inputs: body.inputs };
+                    match q32 != 0u32 && r32 != 0u32 && |flags|::invalidate_status(frame) && |values|::store(program, typed, out_body, frame, low, carrier, q32)
+                            && |values|::store(program, typed, out_body, frame, high, carrier, r32) {
+                        true -> b2,
+                        false -> 0u32
+                    }
+                }
+            }
+        },
+        signed && carrier == |types|::TYPE_U32 -> {
+            let zero32: u32 = |flags|::constant(program, body.id, carrier, 0u64);
+            let is_zero: u32 = |ir|::append_inst(program, body.id, |ir|::OP_EQ, |types|::TYPE_BOOL, divisor_in, zero32, 0u64);
+            let b1: u32 = trap_when(program, body.id, is_zero);
+            match b1 == 0u32 {
+                true -> 0u32,
+                false -> {
+                    let zero: u32 = |flags|::constant(program, b1, full, 0u64);
+                    let shift31: u32 = |flags|::constant(program, b1, full, 31u64);
+                    let shift32: u32 = |flags|::constant(program, b1, full, 32u64);
+                    let mask32: u32 = |flags|::constant(program, b1, full, 4294967295u64);
+                    let i32_max: u32 = |flags|::constant(program, b1, full, 2147483647u64);
+                    let high_u64: u32 = |ir|::append_inst(program, b1, |ir|::OP_CAST, full, high_in, 0u32, 0u64);
+                    let low_u64: u32 = |ir|::append_inst(program, b1, |ir|::OP_CAST, full, low_in, 0u32, 0u64);
+                    let div_u64: u32 = |ir|::append_inst(program, b1, |ir|::OP_CAST, full, divisor_in, 0u32, 0u64);
+                    let high_shifted: u32 = |flags|::word(program, b1, full, |ir|::OP_SHL, high_u64, shift32);
+                    let dividend_bits: u32 = |flags|::word(program, b1, full, |ir|::OP_BIT_OR, high_shifted, low_u64);
+                    let dividend_neg: u32 = |flags|::word(program, b1, full, |ir|::OP_SHR, high_u64, shift31);
+                    let divisor_neg: u32 = |flags|::word(program, b1, full, |ir|::OP_SHR, div_u64, shift31);
+                    let quotient_neg: u32 = |flags|::word(program, b1, full, |ir|::OP_BIT_XOR, dividend_neg, divisor_neg);
+                    let dividend_mask: u32 = |flags|::word(program, b1, full, |ir|::OP_SUB, zero, dividend_neg);
+                    let divisor_mask: u32 = |flags|::word(program, b1, full, |ir|::OP_SUB, zero, divisor_neg);
+                    let quotient_mask: u32 = |flags|::word(program, b1, full, |ir|::OP_SUB, zero, quotient_neg);
+                    let abs_dividend: u32 = apply_sign_u64(program, b1, dividend_bits, dividend_mask);
+                    let abs_div_raw: u32 = apply_sign_u64(program, b1, div_u64, divisor_mask);
+                    let abs_divisor: u32 = |flags|::word(program, b1, full, |ir|::OP_BIT_AND, abs_div_raw, mask32);
+                    let safe_div: u32 = safe_nonzero_u64(program, b1, abs_divisor);
+                    let abs_q: u32 = |ir|::append_inst(program, b1, |ir|::OP_DIV, full, abs_dividend, safe_div, 1u64);
+                    let abs_r: u32 = |ir|::append_inst(program, b1, |ir|::OP_MOD, full, abs_dividend, safe_div, 1u64);
+                    let max_q: u32 = |flags|::word(program, b1, full, |ir|::OP_ADD, i32_max, quotient_neg);
+                    let overflows: u32 = |ir|::append_inst(program, b1, |ir|::OP_GT, |types|::TYPE_BOOL, abs_q, max_q, 0u64);
+                    let b2: u32 = trap_when(program, b1, overflows);
+                    match b2 == 0u32 {
+                        true -> 0u32,
+                        false -> {
+                            let signed_q: u32 = apply_sign_u64(program, b2, abs_q, quotient_mask);
+                            let signed_r: u32 = apply_sign_u64(program, b2, abs_r, dividend_mask);
+                            let q32: u32 = narrow_u32(program, b2, signed_q);
+                            let r32: u32 = narrow_u32(program, b2, signed_r);
+                            let out_body: |values|::Block = |values|::Block { id: b2, base: body.base, inputs: body.inputs };
+                            match q32 != 0u32 && r32 != 0u32 && |flags|::invalidate_status(frame) && |values|::store(
+                                    program,
+                                    typed,
+                                    out_body,
+                                    frame,
+                                    low,
+                                    carrier,
+                                    q32
+                                ) && |values|::store(program, typed, out_body, frame, high, carrier, r32) {
+                                true -> b2,
+                                false -> 0u32
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        !signed -> {
+            let zero64: u32 = |flags|::constant(program, body.id, full, 0u64);
+            let is_zero: u32 = |ir|::append_inst(program, body.id, |ir|::OP_EQ, |types|::TYPE_BOOL, divisor_in, zero64, 0u64);
+            let b1: u32 = trap_when(program, body.id, is_zero);
+            let overflows: u32 = match b1 != 0u32 {
+                true -> |ir|::append_inst(program, b1, |ir|::OP_GE, |types|::TYPE_BOOL, high_in, divisor_in, 0u64),
+                false -> 0u32
+            };
+            let b2: u32 = trap_when(program, b1, overflows);
+            match b2 == 0u32 {
+                true -> 0u32,
+                false -> {
+                    let pair: QuotientRemainder = div_128_by_64(program, b2, high_in, low_in, divisor_in);
+                    let out_body: |values|::Block = |values|::Block { id: b2, base: body.base, inputs: body.inputs };
+                    match pair.quotient != 0u32 && pair.remainder != 0u32 && |flags|::invalidate_status(frame) && |values|::store(
+                            program,
+                            typed,
+                            out_body,
+                            frame,
+                            low,
+                            carrier,
+                            pair.quotient
+                        ) && |values|::store(program, typed, out_body, frame, high, carrier, pair.remainder) {
+                        true -> b2,
+                        false -> 0u32
+                    }
+                }
+            }
+        },
+        _ -> {
+            let zero64: u32 = |flags|::constant(program, body.id, full, 0u64);
+            let is_zero: u32 = |ir|::append_inst(program, body.id, |ir|::OP_EQ, |types|::TYPE_BOOL, divisor_in, zero64, 0u64);
+            let b1: u32 = trap_when(program, body.id, is_zero);
+            match b1 == 0u32 {
+                true -> 0u32,
+                false -> {
+                    let zero: u32 = |flags|::constant(program, b1, full, 0u64);
+                    let shift63: u32 = |flags|::constant(program, b1, full, 63u64);
+                    let i64_max: u32 = |flags|::constant(program, b1, full, 9223372036854775807u64);
+                    let dividend_neg: u32 = |flags|::word(program, b1, full, |ir|::OP_SHR, high_in, shift63);
+                    let divisor_neg: u32 = |flags|::word(program, b1, full, |ir|::OP_SHR, divisor_in, shift63);
+                    let quotient_neg: u32 = |flags|::word(program, b1, full, |ir|::OP_BIT_XOR, dividend_neg, divisor_neg);
+                    let dividend_mask: u32 = |flags|::word(program, b1, full, |ir|::OP_SUB, zero, dividend_neg);
+                    let divisor_mask: u32 = |flags|::word(program, b1, full, |ir|::OP_SUB, zero, divisor_neg);
+                    let quotient_mask: u32 = |flags|::word(program, b1, full, |ir|::OP_SUB, zero, quotient_neg);
+                    let neg_low: u32 = |flags|::word(program, b1, full, |ir|::OP_SUB, zero, low_in);
+                    let low_borrow: u32 = nonzero_bit_u64(program, b1, low_in);
+                    let neg_high_raw: u32 = |flags|::word(program, b1, full, |ir|::OP_SUB, zero, high_in);
+                    let neg_high: u32 = |flags|::word(program, b1, full, |ir|::OP_SUB, neg_high_raw, low_borrow);
+                    let abs_low: u32 = select_u64(program, b1, low_in, neg_low, dividend_mask);
+                    let abs_high: u32 = select_u64(program, b1, high_in, neg_high, dividend_mask);
+                    let abs_divisor: u32 = apply_sign_u64(program, b1, divisor_in, divisor_mask);
+                    let wide_overflow: u32 = |ir|::append_inst(program, b1, |ir|::OP_GE, |types|::TYPE_BOOL, abs_high, abs_divisor, 0u64);
+                    let b2: u32 = trap_when(program, b1, wide_overflow);
+                    match b2 == 0u32 {
+                        true -> 0u32,
+                        false -> {
+                            let pair: QuotientRemainder = div_128_by_64(program, b2, abs_high, abs_low, abs_divisor);
+                            let max_q: u32 = |flags|::word(program, b2, full, |ir|::OP_ADD, i64_max, quotient_neg);
+                            let q_overflow: u32 = |ir|::append_inst(program, b2, |ir|::OP_GT, |types|::TYPE_BOOL, pair.quotient, max_q, 0u64);
+                            let b3: u32 = trap_when(program, b2, q_overflow);
+                            match b3 == 0u32 {
+                                true -> 0u32,
+                                false -> {
+                                    let signed_q: u32 = apply_sign_u64(program, b3, pair.quotient, quotient_mask);
+                                    let signed_r: u32 = apply_sign_u64(program, b3, pair.remainder, dividend_mask);
+                                    let out_body: |values|::Block = |values|::Block { id: b3, base: body.base, inputs: body.inputs };
+                                    match signed_q != 0u32 && signed_r != 0u32 && |flags|::invalidate_status(frame) && |values|::store(
+                                            program,
+                                            typed,
+                                            out_body,
+                                            frame,
+                                            low,
+                                            carrier,
+                                            signed_q
+                                        ) && |values|::store(program, typed, out_body, frame, high, carrier, signed_r) {
+                                        true -> b3,
+                                        false -> 0u32
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    out_block
+}

@@ -493,6 +493,74 @@ machine product(
     refusal
 }
 
+machine has_unconditional_trap_route(
+    program: @|ir|::LoweredProgram,
+    machine_id: u32,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let found: bool8 = match remaining == 0u64 {
+        true -> false,
+        false -> {
+            let route: |ir|::LoweredCrashRoute = |ir|::crash_routes_at(program, remaining - 1u64);
+            match route.machine_id == machine_id && route.cause == |ir|::CRASH_TRAP && route.unconditional {
+                true -> true,
+                false -> has_unconditional_trap_route(program, machine_id, remaining - 1u64)
+            }
+        }
+    };
+    found
+}
+
+machine divide(
+    program: @|ir|::LoweredProgram,
+    scope: |places|::Scope,
+    state: @mutable [|scalar|::Value],
+    signed: bool8,
+    high: u32,
+    low: u32,
+    divisor: u32
+) -> u8 {
+    let upper: |plan|::Row = |plan|::read(@program.types.assembly, high);
+    let lower: |plan|::Row = |plan|::read(@program.types.assembly, low);
+    let denom: |plan|::Row = |plan|::read(@program.types.assembly, divisor);
+    let valid: bool8 = scope.target == |registers|::ASM_TARGET_X86_64 && (upper in |plan|::Row::Register) && (lower in |plan|::Row::Register)
+        && (denom in |plan|::Row::Register) && |places|::view_valid(upper.view, scope.target) && |places|::view_valid(lower.view, scope.target)
+        && |places|::view_valid(denom.view, scope.target) && |registers|::parent(upper.view) == 3u64 && |registers|::parent(lower.view) == 0u64
+        && (upper.view >= 128u32) == (lower.view >= 128u32) && (upper.view >= 128u32) == (denom.view >= 128u32);
+    let top: |scalar|::Value = |places|::read(program, scope, state, high);
+    let bottom: |scalar|::Value = |places|::read(program, scope, state, low);
+    let div_val: |scalar|::Value = |places|::read(program, scope, state, divisor);
+    let route_limit: u64 = match program.crash_route_count <= program.crash_routes.length {
+        true -> program.crash_route_count,
+        false -> program.crash_routes.length
+    };
+    let refusal: u8 = match {
+        !valid || state.length <= |registers|::ASM_ZERO_FLAG_SLOT -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+        top.carrier == 0 || bottom.carrier == 0 || div_val.carrier == 0 -> |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL,
+        _ -> {
+            let outcome: |scalar|::DivideOutcome = |scalar|::divide_words(top, bottom, div_val, signed);
+            match {
+                outcome.quotient.carrier == 0 || outcome.remainder.carrier == 0 -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+                outcome.may_fault && !has_unconditional_trap_route(program, scope.machine_id, route_limit) -> |verdict|::CHECK_REFUSAL_UNCOVERED_CRASH,
+                _ -> {
+                    forget_zero_source(state, state.length);
+                    mutable invalidated: |scalar|::Value = |places|::unknown(|types|::TYPE_U64);
+                    invalidated.defined_status = 0u16;
+                    state[|registers|::ASM_ZERO_FLAG_SLOT] = invalidated;
+                    let saved: u8 = |places|::write(program, scope, state, low, outcome.quotient, false);
+                    match saved == |verdict|::CHECK_REFUSAL_NONE {
+                        true -> |places|::write(program, scope, state, high, outcome.remainder, false),
+                        false -> saved
+                    }
+                }
+            }
+        }
+    };
+    refusal
+}
+
 machine control_write(
     program: @|ir|::LoweredProgram,
     scope: |places|::Scope,
@@ -539,9 +607,14 @@ machine snapshot(
         false -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
         true -> {
             let flags: |scalar|::Value = state[slot];
-            let mask: u64 = flags.mask & |catalog|::X86_FLAGS_ARITHMETIC_MASK;
-            let image: |scalar|::Value = |scalar|::with_bits(|places|::unknown(|types|::TYPE_U64), mask, flags.bits & mask);
-            |places|::write(program, scope, state, destination, image, false)
+            match flags.carrier == |types|::TYPE_U64 && flags.defined_status == 0u16 {
+                true -> |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL,
+                false -> {
+                    let mask: u64 = flags.mask & |catalog|::X86_FLAGS_ARITHMETIC_MASK;
+                    let image: |scalar|::Value = |scalar|::with_bits(|places|::unknown(|types|::TYPE_U64), mask, flags.bits & mask);
+                    |places|::write(program, scope, state, destination, image, false)
+                }
+            }
         }
     };
     result
@@ -673,6 +746,7 @@ public machine block(
                 |plan|::Row::Initialize { destination, source } -> transfer(program, before, state, destination, source, true),
                 |plan|::Row::Move { destination, source } -> transfer(program, before, state, destination, source, false),
                 |plan|::Row::Product { operation, high, low, left, right } -> product(program, before, state, operation, high, low, left, right),
+                |plan|::Row::Divide { signed, high, low, divisor } -> divide(program, before, state, signed, high, low, divisor),
                 |plan|::Row::Address { destination, base, index, scale, displacement, subtract } ->
                     address(program, before, state, destination, base, index, scale, displacement, subtract),
                 |plan|::Row::AtomicUpdate { operation, ordering, input, output, place } ->

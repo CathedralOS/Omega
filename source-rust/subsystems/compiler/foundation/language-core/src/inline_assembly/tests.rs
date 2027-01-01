@@ -1411,6 +1411,16 @@ fn arithmetic_chains_define_only_their_own_status_bits() {
         assert_eq!(contract.word_feature(), feature.map(CpuFeature::X86_64));
         assert_eq!(contract.flags_data_flow, AsmFlagsDataFlow::None);
     }
+    for (mnemonic, signed) in [("div", false), ("idiv", true)] {
+        let Some(AsmCatalogEntry::Contract(contract)) = asm_catalog_entry(mnemonic) else {
+            panic!("{mnemonic}")
+        };
+        assert_eq!(contract.shape, AsmInstructionShape::Divide { signed });
+        assert_eq!(contract.target, AsmTargetApplicability::X86_64);
+        assert_eq!(contract.word_feature(), None);
+        assert_eq!(contract.flags_data_flow, AsmFlagsDataFlow::ArithmeticResult);
+        assert_eq!(contract.clobbers, &["rflags"]);
+    }
 }
 
 // Count distinct contracts, so spelling aliases do not inflate coverage.
@@ -1506,7 +1516,7 @@ fn catalog_exposure_counts_distinguish_aliases_and_refused_forms() {
         setz sete setnz setne setb setc setnae setae setnb setnc seto setno sets setns setp setpe setnp setpo setl setnge setge setnl setle setng setg setnle setbe setna seta setnbe \
         ldr.pre ldr.post str.pre str.post ldp.pre ldp.post stp.pre stp.post ldrb.pre ldrb.post ldrh.pre ldrh.post ldrsb.pre ldrsb.post ldrsh.pre ldrsh.post ldrsw.pre ldrsw.post strb.pre strb.post strh.pre strh.post \
         ldrb ldurb ldrh ldurh ldrsb ldursb ldrsh ldursh ldrsw ldursw strb sturb strh sturh popcnt lzcnt tzcnt shl sal shr sar rol shlx shrx sarx rorx bswap not rev mvn clz rbit mul udiv sdiv lslv lsrv asrv rorv lsl lsr asr ror cmovz cmove cmovnz cmovne cmovb cmovc cmovnae cmovae cmovnb cmovnc cmovo cmovno cmovs cmovns cmovp cmovpe cmovnp cmovpo cmovl cmovnge cmovge cmovnl cmovle cmovng cmovg cmovnle cmovbe cmovna cmova cmovnbe \
-        and or xor orr eor imul mulx umulh adcx adox adcs add sub test adds subs cmp b jz je jnz jne b.eq b.ne jb jc jnae jae jnb jnc b.cs b.hs b.cc b.lo jo jno b.vs b.vc js jns b.mi b.pl jp jpe jnp jpo jl jnge jge jnl b.lt b.ge jle jng jg jnle b.le b.gt jbe jna ja jnbe b.ls b.hi jmp hlt \
+        and or xor orr eor imul div idiv mulx umulh adcx adox adcs add sub test adds subs cmp b jz je jnz jne b.eq b.ne jb jc jnae jae jnb jnc b.cs b.hs b.cc b.lo jo jno b.vs b.vc js jns b.mi b.pl jp jpe jnp jpo jl jnge jge jnl b.lt b.ge jle jng jg jnle b.le b.gt jbe jna ja jnbe b.ls b.hi jmp hlt \
         swapgs int out in outw inw outl inl rdtsc lfence sfence mfence dmb cli sti popfq \
         rdmsr wrmsr serialize isb pause yield nop wfe wfi sev sevl wbinvd invd wbnoinvd \
         sgdt lgdt lidt fxsave64 fxrstor64 iretq sysret sysretq eret ret mov movq lea ldp stp ldur stur ldr \
@@ -1581,6 +1591,7 @@ fn catalog_exposure_counts_distinguish_aliases_and_refused_forms() {
             | Transform(..)
             | Atomic(_)
             | Product(_)
+            | Divide { .. }
             | CheckedReturn
             | JumpState
             | ConditionalJump { .. }
@@ -1627,6 +1638,6 @@ fn catalog_exposure_counts_distinguish_aliases_and_refused_forms() {
     }
     assert_eq!(
         (spellings, contracts.len(), counts),
-        (699, 673, [2, 5, 212, 398, 1, 55])
+        (701, 675, [2, 5, 214, 398, 1, 55])
     );
 }

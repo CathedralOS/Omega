@@ -1377,6 +1377,422 @@ machine main() crashes? Trap {
 }
 
 #[test]
+fn x86_double_width_division_computes_both_outputs_and_handles_aliasing_and_preconditions() {
+    let source = r#"
+asm machine udiv32(high: u32, low: u32, divisor: u32, out: @mutable [u32; 2])
+    crashes? Trap
+{
+    mov edx, high;
+    mov eax, low;
+    mov ecx, divisor;
+    div ecx;
+    mov out[0], eax;
+    mov out[1], edx;
+    ret;
+}
+
+asm machine udiv32_safe(high: u32, low: u32, divisor: u32, out: @mutable [u32; 2])
+    requires divisor > 0u32 && high < divisor
+{
+    mov edx, high;
+    mov eax, low;
+    mov ecx, divisor;
+    div ecx;
+    mov out[0], eax;
+    mov out[1], edx;
+    ret;
+}
+
+asm machine udiv32_alias_eax(high: u32, low: u32, out: @mutable [u32; 2])
+    crashes? Trap
+{
+    mov edx, high;
+    mov eax, low;
+    div eax;
+    mov out[0], eax;
+    mov out[1], edx;
+    ret;
+}
+
+asm machine udiv32_alias_edx(high: u32, low: u32, out: @mutable [u32; 2])
+    crashes? Trap
+{
+    mov edx, high;
+    mov eax, low;
+    div edx;
+    mov out[0], eax;
+    mov out[1], edx;
+    ret;
+}
+
+asm machine sdiv32(high: u32, low: u32, divisor: u32, out: @mutable [u32; 2])
+    crashes? Trap
+{
+    mov edx, high;
+    mov eax, low;
+    mov ecx, divisor;
+    idiv ecx;
+    mov out[0], eax;
+    mov out[1], edx;
+    ret;
+}
+
+asm machine sdiv32_alias_eax(high: u32, low: u32, out: @mutable [u32; 2])
+    crashes? Trap
+{
+    mov edx, high;
+    mov eax, low;
+    idiv eax;
+    mov out[0], eax;
+    mov out[1], edx;
+    ret;
+}
+
+asm machine udiv64(high: u64, low: u64, divisor: u64, out: @mutable [u64; 2])
+    crashes? Trap
+{
+    mov rdx, high;
+    mov rax, low;
+    mov rcx, divisor;
+    div rcx;
+    mov out[0], rax;
+    mov out[1], rdx;
+    ret;
+}
+
+asm machine udiv64_safe(high: u64, low: u64, divisor: u64, out: @mutable [u64; 2])
+    requires divisor > 0u64 && high < divisor
+{
+    mov rdx, high;
+    mov rax, low;
+    mov rcx, divisor;
+    div rcx;
+    mov out[0], rax;
+    mov out[1], rdx;
+    ret;
+}
+
+asm machine udiv64_alias_rax(high: u64, low: u64, out: @mutable [u64; 2])
+    crashes? Trap
+{
+    mov rdx, high;
+    mov rax, low;
+    div rax;
+    mov out[0], rax;
+    mov out[1], rdx;
+    ret;
+}
+
+asm machine sdiv64(high: u64, low: u64, divisor: u64, out: @mutable [u64; 2])
+    crashes? Trap
+{
+    mov rdx, high;
+    mov rax, low;
+    mov rcx, divisor;
+    idiv rcx;
+    mov out[0], rax;
+    mov out[1], rdx;
+    ret;
+}
+
+asm machine sdiv64_alias_rdx(high: u64, low: u64, out: @mutable [u64; 2])
+    crashes? Trap
+{
+    mov rdx, high;
+    mov rax, low;
+    idiv rdx;
+    mov out[0], rax;
+    mov out[1], rdx;
+    ret;
+}
+
+machine main() crashes? Trap {
+    mutable u32_pair: [u32; 2] = [0u32, 0u32];
+    mutable u64_pair: [u64; 2] = [0u64, 0u64];
+
+    // Unsigned 64-by-32 with nonzero high word: ((2 << 32) | 5) / 3 = 2863311532 rem 1
+    udiv32(2u32, 5u32, 3u32, @mutable u32_pair);
+    let ok_u32_basic: bool8 = u32_pair[0] == 2863311532u32 && u32_pair[1] == 1u32;
+
+    // Unsigned 64-by-32 safe precondition (no crashes? Trap) at max quotient boundary
+    udiv32_safe(6u32, 4294967295u32, 7u32, @mutable u32_pair);
+    let ok_u32_safe: bool8 = u32_pair[0] == 4294967295u32 && u32_pair[1] == 6u32;
+
+    // Aliasing div eax: ((2 << 32) | 5) / 5 = 1717986919 rem 2
+    udiv32_alias_eax(2u32, 5u32, @mutable u32_pair);
+    let ok_u32_alias_eax: bool8 = u32_pair[0] == 1717986919u32 && u32_pair[1] == 2u32;
+
+    // Signed 64-by-32: (-7) / 3 = -2 rem -1, (-7) / (-3) = 2 rem -1, 7 / (-3) = -2 rem 1
+    sdiv32(4294967295u32, 4294967289u32, 3u32, @mutable u32_pair);
+    let ok_s32_np: bool8 = u32_pair[0] == 4294967294u32 && u32_pair[1] == 4294967295u32;
+    sdiv32(4294967295u32, 4294967289u32, 4294967293u32, @mutable u32_pair);
+    let ok_s32_nn: bool8 = u32_pair[0] == 2u32 && u32_pair[1] == 4294967295u32;
+    sdiv32(0u32, 7u32, 4294967293u32, @mutable u32_pair);
+    let ok_s32_pn: bool8 = u32_pair[0] == 4294967294u32 && u32_pair[1] == 1u32;
+    // Minimum representable i32 quotient (-2^31) must succeed: (-2^31) / 1 = -2^31 rem 0
+    sdiv32(4294967295u32, 2147483648u32, 1u32, @mutable u32_pair);
+    let ok_s32_min: bool8 = u32_pair[0] == 2147483648u32 && u32_pair[1] == 0u32;
+    // Aliasing idiv eax: (-5) / (-5) = 1 rem 0
+    sdiv32_alias_eax(4294967295u32, 4294967291u32, @mutable u32_pair);
+    let ok_s32_alias: bool8 = u32_pair[0] == 1u32 && u32_pair[1] == 0u32;
+
+    // Unsigned 128-by-64 Knuth D corner case: dn_hi == 2^31, max quotient u64::MAX
+    let knuth_d: u64 = 9223372041149743103u64; // 0x8000_0000_ffff_ffff
+    udiv64(knuth_d - 1u64, 18446744073709551615u64, knuth_d, @mutable u64_pair);
+    let ok_u64_knuth: bool8 = u64_pair[0] == 18446744073709551615u64 && u64_pair[1] == knuth_d - 1u64;
+
+    // Unsigned 128-by-64 safe precondition (no crashes? Trap): ((1 << 64) | 9) / 3 = 6148914691236517208 rem 1
+    udiv64_safe(1u64, 9u64, 3u64, @mutable u64_pair);
+    let ok_u64_safe: bool8 = u64_pair[0] == 6148914691236517208u64 && u64_pair[1] == 1u64;
+
+    // Unsigned 128-by-64 divisor == 1 (shift == 63) and divisor == u64::MAX (shift == 0)
+    udiv64_safe(0u64, 1234567890123456789u64, 1u64, @mutable u64_pair);
+    let ok_u64_one: bool8 = u64_pair[0] == 1234567890123456789u64 && u64_pair[1] == 0u64;
+    udiv64_safe(18446744073709551614u64, 18446744073709551615u64, 18446744073709551615u64, @mutable u64_pair);
+    let ok_u64_max_d: bool8 = u64_pair[0] == 18446744073709551615u64 && u64_pair[1] == 18446744073709551614u64;
+
+    // Aliasing div rax: ((2 << 64) | 5) / 5 = 7378697629483820647 rem 2
+    udiv64_alias_rax(2u64, 5u64, @mutable u64_pair);
+    let ok_u64_alias: bool8 = u64_pair[0] == 7378697629483820647u64 && u64_pair[1] == 2u64;
+
+    // Signed 128-by-64: (-7) / 3 = -2 rem -1, 7 / (-3) = -2 rem 1, (-2^63) / 1 = -2^63 rem 0
+    sdiv64(18446744073709551615u64, 18446744073709551609u64, 3u64, @mutable u64_pair);
+    let ok_s64_np: bool8 = u64_pair[0] == 18446744073709551614u64 && u64_pair[1] == 18446744073709551615u64;
+    sdiv64(0u64, 7u64, 18446744073709551613u64, @mutable u64_pair);
+    let ok_s64_pn: bool8 = u64_pair[0] == 18446744073709551614u64 && u64_pair[1] == 1u64;
+    sdiv64(18446744073709551615u64, 9223372036854775808u64, 1u64, @mutable u64_pair);
+    let ok_s64_min: bool8 = u64_pair[0] == 9223372036854775808u64 && u64_pair[1] == 0u64;
+    // Signed 128-by-64 large negative dividend: (-(2^63 * (2^63 - 1))) / (2^63 - 1) = -2^63 rem 0
+    // -(2^126 - 2^63) = 0xc000_0000_0000_0000 : 0x8000_0000_0000_0000
+    sdiv64(13835058055282163712u64, 9223372036854775808u64, 9223372036854775807u64, @mutable u64_pair);
+    let ok_s64_wide_min: bool8 = u64_pair[0] == 9223372036854775808u64 && u64_pair[1] == 0u64;
+    // Aliasing idiv rdx: ((1 << 64) | 10) / (-1) overflows, use (-1 << 64 | -10) / -1? No, use high=-1 (0xffff..), low=-10 -> dividend = -10, divisor = -1 -> q=10, r=0
+    sdiv64_alias_rdx(18446744073709551615u64, 18446744073709551606u64, @mutable u64_pair);
+    let ok_s64_alias: bool8 = u64_pair[0] == 10u64 && u64_pair[1] == 0u64;
+
+    transition ok_u32_basic && ok_u32_safe && ok_u32_alias_eax && ok_s32_np && ok_s32_nn && ok_s32_pn && ok_s32_min && ok_s32_alias
+        && ok_u64_knuth && ok_u64_safe && ok_u64_one && ok_u64_max_d && ok_u64_alias && ok_s64_np && ok_s64_pn && ok_s64_min
+        && ok_s64_wide_min && ok_s64_alias
+    {
+        true -> ok(),
+        false -> bad()
+    }
+    machine ok() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    check_assembly_program(stage_source(source).path(), "linux_x86_64", "main.omg");
+}
+
+#[test]
+fn x86_double_width_division_traps_on_zero_and_overflow_in_psi_and_native() {
+    let cases = [
+        // 32-bit unsigned zero divisor
+        (
+            "u32", "edx", "eax", "ecx", "div ecx", "0u32", "7u32", "0u32",
+        ),
+        // 32-bit unsigned quotient overflow (high == divisor)
+        (
+            "u32", "edx", "eax", "ecx", "div ecx", "3u32", "0u32", "3u32",
+        ),
+        // 32-bit signed zero divisor
+        (
+            "u32", "edx", "eax", "ecx", "idiv ecx", "0u32", "7u32", "0u32",
+        ),
+        // 32-bit signed INT32_MIN / -1 overflow
+        (
+            "u32",
+            "edx",
+            "eax",
+            "ecx",
+            "idiv ecx",
+            "4294967295u32",
+            "2147483648u32",
+            "4294967295u32",
+        ),
+        // 64-bit unsigned zero divisor
+        (
+            "u64", "rdx", "rax", "rcx", "div rcx", "0u64", "7u64", "0u64",
+        ),
+        // 64-bit unsigned quotient overflow (high == divisor)
+        (
+            "u64", "rdx", "rax", "rcx", "div rcx", "5u64", "0u64", "5u64",
+        ),
+        // 64-bit signed INT64_MIN / -1 overflow
+        (
+            "u64",
+            "rdx",
+            "rax",
+            "rcx",
+            "idiv rcx",
+            "18446744073709551615u64",
+            "9223372036854775808u64",
+            "18446744073709551615u64",
+        ),
+        // 64-bit signed -2^127 / -2^63 overflow
+        (
+            "u64",
+            "rdx",
+            "rax",
+            "rcx",
+            "idiv rcx",
+            "9223372036854775808u64",
+            "0u64",
+            "9223372036854775808u64",
+        ),
+    ];
+    for (ty, high_reg, low_reg, div_reg, inst, high_val, low_val, div_val) in cases {
+        let source = format!(
+            r#"
+asm machine fault_div(high: {ty}, low: {ty}, divisor: {ty}) -> {ty}
+    crashes? Trap
+{{
+    mov {high_reg}, high;
+    mov {low_reg}, low;
+    mov {div_reg}, divisor;
+    {inst};
+    ret;
+}}
+machine main() crashes? Trap {{
+    let _: {ty} = fault_div({high_val}, {low_val}, {div_val});
+}}
+"#
+        );
+        let dir = stage_source(&source);
+        let (psi_output, psi_report) =
+            observations::run(&dir, &["run", "--target", "linux_x86_64"], &["main.omg"]);
+        assert!(
+            !psi_output.status.success(),
+            "expected Psi Trap for `{inst}` ({high_val}, {low_val}, {div_val}): {psi_report}"
+        );
+        if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            let build_report = project::assert_omega_succeeds(
+                dir.path(),
+                &[
+                    "build",
+                    "--target",
+                    "linux_x86_64",
+                    "--build-dir",
+                    "image",
+                    "main.omg",
+                ],
+            );
+            let executable = build_report
+                .lines()
+                .find_map(|line| line.strip_prefix("published native output to "))
+                .expect("published native executable");
+            let native_status = std::process::Command::new(dir.path().join(executable))
+                .status()
+                .expect("run native trapping executable");
+            assert!(
+                !native_status.success(),
+                "expected native Trap for `{inst}` ({high_val}, {low_val}, {div_val})"
+            );
+        }
+    }
+}
+
+#[test]
+fn x86_double_width_division_refuses_uncovered_traps_undefined_flags_and_invalid_forms() {
+    let base = r#"
+asm machine udiv64(high: u64, low: u64, divisor: u64) -> u64
+    crashes? Trap
+{
+    mov rdx, high;
+    mov rax, low;
+    mov rcx, divisor;
+    div rcx;
+    ret;
+}
+machine main() crashes? Trap {
+    let _: u64 = udiv64(0u64, 10u64, 3u64);
+}
+"#;
+    assert_x86_check_succeeds(base);
+
+    let invalid_cases = [
+        // Missing crashes? Trap when #DE is not proved impossible
+        base.replace("    crashes? Trap\n", ""),
+        // Reading zero flag after div (conditional move)
+        base.replace("div rcx;", "cmp rax, rcx; div rcx; cmovz rax, rdx;"),
+        // Reading carry flag after idiv (conditional move)
+        base.replace("div rcx;", "cmp rax, rcx; idiv rcx; cmovc rax, rdx;"),
+        // Reading overflow flag after idiv (conditional branch)
+        r#"
+asm machine bad_flag_branch(high: u64, low: u64, divisor: u64) -> u64
+    crashes? Trap
+{
+    mov rdx, high;
+    mov rax, low;
+    mov rcx, divisor;
+    cmp rax, rcx;
+    div rcx;
+    jz done;
+    asm machine fallthrough { ret; }
+    asm machine done { ret; }
+}
+machine main() crashes? Trap { let _: u64 = bad_flag_branch(0u64, 10u64, 3u64); }
+"#
+        .to_string(),
+        // Snapshotting undefined status flags with pushfq after div
+        r#"
+asm machine bad_snapshot(high: u64, low: u64, divisor: u64, out: @mutable u64) -> u64
+    crashes? Trap
+{
+    mov rdx, high;
+    mov rax, low;
+    mov rcx, divisor;
+    div rcx;
+    pushfq out;
+    ret;
+}
+machine main() crashes? Trap {
+    mutable saved: u64 = 0u64;
+    let _: u64 = bad_snapshot(0u64, 10u64, 3u64, @mutable saved);
+}
+"#
+        .to_string(),
+        // Uninitialized implicit rdx
+        base.replace("mov rdx, high;", ""),
+        // Uninitialized implicit rax
+        base.replace("mov rax, low;", ""),
+        // Immediate divisor refused
+        base.replace("div rcx;", "div 3;"),
+        // Wrong arity refused
+        base.replace("div rcx;", "div rax, rcx;"),
+        // Partial register refused
+        base.replace("div rcx;", "div cx;"),
+        // ARM64 register refused on x86-64 div
+        base.replace("div rcx;", "div x0;"),
+        // Verbatim assembly refused for div/idiv
+        r#"
+asm machine verbatim_div(high: u64, low: u64, divisor: u64) -> u64
+    verbatim
+    crashes? Trap
+{
+    mov rdx, high;
+    mov rax, low;
+    mov rcx, divisor;
+    div rcx;
+}
+machine main() crashes? Trap { let _: u64 = verbatim_div(0u64, 10u64, 3u64); }
+"#
+        .to_string(),
+    ];
+    for invalid in invalid_cases {
+        let (output, report) = observations::run(
+            &stage_source(&invalid),
+            &["--check", "--target", "linux_x86_64"],
+            &["main.omg"],
+        );
+        assert!(
+            !output.status.success() && !report.contains("internal compiler error"),
+            "expected refusal without ICE for:\n{invalid}\n{report}"
+        );
+    }
+}
+
+#[test]
 fn arm_writeback_scales_bytes_and_keeps_the_access_order() {
     let source = r#"
 asm machine copy(input: @[u64; 4], output: @mutable [u64; 4]) -> u64 {

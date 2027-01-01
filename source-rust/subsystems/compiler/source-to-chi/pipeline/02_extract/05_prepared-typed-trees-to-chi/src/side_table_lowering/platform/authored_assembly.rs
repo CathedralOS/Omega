@@ -31,6 +31,8 @@ use crate::{SourceOrigin, Unserved, reject};
 mod register_bank;
 #[path = "word_atomic.rs"]
 mod word_atomic;
+#[path = "word_divide.rs"]
+mod word_divide;
 #[path = "word_flags.rs"]
 mod word_flags;
 #[path = "word_memory.rs"]
@@ -165,6 +167,20 @@ pub(super) fn lower_authored_assembly(
                                 word_product::accumulator(first),
                             );
                         }
+                    }
+                }
+                if matches!(contract.shape, AsmInstructionShape::Divide { .. }) {
+                    has_product = true;
+                    if let AssemblyOperands::Expressions(operands) = &instruction.operands
+                        && let Some(first) = operands
+                            .first()
+                            .and_then(|handle| view_of(lowerer, *handle))
+                    {
+                        register_bank::record_view(
+                            &mut implicit,
+                            word_product::implicit_data(first),
+                        );
+                        register_bank::record_view(&mut implicit, word_product::accumulator(first));
                     }
                 }
                 if authored.verbatim
@@ -865,6 +881,15 @@ fn lower_block_instructions(
                 lowerer,
                 register_slots,
                 form,
+                operand_handles.as_ref(),
+                instr_source,
+                &flags,
+                out,
+            )?,
+            AsmInstructionShape::Divide { signed } => word_divide::lower(
+                lowerer,
+                register_slots,
+                signed,
                 operand_handles.as_ref(),
                 instr_source,
                 &flags,
