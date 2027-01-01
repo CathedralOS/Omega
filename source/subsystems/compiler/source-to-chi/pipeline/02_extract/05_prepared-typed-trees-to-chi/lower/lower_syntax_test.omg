@@ -20350,3 +20350,59 @@ public machine test_reflection_final_expr_and_guarded_transition_twins()
         }
     }
 }
+
+public machine test_refinement_domain_inherits_parent_restricted_issuance_twins()
+    satisfies PolicyLoweringTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
+    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |support|::create_prepared();
+
+    let parent_dom: u32 = |support|::declare_domain(@mutable resolved, "Classified", 0u32, 0u64, 10u64);
+    let refined_dom: u32 = |support|::declare_domain(@mutable resolved, "Classified::Ready", 1u32, 11u64, 28u64);
+    let issuer_sym: u32 = |support|::declare_machine(@mutable resolved, "issue_classified", 2u32, 29u64, 45u64);
+    let rogue_sym: u32 = |support|::declare_machine(@mutable resolved, "forge_ready", 3u32, 46u64, 57u64);
+
+    // Parent domain `Classified` carries a restricted IssuedBy policy (app_index=1);
+    // refinement domain `Classified::Ready` declares no separate access policy (app_index=0).
+    let app_handle: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 1u32, generation: 0u32 };
+    |typed_syntax_side_table|::access_policies_set(
+        @mutable typed,
+        (parent_dom -| 1u32) as u64,
+        |typed_syntax_side_table|::AccessPolicySelection {
+            application: app_handle,
+            subject: |typed_syntax_side_table|::TYPE_U32
+        }
+    );
+    |prepared_syntax_side_table|::set_const_eval_state(@mutable prepared, parent_dom, 11u8);
+    |prepared_syntax_side_table|::record_domain_issuer_route(@mutable prepared, parent_dom, issuer_sym);
+
+    let operand_none: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 0u32, generation: 0u32 };
+
+    // Positive 1: authorized parent issuer may add `Classified::Ready`.
+    |support|::require_ok(|membership_policy_checks|::domain_addition_allowed(@resolved, @typed, @prepared, refined_dom, operand_none, issuer_sym));
+
+    // Negative: unauthorized caller adding `Classified::Ready` must fail closed (inherits parent `Classified` restriction).
+    |support|::require_ok(!|membership_policy_checks|::domain_addition_allowed(@resolved, @typed, @prepared, refined_dom, operand_none, rogue_sym));
+
+    // Positive 2: unauthorized caller may still add `Classified::Ready` when the operand already carries `Classified`.
+    let local_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_LOCAL,
+        rogue_sym,
+        |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "already_classified"),
+        false,
+        4u32,
+        58u64,
+        76u64
+    );
+    let operand_classified: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 1u32, generation: 0u32 };
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 0u64, local_sym);
+    |typed_syntax_side_table|::binding_domains_set(@mutable typed, (local_sym -| 1u32) as u64, parent_dom);
+    |support|::require_ok(|membership_policy_checks|::domain_addition_allowed(@resolved, @typed, @prepared, refined_dom, operand_classified, rogue_sym));
+
+    |prepared_syntax_side_table|::prepared_syntax_side_table_release(move prepared);
+    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+}
