@@ -16,6 +16,7 @@ public data Scope [copy] {
     target: u8;
     service: u32;
     available_features: u32;
+    allows_trap: bool8;
 }
 
 public machine local_slot(

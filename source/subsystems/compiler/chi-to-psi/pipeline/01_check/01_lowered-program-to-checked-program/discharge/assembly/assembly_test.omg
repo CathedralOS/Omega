@@ -391,3 +391,68 @@ public machine test_memory_index_modes()
     require_true(|catalog|::asm_catalog_entry("ldr.pre.post").entry_kind != |catalog|::ASM_CATALOG_CONTRACT);
     require_true(|catalog|::asm_catalog_entry("lea.pre").entry_kind != |catalog|::ASM_CATALOG_CONTRACT);
 }
+
+public machine test_x86_double_width_div_and_idiv()
+    satisfies AssemblyTests::run
+    crashes? Trap
+{
+    let udiv_entry: |catalog|::AsmCatalogEntry = |catalog|::asm_catalog_entry("div");
+    let sdiv_entry: |catalog|::AsmCatalogEntry = |catalog|::asm_catalog_entry("idiv");
+    require_true(udiv_entry.entry_kind == |catalog|::ASM_CATALOG_CONTRACT && sdiv_entry.entry_kind == |catalog|::ASM_CATALOG_CONTRACT);
+    require_true(udiv_entry.contract.shape == |catalog|::ASM_SHAPE_ARITHMETIC && sdiv_entry.contract.shape == |catalog|::ASM_SHAPE_ARITHMETIC);
+    require_true((udiv_entry.contract.shape_payload & 255u16) == |catalog|::ASM_WORD_DIVIDE_UNSIGNED);
+    require_true((sdiv_entry.contract.shape_payload & 255u16) == |catalog|::ASM_WORD_DIVIDE_SIGNED);
+    require_true(|catalog|::asm_catalog_entry("divq").entry_kind != |catalog|::ASM_CATALOG_CONTRACT);
+    require_true(|catalog|::asm_catalog_entry("idivl").entry_kind != |catalog|::ASM_CATALOG_CONTRACT);
+
+    let d32: |scalar|::DivideOutcome = |scalar|::divide_double(
+        |scalar|::exact(|types|::TYPE_U32, 1u64),
+        |scalar|::exact(|types|::TYPE_U32, 5u64),
+        |scalar|::exact(|types|::TYPE_U32, 3u64),
+        false
+    );
+    require_true(!d32.may_trap && d32.quotient.minimum == 1431655767u64 && d32.remainder.minimum == 0u64);
+
+    let d64: |scalar|::DivideOutcome = |scalar|::divide_double(
+        |scalar|::exact(|types|::TYPE_U64, 9223372036854775806u64),
+        |scalar|::exact(|types|::TYPE_U64, 18446744073709551615u64),
+        |scalar|::exact(|types|::TYPE_U64, 9223372036854775809u64),
+        false
+    );
+    require_true(!d64.may_trap && d64.quotient.minimum == 18446744073709551612u64 && d64.remainder.minimum == 3u64);
+
+    let zero_div: |scalar|::DivideOutcome = |scalar|::divide_double(
+        |scalar|::exact(|types|::TYPE_U64, 0u64),
+        |scalar|::exact(|types|::TYPE_U64, 10u64),
+        |scalar|::exact(|types|::TYPE_U64, 0u64),
+        false
+    );
+    require_true(zero_div.may_trap && zero_div.must_trap);
+
+    let u_over: |scalar|::DivideOutcome = |scalar|::divide_double(
+        |scalar|::exact(|types|::TYPE_U64, 5u64),
+        |scalar|::exact(|types|::TYPE_U64, 0u64),
+        |scalar|::exact(|types|::TYPE_U64, 5u64),
+        false
+    );
+    require_true(u_over.may_trap && u_over.must_trap);
+
+    let s_ok: |scalar|::DivideOutcome = |scalar|::divide_double(
+        |scalar|::exact(|types|::TYPE_U64, 18446744073709551615u64),
+        |scalar|::exact(|types|::TYPE_U64, 18446744073709551609u64),
+        |scalar|::exact(|types|::TYPE_U64, 18446744073709551613u64),
+        true
+    );
+    require_true(!s_ok.may_trap && s_ok.quotient.minimum == 2u64 && s_ok.remainder.minimum == 18446744073709551615u64);
+
+    let s_min_div_neg1: |scalar|::DivideOutcome = |scalar|::divide_double(
+        |scalar|::exact(|types|::TYPE_U64, 18446744073709551615u64),
+        |scalar|::exact(|types|::TYPE_U64, 9223372036854775808u64),
+        |scalar|::exact(|types|::TYPE_U64, 18446744073709551615u64),
+        true
+    );
+    require_true(s_min_div_neg1.may_trap && s_min_div_neg1.must_trap);
+
+    let clobbered: |scalar|::Value = |scalar|::clobbered_status();
+    require_true(clobbered.carrier == |types|::TYPE_U64 && clobbered.defined_status == 0u16 && clobbered.mask == 0u64);
+}

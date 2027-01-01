@@ -183,6 +183,10 @@ machine reserve(
                     frame.has_flag_producer = frame.has_flag_producer || (operation != |catalog|::ASM_WORD_PRODUCT_HIGH && operation != |catalog|::ASM_WORD_PRODUCT_SPLIT);
                     true
                 },
+                |plan|::Row::Divide { .. } -> {
+                    frame.has_flag_producer = true;
+                    true
+                },
                 |plan|::Row::Calculate { chain, writes_flags,.. } -> {
                     frame.has_flag_producer = frame.has_flag_producer || writes_flags;
                     chain == 0 || ((chain == 1 || chain == 2048) && reserve_status(program, frame, chain))
@@ -608,6 +612,40 @@ machine system_write(
     ) != 0
 }
 
+machine divide_word(
+    program: @mutable |ir|::LoweredProgram,
+    typed: @|typing|::TypedSyntaxSideTable,
+    body: |values|::Block,
+    frame: @mutable |hardware|::AsmRegisterState,
+    signed: bool8,
+    high: u32,
+    low: u32,
+    divisor: u32
+) -> bool8
+    reaches |memory|::OsPageMemory
+{
+    let carrier: u32 = |values|::carrier(program, typed, body, |plan|::read(@program.types.assembly, divisor));
+    let raw_high: u32 = |values|::source(program, typed, body, frame, high, carrier);
+    let raw_low: u32 = |values|::source(program, typed, body, frame, low, carrier);
+    let raw_divisor: u32 = |values|::source(program, typed, body, frame, divisor, carrier);
+    let valid: bool8 = match (carrier == |types|::TYPE_U32 || carrier == |types|::TYPE_U64) && raw_high != 0 && raw_low != 0 && raw_divisor != 0 {
+        false -> false,
+        true -> {
+            let divided: |transform|::WideDivision = |transform|::divide_wide(program, body.id, carrier, raw_high, raw_low, raw_divisor, signed);
+            divided.quotient != 0 && divided.remainder != 0 && |flags|::clobber_status(frame) && |values|::store(
+                program,
+                typed,
+                body,
+                frame,
+                low,
+                carrier,
+                divided.quotient
+            ) && |values|::store(program, typed, body, frame, high, carrier, divided.remainder)
+        }
+    };
+    valid
+}
+
 machine effects(
     program: @mutable |ir|::LoweredProgram,
     typed: @|typing|::TypedSyntaxSideTable,
@@ -627,6 +665,7 @@ machine effects(
             let valid: bool8 = match row {
                 |plan|::Row::Move { destination, source } -> transfer(program, typed, body, frame, destination, source),
                 |plan|::Row::Product { operation, high, low, left, right } -> product(program, typed, body, frame, operation, high, low, left, right),
+                |plan|::Row::Divide { signed, high, low, divisor } -> divide_word(program, typed, body, frame, signed, high, low, divisor),
                 |plan|::Row::Address { destination, base, index, scale, displacement, subtract } ->
                     |values|::address(program, typed, body, frame, destination, base, index, scale, displacement, subtract),
                 |plan|::Row::AtomicUpdate { operation, ordering, input, output, place } ->

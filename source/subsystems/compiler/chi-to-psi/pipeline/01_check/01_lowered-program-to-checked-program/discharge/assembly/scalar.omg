@@ -589,3 +589,267 @@ public machine update_flags(
     };
     result
 }
+
+public data DivideOutcome [copy] {
+    quotient: Value;
+    remainder: Value;
+    may_trap: bool8;
+    must_trap: bool8;
+}
+
+public machine clobbered_status(
+) -> Value {
+    mutable status: Value = interval(|types|::TYPE_U64, 0, 18446744073709551615u64);
+    status.defined_status = 0u16;
+    status
+}
+
+machine count_leading_zeros_u64(
+    value: u64,
+    bit: u64,
+    acc: u64
+) -> u64
+    requires bit <= 64u64
+    requires acc <= 64u64 - bit
+    ensures result <= 64u64
+    terminates by bit
+{
+    let count: u64 = match bit == 0u64 {
+        true -> acc,
+        false -> {
+            let probe: u64 = bit - 1u64;
+            match ((value >> probe) & 1u64) != 0u64 {
+                true -> acc,
+                false -> count_leading_zeros_u64(value, probe, acc + 1u64)
+            }
+        }
+    };
+    count
+}
+
+data ExactDiv64 [copy] {
+    quotient: u64;
+    remainder: u64;
+}
+
+machine refine_exact_digit(
+    q: u64,
+    r: u64,
+    low_limb: u64,
+    vn1: u64,
+    vn0: u64
+) -> ExactDiv64 {
+    let base: u64 = 4294967296u64;
+    let step1_over: bool8 = q >= base || (r < base && q *% vn0 >((r <<% 32u64) +% low_limb));
+    let q1: u64 = match step1_over {
+        true -> q -% 1u64,
+        false -> q
+    };
+    let r1: u64 = match step1_over {
+        true -> r +% vn1,
+        false -> r
+    };
+    let step2_over: bool8 = q1 >= base || (r1 < base && q1 *% vn0 >((r1 <<% 32u64) +% low_limb));
+    let q2: u64 = match step2_over {
+        true -> q1 -% 1u64,
+        false -> q1
+    };
+    let r2: u64 = match step2_over {
+        true -> r1 +% vn1,
+        false -> r1
+    };
+    ExactDiv64 { quotient: q2, remainder: r2 }
+}
+
+machine divlu64_exact(
+    high: u64,
+    low: u64,
+    divisor: u64
+) -> ExactDiv64
+    requires divisor > 0u64
+    requires high < divisor
+{
+    let shift: u64 = count_leading_zeros_u64(divisor, 64u64, 0u64);
+    let safe_shift: u64 = match shift < 64u64 {
+        true -> shift,
+        false -> 0u64
+    };
+    let vn: u64 = divisor <<% safe_shift;
+    let un32: u64 = match safe_shift == 0u64 {
+        true -> high,
+        false -> (high <<% safe_shift) | (low >>(64u64 - safe_shift))
+    };
+    let un10: u64 = low <<% safe_shift;
+    let vn1_raw: u64 = vn >> 32u64;
+    let vn1: u64 = match vn1_raw > 0u64 {
+        true -> vn1_raw,
+        false -> 1u64
+    };
+    let vn0: u64 = vn & 4294967295u64;
+    let un1: u64 = un10 >> 32u64;
+    let un0: u64 = un10 & 4294967295u64;
+    let q1_raw: u64 = un32 / vn1;
+    let r1_raw: u64 = un32 -% (q1_raw *% vn1);
+    let d1: ExactDiv64 = refine_exact_digit(q1_raw, r1_raw, un1, vn1, vn0);
+    let un21: u64 = ((un32 <<% 32u64) +% un1) -% (d1.quotient *% vn);
+    let q0_raw: u64 = un21 / vn1;
+    let r0_raw: u64 = un21 -% (q0_raw *% vn1);
+    let d0: ExactDiv64 = refine_exact_digit(q0_raw, r0_raw, un0, vn1, vn0);
+    let quotient: u64 = (d1.quotient <<% 32u64) +% d0.quotient;
+    let remainder: u64 = (((un21 <<% 32u64) +% un0) -% (d0.quotient *% vn)) >> safe_shift;
+    ExactDiv64 { quotient: quotient, remainder: remainder }
+}
+
+public machine divide_double(
+    high: Value,
+    low: Value,
+    divisor: Value,
+    signed: bool8
+) -> DivideOutcome {
+    let carrier: u32 = divisor.carrier;
+    let valid_types: bool8 = (carrier == |types|::TYPE_U32 || carrier == |types|::TYPE_U64) && high.carrier == carrier && low.carrier == carrier;
+    let mask: u64 = match carrier == |types|::TYPE_U32 {
+        true -> 4294967295u64,
+        false -> 18446744073709551615u64
+    };
+    let sign_bit: u64 = match carrier == |types|::TYPE_U32 {
+        true -> 2147483648u64,
+        false -> 9223372036854775808u64
+    };
+    let all_exact: bool8 = valid_types && high.minimum == high.maximum && low.minimum == low.maximum && divisor.minimum == divisor.maximum;
+    let outcome: DivideOutcome = match {
+        !valid_types -> DivideOutcome {
+                quotient: Value { .. },
+                remainder: Value { .. },
+                may_trap: true,
+                must_trap: true
+            },
+        all_exact && divisor.minimum == 0u64 -> DivideOutcome {
+                quotient: Value { .. },
+                remainder: Value { .. },
+                may_trap: true,
+                must_trap: true
+            },
+        all_exact && !signed -> {
+            let hi: u64 = high.minimum & mask;
+            let lo: u64 = low.minimum & mask;
+            let d: u64 = divisor.minimum & mask;
+            match hi >= d || d == 0u64 {
+                true -> DivideOutcome {
+                        quotient: Value { .. },
+                        remainder: Value { .. },
+                        may_trap: true,
+                        must_trap: true
+                    },
+                false -> {
+                    let divided: ExactDiv64 = match carrier == |types|::TYPE_U32 {
+                        true -> {
+                            let wide: u64 = (hi << 32u64) | lo;
+                            ExactDiv64 { quotient: (wide / d) & mask, remainder: (wide % d) & mask }
+                        },
+                        false -> divlu64_exact(hi, lo, d)
+                    };
+                    DivideOutcome {
+                        quotient: exact(carrier, divided.quotient),
+                        remainder: exact(carrier, divided.remainder),
+                        may_trap: false,
+                        must_trap: false
+                    }
+                }
+            }
+        },
+        all_exact && signed -> {
+            let hi: u64 = high.minimum & mask;
+            let lo: u64 = low.minimum & mask;
+            let d: u64 = divisor.minimum & mask;
+            let neg_n: bool8 = (hi & sign_bit) != 0u64;
+            let neg_d: bool8 = (d & sign_bit) != 0u64;
+            let abs_lo: u64 = match neg_n {
+                true -> (0u64 -% lo) & mask,
+                false -> lo
+            };
+            let borrow: u64 = match neg_n && lo != 0u64 {
+                true -> 1u64,
+                false -> 0u64
+            };
+            let abs_hi: u64 = match neg_n {
+                true -> ((0u64 -% hi) -% borrow) & mask,
+                false -> hi
+            };
+            let abs_d: u64 = match neg_d {
+                true -> (0u64 -% d) & mask,
+                false -> d
+            };
+            match abs_d == 0u64 || abs_hi >= abs_d {
+                true -> DivideOutcome {
+                        quotient: Value { .. },
+                        remainder: Value { .. },
+                        may_trap: true,
+                        must_trap: true
+                    },
+                false -> {
+                    let mag: ExactDiv64 = match carrier == |types|::TYPE_U32 {
+                        true -> {
+                            let wide: u64 = (abs_hi << 32u64) | abs_lo;
+                            ExactDiv64 {
+                                quotient: (wide / abs_d) & mask,
+                                remainder: (wide % abs_d) & mask
+                            }
+                        },
+                        false -> divlu64_exact(abs_hi, abs_lo, abs_d)
+                    };
+                    let q_neg: bool8 = neg_n != neg_d;
+                    let max_q: u64 = match q_neg {
+                        true -> sign_bit,
+                        false -> sign_bit - 1u64
+                    };
+                    match mag.quotient > max_q {
+                        true -> DivideOutcome {
+                                quotient: Value { .. },
+                                remainder: Value { .. },
+                                may_trap: true,
+                                must_trap: true
+                            },
+                        false -> {
+                            let q_out: u64 = match q_neg {
+                                true -> (0u64 -% mag.quotient) & mask,
+                                false -> mag.quotient
+                            };
+                            let r_out: u64 = match neg_n {
+                                true -> (0u64 -% mag.remainder) & mask,
+                                false -> mag.remainder
+                            };
+                            DivideOutcome {
+                                quotient: exact(carrier, q_out),
+                                remainder: exact(carrier, r_out),
+                                may_trap: false,
+                                must_trap: false
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        !signed -> {
+            let safe: bool8 = divisor.minimum > 0u64 && high.maximum < divisor.minimum;
+            let max_rem: u64 = match divisor.maximum > 0u64 {
+                true -> divisor.maximum - 1u64,
+                false -> mask
+            };
+            DivideOutcome {
+                quotient: interval(carrier, 0u64, mask),
+                remainder: interval(carrier, 0u64, max_rem),
+                may_trap: !safe,
+                must_trap: divisor.maximum == 0u64 || high.minimum >= divisor.maximum
+            }
+        },
+        _ ->
+            DivideOutcome {
+                quotient: interval(carrier, 0u64, mask),
+                remainder: interval(carrier, 0u64, mask),
+                may_trap: true,
+                must_trap: divisor.maximum == 0u64
+            }
+    };
+    outcome
+}

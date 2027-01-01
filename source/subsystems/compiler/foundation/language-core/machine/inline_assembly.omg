@@ -166,6 +166,8 @@ public const ASM_WORD_BIT_XOR: u16 = 9u16;
 public const ASM_WORD_PRODUCT_UNSIGNED: u16 = 10u16;
 public const ASM_WORD_PRODUCT_SIGNED: u16 = 11u16;
 public const ASM_WORD_PRODUCT_LOW: u16 = 12u16;
+public const ASM_WORD_DIVIDE_UNSIGNED: u16 = 13u16;
+public const ASM_WORD_DIVIDE_SIGNED: u16 = 14u16;
 public const ASM_WORD_IN_PLACE: u16 = 256u16;
 public const ASM_WORD_SEPARATE_DESTINATION: u16 = 512u16;
 public const ASM_WORD_FLAGS_ONLY: u16 = 768u16;
@@ -2652,7 +2654,7 @@ public machine word_form(
         valid: contract.shape == ASM_SHAPE_ARITHMETIC && (writes || layout == ASM_WORD_FLAGS_ONLY) && (operation == ASM_WORD_ADD || operation == ASM_WORD_SUBTRACT
             || operation == ASM_WORD_BIT_AND || operation == ASM_WORD_ADD_CARRY || operation == ASM_WORD_ADD_OVERFLOW || operation == ASM_WORD_PRODUCT_HIGH
             || operation == ASM_WORD_PRODUCT_SPLIT || operation == ASM_WORD_PRODUCT_SIGNED || operation == ASM_WORD_PRODUCT_UNSIGNED || operation == ASM_WORD_PRODUCT_LOW
-            || operation == ASM_WORD_BIT_OR || operation == ASM_WORD_BIT_XOR)
+            || operation == ASM_WORD_DIVIDE_UNSIGNED || operation == ASM_WORD_DIVIDE_SIGNED || operation == ASM_WORD_BIT_OR || operation == ASM_WORD_BIT_XOR)
     }
 }
 
@@ -2800,6 +2802,8 @@ machine lookup_core_branch_and_arith(
         bytes_equal(mnemonic, "sdiv") ->
             entry_contract(contract_without_side_effects(ASM_SHAPE_TRANSFORM, TRANSFORM_SIGNED_DIVIDE | TRANSFORM_PAIR, |scratch_registers|::ASM_TARGET_AARCH64)),
         bytes_equal(mnemonic, "imul") -> arithmetic_form(|scratch_registers|::ASM_TARGET_X86_64, ASM_WORD_PRODUCT_SIGNED, ASM_WORD_IN_PLACE, CLOBBERS_RFLAGS),
+        bytes_equal(mnemonic, "div") -> arithmetic_form(|scratch_registers|::ASM_TARGET_X86_64, ASM_WORD_DIVIDE_UNSIGNED, ASM_WORD_IN_PLACE, CLOBBERS_RFLAGS),
+        bytes_equal(mnemonic, "idiv") -> arithmetic_form(|scratch_registers|::ASM_TARGET_X86_64, ASM_WORD_DIVIDE_SIGNED, ASM_WORD_IN_PLACE, CLOBBERS_RFLAGS),
         bytes_equal(mnemonic, "mul") ->
             entry_contract(contract_without_side_effects(ASM_SHAPE_TRANSFORM, TRANSFORM_MULTIPLY | TRANSFORM_PAIR, |scratch_registers|::ASM_TARGET_AARCH64)),
         bytes_equal(mnemonic, "lslv") ->

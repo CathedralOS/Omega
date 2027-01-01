@@ -440,6 +440,7 @@ pub enum AsmInstructionShape {
     JumpState,
     Arithmetic(ArithmeticForm),
     Product(ProductForm),
+    Divide { signed: bool },
     Atomic(AtomicForm),
     ConditionalJump { test: FlagTest, when_set: bool },
     ConditionalMove { test: FlagTest, when_set: bool },
@@ -1858,6 +1859,8 @@ pub fn resolve_asm_form(
         "imul" => status_result(AsmInstructionShape::Product(ProductForm::Accumulator {
             signed: true,
         })),
+        "div" => status_result(AsmInstructionShape::Divide { signed: false }),
+        "idiv" => status_result(AsmInstructionShape::Divide { signed: true }),
         "shl" | "sal" => status_transform(WordTransform::ShiftLeft, TransformInputs::InPlaceShift),
         "shr" => status_transform(WordTransform::ShiftRight, TransformInputs::InPlaceShift),
         "sar" => status_transform(
