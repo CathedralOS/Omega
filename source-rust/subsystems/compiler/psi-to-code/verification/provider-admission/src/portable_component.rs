@@ -1,7 +1,7 @@
 // Publishes a component's identity, retained provider receipts, outgoing authority inventory, and stack-demand obligations from a canonical Terminal artifact.
 use component_description::encode_component_description_checked;
 use component_description::inventory::{
-    DerivedInventory, derive_component_inventory, port_mechanism_assumption,
+    DerivedInventory, derive_component_inventory_for_artifact, port_mechanism_assumption,
     register_mechanism_assumption, requirement_contract_identity,
 };
 use component_description::records::*;
@@ -49,7 +49,7 @@ fn describe_decoded_component_facts(
     module: &TerminalModule,
 ) -> Result<ComponentDescription, DescribeError> {
     let artifact_bytes = artifact.to_bytes();
-    let inventory = derive_component_inventory(module)?;
+    let inventory = derive_component_inventory_for_artifact(artifact)?;
 
     let providers: Vec<RetainedProvider> = selected
         .plans()

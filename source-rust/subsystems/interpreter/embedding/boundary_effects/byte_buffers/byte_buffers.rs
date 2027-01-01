@@ -112,6 +112,10 @@ impl BoundaryArguments {
         self.byte_sequences.is_empty()
     }
 
+    pub(crate) fn byte_sequences(&self) -> &[Option<ByteSequenceBinding>] {
+        &self.byte_sequences
+    }
+
     pub(crate) fn into_validated_call_arguments(
         self,
         parameters: &[StructuralParameterDeclaration],

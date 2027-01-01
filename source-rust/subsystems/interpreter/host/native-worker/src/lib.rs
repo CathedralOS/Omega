@@ -106,7 +106,7 @@ pub use host_windows_gui::windows_gui;
 #[cfg(windows)]
 pub use host_windows_network::windows_network;
 pub use native_image::{
-    DecodedNativeExport, DecodedNativeProviderImage, InstalledNativeImage,
+    DecodedNativeExport, DecodedNativeProviderImage, InstalledNativeImage, NativeExportArg,
     NativeImageContainerFormat, NativeImageDecodeError, NativeImageInstallError,
     decode_self_contained_native_image,
 };

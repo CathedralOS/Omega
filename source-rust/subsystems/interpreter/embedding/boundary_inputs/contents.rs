@@ -882,7 +882,7 @@ impl TerminalExecution<'_> {
                         "byte contents do not name the complete active path",
                     ));
                 }
-                self.stage_immutable_contents(root, leaf, bytes, staged)
+                self.stage_immutable_contents(origin, root, leaf, bytes, staged)
                     .map_err(|error| {
                         error.in_argument_preparation("bind immutable byte contents")
                     })?;
@@ -1101,6 +1101,7 @@ impl TerminalExecution<'_> {
 
     fn stage_immutable_contents(
         &self,
+        origin: ContentsOrigin,
         root: &crate::TerminalStructuralValue,
         leaf: &crate::storage::structural_storage::contents::StorageLeaf,
         bytes: &[u8],
@@ -1111,7 +1112,9 @@ impl TerminalExecution<'_> {
             StructuralByteSequenceRuntimeField, StructuralFieldNamespace,
         };
         use crate::storage::byte_sequences::{
-            ByteSequenceView, binding::ByteSequenceBinding, storage::ByteSequenceStorage,
+            ByteSequenceView,
+            binding::{ByteOwnerHome, ByteSequenceBinding},
+            storage::ByteSequenceStorage,
         };
         if !root.qualifications.is_empty() || !root.projected_qualifications.is_empty() {
             return Err(malformed()
@@ -1123,9 +1126,49 @@ impl TerminalExecution<'_> {
                 declaration,
             } => {
                 let declaration = self.structural_declaration(*declaration)?;
-                if !declaration.shape.is_shared_readable_byte_view()
-                    || declaration.owns_linear_claim
+                if declaration.owns_linear_claim {
+                    return Err(malformed().in_argument_preparation(
+                        "byte contents require an immutable byte declaration",
+                    ));
+                }
+                let entry_parameter_access = match origin.argument_index {
+                    Some(argument_index) if destination.path.is_empty() => Some(
+                        self.program
+                            .machine(self.current_machine)?
+                            .structural_parameters
+                            .get(argument_index as usize)
+                            .ok_or_else(malformed)?
+                            .access,
+                    ),
+                    _ => None,
+                };
+                if entry_parameter_access == Some(terminal_psi::StructuralAccess::MutableBorrow)
+                    && matches!(
+                        declaration.shape,
+                        terminal_psi::StructuralTypeShape::ByteSequence(
+                            terminal_psi::ByteSequenceCarrier::BorrowedView {
+                                access: None | Some(terminal_psi::StructuralAccess::MutableBorrow),
+                            }
+                        )
+                    )
                 {
+                    let capacity = u64::try_from(bytes.len()).map_err(|_| malformed())?;
+                    let mut home = root.clone();
+                    home.path = destination.path.clone();
+                    home.structural_type = declaration.id;
+                    let storage = ByteSequenceStorage::copy(bytes, self.account.as_ref())?;
+                    staged.stage_byte_array(destination.clone(), declaration.id, storage)?;
+                    return staged.stage_byte_descriptor(
+                        destination.clone(),
+                        ByteSequenceBinding::MutableOwner {
+                            home: ByteOwnerHome::Storage(destination.clone()),
+                            capacity,
+                            referent: home.clone(),
+                            descriptor_home: Some(home),
+                        },
+                    );
+                }
+                if !declaration.shape.is_shared_readable_byte_view() {
                     return Err(malformed().in_argument_preparation(
                         "byte contents require an immutable byte declaration",
                     ));

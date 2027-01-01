@@ -185,14 +185,17 @@ impl<'artifact> TerminalExecution<'artifact> {
                     crate::boundary::results::TerminalExecutionStatus::Crashed(crash),
                 ));
             }
-            if !structural_arguments.is_empty() || !claim_transfers.is_empty() {
+            if !claim_transfers.is_empty() {
                 return Err(malformed());
             }
+            let concrete = catalog.contract(dispatch_contract).ok_or(malformed())?;
             return self.execute_runtime_provider_callable(
                 operation,
                 dispatch_contract,
                 descriptor_id,
                 arguments,
+                &concrete.structural_parameters,
+                structural_arguments,
                 handler,
             );
         }
@@ -225,20 +228,96 @@ impl<'artifact> TerminalExecution<'artifact> {
         contract: semantic_vocabulary::CallableContractId,
         descriptor: semantic_vocabulary::MachineDescriptorId,
         arguments: &[semantic_vocabulary::ValueId],
+        structural_parameters: &[terminal_psi::StructuralParameterDeclaration],
+        structural_arguments: &[terminal_psi::StructuralArgument],
         handler: &mut impl crate::TerminalEffectHandler,
     ) -> Result<OperationFlow, TerminalInterpretError> {
+        use crate::boundary::effects::byte_buffers::writeback::{
+            BoundaryByteBufferBinding, BoundaryByteWriteScope,
+        };
+        use crate::storage::byte_sequences::binding::ByteSequenceBinding;
+        use terminal_psi::StructuralAccess;
+
         let mut scalar_arguments = Vec::with_capacity(arguments.len());
         for &argument in arguments {
             scalar_arguments.push(self.scalar_value(argument)?);
         }
+        if structural_parameters.len() != structural_arguments.len() {
+            return Err(malformed());
+        }
+        let mut byte_slices = Vec::with_capacity(structural_arguments.len());
+        let mut mutable_writebacks = Vec::new();
+        if !structural_arguments.is_empty() {
+            let prepared =
+                self.prepare_boundary_arguments(structural_parameters, structural_arguments)?;
+            if prepared.byte_sequences().len() != structural_parameters.len() {
+                return Err(malformed());
+            }
+            for (arg_index, (parameter, binding_opt)) in structural_parameters
+                .iter()
+                .zip(prepared.byte_sequences().iter())
+                .enumerate()
+            {
+                let declaration = self.structural_declaration(parameter.structural_type)?;
+                if !declaration.shape.is_borrowed_byte_carrier() {
+                    return Err(malformed());
+                }
+                let Some(binding) = binding_opt.as_ref() else {
+                    return Err(malformed());
+                };
+                match parameter.access {
+                    StructuralAccess::SharedBorrow => {
+                        let bytes = match binding {
+                            ByteSequenceBinding::Immutable(view) => view.bytes().to_vec(),
+                            ByteSequenceBinding::Representation(_)
+                            | ByteSequenceBinding::MutableArray { .. }
+                            | ByteSequenceBinding::MutableField { .. }
+                            | ByteSequenceBinding::MutableOwner { .. } => {
+                                binding.snapshot(self)?.bytes().to_vec()
+                            }
+                        };
+                        byte_slices.push(crate::RuntimeCallableByteSliceArgument {
+                            mutable: false,
+                            bytes,
+                        });
+                    }
+                    StructuralAccess::MutableBorrow => {
+                        let (write_binding, buffer) = BoundaryByteBufferBinding::capture(
+                            self,
+                            arg_index,
+                            binding,
+                            BoundaryByteWriteScope::View,
+                        )?;
+                        let bytes = buffer.bytes().to_vec();
+                        byte_slices.push(crate::RuntimeCallableByteSliceArgument {
+                            mutable: true,
+                            bytes,
+                        });
+                        mutable_writebacks.push((arg_index, write_binding, buffer));
+                    }
+                    StructuralAccess::Owned | StructuralAccess::WriteOnlyBorrow => {
+                        return Err(malformed());
+                    }
+                }
+            }
+        }
         let returned = handler
-            .invoke_runtime_callable(contract, descriptor, &scalar_arguments)
+            .invoke_runtime_callable(contract, descriptor, &scalar_arguments, &mut byte_slices)
             .map_err(|rejection| TerminalInterpretError::EffectRejected {
                 operation: operation.id,
                 rejection,
             })?;
         match (&operation.result, returned) {
             (terminal_psi::OperationResult::Unit, TerminalEffectResult::Unit) => {
+                for (slice_index, write_binding, mut buffer) in mutable_writebacks {
+                    let updated = &byte_slices[slice_index].bytes;
+                    if updated.len() != buffer.bytes().len() {
+                        return Err(malformed());
+                    }
+                    buffer.bytes_mut().copy_from_slice(updated);
+                    write_binding.validate(self, &buffer)?;
+                    write_binding.commit(self, buffer)?;
+                }
                 Ok(OperationFlow::Advance)
             }
             (
@@ -247,6 +326,15 @@ impl<'artifact> TerminalExecution<'artifact> {
             ) if value.scalar_type() == result_decl.scalar_type
                 && crate::engine::scalar_operations::terminal_scalar_belongs_to_type(&value) =>
             {
+                for (slice_index, write_binding, mut buffer) in mutable_writebacks {
+                    let updated = &byte_slices[slice_index].bytes;
+                    if updated.len() != buffer.bytes().len() {
+                        return Err(malformed());
+                    }
+                    buffer.bytes_mut().copy_from_slice(updated);
+                    write_binding.validate(self, &buffer)?;
+                    write_binding.commit(self, buffer)?;
+                }
                 self.values
                     .insert_with_secrecy(result_decl.id, value, result_decl.secrecy)?;
                 Ok(OperationFlow::Advance)

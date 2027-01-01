@@ -125,6 +125,18 @@ pub struct CompileResultShape {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CompileProviderResultShape {
+    pub structural_type: StructuralTypeId,
+    pub status_field: StructuralFieldId,
+    pub status_shape: CompileStatusShape,
+    pub native_bytes_written_field: StructuralFieldId,
+    pub description_bytes_written_field: StructuralFieldId,
+    pub diagnostic_count_field: StructuralFieldId,
+    pub artifact_digest_field: StructuralFieldId,
+    pub artifact_digest_shape: PsiCanonicalDigestShape,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChiSpanRangeShape {
     pub structural_type: StructuralTypeId,
     pub start_field: StructuralFieldId,
@@ -342,6 +354,11 @@ pub enum HostedCompilerInvocationShape {
         request: CompileChiRequestShape,
         diagnostic: CompileDiagnosticShape,
         result: CompileResultShape,
+    },
+    CompileChiToProvider {
+        request: CompileChiRequestShape,
+        diagnostic: CompileDiagnosticShape,
+        result: CompileProviderResultShape,
     },
 }
 
@@ -992,6 +1009,67 @@ fn match_compile_result(
         status_field,
         status_shape,
         output_bytes_written_field: output_bytes_written_field?,
+        diagnostic_count_field: diagnostic_count_field?,
+        artifact_digest_field,
+        artifact_digest_shape,
+    })
+}
+
+fn match_compile_provider_result(
+    module: &TerminalModule,
+    id: StructuralTypeId,
+) -> Option<CompileProviderResultShape> {
+    let declaration = module.structural_type(id)?;
+    let StructuralTypeShape::Record { fields, .. } = &declaration.shape else {
+        return None;
+    };
+    if fields.len() != 5 {
+        return None;
+    }
+    let mut status = None;
+    let mut native_bytes_written_field = None;
+    let mut description_bytes_written_field = None;
+    let mut diagnostic_count_field = None;
+    let mut artifact_digest = None;
+    for field in fields {
+        if field.relevance.is_erased() {
+            return None;
+        }
+        let is_u64 = matches!(field.field_type, StructuralFieldType::Scalar(scalar) if is_unsigned_scalar(scalar, 64));
+        match module.identities.text(field.identity)? {
+            "status" if status.is_none() => {
+                let StructuralFieldType::Structural(status_type) = field.field_type else {
+                    return None;
+                };
+                status = Some((field.id, match_compile_status(module, status_type)?));
+            }
+            "native_bytes_written" if native_bytes_written_field.is_none() && is_u64 => {
+                native_bytes_written_field = Some(field.id);
+            }
+            "description_bytes_written" if description_bytes_written_field.is_none() && is_u64 => {
+                description_bytes_written_field = Some(field.id);
+            }
+            "diagnostic_count" if diagnostic_count_field.is_none() && is_u64 => {
+                diagnostic_count_field = Some(field.id);
+            }
+            "artifact_digest" if artifact_digest.is_none() => {
+                let StructuralFieldType::Structural(digest_type) = field.field_type else {
+                    return None;
+                };
+                artifact_digest =
+                    Some((field.id, match_psi_canonical_digest(module, digest_type)?));
+            }
+            _ => return None,
+        }
+    }
+    let (status_field, status_shape) = status?;
+    let (artifact_digest_field, artifact_digest_shape) = artifact_digest?;
+    Some(CompileProviderResultShape {
+        structural_type: id,
+        status_field,
+        status_shape,
+        native_bytes_written_field: native_bytes_written_field?,
+        description_bytes_written_field: description_bytes_written_field?,
         diagnostic_count_field: diagnostic_count_field?,
         artifact_digest_field,
         artifact_digest_shape,
@@ -1996,6 +2074,7 @@ enum CompilerInvocationOperation {
     AdmitChiBytes,
     CompileChiToPsi,
     CompileChiToNative,
+    CompileChiToProvider,
 }
 
 fn compiler_invocation_operation(path: &str) -> Option<CompilerInvocationOperation> {
@@ -2007,6 +2086,9 @@ fn compiler_invocation_operation(path: &str) -> Option<CompilerInvocationOperati
         }
         "CompilerInvocation::compile_chi_to_native" => {
             Some(CompilerInvocationOperation::CompileChiToNative)
+        }
+        "CompilerInvocation::compile_chi_to_provider" => {
+            Some(CompilerInvocationOperation::CompileChiToProvider)
         }
         _ => None,
     }
@@ -2189,8 +2271,61 @@ pub fn hosted_compiler_invocation(
                     })
                 }
                 CompilerInvocationOperation::OpenSession
-                | CompilerInvocationOperation::AdmitChiBytes => unreachable!(),
+                | CompilerInvocationOperation::AdmitChiBytes
+                | CompilerInvocationOperation::CompileChiToProvider => unreachable!(),
             }
+        }
+        CompilerInvocationOperation::CompileChiToProvider => {
+            if boundary.parameter_order
+                != [
+                    BoundaryParameterKind::Structural,
+                    BoundaryParameterKind::Structural,
+                    BoundaryParameterKind::Structural,
+                    BoundaryParameterKind::Structural,
+                    BoundaryParameterKind::Structural,
+                ]
+            {
+                return None;
+            }
+            let [
+                request_param,
+                native_output_param,
+                description_output_param,
+                diagnostics_param,
+                diagnostic_text_param,
+            ] = boundary.structural_parameters.as_slice()
+            else {
+                return None;
+            };
+            let owned_request_param = request_param.access == StructuralAccess::Owned
+                && matches!(
+                    request_param.multiplicity,
+                    StructuralMultiplicity::Affine | StructuralMultiplicity::Unrestricted
+                )
+                && request_param.qualifications.is_empty()
+                && request_param.projected_qualifications.is_empty()
+                && request_param.additional_input_qualifications.is_empty();
+            if !owned_request_param
+                || !plain_param(native_output_param, StructuralAccess::MutableBorrow)
+                || !plain_param(description_output_param, StructuralAccess::MutableBorrow)
+                || !plain_param(diagnostics_param, StructuralAccess::MutableBorrow)
+                || !plain_param(diagnostic_text_param, StructuralAccess::MutableBorrow)
+                || !is_mutable_byte_view(module, native_output_param.structural_type)
+                || !is_mutable_byte_view(module, description_output_param.structural_type)
+                || !is_mutable_byte_view(module, diagnostic_text_param.structural_type)
+            {
+                return None;
+            }
+            let request = match_compile_chi_request(module, request_param.structural_type)?;
+            let diag_element =
+                mutable_element_view_element(module, diagnostics_param.structural_type)?;
+            let diagnostic = match_compile_diagnostic(module, diag_element)?;
+            let result = match_compile_provider_result(module, result_decl.structural_type)?;
+            Some(HostedCompilerInvocationShape::CompileChiToProvider {
+                request,
+                diagnostic,
+                result,
+            })
         }
     }
 }
@@ -2216,6 +2351,10 @@ mod tests {
         assert_eq!(
             compiler_invocation_operation("CompilerInvocation::compile_chi_to_native"),
             Some(CompilerInvocationOperation::CompileChiToNative)
+        );
+        assert_eq!(
+            compiler_invocation_operation("CompilerInvocation::compile_chi_to_provider"),
+            Some(CompilerInvocationOperation::CompileChiToProvider)
         );
         assert_eq!(
             compiler_invocation_operation("Fake::CompilerInvocation::open_session"),

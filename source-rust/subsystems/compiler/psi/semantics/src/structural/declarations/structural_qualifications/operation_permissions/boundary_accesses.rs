@@ -758,6 +758,132 @@ impl Permissions<'_, '_, '_> {
         Some(accesses)
     }
 
+    /// Account for a closed dynamic callable (`OperationKind::CallMachine`)
+    /// that reaches no services, invokes no callbacks, does not suspend, carries
+    /// no claims, returns only unit or a non-address scalar, and takes only
+    /// non-address scalars plus borrowed byte-slice views (`@[u8]` / `@mutable [u8]`).
+    ///
+    /// Emits exact per-argument `BoundaryAccess` records so the caller checks
+    /// every read/write against all structural domain policies on the actual
+    /// backing storage.
+    pub(super) fn closed_dynamic_call_byte_slice_accesses(
+        &self,
+        operation: &Operation,
+        call: &crate::descriptor_results::DescriptorInvocation,
+        scalar_type: impl Fn(semantic_vocabulary::ValueId) -> Option<semantic_vocabulary::ScalarType>,
+    ) -> Option<Vec<BoundaryAccess>> {
+        let OperationKind::CallMachine {
+            contract: call_contract,
+            callee,
+            arguments,
+            structural_arguments,
+            claim_transfers,
+            ..
+        } = &operation.kind
+        else {
+            return None;
+        };
+        if call.owner != terminal_psi::InvocationOwner::Operation(operation.id)
+            || !claim_transfers.is_empty()
+            || structural_arguments.is_empty()
+        {
+            return None;
+        }
+        let Some(semantic_vocabulary::ScalarType::Callable(contract_id)) = scalar_type(*callee)
+        else {
+            return None;
+        };
+        if *call_contract != contract_id {
+            return None;
+        }
+        let contract = self.module.execution.callables.contract(contract_id)?;
+        if !contract.entry_claim_paths.is_empty()
+            || !contract.result_claim_paths.is_empty()
+            || !contract.envelope.service_reach.is_empty()
+            || !contract.envelope.invocations.is_empty()
+            || contract.envelope.suspends
+            || arguments.len() != contract.scalar_parameters.len()
+            || !arguments
+                .iter()
+                .zip(&contract.scalar_parameters)
+                .all(|(actual, formal)| {
+                    non_address_scalar(formal.scalar_type)
+                        && scalar_type(*actual) == Some(formal.scalar_type)
+                })
+            || contract.structural_parameters.len() != structural_arguments.len()
+            || structural_arguments.len() != call.argument_contents.len()
+        {
+            return None;
+        }
+        match &contract.result {
+            terminal_psi::BoundaryMachineResult::Unit => {}
+            terminal_psi::BoundaryMachineResult::Scalar(value)
+                if non_address_scalar(value.scalar_type) => {}
+            terminal_psi::BoundaryMachineResult::Scalar(_)
+            | terminal_psi::BoundaryMachineResult::Structural(_) => return None,
+        }
+        let types = self.analysis.type_index();
+        let mut accesses = Vec::with_capacity(structural_arguments.len());
+        for ((formal, actual), query) in contract
+            .structural_parameters
+            .iter()
+            .zip(structural_arguments)
+            .zip(&call.argument_contents)
+        {
+            if formal.access != actual.access
+                || !matches!(
+                    formal.access,
+                    terminal_psi::StructuralAccess::SharedBorrow
+                        | terminal_psi::StructuralAccess::MutableBorrow
+                )
+                || !matches!(
+                    formal.multiplicity,
+                    terminal_psi::nonlinear_multiplicity_pair_pattern!()
+                )
+                || formal
+                    .qualifications
+                    .iter()
+                    .copied()
+                    .chain(
+                        formal
+                            .projected_qualifications
+                            .iter()
+                            .chain(&formal.additional_input_qualifications)
+                            .map(|row| row.domain),
+                    )
+                    .any(|domain| has_operation_rules(self.module, domain))
+                || self.governed_scalars.contains(formal.structural_type)
+            {
+                return None;
+            }
+            let shape = &types.find(formal.structural_type)?.shape;
+            let StructuralTypeShape::ByteSequence(carrier) = shape else {
+                return None;
+            };
+            if !carrier.is_borrowed() {
+                return None;
+            }
+            let shared_can_write =
+                crate::shared_mutation_indexed(types, formal.structural_type, &[])
+                    != crate::SharedMutation::None;
+            let access_operation = match formal.access {
+                terminal_psi::StructuralAccess::SharedBorrow if !shared_can_write => {
+                    AccessOperation::Read
+                }
+                terminal_psi::StructuralAccess::WriteOnlyBorrow => AccessOperation::Write,
+                terminal_psi::StructuralAccess::SharedBorrow
+                | terminal_psi::StructuralAccess::MutableBorrow
+                | terminal_psi::StructuralAccess::Owned => AccessOperation::CompoundMutation,
+            };
+            accesses.push(BoundaryAccess {
+                operation: access_operation,
+                query: query.clone()?,
+                bytes: Some(ByteSequenceAccess::Bytes),
+            });
+        }
+        Some(accesses)
+    }
+
     /// For a closed provider without unsafe reach, account for every input
     /// at the caller. Plain owned or shared values contribute reads. A mutable
     /// slice of inline elements contributes a read and write to its backing.

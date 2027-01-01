@@ -29,8 +29,9 @@ use std::path::Path;
 use std::process::Output;
 
 use chi::{
-    ChiBinaryOp, ChiBorrowMode, ChiBuilder, ChiModule, ChiOrigin, ChiOverflowPolicy, ChiRanking,
-    ChiScalarType, ChiSecrecy, ChiType, MachineSpec,
+    ChiBinaryOp, ChiBorrowMode, ChiBuilder, ChiCallTarget, ChiCompareOp, ChiModule, ChiOrigin,
+    ChiOverflowPolicy, ChiPattern, ChiRanking, ChiScalarType, ChiSecrecy, ChiTermBinaryOp, ChiType,
+    MachineSpec,
 };
 use chi_admission::ReceivingEnvironment;
 use chi_wire::{ChiDecodeLimits, decode_and_admit_chi, encode_chi};
@@ -39,7 +40,7 @@ use compiler::{
     Artifact, CompileOptions, CompileRequest, NativeTarget, Program, TargetProviderInstallation,
     authorize_chi_program,
 };
-use component_description::inventory::derive_component_inventory;
+use component_description::inventory::derive_component_inventory_for_artifact;
 use component_description::records::{
     ComponentDescription, DescriptionFrontier, ExportSurface, InstallationObligation,
     ObligationKind,
@@ -61,7 +62,8 @@ use terminal_runtime::embedding::{
 };
 use terminal_runtime::{
     ProviderInvokeError, ProviderLoadHostError, ProviderLoadHostRequest, ProviderLoaderHost,
-    ProviderOperationContract, native_provider_realization_identity,
+    ProviderOperationContract, ProviderStructuralParameter, RuntimeCallableByteSliceArgument,
+    native_provider_realization_identity,
 };
 
 const MATH_INTERFACE_BUILD: &str = r#"machine build(builder: @mutable BuildPlan) {
@@ -93,6 +95,7 @@ fn single_compute_contract(operation_name: &str) -> [ProviderOperationContract; 
     [ProviderOperationContract {
         field_name: Box::from(operation_name),
         parameter_types: Box::from([u64_scalar()]),
+        structural_parameters: Box::new([]),
         result_type: Some(u64_scalar()),
     }]
 }
@@ -130,7 +133,7 @@ fn shared_library_filename(profile: TargetProfile, library_name: &str) -> String
 
 fn portable_description_bytes(artifact: &CanonicalTerminalArtifact) -> Vec<u8> {
     let inventory =
-        derive_component_inventory(artifact.semantic_module()).expect("derive component inventory");
+        derive_component_inventory_for_artifact(artifact).expect("derive component inventory");
     encode_component_description_checked(&ComponentDescription {
         schema: COMPONENT_DESCRIPTION_SCHEMA,
         frontier: DescriptionFrontier::TerminalArtifactClosure,
@@ -746,7 +749,7 @@ fn chi_to_psi_to_native_wx_provider_loader_end_to_end_and_replacement() {
         assert_eq!(era1.operation_count, 1);
         assert_eq!(host.accounting().live_placements, 1);
         assert_eq!(
-            host.invoke_provider_operation(era1.era_pin, 0, &[10])
+            host.invoke_provider_operation(era1.era_pin, 0, &[10], &mut [])
                 .expect("invoke Chi v1 compute(10)"),
             37
         );
@@ -778,7 +781,7 @@ fn chi_to_psi_to_native_wx_provider_loader_end_to_end_and_replacement() {
             .expect("load verified Chi v2 native provider");
         assert_eq!(host.accounting().live_placements, 2);
         assert_eq!(
-            host.invoke_provider_operation(era2.era_pin, 0, &[10])
+            host.invoke_provider_operation(era2.era_pin, 0, &[10], &mut [])
                 .expect("invoke Chi v2 compute(10)"),
             102
         );
@@ -1045,9 +1048,9 @@ public machine main()
         + |fs_auth|::FilesystemMetadataMutation
         + |fs_auth|::FilesystemNamespaceMutation
 {
-    mutable image_buffer: [u8; 65536];
+    mutable image_buffer: [u8; 262144];
     mutable desc_buffer: [u8; 65536];
-    let image_len: u64 = match blocks? |fs|::Filesystem::read_all("/provider/image.bin" as + |paths|::Path, @mutable image_buffer[..], 65536u64) {
+    let image_len: u64 = match blocks? |fs|::Filesystem::read_all("/provider/image.bin" as + |paths|::Path, @mutable image_buffer[..], 262144u64) {
         |fs|::IoResult::Ok { count } -> count,
         |fs|::IoResult::Error { kind as _ } -> { crash Trap; }
     };
@@ -1055,7 +1058,7 @@ public machine main()
         |fs|::IoResult::Ok { count } -> count,
         |fs|::IoResult::Error { kind as _ } -> { crash Trap; }
     };
-    match image_len <= 65536u64 && desc_len <= 65536u64 {
+    match image_len <= 262144u64 && desc_len <= 65536u64 {
         true -> {
             let loaded: |provider|::Provider<ArithmeticOps> = |provider|::ProviderLoader::<ArithmeticOps>::load_provider(
                 @image_buffer[0u64..image_len],
@@ -1147,12 +1150,12 @@ public machine main()
         + |fs_auth|::FilesystemMetadataMutation
         + |fs_auth|::FilesystemNamespaceMutation
 {{
-    mutable v1_image_buf: [u8; 65536];
+    mutable v1_image_buf: [u8; 262144];
     mutable v1_desc_buf: [u8; 65536];
-    mutable v2_image_buf: [u8; 65536];
+    mutable v2_image_buf: [u8; 262144];
     mutable v2_desc_buf: [u8; 65536];
 
-    let v1_img_len: u64 = match blocks? |fs|::Filesystem::read_all("/provider/v1_image.bin" as + |paths|::Path, @mutable v1_image_buf[..], 65536u64) {{
+    let v1_img_len: u64 = match blocks? |fs|::Filesystem::read_all("/provider/v1_image.bin" as + |paths|::Path, @mutable v1_image_buf[..], 262144u64) {{
         |fs|::IoResult::Ok {{ count }} -> count,
         |fs|::IoResult::Error {{ kind as _ }} -> {{ crash Trap; }}
     }};
@@ -1160,7 +1163,7 @@ public machine main()
         |fs|::IoResult::Ok {{ count }} -> count,
         |fs|::IoResult::Error {{ kind as _ }} -> {{ crash Trap; }}
     }};
-    let v2_img_len: u64 = match blocks? |fs|::Filesystem::read_all("/provider/v2_image.bin" as + |paths|::Path, @mutable v2_image_buf[..], 65536u64) {{
+    let v2_img_len: u64 = match blocks? |fs|::Filesystem::read_all("/provider/v2_image.bin" as + |paths|::Path, @mutable v2_image_buf[..], 262144u64) {{
         |fs|::IoResult::Ok {{ count }} -> count,
         |fs|::IoResult::Error {{ kind as _ }} -> {{ crash Trap; }}
     }};
@@ -1169,7 +1172,7 @@ public machine main()
         |fs|::IoResult::Error {{ kind as _ }} -> {{ crash Trap; }}
     }};
 
-    match v1_img_len <= 65536u64 && v1_desc_len <= 65536u64 && v2_img_len <= 65536u64 && v2_desc_len <= 65536u64 {{
+    match v1_img_len <= 262144u64 && v1_desc_len <= 65536u64 && v2_img_len <= 262144u64 && v2_desc_len <= 65536u64 {{
         true -> {{
             mutable preview: |provider|::Provider<MathOps> = |provider|::ProviderLoader::<MathOps>::load_provider(
                 @v1_image_buf[0u64..v1_img_len],
@@ -1352,7 +1355,7 @@ fn sequential_replacement_failed_candidate_preservation_and_zero_leak_accounting
             })
             .expect("load Era 1 native provider");
         assert_eq!(
-            host.invoke_provider_operation(era1.era_pin, 0, &[41])
+            host.invoke_provider_operation(era1.era_pin, 0, &[41], &mut [])
                 .expect("invoke Era 1"),
             42
         );
@@ -1380,7 +1383,7 @@ fn sequential_replacement_failed_candidate_preservation_and_zero_leak_accounting
             "tampered Era 2 MUST fail with DigestMismatch, got: {tampered_result:?}"
         );
         assert_eq!(
-            host.invoke_provider_operation(era1.era_pin, 0, &[41])
+            host.invoke_provider_operation(era1.era_pin, 0, &[41], &mut [])
                 .expect("Era 1 must remain callable after failed replacement"),
             42
         );
@@ -1417,7 +1420,7 @@ fn sequential_replacement_failed_candidate_preservation_and_zero_leak_accounting
             .expect("load valid Era 2 native provider");
         assert_eq!(host.accounting().live_placements, 2);
         assert_eq!(
-            host.invoke_provider_operation(era2.era_pin, 0, &[41])
+            host.invoke_provider_operation(era2.era_pin, 0, &[41], &mut [])
                 .expect("invoke Era 2"),
             141
         );
@@ -1434,14 +1437,14 @@ fn sequential_replacement_failed_candidate_preservation_and_zero_leak_accounting
         assert_eq!(after_retire.quarantined_placements, 0);
 
         // Invoking retired Era 1 MUST fail closed with RetiredEra.
-        let retired_invoke = host.invoke_provider_operation(era1.era_pin, 0, &[41]);
+        let retired_invoke = host.invoke_provider_operation(era1.era_pin, 0, &[41], &mut []);
         assert_eq!(
             retired_invoke,
             Err(ProviderInvokeError::RetiredEra(era1.era_pin))
         );
         // Era 2 remains callable.
         assert_eq!(
-            host.invoke_provider_operation(era2.era_pin, 0, &[41])
+            host.invoke_provider_operation(era2.era_pin, 0, &[41], &mut [])
                 .expect("Era 2 stays callable after Era 1 retirement"),
             141
         );
@@ -1549,9 +1552,9 @@ public machine main()
         + |fs_auth|::FilesystemMetadataMutation
         + |fs_auth|::FilesystemNamespaceMutation
 {
-    mutable image_buffer: [u8; 65536];
+    mutable image_buffer: [u8; 262144];
     mutable desc_buffer: [u8; 65536];
-    let image_len: u64 = match blocks? |fs|::Filesystem::read_all("/provider/image.bin" as + |paths|::Path, @mutable image_buffer[..], 65536u64) {
+    let image_len: u64 = match blocks? |fs|::Filesystem::read_all("/provider/image.bin" as + |paths|::Path, @mutable image_buffer[..], 262144u64) {
         |fs|::IoResult::Ok { count } -> count,
         |fs|::IoResult::Error { kind as _ } -> { crash Trap; }
     };
@@ -1559,7 +1562,7 @@ public machine main()
         |fs|::IoResult::Ok { count } -> count,
         |fs|::IoResult::Error { kind as _ } -> { crash Trap; }
     };
-    match image_len <= 65536u64 && desc_len <= 65536u64 {
+    match image_len <= 262144u64 && desc_len <= 65536u64 {
         true -> {
             let loaded: |provider|::Provider<MathOps> = |provider|::ProviderLoader::<MathOps>::load_provider(
                 @image_buffer[0u64..image_len],
@@ -1617,4 +1620,890 @@ public machine main()
             "unauthorized {label} native image with valid digest MUST trap at runtime:\n{output_text}"
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// 6. Borrowed byte-slice (`@[u8]` + `@mutable [u8]`) runtime `Provider<R>`
+//    and one-shot `CompilerInvocation::compile_chi_to_provider` (zero
+//    pre-baked `.so`/`.dylib`/`.dll` or `.desc` files on disk).
+// ---------------------------------------------------------------------------
+
+fn build_chi_byte_ops_wire_module(match_bias: u64, xor_key_mask: u8) -> Vec<u8> {
+    let mut storage = ChiModule::new();
+    let mut builder = ChiBuilder::new(&mut storage);
+    let u8_type = builder.ty_public_scalar(ChiScalarType::U8);
+    let u64_type = builder.ty_public_scalar(ChiScalarType::U64);
+    let u64_wrap = builder.ty_scalar(
+        ChiScalarType::U64,
+        ChiSecrecy::Public,
+        ChiOverflowPolicy::Wrapping,
+    );
+    let shared_bytes_type = builder.ty_shared_slice(u8_type);
+    let mutable_bytes_type = builder.ty_mutable_slice(u8_type);
+    let origin = ChiOrigin::None;
+
+    // Machine 0 (private helper):
+    // `find_byte_loop(haystack: @[u8], target: u8, index: u64) -> u64`
+    //   requires index <= haystack.length
+    //   terminates by haystack.length - index
+    let p_find_haystack =
+        builder.make_param("haystack", shared_bytes_type, ChiBorrowMode::SharedBorrow);
+    let p_find_target = builder.make_param("target", u8_type, ChiBorrowMode::Owned);
+    let p_find_index = builder.make_param("index", u64_type, ChiBorrowMode::Owned);
+
+    let t_find_haystack = builder.term_param(0, origin);
+    let t_find_len = builder.term_slice_length(t_find_haystack, origin);
+    let t_find_index = builder.term_param(2, origin);
+    let req_find_bounds = builder.prop_compare(ChiCompareOp::Le, t_find_index, t_find_len, origin);
+    let rank_find = builder.term_binary(ChiTermBinaryOp::Sub, t_find_len, t_find_index, origin);
+
+    let e_find_haystack_len = builder.expr_param(0, origin);
+    let e_find_len_usize = builder.expr_slice_length(e_find_haystack_len, origin);
+    let e_find_len = builder.expr_cast(e_find_len_usize, u64_type, origin);
+    let e_find_idx_cmp = builder.expr_param(2, origin);
+    let e_find_in_bounds = builder.expr_binary(ChiBinaryOp::Lt, e_find_idx_cmp, e_find_len, origin);
+
+    // Not-found arm: return haystack.length
+    let e_not_found_haystack = builder.expr_param(0, origin);
+    let e_not_found_len_usize = builder.expr_slice_length(e_not_found_haystack, origin);
+    let e_not_found_len = builder.expr_cast(e_not_found_len_usize, u64_type, origin);
+    let s_ret_not_found = builder.stmt_return(Some(e_not_found_len), origin);
+
+    // In-bounds arm: check haystack[index] == target
+    let e_load_haystack = builder.expr_param(0, origin);
+    let e_load_idx = builder.expr_param(2, origin);
+    let e_loaded_byte = builder.expr_index_load(e_load_haystack, e_load_idx, origin);
+    let e_target_cmp = builder.expr_param(1, origin);
+    let e_byte_matches = builder.expr_binary(ChiBinaryOp::Eq, e_loaded_byte, e_target_cmp, origin);
+
+    let e_found_idx = builder.expr_param(2, origin);
+    let e_found_idx_wrap = builder.expr_cast(e_found_idx, u64_wrap, origin);
+    let e_match_bias = builder.expr_const_int(
+        i128::from(match_bias),
+        ChiScalarType::U64,
+        ChiSecrecy::Public,
+        ChiOverflowPolicy::Wrapping,
+        origin,
+    );
+    let e_found_biased =
+        builder.expr_binary(ChiBinaryOp::Add, e_found_idx_wrap, e_match_bias, origin);
+    let e_found_exact = builder.expr_cast(e_found_biased, u64_type, origin);
+    let s_ret_found = builder.stmt_return(Some(e_found_exact), origin);
+
+    let e_next_haystack = builder.expr_param(0, origin);
+    let e_next_target = builder.expr_param(1, origin);
+    let e_cur_idx = builder.expr_param(2, origin);
+    let e_one_u64 = builder.expr_const_int(
+        1,
+        ChiScalarType::U64,
+        ChiSecrecy::Public,
+        ChiOverflowPolicy::Exact,
+        origin,
+    );
+    let e_next_idx = builder.expr_binary(ChiBinaryOp::Add, e_cur_idx, e_one_u64, origin);
+    let s_find_step = builder.stmt_transition(
+        ChiCallTarget::LocalMachine(0),
+        &[e_next_haystack, e_next_target, e_next_idx],
+        origin,
+    );
+
+    let arm_byte_hit =
+        builder.make_match_arm(ChiPattern::BoolLiteral(true), &[s_ret_found], None, origin);
+    let arm_byte_miss =
+        builder.make_match_arm(ChiPattern::BoolLiteral(false), &[s_find_step], None, origin);
+    let s_check_byte =
+        builder.stmt_local_match(e_byte_matches, &[arm_byte_hit, arm_byte_miss], origin);
+
+    let arm_in_bounds =
+        builder.make_match_arm(ChiPattern::BoolLiteral(true), &[s_check_byte], None, origin);
+    let arm_exhausted = builder.make_match_arm(
+        ChiPattern::BoolLiteral(false),
+        &[s_ret_not_found],
+        None,
+        origin,
+    );
+    let s_find_loop =
+        builder.stmt_local_match(e_find_in_bounds, &[arm_in_bounds, arm_exhausted], origin);
+
+    let _find_loop_id = builder.add_machine(MachineSpec {
+        name: "find_byte_loop",
+        is_public: false,
+        parent_machine: None,
+        parameters: &[p_find_haystack, p_find_target, p_find_index],
+        return_type: u64_type,
+        requires: &[req_find_bounds],
+        ensures: &[],
+        reaches: &[],
+        crashes: &[],
+        ranking: ChiRanking::Term(rank_find),
+        body_stmts: &[s_find_loop],
+        origin,
+    });
+
+    // Machine 1 (public entry):
+    // `find_byte(haystack: @[u8], target: u8, start: u64) -> u64`
+    let p_entry_haystack =
+        builder.make_param("haystack", shared_bytes_type, ChiBorrowMode::SharedBorrow);
+    let p_entry_target = builder.make_param("target", u8_type, ChiBorrowMode::Owned);
+    let p_entry_start = builder.make_param("start", u64_type, ChiBorrowMode::Owned);
+
+    let e_entry_haystack_len = builder.expr_param(0, origin);
+    let e_entry_len_usize = builder.expr_slice_length(e_entry_haystack_len, origin);
+    let e_entry_len = builder.expr_cast(e_entry_len_usize, u64_type, origin);
+    let e_entry_start_cmp = builder.expr_param(2, origin);
+    let e_start_valid =
+        builder.expr_binary(ChiBinaryOp::Le, e_entry_start_cmp, e_entry_len, origin);
+
+    let e_start_h = builder.expr_param(0, origin);
+    let e_start_t = builder.expr_param(1, origin);
+    let e_start_s = builder.expr_param(2, origin);
+    let s_enter_find_loop = builder.stmt_transition(
+        ChiCallTarget::LocalMachine(0),
+        &[e_start_h, e_start_t, e_start_s],
+        origin,
+    );
+
+    let e_oob_haystack = builder.expr_param(0, origin);
+    let e_oob_len_usize = builder.expr_slice_length(e_oob_haystack, origin);
+    let e_oob_len = builder.expr_cast(e_oob_len_usize, u64_type, origin);
+    let s_ret_oob_len = builder.stmt_return(Some(e_oob_len), origin);
+
+    let arm_start_ok = builder.make_match_arm(
+        ChiPattern::BoolLiteral(true),
+        &[s_enter_find_loop],
+        None,
+        origin,
+    );
+    let arm_start_oob = builder.make_match_arm(
+        ChiPattern::BoolLiteral(false),
+        &[s_ret_oob_len],
+        None,
+        origin,
+    );
+    let s_find_entry =
+        builder.stmt_local_match(e_start_valid, &[arm_start_ok, arm_start_oob], origin);
+
+    let find_byte_id = builder.add_machine(MachineSpec {
+        name: "find_byte",
+        is_public: true,
+        parent_machine: None,
+        parameters: &[p_entry_haystack, p_entry_target, p_entry_start],
+        return_type: u64_type,
+        requires: &[],
+        ensures: &[],
+        reaches: &[],
+        crashes: &[],
+        ranking: ChiRanking::None,
+        body_stmts: &[s_find_entry],
+        origin,
+    });
+
+    // Machine 2 (private helper):
+    // `xor_bytes_loop(buffer: @mutable [u8], key: u8, index: u64, acc: u64_wrap) -> u64`
+    //   requires index <= buffer.length
+    //   terminates by buffer.length - index
+    let p_xor_buf = builder.make_param("buffer", mutable_bytes_type, ChiBorrowMode::MutableBorrow);
+    let p_xor_key = builder.make_param("key", u8_type, ChiBorrowMode::Owned);
+    let p_xor_idx = builder.make_param("index", u64_type, ChiBorrowMode::Owned);
+    let p_xor_acc = builder.make_param("acc", u64_wrap, ChiBorrowMode::Owned);
+
+    let t_xor_buf = builder.term_param(0, origin);
+    let t_xor_len = builder.term_slice_length(t_xor_buf, origin);
+    let t_xor_idx = builder.term_param(2, origin);
+    let req_xor_bounds = builder.prop_compare(ChiCompareOp::Le, t_xor_idx, t_xor_len, origin);
+    let rank_xor = builder.term_binary(ChiTermBinaryOp::Sub, t_xor_len, t_xor_idx, origin);
+
+    let e_xor_buf_len = builder.expr_param(0, origin);
+    let e_xor_len_usize = builder.expr_slice_length(e_xor_buf_len, origin);
+    let e_xor_len = builder.expr_cast(e_xor_len_usize, u64_type, origin);
+    let e_xor_idx_cmp = builder.expr_param(2, origin);
+    let e_xor_in_bounds = builder.expr_binary(ChiBinaryOp::Lt, e_xor_idx_cmp, e_xor_len, origin);
+
+    // Done arm: return acc as exact u64
+    let e_acc_done = builder.expr_param(3, origin);
+    let e_acc_exact = builder.expr_cast(e_acc_done, u64_type, origin);
+    let s_ret_xor_done = builder.stmt_return(Some(e_acc_exact), origin);
+
+    // Step arm: mutate buffer[index] ^= key, accumulate wrapping sum, transition
+    let e_xor_load_buf = builder.expr_param(0, origin);
+    let e_xor_load_idx = builder.expr_param(2, origin);
+    let e_old_byte = builder.expr_index_load(e_xor_load_buf, e_xor_load_idx, origin);
+    let e_xor_key_val = builder.expr_param(1, origin);
+    let e_new_byte = builder.expr_binary(ChiBinaryOp::BitXor, e_old_byte, e_xor_key_val, origin);
+    let s_let_new_byte = builder.stmt_let(0, "mutated_byte", u8_type, false, e_new_byte, origin);
+
+    let e_xor_store_buf = builder.expr_param(0, origin);
+    let e_xor_store_idx = builder.expr_param(2, origin);
+    let e_mutated_for_store = builder.expr_local(0, origin);
+    let s_store_byte = builder.stmt_index_store(
+        e_xor_store_buf,
+        e_xor_store_idx,
+        e_mutated_for_store,
+        origin,
+    );
+
+    let e_mutated_for_acc = builder.expr_local(0, origin);
+    let e_mutated_u64 = builder.expr_cast(e_mutated_for_acc, u64_wrap, origin);
+    let e_acc_cur = builder.expr_param(3, origin);
+    let e_next_acc = builder.expr_binary(ChiBinaryOp::Add, e_acc_cur, e_mutated_u64, origin);
+
+    let e_xor_next_buf = builder.expr_param(0, origin);
+    let e_xor_next_key = builder.expr_param(1, origin);
+    let e_xor_cur_idx = builder.expr_param(2, origin);
+    let e_xor_one = builder.expr_const_int(
+        1,
+        ChiScalarType::U64,
+        ChiSecrecy::Public,
+        ChiOverflowPolicy::Exact,
+        origin,
+    );
+    let e_xor_next_idx = builder.expr_binary(ChiBinaryOp::Add, e_xor_cur_idx, e_xor_one, origin);
+    let s_xor_step = builder.stmt_transition(
+        ChiCallTarget::LocalMachine(2),
+        &[e_xor_next_buf, e_xor_next_key, e_xor_next_idx, e_next_acc],
+        origin,
+    );
+
+    let arm_xor_step = builder.make_match_arm(
+        ChiPattern::BoolLiteral(true),
+        &[s_let_new_byte, s_store_byte, s_xor_step],
+        None,
+        origin,
+    );
+    let arm_xor_done = builder.make_match_arm(
+        ChiPattern::BoolLiteral(false),
+        &[s_ret_xor_done],
+        None,
+        origin,
+    );
+    let s_xor_loop =
+        builder.stmt_local_match(e_xor_in_bounds, &[arm_xor_step, arm_xor_done], origin);
+
+    let _xor_loop_id = builder.add_machine(MachineSpec {
+        name: "xor_bytes_loop",
+        is_public: false,
+        parent_machine: None,
+        parameters: &[p_xor_buf, p_xor_key, p_xor_idx, p_xor_acc],
+        return_type: u64_type,
+        requires: &[req_xor_bounds],
+        ensures: &[],
+        reaches: &[],
+        crashes: &[],
+        ranking: ChiRanking::Term(rank_xor),
+        body_stmts: &[s_xor_loop],
+        origin,
+    });
+
+    // Machine 3 (public):
+    // `xor_bytes(buffer: @mutable [u8], key: u8) -> u64`
+    let p_pub_xor_buf =
+        builder.make_param("buffer", mutable_bytes_type, ChiBorrowMode::MutableBorrow);
+    let p_pub_xor_key = builder.make_param("key", u8_type, ChiBorrowMode::Owned);
+
+    let e_pub_buf = builder.expr_param(0, origin);
+    let e_pub_key = builder.expr_param(1, origin);
+    let e_mask = builder.expr_const_int(
+        i128::from(xor_key_mask),
+        ChiScalarType::U8,
+        ChiSecrecy::Public,
+        ChiOverflowPolicy::Exact,
+        origin,
+    );
+    let e_effective_key = builder.expr_binary(ChiBinaryOp::BitXor, e_pub_key, e_mask, origin);
+    let e_zero_idx = builder.expr_const_int(
+        0,
+        ChiScalarType::U64,
+        ChiSecrecy::Public,
+        ChiOverflowPolicy::Exact,
+        origin,
+    );
+    let e_zero_acc = builder.expr_const_int(
+        0,
+        ChiScalarType::U64,
+        ChiSecrecy::Public,
+        ChiOverflowPolicy::Wrapping,
+        origin,
+    );
+    let s_enter_xor_loop = builder.stmt_transition(
+        ChiCallTarget::LocalMachine(2),
+        &[e_pub_buf, e_effective_key, e_zero_idx, e_zero_acc],
+        origin,
+    );
+
+    let _xor_bytes_id = builder.add_machine(MachineSpec {
+        name: "xor_bytes",
+        is_public: true,
+        parent_machine: None,
+        parameters: &[p_pub_xor_buf, p_pub_xor_key],
+        return_type: u64_type,
+        requires: &[],
+        ensures: &[],
+        reaches: &[],
+        crashes: &[],
+        ranking: ChiRanking::None,
+        body_stmts: &[s_enter_xor_loop],
+        origin,
+    });
+
+    builder.set_entry_machine(find_byte_id);
+    encode_chi(storage.view()).expect("encode byte_ops Chi wire bytes")
+}
+
+fn u8_scalar() -> ScalarType {
+    ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).expect("u8 scalar"))
+}
+
+#[test]
+fn acceptance_chi_compile_to_provider_with_borrowed_byte_slices() {
+    let host_profile = TargetProfile::host();
+    let (arch_variant, os_variant) = match host_profile {
+        TargetProfile::MacosArm64 => ("Arm64", "MacOs"),
+        TargetProfile::MacosX64 => ("X86_64", "MacOs"),
+        TargetProfile::LinuxX64 => ("X86_64", "Linux"),
+        TargetProfile::LinuxArm64 => ("Arm64", "Linux"),
+        TargetProfile::WindowsX64 => ("X86_64", "Windows"),
+        TargetProfile::WindowsArm64 => ("Arm64", "Windows"),
+        other @ (TargetProfile::UefiX64
+        | TargetProfile::CrossPlatformCli
+        | TargetProfile::LocalUnchecked
+        | TargetProfile::AlphaBootstrap
+        | TargetProfile::Wasm32Wasi
+        | TargetProfile::Wasm32Freestanding
+        | TargetProfile::Wasm32WasiP2
+        | TargetProfile::Wasm64Wasi
+        | TargetProfile::Wasm64Freestanding
+        | TargetProfile::LinuxRiscv64
+        | TargetProfile::IosArm64
+        | TargetProfile::IosArm64Simulator) => {
+            panic!("unsupported host profile for byte-slice Chi provider test: {other:?}")
+        }
+    };
+
+    let v1_chi_wire = build_chi_byte_ops_wire_module(0, 0x00);
+    let v2_chi_wire = build_chi_byte_ops_wire_module(1000, 0x55);
+
+    // 6A. Direct host verification: compile v1 with both public exports
+    //     (`find_byte` taking `@[u8]` and `xor_bytes` taking `@mutable [u8]`),
+    //     verify mutability mismatch and private helper refusal, execute real
+    //     W^X native code on borrowed slices, and confirm 0 leaked OS pages.
+    let v1_compiled = {
+        let env = ReceivingEnvironment::new();
+        let admitted =
+            decode_and_admit_chi(&v1_chi_wire, &ChiDecodeLimits::default(), &env).expect("admit");
+        compile_admitted_chi(&admitted, &env).expect("compile byte_ops Chi to Psi")
+    };
+    let v1_native_image = {
+        let authorized = authorize_chi_program(&v1_compiled).expect("authorize");
+        let is_macos = matches!(
+            host_profile,
+            TargetProfile::MacosArm64 | TargetProfile::MacosX64
+        );
+        let export_symbol = |name: &str| {
+            if is_macos {
+                format!("_{name}").into_bytes()
+            } else {
+                name.as_bytes().to_vec()
+            }
+        };
+        let find_id = v1_compiled
+            .machines()
+            .iter()
+            .find_map(|(name, id)| (name.as_ref() == "find_byte").then_some(*id))
+            .expect("find_byte machine id");
+        let xor_id = v1_compiled
+            .machines()
+            .iter()
+            .find_map(|(name, id)| (name.as_ref() == "xor_bytes").then_some(*id))
+            .expect("xor_bytes machine id");
+        let application = NativeApplicationMetadata {
+            foreign_shared_library: Some(ForeignSharedLibraryRequest {
+                library_name: b"chi_byte_ops".to_vec(),
+                file_name: shared_library_filename(host_profile, "chi_byte_ops"),
+                exports: vec![
+                    ForeignSharedLibraryExportRequest {
+                        declaration_path: "find_byte".to_owned(),
+                        target: ForeignSharedLibraryExportTarget::Function {
+                            machine_id: find_id.get(),
+                        },
+                        export_name: export_symbol("find_byte"),
+                        ordinal: None,
+                        section: Vec::new(),
+                    },
+                    ForeignSharedLibraryExportRequest {
+                        declaration_path: "xor_bytes".to_owned(),
+                        target: ForeignSharedLibraryExportTarget::Function {
+                            machine_id: xor_id.get(),
+                        },
+                        export_name: export_symbol("xor_bytes"),
+                        ordinal: None,
+                        section: Vec::new(),
+                    },
+                ],
+            }),
+            ..Default::default()
+        };
+        let installation = TargetProviderInstallation::new(
+            v1_compiled.psi().manifest().identity(),
+            host_profile,
+            Default::default(),
+        );
+        let output = compiler::compile(
+            CompileRequest::Native {
+                program: Program::Psi {
+                    program: authorized,
+                    target: NativeTarget {
+                        profile: host_profile,
+                        installation,
+                        requested_boundaries: Vec::new(),
+                        application,
+                        optimizations: &Default::default(),
+                        behavior_exclusions: &[],
+                        x86_features: target::X86FeatureSet::EMPTY,
+                        x86_scalar_fma_provider: None,
+                    },
+                },
+                entry_memory: &[],
+            },
+            CompileOptions::default(),
+        )
+        .expect("compile multi-export byte_ops native image");
+        match output.artifact {
+            Artifact::Native(product) => {
+                if let Some(native) = product.retained_native_artifact() {
+                    native.image().output().bytes.clone()
+                } else if let Some(elf) = product.retained_dynamic_elf_artifact() {
+                    elf.image().output().bytes.clone()
+                } else {
+                    panic!("unexpected container kind for byte_ops native image")
+                }
+            }
+            Artifact::Psi(_) | Artifact::Runtime(_) => panic!("expected native artifact"),
+        }
+    };
+    let v1_desc =
+        native_realization_description_bytes(v1_compiled.psi(), host_profile, &v1_native_image);
+    let v1_portable_desc = portable_description_bytes(v1_compiled.psi());
+
+    let valid_contracts = [
+        ProviderOperationContract {
+            field_name: Box::from("find_byte"),
+            parameter_types: Box::from([u8_scalar(), u64_scalar()]),
+            structural_parameters: Box::from([ProviderStructuralParameter::ByteSlice {
+                mutable: false,
+            }]),
+            result_type: Some(u64_scalar()),
+        },
+        ProviderOperationContract {
+            field_name: Box::from("xor_bytes"),
+            parameter_types: Box::from([u8_scalar()]),
+            structural_parameters: Box::from([ProviderStructuralParameter::ByteSlice {
+                mutable: true,
+            }]),
+            result_type: Some(u64_scalar()),
+        },
+    ];
+    let wrong_mutability_contract = [ProviderOperationContract {
+        field_name: Box::from("find_byte"),
+        parameter_types: Box::from([u8_scalar(), u64_scalar()]),
+        structural_parameters: Box::from([ProviderStructuralParameter::ByteSlice {
+            mutable: true,
+        }]),
+        result_type: Some(u64_scalar()),
+    }];
+    let private_helper_contract = [ProviderOperationContract {
+        field_name: Box::from("find_byte_loop"),
+        parameter_types: Box::from([u8_scalar(), u64_scalar()]),
+        structural_parameters: Box::from([ProviderStructuralParameter::ByteSlice {
+            mutable: false,
+        }]),
+        result_type: Some(u64_scalar()),
+    }];
+
+    let ledger = StagedPlacementLedger::new();
+    {
+        let host = ToolchainProviderLoaderHost::with_ledger(ledger.clone());
+
+        // Shared-vs-mutable slice mismatch MUST fail closed with 0 leaked pages.
+        let mismatch = host.load_native_or_psi_provider(ProviderLoadHostRequest {
+            target_profile: host_profile,
+            image_bytes: &v1_native_image,
+            description_bytes: &v1_desc,
+            expected_operations: &wrong_mutability_contract,
+        });
+        assert!(
+            matches!(mismatch, Err(ProviderLoadHostError::RequirementMismatch(_))),
+            "shared/mutable byte-slice mismatch MUST fail closed, got: {mismatch:?}"
+        );
+        assert_eq!(host.accounting().live_placements, 0);
+
+        // Private helper `find_byte_loop` MUST fail closed.
+        let private_refusal = host.load_native_or_psi_provider(ProviderLoadHostRequest {
+            target_profile: host_profile,
+            image_bytes: &v1_native_image,
+            description_bytes: &v1_desc,
+            expected_operations: &private_helper_contract,
+        });
+        assert!(
+            matches!(
+                private_refusal,
+                Err(ProviderLoadHostError::RequirementMismatch(_))
+            ),
+            "private Chi helper MUST fail closed, got: {private_refusal:?}"
+        );
+        assert_eq!(host.accounting().live_placements, 0);
+
+        // Valid native W^X load & invocation on both `@[u8]` and `@mutable [u8]`.
+        let native_era = host
+            .load_native_or_psi_provider(ProviderLoadHostRequest {
+                target_profile: host_profile,
+                image_bytes: &v1_native_image,
+                description_bytes: &v1_desc,
+                expected_operations: &valid_contracts,
+            })
+            .expect("load verified multi-export byte_ops native provider");
+        assert_eq!(native_era.operation_count, 2);
+        assert_eq!(host.accounting().live_placements, 1);
+
+        let mut shared_slice = [RuntimeCallableByteSliceArgument {
+            mutable: false,
+            bytes: b"omega_jit_scanner".to_vec(),
+        }];
+        assert_eq!(
+            host.invoke_provider_operation(
+                native_era.era_pin,
+                0,
+                &[u64::from(b'j'), 0],
+                &mut shared_slice
+            )
+            .expect("native find_byte('j', 0)"),
+            6
+        );
+        assert_eq!(
+            host.invoke_provider_operation(
+                native_era.era_pin,
+                0,
+                &[u64::from(b'a'), 10],
+                &mut shared_slice
+            )
+            .expect("native find_byte('a', 10)"),
+            12
+        );
+        assert_eq!(
+            host.invoke_provider_operation(
+                native_era.era_pin,
+                0,
+                &[u64::from(b'Z'), 0],
+                &mut shared_slice
+            )
+            .expect("native find_byte missing"),
+            17
+        );
+
+        let mut mutable_slice = [RuntimeCallableByteSliceArgument {
+            mutable: true,
+            bytes: vec![0x10, 0x20, 0x30, 0x40],
+        }];
+        let expected_sum: u64 = [0x10u8 ^ 0x5a, 0x20 ^ 0x5a, 0x30 ^ 0x5a, 0x40 ^ 0x5a]
+            .into_iter()
+            .map(u64::from)
+            .sum();
+        assert_eq!(
+            host.invoke_provider_operation(native_era.era_pin, 1, &[0x5a], &mut mutable_slice)
+                .expect("native xor_bytes"),
+            expected_sum
+        );
+        assert_eq!(
+            mutable_slice[0].bytes,
+            vec![0x10 ^ 0x5a, 0x20 ^ 0x5a, 0x30 ^ 0x5a, 0x40 ^ 0x5a]
+        );
+
+        // Portable Psi provider ALSO executes identical `@[u8]` and `@mutable [u8]` semantics!
+        let psi_era = host
+            .load_native_or_psi_provider(ProviderLoadHostRequest {
+                target_profile: host_profile,
+                image_bytes: v1_compiled.psi().to_bytes().as_slice(),
+                description_bytes: &v1_portable_desc,
+                expected_operations: &valid_contracts,
+            })
+            .expect("load portable Psi byte_ops provider");
+        assert_eq!(
+            host.invoke_provider_operation(
+                psi_era.era_pin,
+                0,
+                &[u64::from(b'j'), 0],
+                &mut shared_slice
+            )
+            .expect("portable Psi find_byte('j', 0)"),
+            6
+        );
+        let mut psi_mutable_slice = [RuntimeCallableByteSliceArgument {
+            mutable: true,
+            bytes: vec![0x10, 0x20, 0x30, 0x40],
+        }];
+        assert_eq!(
+            host.invoke_provider_operation(psi_era.era_pin, 1, &[0x5a], &mut psi_mutable_slice)
+                .expect("portable Psi xor_bytes"),
+            expected_sum
+        );
+        assert_eq!(psi_mutable_slice[0].bytes, mutable_slice[0].bytes);
+    }
+    assert_eq!(ledger.snapshot().live_placements, 0);
+    assert_eq!(ledger.snapshot().live_bytes, 0);
+    assert_eq!(ledger.snapshot().quarantined_placements, 0);
+    assert_eq!(ledger.snapshot().reclaimed_placements, 1);
+
+    // 6B. Zero-prebaked-artifact live Omega guest under
+    //     `omega run --run-allow CompilerInvocation --run-allow ProviderLoader`:
+    //     Disk contains ONLY `v1_chi.bin` and `v2_chi.bin` (NO `.so`/`.dylib`/`.dll`
+    //     and NO `.desc` files!). Guest calls `compile_chi_to_provider`, checks
+    //     `OutputBufferTooSmall`, loads multi-method `Provider<ByteOps>` with
+    //     `@[u8]` and `@mutable [u8]`, executes native W^X scanner + mutator,
+    //     and sequentially replaces with v2!
+    let scratch =
+        TemporaryDirectory::create("chi-compile-to-provider-slices", false).expect("scratch");
+    let data_dir = scratch.path().join("chi_only_data");
+    fs::create_dir_all(&data_dir).unwrap();
+    fs::write(data_dir.join("v1_chi.bin"), &v1_chi_wire).unwrap();
+    fs::write(data_dir.join("v2_chi.bin"), &v2_chi_wire).unwrap();
+
+    let guest_main = format!(
+        r#"use {{omega}}/compiler/chi.omg;
+use {{omega}}/compiler/compiler.omg;
+use {{omega}}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {{omega}}/language/core/types/provider.omg as provider;
+use {{system}}/filesystem/filesystem.omg as fs;
+use {{system}}/filesystem/filesystem_host.omg as paths;
+
+data FindByteFn = machine(haystack: @[u8], target: u8, start: u64) -> u64 reaches none;
+data XorBytesFn = machine(buffer: @mutable [u8], key: u8) -> u64 reaches none;
+
+data ByteOps {{
+    find_byte: FindByteFn;
+    xor_bytes: XorBytesFn;
+}}
+
+machine empty_diagnostic() -> |compiler|::CompileDiagnostic
+    reaches none
+{{
+    |compiler|::CompileDiagnostic {{
+        severity: |compiler|::CompileDiagnosticSeverity::Note,
+        code: 0u32,
+        origin: |chi|::ChiOrigin::None,
+        byte_offset: 0u64,
+        message_start: 0u32,
+        message_len: 0u32
+    }}
+}}
+
+machine is_succeeded(status: |compiler|::CompileStatus) -> bool8
+    reaches none
+{{
+    transition status {{
+        |compiler|::CompileStatus::Succeeded -> true,
+        |compiler|::CompileStatus::AdmissionRefused -> false,
+        |compiler|::CompileStatus::CheckRefused -> false,
+        |compiler|::CompileStatus::EmissionRefused -> false,
+        |compiler|::CompileStatus::OutputBufferTooSmall -> false,
+        |compiler|::CompileStatus::UnsupportedTarget -> false
+    }}
+}}
+
+machine is_buffer_too_small(status: |compiler|::CompileStatus) -> bool8
+    reaches none
+{{
+    transition status {{
+        |compiler|::CompileStatus::OutputBufferTooSmall -> true,
+        |compiler|::CompileStatus::Succeeded -> false,
+        |compiler|::CompileStatus::AdmissionRefused -> false,
+        |compiler|::CompileStatus::CheckRefused -> false,
+        |compiler|::CompileStatus::EmissionRefused -> false,
+        |compiler|::CompileStatus::UnsupportedTarget -> false
+    }}
+}}
+
+public machine main()
+    blocks?
+    crashes? Trap
+    reaches |compiler|::CompilerInvocation
+        + |fs_auth|::FilesystemContentRead
+        + |fs_auth|::FilesystemContentWrite
+        + |fs_auth|::FilesystemMetadataMutation
+        + |fs_auth|::FilesystemNamespaceMutation
+{{
+    mutable chi_buffer: [u8; 8192];
+    mutable native_buffer: [u8; 262144];
+    mutable desc_buffer: [u8; 65536];
+    mutable tiny_desc: [u8; 16];
+    mutable diagnostics: [|compiler|::CompileDiagnostic; 4] = [
+        empty_diagnostic(),
+        empty_diagnostic(),
+        empty_diagnostic(),
+        empty_diagnostic()
+    ];
+    mutable diag_text: [u8; 2048];
+
+    let target: |compiler|::TargetEnvironment = |compiler|::TargetEnvironment {{
+        architecture: |compiler|::TargetArchitecture::{arch_variant},
+        operating_system: |compiler|::TargetOperatingSystem::{os_variant}
+    }};
+    let session: |compiler|::CompilerSession = |compiler|::open_session(target);
+
+    // Read ONLY raw v1 CHI0 wire bytes from disk (zero pre-baked native or desc files!).
+    let v1_chi_len: u64 = match blocks? |fs|::Filesystem::read_all("/provider/v1_chi.bin" as + |paths|::Path, @mutable chi_buffer[..], 8192u64) {{
+        |fs|::IoResult::Ok {{ count }} -> count,
+        |fs|::IoResult::Error {{ kind as _ }} -> {{ crash Trap; }}
+    }};
+    match v1_chi_len <= 8192u64 {{
+        true -> {{
+            // Fail-closed check: undersized description output buffer returns OutputBufferTooSmall.
+            let too_small_req: |compiler|::CompileChiRequest = |compiler|::compile_chi_request(
+                session,
+                |chi|::ChiArtifact::WireBytes {{ bytes: @chi_buffer[0u64..v1_chi_len] }}
+            );
+            let too_small: |compiler|::CompileProviderResult = |compiler|::compile_chi_to_provider(
+                too_small_req,
+                @mutable native_buffer[..],
+                @mutable tiny_desc[..],
+                @mutable diagnostics[..],
+                @mutable diag_text[..]
+            );
+            match is_buffer_too_small(too_small.status) && too_small.native_bytes_written == 0u64 && too_small.description_bytes_written == 0u64 {{
+                true -> {{}},
+                false -> {{ crash Trap; }}
+            }};
+
+            // Era 1: compile v1 CHI0 -> (native W^X image, verified OMGCMPD description) in one call!
+            let v1_req: |compiler|::CompileChiRequest = |compiler|::compile_chi_request(
+                session,
+                |chi|::ChiArtifact::WireBytes {{ bytes: @chi_buffer[0u64..v1_chi_len] }}
+            );
+            let v1_res: |compiler|::CompileProviderResult = |compiler|::compile_chi_to_provider(
+                v1_req,
+                @mutable native_buffer[..],
+                @mutable desc_buffer[..],
+                @mutable diagnostics[..],
+                @mutable diag_text[..]
+            );
+            match is_succeeded(v1_res.status)
+                && v1_res.native_bytes_written > 0u64
+                && v1_res.native_bytes_written <= 262144u64
+                && v1_res.description_bytes_written > 0u64
+                && v1_res.description_bytes_written <= 65536u64
+            {{
+                true -> {{
+                    mutable loaded: |provider|::Provider<ByteOps> = |provider|::ProviderLoader::<ByteOps>::load_provider(
+                        @native_buffer[0u64..v1_res.native_bytes_written],
+                        @desc_buffer[0u64..v1_res.description_bytes_written]
+                    );
+                    let ops_v1: @ByteOps = |provider|::get::<ByteOps>(@loaded);
+
+                    let haystack: [u8; 8] = [0x61u8, 0x62u8, 0x7au8, 0x64u8, 0x65u8, 0x7au8, 0x67u8, 0x68u8];
+                    let first_hit: u64 = invoke ops_v1.find_byte(@haystack[..], 0x7au8, 0u64);
+                    let second_hit: u64 = invoke ops_v1.find_byte(@haystack[..], 0x7au8, 3u64);
+                    let missing_hit: u64 = invoke ops_v1.find_byte(@haystack[..], 0xffu8, 0u64);
+                    match first_hit == 2u64 && second_hit == 5u64 && missing_hit == 8u64 {{
+                        true -> {{}},
+                        false -> {{ crash Trap; }}
+                    }};
+
+                    mutable payload: [u8; 4] = [0x10u8, 0x20u8, 0x30u8, 0x40u8];
+                    let xor_sum_v1: u64 = invoke ops_v1.xor_bytes(@mutable payload[..], 0x5au8);
+                    // 0x10^0x5a=0x4a(74), 0x20^0x5a=0x7a(122), 0x30^0x5a=0x6a(106), 0x40^0x5a=0x1a(26) => sum = 328
+                    match xor_sum_v1 == 328u64
+                        && payload[0u64] == 0x4au8
+                        && payload[1u64] == 0x7au8
+                        && payload[2u64] == 0x6au8
+                        && payload[3u64] == 0x1au8
+                    {{
+                        true -> {{}},
+                        false -> {{ crash Trap; }}
+                    }};
+
+                    // Era 2: compile v2 CHI0 in-process and sequentially replace `loaded`!
+                    let v2_chi_len: u64 = match blocks? |fs|::Filesystem::read_all("/provider/v2_chi.bin" as + |paths|::Path, @mutable chi_buffer[..], 8192u64) {{
+                        |fs|::IoResult::Ok {{ count }} -> count,
+                        |fs|::IoResult::Error {{ kind as _ }} -> {{ crash Trap; }}
+                    }};
+                    match v2_chi_len <= 8192u64 {{
+                        true -> {{
+                            let v2_req: |compiler|::CompileChiRequest = |compiler|::compile_chi_request(
+                                session,
+                                |chi|::ChiArtifact::WireBytes {{ bytes: @chi_buffer[0u64..v2_chi_len] }}
+                            );
+                            let v2_res: |compiler|::CompileProviderResult = |compiler|::compile_chi_to_provider(
+                                v2_req,
+                                @mutable native_buffer[..],
+                                @mutable desc_buffer[..],
+                                @mutable diagnostics[..],
+                                @mutable diag_text[..]
+                            );
+                            match is_succeeded(v2_res.status)
+                                && v2_res.native_bytes_written <= 262144u64
+                                && v2_res.description_bytes_written <= 65536u64
+                            {{
+                                true -> {{
+                                    let next_provider: |provider|::Provider<ByteOps> = |provider|::ProviderLoader::<ByteOps>::load_provider(
+                                        @native_buffer[0u64..v2_res.native_bytes_written],
+                                        @desc_buffer[0u64..v2_res.description_bytes_written]
+                                    );
+                                    |provider|::replace::<ByteOps>(@mutable loaded, move next_provider);
+                                    let ops_v2: @ByteOps = |provider|::get::<ByteOps>(@loaded);
+                                    let biased_hit: u64 = invoke ops_v2.find_byte(@haystack[..], 0x7au8, 0u64);
+                                    // v2 XORs key with 0x55: passing 0x0fu8 gives effective key 0x5au8 -> restores original payload!
+                                    let xor_sum_v2: u64 = invoke ops_v2.xor_bytes(@mutable payload[..], 0x0fu8);
+                                    // 0x10 + 0x20 + 0x30 + 0x40 = 160
+                                    match biased_hit == 1002u64
+                                        && xor_sum_v2 == 160u64
+                                        && payload[0u64] == 0x10u8
+                                        && payload[1u64] == 0x20u8
+                                        && payload[2u64] == 0x30u8
+                                        && payload[3u64] == 0x40u8
+                                    {{
+                                        true -> {{}},
+                                        false -> {{ crash Trap; }}
+                                    }};
+                                }},
+                                false -> {{ crash Trap; }}
+                            }};
+                        }},
+                        false -> {{ crash Trap; }}
+                    }};
+                }},
+                false -> {{ crash Trap; }}
+            }};
+        }},
+        false -> {{ crash Trap; }}
+    }};
+}}
+"#
+    );
+
+    let guest_dir = scratch.path().join("chi_byte_ops_guest");
+    fs::create_dir_all(&guest_dir).unwrap();
+    fs::write(
+        guest_dir.join("build.omg"),
+        host_guest_build_source("chi_byte_ops_guest"),
+    )
+    .unwrap();
+    fs::write(guest_dir.join("main.omg"), guest_main).unwrap();
+
+    let mount = format!("{}::/provider", data_dir.display());
+    let run_out = run_omega(
+        &guest_dir,
+        &[
+            "run",
+            "--run-directories-readonly",
+            &mount,
+            "--run-allow",
+            "CompilerInvocation",
+            "--run-allow",
+            "ProviderLoader",
+            "build.omg",
+        ],
+    );
+    assert!(
+        run_out.status.success(),
+        "live Omega guest Chi compile_chi_to_provider + borrowed byte-slice W^X execution failed:\n{}",
+        format_output(&run_out)
+    );
 }

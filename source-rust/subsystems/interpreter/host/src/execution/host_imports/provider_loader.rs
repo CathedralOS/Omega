@@ -14,6 +14,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use native_provider_runtime::StagedPlacementAccounting;
 use semantic_vocabulary::{
@@ -22,14 +23,19 @@ use semantic_vocabulary::{
     ScalarType,
 };
 use target::TargetProfile;
+pub use terminal_interpreter::RuntimeCallableByteSliceArgument;
 use terminal_interpreter::{
-    TerminalAggregateValue, TerminalEffect, TerminalEffectHandler, TerminalEffectMemory,
-    TerminalEffectRejection, TerminalEffectResult, TerminalExecutionResult,
+    TerminalAggregateValue, TerminalBoundaryStorageValue, TerminalEffect, TerminalEffectHandler,
+    TerminalEffectMemory, TerminalEffectRejection, TerminalEffectResult, TerminalExecutionResult,
     TerminalExecutionStatus, TerminalImportAdapter, TerminalImportSignature, TerminalInstantiation,
-    TerminalProgram, TerminalRuntimeCallableDispatcher, TerminalRuntimeSupplyRequest,
-    TerminalScalarValue, runtime_provider_descriptor_id,
+    TerminalObservationRoot, TerminalProgram, TerminalRuntimeCallableDispatcher,
+    TerminalRuntimeSupplyRequest, TerminalScalarValue, TerminalStorageContents,
+    TerminalStorageObservationValue, TerminalStructuralContents, TerminalStructuralInputs,
+    TerminalStructuralValue, runtime_provider_descriptor_id,
 };
-use terminal_psi::{BoundaryMachineDeclaration, CrashCause, TargetMachineCallable};
+use terminal_psi::{
+    BoundaryMachineDeclaration, CrashCause, StructuralAccess, TargetMachineCallable,
+};
 use terminal_semantics::{HostedProviderLoaderShape, ProviderOperationsShape};
 
 use super::TerminalRuntimeError;
@@ -49,34 +55,107 @@ pub fn native_provider_realization_identity(
 }
 
 /// Executes a single pure scalar exported machine inside an already-verified
-/// and host-authorized `AuthorizedTerminalArtifact` without requiring callers
-/// outside `terminal-runtime` to depend on `terminal-interpreter` directly.
+/// and host-authorized `AuthorizedTerminalArtifact`.
 pub fn invoke_verified_psi_scalar_export(
     artifact: &psi_authorization::AuthorizedTerminalArtifact,
     machine_id: semantic_vocabulary::MachineId,
     arguments: &[u64],
 ) -> Result<u64, ProviderInvokeError> {
+    invoke_verified_psi_export(artifact, machine_id, arguments, &mut [])
+}
+
+/// Executes a single exported machine inside an already-verified and
+/// host-authorized `AuthorizedTerminalArtifact`, marshaling scalar arguments
+/// and borrowed `@[u8]` / `@mutable [u8]` byte-slice arguments (with writeback
+/// for mutable slices on normal return).
+pub fn invoke_verified_psi_export(
+    artifact: &psi_authorization::AuthorizedTerminalArtifact,
+    machine_id: semantic_vocabulary::MachineId,
+    arguments: &[u64],
+    byte_slices: &mut [RuntimeCallableByteSliceArgument],
+) -> Result<u64, ProviderInvokeError> {
     let module = artifact.artifact().semantic_module();
     let machine = module
         .machine(machine_id)
         .ok_or_else(|| ProviderInvokeError::ExecutionFailed("exported machine missing".into()))?;
-    if !machine.structural_parameters.is_empty() {
-        return Err(ProviderInvokeError::ExecutionFailed(
-            "portable Psi provider export requires scalar-only parameters".into(),
-        ));
-    }
     if arguments.len() != machine.parameters.len() {
         return Err(ProviderInvokeError::ArgumentCountMismatch {
             expected: machine.parameters.len(),
             actual: arguments.len(),
         });
     }
+    if byte_slices.len() != machine.structural_parameters.len() {
+        return Err(ProviderInvokeError::ArgumentCountMismatch {
+            expected: machine.structural_parameters.len(),
+            actual: byte_slices.len(),
+        });
+    }
+
     let mut scalar_arguments = Vec::with_capacity(arguments.len());
     for (&raw_arg, param) in arguments.iter().zip(&machine.parameters) {
         let value = unmarshal_u64_to_scalar(raw_arg, param.scalar_type)
             .map_err(|err| ProviderInvokeError::ExecutionFailed(err.reason.as_ref().into()))?;
         scalar_arguments.push(value);
     }
+
+    let mut structural_values = Vec::with_capacity(byte_slices.len());
+    let mut structural_contents = Vec::with_capacity(byte_slices.len());
+    for (slice_index, (param, slice_arg)) in machine
+        .structural_parameters
+        .iter()
+        .zip(byte_slices.iter())
+        .enumerate()
+    {
+        let Ok(decl_index) = module
+            .types
+            .structural_types
+            .binary_search_by_key(&param.structural_type, |row| row.id)
+        else {
+            return Err(ProviderInvokeError::ExecutionFailed(
+                "portable Psi provider export references unknown structural type".into(),
+            ));
+        };
+        let declaration = &module.types.structural_types[decl_index];
+        if !declaration.shape.is_borrowed_byte_carrier() {
+            return Err(ProviderInvokeError::ExecutionFailed(
+                "portable Psi provider export structural parameter is not a borrowed byte slice"
+                    .into(),
+            ));
+        }
+        let expected_mutable = match param.access {
+            StructuralAccess::SharedBorrow => false,
+            StructuralAccess::MutableBorrow => true,
+            StructuralAccess::Owned | StructuralAccess::WriteOnlyBorrow => {
+                return Err(ProviderInvokeError::ExecutionFailed(
+                    "portable Psi provider export requires shared or mutable borrowed byte slices"
+                        .into(),
+                ));
+            }
+        };
+        if slice_arg.mutable != expected_mutable {
+            return Err(ProviderInvokeError::ExecutionFailed(
+                "portable Psi provider byte-slice mutability disagrees with export contract".into(),
+            ));
+        }
+        let argument_index = u32::try_from(slice_index).map_err(|_| {
+            ProviderInvokeError::ExecutionFailed("structural argument index overflow".into())
+        })?;
+        structural_values.push(TerminalStructuralValue {
+            opaque_identity: u64::from(argument_index) + 1,
+            structural_type: param.structural_type,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            path: Vec::new(),
+        });
+        structural_contents.push(TerminalStructuralContents {
+            argument_index,
+            values: vec![TerminalBoundaryStorageValue {
+                path: Vec::new(),
+                contents: TerminalStorageContents::Bytes(Arc::from(slice_arg.bytes.as_slice())),
+            }],
+        });
+    }
+
     let program = TerminalProgram::retain_authorized(artifact);
     let supplies = program
         .admit_runtime_supplies(TerminalRuntimeSupplyRequest {
@@ -107,6 +186,11 @@ pub fn invoke_verified_psi_scalar_export(
     let mut instance = program
         .instantiate(TerminalInstantiation {
             scalar_arguments: &scalar_arguments,
+            structural_inputs: TerminalStructuralInputs {
+                arguments: &structural_values,
+                contents: &structural_contents,
+                ..TerminalStructuralInputs::default()
+            },
             installation: Some(&supplies),
             ..TerminalInstantiation::default()
         })
@@ -115,8 +199,9 @@ pub fn invoke_verified_psi_scalar_export(
     let status = instance
         .invoke(&mut work)
         .map_err(|err| ProviderInvokeError::ExecutionFailed(format!("{err:?}").into()))?;
-    match status {
-        TerminalExecutionStatus::Complete(TerminalExecutionResult::Unit) => Ok(0),
+
+    let result_u64 = match status {
+        TerminalExecutionStatus::Complete(TerminalExecutionResult::Unit) => 0u64,
         TerminalExecutionStatus::Complete(TerminalExecutionResult::Scalar(value)) => {
             let expected = match &machine.result {
                 terminal_psi::TerminalMachineResult::Scalar(decl) => decl.scalar_type,
@@ -128,19 +213,79 @@ pub fn invoke_verified_psi_scalar_export(
                 }
             };
             marshal_scalar_to_u64(&value, expected)
-                .map_err(|err| ProviderInvokeError::ExecutionFailed(err.reason.as_ref().into()))
+                .map_err(|err| ProviderInvokeError::ExecutionFailed(err.reason.as_ref().into()))?
         }
-        TerminalExecutionStatus::Crashed(_) => Err(ProviderInvokeError::Trapped),
+        TerminalExecutionStatus::Crashed(_) => return Err(ProviderInvokeError::Trapped),
         TerminalExecutionStatus::Complete(_)
         | TerminalExecutionStatus::SponsorExhausted(_)
         | TerminalExecutionStatus::AwaitingEffect(_)
         | TerminalExecutionStatus::HostComputationPending(_)
         | TerminalExecutionStatus::ExternalCompletion(_) => {
-            Err(ProviderInvokeError::ExecutionFailed(
+            return Err(ProviderInvokeError::ExecutionFailed(
                 "portable Psi provider did not complete cleanly".into(),
-            ))
+            ));
+        }
+    };
+
+    for (slice_index, slice_arg) in byte_slices.iter_mut().enumerate() {
+        if !slice_arg.mutable {
+            continue;
+        }
+        let argument_index = u32::try_from(slice_index).map_err(|_| {
+            ProviderInvokeError::ExecutionFailed("structural argument index overflow".into())
+        })?;
+        let observed = instance
+            .observe_storage(
+                TerminalObservationRoot::ReturnedArgument(argument_index),
+                &[],
+            )
+            .map_err(|err| {
+                ProviderInvokeError::ExecutionFailed(
+                    format!("failed to observe mutated provider byte slice: {err:?}").into(),
+                )
+            })?;
+        match observed {
+            TerminalStorageObservationValue::Bytes(read) => {
+                if read.len() != slice_arg.bytes.len() {
+                    return Err(ProviderInvokeError::ExecutionFailed(
+                        "mutated provider byte slice length changed across execution".into(),
+                    ));
+                }
+                read.copy_to(slice_arg.bytes.as_mut_slice())
+                    .map_err(|err| {
+                        ProviderInvokeError::ExecutionFailed(
+                            format!("failed to copy mutated provider byte slice: {err:?}").into(),
+                        )
+                    })?;
+            }
+            TerminalStorageObservationValue::Storage(TerminalStorageContents::Bytes(bytes)) => {
+                if bytes.len() != slice_arg.bytes.len() {
+                    return Err(ProviderInvokeError::ExecutionFailed(
+                        "mutated provider byte slice length changed across execution".into(),
+                    ));
+                }
+                slice_arg.bytes.copy_from_slice(&bytes);
+            }
+            TerminalStorageObservationValue::Storage(
+                TerminalStorageContents::Scalar { .. }
+                | TerminalStorageContents::Case(_)
+                | TerminalStorageContents::Elements { .. },
+            )
+            | TerminalStorageObservationValue::Opaque(_) => {
+                return Err(ProviderInvokeError::ExecutionFailed(
+                    "mutated provider byte slice observation returned non-byte storage".into(),
+                ));
+            }
         }
     }
+
+    Ok(result_u64)
+}
+
+/// Structural parameter kind admitted across a runtime `Provider<R>` boundary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProviderStructuralParameter {
+    ByteSlice { mutable: bool },
 }
 
 /// Pure compiler-independent description of one operation slot expected in a
@@ -149,6 +294,7 @@ pub fn invoke_verified_psi_scalar_export(
 pub struct ProviderOperationContract {
     pub field_name: Box<str>,
     pub parameter_types: Box<[ScalarType]>,
+    pub structural_parameters: Box<[ProviderStructuralParameter]>,
     pub result_type: Option<ScalarType>,
 }
 
@@ -280,6 +426,7 @@ pub trait ProviderLoaderHost {
         era_pin: u64,
         operation_index: usize,
         arguments: &[u64],
+        byte_slices: &mut [RuntimeCallableByteSliceArgument],
     ) -> Result<u64, ProviderInvokeError>;
 
     fn retire_provider(
@@ -311,6 +458,7 @@ struct RegisteredRuntimeCallable {
     era_pin: u64,
     operation_index: usize,
     parameter_types: Box<[ScalarType]>,
+    structural_parameters: Box<[ProviderStructuralParameter]>,
     result_type: Option<ScalarType>,
     retired: bool,
 }
@@ -362,6 +510,7 @@ impl LiveProviderCallableTable {
             era_pin,
             operation_index,
             parameter_types: expected.parameter_types.clone(),
+            structural_parameters: expected.structural_parameters.clone(),
             result_type: expected.result_type,
             retired: false,
         });
@@ -413,8 +562,9 @@ impl TerminalRuntimeCallableDispatcher for LiveProviderCallableDispatcher {
         contract: CallableContractId,
         descriptor: MachineDescriptorId,
         arguments: &[TerminalScalarValue],
+        byte_slices: &mut [RuntimeCallableByteSliceArgument],
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
-        let (host, era_pin, operation_index, parameter_types, result_type) = {
+        let (host, era_pin, operation_index, parameter_types, structural_parameters, result_type) = {
             let state = self.table.state.borrow();
             let Some(entry) = state
                 .entries
@@ -433,6 +583,7 @@ impl TerminalRuntimeCallableDispatcher for LiveProviderCallableDispatcher {
                 entry.era_pin,
                 entry.operation_index,
                 entry.parameter_types.clone(),
+                entry.structural_parameters.clone(),
                 entry.result_type,
             )
         };
@@ -441,11 +592,30 @@ impl TerminalRuntimeCallableDispatcher for LiveProviderCallableDispatcher {
                 "runtime provider callable argument count disagrees with its contract",
             ));
         }
+        if byte_slices.len() != structural_parameters.len() {
+            return Err(TerminalEffectRejection::new(
+                "runtime provider callable byte-slice argument count disagrees with its contract",
+            ));
+        }
+        for (slice_argument, &expected_structural) in
+            byte_slices.iter().zip(structural_parameters.iter())
+        {
+            match expected_structural {
+                ProviderStructuralParameter::ByteSlice { mutable } => {
+                    if slice_argument.mutable != mutable {
+                        return Err(TerminalEffectRejection::new(
+                            "runtime provider callable byte-slice mutability disagrees with its contract",
+                        ));
+                    }
+                }
+            }
+        }
         let mut raw_arguments = Vec::with_capacity(arguments.len());
         for (argument, &expected_type) in arguments.iter().zip(parameter_types.iter()) {
             raw_arguments.push(marshal_scalar_to_u64(argument, expected_type)?);
         }
-        match host.invoke_provider_operation(era_pin, operation_index, &raw_arguments) {
+        match host.invoke_provider_operation(era_pin, operation_index, &raw_arguments, byte_slices)
+        {
             Ok(raw_result) => {
                 if let Some(expected_result) = result_type {
                     Ok(TerminalEffectResult::Scalar(unmarshal_u64_to_scalar(
@@ -588,7 +758,8 @@ fn extract_expected_operations(
     let ProviderOperationsShape::CallableRecord { operations, .. } = &shape.operations else {
         return Ok(Box::new([]));
     };
-    let callables = &program.module().execution.callables;
+    let module = program.module();
+    let callables = &module.execution.callables;
     let mut contracts = Vec::with_capacity(operations.len());
     for op in operations.iter() {
         let Some(contract) = callables.contract(op.contract_id) else {
@@ -596,9 +767,43 @@ fn extract_expected_operations(
                 "ProviderLoader operation references missing callable contract",
             ));
         };
-        if !contract.structural_parameters.is_empty() {
+        let mut structural_parameters = Vec::with_capacity(contract.structural_parameters.len());
+        for structural_param in &contract.structural_parameters {
+            let Ok(decl_index) = module
+                .types
+                .structural_types
+                .binary_search_by_key(&structural_param.structural_type, |row| row.id)
+            else {
+                return Err(TerminalRuntimeError::InvalidProvision(
+                    "ProviderLoader operation references unknown structural parameter type",
+                ));
+            };
+            if !module.types.structural_types[decl_index]
+                .shape
+                .is_borrowed_byte_carrier()
+            {
+                return Err(TerminalRuntimeError::InvalidProvision(
+                    "ProviderLoader runtime dispatch only admits borrowed byte-slice structural parameters",
+                ));
+            }
+            let mutable = match structural_param.access {
+                StructuralAccess::SharedBorrow => false,
+                StructuralAccess::MutableBorrow => true,
+                StructuralAccess::Owned | StructuralAccess::WriteOnlyBorrow => {
+                    return Err(TerminalRuntimeError::InvalidProvision(
+                        "ProviderLoader runtime dispatch requires shared or mutable borrowed byte slices",
+                    ));
+                }
+            };
+            structural_parameters.push(ProviderStructuralParameter::ByteSlice { mutable });
+        }
+        let total_parameters = contract
+            .scalar_parameters
+            .len()
+            .saturating_add(structural_parameters.len());
+        if total_parameters > 6 {
             return Err(TerminalRuntimeError::InvalidProvision(
-                "ProviderLoader scalar runtime dispatch does not admit structural operation parameters",
+                "ProviderLoader runtime dispatch supports at most 6 total operation parameters",
             ));
         }
         let result_type = match &contract.result {
@@ -606,7 +811,7 @@ fn extract_expected_operations(
             terminal_psi::BoundaryMachineResult::Scalar(scalar) => Some(scalar.scalar_type),
             terminal_psi::BoundaryMachineResult::Structural(_) => {
                 return Err(TerminalRuntimeError::InvalidProvision(
-                    "ProviderLoader scalar runtime dispatch does not admit structural operation results",
+                    "ProviderLoader runtime dispatch does not admit structural operation results",
                 ));
             }
         };
@@ -618,6 +823,7 @@ fn extract_expected_operations(
                 .map(|decl| decl.scalar_type)
                 .collect::<Vec<_>>()
                 .into_boxed_slice(),
+            structural_parameters: structural_parameters.into_boxed_slice(),
             result_type,
         });
     }

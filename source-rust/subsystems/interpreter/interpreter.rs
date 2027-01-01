@@ -128,8 +128,9 @@ pub use embedding::program::{
     TerminalInstantiation, TerminalProgram, TerminalProgramEntry, TerminalScalarApplicationRequest,
 };
 pub use embedding::runtime_callables::{
-    RUNTIME_PROVIDER_DESCRIPTOR_BIT, TerminalRuntimeCallableDispatcher,
-    is_runtime_provider_descriptor, runtime_provider_descriptor_id,
+    RUNTIME_PROVIDER_DESCRIPTOR_BIT, RuntimeCallableByteSliceArgument,
+    TerminalRuntimeCallableDispatcher, is_runtime_provider_descriptor,
+    runtime_provider_descriptor_id,
 };
 pub use engine::capabilities::{
     TerminalCallableAnalysis, TerminalExecutionRequirements, TerminalExecutionRequirementsRequest,

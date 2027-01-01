@@ -441,6 +441,13 @@ impl<'m, 'g> Permissions<'_, 'm, 'g> {
             if let Some(accesses) = operation.and_then(|call_operation| {
                 self.closed_argument_accesses(call_operation, call, scalar_type)
                     .or_else(|| {
+                        self.closed_dynamic_call_byte_slice_accesses(
+                            call_operation,
+                            call,
+                            scalar_type,
+                        )
+                    })
+                    .or_else(|| {
                         self.non_unsafe_boundary_accesses(call_operation, call, scalar_type)
                     })
             }) {

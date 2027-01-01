@@ -32,9 +32,9 @@ pub use host_imports::compiler_invocation::{
     CompilerInMemoryChiExpr, CompilerInMemoryChiExprNode, CompilerInMemoryChiMachine,
     CompilerInMemoryChiModule, CompilerInMemoryChiOverflowPolicy, CompilerInMemoryChiScalarType,
     CompilerInMemoryChiSecrecy, CompilerInMemoryChiStmt, CompilerInMemoryChiStmtNode,
-    CompilerInMemoryChiType, CompilerInvocationHost, CompilerInvocationOutcome, CompilerStatusCode,
-    CompilerTargetArchitecture, CompilerTargetEnvironment, CompilerTargetOperatingSystem,
-    TerminalCompilerInvocationDelegation,
+    CompilerInMemoryChiType, CompilerInvocationHost, CompilerInvocationOutcome,
+    CompilerProviderOutcome, CompilerStatusCode, CompilerTargetArchitecture,
+    CompilerTargetEnvironment, CompilerTargetOperatingSystem, TerminalCompilerInvocationDelegation,
 };
 pub use host_imports::program_launch::{
     DEFAULT_RUNTIME_PROGRAM_TIMEOUT_MS, MAX_RUNTIME_PROGRAM_TIMEOUT_MS, RuntimeProgramGrant,
@@ -43,8 +43,9 @@ pub use host_imports::program_launch::{
 pub use host_imports::provider_loader::{
     LoadedHostProvider, ProviderInvokeError, ProviderLoadHostError, ProviderLoadHostRequest,
     ProviderLoaderHost, ProviderOperationContract, ProviderRetirementReport,
-    TerminalProviderLoaderDelegation, invoke_verified_psi_scalar_export,
-    native_provider_realization_identity,
+    ProviderStructuralParameter, RuntimeCallableByteSliceArgument,
+    TerminalProviderLoaderDelegation, invoke_verified_psi_export,
+    invoke_verified_psi_scalar_export, native_provider_realization_identity,
 };
 
 #[derive(Clone, Copy, Default)]
