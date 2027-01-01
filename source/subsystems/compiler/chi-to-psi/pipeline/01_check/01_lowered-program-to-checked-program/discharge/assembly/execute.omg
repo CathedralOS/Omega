@@ -96,7 +96,7 @@ machine transform(
         (scope.guaranteed_x86 & features) != features -> |verdict|::CHECK_REFUSAL_PRECONDITION,
         first.carrier == 0 || (!unary && second.carrier == 0) -> |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL,
         writes_flags && slot >= state.length -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
-        writes_flags && counts -> {
+        writes_flags && counts && |registers|::ASM_ZERO_FLAG_SLOT < state.length -> {
             forget_zero_source(state, state.length);
             mutable status: |scalar|::Value = |places|::unknown(|types|::TYPE_U64);
             status.defined_status = match population {
@@ -106,7 +106,7 @@ machine transform(
             state[|registers|::ASM_ZERO_FLAG_SLOT] = status;
             |places|::write(program, scope, state, destination, output, false)
         },
-        writes_flags && distance != 0 -> {
+        writes_flags && distance != 0 && |registers|::ASM_ZERO_FLAG_SLOT < state.length -> {
             let previous: |scalar|::Value = state[|registers|::ASM_ZERO_FLAG_SLOT];
             let status: |scalar|::Value = |scalar|::shift_status(previous, rotate, distance);
             match rotate {
@@ -409,7 +409,7 @@ machine product(
         top.carrier == 0 -> |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL,
         status && state.length <= |registers|::ASM_ZERO_FLAG_SLOT -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
         _ -> {
-            match status {
+            match status && |registers|::ASM_ZERO_FLAG_SLOT < state.length {
                 true -> {
                     forget_zero_source(state, state.length);
                     state[|registers|::ASM_ZERO_FLAG_SLOT] = |scalar|::product_status(top, bottom, signed);
