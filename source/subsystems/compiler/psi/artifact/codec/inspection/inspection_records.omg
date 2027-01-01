@@ -185,7 +185,7 @@ public machine inspection_slots(
             let start: u64 = at.pub_evidence_start;
             let evidence: u64 = match at.has_pub_evidence && start <= bytes.length && at.pub_evidence_len <= bytes.length - start {
                 true -> {
-                    let sizes: |evidence|::PsioevdSizeInfo = |evidence|::inspect_psioevd_v3_sizes(@bytes[start..start + at.pub_evidence_len]);
+                    let sizes: |evidence|::PsioevdSizeInfo = |evidence|::inspect_psioevd_v4_sizes(@bytes[start..start + at.pub_evidence_len]);
                     match sizes.ok {
                         true -> sizes.seal_count *| 2u64,
                         false -> 0

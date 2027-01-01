@@ -811,8 +811,8 @@ public machine test_psialn_v4_roundtrip_and_tamper_rejection()
     assert_true(zero_identity_write.status == |ledger|::LEDGER_ERR_ZERO_IDENTITY_BLOCK);
 }
 
-// 2. Section 4 `PSIOEVD\0` v3 publication payload framing & fail-closed rejection.
-public machine test_section4_psioevd_v3_framing_and_rejection()
+// 2. Section 4 `PSIOEVD\0` v4 publication payload framing & fail-closed rejection.
+public machine test_section4_psioevd_v4_framing_and_rejection()
     satisfies LedgerReuseTests::run
     crashes? Trap
 {
@@ -825,28 +825,28 @@ public machine test_section4_psioevd_v3_framing_and_rejection()
     payload[10u64] = 0xCCu8;
     payload[11u64] = 0xDDu8;
     _ = |codec_bytes|::write_bytes(@mutable payload[..], 12u64, "PSIOEVD\0");
-    _ = |codec_bytes|::write_u16(@mutable payload[..], 20u64, 3u16);
+    _ = |codec_bytes|::write_u16(@mutable payload[..], 20u64, 4u16);
     _ = |codec_bytes|::write_u16(@mutable payload[..], 22u64, 11u16);
     _ = |codec_bytes|::write_bytes(@mutable payload[..], 24u64, @program_fingerprint[..]);
 
-    let valid_view: |ledger|::Section4EvidenceView = |ledger|::extract_section4_psioevd_v3(@payload[0u64..56u64], 11u16, @program_fingerprint, true);
+    let valid_view: |ledger|::Section4EvidenceView = |ledger|::extract_section4_psioevd_v4(@payload[0u64..56u64], 11u16, @program_fingerprint, true);
     assert_true(valid_view.status == |ledger|::LEDGER_STATUS_OK);
     assert_true(valid_view.evidence_offset == 12u64 && valid_view.evidence_len == 44u64);
 
-    let fingerprint_bad: |ledger|::Section4EvidenceView = |ledger|::extract_section4_psioevd_v3(@payload[0u64..56u64], 11u16, @wrong_fingerprint, true);
+    let fingerprint_bad: |ledger|::Section4EvidenceView = |ledger|::extract_section4_psioevd_v4(@payload[0u64..56u64], 11u16, @wrong_fingerprint, true);
     assert_true(fingerprint_bad.status == |ledger|::LEDGER_ERR_FINGERPRINT_MISMATCH);
 
-    let vocabulary_bad: |ledger|::Section4EvidenceView = |ledger|::extract_section4_psioevd_v3(@payload[0u64..56u64], 12u16, @program_fingerprint, true);
+    let vocabulary_bad: |ledger|::Section4EvidenceView = |ledger|::extract_section4_psioevd_v4(@payload[0u64..56u64], 12u16, @program_fingerprint, true);
     assert_true(vocabulary_bad.status == |ledger|::LEDGER_ERR_VOCAB_MISMATCH);
 
     // Legacy v2 marker -> strictly rejected (zero retrofit!).
-    _ = |codec_bytes|::write_u16(@mutable payload[..], 20u64, 2u16);
-    let legacy_revision_bad: |ledger|::Section4EvidenceView = |ledger|::extract_section4_psioevd_v3(@payload[0u64..56u64], 11u16, @program_fingerprint, true);
+    _ = |codec_bytes|::write_u16(@mutable payload[..], 20u64, 3u16);
+    let legacy_revision_bad: |ledger|::Section4EvidenceView = |ledger|::extract_section4_psioevd_v4(@payload[0u64..56u64], 11u16, @program_fingerprint, true);
     assert_true(legacy_revision_bad.status == |ledger|::LEDGER_ERR_BAD_REVISION);
 
     // Out-of-bounds metadata_len -> rejected without wraparound.
     _ = |codec_bytes|::write_u64(@mutable payload[..], 0u64, 1000u64);
-    let out_of_bounds_bad: |ledger|::Section4EvidenceView = |ledger|::extract_section4_psioevd_v3(@payload[0u64..56u64], 11u16, @program_fingerprint, true);
+    let out_of_bounds_bad: |ledger|::Section4EvidenceView = |ledger|::extract_section4_psioevd_v4(@payload[0u64..56u64], 11u16, @program_fingerprint, true);
     assert_true(out_of_bounds_bad.status == |ledger|::LEDGER_ERR_BAD_PUBLICATION_PAYLOAD);
 }
 

@@ -1,5 +1,5 @@
 // Grow-only `DynamicBuffer<T>` workspace and unbounded wrappers for Section 4
-// (`PSIOEVD\0` v3), Section 6 (`PSIALN\0\0` rev 4 Mode A modular & Mode B
+// (`PSIOEVD\0` v4), Section 6 (`PSIALN\0\0` rev 4 Mode A modular & Mode B
 // stdlib mapped), Tier 6A `.psi`-native modular proof reuse, and `PSIART` v4
 // envelope decoding.
 //
@@ -29,7 +29,7 @@ const INITIAL_POOL_BUCKETS: u64 = 64u64;
 const INITIAL_HYP_SLOTS: u64 = 256u64;
 
 // Reusable grow-only workspace for arbitrary-scale proof ledger encoding,
-// verification, modular proof reuse, and Section 4 `PSIOEVD\0` v3 operations.
+// verification, modular proof reuse, and Section 4 `PSIOEVD\0` v4 operations.
 // Every `DynamicBuffer<T>` starts zero-syscall (`allocate(0)`) and retains its
 // grown backing across calls with zero per-call `mmap`/`munmap` churn.
 public data DynamicLedgerWorkspace [linear]
@@ -827,7 +827,7 @@ machine grow_encode_tables_in_place(
 // Section 4 `PSIOEVD\0` Format 3 Dynamic Encode & Read
 // =========================================================================
 
-public machine encode_psioevd_v3_with_workspace(
+public machine encode_psioevd_v4_with_workspace(
     ws: @mutable DynamicLedgerWorkspace,
     module: |wire_loading|::TerminalPsiIdentity,
     seals: @[|oevd|::RawSealRecord],
@@ -837,7 +837,7 @@ public machine encode_psioevd_v3_with_workspace(
 ) -> u64
     reaches |virtual_memory|::OsPageMemory
 {
-    let hdr_ok: bool8 = |oevd|::encode_psioevd_v3_header(module, seals.length, output);
+    let hdr_ok: bool8 = |oevd|::encode_psioevd_v4_header(module, seals.length, output);
     let outcome: u64 = match !hdr_ok {
         true -> 0u64,
         false ->
@@ -845,7 +845,9 @@ public machine encode_psioevd_v3_with_workspace(
                 true -> 0u64,
                 false -> {
                     mutable encoder: |digest_enc|::DomainDigestEncoder;
-                    let intern_ok: bool8 = intern_all_seals(ws, seals, payload_bytes, validate_payloads, @mutable encoder, output, 0u64);
+                    mutable commitment: |digest_enc|::DomainDigestEncoder;
+                    |digest_enc|::dde_init(@mutable commitment, "");
+                    let intern_ok: bool8 = intern_all_seals(ws, seals, payload_bytes, validate_payloads, @mutable encoder, @mutable commitment, 0u64);
                     match !intern_ok {
                         true -> 0u64,
                         false -> {
@@ -853,8 +855,7 @@ public machine encode_psioevd_v3_with_workspace(
                             match !ensure_packed_encode_buffers(ws, rows_bound) {
                                 true -> 0u64,
                                 false -> {
-                                    let packed_start: u64 = 48u64 + seals.length * 32u64;
-                                    emit_psioevd(ws, seals, payload_bytes, output, packed_start)
+                                    emit_psioevd(ws, seals, payload_bytes, output, @commitment)
                                 }
                             }
                         }
@@ -871,12 +872,12 @@ public machine encode_psioevd_v3_with_workspace(
         validate_payloads: bool8,
         seal_index: u64,
         encoder: @mutable |digest_enc|::DomainDigestEncoder,
-        output: @mutable [u8]
+        commitment: @mutable |digest_enc|::DomainDigestEncoder
     ) -> |prop_pool|::InternSummaryResult
         reaches none
     {
         let enc_sl: @mutable [|prop_pool|::EvidenceEncodeCore] = |pages|::as_mut_slice::<|prop_pool|::EvidenceEncodeCore>(@mutable ws.enc_core);
-        |oevd|::encode_psioevd_v3_intern_one(
+        |oevd|::encode_psioevd_v4_intern_one(
             seal,
             payload_bytes,
             validate_payloads,
@@ -889,7 +890,7 @@ public machine encode_psioevd_v3_with_workspace(
             |dynamic_buffer|::as_mut_slice::<u32>(@mutable ws.pool_lens),
             |dynamic_buffer|::as_mut_slice::<|prop_pool|::PropPoolBucket>(@mutable ws.pool_buckets),
             encoder,
-            output
+            commitment
         )
     }
 
@@ -900,19 +901,19 @@ public machine encode_psioevd_v3_with_workspace(
         validate_payloads: bool8,
         seal_index: u64,
         encoder: @mutable |digest_enc|::DomainDigestEncoder,
-        output: @mutable [u8],
+        commitment: @mutable |digest_enc|::DomainDigestEncoder,
         retries: u64
     ) -> bool8
         requires retries <= 32u64
         terminates by 32u64 - retries
         reaches |virtual_memory|::OsPageMemory
     {
-        let res: |prop_pool|::InternSummaryResult = intern_one_step(ws, seal, payload_bytes, validate_payloads, seal_index, encoder, output);
+        let res: |prop_pool|::InternSummaryResult = intern_one_step(ws, seal, payload_bytes, validate_payloads, seal_index, encoder, commitment);
         let outcome: bool8 = match {
             res.ok -> true,
             res.pool_full && retries < 32u64 ->
                 match grow_encode_tables_in_place(ws, payload_bytes) {
-                    true -> intern_one_with_retry(ws, seal, payload_bytes, validate_payloads, seal_index, encoder, output, retries + 1u64),
+                    true -> intern_one_with_retry(ws, seal, payload_bytes, validate_payloads, seal_index, encoder, commitment, retries + 1u64),
                     false -> false
                 },
             _ -> false
@@ -926,7 +927,7 @@ public machine encode_psioevd_v3_with_workspace(
         payload_bytes: @[u8],
         validate_payloads: bool8,
         encoder: @mutable |digest_enc|::DomainDigestEncoder,
-        output: @mutable [u8],
+        commitment: @mutable |digest_enc|::DomainDigestEncoder,
         index: u64
     ) -> bool8
         requires index <= seals.length
@@ -936,8 +937,8 @@ public machine encode_psioevd_v3_with_workspace(
         let outcome: bool8 = match index == seals.length {
             true -> true,
             false ->
-                match intern_one_with_retry(ws, seals[index], payload_bytes, validate_payloads, index, encoder, output, 0u64) {
-                    true -> intern_all_seals(ws, seals, payload_bytes, validate_payloads, encoder, output, index + 1u64),
+                match intern_one_with_retry(ws, seals[index], payload_bytes, validate_payloads, index, encoder, commitment, 0u64) {
+                    true -> intern_all_seals(ws, seals, payload_bytes, validate_payloads, encoder, commitment, index + 1u64),
                     false -> false
                 }
         };
@@ -951,7 +952,7 @@ public machine encode_psioevd_v3_with_workspace(
         reaches none
     {
         let enc_sl: @[|prop_pool|::EvidenceEncodeCore] = |pages|::as_slice::<|prop_pool|::EvidenceEncodeCore>(@ws.enc_core);
-        |oevd|::estimate_psioevd_v3_rows_bound(seal_count, @enc_sl[0u64])
+        |oevd|::estimate_psioevd_v4_rows_bound(seal_count, @enc_sl[0u64])
     }
 
     machine emit_psioevd(
@@ -959,12 +960,12 @@ public machine encode_psioevd_v3_with_workspace(
         seals: @[|oevd|::RawSealRecord],
         payload_bytes: @[u8],
         output: @mutable [u8],
-        packed_start: u64
+        commitment: @|digest_enc|::DomainDigestEncoder
     ) -> u64
         reaches none
     {
         let enc_sl: @mutable [|prop_pool|::EvidenceEncodeCore] = |pages|::as_mut_slice::<|prop_pool|::EvidenceEncodeCore>(@mutable ws.enc_core);
-        |oevd|::encode_psioevd_v3_emit_columns(
+        |oevd|::encode_psioevd_v4_emit_columns(
             seals,
             payload_bytes,
             @mutable enc_sl[0u64],
@@ -975,7 +976,7 @@ public machine encode_psioevd_v3_with_workspace(
             |dynamic_buffer|::as_mut_slice::<u32>(@mutable ws.pool_lens),
             |dynamic_buffer|::as_mut_slice::<|prop_pool|::PropPoolBucket>(@mutable ws.pool_buckets),
             output,
-            packed_start,
+            commitment,
             |dynamic_buffer|::as_mut_slice::<u8>(@mutable ws.rows),
             |dynamic_buffer|::as_mut_slice::<u32>(@mutable ws.dictionary),
             |dynamic_buffer|::as_mut_slice::<u32>(@mutable ws.model),
@@ -985,7 +986,7 @@ public machine encode_psioevd_v3_with_workspace(
     }
 }
 
-public machine read_psioevd_v3_with_workspace(
+public machine read_psioevd_v4_with_workspace(
     ws: @mutable DynamicLedgerWorkspace,
     bytes: @[u8],
     module: |wire_loading|::TerminalPsiIdentity,
@@ -999,7 +1000,7 @@ public machine read_psioevd_v3_with_workspace(
 ) -> |oevd|::Receipt
     reaches |virtual_memory|::OsPageMemory
 {
-    let info: |oevd|::PsioevdSizeInfo = |oevd|::inspect_psioevd_v3_sizes(bytes);
+    let info: |oevd|::PsioevdSizeInfo = |oevd|::inspect_psioevd_v4_sizes(bytes);
     let outcome: |oevd|::Receipt = match !info.ok {
         true -> |oevd|::Receipt::Invalid,
         false ->
@@ -1031,7 +1032,7 @@ public machine read_psioevd_v3_with_workspace(
     ) -> |oevd|::UnpackedPsioevd
         reaches none
     {
-        |oevd|::unpack_psioevd_v3(
+        |oevd|::unpack_psioevd_v4(
             bytes,
             module,
             work,
@@ -1056,7 +1057,7 @@ public machine read_psioevd_v3_with_workspace(
     ) -> |oevd|::Receipt
         reaches none
     {
-        let rows_sl: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ws.rows);
+        let rows_sl: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable ws.rows);
         let outcome: |oevd|::Receipt = match unpacked.unpacked_end > rows_sl.length || unpacked.fp_end > rows_sl.length || unpacked.unpacked_end > unpacked.fp_end {
             true -> |oevd|::Receipt::ResourceLimit,
             false -> {
@@ -1070,9 +1071,10 @@ public machine read_psioevd_v3_with_workspace(
                 match handles_len > handles_sl.length || unpacked.pool_count > spans_sl.length {
                     true -> |oevd|::Receipt::ResourceLimit,
                     false ->
-                        |oevd|::receive_unpacked_psioevd_v3(
-                            @rows_sl[..unpacked.unpacked_end],
-                            @rows_sl[unpacked.unpacked_end..unpacked.fp_end],
+                        |oevd|::receive_unpacked_psioevd_v4(
+                            @mutable rows_sl[..unpacked.fp_end],
+                            unpacked.unpacked_end,
+                            unpacked.commitment,
                             0u64,
                             @mutable read_sl[0u64],
                             @mutable handles_sl[..handles_len],
@@ -1441,7 +1443,7 @@ public machine verify_proof_ledger_with_workspace(
                                     mutable work: |wire_loading|::LoadAccount = |wire_loading|::LoadAccount { limit: account.limit, used: account.used };
                                     mutable empty_slots: [|prefix|::IdentitySlot; 0] = [];
                                     mutable empty_goals: [|oevd|::GoalLink; 0] = [];
-                                    let rec: |oevd|::Receipt = read_psioevd_v3_with_workspace(
+                                    let rec: |oevd|::Receipt = read_psioevd_v4_with_workspace(
                                         ws,
                                         @artifact[b.blob_start..b.blob_start + b.blob_len],
                                         layout.module_identity,
@@ -1574,7 +1576,7 @@ public machine encode_stdlib_mapped_with_workspace(
                                 let blob_len: u64 = match seal_count == 0u64 {
                                     true -> 0u64,
                                     false ->
-                                        encode_psioevd_v3_with_workspace(
+                                        encode_psioevd_v4_with_workspace(
                                             ws,
                                             module,
                                             @seals[seal_pos..seal_pos + seal_count],
@@ -1651,7 +1653,7 @@ public machine verify_mapped_stdlib_machine_seals_with_workspace(
                         false -> {
                             mutable empty_slots: [|prefix|::IdentitySlot; 0] = [];
                             mutable empty_goals: [|oevd|::GoalLink; 0] = [];
-                            let rec: |oevd|::Receipt = read_psioevd_v3_with_workspace(
+                            let rec: |oevd|::Receipt = read_psioevd_v4_with_workspace(
                                 ws,
                                 @artifact[span.file_offset..span.file_offset + span.byte_len],
                                 header.module_identity,

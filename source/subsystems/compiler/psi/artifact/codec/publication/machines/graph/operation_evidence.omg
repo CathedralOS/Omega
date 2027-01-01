@@ -1,4 +1,4 @@
-// Oracle-PCC v3 (`PSIOEVD\0` format marker 3) publisher for Section 4
+// Oracle-PCC v4 (`PSIOEVD\0` format marker 4) publisher for Section 4
 // publication operation evidence, backed by `{psi_artifact_wire}/verification/operation_evidence.omg`.
 
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
@@ -77,7 +77,7 @@ public machine encode_operation_evidence_section_in_slices(
     |codec_bytes|::WriteResult { ok: length != 0u64, next_pos: length }
 }
 
-// Pure unbounded-slice Section 4 `PSIOEVD\0` format-3 publisher over
+// Pure unbounded-slice Section 4 `PSIOEVD\0` format-4 publisher over
 // `CanonicalPublishInput` using caller-supplied encode core, summaries,
 // hypothesis index array, and open-addressed proposition pool slices.
 public machine encode_packed_in_slices(
@@ -106,7 +106,7 @@ public machine encode_packed_in_slices(
                 true -> 0u64,
                 false -> {
                     let module: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity { vocabulary_marker: 143u16, program_fingerprint: $fingerprint };
-                    let res: |proofs|::EncodeV3Outcome = |proofs|::encode_psioevd_v3_in_slices(
+                    let res: |proofs|::EncodeV4Outcome = |proofs|::encode_psioevd_v4_in_slices(
                         module,
                         @records[..count],
                         @input.evidence_payload_bytes[..],
@@ -125,7 +125,7 @@ public machine encode_packed_in_slices(
                         pool_lens,
                         pool_buckets
                     );
-                    match res.status == |proofs|::ENCODE_V3_OK {
+                    match res.status == |proofs|::ENCODE_V4_OK {
                         true -> res.written,
                         false -> 0u64
                     }

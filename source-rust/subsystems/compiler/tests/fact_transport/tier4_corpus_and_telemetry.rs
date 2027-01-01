@@ -57,7 +57,7 @@ fn verify_corpus_workload_seals_and_tamper(workload_name: &str) {
                 CodecError::NonCanonicalEncoding
                     | CodecError::UnexpectedEnd
                     | CodecError::MalformedMathematicalProofEvidence(
-                        "operation evidence seal fingerprint mismatch"
+                        "operation evidence seal commitment mismatch"
                     )
             )
         ),
