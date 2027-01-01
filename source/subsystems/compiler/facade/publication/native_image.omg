@@ -23,6 +23,20 @@ public data ExternalImportsOutcome {
     case Ok(imports: ExternalImports);
 }
 public data OptimizationSelections = |driver|::OptimizationSelections;
+public data StageValidatorVerdicts [copy] {
+    available: bool8;
+    object_binding_ok: bool8;
+    root_target_op_ok: bool8;
+    root_fixed_frame_ok: bool8;
+    root_fact_transport_ok: bool8;
+}
+
+public const VALIDATOR_BIT_TARGET_OPERATION: u8 = |driver|::VALIDATOR_BIT_TARGET_OPERATION;
+public const VALIDATOR_BIT_FIXED_FRAME: u8 = |driver|::VALIDATOR_BIT_FIXED_FRAME;
+public const VALIDATOR_BIT_FACT_TRANSPORT: u8 = |driver|::VALIDATOR_BIT_FACT_TRANSPORT;
+public const VALIDATOR_MASK_NONE: u8 = |driver|::VALIDATOR_MASK_NONE;
+public const VALIDATOR_MASK_ALL: u8 = |driver|::VALIDATOR_MASK_ALL;
+
 public data Emission [copy] {
     admitted: bool8;
     failed_stage: u8;
@@ -42,6 +56,7 @@ public data Emission [copy] {
     // The WIT companion occupies the tail of a component's wit-world section.
     wit_byte_length: u64;
     program_fingerprint: [u8; 32];
+    stage_validators: StageValidatorVerdicts;
 }
 
 machine emission(
@@ -64,7 +79,14 @@ machine emission(
         text_byte_length: result.text_byte_length,
         image_byte_length: result.image_byte_length,
         wit_byte_length: result.wit_byte_length,
-        program_fingerprint: result.program_fingerprint
+        program_fingerprint: result.program_fingerprint,
+        stage_validators: StageValidatorVerdicts {
+            available: result.stage_validators.available,
+            object_binding_ok: result.stage_validators.object_binding_ok,
+            root_target_op_ok: result.stage_validators.root_target_op_ok,
+            root_fixed_frame_ok: result.stage_validators.root_fixed_frame_ok,
+            root_fact_transport_ok: result.stage_validators.root_fact_transport_ok
+        }
     }
 }
 
@@ -227,6 +249,118 @@ public machine compile_program(
                     image
                 ),
             false ->
+                |driver|::compile_verified_psi_program_into_mapped_slice(
+                    target,
+                    optimizations,
+                    imports,
+                    program,
+                    rl_places,
+                    rl_fields,
+                    rl_key_segments,
+                    rl_domains,
+                    rl_clauses,
+                    machines,
+                    parameters,
+                    operations,
+                    arguments,
+                    block_rows,
+                    block_parameters,
+                    block_literals,
+                    record_rows,
+                    proof_rows,
+                    rt_rows,
+                    rr_rows,
+                    workspace,
+                    image
+                )
+        }
+    )
+}
+
+public machine compile_program_with_stage_validators(
+    imports: @ExternalImports,
+    target: u8,
+    optimizations: OptimizationSelections,
+    program: @mutable |scalar_inspection|::ScalarProgram,
+    rl_places: @[|retained|::Place],
+    rl_fields: @[|retained|::Field],
+    rl_key_segments: @[u64],
+    rl_domains: @[|retained|::DomainRow],
+    rl_clauses: @[|conditions|::Comparison],
+    machines: @[|scalar_inspection|::MachineSummary],
+    parameters: @mutable [|scalar_body|::ScalarValue],
+    operations: @mutable [|scalar_body|::ScalarOperation],
+    arguments: @mutable [u64],
+    block_rows: @mutable [|scalar_body|::ScalarBlock],
+    block_parameters: @mutable [|scalar_body|::ScalarValue],
+    block_literals: @[u8],
+    record_rows: @[|inputs|::Input],
+    proof_rows: @[[u64; 4]],
+    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
+    workspace: @mutable Workspace,
+    wasm_workspace: @mutable WasmWorkspace,
+    image: @mutable [u8],
+    retain_stage_inputs: bool8,
+    validator_mask: u8
+) -> Emission
+    reaches |virtual_memory|::OsPageMemory
+{
+    emission(
+        match {
+            |targets|::profile_is_wasm(target) ->
+                |driver|::compile_verified_psi_wasm_with_imports(
+                    target,
+                    imports,
+                    program,
+                    rl_places,
+                    rl_fields,
+                    rl_key_segments,
+                    rl_domains,
+                    rl_clauses,
+                    machines,
+                    parameters,
+                    operations,
+                    arguments,
+                    block_rows,
+                    block_parameters,
+                    block_literals,
+                    record_rows,
+                    proof_rows,
+                    rt_rows,
+                    rr_rows,
+                    workspace,
+                    wasm_workspace,
+                    image
+                ),
+            retain_stage_inputs && validator_mask != VALIDATOR_MASK_NONE ->
+                |driver|::compile_verified_psi_program_into_mapped_slice_with_stage_validators(
+                    target,
+                    optimizations,
+                    imports,
+                    program,
+                    rl_places,
+                    rl_fields,
+                    rl_key_segments,
+                    rl_domains,
+                    rl_clauses,
+                    machines,
+                    parameters,
+                    operations,
+                    arguments,
+                    block_rows,
+                    block_parameters,
+                    block_literals,
+                    record_rows,
+                    proof_rows,
+                    rt_rows,
+                    rr_rows,
+                    workspace,
+                    image,
+                    true,
+                    validator_mask
+                ),
+            _ ->
                 |driver|::compile_verified_psi_program_into_mapped_slice(
                     target,
                     optimizations,

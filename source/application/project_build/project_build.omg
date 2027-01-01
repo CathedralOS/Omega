@@ -1,5 +1,7 @@
 use commands/run/directories.omg as mapped;
 use commands/run/open_files.omg as handles;
+use commands/compile/validators.omg;
+use {psi_to_native_stage_validators}/stage_validators.omg as sv;
 use arguments/directory_inputs.omg;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored_imports;
 use {build_entry}/activation/decode_storage.omg as decode;
@@ -167,6 +169,14 @@ public data StageTimings [copy] {
     native_emit_ticks: u64;
 }
 
+public data TargetValidatorObservation [copy] {
+    recorded: bool8;
+    artifact_only: bool8;
+    is_package_product: bool8;
+    validator_rejected: bool8;
+    verdicts: |executable|::StageValidatorVerdicts;
+}
+
 public data Project {
     bound: |bound|::Workspace;
     loaded: bool8;
@@ -182,6 +192,7 @@ public data Project {
     roots: |planner|::EntryDeclarations;
     reported_optimization_defaults: bool8;
     timings: StageTimings;
+    last_target_validator: TargetValidatorObservation;
 }
 
 // Both commands own this storage in their page allocation. Keep the
@@ -9911,6 +9922,7 @@ public machine plan_target(
     crashes? Abort
 {
     project.bound.machine_id = 0;
+    project.last_target_validator = TargetValidatorObservation { .. };
     mutable plan_request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
     plan_request.check_only = request.mode in |compile|::ProjectBuildModeKind::Check;
     plan_request.offline = request.offline;
@@ -10073,6 +10085,7 @@ public machine plan_target(
                         retained_bytes,
                         directory,
                         slot,
+                        request,
                         request.mode in |compile|::ProjectBuildModeKind::EmitPsi,
                         request.psi.omit_proof_certificates,
                         |page_slabs|::slice_bytes(@slabs.pages.root.bound_pool)
@@ -10135,6 +10148,8 @@ machine build_returned_product(
             },
         _ -> false
     };
+    project.last_target_validator.artifact_only = project.execution.dependencies.host.artifact_only_requests != 0;
+    project.last_target_validator.is_package_product = is_named_package || project.product.plan.product_kind == |planner|::PRODUCT_KIND_PACKAGE;
     let selected_outcome: bool8 = match {
         plan_request.check_only && !app_request.is_successor && !testing && is_named_package && project.execution.dependencies.host.roots.committed == 0 ->
             blocks? check_package_with_dependencies(
@@ -10348,6 +10363,7 @@ machine build_returned_product(
                         !(request.mode in |compile|::ProjectBuildModeKind::EmitPsi) && !select_application_name(directory, @project.bound.planning.validated, @buffers.product_plan) ->
                             failure("omega: invalid application output name"),
                         _ -> {
+                            project.last_target_validator.is_package_product = project.last_target_validator.is_package_product || project.bound.planning.validated.product_kind == |planner|::PRODUCT_KIND_PACKAGE;
                             let bound_slot: |targets|::EntrySlotInfo = project.bound.slot;
                             let emit_t0: u64 = match project.timings.enabled {
                                 true -> |time_host|::TimeHost::monotonic_ticks(),
@@ -10363,6 +10379,7 @@ machine build_returned_product(
                                 retained_bytes,
                                 directory,
                                 bound_slot,
+                                request,
                                 request.mode in |compile|::ProjectBuildModeKind::EmitPsi,
                                 request.psi.omit_proof_certificates,
                                 |page_slabs|::slice_bytes(@slabs.root.bound_pool)
@@ -10698,6 +10715,7 @@ machine emit_source(
     retained_bytes: @mutable [u8],
     directory: @mutable |output|::Directory,
     slot: |targets|::EntrySlotInfo,
+    request: |compile|::ProjectBuildRequest,
     portable: bool8,
     omit_proof_certificates: bool8,
     bound_pool: @[u8]
@@ -10722,6 +10740,7 @@ machine emit_source(
                 retained_bytes,
                 directory,
                 slot,
+                request,
                 portable,
                 omit_proof_certificates,
                 bound_pool
@@ -10755,6 +10774,7 @@ machine emit_source_with_emission(
     retained_bytes: @mutable [u8],
     directory: @|output|::Directory,
     slot: |targets|::EntrySlotInfo,
+    request: |compile|::ProjectBuildRequest,
     portable: bool8,
     omit_proof_certificates: bool8,
     bound_pool: @[u8]
@@ -10843,6 +10863,7 @@ machine emit_source_with_emission(
                                         @mutable policy_storage,
                                         directory,
                                         slot,
+                                        request,
                                         bound_pool,
                                         |executable|::INITIAL_IMAGE_BYTES
                                     )
@@ -10890,7 +10911,8 @@ public machine compile_saved(
     batch: bool8,
     artifact: @[u8],
     ids: @mutable [|semantic|::IdentitySlot],
-    manifest: [u8; 32]
+    manifest: [u8; 32],
+    request: |compile|::ProjectBuildRequest
 ) -> bool8
     reaches |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory
     blocks?
@@ -10899,6 +10921,7 @@ public machine compile_saved(
     crashes? Abort
 {
     project.portable.manifest = manifest;
+    project.last_target_validator = TargetValidatorObservation { .. };
     let outcome: bool8 = match {
         !|facade|::admit_saved_psi_target(directory.target, true) -> failure("omega: target entry mismatch"),
         artifact.length == 0 -> failure("error: missing trusted Psi artifact"),
@@ -10914,6 +10937,7 @@ public machine compile_saved(
                         artifact,
                         ids,
                         batch,
+                        request,
                         |executable|::INITIAL_IMAGE_BYTES
                     );
                     |page_slabs|::release_emission(move emission_buf);
@@ -10922,6 +10946,33 @@ public machine compile_saved(
             }
     };
     outcome
+}
+
+machine target_validators_admit(
+    req: |sv|::StageValidatorRequest,
+    target_profile: u8,
+    verdicts: |executable|::StageValidatorVerdicts
+) -> bool8 {
+    let retained: |validators|::RetainedTargetVerdicts = |validators|::retained_verdicts_from_capture(
+        verdicts.available,
+        verdicts.object_binding_ok,
+        verdicts.root_target_op_ok,
+        verdicts.root_fixed_frame_ok,
+        verdicts.root_fact_transport_ok
+    );
+    let one_profile: [u8; 1] = [target_profile];
+    let no_comps: [|sv|::ComponentProductCheck; 0] = [];
+    mutable target_rows: [|sv|::StageValidationRow; 3];
+    let checked: |validators|::BridgeOutcome = |validators|::evaluate_native_targets(
+        req,
+        @one_profile[..],
+        1u64,
+        retained,
+        @no_comps[..],
+        0u64,
+        @mutable target_rows[..]
+    );
+    checked.status == |validators|::BRIDGE_OK
 }
 
 machine next_image_size(
@@ -10945,6 +10996,7 @@ machine emit_native_source(
     installed_policy: @mutable |entry_candidates|::InstalledProjection,
     directory: @|output|::Directory,
     slot: |targets|::EntrySlotInfo,
+    request: |compile|::ProjectBuildRequest,
     bound_pool: @[u8],
     size: u64
 ) -> bool8
@@ -10954,10 +11006,17 @@ machine emit_native_source(
     crashes? Trap
     crashes? Abort
 {
+    let validators_active: bool8 = |compile|::validator_request_active(request);
+    let validator_req: |sv|::StageValidatorRequest = |validators|::request_from_build(request);
     let outcome: bool8 = match blocks? |output|::prepare_mapped_executable(directory, size) {
         |output|::MappedExecutableResult::Failed -> failure("omega: could not allocate native output storage"),
         |output|::MappedExecutableResult::Ready { output as owned } -> {
             mutable mapped_output: |output|::MappedExecutable = move owned;
+            emission.retain_stage_inputs = validators_active;
+            emission.stage_validator_mask = match validators_active {
+                true -> |validators|::effective_capture_mask(validator_req),
+                false -> |executable|::VALIDATOR_MASK_NONE
+            };
             let product: |executable|::Outcome = |executable|::finish_staged_application(
                 staged,
                 slot,
@@ -10984,6 +11043,7 @@ machine emit_native_source(
                         installed_policy,
                         directory,
                         slot,
+                        request,
                         bound_pool,
                         next_size
                     )
@@ -10992,7 +11052,19 @@ machine emit_native_source(
                     match product {
                         |executable|::Outcome::Ready { length, wit_length, entry_machine_id as _ } ->
                             match length > 0 && length <= mapped_output.capacity {
-                                true -> blocks? |output|::install_mapped_executable(directory, move mapped_output, length, wit_length, false),
+                                true -> {
+                                    let verdicts: |executable|::StageValidatorVerdicts = |executable|::stage_validator_verdicts(@$emission);
+                                    project.last_target_validator.recorded = true;
+                                    project.last_target_validator.verdicts = verdicts;
+                                    match validators_active && !target_validators_admit(validator_req, directory.target, verdicts) {
+                                        true -> {
+                                            project.last_target_validator.validator_rejected = true;
+                                            blocks? |output|::discard_mapped_executable(directory, move mapped_output);
+                                            false
+                                        },
+                                        false -> blocks? |output|::install_mapped_executable(directory, move mapped_output, length, wit_length, false)
+                                    }
+                                },
                                 false -> {
                                     blocks? |output|::discard_mapped_executable(directory, move mapped_output);
                                     failure("omega: invalid target output length")
@@ -11034,6 +11106,7 @@ machine emit_native_saved(
     artifact: @[u8],
     identity_slots: @mutable [|semantic|::IdentitySlot],
     batch: bool8,
+    request: |compile|::ProjectBuildRequest,
     size: u64
 ) -> bool8
     reaches |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory
@@ -11042,10 +11115,17 @@ machine emit_native_saved(
     crashes? Trap
     crashes? Abort
 {
+    let validators_active: bool8 = |compile|::validator_request_active(request);
+    let validator_req: |sv|::StageValidatorRequest = |validators|::request_from_build(request);
     let outcome: bool8 = match blocks? |output|::prepare_mapped_executable(directory, size) {
         |output|::MappedExecutableResult::Failed -> failure("omega: could not allocate native output storage"),
         |output|::MappedExecutableResult::Ready { output as owned } -> {
             mutable mapped_output: |output|::MappedExecutable = move owned;
+            emission.retain_stage_inputs = validators_active;
+            emission.stage_validator_mask = match validators_active {
+                true -> |validators|::effective_capture_mask(validator_req),
+                false -> |executable|::VALIDATOR_MASK_NONE
+            };
             let product: |executable|::Outcome = emit_saved_attempt(
                 project,
                 emission,
@@ -11058,13 +11138,25 @@ machine emit_native_saved(
             match next_size != 0 {
                 true -> {
                     blocks? |output|::discard_mapped_executable(directory, move mapped_output);
-                    blocks? emit_native_saved(project, emission, directory, artifact, identity_slots, batch, next_size)
+                    blocks? emit_native_saved(project, emission, directory, artifact, identity_slots, batch, request, next_size)
                 },
                 false ->
                     match product {
                         |executable|::Outcome::Ready { length, wit_length, entry_machine_id as _ } ->
                             match length > 0 && length <= mapped_output.capacity {
-                                true -> blocks? |output|::install_mapped_executable(directory, move mapped_output, length, wit_length, true),
+                                true -> {
+                                    let verdicts: |executable|::StageValidatorVerdicts = |executable|::stage_validator_verdicts(@$emission);
+                                    project.last_target_validator.recorded = true;
+                                    project.last_target_validator.verdicts = verdicts;
+                                    match validators_active && !target_validators_admit(validator_req, directory.target, verdicts) {
+                                        true -> {
+                                            project.last_target_validator.validator_rejected = true;
+                                            blocks? |output|::discard_mapped_executable(directory, move mapped_output);
+                                            false
+                                        },
+                                        false -> blocks? |output|::install_mapped_executable(directory, move mapped_output, length, wit_length, true)
+                                    }
+                                },
                                 false -> {
                                     blocks? |output|::discard_mapped_executable(directory, move mapped_output);
                                     failure("omega: invalid target output length")

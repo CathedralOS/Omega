@@ -81,6 +81,30 @@ public machine unavailable_retained_verdicts(
     }
 }
 
+public machine retained_verdicts_from_capture(
+    available: bool8,
+    object_binding_ok: bool8,
+    root_target_op_ok: bool8,
+    root_fixed_frame_ok: bool8,
+    root_fact_transport_ok: bool8
+) -> RetainedTargetVerdicts {
+    RetainedTargetVerdicts {
+        available: available,
+        root_target_op_ok: available && object_binding_ok && root_target_op_ok,
+        root_fixed_frame_ok: available && object_binding_ok && root_fixed_frame_ok,
+        root_fact_transport_ok: available && object_binding_ok && root_fact_transport_ok
+    }
+}
+
+public machine effective_capture_mask(
+    req: |sv|::StageValidatorRequest
+) -> u8 {
+    transition req.every {
+        true -> 7u8,
+        false -> req.named_mask & 7u8
+    }
+}
+
 public machine request_from_build(
     request: |compile|::ProjectBuildRequest
 ) -> |sv|::StageValidatorRequest {
@@ -1190,6 +1214,296 @@ public machine emit_validation_rows(
     emit_rows_step(rows, row_count, mode_reason_code, 0u64);
 }
 
+machine evaluate_native_batch_step(
+    req: |sv|::StageValidatorRequest,
+    target_profiles: @[u8],
+    retained_per_target: @[RetainedTargetVerdicts],
+    target_count: u64,
+    target_index: u64,
+    components: @[|sv|::ComponentProductCheck],
+    component_count: u64,
+    out_rows: @mutable [|sv|::StageValidationRow],
+    written: u64,
+    total_failed: u64,
+    has_unavail: bool8,
+    unavail_validator: u8,
+    unavail_target: u8,
+    unavail_reason: u8
+) -> BridgeOutcome
+    requires target_count <= target_profiles.length
+    requires target_count <= retained_per_target.length
+    requires target_index <= target_count
+    requires component_count <= components.length
+    requires written <= out_rows.length
+    terminates by target_count - target_index
+{
+    transition target_index == target_count {
+        true -> finalize_native_outcome(written, total_failed, has_unavail, unavail_validator, unavail_target, unavail_reason),
+        false ->
+            evaluate_one_batch_native_target(
+                req,
+                target_profiles,
+                retained_per_target,
+                target_count,
+                target_index,
+                components,
+                component_count,
+                out_rows,
+                written,
+                total_failed,
+                has_unavail,
+                unavail_validator,
+                unavail_target,
+                unavail_reason
+            )
+    }
+
+    machine evaluate_one_batch_native_target(
+        req: |sv|::StageValidatorRequest,
+        target_profiles: @[u8],
+        retained_per_target: @[RetainedTargetVerdicts],
+        target_count: u64,
+        target_index: u64,
+        components: @[|sv|::ComponentProductCheck],
+        component_count: u64,
+        out_rows: @mutable [|sv|::StageValidationRow],
+        written: u64,
+        total_failed: u64,
+        has_unavail: bool8,
+        unavail_validator: u8,
+        unavail_target: u8,
+        unavail_reason: u8
+    ) -> BridgeOutcome
+        requires target_count <= target_profiles.length
+        requires target_count <= retained_per_target.length
+        requires target_index < target_count
+        requires component_count <= components.length
+        requires written <= out_rows.length
+        terminates by target_count - target_index
+    {
+        let target_profile: u8 = target_profiles[target_index];
+        let retained: RetainedTargetVerdicts = retained_per_target[target_index];
+        let artifact_kind: u8 = artifact_kind_for_profile(target_profile);
+        let needs_retained: bool8 = artifact_kind == |sv|::ARTIFACT_DIRECT || artifact_kind == |sv|::ARTIFACT_DYNAMIC_ELF || (artifact_kind == |sv|::ARTIFACT_RISCV64
+            && (req.every || |sv|::request_has_named(req, |sv|::VALIDATOR_TARGET_OPERATION_CORRESPONDENCE)));
+        transition {
+            artifact_kind > |sv|::ARTIFACT_RISCV64 -> invalid_outcome(),
+            needs_retained && !retained.available ->
+                record_missing_batch_retained_target(
+                    req,
+                    target_profiles,
+                    retained_per_target,
+                    target_count,
+                    target_index,
+                    target_profile,
+                    artifact_kind,
+                    components,
+                    component_count,
+                    out_rows,
+                    written,
+                    total_failed,
+                    has_unavail,
+                    unavail_validator,
+                    unavail_target,
+                    unavail_reason
+                ),
+            _ ->
+                check_one_batch_native_target(
+                    req,
+                    target_profiles,
+                    retained_per_target,
+                    target_count,
+                    target_index,
+                    target_profile,
+                    artifact_kind,
+                    retained,
+                    components,
+                    component_count,
+                    out_rows,
+                    written,
+                    total_failed,
+                    has_unavail,
+                    unavail_validator,
+                    unavail_target,
+                    unavail_reason
+                )
+        }
+    }
+
+    machine record_missing_batch_retained_target(
+        req: |sv|::StageValidatorRequest,
+        target_profiles: @[u8],
+        retained_per_target: @[RetainedTargetVerdicts],
+        target_count: u64,
+        target_index: u64,
+        target_profile: u8,
+        artifact_kind: u8,
+        components: @[|sv|::ComponentProductCheck],
+        component_count: u64,
+        out_rows: @mutable [|sv|::StageValidationRow],
+        written: u64,
+        total_failed: u64,
+        has_unavail: bool8,
+        unavail_validator: u8,
+        unavail_target: u8,
+        unavail_reason: u8
+    ) -> BridgeOutcome
+        requires target_count <= target_profiles.length
+        requires target_count <= retained_per_target.length
+        requires target_index < target_count
+        requires component_count <= components.length
+        requires written <= out_rows.length
+        terminates by target_count - target_index
+    {
+        let needed: |sv|::ValidatorLookup = match artifact_kind == |sv|::ARTIFACT_RISCV64 {
+            true -> |sv|::ValidatorLookup {
+                    found: true,
+                    validator: |sv|::VALIDATOR_TARGET_OPERATION_CORRESPONDENCE
+                },
+            false -> first_requested_validator(req)
+        };
+        let next_has_unavail: bool8 = has_unavail || needed.found;
+        let next_validator: u8 = match !has_unavail && needed.found {
+            true -> needed.validator,
+            false -> unavail_validator
+        };
+        let next_target: u8 = match !has_unavail && needed.found {
+            true -> target_profile,
+            false -> unavail_target
+        };
+        let next_reason: u8 = match !has_unavail && needed.found {
+            true -> UNAVAIL_REASON_RETAINED_MISSING,
+            false -> unavail_reason
+        };
+        evaluate_native_batch_step(
+            req,
+            target_profiles,
+            retained_per_target,
+            target_count,
+            target_index + 1u64,
+            components,
+            component_count,
+            out_rows,
+            written,
+            total_failed,
+            next_has_unavail,
+            next_validator,
+            next_target,
+            next_reason
+        )
+    }
+
+    machine check_one_batch_native_target(
+        req: |sv|::StageValidatorRequest,
+        target_profiles: @[u8],
+        retained_per_target: @[RetainedTargetVerdicts],
+        target_count: u64,
+        target_index: u64,
+        target_profile: u8,
+        artifact_kind: u8,
+        retained: RetainedTargetVerdicts,
+        components: @[|sv|::ComponentProductCheck],
+        component_count: u64,
+        out_rows: @mutable [|sv|::StageValidationRow],
+        written: u64,
+        total_failed: u64,
+        has_unavail: bool8,
+        unavail_validator: u8,
+        unavail_target: u8,
+        unavail_reason: u8
+    ) -> BridgeOutcome
+        requires target_count <= target_profiles.length
+        requires target_count <= retained_per_target.length
+        requires target_index < target_count
+        requires component_count <= components.length
+        requires written <= out_rows.length
+        terminates by target_count - target_index
+    {
+        let checked: |sv|::CheckRequestOutcome = |sv|::check_request(
+            req,
+            target_profile as u64,
+            artifact_kind,
+            retained.root_target_op_ok,
+            retained.root_fixed_frame_ok,
+            retained.root_fact_transport_ok,
+            components,
+            component_count,
+            @mutable out_rows[written..]
+        );
+        let is_unavail: bool8 = checked.status == |sv|::ERR_UNAVAILABLE;
+        let next_has_unavail: bool8 = has_unavail || is_unavail;
+        let next_validator: u8 = match !has_unavail && is_unavail {
+            true -> checked.unavailable_validator,
+            false -> unavail_validator
+        };
+        let next_target: u8 = match !has_unavail && is_unavail {
+            true -> target_profile,
+            false -> unavail_target
+        };
+        let next_reason: u8 = match !has_unavail && is_unavail {
+            true -> reason_for_artifact_kind(artifact_kind),
+            false -> unavail_reason
+        };
+        transition {
+            checked.status == |sv|::ERR_CAPACITY || checked.row_count > out_rows.length - written || checked.failed_count > U64_LIMIT - total_failed ->
+                capacity_outcome(written, total_failed),
+            checked.status == |sv|::ERR_UNKNOWN_VALIDATOR || checked.status == |sv|::ERR_INVALID_ARTIFACT -> invalid_outcome(),
+            _ ->
+                evaluate_native_batch_step(
+                    req,
+                    target_profiles,
+                    retained_per_target,
+                    target_count,
+                    target_index + 1u64,
+                    components,
+                    component_count,
+                    out_rows,
+                    written + checked.row_count,
+                    total_failed + checked.failed_count,
+                    next_has_unavail,
+                    next_validator,
+                    next_target,
+                    next_reason
+                )
+        }
+    }
+}
+
+public machine evaluate_native_targets_batch(
+    req: |sv|::StageValidatorRequest,
+    target_profiles: @[u8],
+    retained_per_target: @[RetainedTargetVerdicts],
+    target_count: u64,
+    components: @[|sv|::ComponentProductCheck],
+    component_count: u64,
+    out_rows: @mutable [|sv|::StageValidationRow]
+) -> BridgeOutcome
+    requires target_count <= target_profiles.length
+    requires target_count <= retained_per_target.length
+    requires component_count <= components.length
+{
+    transition (req.named_mask & 248u8) != 0u8 {
+        true -> invalid_outcome(),
+        false ->
+            evaluate_native_batch_step(
+                req,
+                target_profiles,
+                retained_per_target,
+                target_count,
+                0u64,
+                components,
+                component_count,
+                out_rows,
+                0u64,
+                0u64,
+                false,
+                |sv|::VALIDATOR_INVALID,
+                |profile|::PROFILE_NONE,
+                UNAVAIL_REASON_STAGES_NOT_PRODUCED
+            )
+    }
+}
+
 // Validate the complete requested set before consuming the Build's inputs.
 public machine evaluate_build(
     req: |sv|::StageValidatorRequest,
@@ -1206,6 +1520,32 @@ public machine evaluate_build(
         _ -> {
             let components: [|sv|::ComponentProductCheck; 0] = [];
             evaluate_native_targets(req, profiles, count, unavailable_retained_verdicts(), @components[..], 0u64, rows)
+        }
+    };
+    transition evaluated.row_count <= rows.length {
+        true -> evaluated,
+        false -> capacity_outcome(0u64, 0u64)
+    }
+}
+
+// Evaluate post-build verdicts per target once native compilation or mode
+// classification has produced real retained stage-validator results.
+public machine evaluate_build_with_verdicts(
+    req: |sv|::StageValidatorRequest,
+    profiles: @[u8],
+    retained_per_target: @[RetainedTargetVerdicts],
+    count: u64,
+    mode: u8,
+    rows: @mutable [|sv|::StageValidationRow]
+) -> BridgeOutcome
+    ensures result.row_count <= rows.length
+{
+    let evaluated: BridgeOutcome = match {
+        count > profiles.length || count > retained_per_target.length -> invalid_outcome(),
+        mode != MODE_REASON_NONE -> evaluate_non_native(req, profiles, count, mode, rows),
+        _ -> {
+            let components: [|sv|::ComponentProductCheck; 0] = [];
+            evaluate_native_targets_batch(req, profiles, retained_per_target, count, @components[..], 0u64, rows)
         }
     };
     transition evaluated.row_count <= rows.length {

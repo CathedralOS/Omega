@@ -655,3 +655,196 @@ public machine test_resolve_validator_targets_emit_psi_and_host_twins()
         @mutable profiles
     ) == 0u64);
 }
+
+public machine test_post_build_per_target_verdicts_and_twins()
+    satisfies CompileValidatorsTests::run
+    crashes? Trap
+{
+    mutable rows: [|sv|::StageValidationRow; 12];
+    let every_only: |sv|::StageValidatorRequest = |sv|::StageValidatorRequest { named_mask: 0u8, every: true };
+    let named_op: |sv|::StageValidatorRequest = |sv|::StageValidatorRequest { named_mask: 1u8, every: false };
+    let named_fixed: |sv|::StageValidatorRequest = |sv|::StageValidatorRequest { named_mask: 2u8, every: false };
+    let named_fact: |sv|::StageValidatorRequest = |sv|::StageValidatorRequest { named_mask: 4u8, every: false };
+
+    // 1. Capture mask and fail-closed retained verdict conversion.
+    require_true(|validators|::effective_capture_mask(every_only) == 7u8);
+    require_true(|validators|::effective_capture_mask(named_op) == 1u8);
+    require_true(|validators|::effective_capture_mask(named_fixed) == 2u8);
+    require_true(|validators|::effective_capture_mask(named_fact) == 4u8);
+
+    let unavail_from_capture: |validators|::RetainedTargetVerdicts = |validators|::retained_verdicts_from_capture(false, true, true, true, true);
+    require_true(!unavail_from_capture.available && !unavail_from_capture.root_target_op_ok && !unavail_from_capture.root_fixed_frame_ok && !unavail_from_capture.root_fact_transport_ok);
+
+    let bad_binding: |validators|::RetainedTargetVerdicts = |validators|::retained_verdicts_from_capture(true, false, true, true, true);
+    require_true(bad_binding.available && !bad_binding.root_target_op_ok && !bad_binding.root_fixed_frame_ok && !bad_binding.root_fact_transport_ok);
+
+    let all_pass: |validators|::RetainedTargetVerdicts = |validators|::retained_verdicts_from_capture(true, true, true, true, true);
+    require_true(all_pass.available && all_pass.root_target_op_ok && all_pass.root_fixed_frame_ok && all_pass.root_fact_transport_ok);
+
+    let rv_pass: |validators|::RetainedTargetVerdicts = |validators|::retained_verdicts_from_capture(true, true, true, false, false);
+    let fail_op: |validators|::RetainedTargetVerdicts = |validators|::retained_verdicts_from_capture(true, true, false, true, true);
+    let fail_frame: |validators|::RetainedTargetVerdicts = |validators|::retained_verdicts_from_capture(true, true, true, false, true);
+    let fail_fact: |validators|::RetainedTargetVerdicts = |validators|::retained_verdicts_from_capture(true, true, true, true, false);
+    let unavail: |validators|::RetainedTargetVerdicts = |validators|::unavailable_retained_verdicts();
+
+    // 2. Positive twin: hosted native targets (linux_x86_64, windows_x86_64, macos_arm64) pass with --validator and --every-validator.
+    let hosted_targets: [u8; 3] = [
+        |profile|::PROFILE_LINUX_X64,
+        |profile|::PROFILE_WINDOWS_X64,
+        |profile|::PROFILE_MACOS_ARM64
+    ];
+    let hosted_verdicts: [|validators|::RetainedTargetVerdicts; 3] = [all_pass, all_pass, all_pass];
+    let hosted_named_ok: |validators|::BridgeOutcome = |validators|::evaluate_build_with_verdicts(
+        named_op,
+        @hosted_targets[..],
+        @hosted_verdicts[..],
+        3u64,
+        |validators|::MODE_REASON_NONE,
+        @mutable rows[..]
+    );
+    require_true(hosted_named_ok.status == |validators|::BRIDGE_OK && hosted_named_ok.row_count == 3u64);
+    let hosted_every_ok: |validators|::BridgeOutcome = |validators|::evaluate_build_with_verdicts(
+        every_only,
+        @hosted_targets[..],
+        @hosted_verdicts[..],
+        3u64,
+        |validators|::MODE_REASON_NONE,
+        @mutable rows[..]
+    );
+    require_true(hosted_every_ok.status == |validators|::BRIDGE_OK && hosted_every_ok.row_count == 9u64);
+
+    // 3. Positive twin: linux_riscv64 passes with --validator TargetOperationCorrespondence and --every-validator.
+    let rv_targets: [u8; 1] = [|profile|::PROFILE_LINUX_RISCV64];
+    let rv_verdicts: [|validators|::RetainedTargetVerdicts; 1] = [rv_pass];
+    let rv_op_ok: |validators|::BridgeOutcome = |validators|::evaluate_build_with_verdicts(
+        named_op,
+        @rv_targets[..],
+        @rv_verdicts[..],
+        1u64,
+        |validators|::MODE_REASON_NONE,
+        @mutable rows[..]
+    );
+    require_true(rv_op_ok.status == |validators|::BRIDGE_OK && rv_op_ok.row_count == 1u64 && rows[0].result == |sv|::RESULT_PASSED);
+    let rv_every_ok: |validators|::BridgeOutcome = |validators|::evaluate_build_with_verdicts(
+        every_only,
+        @rv_targets[..],
+        @rv_verdicts[..],
+        1u64,
+        |validators|::MODE_REASON_NONE,
+        @mutable rows[..]
+    );
+    require_true(rv_every_ok.status == |validators|::BRIDGE_OK && rv_every_ok.row_count == 3u64 && rows[0].result == |sv|::RESULT_PASSED && rows[1].result == |sv|::RESULT_INAPPLICABLE
+        && rows[2].result == |sv|::RESULT_INAPPLICABLE);
+
+    // 4. Positive twin: heterogeneous batch (linux_x86_64 + linux_riscv64 + wasm32_wasi) with per-target verdicts passes --every-validator.
+    let hetero_targets: [u8; 3] = [
+        |profile|::PROFILE_LINUX_X64,
+        |profile|::PROFILE_LINUX_RISCV64,
+        |profile|::PROFILE_WASM32_WASI
+    ];
+    let hetero_verdicts: [|validators|::RetainedTargetVerdicts; 3] = [all_pass, rv_pass, unavail];
+    let hetero_ok: |validators|::BridgeOutcome = |validators|::evaluate_build_with_verdicts(
+        every_only,
+        @hetero_targets[..],
+        @hetero_verdicts[..],
+        3u64,
+        |validators|::MODE_REASON_NONE,
+        @mutable rows[..]
+    );
+    require_true(hetero_ok.status == |validators|::BRIDGE_OK && hetero_ok.row_count == 9u64);
+
+    // 5. Negative twin 1: failed validator verdicts (op, frame, fact) -> BRIDGE_ERR_FAILED.
+    let one_x64: [u8; 1] = [|profile|::PROFILE_LINUX_X64];
+    let v_fail_op: [|validators|::RetainedTargetVerdicts; 1] = [fail_op];
+    let res_fail_op: |validators|::BridgeOutcome = |validators|::evaluate_build_with_verdicts(
+        named_op,
+        @one_x64[..],
+        @v_fail_op[..],
+        1u64,
+        |validators|::MODE_REASON_NONE,
+        @mutable rows[..]
+    );
+    require_true(res_fail_op.status == |validators|::BRIDGE_ERR_FAILED && res_fail_op.failed_count == 1u64);
+
+    let v_fail_frame: [|validators|::RetainedTargetVerdicts; 1] = [fail_frame];
+    let res_fail_frame: |validators|::BridgeOutcome = |validators|::evaluate_build_with_verdicts(
+        named_fixed,
+        @one_x64[..],
+        @v_fail_frame[..],
+        1u64,
+        |validators|::MODE_REASON_NONE,
+        @mutable rows[..]
+    );
+    require_true(res_fail_frame.status == |validators|::BRIDGE_ERR_FAILED && res_fail_frame.failed_count == 1u64);
+
+    let v_fail_fact: [|validators|::RetainedTargetVerdicts; 1] = [fail_fact];
+    let res_fail_fact: |validators|::BridgeOutcome = |validators|::evaluate_build_with_verdicts(
+        named_fact,
+        @one_x64[..],
+        @v_fail_fact[..],
+        1u64,
+        |validators|::MODE_REASON_NONE,
+        @mutable rows[..]
+    );
+    require_true(res_fail_fact.status == |validators|::BRIDGE_ERR_FAILED && res_fail_fact.failed_count == 1u64);
+
+    // 6. Negative twin 2: explicit --validator FixedFrameCorrespondence on linux_riscv64,
+    //    or explicit --validator on wasm32_wasi / alpha_bootstrap / package / artifact_only -> BRIDGE_ERR_UNAVAILABLE.
+    let rv_fixed_err: |validators|::BridgeOutcome = |validators|::evaluate_build_with_verdicts(
+        named_fixed,
+        @rv_targets[..],
+        @rv_verdicts[..],
+        1u64,
+        |validators|::MODE_REASON_NONE,
+        @mutable rows[..]
+    );
+    require_true(rv_fixed_err.status == |validators|::BRIDGE_ERR_UNAVAILABLE && rv_fixed_err.unavailable_reason_code == |validators|::UNAVAIL_REASON_RISCV_NO_OBJECT);
+
+    let alpha_target: [u8; 1] = [|profile|::PROFILE_ALPHA_BOOTSTRAP];
+    let alpha_verdicts: [|validators|::RetainedTargetVerdicts; 1] = [unavail];
+    let alpha_err: |validators|::BridgeOutcome = |validators|::evaluate_build_with_verdicts(
+        named_op,
+        @alpha_target[..],
+        @alpha_verdicts[..],
+        1u64,
+        |validators|::MODE_REASON_NONE,
+        @mutable rows[..]
+    );
+    require_true(alpha_err.status == |validators|::BRIDGE_ERR_UNAVAILABLE && alpha_err.unavailable_reason_code == |validators|::UNAVAIL_REASON_ALPHA);
+
+    let pkg_mode: u8 = |validators|::mode_reason_for_build(|compile|::ProjectBuildModeKind::Build, false, true);
+    let pkg_err: |validators|::BridgeOutcome = |validators|::evaluate_build_with_verdicts(
+        named_op,
+        @one_x64[..],
+        @hosted_verdicts[..1u64],
+        1u64,
+        pkg_mode,
+        @mutable rows[..]
+    );
+    require_true(pkg_err.status == |validators|::BRIDGE_ERR_UNAVAILABLE && pkg_err.unavailable_reason_code == |validators|::UNAVAIL_REASON_STAGES_NOT_PRODUCED);
+
+    let artifact_only_mode: u8 = |validators|::mode_reason_for_build(|compile|::ProjectBuildModeKind::Build, true, false);
+    let artifact_only_err: |validators|::BridgeOutcome = |validators|::evaluate_build_with_verdicts(
+        named_op,
+        @one_x64[..],
+        @hosted_verdicts[..1u64],
+        1u64,
+        artifact_only_mode,
+        @mutable rows[..]
+    );
+    require_true(artifact_only_err.status == |validators|::BRIDGE_ERR_UNAVAILABLE && artifact_only_err.unavailable_reason_code == |validators|::UNAVAIL_REASON_STAGES_NOT_PRODUCED);
+
+    // 7. Negative twin 3: mixed batch with one Unavailable target (wasm32_wasi) and one Failed target (linux_x86_64)
+    //    always reports BRIDGE_ERR_FAILED (Failed outranks Unavailable).
+    let mixed_targets: [u8; 2] = [|profile|::PROFILE_WASM32_WASI, |profile|::PROFILE_LINUX_X64];
+    let mixed_verdicts: [|validators|::RetainedTargetVerdicts; 2] = [unavail, fail_frame];
+    let mixed_prec: |validators|::BridgeOutcome = |validators|::evaluate_build_with_verdicts(
+        named_fixed,
+        @mixed_targets[..],
+        @mixed_verdicts[..],
+        2u64,
+        |validators|::MODE_REASON_NONE,
+        @mutable rows[..]
+    );
+    require_true(mixed_prec.status == |validators|::BRIDGE_ERR_FAILED && mixed_prec.failed_count == 1u64);
+}

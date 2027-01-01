@@ -47,11 +47,22 @@ public data SharedPsi {
     disagree: bool8;
 }
 
+public data StageValidatorVerdicts [copy] {
+    available: bool8;
+    object_binding_ok: bool8;
+    root_target_op_ok: bool8;
+    root_fixed_frame_ok: bool8;
+    root_fact_transport_ok: bool8;
+}
+public const VALIDATOR_MASK_NONE: u8 = |native|::VALIDATOR_MASK_NONE;
+public const VALIDATOR_MASK_ALL: u8 = |native|::VALIDATOR_MASK_ALL;
+
 public data WorkspaceStorage {
     policy_sources: |entry_candidates|::InstalledSources;
     verification: |verify|::VerificationState;
     backend_workspace: |native|::Workspace;
     wasm_workspace: |native|::WasmWorkspace;
+    stage_validator_verdicts: |native|::StageValidatorVerdicts;
 }
 
 public data ProofCertificates [copy] {
@@ -68,6 +79,8 @@ public data Workspace [linear]
     optimizations: |native|::OptimizationSelections;
     certificates: ProofCertificates;
     sealed: |canonical|::CanonicalPublishResult;
+    retain_stage_inputs: bool8;
+    stage_validator_mask: u8;
 }
 
 public data WorkspaceCreateOutcome {
@@ -101,7 +114,9 @@ public machine workspace_create(
                                     publication: move pub_ws,
                                     optimizations: |native|::OptimizationSelections { .. },
                                     certificates: ProofCertificates::MissingIdentity,
-                                    sealed: |canonical|::CanonicalPublishResult { .. }
+                                    sealed: |canonical|::CanonicalPublishResult { .. },
+                                    retain_stage_inputs: false,
+                                    stage_validator_mask: |native|::VALIDATOR_MASK_NONE
                                 }
                             }
                     }
@@ -109,6 +124,20 @@ public machine workspace_create(
         }
     };
     outcome
+}
+
+public machine stage_validator_verdicts(
+    workspace: @Workspace
+) -> StageValidatorVerdicts {
+    let storage_slice: @[WorkspaceStorage] = |vm_pages|::as_slice::<WorkspaceStorage>(@workspace.storage);
+    let raw: |native|::StageValidatorVerdicts = storage_slice[0].stage_validator_verdicts;
+    StageValidatorVerdicts {
+        available: raw.available,
+        object_binding_ok: raw.object_binding_ok,
+        root_target_op_ok: raw.root_target_op_ok,
+        root_fixed_frame_ok: raw.root_fixed_frame_ok,
+        root_fact_transport_ok: raw.root_fact_transport_ok
+    }
 }
 
 public machine workspace_release(
@@ -1413,6 +1442,8 @@ machine decode_and_emit_with_storage(
     imports: @|native|::ExternalImports,
     target: u8,
     optimizations: |native|::OptimizationSelections,
+    retain_stage_inputs: bool8,
+    validator_mask: u8,
     identity_slots: @mutable [|prefix|::IdentitySlot],
     vbufs: @mutable VerifiedBlockBuffers,
     ibufs: @mutable AppInspectionBuffers,
@@ -1423,6 +1454,7 @@ machine decode_and_emit_with_storage(
 ) -> Outcome
     reaches |virtual_memory|::OsPageMemory
 {
+    storage.stage_validator_verdicts = |native|::StageValidatorVerdicts { .. };
     let selected_outcome: Outcome = match admit_for_emit_with_grow(
             artifact,
             origin,
@@ -1438,31 +1470,63 @@ machine decode_and_emit_with_storage(
         Admission::Refused { outcome } -> outcome,
         Admission::RetryCapacity { outcome } -> outcome,
         Admission::Ready { entry, fingerprint } -> {
-            let emitted: |native|::Emission = |native|::compile_program(
-                imports,
-                target,
-                optimizations,
-                @mutable storage.verification.inspection.summary,
-                |dynamic_buffer|::as_slice::<|retained|::Place>(@ibufs.retained.rl_places),
-                |dynamic_buffer|::as_slice::<|retained|::Field>(@ibufs.retained.rl_fields),
-                |dynamic_buffer|::as_slice::<u64>(@ibufs.retained.rl_keys),
-                |dynamic_buffer|::as_slice::<|retained|::DomainRow>(@ibufs.retained.rl_domains),
-                |dynamic_buffer|::as_slice::<|conditions|::Comparison>(@ibufs.retained.rl_clauses),
-                |dynamic_buffer|::as_slice::<|scalar_inspection|::MachineSummary>(@vbufs.machines),
-                |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable sbufs.parameters),
-                |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarOperation>(@mutable sbufs.operations),
-                |dynamic_buffer|::as_mut_slice::<u64>(@mutable sbufs.arguments),
-                |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarBlock>(@mutable vbufs.block_rows),
-                |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable vbufs.block_parameters),
-                |dynamic_buffer|::as_slice::<u8>(@vbufs.block_literals),
-                |dynamic_buffer|::as_slice::<|inputs|::Input>(@vbufs.record_rows),
-                |dynamic_buffer|::as_slice::<[u64; 4]>(@vbufs.proof_rows),
-                |dynamic_buffer|::as_mut_slice::<|scalar_body|::RuntimeIndex>(@mutable vbufs.runtime_index_rows),
-                |dynamic_buffer|::as_slice::<|inputs|::RecordResult>(@vbufs.record_result_rows),
-                @mutable storage.backend_workspace,
-                @mutable storage.wasm_workspace,
-                image
-            );
+            let emitted: |native|::Emission = match retain_stage_inputs && validator_mask != |native|::VALIDATOR_MASK_NONE {
+                true ->
+                    |native|::compile_program_with_stage_validators(
+                        imports,
+                        target,
+                        optimizations,
+                        @mutable storage.verification.inspection.summary,
+                        |dynamic_buffer|::as_slice::<|retained|::Place>(@ibufs.retained.rl_places),
+                        |dynamic_buffer|::as_slice::<|retained|::Field>(@ibufs.retained.rl_fields),
+                        |dynamic_buffer|::as_slice::<u64>(@ibufs.retained.rl_keys),
+                        |dynamic_buffer|::as_slice::<|retained|::DomainRow>(@ibufs.retained.rl_domains),
+                        |dynamic_buffer|::as_slice::<|conditions|::Comparison>(@ibufs.retained.rl_clauses),
+                        |dynamic_buffer|::as_slice::<|scalar_inspection|::MachineSummary>(@vbufs.machines),
+                        |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable sbufs.parameters),
+                        |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarOperation>(@mutable sbufs.operations),
+                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable sbufs.arguments),
+                        |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarBlock>(@mutable vbufs.block_rows),
+                        |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable vbufs.block_parameters),
+                        |dynamic_buffer|::as_slice::<u8>(@vbufs.block_literals),
+                        |dynamic_buffer|::as_slice::<|inputs|::Input>(@vbufs.record_rows),
+                        |dynamic_buffer|::as_slice::<[u64; 4]>(@vbufs.proof_rows),
+                        |dynamic_buffer|::as_mut_slice::<|scalar_body|::RuntimeIndex>(@mutable vbufs.runtime_index_rows),
+                        |dynamic_buffer|::as_slice::<|inputs|::RecordResult>(@vbufs.record_result_rows),
+                        @mutable storage.backend_workspace,
+                        @mutable storage.wasm_workspace,
+                        image,
+                        true,
+                        validator_mask
+                    ),
+                false ->
+                    |native|::compile_program(
+                        imports,
+                        target,
+                        optimizations,
+                        @mutable storage.verification.inspection.summary,
+                        |dynamic_buffer|::as_slice::<|retained|::Place>(@ibufs.retained.rl_places),
+                        |dynamic_buffer|::as_slice::<|retained|::Field>(@ibufs.retained.rl_fields),
+                        |dynamic_buffer|::as_slice::<u64>(@ibufs.retained.rl_keys),
+                        |dynamic_buffer|::as_slice::<|retained|::DomainRow>(@ibufs.retained.rl_domains),
+                        |dynamic_buffer|::as_slice::<|conditions|::Comparison>(@ibufs.retained.rl_clauses),
+                        |dynamic_buffer|::as_slice::<|scalar_inspection|::MachineSummary>(@vbufs.machines),
+                        |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable sbufs.parameters),
+                        |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarOperation>(@mutable sbufs.operations),
+                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable sbufs.arguments),
+                        |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarBlock>(@mutable vbufs.block_rows),
+                        |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable vbufs.block_parameters),
+                        |dynamic_buffer|::as_slice::<u8>(@vbufs.block_literals),
+                        |dynamic_buffer|::as_slice::<|inputs|::Input>(@vbufs.record_rows),
+                        |dynamic_buffer|::as_slice::<[u64; 4]>(@vbufs.proof_rows),
+                        |dynamic_buffer|::as_mut_slice::<|scalar_body|::RuntimeIndex>(@mutable vbufs.runtime_index_rows),
+                        |dynamic_buffer|::as_slice::<|inputs|::RecordResult>(@vbufs.record_result_rows),
+                        @mutable storage.backend_workspace,
+                        @mutable storage.wasm_workspace,
+                        image
+                    )
+            };
+            storage.stage_validator_verdicts = emitted.stage_validators;
             native_outcome(emitted, target, entry, fingerprint, image.length)
         }
     };
@@ -1485,8 +1549,25 @@ machine decode_and_emit_with_grow(
 ) -> Outcome
     reaches |virtual_memory|::OsPageMemory
 {
+    let retain_stage_inputs: bool8 = workspace.retain_stage_inputs;
+    let validator_mask: u8 = workspace.stage_validator_mask;
     let ws_emit: @mutable [WorkspaceStorage] = |vm_pages|::as_mut_slice::<WorkspaceStorage>(@mutable workspace.storage);
-    decode_and_emit_with_storage(artifact, origin, imports, target, optimizations, identity_slots, vbufs, ibufs, sbufs, @mutable ws_emit[0], image, rows)
+    decode_and_emit_with_storage(
+        artifact,
+        origin,
+        imports,
+        target,
+        optimizations,
+        retain_stage_inputs,
+        validator_mask,
+        identity_slots,
+        vbufs,
+        ibufs,
+        sbufs,
+        @mutable ws_emit[0],
+        image,
+        rows
+    )
 }
 
 machine emit_with_slots_with_ibufs(
