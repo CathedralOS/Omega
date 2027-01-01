@@ -1,0 +1,12 @@
+public data Span [copy] {
+    count: u64;
+}
+
+public data Packet [copy] {
+    span: Span;
+}
+
+public machine packet(
+) -> Packet {
+    Packet { span: Span { count: 17u64 } }
+}

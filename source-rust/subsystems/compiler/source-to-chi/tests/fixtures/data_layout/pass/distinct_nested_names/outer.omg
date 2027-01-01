@@ -1,0 +1,16 @@
+use inner.omg;
+
+data Span [copy] {
+    packet: |inner|::Packet;
+}
+
+machine length(
+    span: Span
+) -> u64 {
+    span.packet.span.count
+}
+
+public machine measure(
+) -> u64 {
+    length(Span { packet: |inner|::packet() })
+}

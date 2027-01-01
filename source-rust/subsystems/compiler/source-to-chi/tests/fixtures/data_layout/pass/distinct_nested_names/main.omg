@@ -1,0 +1,5 @@
+use outer.omg;
+
+public machine main() {
+    let _: u64 = |outer|::measure();
+}
