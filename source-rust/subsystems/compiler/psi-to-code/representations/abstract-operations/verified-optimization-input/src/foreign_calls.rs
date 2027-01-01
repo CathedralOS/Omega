@@ -110,6 +110,7 @@ impl super::VerifiedPsiOptimizationInput {
                         .declaration
                         .as_ref()
                         .map(|declaration| declaration.execution),
+                    settlement,
                 ),
             });
         }
@@ -342,36 +343,143 @@ impl super::VerifiedPsiOptimizationInput {
     }
 }
 
-fn inline_run_execution(execution: Option<terminal_psi::CheckedBoundaryExecution>) -> bool {
+fn inline_run_realization(realization: &target_vocabulary::BoundarySettlementRealization) -> bool {
+    use target_vocabulary::{BoundaryRealization, BoundarySettlementRealization};
+    match realization {
+        BoundarySettlementRealization::Builtin(realization) => match realization {
+            BoundaryRealization::CoreResident(_)
+            | BoundaryRealization::CoreResidentPinnedFieldMut { .. }
+            | BoundaryRealization::CoreEach(_)
+            | BoundaryRealization::AccessLifecycle { .. }
+            | BoundaryRealization::AccessorScalarAccess(_) => true,
+            BoundaryRealization::StaticInterrupt { .. }
+            | BoundaryRealization::ProgramImageRetainedSuffixStart
+            | BoundaryRealization::WasmIntrinsic
+            | BoundaryRealization::AlphaConsoleReadByte
+            | BoundaryRealization::AlphaConsoleWriteByte
+            | BoundaryRealization::MetadataOnlyPort(_)
+            | BoundaryRealization::DirectPortReadU8(_)
+            | BoundaryRealization::LinuxWriteLine(_)
+            | BoundaryRealization::HostedExitProcessI32(_)
+            | BoundaryRealization::HostedWriteByteI32(_)
+            | BoundaryRealization::ClaimCompletionOnly(_)
+            | BoundaryRealization::NearestIeeeFloatArithmetic(_) => false,
+        },
+        BoundarySettlementRealization::NormalizedForeignCall(_) => false,
+    }
+}
+
+fn inline_run_execution(
+    execution: Option<terminal_psi::CheckedBoundaryExecution>,
+    settlement: Option<&provider_admission::AdmittedBoundarySettlement>,
+) -> bool {
     use terminal_psi::CheckedBoundaryExecution;
-    matches!(
-        execution,
+    let from_execution = match execution {
         Some(
             CheckedBoundaryExecution::CoreResident(_)
-                | CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
-                | CheckedBoundaryExecution::CoreEach(_)
-        )
-    )
+            | CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
+            | CheckedBoundaryExecution::CoreEach(_)
+            | CheckedBoundaryExecution::AccessView,
+        ) => true,
+        None
+        | Some(
+            CheckedBoundaryExecution::Provider
+            | CheckedBoundaryExecution::NumericPrimitive
+            | CheckedBoundaryExecution::LayoutTargetFacts
+            | CheckedBoundaryExecution::OwnedActivation(_)
+            | CheckedBoundaryExecution::HostedPrimitive { .. }
+            | CheckedBoundaryExecution::StaticInterruptInstall
+            | CheckedBoundaryExecution::StaticInterruptContext
+            | CheckedBoundaryExecution::StaticInterruptBeginCompletion
+            | CheckedBoundaryExecution::StaticInterruptFinishCompletion
+            | CheckedBoundaryExecution::StaticInterruptArrivalFrame
+            | CheckedBoundaryExecution::AlphaConsoleReadByte
+            | CheckedBoundaryExecution::AlphaConsoleWriteByte,
+        ) => false,
+    };
+    let from_settlement = settlement.is_some_and(|row| {
+        matches!(
+            row.execution,
+            provider_admission::AdmittedBoundaryExecution::CompilerBuiltin(_)
+        ) && inline_run_realization(&row.realization)
+    });
+    from_execution || from_settlement
 }
 
 #[test]
 fn inline_run_classification_excludes_unresolved_and_provider_boundaries() {
     use language_core::sealed_intrinsics::{CoreEachOperation, CoreResidentOperation};
-    use terminal_psi::CheckedBoundaryExecution;
+    use semantic_vocabulary::{
+        BoundaryMachineId, IntegerSign, IntegerType, ScalarType, StructuralTypeId,
+    };
+    use target_vocabulary::{
+        AccessorScalarAccessRealization, BoundaryRealization, BoundarySettlementRealization,
+        HostedWriteByteI32Realization,
+    };
+    use terminal_psi::{
+        AccessorScalarBoundaryDemand, AccessorValue, CheckedBoundaryExecution, StructuralAccess,
+        TerminalAccessorKind, TerminalIdentityIndex,
+    };
 
-    assert!(inline_run_execution(Some(
-        CheckedBoundaryExecution::CoreResident(CoreResidentOperation::BorrowSliceMut)
-    )));
-    assert!(inline_run_execution(Some(
-        CheckedBoundaryExecution::CoreEach(CoreEachOperation::BorrowOne)
-    )));
-    assert!(!inline_run_execution(None));
-    assert!(!inline_run_execution(Some(
-        CheckedBoundaryExecution::Provider
-    )));
-    assert!(!inline_run_execution(Some(
-        CheckedBoundaryExecution::NumericPrimitive
-    )));
+    assert!(inline_run_execution(
+        Some(CheckedBoundaryExecution::CoreResident(
+            CoreResidentOperation::BorrowSliceMut
+        )),
+        None,
+    ));
+    assert!(inline_run_execution(
+        Some(CheckedBoundaryExecution::CoreEach(
+            CoreEachOperation::BorrowOne
+        )),
+        None,
+    ));
+    assert!(inline_run_execution(
+        Some(CheckedBoundaryExecution::AccessView),
+        None,
+    ));
+    assert!(!inline_run_execution(None, None));
+    assert!(!inline_run_execution(
+        Some(CheckedBoundaryExecution::Provider),
+        None,
+    ));
+    assert!(!inline_run_execution(
+        Some(CheckedBoundaryExecution::NumericPrimitive),
+        None,
+    ));
+
+    let boundary = BoundaryMachineId::new(1).expect("boundary id");
+    let accessor_realization = BoundarySettlementRealization::Builtin(
+        BoundaryRealization::AccessorScalarAccess(AccessorScalarAccessRealization {
+            contract: [1; 32],
+            demand: AccessorScalarBoundaryDemand {
+                boundary,
+                carrier: StructuralTypeId::new(1).expect("carrier id"),
+                schema: StructuralTypeId::new(2).expect("schema id"),
+                accessor: StructuralTypeId::new(3).expect("accessor id"),
+                view_field: TerminalIdentityIndex(0),
+                access_slot: 0,
+                placement_commitment: [2; 32],
+                operation: TerminalAccessorKind::Write,
+                access: StructuralAccess::MutableBorrow,
+                value: AccessorValue::Scalar(ScalarType::Integer(
+                    IntegerType::new(IntegerSign::Unsigned, 8).expect("u8"),
+                )),
+                byte_offset: 0,
+                transfer_width_bits: 8,
+                placement_byte_extent: 1,
+                observation: access_vocabulary::ObservationModel::External,
+            },
+        }),
+    );
+    assert!(inline_run_realization(&accessor_realization));
+    assert!(inline_run_realization(
+        &BoundarySettlementRealization::Builtin(BoundaryRealization::AccessLifecycle { boundary }),
+    ));
+    assert!(!inline_run_realization(
+        &BoundarySettlementRealization::Builtin(BoundaryRealization::HostedWriteByteI32(
+            HostedWriteByteI32Realization
+        )),
+    ));
 }
 
 fn direct_call_callee(kind: &OperationKind) -> Option<semantic_vocabulary::MachineId> {
