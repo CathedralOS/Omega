@@ -3418,3 +3418,99 @@ public machine test_wide_address_bound_strict_lt_implies_u64_max_twins()
     |splitting|::release_search_scratch(move scratch);
     |arena|::symbolic_arena_release(move storage);
 }
+
+// Positive + fail-closed negative twins for 3-term unsigned sum order projection
+// (`into_backing_plain` in `source/library/system/virtual_memory/pages.omg`):
+// - Positive: `embed(base) + embed(byte_length) <= 2^64 && embed(live_bytes) + embed(tail_length) == embed(byte_length)`
+//   (with unsigned `tail_length: u64`) proves `embed(base) + embed(live_bytes) <= 2^64`.
+// - Negative 1: signed `tail_length: i64` MUST refuse (may be negative, so `live_bytes` could exceed `byte_length`).
+// - Negative 2: missing sum equality MUST refuse.
+// - Negative 3: `embed(live_bytes) + embed(tail_length) == embed(byte_length) + 1` MUST refuse.
+public machine test_three_term_unsigned_sum_projects_nowrap_order_twins()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable scratch: |splitting|::SearchScratch = |splitting|::create_search_scratch();
+    let full_opts: |splitting|::SearchOptions = |splitting|::default_options();
+    let cases: [u64; 0] = [];
+    let none: [u32; 0] = [];
+
+    let u64_sc: u32 = |arena|::symbolic_arena_intern_scalar_type(
+        @mutable storage,
+        |arena|::ScalarTypeRow {
+            kind: |terms|::INTEGER,
+            int_carrier: |terms|::FIXED,
+            int_sign: |terms|::UNSIGNED,
+            int_bits: 64u16,
+            ..
+        }
+    );
+    let i64_sc: u32 = |arena|::symbolic_arena_intern_scalar_type(
+        @mutable storage,
+        |arena|::ScalarTypeRow {
+            kind: |terms|::INTEGER,
+            int_carrier: |terms|::FIXED,
+            int_sign: |terms|::SIGNED,
+            int_bits: 64u16,
+            ..
+        }
+    );
+    let addr_sc: u32 = |arena|::symbolic_arena_intern_scalar_type(
+        @mutable storage,
+        |arena|::ScalarTypeRow {
+            kind: |terms|::INTEGER,
+            int_carrier: |terms|::ADDRESS,
+            int_sign: |terms|::UNSIGNED,
+            int_bits: 64u16,
+            ..
+        }
+    );
+
+    let v_base: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 801u32, addr_sc);
+    let v_live: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 802u32, u64_sc);
+    let v_tail_u: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 803u32, u64_sc);
+    let v_tail_s: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 804u32, i64_sc);
+    let v_total: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 805u32, u64_sc);
+
+    let m_base: u32 = |arena|::symbolic_arena_intern_math_embed(@mutable storage, v_base);
+    let m_live: u32 = |arena|::symbolic_arena_intern_math_embed(@mutable storage, v_live);
+    let m_tail_u: u32 = |arena|::symbolic_arena_intern_math_embed(@mutable storage, v_tail_u);
+    let m_tail_s: u32 = |arena|::symbolic_arena_intern_math_embed(@mutable storage, v_tail_s);
+    let m_total: u32 = |arena|::symbolic_arena_intern_math_embed(@mutable storage, v_total);
+    let m_one: u32 = |arena|::symbolic_arena_intern_math_literal_inline(@mutable storage, 1u64, false);
+    let bound_limbs: [u64; 2] = [0u64, 1u64];
+    let m_bound: u32 = |arena|::symbolic_arena_intern_math_literal_wide(@mutable storage, false, @bound_limbs[..]);
+
+    let m_base_total: u32 = |arena|::symbolic_arena_intern_math_binary(@mutable storage, |kinds|::MATH_KIND_ADD, m_base, m_total);
+    let m_base_live: u32 = |arena|::symbolic_arena_intern_math_binary(@mutable storage, |kinds|::MATH_KIND_ADD, m_base, m_live);
+    let m_sum_u: u32 = |arena|::symbolic_arena_intern_math_binary(@mutable storage, |kinds|::MATH_KIND_ADD, m_live, m_tail_u);
+    let m_sum_s: u32 = |arena|::symbolic_arena_intern_math_binary(@mutable storage, |kinds|::MATH_KIND_ADD, m_live, m_tail_s);
+    let m_total_p1: u32 = |arena|::symbolic_arena_intern_math_binary(@mutable storage, |kinds|::MATH_KIND_ADD, m_total, m_one);
+
+    let p_nowrap_total: u32 = |arena|::symbolic_arena_intern_math_relation(@mutable storage, |arena|::PROP_NODE_MATH_LESS_OR_EQUAL, m_base_total, m_bound);
+    let p_sum_u: u32 = |arena|::symbolic_arena_intern_math_relation(@mutable storage, |arena|::PROP_NODE_MATH_EQUAL, m_sum_u, m_total);
+    let p_sum_s: u32 = |arena|::symbolic_arena_intern_math_relation(@mutable storage, |arena|::PROP_NODE_MATH_EQUAL, m_sum_s, m_total);
+    let p_sum_p1: u32 = |arena|::symbolic_arena_intern_math_relation(@mutable storage, |arena|::PROP_NODE_MATH_EQUAL, m_sum_u, m_total_p1);
+    let g_nowrap_live: u32 = |arena|::symbolic_arena_intern_math_relation(@mutable storage, |arena|::PROP_NODE_MATH_LESS_OR_EQUAL, m_base_live, m_bound);
+
+    // Positive: unsigned `tail_length: u64` projects `live_bytes <= byte_length` and proves `no_wrap(base, live_bytes)`.
+    let pre_ok: [u32; 2] = [p_nowrap_total, p_sum_u];
+    expect(|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @pre_ok[..], @none[..], g_nowrap_live, full_opts, @cases[..]).proved);
+
+    // Negative 1: signed `tail_length: i64` MUST refuse.
+    let pre_signed: [u32; 2] = [p_nowrap_total, p_sum_s];
+    expect(!|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @pre_signed[..], @none[..], g_nowrap_live, full_opts, @cases[..]).proved);
+
+    // Negative 2: missing sum equality MUST refuse.
+    let pre_missing: [u32; 1] = [p_nowrap_total];
+    expect(!|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @pre_missing[..], @none[..], g_nowrap_live, full_opts, @cases[..]).proved);
+
+    // Negative 3: off-by-one `live + tail == total + 1` MUST refuse.
+    let pre_p1: [u32; 2] = [p_nowrap_total, p_sum_p1];
+    expect(!|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @pre_p1[..], @none[..], g_nowrap_live, full_opts, @cases[..]).proved);
+
+    |splitting|::release_search_scratch(move scratch);
+    |arena|::symbolic_arena_release(move storage);
+}

@@ -2420,3 +2420,137 @@ public machine test_join_storage_asymmetric_and_mutable_alias_negative_twins()
         require_ok(!fp_ax.ok && fp_ax.status == |sj|::JOIN_ERR_UNPROVED_AUTHORED && fp_ax.failed_edge_id == expected_ax_edge);
     }
 }
+
+public machine test_joins_math_term_alias_equivalence_twins()
+    satisfies SymbolicJoinsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
+            mutable arena: |sa|::SymbolicPropArena = move arena_init;
+            match |sj|::join_plan_create() {
+                |sj|::JoinPlanCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move arena);
+                    crash Trap;
+                },
+                |sj|::JoinPlanCreateOutcome::Ok { plan as plan_init } -> {
+                    mutable plan: |sj|::JoinPlan = move plan_init;
+                    match |sj|::dominance_row_index_create() {
+                        |sj|::DominanceRowIndexCreateOutcome::Failed -> {
+                            |sj|::join_plan_release(move plan);
+                            |sa|::symbolic_arena_release(move arena);
+                            crash Trap;
+                        },
+                        |sj|::DominanceRowIndexCreateOutcome::Ok { index as dom_init } -> {
+                            mutable dom_index: |sj|::DominanceRowIndex = move dom_init;
+                            run_math_term_alias_equivalence_twins(@mutable arena, @mutable plan, @mutable dom_index);
+                            |sj|::dominance_row_index_release(move dom_index);
+                            |sj|::join_plan_release(move plan);
+                            |sa|::symbolic_arena_release(move arena);
+                        }
+                    }
+                }
+            }
+        }
+    };
+
+    machine run_math_term_alias_equivalence_twins(
+        arena: @mutable |sa|::SymbolicPropArena,
+        plan: @mutable |sj|::JoinPlan,
+        dom_index: @mutable |sj|::DominanceRowIndex
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let scalar_u64: u32 = |sa|::symbolic_arena_intern_scalar_type(
+            arena,
+            |sa|::ScalarTypeRow {
+                kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                float_format: |lp_val|::IEEE_FMT_NONE,
+                int_bits: 64u16,
+                callable_contract_id: 0u64
+            }
+        );
+        // Values: 1 = base, 2 = total, 3 = live_total (alias of total), 4 = other (unaliased)
+        let s_base: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 1u32, scalar_u64);
+        let s_total: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 2u32, scalar_u64);
+        let s_live_total: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 3u32, scalar_u64);
+        let s_other: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 4u32, scalar_u64);
+
+        let m_base: u32 = |sa|::symbolic_arena_intern_math_embed(arena, s_base);
+        let m_total: u32 = |sa|::symbolic_arena_intern_math_embed(arena, s_total);
+        let m_live_total: u32 = |sa|::symbolic_arena_intern_math_embed(arena, s_live_total);
+        let m_other: u32 = |sa|::symbolic_arena_intern_math_embed(arena, s_other);
+        let m_bound_100: u32 = |sa|::symbolic_arena_intern_math_literal_inline(arena, 100u64, false);
+        let m_bound_99: u32 = |sa|::symbolic_arena_intern_math_literal_inline(arena, 99u64, false);
+
+        let m_sum_live: u32 = |sa|::symbolic_arena_intern_math_binary(arena, |st|::MATH_KIND_ADD, m_base, m_live_total);
+        let m_sum_total: u32 = |sa|::symbolic_arena_intern_math_binary(arena, |st|::MATH_KIND_ADD, m_base, m_total);
+        let m_sum_other: u32 = |sa|::symbolic_arena_intern_math_binary(arena, |st|::MATH_KIND_ADD, m_base, m_other);
+
+        let p_alias: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, s_live_total, s_total);
+        let p_live_lt_100: u32 = |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_LESS_THAN, m_sum_live, m_bound_100);
+        let p_total_lt_100: u32 = |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_LESS_THAN, m_sum_total, m_bound_100);
+        let p_total_le_100: u32 = |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, m_sum_total, m_bound_100);
+        let p_total_lt_99: u32 = |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_LESS_THAN, m_sum_total, m_bound_99);
+        let p_other_lt_100: u32 = |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_LESS_THAN, m_sum_other, m_bound_100);
+        let p_live_eq_99: u32 = |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_EQUAL, m_sum_live, m_bound_99);
+        let p_total_eq_99_rev: u32 = |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_EQUAL, m_bound_99, m_sum_total);
+        let p_live_le_100: u32 = |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, m_sum_live, m_bound_100);
+        let truth_id: u32 = |sa|::symbolic_arena_intern_truth(arena);
+
+        // Diamond CFG (1-based block IDs): block 1 (idx 0, entry) -> block 2 (idx 1, arm 1) and block 3 (idx 2, arm 2) -> block 4 (idx 3, merge)
+        require_ok(|sj|::dominance_row_index_init(dom_index, 4u64));
+        require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 0u64, p_alias));
+        require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 1u64, p_live_lt_100));
+        require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 1u64, p_live_eq_99));
+        require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 2u64, p_live_le_100));
+
+        let idom: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+        let allowed_vals: [u32; 4] = [1u32, 2u32, 3u32, 4u32];
+        let empty_substs: [|sj|::ParamSubstitutionRow; 0] = [];
+        require_ok(|sj|::join_plan_add_block(plan, 4u32, false, |sa|::SYMBOLIC_NONE, @allowed_vals[..]));
+        require_ok(|sj|::join_plan_add_arrival(plan, 1u32, 2u32, 4u32, 1u32, @empty_substs[..]));
+        require_ok(|sj|::join_plan_add_arrival(plan, 2u32, 3u32, 4u32, 2u32, @empty_substs[..]));
+
+        // Positive 1: inferred join must preserve the math disjunction and survive fixed-point checking (not collapse to Truth).
+        require_ok(|sj|::join_plan_prepare_and_infer(arena, plan, @$dom_index, @idom[..], |sj|::DEFAULT_INFERRED_ATOM_BUDGET) == |sj|::JOIN_OK);
+        let fp_inf: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point(arena, plan, @$dom_index, @idom[..]);
+        require_ok(fp_inf.ok);
+        let inf_lk: |sj|::BlockPredicateLookup = |sj|::block_predicates_get(@plan.predicates, 4u32);
+        require_ok(inf_lk.found && inf_lk.row.predicate_prop_id != truth_id);
+
+        // Positive 2: authored `embed(base) + embed(total) <= 100` succeeds via `<` (arm 1) + `<=` (arm 2) under `live_total == total`.
+        require_ok(|sj|::block_predicates_record_authored(@mutable plan.predicates, 4u32, p_total_le_100, 0u32));
+        let fp_le: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point(arena, plan, @$dom_index, @idom[..]);
+        require_ok(fp_le.ok);
+
+        // Positive 3: authored disjunction `(99 == embed(base) + embed(total)) || (embed(base) + embed(total) <= 100)` succeeds (symmetric math eq).
+        let disj_parts: [u32; 2] = [p_total_eq_99_rev, p_total_le_100];
+        let p_disj_ok: u32 = |sa|::symbolic_arena_intern_disjunction(arena, @disj_parts[..]);
+        require_ok(|sj|::block_predicates_record_authored(@mutable plan.predicates, 4u32, p_disj_ok, 0u32));
+        let fp_disj: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point(arena, plan, @$dom_index, @idom[..]);
+        require_ok(fp_disj.ok);
+
+        // Negative 1 (fail closed): strict `< 100` fails on arm 2 which only has `<= 100`.
+        require_ok(|sj|::block_predicates_record_authored(@mutable plan.predicates, 4u32, p_total_lt_100, 0u32));
+        let fp_strict: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point(arena, plan, @$dom_index, @idom[..]);
+        require_ok(!fp_strict.ok && fp_strict.status == |sj|::JOIN_ERR_UNPROVED_AUTHORED && fp_strict.failed_edge_id == 2u32);
+
+        // Negative 2 (fail closed): tighter bound `< 99` fails on arm 1 (`< 100` and `== 99` must not prove `< 99`).
+        require_ok(|sj|::block_predicates_record_authored(@mutable plan.predicates, 4u32, p_total_lt_99, 0u32));
+        let fp_tight: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point(arena, plan, @$dom_index, @idom[..]);
+        require_ok(!fp_tight.ok && fp_tight.status == |sj|::JOIN_ERR_UNPROVED_AUTHORED && fp_tight.failed_edge_id == 1u32);
+
+        // Negative 3 (fail closed): unaliased variable `other` fails on arm 1 (`live_total != other`).
+        require_ok(|sj|::block_predicates_record_authored(@mutable plan.predicates, 4u32, p_other_lt_100, 0u32));
+        let fp_other: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point(arena, plan, @$dom_index, @idom[..]);
+        require_ok(!fp_other.ok && fp_other.status == |sj|::JOIN_ERR_UNPROVED_AUTHORED && fp_other.failed_edge_id == 1u32);
+    }
+}

@@ -1210,6 +1210,117 @@ machine retain_inputs(
     }
 }
 
+machine atom_is_unsigned_value(
+    atom: u64
+) -> bool8 {
+    let domain: u64 = (atom >> 32u64) & 255u64;
+    let bits: u64 = (atom >> 40u64) & 65535u64;
+    let sign: u64 = (atom >> 56u64) & 3u64;
+    let carrier: u64 = (atom >> 58u64) & 3u64;
+    domain == 0u64 && bits > 0u64 && sign == (|terms|::UNSIGNED as u64) && (carrier == (|terms|::FIXED as u64) || carrier == (|terms|::ADDRESS as u64))
+}
+
+machine connect_single_atom_order(
+    cache: @mutable OrderScratch,
+    left_atom: u64,
+    right_atom: u64,
+    right_offset: i64,
+    strict: bool8,
+    premise: u32
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let s_left: u64 = cache.forms.coefficients.length;
+    let ok_l: bool8 = |db|::push_in_place::<|affine|::Coefficient>(@mutable cache.forms.coefficients, |affine|::Coefficient { atom: left_atom, amount: 1i64 });
+    let s_right: u64 = cache.forms.coefficients.length;
+    let ok_r: bool8 = ok_l && |db|::push_in_place::<|affine|::Coefficient>(
+        @mutable cache.forms.coefficients,
+        |affine|::Coefficient { atom: right_atom, amount: 1i64 }
+    );
+    let lf: |affine|::Form = |affine|::Form { valid: ok_l, start: s_left, length: 1u64, constant: 0i64 };
+    let rf: |affine|::Form = |affine|::Form {
+        valid: ok_r,
+        start: s_right,
+        length: 1u64,
+        constant: right_offset
+    };
+    ok_r && |paths|::connect(@mutable cache.graph, @cache.forms, lf, rf, strict, false, premise)
+}
+
+// From a 3-term unit-coefficient affine inequality `pos - neg_a - neg_b + offset >= 0`
+// (or `> 0` if `strict`), whenever `neg_b` is an unsigned value (`neg_b >= 0`),
+// `pos - neg_a + offset >= 0` (`neg_a <= pos + offset`) is a sound 2-atom `OrderGraph` edge.
+machine project_three_term_dir(
+    cache: @mutable OrderScratch,
+    c0: |affine|::Coefficient,
+    c1: |affine|::Coefficient,
+    c2: |affine|::Coefficient,
+    offset: i64,
+    strict: bool8,
+    premise: u32
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let a0: i64 = c0.amount;
+    let a1: i64 = c1.amount;
+    let a2: i64 = c2.amount;
+    let outcome: bool8 = match {
+        a0 == 1i64 && a1 == -1i64 && a2 == -1i64 ->
+            (!atom_is_unsigned_value(c2.atom) || connect_single_atom_order(cache, c1.atom, c0.atom, offset, strict, premise)) && (!atom_is_unsigned_value(c1.atom)
+                || connect_single_atom_order(cache, c2.atom, c0.atom, offset, strict, premise)),
+        a1 == 1i64 && a0 == -1i64 && a2 == -1i64 ->
+            (!atom_is_unsigned_value(c2.atom) || connect_single_atom_order(cache, c0.atom, c1.atom, offset, strict, premise)) && (!atom_is_unsigned_value(c0.atom)
+                || connect_single_atom_order(cache, c2.atom, c1.atom, offset, strict, premise)),
+        a2 == 1i64 && a0 == -1i64 && a1 == -1i64 ->
+            (!atom_is_unsigned_value(c1.atom) || connect_single_atom_order(cache, c0.atom, c2.atom, offset, strict, premise)) && (!atom_is_unsigned_value(c0.atom)
+                || connect_single_atom_order(cache, c1.atom, c2.atom, offset, strict, premise)),
+        _ -> true
+    };
+    outcome
+}
+
+machine project_three_term_unsigned_edges(
+    cache: @mutable OrderScratch,
+    row: TranslatedOrderFact,
+    premise: u32
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match !row.distance.valid || row.distance.length != 3u64 {
+        true -> true,
+        false -> {
+            let c0: |affine|::Coefficient = |affine|::item(@cache.forms, row.distance, 0u64);
+            let c1: |affine|::Coefficient = |affine|::item(@cache.forms, row.distance, 1u64);
+            let c2: |affine|::Coefficient = |affine|::item(@cache.forms, row.distance, 2u64);
+            let fwd_ok: bool8 = project_three_term_dir(cache, c0, c1, c2, row.distance.constant, row.strict, premise);
+            let rev_ok: bool8 = match !fwd_ok || !row.equality {
+                true -> fwd_ok,
+                false -> {
+                    let neg_k: |linear|::OptionalI64 = |linear|::checked_neg_i64(row.distance.constant);
+                    let neg0: |linear|::OptionalI64 = |linear|::checked_neg_i64(c0.amount);
+                    let neg1: |linear|::OptionalI64 = |linear|::checked_neg_i64(c1.amount);
+                    let neg2: |linear|::OptionalI64 = |linear|::checked_neg_i64(c2.amount);
+                    match neg_k.present && neg0.present && neg1.present && neg2.present {
+                        false -> true,
+                        true ->
+                            project_three_term_dir(
+                                cache,
+                                |affine|::Coefficient { atom: c0.atom, amount: neg0.value },
+                                |affine|::Coefficient { atom: c1.atom, amount: neg1.value },
+                                |affine|::Coefficient { atom: c2.atom, amount: neg2.value },
+                                neg_k.value,
+                                false,
+                                premise
+                            )
+                    }
+                }
+            };
+            rev_ok
+        }
+    };
+    outcome
+}
+
 machine record_order(
     storage: @mutable |arena|::SymbolicPropArena,
     cache: @mutable OrderScratch,
@@ -1229,7 +1340,7 @@ machine record_order(
         row.strict,
         row.equality,
         index
-    ) && |db|::push_in_place::<TranslatedOrderFact>(@mutable cache.orders, row));
+    ) && project_three_term_unsigned_edges(cache, row, index) && |db|::push_in_place::<TranslatedOrderFact>(@mutable cache.orders, row));
     ok
 }
 
