@@ -23,6 +23,7 @@ use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
 use {lowered_program_names}/values/bindings.omg as lp_bind;
 use {lowered_program_names}/values/values.omg as lp_val;
 use {stage06_proof_arithmetic}/symbolic_adapter.omg as arith_adapt;
+use {stage06_proof_counterexample}/guided.omg as ce_guided;
 use {stage06_proof_counterexample}/known_bits.omg as ce_kb;
 use {stage06_proof_counterexample}/symbolic_adapter.omg as ce_adapt;
 use {stage06_proof_equality}/abstraction.omg as eq_abs;
@@ -3886,6 +3887,115 @@ public data DischargeOutcome [copy] {
     detail_id: u32;
 }
 
+public data GuidedCounterexampleScratch [linear] {
+    models: |dynamic_buffer|::DynamicBuffer<|ce_guided|::Assignment>;
+    clauses: |dynamic_buffer|::DynamicBuffer<|ce_guided|::Clause>;
+}
+
+public data GuidedCounterexampleScratchCreateOutcome {
+    case Ok(scratch: GuidedCounterexampleScratch);
+    case Failed;
+}
+
+public machine guided_counterexample_scratch_create(
+) -> GuidedCounterexampleScratchCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: GuidedCounterexampleScratchCreateOutcome = match |dynamic_buffer|::allocate::<|ce_guided|::Assignment>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> GuidedCounterexampleScratchCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as models } ->
+            match |dynamic_buffer|::allocate::<|ce_guided|::Clause>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|ce_guided|::Assignment>(move models);
+                    GuidedCounterexampleScratchCreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as clauses } ->
+                    GuidedCounterexampleScratchCreateOutcome::Ok {
+                        scratch: GuidedCounterexampleScratch { models: move models, clauses: move clauses }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine guided_counterexample_scratch_release(
+    scratch: GuidedCounterexampleScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { models, clauses } = move scratch;
+    |dynamic_buffer|::release::<|ce_guided|::Clause>(move clauses);
+    |dynamic_buffer|::release::<|ce_guided|::Assignment>(move models);
+}
+
+// Fast pre-split guided scalar counterexample refutation, matching
+// `source-rust/.../proofs/prove/prove.rs:3212-3274`.
+// A concrete scalar assignment verified against every original assumption and
+// axiom mathematically rules out any derivation of `goal`, so this never
+// falsely refutes a valid goal.
+public machine try_guided_counterexample_refutation(
+    arena: @|sa|::SymbolicPropArena,
+    goal_prop_id: u32,
+    assumptions: @[u32],
+    axioms: @[u32],
+    wave_value_count: u64,
+    scratch: @mutable GuidedCounterexampleScratch
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let goal_lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, goal_prop_id);
+    let is_falsehood: bool8 = goal_lookup.found && goal_lookup.node.kind == |sa|::PROP_NODE_FALSEHOOD;
+    let fact_count: u64 = assumptions.length +| axioms.length;
+    let eligible: bool8 = goal_lookup.found && (!is_falsehood || fact_count >= 6u64);
+    let outcome: bool8 = match !eligible {
+        true -> false,
+        false -> {
+            let read_base: u64 = match wave_value_count < 16u64 {
+                true -> 16u64,
+                false -> wave_value_count +| 1u64
+            };
+            let term_count: u64 = arena.scalars.scalar_nodes.length;
+            let prop_count: u64 = |sa|::symbolic_arena_prop_len(arena) +| 1u64;
+            let model_len: u64 = read_base +| term_count +| 2u64;
+            let clause_len: u64 = prop_count +| 1u64;
+            let sized: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<|ce_guided|::Assignment>(@mutable scratch.models, model_len) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|ce_guided|::Clause>(
+                @mutable scratch.clauses,
+                clause_len
+            );
+            match !sized {
+                true -> false,
+                false ->
+                    match is_falsehood {
+                        true -> {
+                            let res: |ce_guided|::SearchResult = |ce_guided|::find_guided_scalar_counterexample(
+                                arena,
+                                assumptions,
+                                axioms,
+                                goal_prop_id,
+                                false,
+                                |dynamic_buffer|::as_mut_slice::<|ce_guided|::Assignment>(@mutable scratch.models),
+                                read_base,
+                                |dynamic_buffer|::as_mut_slice::<|ce_guided|::Clause>(@mutable scratch.clauses)
+                            );
+                            res.found
+                        },
+                        false ->
+                            |ce_guided|::has_fast_scalar_counterexample(
+                                arena,
+                                assumptions,
+                                axioms,
+                                goal_prop_id,
+                                |dynamic_buffer|::as_mut_slice::<|ce_guided|::Assignment>(@mutable scratch.models),
+                                read_base,
+                                |dynamic_buffer|::as_mut_slice::<|ce_guided|::Clause>(@mutable scratch.clauses)
+                            )
+                    }
+            }
+        }
+    };
+    outcome
+}
+
 public data DischargeScratch [linear] {
     verified_goals: VerifiedGoalTable;
     flat_oracle: FlatOracleTable;
@@ -3899,9 +4009,11 @@ public data DischargeScratch [linear] {
     ord_scratch: OrderEscalationScratch;
     flt_scratch: FloatEscalationScratch;
     bit_scratch: BitEscalationScratch;
+    guided_scratch: GuidedCounterexampleScratch;
     search_scratch: |splitting|::SearchScratch;
     escalation_pool: |prover|::ProverScratchPool;
     extra_axioms: |dynamic_buffer|::DynamicBuffer<u32>;
+    guided_ce_refutations: u64;
     enable_search: bool8;
     floor_only: bool8;
 }
@@ -4038,35 +4150,55 @@ public machine discharge_scratch_create(
                                                                                             verified_goal_table_release(move verified_goals);
                                                                                             DischargeScratchCreateOutcome::Failed
                                                                                         },
-                                                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as extra_axioms } -> {
-                                                                                            let {
-                                                                                                first as worklist_u32,
-                                                                                                second as worklist_u64,
-                                                                                                third as identity_props,
-                                                                                                fourth as scalar_props
-                                                                                            } = move work_q;
-                                                                                            DischargeScratchCreateOutcome::Ok {
-                                                                                                scratch: DischargeScratch {
-                                                                                                    verified_goals: move verified_goals,
-                                                                                                    flat_oracle: move flat_oracle,
-                                                                                                    storage_oracle: move storage_oracle,
-                                                                                                    arrivals: move arrivals,
-                                                                                                    worklist_u32: move worklist_u32,
-                                                                                                    worklist_u64: move worklist_u64,
-                                                                                                    identity_props: move identity_props,
-                                                                                                    scalar_props: move scalar_props,
-                                                                                                    eq_scratch: move eq_scratch,
-                                                                                                    ord_scratch: move ord_scratch,
-                                                                                                    flt_scratch: move flt_scratch,
-                                                                                                    bit_scratch: move bit_scratch,
-                                                                                                    search_scratch: move search_scratch,
-                                                                                                    escalation_pool: move escalation_pool,
-                                                                                                    extra_axioms: move extra_axioms,
-                                                                                                    enable_search: true,
-                                                                                                    floor_only: false
+                                                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as extra_axioms } ->
+                                                                                            match guided_counterexample_scratch_create() {
+                                                                                                GuidedCounterexampleScratchCreateOutcome::Failed -> {
+                                                                                                    |dynamic_buffer|::release::<u32>(move extra_axioms);
+                                                                                                    |prover|::prover_pool_release(move escalation_pool);
+                                                                                                    |splitting|::release_search_scratch(move search_scratch);
+                                                                                                    bit_escalation_scratch_release(move bit_scratch);
+                                                                                                    float_escalation_scratch_release(move flt_scratch);
+                                                                                                    order_escalation_scratch_release(move ord_scratch);
+                                                                                                    goal_release_quad::<u32, u64, u32, u32>(move work_q);
+                                                                                                    equality_escalation_scratch_release(move eq_scratch);
+                                                                                                    arrival_publication_release(move arrivals);
+                                                                                                    storage_index_oracle_release(move storage_oracle);
+                                                                                                    flat_oracle_release(move flat_oracle);
+                                                                                                    verified_goal_table_release(move verified_goals);
+                                                                                                    DischargeScratchCreateOutcome::Failed
+                                                                                                },
+                                                                                                GuidedCounterexampleScratchCreateOutcome::Ok { scratch as guided_scratch } -> {
+                                                                                                    let {
+                                                                                                        first as worklist_u32,
+                                                                                                        second as worklist_u64,
+                                                                                                        third as identity_props,
+                                                                                                        fourth as scalar_props
+                                                                                                    } = move work_q;
+                                                                                                    DischargeScratchCreateOutcome::Ok {
+                                                                                                        scratch: DischargeScratch {
+                                                                                                            verified_goals: move verified_goals,
+                                                                                                            flat_oracle: move flat_oracle,
+                                                                                                            storage_oracle: move storage_oracle,
+                                                                                                            arrivals: move arrivals,
+                                                                                                            worklist_u32: move worklist_u32,
+                                                                                                            worklist_u64: move worklist_u64,
+                                                                                                            identity_props: move identity_props,
+                                                                                                            scalar_props: move scalar_props,
+                                                                                                            eq_scratch: move eq_scratch,
+                                                                                                            ord_scratch: move ord_scratch,
+                                                                                                            flt_scratch: move flt_scratch,
+                                                                                                            bit_scratch: move bit_scratch,
+                                                                                                            guided_scratch: move guided_scratch,
+                                                                                                            search_scratch: move search_scratch,
+                                                                                                            escalation_pool: move escalation_pool,
+                                                                                                            extra_axioms: move extra_axioms,
+                                                                                                            guided_ce_refutations: 0u64,
+                                                                                                            enable_search: true,
+                                                                                                            floor_only: false
+                                                                                                        }
+                                                                                                    }
                                                                                                 }
                                                                                             }
-                                                                                        }
                                                                                     }
                                                                             }
                                                                     }
@@ -4100,15 +4232,18 @@ public machine discharge_scratch_release(
         ord_scratch,
         flt_scratch,
         bit_scratch,
+        guided_scratch,
         search_scratch,
         escalation_pool,
         extra_axioms,
+        guided_ce_refutations as _,
         enable_search as _,
         floor_only as _
     } = move scratch;
     |dynamic_buffer|::release::<u32>(move extra_axioms);
     |prover|::prover_pool_release(move escalation_pool);
     |splitting|::release_search_scratch(move search_scratch);
+    guided_counterexample_scratch_release(move guided_scratch);
     bit_escalation_scratch_release(move bit_scratch);
     float_escalation_scratch_release(move flt_scratch);
     order_escalation_scratch_release(move ord_scratch);
@@ -4137,6 +4272,7 @@ public machine discharge_scratch_clear(
     |dynamic_buffer|::clear::<u32>(@mutable scratch.identity_props);
     |dynamic_buffer|::clear::<u32>(@mutable scratch.scalar_props);
     |dynamic_buffer|::clear::<u32>(@mutable scratch.extra_axioms);
+    scratch.guided_ce_refutations = 0u64;
     |splitting|::clear_query(@mutable scratch.search_scratch);
 }
 
@@ -4849,8 +4985,28 @@ public machine discharge_goal_symbolic(
                                                     detail_id: 0u32
                                                 },
                                             false -> {
+                                                // Step 8b: Pre-split guided scalar counterexample refutation (`proofs/counterexample/guided.omg`,
+                                                // matching `source-rust/.../proofs/prove/prove.rs:3212-3274`).
+                                                let guided_refuted: bool8 = match !d_scratch.enable_search {
+                                                    true -> false,
+                                                    false ->
+                                                        try_guided_counterexample_refutation(
+                                                            @$prop_arena,
+                                                            goal_target.goal_prop_id,
+                                                            assumptions_slice,
+                                                            axioms_slice,
+                                                            val_cnt,
+                                                            @mutable d_scratch.guided_scratch
+                                                        )
+                                                };
+                                                match guided_refuted {
+                                                    true -> {
+                                                        d_scratch.guided_ce_refutations = d_scratch.guided_ce_refutations +| 1u64;
+                                                    },
+                                                    false -> {}
+                                                };
                                                 // Step 9: `W2-1B` full symbolic proof search (`proofs/search/splitting::symbolic_prove_under`).
-                                                let search_proved: bool8 = match !d_scratch.enable_search {
+                                                let search_proved: bool8 = match !d_scratch.enable_search || guided_refuted {
                                                     true -> false,
                                                     false -> {
                                                         mutable opts: |splitting|::SearchOptions = |splitting|::default_options();
@@ -4878,7 +5034,7 @@ public machine discharge_goal_symbolic(
                                                             detail_id: 0u32
                                                         },
                                                     false -> {
-                                                        let beyond_floor: bool8 = match !d_scratch.floor_only {
+                                                        let beyond_floor: bool8 = match !d_scratch.floor_only || guided_refuted {
                                                             true -> false,
                                                             false -> {
                                                                 let bf_trail: bool8 = match |prover|::prover_begin_machine(
