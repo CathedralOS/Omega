@@ -11,6 +11,8 @@ use affine.omg;
 public data Vertex [copy] {
     form: |affine|::Form;
     collision: u32;
+    first_arc: u64;
+    arc_end: u64;
 }
 
 public data Arc [copy] {
@@ -284,10 +286,22 @@ machine edge(
 {
     // An unrepresentable displacement contributes no bound. It can
     // never turn into a wrapped, weaker or oppositely signed premise.
+    let index: u64 = source as u64;
+    let start: u64 = graph.arcs.length;
+    let vertices: @mutable [Vertex] = |db|::as_mut_slice::<Vertex>(@mutable graph.vertices);
     let accepted: bool8 = match {
-        source == 0u32 || target == 0u32 -> false,
-        !delta.present -> false,
-        _ -> |db|::push_in_place::<Arc>(@mutable graph.arcs, Arc { source: source, target: target, weight: delta.value, premise: premise })
+        index == 0u64 || index > vertices.length || target == 0u32 || !delta.present -> false,
+        !|db|::push_in_place::<Arc>(@mutable graph.arcs, Arc { source: source, target: target, weight: delta.value, premise: premise }) -> false,
+        _ -> {
+            match vertices[index - 1u64].arc_end == 0u64 {
+                true -> {
+                    vertices[index - 1u64].first_arc = start;
+                },
+                false -> {}
+            };
+            vertices[index - 1u64].arc_end = graph.arcs.length;
+            true
+        }
     };
     accepted
 }
@@ -348,44 +362,93 @@ machine relax(
     changed
 }
 
+data Round [copy] {
+    first: u64;
+    end: u64;
+    witness: u32;
+}
+
+// An unchanged source offers the same checked sum, and its target can
+// only increase. After a change, visit later outgoing arcs this round
+// and schedule earlier ones (including self loops) for the next round.
+// Spans may include unrelated arcs. Keeping premise order preserves the
+// last improving witness and the same overflow decisions for each improvement.
 machine relax_arcs(
     paths: @mutable [Path],
+    vertices: @[Vertex],
     arcs: @[Arc],
     position: u64,
-    changed: u32
-) -> u32
+    end: u64,
+    next: Round
+) -> Round
     requires position <= arcs.length
     terminates by arcs.length - position
 {
-    let progress: bool8 = position < arcs.length && relax(paths, arcs[position], position + 1u64);
-    let witness: u32 = match progress && position < arcs.length {
-        true -> arcs[position].premise,
-        false -> changed
+    let result: Round = match {
+        position >= end || position >= arcs.length -> next,
+        !relax(paths, arcs[position], position + 1u64) -> relax_arcs(paths, vertices, arcs, position + 1u64, end, next),
+        _ -> {
+            let arc: Arc = arcs[position];
+            let target: u64 = arc.target as u64;
+            let changed: Vertex = match target > 0u64 && target <= vertices.length {
+                true -> vertices[target -1u64],
+                false -> Vertex { .. }
+            };
+            let revisit: bool8 = changed.arc_end > 0u64 && changed.first_arc <= position;
+            let earlier_end: u64 = match changed.arc_end <= position {
+                true -> changed.arc_end,
+                false -> position + 1u64
+            };
+            let pending: Round = Round {
+                first: match revisit && changed.first_arc < next.first {
+                    true -> changed.first_arc,
+                    false -> next.first
+                },
+                end: match revisit && earlier_end > next.end {
+                    true -> earlier_end,
+                    false -> next.end
+                },
+                witness: arc.premise
+            };
+            let limit: u64 = match changed.arc_end > end {
+                true -> changed.arc_end,
+                false -> end
+            };
+            relax_arcs(paths, vertices, arcs, position + 1u64, limit, pending)
+        }
     };
-    transition {
-        position == arcs.length -> witness,
-        _ -> relax_arcs(paths, arcs, position + 1u64, witness)
-    }
+    result
 }
 
 // No simple path uses as many edges as there are vertices. An improvement
 // in the last round witnesses an inconsistent cycle reachable from source.
 machine longest(
     paths: @mutable [Path],
+    vertices: @[Vertex],
     arcs: @[Arc],
+    first: u64,
+    end: u64,
     remaining: u64
 ) -> u32
     terminates by remaining
 {
-    let improved: u32 = match remaining > 0u64 {
-        true -> relax_arcs(paths, arcs, 0u64, 0u32),
-        false -> 0u32
+    let next: Round = match remaining > 0u64 && first < end && first < arcs.length {
+        true -> relax_arcs(paths, vertices, arcs, first, end, Round { first: arcs.length,.. }),
+        false -> Round { .. }
     };
     transition {
-        improved == 0u32 || remaining == 0u64 -> 0u32,
-        remaining == 1u64 -> improved,
-        _ -> longest(paths, arcs, remaining - 1u64)
+        next.witness == 0u32 || remaining == 0u64 -> 0u32,
+        remaining == 1u64 -> next.witness,
+        _ -> longest(paths, vertices, arcs, next.first, next.end, remaining - 1u64)
     }
+}
+
+machine solve(
+    graph: @mutable OrderGraph
+) -> u32 {
+    let vertices: @[Vertex] = |db|::as_slice::<Vertex>(@graph.vertices);
+    let arcs: @[Arc] = |db|::as_slice::<Arc>(@graph.arcs);
+    longest(|db|::as_mut_slice::<Path>(@mutable graph.paths), vertices, arcs, 0u64, arcs.length, vertices.length)
 }
 
 public machine distance(
@@ -415,7 +478,7 @@ public machine distance(
                 @mutable graph.paths,
                 count +| 1u64
             ) && initialize(|db|::as_mut_slice::<Path>(@mutable graph.paths), source);
-            let cycle: bool8 = ready && longest(|db|::as_mut_slice::<Path>(@mutable graph.paths), |db|::as_slice::<Arc>(@graph.arcs), count) != 0u32;
+            let cycle: bool8 = ready && solve(graph) != 0u32;
             match ready {
                 true -> {
                     graph.cached_source = source;
@@ -489,7 +552,7 @@ public machine inconsistent_orders(
         Path { reached: true, .. }
     );
     let witness: u32 = match initialized {
-        true -> longest(|db|::as_mut_slice::<Path>(@mutable graph.paths), |db|::as_slice::<Arc>(@graph.arcs), count),
+        true -> solve(graph),
         false -> 0u32
     };
     witness
