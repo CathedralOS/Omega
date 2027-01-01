@@ -6484,3 +6484,87 @@ public machine test_zero_fixed_caps_vreg_export_large_module_and_arith_twins(
         };
     }
 }
+
+public machine test_static_frame_twins(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable fixture: |wasm_emit_test_support|::WasmEmitFixture;
+    |wasm_emit_test_support|::set_fixture_function(@mutable fixture, 0, 1, 1, 0, 1, 0, 0, |abstract_operation_program|::SCALAR_TYPE_U32);
+    |wasm_emit_test_support|::set_fixture_block(@mutable fixture, 0, 1, 0, 6, 4);
+    fixture.operations[0] = |wasm_emit_test_support|::abstract_op_frame_address(1, 8);
+    fixture.operations[1] = |wasm_emit_test_support|::abstract_op_const_int(2, |abstract_operation_program|::SCALAR_TYPE_U32, 0x12345678);
+    fixture.operations[2] = |wasm_emit_test_support|::abstract_op_store_field(1, 2, 0, 4);
+    fixture.operations[3] = |wasm_emit_test_support|::abstract_op_const_int(3, |abstract_operation_program|::SCALAR_TYPE_U32, 0);
+    fixture.operations[4] = |wasm_emit_test_support|::abstract_op_store_field(1, 3, 4, 4);
+    fixture.operations[5] = |wasm_emit_test_support|::abstract_op_load_field(4, |abstract_operation_program|::SCALAR_TYPE_U32, 1, 0, 4);
+    |wasm_emit_test_support|::init_emit_fixture(@mutable fixture, 1, 1, 6, 0, 0);
+    let mode: |emit|::CoreEntry = |emit|::CoreEntry::Process { memory64: false };
+    let direct: |emit|::CompiledWasmModule = |wasm_emit_test_support|::emit_fixture_ok(@mutable fixture, mode, "direct");
+    let end: u64 = direct.wasm_byte_length;
+    |wasm_test_support|::require_true(end >= 8 && end <= fixture.output_bytes.length && fixture.output_bytes[end - 8] == 0x78 && fixture.output_bytes[end - 5] == 0x12
+        && fixture.output_bytes[end - 1] == 0);
+    |wasm_test_support|::require_true(!|wasm_test_support|::bytes_contain_two_bytes(@fixture.output_bytes[..], end, 0xFC, 10));
+    // Reuse a second complete initializer, then change only its last word.
+    fixture.operations[6] = |wasm_emit_test_support|::abstract_op_frame_address(5, 8);
+    fixture.operations[7] = |wasm_emit_test_support|::abstract_op_store_field(5, 2, 0, 4);
+    fixture.operations[8] = |wasm_emit_test_support|::abstract_op_store_field(5, 3, 4, 4);
+    fixture.operations[9] = |wasm_emit_test_support|::abstract_op_load_field(6, |abstract_operation_program|::SCALAR_TYPE_U32, 5, 4, 4);
+    fixture.blocks[0].operations_len = 10;
+    fixture.program.operation_count = 10;
+    let shared: |emit|::CompiledWasmModule = |wasm_emit_test_support|::emit_fixture_ok(@mutable fixture, mode, "tables");
+    fixture.operations[8].right_value_id = 2;
+    let distinct: |emit|::CompiledWasmModule = |wasm_emit_test_support|::emit_fixture_ok(@mutable fixture, mode, "tables");
+    |wasm_test_support|::require_true(distinct.wasm_byte_length > shared.wasm_byte_length);
+    fixture.operations[6] = |wasm_emit_test_support|::abstract_op_store_field(1, 3, 0, 4);
+    fixture.blocks[0].operations_len = 7;
+    fixture.program.operation_count = 7;
+    let copied: |emit|::CompiledWasmModule = |wasm_emit_test_support|::emit_fixture_ok(@mutable fixture, mode, "copied");
+    |wasm_test_support|::require_true(|wasm_test_support|::bytes_contain_two_bytes(@fixture.output_bytes[..], copied.wasm_byte_length, 0xFC, 10));
+    fixture.operations[1].immediate_magnitude = 0;
+    let filled: |emit|::CompiledWasmModule = |wasm_emit_test_support|::emit_fixture_ok(
+        @mutable fixture,
+        |emit|::CoreEntry::Process { memory64: true },
+        "filled"
+    );
+    |wasm_test_support|::require_true(|wasm_test_support|::bytes_contain_two_bytes(@fixture.output_bytes[..], filled.wasm_byte_length, 0xFC, 11)
+        && filled.section_count +| 1 == copied.section_count);
+    fixture.operations[2].storage_observable = true;
+    let observed: |emit|::CompiledWasmModule = |wasm_emit_test_support|::emit_fixture_ok(@mutable fixture, mode, "observed");
+    |wasm_test_support|::require_true(!|wasm_test_support|::bytes_contain_two_bytes(@fixture.output_bytes[..], observed.wasm_byte_length, 0xFC, 11));
+    let _buffer_length: u64 = bufs.ops.length;
+}
+
+public machine test_byte_predicate_and_target_refusals(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable fixture: |wasm_emit_test_support|::WasmEmitFixture;
+    |wasm_emit_test_support|::set_fixture_function(@mutable fixture, 0, 1, 1, 0, 1, 0, 0, |abstract_operation_program|::SCALAR_TYPE_BOOL);
+    |wasm_emit_test_support|::set_fixture_block(@mutable fixture, 0, 1, 0, 2, 2);
+    fixture.operations[0] = |wasm_emit_test_support|::abstract_op_const_int(1, |abstract_operation_program|::SCALAR_TYPE_U64, 0x100000000u64);
+    fixture.operations[1] = |wasm_emit_test_support|::abstract_op_binary_imm(
+        |abstract_operation_program|::ADMIT_OP_SCAN_BYTE_SEQUENCE,
+        2,
+        0,
+        1,
+        |abstract_operation_program|::SCALAR_TYPE_BOOL,
+        |abstract_operation_program|::SCAN_PRED_NON_EMPTY as u64
+    );
+    |wasm_emit_test_support|::init_emit_fixture(@mutable fixture, 1, 1, 2, 0, 0);
+    _ = |wasm_emit_test_support|::emit_fixture_ok(@mutable fixture, |emit|::CoreEntry::Function, "nonempty");
+    fixture.operations[1].immediate_magnitude = |abstract_operation_program|::SCAN_PRED_VALID_UTF8 as u64;
+    |wasm_test_support|::require_true(|wasm_emit_test_support|::emit_fixture_program(@mutable fixture, |emit|::CoreEntry::Function, "utf8").status == |emit|::WASM_COMPILE_ERR_UNRESOLVED_VALUE);
+    fixture.operations[0].result_scalar_type = |abstract_operation_program|::integer_type(256, false);
+    |wasm_test_support|::require_true(|wasm_emit_test_support|::emit_fixture_program(@mutable fixture, |emit|::CoreEntry::Function, "wide").status == |emit|::WASM_COMPILE_ERR_WIDE_INTEGER_CONSTANT);
+    fixture.operations[0].result_scalar_type = |abstract_operation_program|::SCALAR_TYPE_U64;
+    fixture.operations[1].operation_kind = |abstract_operation_program|::ADMIT_OP_SCALAR_CLASSIFY;
+    |wasm_test_support|::require_true(|wasm_emit_test_support|::emit_fixture_program(@mutable fixture, |emit|::CoreEntry::Function, "secret").status == |emit|::WASM_COMPILE_ERR_SECRET_VALUES);
+    let _buffer_length: u64 = bufs.ops.length;
+}

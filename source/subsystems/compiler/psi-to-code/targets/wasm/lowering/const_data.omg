@@ -1,0 +1,336 @@
+// The admitted plan carries frame slots and field writes. Prove that
+// all bytes are defined before the first use, with no observable writes.
+// A place that may escape keeps its frame identity.
+use {native_abstract_operations}/abstract_operation_program.omg as plan;
+use binary/memory_arena_and_validator.omg as arena;
+
+data Action [copy] {
+    case Ordinary;
+    case Elided(address: u64);
+    case ZeroFill(length: u64);
+    case CopyFromStatic(address: u64, length: u64);
+}
+
+machine action_at(
+    actions: @[Action],
+    index: u64
+) -> Action {
+    transition index < actions.length {
+        true -> actions[index],
+        false -> Action::Ordinary
+    }
+}
+
+data Candidate [copy] {
+    end: u64;
+    stores: u64;
+    nonzero: bool8;
+}
+
+data Word [copy] {
+    known: bool8;
+    bits: u64;
+}
+
+machine constant_bits(
+    operations: @[|plan|::AbstractOperationEntry],
+    before: u64,
+    value: u64,
+    width: u64
+) -> Word
+    requires before <= operations.length
+    terminates by before
+{
+    let outcome: Word = match before == 0 || value == 0 {
+        true -> Word { .. },
+        false -> {
+            let definition: |plan|::AbstractOperationEntry = operations[before - 1];
+            let scalar: u8 = definition.result_scalar_type;
+            let bits: u16 = |plan|::integer_bits(scalar);
+            match {
+                definition.result_value_id != value -> constant_bits(operations, before - 1, value, width),
+                definition.operation_kind == |plan|::ADMIT_OP_CONST_BOOL && scalar == |plan|::SCALAR_TYPE_BOOL && width == 1 ->
+                    Word { known: true, bits: definition.immediate_magnitude & 1u64 },
+                definition.operation_kind != |plan|::ADMIT_OP_CONST_INT || definition.immediate_negative -> Word { .. },
+                bits == 64 || (bits == 32 && width <= 4) || (bits == 16 && width <= 2) || (bits == 8 && width == 1) || (scalar == |plan|::SCALAR_TYPE_F32 && width == 4) || (scalar == |plan|::SCALAR_TYPE_F64 && width == 8) ->
+                    Word { known: true, bits: definition.immediate_magnitude },
+                _ -> Word { .. }
+            }
+        }
+    };
+    outcome
+}
+
+machine write_word(
+    output: @mutable [u8],
+    offset: u64,
+    width: u64,
+    bits: u64,
+    nonzero: bool8
+) -> bool8
+    requires offset <= output.length && width <= output.length - offset
+    terminates by width
+{
+    let outcome: bool8 = match width == 0 || offset >= output.length {
+        true -> nonzero,
+        false -> {
+            let byte: u8 = (bits & 255u64) as u8;
+            output[offset] = byte;
+            write_word(output, offset + 1, width - 1, bits >> 8u64, nonzero || byte != 0)
+        }
+    };
+    outcome
+}
+
+machine initialize(
+    operations: @[|plan|::AbstractOperationEntry],
+    index: u64,
+    pointer: u64,
+    output: @mutable [u8],
+    offset: u64,
+    stores: u64,
+    nonzero: bool8
+) -> Candidate
+    requires index <= operations.length && offset <= output.length && stores <= index
+    terminates by operations.length - index
+{
+    let outcome: Candidate = match {
+        offset == output.length -> Candidate { end: index, stores: stores, nonzero: nonzero },
+        index == operations.length -> Candidate { .. },
+        _ -> {
+            let entry: |plan|::AbstractOperationEntry = operations[index];
+            let width: u64 = entry.storage_access_bytes as u64;
+            match {
+                entry.result_value_id == pointer -> Candidate { .. },
+                entry.operation_kind == |plan|::ADMIT_OP_CONST_INT || entry.operation_kind == |plan|::ADMIT_OP_CONST_BOOL ->
+                    initialize(operations, index + 1, pointer, output, offset, stores, nonzero),
+                entry.operation_kind != |plan|::ADMIT_OP_STORE_FIELD || entry.storage_observable || entry.left_value_id != pointer || entry.result_value_id != 0 || entry.result_scalar_type != |plan|::SCALAR_TYPE_UNIT || (entry.storage_byte_offset as u64) != offset || offset > output.length || width > output.length - offset || (width != 1 && width != 2 && width != 4 && width != 8) ->
+                    Candidate { .. },
+                _ -> {
+                    let word: Word = constant_bits(operations, index, entry.right_value_id, width);
+                    match word.known {
+                        false -> Candidate { .. },
+                        true -> {
+                            let changed: bool8 = write_word(output, offset, width, word.bits, false);
+                            initialize(operations, index + 1, pointer, output, offset + width, stores + 1, nonzero || changed)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine read_only(
+    operations: @[|plan|::AbstractOperationEntry],
+    index: u64,
+    pointer: u64
+) -> bool8
+    requires index <= operations.length
+    terminates by operations.length - index
+{
+    let outcome: bool8 = match index == operations.length {
+        true -> true,
+        false -> {
+            let entry: |plan|::AbstractOperationEntry = operations[index];
+            let kind: u8 = entry.operation_kind;
+            let reads: bool8 = kind == |plan|::ADMIT_OP_LOAD_FIELD || kind == |plan|::ADMIT_OP_SCAN_BYTE_SEQUENCE || kind == |plan|::ADMIT_OP_BYTE_SEQUENCE_EQUAL;
+            match {
+                entry.arguments.count != 0 || entry.right_value_id == pointer || entry.third_value_id == pointer || entry.result_value_id == pointer -> false,
+                entry.left_value_id == pointer && (!reads || entry.storage_observable) -> false,
+                _ -> read_only(operations, index + 1, pointer)
+            }
+        }
+    };
+    outcome
+}
+
+machine elide_stores(
+    operations: @[|plan|::AbstractOperationEntry],
+    actions: @mutable [Action],
+    index: u64,
+    end: u64
+) -> bool8
+    requires index <= end && end <= operations.length && end <= actions.length
+    terminates by end - index
+{
+    let done: bool8 = match index < end {
+        false -> true,
+        true -> {
+            match operations[index].operation_kind == |plan|::ADMIT_OP_STORE_FIELD {
+                true -> {
+                    actions[index] = Action::Elided { address: 0 };
+                },
+                false -> {}
+            };
+            elide_stores(operations, actions, index + 1, end)
+        }
+    };
+    done
+}
+
+machine equal(
+    left: @[u8],
+    right: @[u8],
+    index: u64
+) -> bool8
+    requires index <= left.length && left.length == right.length
+    terminates by left.length - index
+{
+    transition {
+        index == left.length -> true,
+        left[index] != right[index] -> false,
+        _ -> equal(left, right, index + 1)
+    }
+}
+
+machine intern(
+    storage: @[u8],
+    start: u64,
+    length: u64,
+    index: u64
+) -> u64
+    requires start <= storage.length && length <= storage.length - start && index <= start
+    ensures result <= start
+    terminates by start - index
+{
+    let found: u64 = match {
+        length > start - index || start - index < 16 -> start,
+        equal(@storage[index..index + length], @storage[start..start + length], 0) -> index,
+        _ -> intern(storage, start, length, index + 16)
+    };
+    found
+}
+
+machine fold_block(
+    operations: @[|plan|::AbstractOperationEntry],
+    actions: @mutable [Action],
+    data_bytes: @mutable [u8],
+    used: u64,
+    index: u64,
+    isolated: bool8,
+    returned: u64
+) -> u64
+    requires operations.length == actions.length && index <= operations.length && used <= data_bytes.length && data_bytes.length <= 4294967295u64
+    ensures result <= data_bytes.length
+    terminates by operations.length - index
+{
+    let outcome: u64 = match index == operations.length {
+        true -> used,
+        false -> {
+            let frame: |plan|::AbstractOperationEntry = operations[index];
+            let length: u64 = frame.local_storage_bytes as u64;
+            let pointer: u64 = frame.result_value_id;
+            let start: u64 = |arena|::align_up_u64(used, 16);
+            let next: u64 = match {
+                frame.operation_kind != |plan|::ADMIT_OP_FRAME_ADDRESS || pointer == 0 || frame.result_scalar_type != |plan|::SCALAR_TYPE_U64 || frame.left_value_id != 0 || frame.right_value_id != 0 || frame.storage_observable || length == 0 || start > data_bytes.length || length > data_bytes.length - start ->
+                    used,
+                _ -> {
+                    let candidate: Candidate = initialize(operations, index + 1, pointer, @mutable data_bytes[start..start + length], 0, 0, false);
+                    let end: u64 = candidate.end;
+                    match end > index && end <= operations.length {
+                        false -> used,
+                        true -> {
+                            let direct: bool8 = isolated && returned != pointer && read_only(operations, end, pointer);
+                            match {
+                                !direct && candidate.nonzero && candidate.stores < 2 && length < 8 -> used,
+                                _ -> {
+                                    _ = elide_stores(operations, actions, index + 1, end);
+                                    match !direct && !candidate.nonzero {
+                                        true -> {
+                                            actions[index] = Action::ZeroFill { length: length };
+                                            used
+                                        },
+                                        false -> {
+                                            // A rejected candidate may have left bytes beyond used.
+                                            // Clear padding before comparing or publishing the segment.
+                                            _ = write_word(data_bytes, used, start - used, 0, false);
+                                            let offset: u64 = intern(@data_bytes[..], start, length, 0);
+                                            let address: u64 = |arena|::NULL_GUARD_END + offset;
+                                            actions[index] = match direct {
+                                                true -> Action::Elided { address: address },
+                                                false -> Action::CopyFromStatic { address: address, length: length }
+                                            };
+                                            match offset == start {
+                                                true -> start + length,
+                                                false -> used
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            fold_block(operations, actions, data_bytes, next, index + 1, isolated, returned)
+        }
+    };
+    outcome
+}
+
+machine pre_intern(
+    functions: @[|plan|::AbstractFunctionEntry],
+    blocks: @[|plan|::AbstractBlockEntry],
+    exits: @[|plan|::AbstractTerminatorEntry],
+    operations: @[|plan|::AbstractOperationEntry],
+    actions: @mutable [Action],
+    data_bytes: @mutable [u8],
+    used: u64,
+    index: u64
+) -> u64
+    requires index <= functions.length && used <= data_bytes.length && data_bytes.length <= 4294967295u64
+    ensures result <= data_bytes.length
+    terminates by functions.length - index
+{
+    let outcome: u64 = match index == functions.length {
+        true -> used,
+        false -> {
+            let first: u64 = functions[index].row.blocks_start as u64;
+            let count: u64 = functions[index].row.blocks_len as u64;
+            let next: u64 = match first <= blocks.length && count <= blocks.length - first && first <= exits.length && count <= exits.length - first {
+                false -> used,
+                true -> fold_blocks(@blocks[first..first + count], @exits[first..first + count], operations, actions, data_bytes, used, 0)
+            };
+            pre_intern(functions, blocks, exits, operations, actions, data_bytes, next, index + 1)
+        }
+    };
+    outcome
+}
+
+// Across block edges conservatively keep private storage. This avoids
+// promoting a pointer passed through a block parameter into shared data.
+machine fold_blocks(
+    blocks: @[|plan|::AbstractBlockEntry],
+    exits: @[|plan|::AbstractTerminatorEntry],
+    operations: @[|plan|::AbstractOperationEntry],
+    actions: @mutable [Action],
+    data_bytes: @mutable [u8],
+    used: u64,
+    index: u64
+) -> u64
+    requires index <=
+    blocks.length &&
+    blocks.length == exits.length && used <= data_bytes.length && data_bytes.length <= 4294967295u64
+    ensures result <= data_bytes.length
+    terminates by
+    blocks.length - index
+{
+    let outcome: u64 = match index == blocks.length {
+        true -> used,
+        false -> {
+            let start: u64 = blocks[index].operations_start as u64;
+            let size: u64 = blocks[index].operations_len as u64;
+            let exit: |plan|::AbstractTerminatorEntry = exits[index];
+            let isolated: bool8 = blocks.length == 1 && exit.returned_fields.count == 0 && (exit.terminator_kind == |plan|::ADMIT_TERM_RETURN_VALUE
+                || exit.terminator_kind == |plan|::ADMIT_TERM_RETURN_UNIT);
+            let next: u64 = match start <= operations.length && size <= operations.length - start && start <= actions.length && size <= actions.length - start {
+                false -> used,
+                true -> fold_block(@operations[start..start + size], @mutable actions[start..start + size], data_bytes, used, 0, isolated, exit.value_id as u64)
+            };
+            fold_blocks(blocks, exits, operations, actions, data_bytes, next, index + 1)
+        }
+    };
+    outcome
+}

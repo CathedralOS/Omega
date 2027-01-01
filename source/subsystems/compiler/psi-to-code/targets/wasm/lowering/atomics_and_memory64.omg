@@ -151,6 +151,7 @@ public const OP_I32_LE_U: u8 = 34u8;
 public const OP_I32_LT_U: u8 = 35u8;
 public const OP_I64_XOR: u8 = 36u8;
 public const OP_I64_SHR_U: u8 = 37u8;
+const OP_MEMORY_FILL: u8 = 143u8;
 public const OP_MEMORY_COPY: u8 = 38u8;
 public const OP_I32_ADD: u8 = 39u8;
 public const OP_I32_MUL: u8 = 40u8;
@@ -771,14 +772,13 @@ machine push_op(
     requires state.count <= output.length
     ensures result.count <= output.length
 {
-    let outcome: EmitStreamResult = match !
-    state.ok || state.count >= output.length {
-        true -> EmitStreamResult { ok: false, count: state.count }, false -> {
+    let outcome: EmitStreamResult = match !state.ok || state.count >= output.length {
+        true -> EmitStreamResult { ok: false, count: state.count },
+        false -> {
             output[state.count] = operation;
             EmitStreamResult { ok: true, count: state.count + 1u64 }
         }
-    }
-    ;
+    };
     outcome
 }
 
