@@ -2868,7 +2868,56 @@ fn multi_block_structural_return_nrvo_elides_continuation_copy_and_refuses_diver
     assert_eq!(
         div_cont.structural_parameters.len(),
         1,
-        "divergent multi-block returns must keep continuation structural parameter"
+        "divergent multi-block returns must keep continuation structural parameter when caller result does not match"
+    );
+
+    // Direct tail-return structural inlining: when the caller's own structural
+    // result matches the callee's and the call is immediately followed by
+    // ReturnStructural(result.place), divergent multi-block returns emit
+    // ReturnStructural directly without a continuation block or Owned parameter.
+    let mut tail_caller = make_caller(divergent_callee.machine);
+    tail_caller.result = divergent_callee.result.clone();
+    let mut tail_roots = DenseIdMap::new();
+    tail_roots.insert(
+        test_support::place(10),
+        StructuralScalarStoreDestination::Parameter(tail_caller.structural_parameters[0].clone()),
+    );
+    let mut tail_allocator = IdAllocator::from_function(&tail_caller);
+    assert!(
+        inline_entry_call(
+            &mut tail_caller,
+            &divergent_callee,
+            &mut tail_roots,
+            &types,
+            &mut tail_allocator
+        )
+        .is_some()
+    );
+    assert_eq!(
+        tail_caller.blocks.len(),
+        1 + divergent_callee.blocks.len(),
+        "direct tail-return structural inlining must not create a continuation block"
+    );
+    assert!(
+        tail_caller
+            .blocks
+            .iter()
+            .all(|block| block.structural_parameters.is_empty()),
+        "direct tail-return structural inlining must not introduce Owned structural block parameters"
+    );
+    let direct_return_count = tail_caller
+        .blocks
+        .iter()
+        .filter(|block| {
+            matches!(
+                block.operations.last(),
+                Some(AbstractOperation::ReturnStructural { .. })
+            )
+        })
+        .count();
+    assert_eq!(
+        direct_return_count, 2,
+        "both divergent callee return arms must emit direct ReturnStructural terminators"
     );
 }
 

@@ -78,6 +78,14 @@ pub(in crate::aegraph) fn propagate_function_vreg_ranges(
             SelectedInstructionKind::ZeroExtendU8 => scalar(egraph::low_bits_range(get(0), 8)),
             SelectedInstructionKind::ZeroExtendU16 => scalar(egraph::low_bits_range(get(0), 16)),
             SelectedInstructionKind::ZeroExtendU32 => scalar(egraph::low_bits_range(get(0), 32)),
+            SelectedInstructionKind::PackedMovemaskU64x2Reg => scalar(ValueRange::new(0, 0x3)),
+            SelectedInstructionKind::PackedMovemaskU32x4Reg => scalar(ValueRange::new(0, 0xF)),
+            SelectedInstructionKind::PackedMovemaskU8x16Reg => {
+                scalar(ValueRange::new(0, i128::from(u16::MAX)))
+            }
+            SelectedInstructionKind::PackedMovemaskU8x32Reg => {
+                scalar(ValueRange::new(0, i128::from(u32::MAX)))
+            }
             SelectedInstructionKind::SignExtendI8 => scalar(ValueRange::new(-128, 127)),
             SelectedInstructionKind::SignExtendI16 => scalar(Some(i16_carrier)),
             SelectedInstructionKind::SignExtendI32 => scalar(Some(i32_carrier)),

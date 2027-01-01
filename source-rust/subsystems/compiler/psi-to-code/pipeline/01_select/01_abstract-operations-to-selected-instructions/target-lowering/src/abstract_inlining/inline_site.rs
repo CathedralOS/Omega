@@ -727,7 +727,64 @@ pub(super) fn inline_call_site_with_scratch(
         return Some(spliced_len as isize - 1);
     }
 
-    let continuation_block_id = allocator.alloc_block();
+    let direct_tail_return_structural = direct_return_place.is_none()
+        && caller.blocks[block_index].operations.len() == op_idx + 2
+        && if let (
+            CallOutcome::Structural { result, .. },
+            AbstractOperation::ReturnStructural {
+                source,
+                returned_claims,
+                trivial_affine_locals,
+                cleanup_actions,
+                ..
+            },
+        ) = (&outcome, &caller.blocks[block_index].operations[op_idx + 1])
+        {
+            *source == result.place
+                && returned_claims.is_empty()
+                && trivial_affine_locals.is_empty()
+                && cleanup_actions.is_empty()
+        } else {
+            false
+        }
+        && if let (Some(caller_res), Some(callee_res)) =
+            (caller.result.structural(), callee.result.structural())
+        {
+            caller_res.structural_type == callee_res.structural_type
+                && caller_res.multiplicity == callee_res.multiplicity
+                && caller_res.qualifications == callee_res.qualifications
+                && caller_res.projected_qualifications == callee_res.projected_qualifications
+                && caller_res.reference_sources.is_empty()
+                && callee_res.reference_sources.is_empty()
+        } else {
+            false
+        }
+        && callee.blocks.iter().all(|block| {
+            let Some(last_op) = block.operations.last() else {
+                return true;
+            };
+            if let AbstractOperation::ReturnStructural {
+                source,
+                returned_claims,
+                trivial_affine_locals,
+                ..
+            } = last_op
+            {
+                returned_claims.is_empty()
+                    && trivial_affine_locals.is_empty()
+                    && matches!(
+                        remapper.place_map.get(source.get()),
+                        Some(PlaceSubst::Fresh(_))
+                    )
+            } else {
+                !matches!(
+                    last_op,
+                    AbstractOperation::Return { .. } | AbstractOperation::ReturnUnit { .. }
+                )
+            }
+        });
+
+    let continuation_block_id = (!direct_tail_return_structural).then(|| allocator.alloc_block());
     let entry_jump_edge = allocator.alloc_edge();
     let callee_entry_block_id = remapper.map_block(callee.entry);
 
@@ -735,50 +792,59 @@ pub(super) fn inline_call_site_with_scratch(
     let mut continuation_structural_parameters: Vec<StructuralParameterDeclaration> = Vec::new();
     let mut producer_subst: Option<(OperationId, StructuralScalarStoreDestination)> = None;
 
-    match &outcome {
-        CallOutcome::Unit => {}
-        CallOutcome::Scalar { value, scalar_type } => {
-            continuation_parameters.push(AbstractParameter {
-                value: *value,
-                scalar_type: *scalar_type,
-            });
-        }
-        CallOutcome::Structural { call_op, result } => {
-            if let Some((_, callee_def_op)) = direct_return_place {
-                let new_def_op = remapper.map_op(callee_def_op);
-                producer_subst = Some((
-                    *call_op,
-                    StructuralScalarStoreDestination::OwnedResult {
-                        producer: new_def_op,
-                        result: result.clone(),
-                    },
-                ));
-            } else {
-                let continuation_parameter = StructuralParameterDeclaration {
-                    place: result.place,
-                    position: 0,
-                    structural_type: result.structural_type,
-                    access: StructuralAccess::Owned,
-                    multiplicity: result.multiplicity,
-                    qualifications: result.qualifications.clone(),
-                    projected_qualifications: result.projected_qualifications.clone(),
-                    additional_input_qualifications: terminal_psi::ThinList::new(),
-                };
-                producer_subst = Some((
-                    *call_op,
-                    StructuralScalarStoreDestination::OwnedBlockParameter {
-                        block: continuation_block_id,
-                        parameter: continuation_parameter.clone(),
-                    },
-                ));
-                continuation_structural_parameters.push(continuation_parameter);
+    if !direct_tail_return_structural {
+        let cont_id = continuation_block_id.expect("allocated above");
+        match &outcome {
+            CallOutcome::Unit => {}
+            CallOutcome::Scalar { value, scalar_type } => {
+                continuation_parameters.push(AbstractParameter {
+                    value: *value,
+                    scalar_type: *scalar_type,
+                });
+            }
+            CallOutcome::Structural { call_op, result } => {
+                if let Some((_, callee_def_op)) = direct_return_place {
+                    let new_def_op = remapper.map_op(callee_def_op);
+                    producer_subst = Some((
+                        *call_op,
+                        StructuralScalarStoreDestination::OwnedResult {
+                            producer: new_def_op,
+                            result: result.clone(),
+                        },
+                    ));
+                } else {
+                    let continuation_parameter = StructuralParameterDeclaration {
+                        place: result.place,
+                        position: 0,
+                        structural_type: result.structural_type,
+                        access: StructuralAccess::Owned,
+                        multiplicity: result.multiplicity,
+                        qualifications: result.qualifications.clone(),
+                        projected_qualifications: result.projected_qualifications.clone(),
+                        additional_input_qualifications: terminal_psi::ThinList::new(),
+                    };
+                    producer_subst = Some((
+                        *call_op,
+                        StructuralScalarStoreDestination::OwnedBlockParameter {
+                            block: cont_id,
+                            parameter: continuation_parameter.clone(),
+                        },
+                    ));
+                    continuation_structural_parameters.push(continuation_parameter);
+                }
             }
         }
     }
 
     let materialized_copy_count = materialized_copy_ops.len();
-    let mut tail_ops = caller.blocks[block_index].operations.split_off(op_idx + 1);
-    caller.blocks[block_index].operations.pop();
+    let mut tail_ops = if direct_tail_return_structural {
+        caller.blocks[block_index].operations.truncate(op_idx);
+        Vec::new()
+    } else {
+        let tail = caller.blocks[block_index].operations.split_off(op_idx + 1);
+        caller.blocks[block_index].operations.pop();
+        tail
+    };
     let mut pending_copy_roots: Vec<(PlaceId, StructuralScalarStoreDestination)> =
         Vec::with_capacity(materialized_copy_ops.len());
     for operation in &materialized_copy_ops {
@@ -805,21 +871,23 @@ pub(super) fn inline_call_site_with_scratch(
             cleanup_actions: Vec::new(),
         });
 
-    if let Some(AbstractOperation::StructuralCase { psi_block, .. }) = tail_ops.last_mut()
+    if let Some(cont_id) = continuation_block_id
+        && let Some(AbstractOperation::StructuralCase { psi_block, .. }) = tail_ops.last_mut()
         && *psi_block == caller_block_id
     {
         let (origin_machine, origin_block) = caller
             .inlined_origins
             .resolve_block(caller.machine, caller_block_id);
-        *psi_block = continuation_block_id;
+        *psi_block = cont_id;
         caller.inlined_origins.push_block(InlinedBlockOrigin {
-            block: continuation_block_id,
+            block: cont_id,
             origin_machine,
             origin_block,
         });
     }
 
-    let mut new_blocks: Vec<AbstractBlock> = Vec::with_capacity(callee.blocks.len() + 1);
+    let mut new_blocks: Vec<AbstractBlock> =
+        Vec::with_capacity(callee.blocks.len() + usize::from(continuation_block_id.is_some()));
     for callee_block in &callee.blocks {
         let mapped_block_id = remapper.map_block(callee_block.block);
         let mapped_parameters: Vec<AbstractParameter> = callee_block
@@ -853,6 +921,8 @@ pub(super) fn inline_call_site_with_scratch(
                     cleanup_actions,
                     ..
                 } => {
+                    let cont_id =
+                        continuation_block_id.expect("scalar return requires continuation");
                     let bindings = match &outcome {
                         CallOutcome::Scalar {
                             value: call_res,
@@ -866,7 +936,7 @@ pub(super) fn inline_call_site_with_scratch(
                     };
                     mapped_ops.push(AbstractOperation::Jump {
                         psi_edge: remapper.map_edge(*psi_edge),
-                        target: continuation_block_id,
+                        target: cont_id,
                         bindings,
                         structural_bindings: Vec::new(),
                         cleanup_actions: remapper.map_cleanup_actions(cleanup_actions),
@@ -876,9 +946,10 @@ pub(super) fn inline_call_site_with_scratch(
                     psi_edge,
                     cleanup_actions,
                 } => {
+                    let cont_id = continuation_block_id.expect("unit return requires continuation");
                     mapped_ops.push(AbstractOperation::Jump {
                         psi_edge: remapper.map_edge(*psi_edge),
-                        target: continuation_block_id,
+                        target: cont_id,
                         bindings: Vec::new(),
                         structural_bindings: Vec::new(),
                         cleanup_actions: remapper.map_cleanup_actions(cleanup_actions),
@@ -891,36 +962,50 @@ pub(super) fn inline_call_site_with_scratch(
                     cleanup_actions,
                     ..
                 } => {
-                    for (local_op, place, ty) in trivial_affine_locals {
-                        let mut mapped_place = *place;
-                        mapped_place.id = remapper.map_fresh_place(place.id);
-                        mapped_ops.push(AbstractOperation::EstablishTrivialAffineLocal {
-                            psi_operation: remapper.map_op(*local_op),
-                            place: mapped_place,
-                            structural_type: ty.clone(),
+                    if direct_tail_return_structural {
+                        mapped_ops.push(AbstractOperation::ReturnStructural {
+                            psi_edge: remapper.map_edge(*psi_edge),
+                            source: remapper.map_fresh_place(*source),
+                            returned_claims: Vec::new(),
+                            trivial_affine_locals: Vec::new(),
+                            cleanup_actions: remapper.map_cleanup_actions(cleanup_actions),
+                        });
+                    } else {
+                        let cont_id = continuation_block_id
+                            .expect("non-tail structural return requires continuation");
+                        for (local_op, place, ty) in trivial_affine_locals {
+                            let mut mapped_place = *place;
+                            mapped_place.id = remapper.map_fresh_place(place.id);
+                            mapped_ops.push(AbstractOperation::EstablishTrivialAffineLocal {
+                                psi_operation: remapper.map_op(*local_op),
+                                place: mapped_place,
+                                structural_type: ty.clone(),
+                            });
+                        }
+                        let structural_bindings = match &outcome {
+                            CallOutcome::Structural { .. } if direct_return_place.is_some() => {
+                                Vec::new()
+                            }
+                            CallOutcome::Structural { result, .. } => {
+                                vec![AbstractStructuralBinding {
+                                    parameter: result.place,
+                                    argument: remapper.map_structural_arg(&StructuralArgument {
+                                        place: *source,
+                                        path: Vec::new().into(),
+                                        access: StructuralAccess::Owned,
+                                    }),
+                                }]
+                            }
+                            CallOutcome::Unit | CallOutcome::Scalar { .. } => Vec::new(),
+                        };
+                        mapped_ops.push(AbstractOperation::Jump {
+                            psi_edge: remapper.map_edge(*psi_edge),
+                            target: cont_id,
+                            bindings: Vec::new(),
+                            structural_bindings,
+                            cleanup_actions: remapper.map_cleanup_actions(cleanup_actions),
                         });
                     }
-                    let structural_bindings = match &outcome {
-                        CallOutcome::Structural { .. } if direct_return_place.is_some() => {
-                            Vec::new()
-                        }
-                        CallOutcome::Structural { result, .. } => vec![AbstractStructuralBinding {
-                            parameter: result.place,
-                            argument: remapper.map_structural_arg(&StructuralArgument {
-                                place: *source,
-                                path: Vec::new().into(),
-                                access: StructuralAccess::Owned,
-                            }),
-                        }],
-                        CallOutcome::Unit | CallOutcome::Scalar { .. } => Vec::new(),
-                    };
-                    mapped_ops.push(AbstractOperation::Jump {
-                        psi_edge: remapper.map_edge(*psi_edge),
-                        target: continuation_block_id,
-                        bindings: Vec::new(),
-                        structural_bindings,
-                        cleanup_actions: remapper.map_cleanup_actions(cleanup_actions),
-                    });
                 }
                 other @ (AbstractOperation::EstablishActivationClaim { .. }
                 | AbstractOperation::ReleaseActivationClaim { .. }
@@ -1038,12 +1123,14 @@ pub(super) fn inline_call_site_with_scratch(
         });
     }
 
-    new_blocks.push(AbstractBlock {
-        block: continuation_block_id,
-        structural_parameters: continuation_structural_parameters,
-        parameters: continuation_parameters,
-        operations: tail_ops,
-    });
+    if let Some(cont_id) = continuation_block_id {
+        new_blocks.push(AbstractBlock {
+            block: cont_id,
+            structural_parameters: continuation_structural_parameters,
+            parameters: continuation_parameters,
+            operations: tail_ops,
+        });
+    }
 
     allocator.next_obligation = remapper.next_obligation.get();
     let emitted_obligations = remapper.emitted_obligation_origins.into_inner();
@@ -1053,8 +1140,12 @@ pub(super) fn inline_call_site_with_scratch(
     let prev_blocks = caller.blocks.len();
     let callee_block_count = callee.blocks.len();
     let new_ops: usize = new_blocks.iter().map(|block| block.operations.len()).sum();
-    let prev_tail_len = new_blocks.last().map_or(0, |block| block.operations.len());
-    let op_delta = new_ops as isize - prev_tail_len as isize + materialized_copy_count as isize;
+    let op_delta = if direct_tail_return_structural {
+        new_ops as isize + materialized_copy_count as isize - 1
+    } else {
+        let prev_tail_len = new_blocks.last().map_or(0, |block| block.operations.len());
+        new_ops as isize - prev_tail_len as isize + materialized_copy_count as isize
+    };
     caller.blocks.extend(new_blocks);
 
     // Only newly spliced callee blocks introduce fresh operations; the final
@@ -1095,7 +1186,7 @@ pub(super) fn inline_call_site_with_scratch(
                 }
             }
         }
-        if scratch.caller_roots_ready {
+        if scratch.caller_roots_ready && continuation_block_id.is_some() {
             let continuation_block = &caller.blocks[prev_blocks + callee_block_count];
             for param in &continuation_block.structural_parameters {
                 let root = if param.access == StructuralAccess::Owned {

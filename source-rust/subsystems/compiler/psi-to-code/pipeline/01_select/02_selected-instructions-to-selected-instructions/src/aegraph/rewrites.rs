@@ -710,6 +710,9 @@ impl SaturateScratch {
                                     },
                                 ));
                             }
+                            ENode::Sub(minuend, subtrahend) if subtrahend == other => {
+                                unions.push((class, minuend));
+                            }
                             ENode::External(_)
                             | ENode::Const(_)
                             | ENode::Add(..)
@@ -776,11 +779,27 @@ impl SaturateScratch {
             }
 
             ENode::Sub(left, right) => {
+                if left == right {
+                    equivs.push((class, ENode::Const(0)));
+                    return;
+                }
                 if let (Some(left_const), Some(right_const)) =
                     (graph.const_val(left), graph.const_val(right))
                 {
                     equivs.push((class, ENode::Const(left_const.wrapping_sub(right_const))));
                     return;
+                }
+                for &left_node_id in graph.class_nodes(left) {
+                    if let ENode::Add(add_left, add_right) = graph.node(left_node_id) {
+                        if add_left == right {
+                            unions.push((class, add_right));
+                            return;
+                        }
+                        if add_right == right {
+                            unions.push((class, add_left));
+                            return;
+                        }
+                    }
                 }
                 if let Some(constant) = graph.const_val(right) {
                     if caps.admits_subtract(constant) {
@@ -3214,5 +3233,40 @@ mod tests {
                 "{target:?}: (x ^ 0x55) ^ 0x55 must fold to x"
             );
         }
+    }
+
+    #[test]
+    fn add_sub_cancellation_folds_identity_and_preserves_distinct_operands() {
+        let target = NativeTarget::linux_x64();
+        let environment = baseline_target_register_environment(target).unwrap();
+        let rows = EmitRows::resolve(
+            &environment,
+            &environment.selected_keys(),
+            target.architecture,
+        )
+        .unwrap();
+        let caps = rows.rewrite_caps(&[], None);
+        let mut graph = AeGraph::with_capacity(16);
+        let first = graph.add(ENode::External(VirtualRegisterId(0)));
+        let second = graph.add(ENode::External(VirtualRegisterId(1)));
+        let third = graph.add(ENode::External(VirtualRegisterId(2)));
+
+        let sum = graph.add(ENode::Add(first, second));
+        let cancel_left = graph.add(ENode::Sub(sum, first));
+        let cancel_right = graph.add(ENode::Sub(sum, second));
+        let non_cancel = graph.add(ENode::Sub(sum, third));
+
+        let diff = graph.add(ENode::Sub(first, second));
+        let cancel_add = graph.add(ENode::Add(diff, second));
+        let self_sub = graph.add(ENode::Sub(first, first));
+
+        saturate(&mut graph, caps, 4);
+
+        assert_eq!(graph.find_const(cancel_left), graph.find_const(second));
+        assert_eq!(graph.find_const(cancel_right), graph.find_const(first));
+        assert_eq!(graph.find_const(cancel_add), graph.find_const(first));
+        assert_eq!(graph.const_val(graph.find_const(self_sub)), Some(0));
+        assert_ne!(graph.find_const(non_cancel), graph.find_const(first));
+        assert_ne!(graph.find_const(non_cancel), graph.find_const(second));
     }
 }

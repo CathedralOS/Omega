@@ -135,7 +135,8 @@ const MAX_HOISTED_PER_LOOP: usize = 16;
 const MAX_HOISTED_VEC_LOADS_PER_LOOP: usize = 16;
 const MAX_HOISTED_SCALAR_LOADS_AARCH64: usize = 8;
 const MAX_HOISTED_SCALAR_LOADS_X86_64: usize = 6;
-const VEC_PRESSURE_RESERVE: usize = 4;
+const VEC_PRESSURE_RESERVE_TWO_ADDRESS: usize = 4;
+const VEC_PRESSURE_RESERVE_THREE_ADDRESS: usize = 3;
 // Physical reservations are already excluded. Keep up to six temporaries
 // for addressing, tied operands and edge copies, capped at a third of the
 // usable bank so small banks still have room for invariant values.
@@ -1559,8 +1560,25 @@ fn hoist_invariants_outcome(
                 written_descriptor_places: FlatSet::new(),
             }
         };
-        let vec_headroom = if has_vec_candidate {
-            let peak_live_vecs = pressure_scratch.compute_loop_peak_class_live(
+        let peak_live_gprs = if has_gpr_def {
+            pressure_scratch.compute_loop_peak_class_live(
+                function,
+                LoopPressureInputs {
+                    in_loop,
+                    ordered: ordered_blocks,
+                    succs: &succs,
+                    blocks_sorted,
+                    block_index_by_id,
+                    class_vreg_ordinal: gpr_vregs,
+                    num_class_vregs: num_gpr_vregs,
+                    block_params_csr,
+                },
+            )
+        } else {
+            0
+        };
+        let (vec_max_peak, vec_hoisting_possible) = if has_vec_candidate {
+            let peak_live_vecs = pressure_scratch.prepare_loop_class_pressure_tracker(
                 function,
                 LoopPressureInputs {
                     in_loop,
@@ -1588,29 +1606,22 @@ fn hoist_invariants_outcome(
                 &eligible_short,
             );
             let allocatable_vecs = usize::from(machine.vector_bank_capacity(destination, bank));
-            allocatable_vecs
-                .saturating_sub(VEC_PRESSURE_RESERVE)
-                .saturating_sub(peak_live_vecs)
-                .min(MAX_HOISTED_VEC_LOADS_PER_LOOP)
+            let is_three_address_vec = match features {
+                AvailableFeatures::X86_64(x86_features) => {
+                    x86_features.contains(X86TargetFeature::Avx)
+                }
+                AvailableFeatures::Aarch64(_) => true,
+                AvailableFeatures::None => false,
+            };
+            let vec_pressure_reserve = if is_three_address_vec {
+                VEC_PRESSURE_RESERVE_THREE_ADDRESS
+            } else {
+                VEC_PRESSURE_RESERVE_TWO_ADDRESS
+            };
+            let max_peak = allocatable_vecs.saturating_sub(vec_pressure_reserve);
+            (max_peak, peak_live_vecs <= max_peak)
         } else {
-            0
-        };
-        let peak_live_gprs = if has_gpr_def {
-            pressure_scratch.compute_loop_peak_class_live(
-                function,
-                LoopPressureInputs {
-                    in_loop,
-                    ordered: ordered_blocks,
-                    succs: &succs,
-                    blocks_sorted,
-                    block_index_by_id,
-                    class_vreg_ordinal: gpr_vregs,
-                    num_class_vregs: num_gpr_vregs,
-                    block_params_csr,
-                },
-            )
-        } else {
-            0
+            (0, false)
         };
         let gpr_pressure_budget = allocatable_gprs
             .saturating_sub(gpr_pressure_reserve(allocatable_gprs))
@@ -1670,7 +1681,7 @@ fn hoist_invariants_outcome(
                     && vec_vregs.contains_key(operand.virtual_register.0)
             }) && can_move_pure_register(instruction, features)
         };
-        if vec_headroom > 0
+        if vec_hoisting_possible
             && ordered_blocks.iter().any(|&index| {
                 function.blocks[index]
                     .instructions
@@ -1991,7 +2002,9 @@ fn hoist_invariants_outcome(
                     let is_ephemeral_vec_gpr = defines_gpr
                         && def_vreg.is_some_and(|dst| {
                             !non_ephemeral_gprs.contains(dst.0)
-                                && hoisted_vec_load_count < vec_headroom
+                                && vec_hoisting_possible
+                                && hoisted_vec_load_count < MAX_HOISTED_VEC_LOADS_PER_LOOP
+                                && pressure_scratch.current_peak() <= vec_max_peak
                                 && ephemeral_vec_consumers.get(dst.0).is_some_and(|consumers| {
                                     !consumers.is_empty()
                                         && consumers.iter().all(|c| match c {
@@ -2052,7 +2065,12 @@ fn hoist_invariants_outcome(
                     } else {
                         hoisted_gpr_count < gpr_pressure_budget
                     };
-                    let vec_hoist_allowed = !defines_vec || hoisted_vec_load_count < vec_headroom;
+                    let vec_hoist_allowed = !defines_vec
+                        || (vec_hoisting_possible
+                            && hoisted_vec_load_count < MAX_HOISTED_VEC_LOADS_PER_LOOP
+                            && def_vreg.is_some_and(|dst| {
+                                pressure_scratch.peak_with_hoisted_vreg(dst) <= vec_max_peak
+                            }));
 
                     if common_ok
                         && let SelectedInstructionKind::AddressOffset { byte_offset } = inst.kind
@@ -2298,6 +2316,9 @@ fn hoist_invariants_outcome(
                             }
                         }
                         if defines_vec {
+                            if let Some(dst) = def_vreg {
+                                pressure_scratch.commit_hoisted_vreg(dst);
+                            }
                             hoisted_vec_load_count += 1;
                         }
                         hoisted_any = true;
@@ -2433,7 +2454,9 @@ fn hoist_invariants_outcome(
                                 continue;
                             }
                             if let Some(effective_ptr) = resolved_ptr
-                                && hoisted_vec_load_count < vec_headroom
+                                && vec_hoisting_possible
+                                && hoisted_vec_load_count < MAX_HOISTED_VEC_LOADS_PER_LOOP
+                                && pressure_scratch.peak_with_hoisted_vreg(dst_vreg) <= vec_max_peak
                             {
                                 inst.operands[0].virtual_register = effective_ptr;
                                 loop_defs.remove(dst_vreg.0);
@@ -2449,6 +2472,7 @@ fn hoist_invariants_outcome(
                                 hoisted_mem_insts.insert(inst.id.0);
                                 any_hoisted_mem = true;
                                 hoist(inst, header_prefix_non_trapping);
+                                pressure_scratch.commit_hoisted_vreg(dst_vreg);
                                 hoisted_vec_load_count += 1;
                                 hoisted_any = true;
                                 total_changed = true;

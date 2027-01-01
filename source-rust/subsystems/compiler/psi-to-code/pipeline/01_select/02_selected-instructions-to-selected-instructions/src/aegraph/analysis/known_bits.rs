@@ -101,7 +101,11 @@ impl KnownBits {
         }
     }
 
-    fn transfer(node: ENode, get: impl Fn(EClassId) -> Self) -> Self {
+    fn transfer(
+        node: ENode,
+        forms: &[selected_instructions::SelectedInstructionKind],
+        get: impl Fn(EClassId) -> Self,
+    ) -> Self {
         let get = |id| get(id).sanitize();
         match node {
             ENode::Const(value) => Self::constant(value),
@@ -160,6 +164,42 @@ impl KnownBits {
                 known_zeros: !1u64,
                 known_ones: 0,
             },
+            ENode::PureOp(operation, _) => {
+                use selected_instructions::SelectedInstructionKind as Kind;
+                #[allow(clippy::wildcard_enum_match_arm)]
+                let unsigned_width: Option<u8> = match operation.kind(forms) {
+                    Kind::PackedMovemaskU64x2Reg => Some(2),
+                    Kind::PackedMovemaskU32x4Reg => Some(4),
+                    Kind::CountOnesU32
+                    | Kind::Sse42CountOnesU32
+                    | Kind::LzcntU32
+                    | Kind::LeadingZerosU32
+                    | Kind::LeadingZerosNonZeroU32
+                    | Kind::TrailingZerosU32
+                    | Kind::TrailingZerosNonZeroU32
+                    | Kind::Bmi1TrailingZerosU32 => Some(6),
+                    Kind::CountOnesU64
+                    | Kind::Sse42CountOnesU64
+                    | Kind::LzcntU64
+                    | Kind::LeadingZerosU64
+                    | Kind::LeadingZerosNonZeroU64
+                    | Kind::TrailingZerosU64
+                    | Kind::TrailingZerosNonZeroU64
+                    | Kind::Bmi1TrailingZerosU64 => Some(7),
+                    Kind::PackedMovemaskU8x16Reg => Some(16),
+                    Kind::PackedMovemaskU8x32Reg | Kind::SwapBytesU32 => Some(32),
+                    _ => None,
+                };
+                if let Some(width) = unsigned_width {
+                    let mask = u64::MAX >> (64 - width);
+                    Self {
+                        known_zeros: !mask,
+                        known_ones: 0,
+                    }
+                } else {
+                    Self::default()
+                }
+            }
             ENode::External(..)
             | ENode::Sub(..)
             | ENode::MulImm(..)
@@ -178,7 +218,6 @@ impl KnownBits {
             | ENode::Select { .. }
             | ENode::ExternalVec(..)
             | ENode::ExternalBank(..)
-            | ENode::PureOp(..)
             | ENode::VecZero
             | ENode::VecAddI16x8(..)
             | ENode::VecSubI16x8(..)
@@ -274,7 +313,7 @@ impl KnownBitsScratch {
                 .unwrap_or_default();
             for &id in nodes {
                 let node = eg.node(id);
-                let bits = KnownBits::transfer(node, get);
+                let bits = KnownBits::transfer(node, &eg.forms, get);
                 result.known_zeros |= bits.known_zeros;
                 result.known_ones |= bits.known_ones;
                 collect_identities(node, class, get, equivs, unions);
@@ -460,10 +499,11 @@ mod tests {
         for shift in 1..=63 {
             for width in 1..=64 - shift {
                 let field =
-                    KnownBits::transfer(ENode::ExtractBits(input, shift, width), |_| partial);
+                    KnownBits::transfer(ENode::ExtractBits(input, shift, width), &[], |_| partial);
                 for right in [ENode::ShrUImm(input, shift), ENode::ShrSImm(input, shift)] {
-                    let shifted = KnownBits::transfer(right, |_| partial);
-                    let masked = KnownBits::transfer(ENode::AndMask(input, width), |_| shifted);
+                    let shifted = KnownBits::transfer(right, &[], |_| partial);
+                    let masked =
+                        KnownBits::transfer(ENode::AndMask(input, width), &[], |_| shifted);
                     assert_eq!(field, masked, "shift {shift}, width {width}");
                 }
             }
@@ -475,7 +515,7 @@ mod tests {
         let input = EClassId(0);
         let unknown = |_| KnownBits::default();
         assert_eq!(
-            KnownBits::transfer(ENode::ShrSImm(input, 63), unknown),
+            KnownBits::transfer(ENode::ShrSImm(input, 63), &[], unknown),
             KnownBits::default()
         );
         let negative = |_| KnownBits {
@@ -483,19 +523,47 @@ mod tests {
             known_zeros: 0,
         };
         assert_eq!(
-            KnownBits::transfer(ENode::ShrSImm(input, 63), negative),
+            KnownBits::transfer(ENode::ShrSImm(input, 63), &[], negative),
             KnownBits::constant(u64::MAX)
         );
         assert_eq!(
-            KnownBits::transfer(ENode::ShrUImm(input, 63), negative),
+            KnownBits::transfer(ENode::ShrUImm(input, 63), &[], negative),
             KnownBits::constant(1)
         );
         assert_eq!(
-            KnownBits::transfer(ENode::Zext(input, 8), negative),
+            KnownBits::transfer(ENode::Zext(input, 8), &[], negative),
             KnownBits {
                 known_zeros: !255,
                 known_ones: 0
             }
+        );
+    }
+
+    #[test]
+    fn packed_movemask_pure_ops_propagate_zero_upper_bits_and_elide_redundant_zext() {
+        let mut graph = AeGraph::with_capacity(8);
+        let vector_reg = graph.add(ENode::External(VirtualRegisterId(0)));
+        let movemask_node = graph
+            .pure_node(
+                selected_instructions::SelectedInstructionKind::PackedMovemaskU8x32Reg,
+                super::super::egraph::RegFileClass::Gpr,
+                &[vector_reg],
+            )
+            .expect("PackedMovemaskU8x32Reg is an always-total pure op");
+        let movemask = graph.add(movemask_node);
+        let redundant_zext32 = graph.add(ENode::Zext(movemask, 32));
+        let narrow_zext16 = graph.add(ENode::Zext(movemask, 16));
+        let mut unions = Vec::new();
+        collect(&graph, &mut Vec::new(), &mut unions);
+        assert!(
+            unions.contains(&(redundant_zext32, movemask)),
+            "32-bit zero extension of PackedMovemaskU8x32Reg must collapse to identity"
+        );
+        assert!(
+            !unions
+                .iter()
+                .any(|&(candidate, _)| candidate == narrow_zext16),
+            "16-bit zero extension of a 32-bit movemask must be preserved"
         );
     }
 
@@ -514,7 +582,7 @@ mod tests {
         };
         // AArch64 selects this form before the graph sees the two operators.
         let intersect = |max| {
-            KnownBits::transfer(fused(Op::BitwiseAnd, Dir::Left, 8), |id| {
+            KnownBits::transfer(fused(Op::BitwiseAnd, Dir::Left, 8), &[], |id| {
                 KnownBits::from_bounds(0, if id == first { max } else { 255 })
             })
         };
@@ -530,7 +598,7 @@ mod tests {
                 (Dir::RightUnsigned, ENode::ShrUImm(second, shift)),
                 (Dir::RightSigned, ENode::ShrSImm(second, shift)),
             ] {
-                let shifted = KnownBits::transfer(separate, input);
+                let shifted = KnownBits::transfer(separate, &[], input);
                 for (operation, node) in [
                     (Op::Add, ENode::Add(first, second)),
                     (Op::Subtract, ENode::Sub(first, second)),
@@ -539,9 +607,15 @@ mod tests {
                     (Op::BitwiseXor, ENode::Xor(first, second)),
                 ] {
                     let expected =
-                        KnownBits::transfer(node, |id| if id == first { left } else { shifted });
+                        KnownBits::transfer(
+                            node,
+                            &[],
+                            |id| {
+                                if id == first { left } else { shifted }
+                            },
+                        );
                     assert_eq!(
-                        KnownBits::transfer(fused(operation, dir, shift), input),
+                        KnownBits::transfer(fused(operation, dir, shift), &[], input),
                         expected
                     );
                     if dir == Dir::Left && operation == Op::Add {
@@ -550,13 +624,13 @@ mod tests {
                             index: second,
                             shift,
                         };
-                        assert_eq!(KnownBits::transfer(add, input), expected);
+                        assert_eq!(KnownBits::transfer(add, &[], input), expected);
                     }
                 }
             }
         }
         assert_eq!(
-            KnownBits::transfer(fused(Op::BitwiseAnd, Dir::Left, 64), input),
+            KnownBits::transfer(fused(Op::BitwiseAnd, Dir::Left, 64), &[], input),
             KnownBits::default()
         );
     }

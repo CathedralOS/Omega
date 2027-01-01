@@ -61,6 +61,10 @@ pub(super) struct PressureScratch {
     live_in: ScratchArena<u64>,
     live_out: ScratchArena<u64>,
     live: ScratchArena<u64>,
+    live_snapshots: ScratchArena<u64>,
+    hoisted_mask: ScratchArena<u64>,
+    snapshot_words: usize,
+    current_peak: usize,
 
     local_vreg_ord: StampMap<usize>,
     solver: PressureWorklist,
@@ -88,7 +92,84 @@ impl PressureScratch {
         function: &SelectedFunction,
         inputs: LoopPressureInputs<'_>,
     ) -> usize {
+        self.compute_loop_peak_class_live_inner(function, inputs, false)
+    }
+
+    /// Computes loop peak liveness and retains compact per-instruction live bitset
+    /// snapshots so subsequent `peak_with_hoisted_vreg` queries compute the exact
+    /// incremental peak without double-counting registers already live at peak.
+    pub(super) fn prepare_loop_class_pressure_tracker(
+        &mut self,
+        function: &SelectedFunction,
+        inputs: LoopPressureInputs<'_>,
+    ) -> usize {
+        self.compute_loop_peak_class_live_inner(function, inputs, true)
+    }
+
+    #[inline]
+    pub(super) fn current_peak(&self) -> usize {
+        self.current_peak
+    }
+
+    /// Exact new loop peak register pressure if `candidate` is hoisted to the
+    /// preheader (and thus live across every instruction in the loop).
+    pub(super) fn peak_with_hoisted_vreg(&self, candidate: VirtualRegisterId) -> usize {
+        if self.snapshot_words == 0 {
+            return 0;
+        }
+        let Some(&ordinal) = self.local_vreg_ord.get(candidate.0) else {
+            return self.current_peak.saturating_add(1);
+        };
+        let hoisted = self.hoisted_mask.as_slice();
+        if bit_test(hoisted, ordinal) {
+            return self.current_peak;
+        }
+        let words = self.snapshot_words;
+        let candidate_word = ordinal / 64;
+        let candidate_bit = 1u64 << (ordinal % 64);
+        let mut max_peak = 0usize;
+        for snapshot in self.live_snapshots.as_slice().chunks_exact(words) {
+            let mut count = 0usize;
+            for word_index in 0..words {
+                let mut combined = snapshot[word_index] | hoisted[word_index];
+                if word_index == candidate_word {
+                    combined |= candidate_bit;
+                }
+                count += combined.count_ones() as usize;
+            }
+            if count > max_peak {
+                max_peak = count;
+            }
+        }
+        max_peak
+    }
+
+    /// Records `candidate` as hoisted to the preheader and updates `current_peak`.
+    pub(super) fn commit_hoisted_vreg(&mut self, candidate: VirtualRegisterId) {
+        if self.snapshot_words == 0 {
+            return;
+        }
+        let new_peak = self.peak_with_hoisted_vreg(candidate);
+        if let Some(&ordinal) = self.local_vreg_ord.get(candidate.0) {
+            let hoisted = self.hoisted_mask.retained();
+            bit_set(hoisted, ordinal);
+        }
+        self.current_peak = new_peak;
+    }
+
+    fn compute_loop_peak_class_live_inner(
+        &mut self,
+        function: &SelectedFunction,
+        inputs: LoopPressureInputs<'_>,
+        record_snapshots: bool,
+    ) -> usize {
         let scratch = self;
+        if record_snapshots {
+            scratch.snapshot_words = 0;
+            scratch.current_peak = 0;
+            scratch.live_snapshots.reset();
+            scratch.hoisted_mask.reset();
+        }
         let LoopPressureInputs {
             in_loop,
             ordered,
@@ -280,6 +361,12 @@ impl PressureScratch {
 
         let mut peak = 0usize;
         let live = scratch.live.filled(words, 0u64);
+        let live_snapshots = scratch.live_snapshots.reset();
+        let push_snapshot = |snapshots: &mut Vec<u64>, current_live: &[u64]| {
+            if !snapshots.ends_with(current_live) {
+                snapshots.extend_from_slice(current_live);
+            }
+        };
         for (loc, &b) in ordered.iter().enumerate() {
             let block = &function.blocks[b];
             live.copy_from_slice(&live_out[loc * words..(loc + 1) * words]);
@@ -291,6 +378,9 @@ impl PressureScratch {
                 }
             }
             peak = peak.max(bit_count(live));
+            if record_snapshots {
+                push_snapshot(live_snapshots, live);
+            }
             for instruction in block.instructions.iter().rev() {
                 for op in &instruction.operands {
                     if matches!(op.access, RegisterOperandAccess::Def)
@@ -300,6 +390,9 @@ impl PressureScratch {
                     }
                 }
                 peak = peak.max(bit_count(live));
+                if record_snapshots {
+                    push_snapshot(live_snapshots, live);
+                }
                 for op in &instruction.operands {
                     if matches!(op.access, RegisterOperandAccess::Def)
                         && let Some(&ord) = local_vreg_ord.get(op.virtual_register.0)
@@ -315,7 +408,15 @@ impl PressureScratch {
                     }
                 }
                 peak = peak.max(bit_count(live));
+                if record_snapshots {
+                    push_snapshot(live_snapshots, live);
+                }
             }
+        }
+        if record_snapshots {
+            scratch.hoisted_mask.filled(words, 0u64);
+            scratch.snapshot_words = words;
+            scratch.current_peak = peak;
         }
         peak
     }

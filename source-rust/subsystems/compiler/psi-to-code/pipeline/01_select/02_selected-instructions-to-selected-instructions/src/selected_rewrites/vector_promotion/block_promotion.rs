@@ -1702,7 +1702,8 @@ pub(super) fn promote_function(
     let contract_cfg = multi_block
         && blocks_before > 1
         && (repeat_cleanup || !cfg_stable || dirty_since_renumber || has_mem_delete);
-    let (threaded, et_folded, merged_blocks, threaded_after) = if contract_cfg {
+    let (threaded, et_folded, merged_blocks, correlated_threaded, threaded_after) = if contract_cfg
+    {
         let copy_i64_row = environment
             .constraint(keys.copy_i64)
             .ok_or(StructuralRewriteError::MissingConstraint(keys.copy_i64))?;
@@ -1741,12 +1742,25 @@ pub(super) fn promote_function(
                 &edge_copy_rows,
                 cfg_cleanup_scratch,
             )?;
-        let merged_blocks =
+        let mut merged_blocks =
             crate::selected_rewrites::cfg_cleanup::merge_single_predecessor_blocks_with_scratch(
                 function,
                 cfg_cleanup_scratch,
             );
-        let threaded_after = if et_folded || merged_blocks {
+        let correlated_threaded = conditional
+            && crate::selected_rewrites::cfg_cleanup::thread_correlated_boolean_branches_with_scratch(
+                function,
+                environment,
+                cfg_cleanup_scratch,
+            );
+        if correlated_threaded {
+            merged_blocks |=
+                crate::selected_rewrites::cfg_cleanup::merge_single_predecessor_blocks_with_scratch(
+                    function,
+                    cfg_cleanup_scratch,
+                );
+        }
+        let threaded_after = if et_folded || merged_blocks || correlated_threaded {
             crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks_with_scratch(
                 function,
                 cfg_cleanup_scratch,
@@ -1754,24 +1768,35 @@ pub(super) fn promote_function(
         } else {
             false
         };
-        (threaded, et_folded, merged_blocks, threaded_after)
+        (
+            threaded,
+            et_folded,
+            merged_blocks,
+            correlated_threaded,
+            threaded_after,
+        )
     } else {
-        (false, false, false, false)
+        (false, false, false, false, false)
     };
     let mut multi_def_fresh = false;
     let mut cfg_mutated = false;
     if threaded
         || et_folded
         || merged_blocks
+        || correlated_threaded
         || threaded_after
         || function.blocks.len() != blocks_before
     {
         machine_fresh = false;
         cfg_mutated = true;
         // Redirecting edges over empty trivial jump blocks without concatenating
-        // bodies, folding edge transfers, or pruning instructions/bindings cannot
-        // expose new intra-block folds, DCE, split-store, or rotate opportunities.
-        if !et_folded && !merged_blocks && !cfg_cleanup_scratch.removed_body_or_bindings {
+        // bodies, folding edge transfers, threading correlated boolean dispatches,
+        // or pruning instructions/bindings cannot expose new intra-block folds.
+        if !et_folded
+            && !merged_blocks
+            && !correlated_threaded
+            && !cfg_cleanup_scratch.removed_body_or_bindings
+        {
             cleanup::reconcile_memory_accesses_with_scratch(
                 function,
                 |_| None,
@@ -1846,12 +1871,56 @@ pub(super) fn promote_function(
                 function,
                 cfg_cleanup_scratch,
             );
+            let post_const_correlated = conditional
+                && (inner_const2 || threaded_inner || function.blocks.len() != blocks_before_merge)
+                && crate::selected_rewrites::cfg_cleanup::thread_correlated_boolean_branches_with_scratch(
+                    function,
+                    environment,
+                    cfg_cleanup_scratch,
+                );
+            let post_const_bool = if post_const_correlated {
+                crate::selected_rewrites::cfg_cleanup::merge_single_predecessor_blocks_with_scratch(
+                    function,
+                    cfg_cleanup_scratch,
+                );
+                slot_analysis::collect_multi_def_vregs_into(
+                    function,
+                    multi_def_scratch,
+                    multi_def_vregs,
+                );
+                let folded_bool = cleanup::fold_boolean_branches_with_scratch(
+                    function,
+                    environment,
+                    |v| multi_def_vregs.contains(&v),
+                    boolean_branch_scratch,
+                    None,
+                );
+                if folded_bool {
+                    dce_scratch.run(
+                        function,
+                        cleanup::DceInputs {
+                            slot_sizes,
+                            non_escaping_slots: all_non_escaping,
+                            structural_edge_read_slots: all_edge_reads,
+                            allow_store_forwarding: true,
+                            run_dse: false,
+                        },
+                        &multi_def_vregs.membership(),
+                        &folded_ext_load_ids.membership(),
+                    );
+                }
+                folded_bool
+            } else {
+                false
+            };
             let inner_mutated = inner_bool1
                 || inner_dce1.changed
                 || inner_bool2
                 || inner_const2
                 || inner_dce2
                 || threaded_inner
+                || post_const_correlated
+                || post_const_bool
                 || function.blocks.len() != blocks_before_merge;
             if inner_mutated {
                 op_mask = collect_rewrite_facts(
