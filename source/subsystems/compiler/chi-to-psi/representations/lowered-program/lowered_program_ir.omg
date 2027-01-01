@@ -8293,7 +8293,7 @@ public machine clear_wave(
     |symbolic_tables|::wave_check_tables_clear(@mutable program.wave_tables);
 }
 
-machine append_buffer_to_extracted<T>(
+machine append_buffer_to_extracted<T [copy]>(
     source: @|dynamic_buffer|::DynamicBuffer<T>,
     destination: @mutable |dynamic_buffer|::DynamicBuffer<T>,
     count: u64
@@ -8308,7 +8308,7 @@ machine append_buffer_to_extracted<T>(
     outcome
 }
 
-machine replace_buffer_from_extracted<T>(
+machine replace_buffer_from_extracted<T [copy]>(
     source: @|dynamic_buffer|::DynamicBuffer<T>,
     destination: @mutable |dynamic_buffer|::DynamicBuffer<T>,
     start: u64,
