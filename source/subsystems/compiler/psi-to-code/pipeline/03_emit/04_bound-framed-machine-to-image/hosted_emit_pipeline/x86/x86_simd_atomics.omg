@@ -15,6 +15,7 @@ use {backend_isa_x86_64}/encoding/selected_form_encoding.omg as x86_selected;
 use {backend_isa_x86_64}/encoding/cpu_features_encoding.omg as x86_cpu;
 use {backend_isa_x86_64}/packed/packed_simd.omg as x86_psimd;
 use {backend_isa_x86_64}/packed/packed_register_ops.omg as x86_preg;
+use {backend_isa_x86_64}/packed/packed_avx2_vector256.omg as x86_avx2;
 
 const X86_UNSUPPORTED_ENCODING_BYTE: u8 = 255u8;
 
@@ -1726,4 +1727,153 @@ machine encode_x86_64_packed_simd(
         _ -> fail_cursor(|pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP, site, cursor)
     };
     outcome
+}
+
+// ============================================================================
+// AVX2 256-bit YMM & VZEROUPPER Emission Helpers (Matrix B.6)
+// ============================================================================
+machine copy_avx2_scratch(
+    text_store: @mutable [u8],
+    src: @[u8],
+    count: u64,
+    dest_start: u64,
+    cursor: u64
+) -> u64
+    requires cursor <= count
+    requires count <= src.length
+    terminates by count - cursor
+{
+    let done: bool8 = cursor == count;
+    let in_bounds: bool8 = !done && dest_start <= text_store.length && cursor < text_store.length - dest_start;
+    match in_bounds {
+        true -> {
+            text_store[dest_start + cursor] = src[cursor];
+        },
+        false -> {}
+    };
+    transition {
+        done -> dest_start +| count,
+        !in_bounds -> |text|::REL32_SPAN + 1u64,
+        _ -> copy_avx2_scratch(text_store, src, count, dest_start, cursor + 1u64)
+    }
+}
+
+machine finish_avx2_append(
+    text_store: @mutable [u8],
+    scratch: @[u8],
+    appended: |x86_selected|::AppendResult,
+    site: u64,
+    cursor: |text|::EncodeCursor
+) -> |text|::EncodeCursor {
+    let ok_len: bool8 = appended.ok && appended.next_len > 0u64 && appended.next_len <= scratch.length;
+    let next_len: u64 = match ok_len {
+        true -> copy_avx2_scratch(text_store, scratch, appended.next_len, cursor.text_len, 0u64),
+        false -> |text|::REL32_SPAN + 1u64
+    };
+    transition next_len > |text|::REL32_SPAN {
+        true -> fail_cursor(|pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP, site, cursor),
+        false -> |text|::finish_instruction(next_len, cursor, site)
+    }
+}
+
+// Emits canonical 3-byte VEX `vzeroupper` (`C5 F8 77`) before SSE/ABI transitions.
+public machine encode_x86_64_vzeroupper(
+    text_store: @mutable [u8],
+    site: u64,
+    cursor: |text|::EncodeCursor
+) -> |text|::EncodeCursor {
+    let bytes: [u8; 3] = [0xc5u8, 0xf8u8, 0x77u8];
+    let next_len: u64 = copy_avx2_scratch(text_store, @bytes[..], 3u64, cursor.text_len, 0u64);
+    transition next_len > |text|::REL32_SPAN {
+        true -> fail_cursor(|pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP, site, cursor),
+        false -> |text|::finish_instruction(next_len, cursor, site)
+    }
+}
+
+public machine encode_x86_64_vec256_load_store(
+    text_store: @mutable [u8],
+    is_load: bool8,
+    base_gpr: u8,
+    vector_ymm: u8,
+    displacement: i32,
+    site: u64,
+    cursor: |text|::EncodeCursor
+) -> |text|::EncodeCursor {
+    mutable scratch: [u8; 32];
+    let appended: |x86_selected|::AppendResult = |x86_avx2|::encode_avx2_load_store_256(is_load, base_gpr, vector_ymm, displacement, @mutable scratch[..]);
+    finish_avx2_append(text_store, @scratch[..], appended, site, cursor)
+}
+
+public machine encode_x86_64_vec256_zero_or_copy(
+    text_store: @mutable [u8],
+    is_zero: bool8,
+    source_ymm: u8,
+    destination_ymm: u8,
+    site: u64,
+    cursor: |text|::EncodeCursor
+) -> |text|::EncodeCursor {
+    mutable scratch: [u8; 32];
+    let appended: |x86_selected|::AppendResult = |x86_avx2|::encode_avx2_zero_or_copy_256(is_zero, source_ymm, destination_ymm, @mutable scratch[..]);
+    finish_avx2_append(text_store, @scratch[..], appended, site, cursor)
+}
+
+public machine encode_x86_64_vec256_binary_reg(
+    text_store: @mutable [u8],
+    kind: |x86_avx2|::Avx2BinaryRegKind,
+    left_ymm: u8,
+    right_ymm: u8,
+    destination_ymm: u8,
+    immediate: u8,
+    site: u64,
+    cursor: |text|::EncodeCursor
+) -> |text|::EncodeCursor {
+    mutable scratch: [u8; 32];
+    let appended: |x86_selected|::AppendResult = |x86_avx2|::encode_avx2_binary_reg(kind, left_ymm, right_ymm, destination_ymm, immediate, @mutable scratch[..]);
+    finish_avx2_append(text_store, @scratch[..], appended, site, cursor)
+}
+
+public machine encode_x86_64_vec256_lane_transform(
+    text_store: @mutable [u8],
+    kind: |x86_avx2|::Avx2LaneTransformKind,
+    left_ymm: u8,
+    right_ymm: u8,
+    destination_ymm: u8,
+    site: u64,
+    cursor: |text|::EncodeCursor
+) -> |text|::EncodeCursor {
+    mutable scratch: [u8; 32];
+    let appended: |x86_selected|::AppendResult = |x86_avx2|::encode_avx2_lane_transform(kind, left_ymm, right_ymm, destination_ymm, @mutable scratch[..]);
+    finish_avx2_append(text_store, @scratch[..], appended, site, cursor)
+}
+
+public machine encode_x86_64_vec256_unary_shift_widen_or_convert(
+    text_store: @mutable [u8],
+    kind: |x86_avx2|::Avx2UnaryShiftWidenConvertKind,
+    source_ymm: u8,
+    destination_ymm: u8,
+    shift_count: u8,
+    site: u64,
+    cursor: |text|::EncodeCursor
+) -> |text|::EncodeCursor {
+    mutable scratch: [u8; 32];
+    let appended: |x86_selected|::AppendResult = |x86_avx2|::encode_avx2_unary_shift_widen_or_convert(
+        kind,
+        source_ymm,
+        destination_ymm,
+        shift_count,
+        @mutable scratch[..]
+    );
+    finish_avx2_append(text_store, @scratch[..], appended, site, cursor)
+}
+
+public machine encode_x86_64_vec256_movemask(
+    text_store: @mutable [u8],
+    source_ymm: u8,
+    destination_gpr: u8,
+    site: u64,
+    cursor: |text|::EncodeCursor
+) -> |text|::EncodeCursor {
+    mutable scratch: [u8; 32];
+    let appended: |x86_selected|::AppendResult = |x86_avx2|::encode_avx2_movemask_u8x32(source_ymm, destination_gpr, @mutable scratch[..]);
+    finish_avx2_append(text_store, @scratch[..], appended, site, cursor)
 }

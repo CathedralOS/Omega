@@ -1945,3 +1945,108 @@ public machine allocate_vec128_for_function(
         outcome
     }
 }
+
+// ============================================================================
+// AVX2 256-bit YMM Register Class & VZEROUPPER Allocation Helpers (Matrix B.6)
+// ============================================================================
+public const SEL_REG_CLASS_VEC256: u8 = 4u8;
+public const VEC256_SPILL_SLOT_BYTES: u64 = 32u64;
+public const YMM_TOTAL_REGISTERS: u8 = 16u8;
+public const YMM_SCRATCH_BASE: u8 = 13u8;
+
+public data Vec256AllocationResult [copy] {
+    status: u32;
+    site: u64;
+    has_vec256: bool8;
+    needs_vzeroupper: bool8;
+    vec256_spill_slot_count: u64;
+    allocated_vec256_vregs: u64;
+    spilled_vec256_vregs: u64;
+}
+
+public machine empty_vec256_result(
+) -> Vec256AllocationResult {
+    Vec256AllocationResult {
+        status: |bound_ir|::ALLOC_OK,
+        site: 0u64,
+        has_vec256: false,
+        needs_vzeroupper: false,
+        vec256_spill_slot_count: 0u64,
+        allocated_vec256_vregs: 0u64,
+        spilled_vec256_vregs: 0u64
+    }
+}
+
+public machine vec256_requires_vzeroupper(
+    target_arch: u8,
+    has_vec256: bool8
+) -> bool8 {
+    target_arch == |selected_ir|::SEL_ARCH_X86_64 && has_vec256
+}
+
+public machine inst_uses_vec256(
+    inst: @|selected_ir|::SelectedInstructionEntry
+) -> bool8 {
+    inst.register_class == SEL_REG_CLASS_VEC256
+}
+
+public machine validate_vec256_instruction_shape(
+    target_arch: u8,
+    inst: @|selected_ir|::SelectedInstructionEntry
+) -> bool8 {
+    let is_v256: bool8 = inst.register_class == SEL_REG_CLASS_VEC256;
+    let valid_op: bool8 = |machine_forms|::is_packed_simd_opcode(inst.opcode) || inst.opcode == |selected_ir|::SEL_OP_LOAD_MEM || inst.opcode == |selected_ir|::SEL_OP_STORE_MEM
+        || inst.opcode == |selected_ir|::SEL_OP_COPY_I64 || inst.opcode == |selected_ir|::SEL_OP_MOV_IMM64;
+    !is_v256 || (target_arch == |selected_ir|::SEL_ARCH_X86_64 && valid_op)
+}
+
+machine scan_vec256_insts(
+    target_arch: u8,
+    insts: @[|selected_ir|::SelectedInstructionEntry],
+    cursor: u64,
+    v256_count: u64
+) -> Vec256AllocationResult
+    requires cursor <= insts.length
+    terminates by insts.length - cursor
+{
+    let done: bool8 = cursor == insts.length;
+    let valid_cur: bool8 = done || validate_vec256_instruction_shape(target_arch, @insts[cursor]);
+    let next_count: u64 = match !done && insts[cursor].register_class == SEL_REG_CLASS_VEC256 {
+        true -> v256_count +| 1u64,
+        false -> v256_count
+    };
+    let spilled: u64 = match v256_count >(YMM_SCRATCH_BASE as u64) {
+        true -> v256_count - (YMM_SCRATCH_BASE as u64),
+        false -> 0u64
+    };
+    let alloc_regs: u64 = match v256_count >(YMM_SCRATCH_BASE as u64) {
+        true -> YMM_SCRATCH_BASE as u64,
+        false -> v256_count
+    };
+    let req_vzu: bool8 = vec256_requires_vzeroupper(target_arch, v256_count > 0u64);
+    transition {
+        !valid_cur -> Vec256AllocationResult {
+                status: |bound_ir|::ALLOC_REFUSAL_UNSUPPORTED_TARGET,
+                site: cursor,
+                ..
+            },
+        done ->
+            Vec256AllocationResult {
+                status: |bound_ir|::ALLOC_OK,
+                site: 0u64,
+                has_vec256: v256_count > 0u64,
+                needs_vzeroupper: req_vzu,
+                vec256_spill_slot_count: spilled,
+                allocated_vec256_vregs: alloc_regs,
+                spilled_vec256_vregs: spilled
+            },
+        _ -> scan_vec256_insts(target_arch, insts, cursor + 1u64, next_count)
+    }
+}
+
+public machine allocate_vec256_for_function(
+    target_arch: u8,
+    insts: @[|selected_ir|::SelectedInstructionEntry]
+) -> Vec256AllocationResult {
+    scan_vec256_insts(target_arch, insts, 0u64, 0u64)
+}
