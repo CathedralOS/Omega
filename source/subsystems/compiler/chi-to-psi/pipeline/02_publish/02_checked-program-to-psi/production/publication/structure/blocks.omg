@@ -10,6 +10,8 @@ use production/values/structural_joins.omg as joins;
 use production/machines/boolean_edges.omg;
 use cleanup.omg;
 use production/machines/machine_results.omg;
+use production/machines/call_arguments.omg;
+use production/machines/machine_order.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {psi_artifact_codec}/publication/declaration_tags.omg as declaration;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
@@ -564,6 +566,25 @@ machine translate_block(
                         }
                     }
                 },
+                term_kind == |lowered_ir|::TERM_TAIL_CALL ->
+                    finish_tail_call_exit(
+                        typed,
+                        verdict,
+                        program,
+                        lowered_block,
+                        shape,
+                        @roots,
+                        source_first_operation,
+                        source_first_struct,
+                        output_block_slot,
+                        local_block_id,
+                        first_block_parameter,
+                        emitted_parameter_count,
+                        first_operation,
+                        ops_state,
+                        workspace,
+                        arenas
+                    ),
                 term_kind == |lowered_ir|::TERM_CRASH ->
                     finish_crash_exit(
                         lowered_block,
@@ -803,6 +824,189 @@ machine finish_branch_exit(
     };
     workspace.input.blocks.count = output_block_slot + 1u64;
     |block_state|::block_state_after_exit(ops_state, next_edge_id, ops_state.crash_mask)
+}
+
+machine finish_tail_call_exit(
+    typed: @|typed_table|::LoweredTypes,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    program: @|lowered_ir|::LoweredProgram,
+    lowered_block: |lowered_ir|::LoweredBlock,
+    shape: |machine_results|::Shape,
+    roots: @|cleanup|::BlockRoots,
+    source_first_operation: u64,
+    source_first_struct: u64,
+    output_block_slot: u64,
+    local_block_id: u64,
+    first_block_parameter: u64,
+    emitted_parameter_count: u64,
+    first_operation: u64,
+    ops_state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> |block_state|::MachineBlockState
+    requires output_block_slot < workspace.input.
+    blocks.rows.length
+{
+    let callee_id: u32 = |lowered_ir|::find_machine_by_spec(program, lowered_block.term_val_a);
+    let routes: |crash_routes|::DeclaredCrashes = match callee_id != 0u32 {
+        true -> |crash_routes|::effective_declared_crashes(program, callee_id as u64),
+        false -> |crash_routes|::DeclaredCrashes { .. }
+    };
+    let tail_call_inst: |lowered_ir|::LoweredInst = |lowered_ir|::LoweredInst {
+        op: |lowered_ir|::OP_CALL,
+        arg_a: lowered_block.term_val_a,
+        arg_b: lowered_block.term_val_b,
+        imm_u64: lowered_block.term_target_true as u64,
+        type_id: shape.source,
+        ..
+    };
+    let outcome: |block_state|::MachineBlockState = match {
+        callee_id == 0u32 || routes.invalid -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
+        routes.guaranteed && routes.mask != 0u8 -> {
+            let emitted_no_normal: |call_arguments|::EmittedInvokeNoNormal = |call_arguments|::direct_invoke_no_normal(
+                typed,
+                program,
+                tail_call_inst,
+                ops_state.numbering,
+                program.inst_count as u64,
+                |dynamic_buffer|::as_slice::<u64>(@arenas.val_remap),
+                |dynamic_buffer|::as_slice::<u16>(@arenas.val_types),
+                |dynamic_buffer|::as_slice::<|projection|::Place>(@arenas.value_places),
+                @verdict.moved_into_argument,
+                @mutable workspace.input
+            );
+            match !emitted_no_normal.ok {
+                true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
+                false -> {
+                    let progress_ok: bool8 = |dynamic_buffer|::push_in_place::<|arenas_mod|::CallSite>(
+                        @mutable arenas.block.calls,
+                        |arenas_mod|::CallSite {
+                            instruction: verdict.wave_instruction_base,
+                            machine_id: ops_state.machine_id,
+                            ordinal: ops_state.direct_calls,
+                            callee: emitted_no_normal.callee
+                        }
+                    );
+                    match !progress_ok {
+                        true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                        false -> {
+                            mutable invoke_state: |block_state|::MachineBlockState = ops_state;
+                            invoke_state.direct_calls = ops_state.direct_calls +| 1u64;
+                            invoke_state.invoke_callee = emitted_no_normal.callee;
+                            invoke_state.invoke_arg_start = emitted_no_normal.arg_start;
+                            invoke_state.invoke_arg_count = emitted_no_normal.arg_count;
+                            invoke_state.invoke_struct_arg_start = emitted_no_normal.struct_arg_start;
+                            invoke_state.invoke_struct_arg_count = emitted_no_normal.struct_arg_count;
+                            invoke_state.invoke_crash_mask = routes.mask;
+                            let emitted_op_count: u64 = workspace.input.op_count -| first_operation;
+                            emit_invoke_no_normal(
+                                output_block_slot,
+                                local_block_id,
+                                first_block_parameter,
+                                emitted_parameter_count,
+                                first_operation,
+                                emitted_op_count,
+                                invoke_state,
+                                workspace
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        _ -> {
+            let unit: bool8 = |value_bindings|::is_unit_scalar(shape.carrier);
+            let result_value: u64 = match unit {
+                true -> 0u64,
+                false -> ops_state.next_value_id
+            };
+            let output: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: result_value, scalar_type: shape.carrier };
+            let carrier_ok: bool8 = unit || |storage|::value_scalar(shape.carrier);
+            let ops_before_call: u64 = workspace.input.op_count;
+            let emitted: |call_arguments|::Emitted = match carrier_ok {
+                true ->
+                    |call_arguments|::direct(
+                        typed,
+                        program,
+                        tail_call_inst,
+                        ops_state.numbering,
+                        program.inst_count as u64,
+                        ops_state.next_op_id,
+                        output,
+                        |machine_results|::destination_type(shape),
+                        |dynamic_buffer|::as_slice::<u64>(@arenas.val_remap),
+                        |dynamic_buffer|::as_slice::<u16>(@arenas.val_types),
+                        |dynamic_buffer|::as_slice::<|projection|::Place>(@arenas.value_places),
+                        @verdict.moved_into_argument,
+                        @mutable workspace.input
+                    ),
+                false -> |call_arguments|::Emitted { .. }
+            };
+            let edge_id: u64 = ops_state.next_edge_id;
+            let structural_ok: bool8 = match shape.storage != 0u64 {
+                true ->
+                    emitted.ok && emitted.place != 0u64 && |canonical_publish|::push_structural_return(
+                        @mutable workspace.input,
+                        output_block_slot,
+                        edge_id,
+                        emitted.place
+                    ),
+                false -> emitted.ok
+            };
+            let progress_ok: bool8 = match structural_ok {
+                true ->
+                    |dynamic_buffer|::push_in_place::<|arenas_mod|::CallSite>(
+                        @mutable arenas.block.calls,
+                        |arenas_mod|::CallSite {
+                            instruction: verdict.wave_instruction_base,
+                            machine_id: ops_state.machine_id,
+                            ordinal: ops_state.direct_calls,
+                            callee: |machine_order|::published(ops_state.numbering, callee_id as u64)
+                        }
+                    ),
+                false -> false
+            };
+            match progress_ok && |cleanup|::return_discards(
+                    @mutable workspace.input,
+                    roots,
+                    @mutable arenas.ownership,
+                    source_first_operation,
+                    source_first_struct,
+                    output_block_slot,
+                    shape.storage != 0u64
+                ) {
+                false -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
+                true -> {
+                    workspace.input.blocks.rows[output_block_slot] = |scalar_body|::ScalarBlock {
+                        id: local_block_id,
+                        first_param: first_block_parameter,
+                        param_count: emitted_parameter_count,
+                        first_op: first_operation,
+                        op_count: workspace.input.op_count -| first_operation,
+                        exit: match unit || shape.storage != 0u64 {
+                            true -> |scalar_body|::ScalarExit::ReturnUnit { edge: edge_id },
+                            false -> |scalar_body|::ScalarExit::Return { edge: edge_id, value: result_value }
+                        },
+                        ..
+                    };
+                    workspace.input.blocks.count = output_block_slot + 1u64;
+                    let added_ops: u64 = workspace.input.op_count -| ops_before_call;
+                    let next_val_id: u64 = match unit {
+                        true -> ops_state.next_value_id,
+                        false -> |block_state|::increment_u64_clamped(ops_state.next_value_id)
+                    };
+                    mutable after_call: |block_state|::MachineBlockState = |block_state|::block_state_with_op_and_value(
+                        ops_state,
+                        ops_state.next_op_id +| added_ops,
+                        next_val_id
+                    );
+                    after_call.direct_calls = ops_state.direct_calls +| 1u64;
+                    |block_state|::block_state_after_exit(after_call, |block_state|::increment_u64_clamped(edge_id), ops_state.crash_mask | routes.mask)
+                }
+            }
+        }
+    };
+    outcome
 }
 
 machine finish_crash_exit(
