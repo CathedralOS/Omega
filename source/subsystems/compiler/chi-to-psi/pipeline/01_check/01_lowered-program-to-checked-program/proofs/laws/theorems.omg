@@ -1,0 +1,812 @@
+// Stage 06 logical theorem application validation, two-pass citation
+// finalization, evidence-field citation checks, and inductive machine
+// contract verification.
+//
+// 1:1 Omega port of:
+// - `source-rust/.../06_lowered-program-to-checked-program/src/proofs/theorems.rs`
+// - `#663 SG-05` recursive inductive machine contract & structural descent verification.
+
+public const THM_CHECK_OK: u8 = 0u8;
+public const THM_CHECK_FOREIGN_SUM_SUBJECT: u8 = 1u8;
+public const THM_CHECK_FOREIGN_RECORD_SUBJECT: u8 = 2u8;
+public const THM_CHECK_UNDECLARED_SCALAR: u8 = 3u8;
+public const THM_CHECK_SCALAR_CARRIER_MISMATCH: u8 = 4u8;
+public const THM_CHECK_UNAVAILABLE_SCALAR: u8 = 5u8;
+public const THM_CHECK_MISSING_APPLICATION: u8 = 6u8;
+public const THM_CHECK_DUPLICATE_APPLICATION: u8 = 7u8;
+public const THM_CHECK_INVALID_CLAUSE_INDEX: u8 = 8u8;
+public const THM_CHECK_CITATION_ORDER_INVALID: u8 = 9u8;
+public const THM_CHECK_RETAINED_ACTUAL_MISMATCH: u8 = 10u8;
+public const THM_CHECK_UNPROVED_DERIVATION: u8 = 11u8;
+public const THM_CHECK_INVALID_CALL_SITE: u8 = 12u8;
+public const THM_CHECK_INVALID_EVIDENCE_FIELD: u8 = 13u8;
+public const THM_CHECK_INDUCTIVE_FALSE_ENSURES: u8 = 14u8;
+public const THM_CHECK_INDUCTIVE_NON_TERMINATING: u8 = 15u8;
+public const THM_CHECK_CAPACITY_EXHAUSTED: u8 = 16u8;
+public const THM_CHECK_UNKNOWN_TAG: u8 = 17u8;
+
+public const ABSENT_INDEX: u64 = 18446744073709551615u64;
+
+// Value origin tags matching `terminal_check_tables::values::ValueOrigin`.
+public const VALUE_ORIGIN_MACHINE_PARAM: u8 = 1u8;
+public const VALUE_ORIGIN_BLOCK_PARAM: u8 = 2u8;
+public const VALUE_ORIGIN_OPERATION: u8 = 3u8;
+public const VALUE_ORIGIN_MACHINE_RESULT: u8 = 4u8;
+public const VALUE_ORIGIN_STORAGE_CONTENT: u8 = 5u8;
+public const VALUE_ORIGIN_STORAGE_CASE: u8 = 6u8;
+
+// Structural place producer tags matching `StructuralPlaceKind`.
+public const PLACE_KIND_PARAMETER: u8 = 1u8;
+public const PLACE_KIND_OPERATION_RESULT: u8 = 2u8;
+public const PLACE_KIND_OTHER: u8 = 3u8;
+
+// Theorem citation source tags (`TheoremSource`).
+public const CITATION_SOURCE_FORMAL: u8 = 1u8;
+public const CITATION_SOURCE_NAMED: u8 = 2u8;
+
+// Invocation operation tags permitted to carry `erased_proof_arguments`
+// (`theorems.rs:479-496`).
+public const CALL_SITE_CALL: u8 = 1u8;
+public const CALL_SITE_CALL_UNIT: u8 = 2u8;
+public const CALL_SITE_CALL_STRUCTURAL_SCALAR: u8 = 3u8;
+public const CALL_SITE_CALL_STRUCTURAL_WITH_SCALARS: u8 = 4u8;
+public const CALL_SITE_OTHER: u8 = 5u8;
+public const CALL_SITE_SCALAR_SELECT: u8 = 6u8;
+public const CALL_SITE_SCALAR_CLASSIFY: u8 = 7u8;
+public const CALL_SITE_SCALAR_DECLASSIFY: u8 = 8u8;
+public const CALL_SITE_RECLASSIFY_STORAGE: u8 = 9u8;
+
+public data DomInterval [copy] {
+    enter: u64;
+    exit: u64;
+}
+
+public data StructuralPlaceInfo [copy] {
+    place_id: u64;
+    in_roots_table: bool8;
+    is_structural_formal: bool8;
+    place_kind: u8;
+    producer_dom: DomInterval;
+}
+
+public data ScalarValueInfo [copy] {
+    value_id: u64;
+    declared: bool8;
+    scalar_type_id: u64;
+    is_rigid: bool8;
+    origin_kind: u8;
+    origin_dom: DomInterval;
+}
+
+public data TheoremSubjectCheckRow [copy] {
+    is_sum_argument: bool8;
+    is_field_root: bool8;
+    place_id: u64;
+    value_id: u64;
+    expected_scalar_type_id: u64;
+    edge_dom: DomInterval;
+}
+
+public data TheoremAppRow [copy] {
+    machine_id: u64;
+    edge_id: u64;
+    premise_count: u64;
+    ensures_count: u64;
+}
+
+public data TheoremLookupResult [copy] {
+    status: u8;
+    row_index: u64;
+    ensures_count: u64;
+}
+
+public data TheoremCitationRow [copy] {
+    machine_id: u64;
+    site_operation_id: u64;
+    proof_position: u64;
+    source_kind: u8;
+    has_existing_derivations: bool8;
+    source_machine_exists: bool8;
+    derivation_obligations_proved: bool8;
+    instantiation_count: u64;
+    all_instantiations_proved: bool8;
+    has_retained_actual: bool8;
+    retained_actual_digest: u64;
+    derived_actual_digest: u64;
+    call_site_kind: u8;
+}
+
+public data CitationFinalizeResult [copy] {
+    status: u8;
+    finalized_count: u64;
+    failing_index: u64;
+}
+
+public data EvidenceFieldCitationRow [copy] {
+    owner_machine_id: u64;
+    cited_machine_exists: bool8;
+    cited_is_pure_logical: bool8;
+    citation_goals_well_formed: bool8;
+    all_three_obligations_proved: bool8;
+}
+
+public data InductiveCallSite [copy] {
+    is_recursive_self_call: bool8;
+    strictly_descends_inductive_subject: bool8;
+    has_proved_rank_descent: bool8;
+}
+
+public data InductiveMachineSpec [copy] {
+    machine_id: u64;
+    takes_or_returns_inductive_data: bool8;
+    has_ensures_contract: bool8;
+    ensures_proved: bool8;
+    termination_claimed: bool8;
+    call_start: u64;
+    call_count: u64;
+}
+
+public data InductiveCheckResult [copy] {
+    status: u8;
+    failing_machine_id: u64;
+}
+
+public machine dom_dominates(
+    outer: DomInterval,
+    inner: DomInterval
+) -> bool8 {
+    outer.enter <= inner.enter && inner.exit <= outer.exit
+}
+
+machine find_place_info_step(
+    places: @[StructuralPlaceInfo],
+    place_id: u64,
+    slot_index: u64
+) -> u64
+    requires slot_index <= places.length
+    terminates by places.length - slot_index
+{
+    let outcome: u64 = match slot_index < places.length {
+        false -> ABSENT_INDEX,
+        true ->
+            match places[slot_index].place_id == place_id {
+                true -> slot_index,
+                false -> find_place_info_step(places, place_id, slot_index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine find_value_info_step(
+    values: @[ScalarValueInfo],
+    value_id: u64,
+    slot_index: u64
+) -> u64
+    requires slot_index <= values.length
+    terminates by values.length - slot_index
+{
+    let outcome: u64 = match slot_index < values.length {
+        false -> ABSENT_INDEX,
+        true ->
+            match values[slot_index].value_id == value_id {
+                true -> slot_index,
+                false -> find_value_info_step(values, value_id, slot_index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine place_is_formal_or_dominated_producer(
+    info: StructuralPlaceInfo,
+    edge_dom: DomInterval
+) -> bool8 {
+    let outcome: bool8 = match !info.in_roots_table {
+        true -> false,
+        false ->
+            match info.is_structural_formal {
+                true -> true,
+                false -> info.place_kind == PLACE_KIND_OPERATION_RESULT && dom_dominates(info.producer_dom, edge_dom)
+            }
+    };
+    outcome
+}
+
+machine scalar_origin_is_fixed_available(
+    origin_kind: u8
+) -> bool8 {
+    let outcome: bool8 = match origin_kind {
+        1u8 -> true,
+        2u8 -> true,
+        3u8 -> true,
+        4u8 -> false,
+        5u8 -> false,
+        6u8 -> false,
+        _ -> false
+    };
+    outcome
+}
+
+// 1:1 port of `theorems.rs::validate` (lines 27-189).
+public machine validate_theorem_application_subjects(
+    subjects: @[TheoremSubjectCheckRow],
+    places: @[StructuralPlaceInfo],
+    values: @[ScalarValueInfo]
+) -> u8 {
+    validate_subjects_loop(subjects, places, values, 0u64)
+}
+
+machine validate_subjects_loop(
+    subjects: @[TheoremSubjectCheckRow],
+    places: @[StructuralPlaceInfo],
+    values: @[ScalarValueInfo],
+    subject_index: u64
+) -> u8
+    requires subject_index <= subjects.length
+    terminates by subjects.length - subject_index
+{
+    let outcome: u8 = match subject_index < subjects.length {
+        false -> THM_CHECK_OK,
+        true -> {
+            let row: TheoremSubjectCheckRow = subjects[subject_index];
+            match row.is_sum_argument {
+                true -> {
+                    let place_slot: u64 = find_place_info_step(places, row.place_id, 0u64);
+                    match place_slot < places.length && place_is_formal_or_dominated_producer(places[place_slot], row.edge_dom) {
+                        false -> THM_CHECK_FOREIGN_SUM_SUBJECT,
+                        true -> validate_subjects_loop(subjects, places, values, subject_index + 1u64)
+                    }
+                },
+                false -> {
+                    let root_ok: bool8 = match !row.is_field_root {
+                        true -> true,
+                        false -> {
+                            let field_slot: u64 = find_place_info_step(places, row.place_id, 0u64);
+                            field_slot < places.length && place_is_formal_or_dominated_producer(places[field_slot], row.edge_dom)
+                        }
+                    };
+                    match !root_ok {
+                        true -> THM_CHECK_FOREIGN_RECORD_SUBJECT,
+                        false -> {
+                            let val_slot: u64 = find_value_info_step(values, row.value_id, 0u64);
+                            match val_slot < values.length && values[val_slot].declared {
+                                false -> THM_CHECK_UNDECLARED_SCALAR,
+                                true -> {
+                                    let val_info: ScalarValueInfo = values[val_slot];
+                                    match val_info.scalar_type_id != row.expected_scalar_type_id || val_info.is_rigid {
+                                        true -> THM_CHECK_SCALAR_CARRIER_MISMATCH,
+                                        false ->
+                                            match !scalar_origin_is_fixed_available(val_info.origin_kind) || !dom_dominates(val_info.origin_dom, row.edge_dom) {
+                                                true -> THM_CHECK_UNAVAILABLE_SCALAR,
+                                                false -> validate_subjects_loop(subjects, places, values, subject_index + 1u64)
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// 1:1 port of `theorems.rs::lookup` + `goal` clause bounds + `fill` ensures count.
+public machine lookup_unique_theorem_application(
+    applications: @[TheoremAppRow],
+    owner_machine_id: u64,
+    edge_id: u64
+) -> TheoremLookupResult {
+    lookup_app_loop(applications, owner_machine_id, edge_id, 0u64, false, ABSENT_INDEX, 0u64)
+}
+
+machine lookup_app_loop(
+    applications: @[TheoremAppRow],
+    owner_machine_id: u64,
+    edge_id: u64,
+    row_index: u64,
+    found_one: bool8,
+    matched_index: u64,
+    matched_ensures: u64
+) -> TheoremLookupResult
+    requires row_index <= applications.length
+    terminates by applications.length - row_index
+{
+    let outcome: TheoremLookupResult = match row_index < applications.length {
+        false ->
+            match found_one {
+                true -> TheoremLookupResult {
+                        status: THM_CHECK_OK,
+                        row_index: matched_index,
+                        ensures_count: matched_ensures
+                    },
+                false -> TheoremLookupResult {
+                        status: THM_CHECK_MISSING_APPLICATION,
+                        row_index: ABSENT_INDEX,
+                        ensures_count: 0u64
+                    }
+            },
+        true -> {
+            let row: TheoremAppRow = applications[row_index];
+            match row.machine_id == owner_machine_id && row.edge_id == edge_id {
+                false -> lookup_app_loop(applications, owner_machine_id, edge_id, row_index + 1u64, found_one, matched_index, matched_ensures),
+                true ->
+                    match found_one {
+                        true -> TheoremLookupResult {
+                                status: THM_CHECK_DUPLICATE_APPLICATION,
+                                row_index: ABSENT_INDEX,
+                                ensures_count: 0u64
+                            },
+                        false -> lookup_app_loop(applications, owner_machine_id, edge_id, row_index + 1u64, true, row_index, row.ensures_count)
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine validate_theorem_goal_clause(
+    applications: @[TheoremAppRow],
+    owner_machine_id: u64,
+    edge_id: u64,
+    clause_index: u64
+) -> u8 {
+    let found: TheoremLookupResult = lookup_unique_theorem_application(applications, owner_machine_id, edge_id);
+    let outcome: u8 = match found.status != THM_CHECK_OK {
+        true -> found.status,
+        false ->
+            match found.row_index < applications.length && clause_index < applications[found.row_index].premise_count {
+                true -> THM_CHECK_OK,
+                false -> THM_CHECK_INVALID_CLAUSE_INDEX
+            }
+    };
+    outcome
+}
+
+machine call_site_accepts_proof_args(
+    call_site_kind: u8
+) -> bool8 {
+    let outcome: bool8 = match {
+        call_site_kind == CALL_SITE_CALL -> true,
+        call_site_kind == CALL_SITE_CALL_UNIT -> true,
+        call_site_kind == CALL_SITE_CALL_STRUCTURAL_SCALAR -> true,
+        call_site_kind == CALL_SITE_CALL_STRUCTURAL_WITH_SCALARS -> true,
+        call_site_kind == CALL_SITE_OTHER -> false,
+        call_site_kind == CALL_SITE_SCALAR_SELECT -> false,
+        call_site_kind == CALL_SITE_SCALAR_CLASSIFY -> false,
+        call_site_kind == CALL_SITE_SCALAR_DECLASSIFY -> false,
+        call_site_kind == CALL_SITE_RECLASSIFY_STORAGE -> false,
+        true -> false
+    };
+    outcome
+}
+
+// Two-pass atomic citation finalization (`theorems.rs::finalize_citations` lines 329-624):
+// Pass 1 validates every row (source derivation, instantiation supplies, contiguous
+// 0..k-1 `proof_position` per `(machine_id, site_operation_id)` group, retained
+// actual digest consistency, and allowed invocation site) BEFORE writing a single
+// slot into `finalized_actuals_out`.
+public machine finalize_theorem_citations_two_pass(
+    citations: @[TheoremCitationRow],
+    finalized_actuals_out: @mutable [u64]
+) -> CitationFinalizeResult {
+    let outcome: CitationFinalizeResult = match citations.length > finalized_actuals_out.length {
+        true -> CitationFinalizeResult {
+                status: THM_CHECK_CAPACITY_EXHAUSTED,
+                finalized_count: 0u64,
+                failing_index: 0u64
+            },
+        false -> {
+            let validated: CitationFinalizeResult = validate_citations_pass1_loop(citations, 0u64, 0u64, 0u64, 0u64, false);
+            match validated.status != THM_CHECK_OK {
+                true -> validated,
+                false -> {
+                    write_finalized_actuals_pass2_loop(citations, finalized_actuals_out, 0u64);
+                    CitationFinalizeResult {
+                        status: THM_CHECK_OK,
+                        finalized_count: citations.length,
+                        failing_index: ABSENT_INDEX
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine validate_citations_pass1_loop(
+    citations: @[TheoremCitationRow],
+    row_index: u64,
+    group_machine: u64,
+    group_site: u64,
+    expected_position: u64,
+    in_group: bool8
+) -> CitationFinalizeResult
+    requires row_index <= citations.length
+    terminates by citations.length - row_index
+{
+    let outcome: CitationFinalizeResult = match row_index < citations.length {
+        false -> CitationFinalizeResult {
+                status: THM_CHECK_OK,
+                finalized_count: citations.length,
+                failing_index: ABSENT_INDEX
+            },
+        true -> {
+            let row: TheoremCitationRow = citations[row_index];
+            let same_group: bool8 = in_group && row.machine_id == group_machine && row.site_operation_id == group_site;
+            let want_pos: u64 = match same_group {
+                true -> expected_position,
+                false -> 0u64
+            };
+            match row.proof_position != want_pos {
+                true -> CitationFinalizeResult {
+                        status: THM_CHECK_CITATION_ORDER_INVALID,
+                        finalized_count: 0u64,
+                        failing_index: row_index
+                    },
+                false ->
+                    match !call_site_accepts_proof_args(row.call_site_kind) {
+                        true -> CitationFinalizeResult {
+                                status: THM_CHECK_INVALID_CALL_SITE,
+                                finalized_count: 0u64,
+                                failing_index: row_index
+                            },
+                        false ->
+                            match row.has_retained_actual && row.retained_actual_digest != row.derived_actual_digest {
+                                true -> CitationFinalizeResult {
+                                        status: THM_CHECK_RETAINED_ACTUAL_MISMATCH,
+                                        finalized_count: 0u64,
+                                        failing_index: row_index
+                                    },
+                                false -> {
+                                    let source_ok: u8 = match row.source_kind {
+                                        1u8 -> THM_CHECK_OK,
+                                        2u8 ->
+                                            match !row.has_existing_derivations {
+                                                true ->
+                                                    match row.source_machine_exists && row.derivation_obligations_proved && (row.instantiation_count == 0u64
+                                                            || row.all_instantiations_proved) {
+                                                        true -> THM_CHECK_OK,
+                                                        false -> THM_CHECK_UNPROVED_DERIVATION
+                                                    },
+                                                false -> THM_CHECK_OK
+                                            },
+                                        _ -> THM_CHECK_UNKNOWN_TAG
+                                    };
+                                    match source_ok != THM_CHECK_OK {
+                                        true -> CitationFinalizeResult {
+                                                status: source_ok,
+                                                finalized_count: 0u64,
+                                                failing_index: row_index
+                                            },
+                                        false ->
+                                            match want_pos < 1048576u64 {
+                                                false ->
+                                                    CitationFinalizeResult {
+                                                        status: THM_CHECK_CITATION_ORDER_INVALID,
+                                                        finalized_count: 0u64,
+                                                        failing_index: row_index
+                                                    },
+                                                true ->
+                                                    validate_citations_pass1_loop(
+                                                        citations,
+                                                        row_index + 1u64,
+                                                        row.machine_id,
+                                                        row.site_operation_id,
+                                                        want_pos + 1u64,
+                                                        true
+                                                    )
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine write_finalized_actuals_pass2_loop(
+    citations: @[TheoremCitationRow],
+    finalized_actuals_out: @mutable [u64],
+    row_index: u64
+)
+    requires citations.length <= finalized_actuals_out.length
+    requires row_index <= citations.length
+    terminates by citations.length - row_index
+{
+    match row_index < citations.length {
+        false -> {},
+        true -> {
+            finalized_actuals_out[row_index] = citations[row_index].derived_actual_digest;
+            write_finalized_actuals_pass2_loop(citations, finalized_actuals_out, row_index + 1u64)
+        }
+    };
+}
+
+// 1:1 port of `theorems.rs::check_evidence_field_citations` (lines 631-665).
+public machine check_evidence_field_citations(
+    citations: @[EvidenceFieldCitationRow]
+) -> u8 {
+    check_evidence_fields_loop(citations, 0u64)
+}
+
+machine check_evidence_fields_loop(
+    citations: @[EvidenceFieldCitationRow],
+    row_index: u64
+) -> u8
+    requires row_index <= citations.length
+    terminates by citations.length - row_index
+{
+    let outcome: u8 = match row_index < citations.length {
+        false -> THM_CHECK_OK,
+        true -> {
+            let row: EvidenceFieldCitationRow = citations[row_index];
+            match row.cited_machine_exists && row.cited_is_pure_logical && row.citation_goals_well_formed && row.all_three_obligations_proved {
+                false -> THM_CHECK_INVALID_EVIDENCE_FIELD,
+                true -> check_evidence_fields_loop(citations, row_index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+// `#663 SG-05`: Verifies recursive inductive machines are NEVER silently skipped:
+// every inductive machine must discharge its `ensures` contract and every
+// recursive self-call must strictly descend structurally (or by a proved rank).
+machine check_inductive_calls_loop(
+    calls: @[InductiveCallSite],
+    end_index: u64,
+    call_index: u64
+) -> bool8
+    requires end_index <= calls.length && call_index <= end_index
+    terminates by end_index - call_index
+{
+    let outcome: bool8 = match call_index < end_index {
+        false -> true,
+        true -> {
+            let site: InductiveCallSite = calls[call_index];
+            let call_ok: bool8 = !site.is_recursive_self_call || site.strictly_descends_inductive_subject || site.has_proved_rank_descent;
+            match call_ok {
+                false -> false,
+                true -> check_inductive_calls_loop(calls, end_index, call_index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+public machine check_inductive_machine_contracts(
+    machines: @[InductiveMachineSpec],
+    calls: @[InductiveCallSite]
+) -> InductiveCheckResult {
+    check_inductive_machines_loop(machines, calls, 0u64)
+}
+
+machine check_inductive_machines_loop(
+    machines: @[InductiveMachineSpec],
+    calls: @[InductiveCallSite],
+    machine_index: u64
+) -> InductiveCheckResult
+    requires machine_index <= machines.length
+    terminates by machines.length - machine_index
+{
+    let outcome: InductiveCheckResult = match machine_index < machines.length {
+        false -> InductiveCheckResult { status: THM_CHECK_OK, failing_machine_id: 0u64 },
+        true -> {
+            let spec: InductiveMachineSpec = machines[machine_index];
+            match !spec.takes_or_returns_inductive_data {
+                true -> check_inductive_machines_loop(machines, calls, machine_index + 1u64),
+                false ->
+                    match spec.has_ensures_contract && !spec.ensures_proved {
+                        true -> InductiveCheckResult {
+                                status: THM_CHECK_INDUCTIVE_FALSE_ENSURES,
+                                failing_machine_id: spec.machine_id
+                            },
+                        false ->
+                            match !spec.termination_claimed {
+                                true -> InductiveCheckResult {
+                                        status: THM_CHECK_INDUCTIVE_NON_TERMINATING,
+                                        failing_machine_id: spec.machine_id
+                                    },
+                                false ->
+                                    match spec.call_start <= calls.length && spec.call_count <= calls.length - spec.call_start {
+                                        false -> InductiveCheckResult {
+                                                status: THM_CHECK_INDUCTIVE_NON_TERMINATING,
+                                                failing_machine_id: spec.machine_id
+                                            },
+                                        true ->
+                                            match check_inductive_calls_loop(calls, spec.call_start + spec.call_count, spec.call_start) {
+                                                false ->
+                                                    InductiveCheckResult {
+                                                        status: THM_CHECK_INDUCTIVE_NON_TERMINATING,
+                                                        failing_machine_id: spec.machine_id
+                                                    },
+                                                true -> check_inductive_machines_loop(machines, calls, machine_index + 1u64)
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// ============================================================================
+// Theorem application knowledge fill (`fill`), supply derivation (`derive_supply`),
+// and citation derivation (`derive_citation`) (Rust `proofs/theorems.rs:238,721,749`).
+// ============================================================================
+
+public data TheoremFillEntry [copy] {
+    application_id: u64;
+    clause_index: u64;
+    proposition_id: u32;
+    available_from_block: u32;
+    application_proved: bool8;
+}
+
+public data TheoremFillResult [copy] {
+    status: u8;
+    filled_count: u64;
+}
+
+public data DeriveSupplyInput [copy] {
+    formal_index: u64;
+    required_carrier_id: u64;
+    supplied_carrier_id: u64;
+    supplier_is_valid: bool8;
+    actual_digest: u64;
+}
+
+public data DeriveSupplyResult [copy] {
+    status: u8;
+    supply_count: u64;
+    combined_digest: u64;
+}
+
+public data DeriveCitationResult [copy] {
+    status: u8;
+    cited_proposition_id: u32;
+    dominates_site: bool8;
+}
+
+machine fill_theorem_knowledge_loop(
+    entries: @[TheoremFillEntry],
+    index: u64,
+    count: u64,
+    out_prop_ids: @mutable [u32]
+) -> TheoremFillResult
+    requires index <= count
+    requires count <= entries.length
+    requires count <= out_prop_ids.length
+    terminates by count - index
+{
+    let outcome: TheoremFillResult = match index < count {
+        false -> TheoremFillResult { status: THM_CHECK_OK, filled_count: count },
+        true -> {
+            let e: TheoremFillEntry = entries[index];
+            match !e.application_proved || e.proposition_id == 0u32 {
+                true -> TheoremFillResult { status: THM_CHECK_UNPROVED_DERIVATION, filled_count: index },
+                false -> {
+                    out_prop_ids[index] = e.proposition_id;
+                    fill_theorem_knowledge_loop(entries, index + 1u64, count, out_prop_ids)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors Rust `theorems.rs::fill`: populates proved theorem-application guarantees
+// into caller knowledge buffers, failing closed on any unproved application or zero prop.
+public machine fill_theorem_application_knowledge(
+    entries: @[TheoremFillEntry],
+    entry_count: u64,
+    out_prop_ids: @mutable [u32]
+) -> TheoremFillResult
+    requires entry_count <= entries.length
+{
+    let outcome: TheoremFillResult = match entry_count > out_prop_ids.length {
+        true -> TheoremFillResult { status: THM_CHECK_CAPACITY_EXHAUSTED, filled_count: 0u64 },
+        false -> fill_theorem_knowledge_loop(entries, 0u64, entry_count, out_prop_ids)
+    };
+    outcome
+}
+
+machine derive_supply_loop(
+    supplies: @[DeriveSupplyInput],
+    index: u64,
+    count: u64,
+    acc_digest: u64
+) -> DeriveSupplyResult
+    requires index <= count
+    requires count <= supplies.length
+    terminates by count - index
+{
+    let outcome: DeriveSupplyResult = match index < count {
+        false -> DeriveSupplyResult {
+                status: THM_CHECK_OK,
+                supply_count: count,
+                combined_digest: acc_digest
+            },
+        true -> {
+            let s: DeriveSupplyInput = supplies[index];
+            match {
+                !s.supplier_is_valid -> DeriveSupplyResult {
+                        status: THM_CHECK_UNPROVED_DERIVATION,
+                        supply_count: index,
+                        combined_digest: acc_digest
+                    },
+                s.required_carrier_id != s.supplied_carrier_id ->
+                    DeriveSupplyResult {
+                        status: THM_CHECK_SCALAR_CARRIER_MISMATCH,
+                        supply_count: index,
+                        combined_digest: acc_digest
+                    },
+                _ -> {
+                    let next_d: u64 = (acc_digest *| 1099511628211u64) ^ s.actual_digest;
+                    derive_supply_loop(supplies, index + 1u64, count, next_d)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors Rust `theorems.rs::derive_supply`: checks every theorem supply matches
+// its required carrier and produces a deterministic supply digest.
+public machine plan_derive_supply(
+    supplies: @[DeriveSupplyInput],
+    supply_count: u64
+) -> DeriveSupplyResult
+    requires supply_count <= supplies.length
+{
+    derive_supply_loop(supplies, 0u64, supply_count, 14695981039346656037u64)
+}
+
+// Mirrors Rust `theorems.rs::derive_citation`: verifies the cited theorem application
+// is unique, valid for `clause_index`, proved, and dominates the call site.
+public machine plan_derive_citation(
+    apps: @[TheoremAppRow],
+    machine_id: u64,
+    site_op_id: u64,
+    clause_index: u64,
+    source_dom: DomInterval,
+    site_dom: DomInterval,
+    proposition_id: u32,
+    derivation_proved: bool8
+) -> DeriveCitationResult {
+    let lk: TheoremLookupResult = lookup_unique_theorem_application(apps, machine_id, site_op_id);
+    let dom_ok: bool8 = dom_dominates(source_dom, site_dom);
+    let outcome: DeriveCitationResult = match {
+        lk.status != THM_CHECK_OK -> DeriveCitationResult {
+                status: lk.status,
+                cited_proposition_id: 0u32,
+                dominates_site: dom_ok
+            },
+        clause_index >= lk.ensures_count -> DeriveCitationResult {
+                status: THM_CHECK_INVALID_CLAUSE_INDEX,
+                cited_proposition_id: 0u32,
+                dominates_site: dom_ok
+            },
+        !dom_ok -> DeriveCitationResult {
+                status: THM_CHECK_CITATION_ORDER_INVALID,
+                cited_proposition_id: 0u32,
+                dominates_site: false
+            },
+        !derivation_proved || proposition_id == 0u32 ->
+            DeriveCitationResult {
+                status: THM_CHECK_UNPROVED_DERIVATION,
+                cited_proposition_id: 0u32,
+                dominates_site: true
+            },
+        _ -> DeriveCitationResult {
+                status: THM_CHECK_OK,
+                cited_proposition_id: proposition_id,
+                dominates_site: true
+            }
+    };
+    outcome
+}

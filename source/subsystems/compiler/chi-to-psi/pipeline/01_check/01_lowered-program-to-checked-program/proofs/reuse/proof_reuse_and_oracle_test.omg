@@ -1,0 +1,532 @@
+use reuse_and_oracle.omg;
+use model.omg;
+use terms_and_equality.omg;
+use transport_and_oracle_tables.omg as tables;
+
+public data ProofReuseOracleWorkspace [copy] {
+    transport_entries: [|tables|::TransportedProofEntry; 16];
+    transport_buckets: [u32; 32];
+    relation_entries: [|tables|::RelationTableEntry; 16];
+    relation_buckets: [u32; 32];
+    fixed_index_entries: [|tables|::FixedIndexTableEntry; 16];
+    fixed_index_buckets: [u32; 32];
+}
+
+public trait ProofReuseAndOracleTests {
+    machine run(
+        workspace: @mutable ProofReuseOracleWorkspace
+    )
+        crashes? Trap;
+}
+
+public data ProofReuseOracleTestFunction = machine(workspace: @mutable ProofReuseOracleWorkspace) crashes? Trap;
+
+public machine with_proof_reuse_oracle_workspace<const Test: ProofReuseOracleTestFunction>()
+    crashes? Trap
+{
+    mutable workspace: ProofReuseOracleWorkspace;
+    Test(@mutable workspace);
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_transported_proof_index_preserves_dag_sharing(
+    workspace: @mutable ProofReuseOracleWorkspace
+)
+    satisfies ProofReuseAndOracleTests::run
+    crashes? Trap
+{
+    let empty_count: u64 = |tables|::table_clear_buckets(@mutable workspace.transport_buckets[..]);
+
+    let transported_proof_lookup: |tables|::TransportedProofLookup = |tables|::transported_proof_index_get(
+        @workspace.transport_entries[..],
+        empty_count,
+        @workspace.transport_buckets[..],
+        4096u64
+    );
+    require_true(!transported_proof_lookup.found);
+
+    let step_one: |tables|::TableInsertOutcome = |tables|::transported_proof_index_insert(
+        @mutable workspace.transport_entries[..],
+        empty_count,
+        @mutable workspace.transport_buckets[..],
+        4096u64,
+        11u32
+    );
+    let step_two: |tables|::TableInsertOutcome = |tables|::transported_proof_index_insert(
+        @mutable workspace.transport_entries[..],
+        step_one.entry_count,
+        @mutable workspace.transport_buckets[..],
+        8192u64,
+        22u32
+    );
+    require_true(step_one.inserted && step_two.inserted && step_two.entry_count == 2u64);
+
+    let hit_one: |tables|::TransportedProofLookup = |tables|::transported_proof_index_get(
+        @workspace.transport_entries[..],
+        step_two.entry_count,
+        @workspace.transport_buckets[..],
+        4096u64
+    );
+    let hit_two: |tables|::TransportedProofLookup = |tables|::transported_proof_index_get(
+        @workspace.transport_entries[..],
+        step_two.entry_count,
+        @workspace.transport_buckets[..],
+        8192u64
+    );
+    require_true(hit_one.found && hit_one.transported_node_id == 11u32);
+    require_true(hit_two.found && hit_two.transported_node_id == 22u32);
+}
+
+public machine test_storage_index_oracle_relation_and_extent_filtered_fixed_index_table(
+    workspace: @mutable ProofReuseOracleWorkspace
+)
+    satisfies ProofReuseAndOracleTests::run
+    crashes? Trap
+{
+    let empty_relations: u64 = |tables|::table_clear_buckets(@mutable workspace.relation_buckets[..]);
+    let empty_fixed: u64 = |tables|::table_clear_buckets(@mutable workspace.fixed_index_buckets[..]);
+
+    let point_zero: |tables|::ProgramPointKey = |tables|::ProgramPointKey { block_index: 2u32, step_index: 5u32 };
+    let rel_equal: |tables|::RelationTableKey = |tables|::RelationTableKey {
+        program_point: point_zero,
+        relation_kind: 0u8,
+        left_selector: |tables|::IndexSelectorKey { selector_kind: 0u8, selector_value: 7u64 },
+        right_selector: |tables|::IndexSelectorKey { selector_kind: 1u8, selector_value: 3u64 }
+    };
+    let rel_distinct: |tables|::RelationTableKey = |tables|::RelationTableKey {
+        program_point: point_zero,
+        relation_kind: 1u8,
+        left_selector: |tables|::IndexSelectorKey { selector_kind: 0u8, selector_value: 7u64 },
+        right_selector: |tables|::IndexSelectorKey { selector_kind: 1u8, selector_value: 3u64 }
+    };
+
+    let rel_step_one: |tables|::TableInsertOutcome = |tables|::oracle_relation_table_insert(
+        @mutable workspace.relation_entries[..],
+        empty_relations,
+        @mutable workspace.relation_buckets[..],
+        rel_equal,
+        true
+    );
+    let rel_step_two: |tables|::TableInsertOutcome = |tables|::oracle_relation_table_insert(
+        @mutable workspace.relation_entries[..],
+        rel_step_one.entry_count,
+        @mutable workspace.relation_buckets[..],
+        rel_distinct,
+        false
+    );
+    require_true(rel_step_one.inserted && rel_step_two.inserted && rel_step_two.entry_count == 2u64);
+
+    let eq_hit: |tables|::RelationTableLookup = |tables|::oracle_relation_table_get(
+        @workspace.relation_entries[..],
+        rel_step_two.entry_count,
+        @workspace.relation_buckets[..],
+        rel_equal
+    );
+    let ne_hit: |tables|::RelationTableLookup = |tables|::oracle_relation_table_get(
+        @workspace.relation_entries[..],
+        rel_step_two.entry_count,
+        @workspace.relation_buckets[..],
+        rel_distinct
+    );
+    require_true(eq_hit.found && eq_hit.proved);
+    require_true(ne_hit.found && !ne_hit.proved);
+
+    // Fixed index memo caches constant independent of extent, then filters by `< extent`.
+    let fixed_key: |tables|::FixedIndexTableKey = |tables|::FixedIndexTableKey { program_point: point_zero, value_id: 9u32 };
+    let fixed_insert: |tables|::TableInsertOutcome = |tables|::oracle_fixed_index_table_insert(
+        @mutable workspace.fixed_index_entries[..],
+        empty_fixed,
+        @mutable workspace.fixed_index_buckets[..],
+        fixed_key,
+        true,
+        4u64
+    );
+    require_true(fixed_insert.inserted);
+
+    let fits_extent: |tables|::FixedIndexTableLookup = |tables|::oracle_fixed_index_table_get(
+        @workspace.fixed_index_entries[..],
+        fixed_insert.entry_count,
+        @workspace.fixed_index_buckets[..],
+        fixed_key,
+        8u64
+    );
+    let exceeds_extent: |tables|::FixedIndexTableLookup = |tables|::oracle_fixed_index_table_get(
+        @workspace.fixed_index_entries[..],
+        fixed_insert.entry_count,
+        @workspace.fixed_index_buckets[..],
+        fixed_key,
+        4u64
+    );
+    let zero_extent: |tables|::FixedIndexTableLookup = |tables|::oracle_fixed_index_table_get(
+        @workspace.fixed_index_entries[..],
+        fixed_insert.entry_count,
+        @workspace.fixed_index_buckets[..],
+        fixed_key,
+        0u64
+    );
+    require_true(fits_extent.cached && fits_extent.within_extent && fits_extent.constant_index == 4u64);
+    require_true(exceeds_extent.cached && !exceeds_extent.within_extent);
+    require_true(zero_extent.cached && !zero_extent.within_extent);
+}
+
+public machine test_wired_reuse_and_oracle_entrypoints(
+    workspace: @mutable ProofReuseOracleWorkspace
+)
+    satisfies ProofReuseAndOracleTests::run
+    crashes? Trap
+{
+    let first_hash_state: u64 = |reuse_and_oracle|::reuse_hash_node_address(42u64);
+    let second_hash_state: u64 = |reuse_and_oracle|::reuse_hash_node_address(43u64);
+    require_true(first_hash_state == |reuse_and_oracle|::reuse_hash_node_address(42u64) && first_hash_state != second_hash_state);
+    let bool_byte_type: |model|::ScalarTypeDesc = |reuse_and_oracle|::reuse_scalar_type_boolean_bits(|model|::BOOLEAN_BYTE_WIDTH);
+    let bool_bit_type: |model|::ScalarTypeDesc = |reuse_and_oracle|::reuse_scalar_type_boolean_bits(1u64);
+    let bool_zero_type: |model|::ScalarTypeDesc = |reuse_and_oracle|::reuse_scalar_type_boolean_bits(0u64);
+    let u64_type: |model|::ScalarTypeDesc = |reuse_and_oracle|::reuse_scalar_type_fixed_integer(|model|::INT_SIGN_UNSIGNED, 64u64);
+    require_true(bool_byte_type.kind == |model|::SCALAR_KIND_BOOLEAN_BITS && bool_byte_type.fixed_bits == 8u64);
+    require_true(|terms_and_equality|::scalar_types_equal(bool_byte_type, bool_byte_type));
+    require_true(!|terms_and_equality|::scalar_types_equal(bool_byte_type, bool_bit_type));
+    require_true(!|terms_and_equality|::scalar_types_equal(bool_zero_type, bool_zero_type));
+    require_true(u64_type.kind == |model|::SCALAR_KIND_INTEGER && u64_type.fixed_bits == 64u64);
+    require_true(workspace.transport_buckets.length == 32u64);
+}
+
+machine fill_transport_prime_loop(
+    entries: @mutable [|tables|::TransportedProofEntry],
+    buckets: @mutable [u32],
+    entry_count: u64,
+    next_index: u64,
+    limit: u64
+) -> u64
+    requires entry_count <= entries.length && entry_count <= next_index && next_index <= limit && limit <= 100u64
+    ensures result <= entries.length
+    crashes? Trap
+    terminates by limit - next_index
+{
+    let outcome: u64 = match next_index < limit {
+        false -> entry_count,
+        true -> {
+            let addr: u64 = 1000u64 + next_index * 17u64;
+            let insert_outcome: |tables|::TableInsertOutcome = |reuse_and_oracle|::reuse_transported_proof_index_insert(
+                entries,
+                entry_count,
+                buckets,
+                addr,
+                (next_index + 10u64) as u32
+            );
+            match insert_outcome.inserted && insert_outcome.entry_count == entry_count + 1u64 {
+                true -> fill_transport_prime_loop(entries, buckets, insert_outcome.entry_count, next_index + 1u64, limit),
+                false -> {
+                    crash Trap;
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine verify_transport_prime_loop(
+    entries: @[|tables|::TransportedProofEntry],
+    entry_count: u64,
+    buckets: @[u32],
+    next_index: u64,
+    limit: u64
+)
+    requires entry_count <= entries.length && next_index <= limit && limit <= 100u64
+    crashes? Trap
+    terminates by limit - next_index
+{
+    match next_index < limit {
+        false -> {},
+        true -> {
+            let addr: u64 = 1000u64 + next_index * 17u64;
+            let transported_proof_lookup: |tables|::TransportedProofLookup = |reuse_and_oracle|::reuse_transported_proof_index_get(
+                entries,
+                entry_count,
+                buckets,
+                addr
+            );
+            require_true(transported_proof_lookup.found && transported_proof_lookup.transported_node_id == (next_index + 10u64) as u32);
+            verify_transport_prime_loop(entries, entry_count, buckets, next_index + 1u64, limit)
+        }
+    };
+}
+
+machine fill_relation_prime_loop(
+    entries: @mutable [|tables|::RelationTableEntry],
+    buckets: @mutable [u32],
+    entry_count: u64,
+    next_index: u64,
+    limit: u64
+) -> u64
+    requires entry_count <= entries.length && entry_count <= next_index && next_index <= limit && limit <= 100u64
+    ensures result <= entries.length
+    crashes? Trap
+    terminates by limit - next_index
+{
+    let outcome: u64 = match next_index < limit {
+        false -> entry_count,
+        true -> {
+            let key: |tables|::RelationTableKey = |tables|::RelationTableKey {
+                program_point: |tables|::ProgramPointKey { block_index: 3u32, step_index: next_index as u32 },
+                relation_kind: 0u8,
+                left_selector: |tables|::IndexSelectorKey { selector_kind: 0u8, selector_value: next_index },
+                right_selector: |tables|::IndexSelectorKey { selector_kind: 1u8, selector_value: next_index + 1u64 }
+            };
+            let insert_outcome: |tables|::TableInsertOutcome = |reuse_and_oracle|::reuse_oracle_relation_table_insert(
+                entries,
+                entry_count,
+                buckets,
+                key,
+                (next_index & 1u64) == 0u64
+            );
+            match insert_outcome.inserted && insert_outcome.entry_count == entry_count + 1u64 {
+                true -> fill_relation_prime_loop(entries, buckets, insert_outcome.entry_count, next_index + 1u64, limit),
+                false -> {
+                    crash Trap;
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine verify_relation_prime_loop(
+    entries: @[|tables|::RelationTableEntry],
+    entry_count: u64,
+    buckets: @[u32],
+    next_index: u64,
+    limit: u64
+)
+    requires entry_count <= entries.length && next_index <= limit && limit <= 100u64
+    crashes? Trap
+    terminates by limit - next_index
+{
+    match next_index < limit {
+        false -> {},
+        true -> {
+            let key: |tables|::RelationTableKey = |tables|::RelationTableKey {
+                program_point: |tables|::ProgramPointKey { block_index: 3u32, step_index: next_index as u32 },
+                relation_kind: 0u8,
+                left_selector: |tables|::IndexSelectorKey { selector_kind: 0u8, selector_value: next_index },
+                right_selector: |tables|::IndexSelectorKey { selector_kind: 1u8, selector_value: next_index + 1u64 }
+            };
+            let relation_table_lookup: |tables|::RelationTableLookup = |reuse_and_oracle|::reuse_oracle_relation_table_get(entries, entry_count, buckets, key);
+            require_true(relation_table_lookup.found && relation_table_lookup.proved == ((next_index & 1u64) == 0u64));
+            verify_relation_prime_loop(entries, entry_count, buckets, next_index + 1u64, limit)
+        }
+    };
+}
+
+machine fill_fixed_prime_loop(
+    entries: @mutable [|tables|::FixedIndexTableEntry],
+    buckets: @mutable [u32],
+    entry_count: u64,
+    next_index: u64,
+    limit: u64
+) -> u64
+    requires entry_count <= entries.length && entry_count <= next_index && next_index <= limit && limit <= 100u64
+    ensures result <= entries.length
+    crashes? Trap
+    terminates by limit - next_index
+{
+    let outcome: u64 = match next_index < limit {
+        false -> entry_count,
+        true -> {
+            let key: |tables|::FixedIndexTableKey = |tables|::FixedIndexTableKey {
+                program_point: |tables|::ProgramPointKey { block_index: 5u32, step_index: next_index as u32 },
+                value_id: (next_index + 100u64) as u32
+            };
+            let insert_outcome: |tables|::TableInsertOutcome = |reuse_and_oracle|::reuse_oracle_fixed_index_table_insert(
+                entries,
+                entry_count,
+                buckets,
+                key,
+                true,
+                next_index
+            );
+            match insert_outcome.inserted && insert_outcome.entry_count == entry_count + 1u64 {
+                true -> fill_fixed_prime_loop(entries, buckets, insert_outcome.entry_count, next_index + 1u64, limit),
+                false -> {
+                    crash Trap;
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine verify_fixed_prime_loop(
+    entries: @[|tables|::FixedIndexTableEntry],
+    entry_count: u64,
+    buckets: @[u32],
+    next_index: u64,
+    limit: u64
+)
+    requires entry_count <= entries.length && next_index <= limit && limit <= 100u64
+    crashes? Trap
+    terminates by limit - next_index
+{
+    match next_index < limit {
+        false -> {},
+        true -> {
+            let key: |tables|::FixedIndexTableKey = |tables|::FixedIndexTableKey {
+                program_point: |tables|::ProgramPointKey { block_index: 5u32, step_index: next_index as u32 },
+                value_id: (next_index + 100u64) as u32
+            };
+            let fixed_index_table_lookup: |tables|::FixedIndexTableLookup = |reuse_and_oracle|::reuse_oracle_fixed_index_table_get(
+                entries,
+                entry_count,
+                buckets,
+                key,
+                limit
+            );
+            require_true(fixed_index_table_lookup.cached && fixed_index_table_lookup.within_extent && fixed_index_table_lookup.constant_index == next_index);
+            verify_fixed_prime_loop(entries, entry_count, buckets, next_index + 1u64, limit)
+        }
+    };
+}
+
+public machine test_prime_capacity_full_load_and_wired_table_entrypoints(
+    workspace: @mutable ProofReuseOracleWorkspace
+)
+    satisfies ProofReuseAndOracleTests::run
+    crashes? Trap
+{
+    // 1. TransportedProofIndex with prime 11-bucket slice filled to 100% load.
+    let t_zero: u64 = |reuse_and_oracle|::reuse_table_clear_buckets(@mutable workspace.transport_buckets[0u64..11u64]);
+    let t_count: u64 = fill_transport_prime_loop(
+        @mutable workspace.transport_entries[..],
+        @mutable workspace.transport_buckets[0u64..11u64],
+        t_zero,
+        0u64,
+        11u64
+    );
+    require_true(t_count == 11u64);
+    verify_transport_prime_loop(@workspace.transport_entries[..], t_count, @workspace.transport_buckets[0u64..11u64], 0u64, 11u64);
+
+    // At 100% load: absent lookup terminates false, new insert fails closed, existing key updates in place.
+    let t_miss: |tables|::TransportedProofLookup = |reuse_and_oracle|::reuse_transported_proof_index_get(
+        @workspace.transport_entries[..],
+        t_count,
+        @workspace.transport_buckets[0u64..11u64],
+        99999u64
+    );
+    require_true(!t_miss.found);
+    let t_full: |tables|::TableInsertOutcome = |reuse_and_oracle|::reuse_transported_proof_index_insert(
+        @mutable workspace.transport_entries[..],
+        t_count,
+        @mutable workspace.transport_buckets[0u64..11u64],
+        99999u64,
+        777u32
+    );
+    require_true(!t_full.inserted && t_full.entry_count == 11u64);
+    let t_update: |tables|::TableInsertOutcome = |reuse_and_oracle|::reuse_transported_proof_index_insert(
+        @mutable workspace.transport_entries[..],
+        t_count,
+        @mutable workspace.transport_buckets[0u64..11u64],
+        1000u64,
+        555u32
+    );
+    require_true(t_update.inserted && t_update.entry_count == 11u64);
+    let t_updated_hit: |tables|::TransportedProofLookup = |reuse_and_oracle|::reuse_transported_proof_index_get(
+        @workspace.transport_entries[..],
+        t_count,
+        @workspace.transport_buckets[0u64..11u64],
+        1000u64
+    );
+    require_true(t_updated_hit.found && t_updated_hit.transported_node_id == 555u32);
+
+    // 2. Relation table with prime 7-bucket slice filled to 100% load.
+    let r_zero: u64 = |reuse_and_oracle|::reuse_table_clear_buckets(@mutable workspace.relation_buckets[0u64..7u64]);
+    let r_count: u64 = fill_relation_prime_loop(@mutable workspace.relation_entries[..], @mutable workspace.relation_buckets[0u64..7u64], r_zero, 0u64, 7u64);
+    require_true(r_count == 7u64);
+    verify_relation_prime_loop(@workspace.relation_entries[..], r_count, @workspace.relation_buckets[0u64..7u64], 0u64, 7u64);
+    let r_absent_key: |tables|::RelationTableKey = |tables|::RelationTableKey {
+        program_point: |tables|::ProgramPointKey { block_index: 9u32, step_index: 9u32 },
+        relation_kind: 1u8,
+        left_selector: |tables|::IndexSelectorKey { selector_kind: 0u8, selector_value: 99u64 },
+        right_selector: |tables|::IndexSelectorKey { selector_kind: 1u8, selector_value: 100u64 }
+    };
+    require_true(!|reuse_and_oracle|::reuse_oracle_relation_table_get(
+        @workspace.relation_entries[..],
+        r_count,
+        @workspace.relation_buckets[0u64..7u64],
+        r_absent_key
+    ).found);
+    let r_full: |tables|::TableInsertOutcome = |reuse_and_oracle|::reuse_oracle_relation_table_insert(
+        @mutable workspace.relation_entries[..],
+        r_count,
+        @mutable workspace.relation_buckets[0u64..7u64],
+        r_absent_key,
+        true
+    );
+    require_true(!r_full.inserted && r_full.entry_count == 7u64);
+
+    // 3. Fixed-index table with prime 13-bucket slice filled to 100% load.
+    let f_zero: u64 = |reuse_and_oracle|::reuse_table_clear_buckets(@mutable workspace.fixed_index_buckets[0u64..13u64]);
+    let f_count: u64 = fill_fixed_prime_loop(
+        @mutable workspace.fixed_index_entries[..],
+        @mutable workspace.fixed_index_buckets[0u64..13u64],
+        f_zero,
+        0u64,
+        13u64
+    );
+    require_true(f_count == 13u64);
+    verify_fixed_prime_loop(@workspace.fixed_index_entries[..], f_count, @workspace.fixed_index_buckets[0u64..13u64], 0u64, 13u64);
+    let f_absent_key: |tables|::FixedIndexTableKey = |tables|::FixedIndexTableKey {
+        program_point: |tables|::ProgramPointKey { block_index: 9u32, step_index: 9u32 },
+        value_id: 999u32
+    };
+    require_true(!|reuse_and_oracle|::reuse_oracle_fixed_index_table_get(
+        @workspace.fixed_index_entries[..],
+        f_count,
+        @workspace.fixed_index_buckets[0u64..13u64],
+        f_absent_key,
+        20u64
+    ).cached);
+    let f_full: |tables|::TableInsertOutcome = |reuse_and_oracle|::reuse_oracle_fixed_index_table_insert(
+        @mutable workspace.fixed_index_entries[..],
+        f_count,
+        @mutable workspace.fixed_index_buckets[0u64..13u64],
+        f_absent_key,
+        true,
+        1u64
+    );
+    require_true(!f_full.inserted && f_full.entry_count == 13u64);
+
+    // 4. Empty bucket slices fail closed cleanly across all 3 tables.
+    require_true(!|reuse_and_oracle|::reuse_transported_proof_index_insert(
+        @mutable workspace.transport_entries[..],
+        t_count,
+        @mutable workspace.transport_buckets[0u64..0u64],
+        1u64,
+        1u32
+    ).inserted);
+    require_true(!|reuse_and_oracle|::reuse_oracle_relation_table_insert(
+        @mutable workspace.relation_entries[..],
+        r_count,
+        @mutable workspace.relation_buckets[0u64..0u64],
+        r_absent_key,
+        true
+    ).inserted);
+    require_true(!|reuse_and_oracle|::reuse_oracle_fixed_index_table_insert(
+        @mutable workspace.fixed_index_entries[..],
+        f_count,
+        @mutable workspace.fixed_index_buckets[0u64..0u64],
+        f_absent_key,
+        true,
+        0u64
+    ).inserted);
+}
