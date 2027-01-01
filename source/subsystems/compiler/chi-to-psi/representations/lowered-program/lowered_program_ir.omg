@@ -9046,6 +9046,32 @@ public machine set_block_terminator(
     };
 }
 
+// The type checker accepts a place of type T for a shared @T formal.
+// Materialize that loan at the call so ownership sees the borrow and the
+// returned view keeps the original place. Explicit references pass through.
+public machine append_shared_argument(
+    program: @mutable LoweredProgram,
+    block: u32,
+    value: u32,
+    formal: u32,
+    referent: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let argument: u32 = match value != VALUE_NONE && (value as u64) <= program.insts.length && referent != |lowered_types|::TYPE_NONE {
+        false -> value,
+        true -> {
+            let source: LoweredInst = insts_at(program, (value - 1) as u64);
+            match source.type_id == referent && (source.op == OP_FIELD_READ || source.op == OP_INDEX_READ || source.op == OP_DEREF || source.op == OP_LOAD_LOCAL
+                    || source.op == OP_PARAM) {
+                true -> append_inst(program, block, OP_BORROW, formal, value, |lowered_types|::REF_ACCESS_SHARED, 0),
+                false -> value
+            }
+        }
+    };
+    append_arg(program, argument)
+}
+
 public machine append_arg(
     program: @mutable LoweredProgram,
     value_id: u32

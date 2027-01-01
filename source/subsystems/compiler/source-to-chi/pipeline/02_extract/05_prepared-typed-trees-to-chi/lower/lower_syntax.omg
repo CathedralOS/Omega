@@ -2009,10 +2009,12 @@ machine append_call_args_from_span(
     tables: @|trees|::SyntaxTreeTables,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    block: u32,
     signature: u32,
     skip: u32,
     span: |relocation|::PageHandleSpan,
-    val_map: @ExprValueMap,
+    val_map: @mutable ExprValueMap,
     program: @mutable |lowered_program|::LoweredProgram
 ) -> u32 {
     let arguments_start: u32 = program.arg_count;
@@ -2027,7 +2029,7 @@ machine append_call_args_from_span(
             let count: u64 = span.count as u64;
             match base <= tables.expressions.expression_handles.length && count <= tables.expressions.expression_handles.length - base {
                 true -> {
-                    loop (tables, typed, prepared, signature, skip, base, 0u64, count, val_map, program);
+                    loop (tables, typed, prepared, resolved, block, signature, skip, base, 0u64, count, val_map, program);
                     arguments_start
                 },
                 false -> {
@@ -2043,12 +2045,14 @@ machine append_call_args_from_span(
         tables: @|trees|::SyntaxTreeTables,
         typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        block: u32,
         signature: u32,
         skip: u32,
         base: u64,
         offset: u64,
         count: u64,
-        val_map: @ExprValueMap,
+        val_map: @mutable ExprValueMap,
         program: @mutable |lowered_program|::LoweredProgram
     )
         requires offset <= count && base <= tables.expressions.expression_handles.length && count <= tables.expressions.expression_handles.length - base
@@ -2069,8 +2073,17 @@ machine append_call_args_from_span(
                     _ -> |typed_syntax_side_table|::TYPE_NONE
                 };
                 _ = land_integer_destination(tables, typed, prepared, argument, value_id, destination, program);
-                _ = |lowered_program|::append_arg(program, value_id);
-                loop (tables, typed, prepared, signature, skip, base, offset + 1u64, count, val_map, program)
+                match kind == |typed_syntax_side_table|::TY_KIND_MACHINE && is_shared_reference_type(typed, destination) {
+                    true -> {
+                        let formal: u32 = instance_type(resolved, typed, prepared, @mutable val_map.substitutions, destination, program);
+                        let referent: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, formal);
+                        _ = |lowered_program|::append_shared_argument(program, block, value_id, formal, referent);
+                    },
+                    false -> {
+                        _ = |lowered_program|::append_arg(program, value_id);
+                    }
+                };
+                loop (tables, typed, prepared, resolved, block, signature, skip, base, offset + 1u64, count, val_map, program)
             },
             false -> {}
         };
@@ -4976,6 +4989,7 @@ machine boundary_guarantees_termination(
 // the activation before committing. Designated names stay in the request.
 machine emit_selection(
     tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     block: u32,
@@ -5062,7 +5076,7 @@ machine emit_selection(
                                         row.values.start.generation
                                     )
                             };
-                            _ = append_call_args_from_span(tables, typed, prepared, signature, skip, rest, map, program);
+                            _ = append_call_args_from_span(tables, typed, prepared, resolved, block, signature, skip, rest, map, program);
                             boundary(program, block, id, row.commit, result, offset, (row.values.count as u64) + 1)
                         }
                     }
@@ -6422,6 +6436,8 @@ machine finish_lower_expr(
                                         tables,
                                         typed,
                                         prepared,
+                                        resolved,
+                                        block_id,
                                         expression_type,
                                         0,
                                         elements,
@@ -6681,6 +6697,8 @@ machine finish_lower_expr(
                                                         tables,
                                                         typed,
                                                         prepared,
+                                                        resolved,
+                                                        block_id,
                                                         signature,
                                                         0,
                                                         value.arguments,
@@ -6700,7 +6718,7 @@ machine finish_lower_expr(
                                             }
                                         },
                                         |prepared_syntax_side_table|::CallTarget::Selection { request } ->
-                                            emit_selection(tables, typed, prepared, block_id, request, expression_type, val_map, program),
+                                            emit_selection(tables, resolved, typed, prepared, block_id, request, expression_type, val_map, program),
                                         _ -> {
                                             let id: u32 = match target {
                                                 |prepared_syntax_side_table|::CallTarget::Machine { spec } -> spec,
@@ -6740,6 +6758,8 @@ machine finish_lower_expr(
                                                                         tables,
                                                                         typed,
                                                                         prepared,
+                                                                        resolved,
+                                                                        block_id,
                                                                         |typed_syntax_side_table|::TYPE_NONE,
                                                                         0u32,
                                                                         value.arguments,
@@ -6796,6 +6816,8 @@ machine finish_lower_expr(
                                                                         tables,
                                                                         typed,
                                                                         prepared,
+                                                                        resolved,
+                                                                        block_id,
                                                                         ind_signature,
                                                                         0u32,
                                                                         value.arguments,
@@ -6873,6 +6895,8 @@ machine finish_lower_expr(
                                                         tables,
                                                         typed,
                                                         prepared,
+                                                        resolved,
+                                                        block_id,
                                                         signature,
                                                         0,
                                                         value.arguments,

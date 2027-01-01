@@ -1169,6 +1169,124 @@ machine run_loan_phase_expect(
     };
 }
 
+public trait PayloadLoanTests {
+    machine run()
+        reaches |vm|::OsPageMemory
+        crashes? Trap;
+}
+
+// A saved @slot.inner exposes the affine buffer as a place in the Live arm.
+// Only the helper's shared formal lends it. Passing it by value would move
+// out of the borrowed variant, even when the helper returns a scalar.
+machine check_payload_argument(
+    program: @mutable |lpir|::LoweredProgram,
+    returns_view: bool8,
+    by_value: bool8,
+    competing_access: u32
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    |lpir|::init_lowered_program(program);
+    |fixture_types|::seed(@mutable program.types);
+    let slot: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 1, 0, 0);
+    let inner: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 2, 0, 0);
+    let buffer: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 5, 0, 0);
+    let items: u32 = |fixture_types|::intern_array(@mutable program.types.pool, |types|::TYPE_U8, |types|::FixedArrayLength::Literal { value: 2 });
+    let slice: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0, 0);
+    let view: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice);
+    let slot_ref: u32 = match competing_access == |types|::REF_ACCESS_SHARED {
+        true -> |fixture_types|::intern_shared_reference(@mutable program.types.pool, slot),
+        false -> |fixture_types|::intern_mutable_reference(@mutable program.types.pool, slot)
+    };
+    let inner_ref: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, inner);
+    let buffer_ref: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, buffer);
+    let formal: u32 = match by_value {
+        true -> buffer,
+        false -> buffer_ref
+    };
+    let result_type: u32 = match returns_view {
+        true -> view,
+        false -> |types|::TYPE_U64
+    };
+    |lpir|::set_affine_record(program, 4, true);
+    |lpir|::set_record_at(program, 0, |lpir|::SourceRecord::Fields { first: 0, count: 1 });
+    |lpir|::set_record_at(program, 1, |lpir|::SourceRecord::Cases { first: 0, count: 2 });
+    |lpir|::set_record_at(program, 4, |lpir|::SourceRecord::Fields { first: 2, count: 1 });
+    _ = |lpir|::set_cases_at(program, 0, |lpir|::SourceCase { symbol: 3, first: 1, count: 0,.. });
+    _ = |lpir|::set_cases_at(program, 1, |lpir|::SourceCase { symbol: 4, first: 1, count: 1,.. });
+    _ = |lpir|::set_fields_at(program, 0, |lpir|::SourceField { symbol: 6, type_id: inner,.. });
+    _ = |lpir|::set_fields_at(program, 1, |lpir|::SourceField { symbol: 7, type_id: buffer,.. });
+    _ = |lpir|::set_fields_at(program, 2, |lpir|::SourceField { symbol: 8, type_id: items,.. });
+    program.field_count = 3;
+    program.case_count = 2;
+
+    let input: u32 = |lpir|::append_local(program, 9, slot_ref, true, false);
+    let body: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, body);
+    let base: u32 = |lpir|::append_inst(program, body, |lpir|::OP_PARAM, slot_ref, input, 0, 0);
+    let field: u32 = |lpir|::append_inst(program, body, |lpir|::OP_FIELD_READ, inner, base, 0, 0);
+    let subject: u32 = |lpir|::append_inst(program, body, |lpir|::OP_BORROW, inner_ref, field, |types|::REF_ACCESS_SHARED, 0);
+    let payload: u32 = |lpir|::append_inst(program, body, |lpir|::OP_FIELD_READ, buffer, subject, 0, 4u64);
+    let start: u32 = program.arg_count;
+    match by_value {
+        true -> require_ok(|lpir|::append_arg(program, payload)),
+        false -> require_ok(|lpir|::append_shared_argument(program, body, payload, formal, buffer))
+    };
+    // A second borrow of slot.inner overlaps the argument until the call.
+    match competing_access == |types|::REF_ACCESS_MUTABLE {
+        true -> {
+            let exclusive: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, inner);
+            _ = |lpir|::append_inst(program, body, |lpir|::OP_BORROW, exclusive, field, competing_access, 0);
+        },
+        false -> {
+            _ = |lpir|::append_inst(program, body, |lpir|::OP_BORROW, inner_ref, field, competing_access, 0);
+        }
+    };
+    let call: u32 = |lpir|::append_inst(program, body, |lpir|::OP_CALL, result_type, 12, start, 1);
+    |lpir|::set_block_terminator(program, body, |lpir|::TERM_RETURN, call, 0, 0, 0);
+    _ = |lpir|::append_machine(program, |fixture|::row(11, result_type, |fixture|::parameters(0, 1), |fixture|::block_range(0, body, 1)));
+
+    let parameter: u32 = |lpir|::append_local(program, 10, formal, true, false);
+    let helper: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, helper);
+    let source: u32 = |lpir|::append_inst(program, helper, |lpir|::OP_PARAM, formal, parameter, 0, 0);
+    let array: u32 = |lpir|::append_inst(program, helper, |lpir|::OP_FIELD_READ, items, source, 0, 0);
+    let operation: u8 = match returns_view {
+        true -> |lpir|::OP_COLLECTION_WINDOW,
+        false -> |lpir|::OP_COLLECTION_LENGTH
+    };
+    let output: u32 = |lpir|::append_inst(program, helper, operation, result_type, array, 0, 0);
+    |lpir|::set_block_terminator(program, helper, |lpir|::TERM_RETURN, output, 0, 0, 0);
+    _ = |lpir|::append_machine(program, |fixture|::row(12, result_type, |fixture|::parameters(1, 1), |fixture|::block_range(1, helper, 1)));
+    match returns_view {
+        true -> {
+            require_ok(|lpir|::set_machine_result_lifetime(program, 0, true, 1));
+            require_ok(|lpir|::set_machine_result_lifetime(program, 1, true, 1));
+        },
+        false -> {}
+    };
+    let conflict: bool8 = by_value || competing_access == |types|::REF_ACCESS_MUTABLE;
+    let expected: u8 = match conflict {
+        true -> |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT,
+        false -> |cverdict|::CHECK_REFUSAL_NONE
+    };
+    run_loan_phase_expect(program, !conflict, expected);
+}
+
+public machine test_borrowed_variant_payload_calls()
+    satisfies PayloadLoanTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory
+{
+    mutable program: |lpir|::LoweredProgram = make_program();
+    check_payload_argument(@mutable program, false, false, |types|::REF_ACCESS_SHARED);
+    check_payload_argument(@mutable program, true, false, |types|::REF_ACCESS_SHARED);
+    check_payload_argument(@mutable program, false, true, |types|::REF_ACCESS_SHARED);
+    check_payload_argument(@mutable program, false, false, |types|::REF_ACCESS_MUTABLE);
+    |lpir|::lowered_program_release(move program);
+}
+
 machine build_borrow_at_mutability_program(
     program: @mutable |lpir|::LoweredProgram,
     mutate_while_borrowed: bool8
