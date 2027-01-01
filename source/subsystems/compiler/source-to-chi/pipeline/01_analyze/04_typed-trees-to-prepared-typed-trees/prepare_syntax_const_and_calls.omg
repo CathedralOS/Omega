@@ -4049,3 +4049,20 @@ machine layout_type(
     };
     outcome
 }
+
+public machine is_deferred_layout_query_const(
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    value: |prepared_syntax_side_table|::ConstValue
+) -> bool8 {
+    let outcome: bool8 = match value.kind == |prepared_syntax_side_table|::CONST_DEFERRED_CALL && value.source_expression > 0u32 {
+        false -> false,
+        true -> {
+            let slot: u64 = (value.source_expression - 1u32) as u64;
+            match slot < prepared.calls.length {
+                true -> |prepared_syntax_side_table|::calls_get(prepared, slot).target in |prepared_syntax_side_table|::CallTarget::Layout,
+                false -> false
+            }
+        }
+    };
+    outcome
+}
