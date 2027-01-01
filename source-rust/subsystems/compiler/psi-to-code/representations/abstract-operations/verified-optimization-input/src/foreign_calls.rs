@@ -343,15 +343,40 @@ impl super::VerifiedPsiOptimizationInput {
     }
 }
 
-fn inline_run_realization(realization: &target_vocabulary::BoundarySettlementRealization) -> bool {
-    use target_vocabulary::{BoundaryRealization, BoundarySettlementRealization};
+fn inline_run_realization(
+    execution: target_vocabulary::CompilerBuiltinExecution,
+    realization: &target_vocabulary::BoundarySettlementRealization,
+) -> bool {
+    use target_vocabulary::{
+        BoundaryRealization, BoundarySettlementRealization, CompilerBuiltinExecution,
+    };
     match realization {
         BoundarySettlementRealization::Builtin(realization) => match realization {
-            BoundaryRealization::CoreResident(_)
-            | BoundaryRealization::CoreResidentPinnedFieldMut { .. }
-            | BoundaryRealization::CoreEach(_)
-            | BoundaryRealization::AccessLifecycle { .. }
-            | BoundaryRealization::AccessorScalarAccess(_) => true,
+            BoundaryRealization::CoreResident(operation) => {
+                execution == CompilerBuiltinExecution::CoreResident(*operation)
+            }
+            BoundaryRealization::CoreResidentPinnedFieldMut { .. } => {
+                execution == CompilerBuiltinExecution::CoreResidentPinnedFieldMut
+            }
+            BoundaryRealization::CoreEach(operation) => {
+                execution == CompilerBuiltinExecution::CoreEach(*operation)
+            }
+            BoundaryRealization::AccessLifecycle { boundary } => {
+                execution
+                    == CompilerBuiltinExecution::AccessLifecycle {
+                        boundary: *boundary,
+                        operation: terminal_psi::TerminalAccessLifecycleOperation::View,
+                    }
+            }
+            BoundaryRealization::AccessorScalarAccess(access) => {
+                execution
+                    == CompilerBuiltinExecution::AccessorScalarAccess {
+                        contract: access.contract,
+                        placement_commitment: access.demand.placement_commitment,
+                        access_slot: access.demand.access_slot,
+                        operation: access.demand.operation,
+                    }
+            }
             BoundaryRealization::StaticInterrupt { .. }
             | BoundaryRealization::ProgramImageRetainedSuffixStart
             | BoundaryRealization::WasmIntrinsic
@@ -374,7 +399,18 @@ fn inline_run_execution(
     settlement: Option<&provider_admission::AdmittedBoundarySettlement>,
 ) -> bool {
     use terminal_psi::CheckedBoundaryExecution;
-    let from_execution = match execution {
+    // An admitted settlement takes precedence over the declaration. A provider
+    // cannot inherit planless execution from an inline declaration.
+    if let Some(row) = settlement {
+        return match row.execution {
+            provider_admission::AdmittedBoundaryExecution::CompilerBuiltin(builtin) => {
+                inline_run_realization(builtin.execution(), &row.realization)
+            }
+            provider_admission::AdmittedBoundaryExecution::Provider(_)
+            | provider_admission::AdmittedBoundaryExecution::NativeBinding { .. } => false,
+        };
+    }
+    match execution {
         Some(
             CheckedBoundaryExecution::CoreResident(_)
             | CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
@@ -396,14 +432,7 @@ fn inline_run_execution(
             | CheckedBoundaryExecution::AlphaConsoleReadByte
             | CheckedBoundaryExecution::AlphaConsoleWriteByte,
         ) => false,
-    };
-    let from_settlement = settlement.is_some_and(|row| {
-        matches!(
-            row.execution,
-            provider_admission::AdmittedBoundaryExecution::CompilerBuiltin(_)
-        ) && inline_run_realization(&row.realization)
-    });
-    from_execution || from_settlement
+    }
 }
 
 #[test]
@@ -414,7 +443,7 @@ fn inline_run_classification_excludes_unresolved_and_provider_boundaries() {
     };
     use target_vocabulary::{
         AccessorScalarAccessRealization, BoundaryRealization, BoundarySettlementRealization,
-        HostedWriteByteI32Realization,
+        CompilerBuiltinExecution, HostedWriteByteI32Realization,
     };
     use terminal_psi::{
         AccessorScalarBoundaryDemand, AccessorValue, CheckedBoundaryExecution, StructuralAccess,
@@ -471,11 +500,50 @@ fn inline_run_classification_excludes_unresolved_and_provider_boundaries() {
             },
         }),
     );
-    assert!(inline_run_realization(&accessor_realization));
+    let non_builtin = provider_admission::AdmittedBoundarySettlement {
+        boundary,
+        execution: provider_admission::AdmittedBoundaryExecution::NativeBinding {
+            execution: target_vocabulary::NativeBindingExecution::from_commitments(
+                [1; 32], [2; 32], [3; 32],
+            )
+            .expect("nonzero commitments"),
+            schema: build_providers::plans::ServiceSchemaDigest::from_digest([1; 32]),
+        },
+        realization: accessor_realization.clone(),
+    };
+    assert!(!inline_run_execution(
+        Some(CheckedBoundaryExecution::AccessView),
+        Some(&non_builtin)
+    ));
+    let write = CompilerBuiltinExecution::AccessorScalarAccess {
+        contract: [1; 32],
+        placement_commitment: [2; 32],
+        access_slot: 0,
+        operation: TerminalAccessorKind::Write,
+    };
+    assert!(inline_run_realization(write, &accessor_realization));
+    assert!(!inline_run_realization(
+        CompilerBuiltinExecution::HostedWriteByteI32,
+        &accessor_realization
+    ));
+    assert!(!inline_run_realization(
+        CompilerBuiltinExecution::AccessorScalarAccess {
+            contract: [1; 32],
+            placement_commitment: [2; 32],
+            access_slot: 0,
+            operation: TerminalAccessorKind::Read,
+        },
+        &accessor_realization
+    ));
     assert!(inline_run_realization(
+        CompilerBuiltinExecution::AccessLifecycle {
+            boundary,
+            operation: terminal_psi::TerminalAccessLifecycleOperation::View
+        },
         &BoundarySettlementRealization::Builtin(BoundaryRealization::AccessLifecycle { boundary }),
     ));
     assert!(!inline_run_realization(
+        CompilerBuiltinExecution::HostedWriteByteI32,
         &BoundarySettlementRealization::Builtin(BoundaryRealization::HostedWriteByteI32(
             HostedWriteByteI32Realization
         )),

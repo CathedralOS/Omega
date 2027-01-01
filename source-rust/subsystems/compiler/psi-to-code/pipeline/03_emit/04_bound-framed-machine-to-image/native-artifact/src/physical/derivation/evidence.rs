@@ -6,6 +6,7 @@ use crate::NativePhysicalChild;
 use crate::NativePhysicalChildParts;
 use crate::NativePhysicalEvidence;
 use crate::NativePhysicalOccurrence;
+use crate::NativeSelectedProviderPlan;
 pub(crate) use crate::NormalizedForeignCallbackRelocations;
 use crate::PhysicalChildParent;
 use crate::PhysicalRelocationDisposition;
@@ -185,6 +186,33 @@ pub(crate) fn derive_physical_evidence(
     )
 }
 
+fn physical_provider_plan(
+    coordinate: Option<(usize, [u8; 32])>,
+    plans: &[NativeSelectedProviderPlan],
+    native: bool,
+    inline_run: bool,
+) -> Result<Option<&NativeSelectedProviderPlan>, &'static str> {
+    let selected_plan = admitted_provider_plan(coordinate, plans)?;
+    if native && selected_plan.is_some() {
+        return Err("native physical occurrence has competing checked supply");
+    }
+    if !native && !inline_run && selected_plan.is_none() {
+        return Err("native physical evidence requires a selected provider plan");
+    }
+    Ok(selected_plan)
+}
+
+#[test]
+fn only_admitted_inline_operations_can_omit_a_plan_on_non_native_boundaries() {
+    assert_eq!(physical_provider_plan(None, &[], false, true), Ok(None));
+    assert_eq!(
+        physical_provider_plan(None, &[], false, false),
+        Err("native physical evidence requires a selected provider plan")
+    );
+    // Inline admission never excuses a dangling plan reference.
+    assert!(physical_provider_plan(Some((0, [1; 32])), &[], false, true).is_err());
+}
+
 fn derive_object_physical_evidence(
     scope: &NativePhysicalEvidenceScope,
     target: NativeTarget,
@@ -359,7 +387,6 @@ fn derive_object_physical_evidence(
             .supply(occurrence.boundary())
             .ok_or("native physical evidence names an absent boundary requirement")?;
         let requirement = supply.requirement.as_ref();
-        let selected_plan = admitted_provider_plan(supply.plan, &admitted_calls.plans)?;
         let native = foreign.is_some_and(|foreign| {
             matches!(
                 foreign.provider_execution,
@@ -367,17 +394,13 @@ fn derive_object_physical_evidence(
                     | machine_code::ExternalExecutionRecord::FixedActivation(_)
             )
         });
-        if native && selected_plan.is_some() {
-            return Err("native physical occurrence has competing checked supply");
-        }
         let inline_run = installed.is_none()
             && foreign.is_none()
             && !internal_call
             && occurrence.operation().is_some()
             && supply.inline_run;
-        if !native && !inline_run && selected_plan.is_none() {
-            return Err("native physical evidence requires a selected provider plan");
-        }
+        let selected_plan =
+            physical_provider_plan(supply.plan, &admitted_calls.plans, native, inline_run)?;
         match (installed, foreign) {
             (Some(installed), None) => {
                 let selected_plan = selected_plan
