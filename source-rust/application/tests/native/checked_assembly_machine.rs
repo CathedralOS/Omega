@@ -1311,6 +1311,59 @@ machine main() crashes? Trap {
 }
 
 #[test]
+fn arm_writeback_scales_bytes_and_keeps_the_access_order() {
+    let source = r#"
+asm machine copy(input: @[u64; 4], output: @mutable [u64; 4]) -> u64 {
+    mov x3, 0;
+    ldp.pre x1, x2, input[x3], 8;
+    stp.post x2, x1, output[x3], 16;
+    ldr.post x4, input[x3], -8;
+    str.pre x4, output[x3], -16;
+    mov x0, x3;
+    ret;
+}
+asm machine extend(input: @[u8; 2]) -> u64 {
+    mov x3, 0;
+    ldrsb.pre x0, input[x3], 1;
+    ret;
+}
+machine main() crashes? Trap {
+    let input: [u64; 4] = [3u64, 5u64, 8u64, 13u64];
+    let small: [u8; 2] = [3u8, 255u8];
+    mutable output: [u64; 4] = [7u64, 7u64, 7u64, 7u64];
+    let index: u64 = copy(@input, @mutable output);
+    let signed: u64 = extend(@small);
+    transition index == 0u64 && output[0] == 13u64 && output[1] == 8u64 && output[2] == 5u64 && output[3] == 7u64 && signed == 18446744073709551615u64 { true -> ok(), false -> bad() }
+    machine ok() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    check_assembly_program(stage_source(source).path(), "linux_arm64", "main.omg");
+    for invalid in [
+        source.replace("ldp.pre x1, x2", "ldp.pre x1, x3"),
+        source.replace("stp.post x2, x1", "stp.post x3, x1"),
+        source.replace("ldrsb.pre x0", "ldrb.pre w3"),
+        source.replace("input[x3], 8;", "input[x3], 24;"),
+        source.replace("input[x3], 8;", "input[x3], 4;"),
+        source.replace("input[x3], 8;", "input[0], 8;"),
+        source.replace("input[x3], 8;", "input[x3];"),
+        source.replace("input[x3], -8;", "input[x3], 256;"),
+        source.replace("input[x3], -8;", "input[x3], x1;"),
+        source.replace("str.pre x4, output", "str.pre x4, input"),
+    ] {
+        let (output, report) = observations::run(
+            &stage_source(&invalid),
+            &["--check", "--target", "linux_arm64"],
+            &["main.omg"],
+        );
+        assert!(
+            !output.status.success() && !report.contains("internal compiler error"),
+            "{report}"
+        );
+    }
+}
+
+#[test]
 fn pairs_capture_the_index_and_check_both_elements() {
     let source = r#"
 asm machine fold(input: @[u64; 4], output: @mutable [u64; 4], offset: u64) -> u64

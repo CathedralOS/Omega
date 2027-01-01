@@ -860,6 +860,31 @@ fn catalog_names_semantic_refusal_classes() {
 }
 
 #[test]
+fn writeback_scales_signed_byte_displacements_exactly() {
+    use AsmMemoryTransferKind::{Load, StorePair};
+    assert_eq!(Load.element_delta(32, -256), Some(-64));
+    assert_eq!(Load.element_delta(64, 248), Some(31));
+    assert_eq!(Load.element_delta(64, 256), None);
+    assert_eq!(Load.element_delta(32, -1), None);
+    assert_eq!(StorePair.element_delta(64, -512), Some(-64));
+    assert_eq!(StorePair.element_delta(64, 504), Some(63));
+    assert_eq!(StorePair.element_delta(32, 256), None);
+    assert_eq!(StorePair.element_delta(64, -520), None);
+    for name in [
+        "ldur.pre",
+        "sturb.post",
+        "lea.pre",
+        "ldr.pre.post",
+        "stp.wb",
+    ] {
+        assert!(!matches!(
+            asm_catalog_entry(name),
+            Some(AsmCatalogEntry::Contract(_))
+        ));
+    }
+}
+
+#[test]
 fn memory_transfer_contracts_pin_place_operands_and_operand_order() {
     for (mnemonic, kind) in [
         ("ldp", AsmMemoryTransferKind::LoadPair),
@@ -874,7 +899,10 @@ fn memory_transfer_contracts_pin_place_operands_and_operand_order() {
         else {
             panic!("{mnemonic} must be contracted");
         };
-        assert_eq!(contract.shape, AsmInstructionShape::MemoryTransfer(kind));
+        assert_eq!(
+            contract.shape,
+            AsmInstructionShape::MemoryTransfer(kind, super::IndexMode::Direct)
+        );
         assert_eq!(contract.target, AsmTargetApplicability::Aarch64);
         assert_eq!(
             contract.availability,
@@ -1451,6 +1479,7 @@ fn catalog_exposure_counts_distinguish_aliases_and_refused_forms() {
 
     let ordinary = "xchg lock.xadd swp swpa swpl swpal ldadd ldadda ldaddl ldaddal ldclr ldclra ldclrl ldclral ldeor ldeora ldeorl ldeoral ldset ldseta ldsetl ldsetal stadd staddl stclr stclrl steor steorl stset stsetl \
         setz sete setnz setne setb setc setnae setae setnb setnc seto setno sets setns setp setpe setnp setpo setl setnge setge setnl setle setng setg setnle setbe setna seta setnbe \
+        ldr.pre ldr.post str.pre str.post ldp.pre ldp.post stp.pre stp.post ldrb.pre ldrb.post ldrh.pre ldrh.post ldrsb.pre ldrsb.post ldrsh.pre ldrsh.post ldrsw.pre ldrsw.post strb.pre strb.post strh.pre strh.post \
         ldrb ldurb ldrh ldurh ldrsb ldursb ldrsh ldursh ldrsw ldursw strb sturb strh sturh popcnt lzcnt tzcnt shl sal shr sar rol shlx shrx sarx rorx bswap not rev mvn clz rbit mul udiv sdiv lslv lsrv asrv rorv lsl lsr asr ror cmovz cmove cmovnz cmovne cmovb cmovc cmovnae cmovae cmovnb cmovnc cmovo cmovno cmovs cmovns cmovp cmovpe cmovnp cmovpo cmovl cmovnge cmovge cmovnl cmovle cmovng cmovg cmovnle cmovbe cmovna cmova cmovnbe \
         and or xor orr eor imul mulx umulh adcx adox adcs add sub test adds subs cmp b jz je jnz jne b.eq b.ne jb jc jnae jae jnb jnc b.cs b.hs b.cc b.lo jo jno b.vs b.vc js jns b.mi b.pl jp jpe jnp jpo jl jnge jge jnl b.lt b.ge jle jng jg jnle b.le b.gt jbe jna ja jnbe b.ls b.hi jmp hlt \
         swapgs int out in outw inw outl inl rdtsc lfence sfence mfence dmb cli sti popfq \
@@ -1534,8 +1563,8 @@ fn catalog_exposure_counts_distinguish_aliases_and_refused_forms() {
             | ConditionalSelect { .. }
             | ConditionalSet { .. }
             | RegisterMove
-            | MemoryTransfer(_)
-            | NarrowTransfer { .. } => 2,
+            | MemoryTransfer(..)
+            | EffectiveAddress => 2,
             PackedInteger(_) => 3,
             SchedulingHint(AsmSchedulingHintKind::Nop) => 4,
             Halt
@@ -1573,6 +1602,6 @@ fn catalog_exposure_counts_distinguish_aliases_and_refused_forms() {
     }
     assert_eq!(
         (spellings, contracts.len(), counts),
-        (672, 646, [2, 5, 185, 398, 1, 55])
+        (694, 668, [2, 5, 207, 398, 1, 55])
     );
 }
