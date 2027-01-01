@@ -54,9 +54,12 @@ public machine derive_manifest(
     let at: |envelope|::EnvelopeSlices = summary.sections;
     let start: u64 = at.publication_start;
     let size: u64 = at.publication_len;
+    let math_start: u64 = at.named_mathematical_exports_start;
+    let math_size: u64 = at.named_mathematical_exports_len;
     let outcome: bool8 = match {
         at.has_debug -> false,
         at.has_publication && (start > bytes.length || size > bytes.length - start) -> false,
+        at.has_named_mathematical_exports && (math_start > bytes.length || math_size > bytes.length - math_start) -> false,
         _ -> {
             let base: |loading|::TerminalArtifactManifest = |loading|::artifact_manifest_build(
                 domain_digest_encoder,
@@ -67,9 +70,14 @@ public machine derive_manifest(
                 false,
                 ""
             );
-            $output = match at.has_publication {
+            let after_pub: |loading|::TerminalArtifactManifest = match at.has_publication {
                 true -> |loading|::artifact_manifest_with_publication(domain_digest_encoder, base, @bytes[start..start + size]),
                 false -> base
+            };
+            $output = match at.has_named_mathematical_exports {
+                true ->
+                    |loading|::artifact_manifest_with_named_mathematical_exports(domain_digest_encoder, after_pub, @bytes[math_start..math_start + math_size]),
+                false -> after_pub
             };
             true
         }

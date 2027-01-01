@@ -24,4 +24,5 @@ worker-budget = { path = "../../../foundation/worker-budget" }
 optimization = { path = "../optimization-selections" }
 
 [dev-dependencies]
+mathematical-kernel = { path = "../../semantics/proofs/mathematical" }
 terminal-wire = { path = "../wire", features = ["test-support"] }

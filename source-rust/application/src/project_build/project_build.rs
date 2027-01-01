@@ -959,15 +959,26 @@ fn compile_subject(
             path, max_bytes, ..
         } = &request.mode
     {
-        let mut products: Vec<_> = portable.iter_mut().collect();
-        CompletedProduct::save_shared_psi_with_quota(&mut products, path, *max_bytes).map_err(
-            |reason| {
-                vec![
-                    Diagnostic::error(reason)
-                        .with_refusal_kind(diagnostics::CliRefusalKind::BuildCommandFailed),
-                ]
-            },
-        )?;
+        let is_math_only_export_package = portable
+            .first()
+            .and_then(CompletedProduct::artifact)
+            .is_some_and(|artifact| {
+                artifact.named_mathematical_exports().is_some()
+                    && artifact.semantic_module().machines.is_empty()
+                    && artifact.semantic_module().entry.is_none()
+            });
+        let save_result = if is_math_only_export_package {
+            save_math_only_shared_psi_with_quota(&portable, path, *max_bytes)
+        } else {
+            let mut products: Vec<_> = portable.iter_mut().collect();
+            CompletedProduct::save_shared_psi_with_quota(&mut products, path, *max_bytes)
+        };
+        save_result.map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::CliRefusalKind::BuildCommandFailed),
+            ]
+        })?;
         let identity = portable[0]
             .artifact()
             .expect("saved Psi retains its artifact")
@@ -989,6 +1000,79 @@ fn compile_subject(
         }
     });
     Ok(failures)
+}
+
+fn save_math_only_shared_psi_with_quota(
+    products: &[CompletedProduct],
+    path: &Path,
+    maximum_bytes: Option<u64>,
+) -> Result<(), String> {
+    use platform_custody::record_file::RecordFileRoot;
+
+    let (first, rest) = products
+        .split_first()
+        .ok_or("saving requires a portable program")?;
+    let artifact = first
+        .artifact()
+        .ok_or("saving requires an unpublished portable program")?;
+    artifact.admit_psi_publication()?;
+    if !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("psi"))
+    {
+        return Err("saving requires an unpublished program and a .psi output file".into());
+    }
+    let bytes = artifact.to_bytes();
+    if let Some(limit) = maximum_bytes
+        && bytes.len() as u64 > limit
+    {
+        return Err(format!(
+            "Psi artifact requires {} bytes, exceeding the {limit}-byte output quota",
+            bytes.len()
+        ));
+    }
+    let expected_manifest = artifact.manifest();
+    let expected_identity = artifact.view().identity();
+    for other in rest {
+        let other = other
+            .artifact()
+            .ok_or("saving requires an unpublished portable program")?;
+        if !std::ptr::eq(artifact, other) {
+            let sections_match = other.with_encoded_sections(|sections| {
+                let mut offset = 0usize;
+                for section in sections {
+                    let Some(end) = offset.checked_add(section.len()) else {
+                        return false;
+                    };
+                    if bytes.get(offset..end) != Some(*section) {
+                        return false;
+                    }
+                    offset = end;
+                }
+                offset == bytes.len()
+            });
+            if other.manifest() != expected_manifest
+                || other.view().identity() != expected_identity
+                || !sections_match
+            {
+                return Err(
+                    "the requested targets produce different Psi programs and cannot share one output file"
+                        .into(),
+                );
+            }
+        }
+    }
+    let parent = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let file = Path::new(path.file_name().ok_or("missing Psi output file name")?);
+    std::fs::create_dir_all(parent)
+        .map_err(|error| format!("cannot open output directory {}: {error}", parent.display()))?;
+    let refuse = |error| format!("cannot save {}: {error:?}", path.display());
+    let directory = RecordFileRoot::open_directory(parent).map_err(refuse)?;
+    directory.publish_output(file, &bytes).map_err(refuse)?;
+    Ok(())
 }
 
 fn settle_rechecks(
@@ -2024,6 +2108,151 @@ public machine main() {
                 &mut broken_observer,
             );
             assert_eq!(broken_summary.outcome, Reject);
+        });
+    }
+
+    #[test]
+    fn emit_psi_publishes_named_mathematical_exports_for_math_only_package_and_survives_omit_proof_certificates()
+     {
+        use super::{
+            BuildObserver, ExecutionOptions, ProjectBuildMode, ProjectBuildRequest,
+            execute_project_build_with_proof_ledgers,
+        };
+        use platform_custody::temporary_directory::TemporaryDirectory;
+        use std::fs;
+        use terminal_codec::{CanonicalTerminalArtifact, EncodedPsiSections};
+
+        #[derive(Default)]
+        struct NoopObserver {
+            errors: Vec<String>,
+        }
+        impl BuildObserver for NoopObserver {
+            fn on_preparation_failed(&mut self, diagnostics: &[Diagnostic]) {
+                for diagnostic in diagnostics {
+                    self.errors.push(diagnostic.to_string());
+                }
+            }
+            fn on_target_failed(
+                &mut self,
+                _profile: target::TargetProfile,
+                error: compiler::stage_validators::NativeValidationError,
+                _batch: bool,
+            ) {
+                self.errors.push(format!("{error:?}"));
+            }
+        }
+
+        let workspace = TemporaryDirectory::create("emit-psi-math-exports", false).unwrap();
+        let pkg_dir = workspace.path().join("cantor");
+        fs::create_dir_all(&pkg_dir).unwrap();
+        fs::write(
+            pkg_dir.join("build.omg"),
+            r#"use cantor.omg as cantor;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "cantor" };
+    Build::export_mathematics::<|cantor|::diagonal>(builder);
+}
+"#,
+        )
+        .unwrap();
+        fs::write(
+            pkg_dir.join("cantor.omg"),
+            r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+let private_step<u: |proof|::Level, A: |proof|::Type<u>>(value: A): A = value;
+
+public let diagonal<u: |proof|::Level, A: |proof|::Type<u>>(value: A): A =
+    private_step::<u, A>(value);
+"#,
+        )
+        .unwrap();
+
+        let full_psi = workspace.path().join("cantor_full.psi");
+        let stripped_psi = workspace.path().join("cantor_stripped.psi");
+        let tiny_psi = workspace.path().join("cantor_tiny.psi");
+
+        worker_budget::within_budget(move || {
+            let disable_stdlib = package_compilation::stdlib_bundle::StdlibReusePolicy::Disabled;
+            let target = target::TargetProfile::host();
+            let options = ExecutionOptions::default();
+
+            // 1. Default --emit-psi on mathematics-only BuildProduct::Package.
+            let mut full_observer = NoopObserver::default();
+            let full_summary = execute_project_build_with_proof_ledgers(
+                &ProjectBuildRequest::new(pkg_dir.join("build.omg"))
+                    .target(target)
+                    .stdlib_reuse(disable_stdlib)
+                    .emit_psi(&full_psi, None),
+                &options,
+                &[],
+                &mut full_observer,
+            );
+            assert_eq!(
+                full_summary.outcome, Complete,
+                "errors: {:?}",
+                full_observer.errors
+            );
+            let full_bytes = fs::read(&full_psi).unwrap();
+            let full_artifact = CanonicalTerminalArtifact::from_bytes(&full_bytes).unwrap();
+            let full_exports = full_artifact
+                .named_mathematical_exports()
+                .expect("math-only package must emit PSIMEX named mathematical exports");
+            assert_eq!(full_exports.declarations.len(), 2);
+            assert_eq!(full_exports.roots.len(), 1);
+            assert_eq!(full_exports.roots[0].canonical_name.as_ref(), "diagonal");
+            assert!(
+                full_artifact
+                    .manifest()
+                    .named_mathematical_exports()
+                    .is_some()
+            );
+
+            // 2. --emit-psi --omit-proof-certificates strips Section 6 while preserving PSIMEX.
+            let mut stripped_request = ProjectBuildRequest::new(pkg_dir.join("build.omg"))
+                .target(target)
+                .stdlib_reuse(disable_stdlib);
+            stripped_request.mode = ProjectBuildMode::EmitPsi {
+                path: stripped_psi.clone(),
+                max_bytes: None,
+                omit_proof_certificates: true,
+            };
+            let mut stripped_observer = NoopObserver::default();
+            let stripped_summary = execute_project_build_with_proof_ledgers(
+                &stripped_request,
+                &options,
+                &[],
+                &mut stripped_observer,
+            );
+            assert_eq!(
+                stripped_summary.outcome, Complete,
+                "errors: {:?}",
+                stripped_observer.errors
+            );
+            let stripped_bytes = fs::read(&stripped_psi).unwrap();
+            let sections = EncodedPsiSections::parse(&stripped_bytes, Default::default()).unwrap();
+            assert!(sections.ledger().is_empty());
+            assert!(sections.named_mathematical_exports().is_some());
+            let stripped_artifact = CanonicalTerminalArtifact::from_bytes(&stripped_bytes).unwrap();
+            assert_eq!(stripped_artifact.manifest(), full_artifact.manifest());
+            assert_eq!(
+                stripped_artifact.named_mathematical_exports_bytes(),
+                full_artifact.named_mathematical_exports_bytes()
+            );
+
+            // 3. Negative twin: --max-psi-output-bytes smaller than encoded bytes fails closed.
+            let mut quota_observer = NoopObserver::default();
+            let quota_summary = execute_project_build_with_proof_ledgers(
+                &ProjectBuildRequest::new(pkg_dir.join("build.omg"))
+                    .target(target)
+                    .stdlib_reuse(disable_stdlib)
+                    .emit_psi(&tiny_psi, Some((stripped_bytes.len() - 1) as u64)),
+                &options,
+                &[],
+                &mut quota_observer,
+            );
+            assert_eq!(quota_summary.outcome, Reject);
+            assert!(!tiny_psi.exists());
         });
     }
 }

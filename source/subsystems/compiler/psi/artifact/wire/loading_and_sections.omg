@@ -180,6 +180,8 @@ public data TerminalArtifactManifest [copy] {
     debug: [u8; 32];
     has_publication: bool8;
     publication: [u8; 32];
+    has_named_mathematical_exports: bool8;
+    named_mathematical_exports: [u8; 32];
     identity: [u8; 32];
 }
 
@@ -266,8 +268,46 @@ public machine artifact_manifest_build(
         debug: dbg_fp,
         has_publication: false,
         publication: bytes32_zero(),
+        has_named_mathematical_exports: false,
+        named_mathematical_exports: bytes32_zero(),
         identity: id
     }
+}
+
+machine artifact_manifest_recompute_identity(
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
+    manifest: TerminalArtifactManifest
+) -> [u8; 32] {
+    let base: [u8; 32] = artifact_identity_digest(
+        domain_digest_encoder,
+        manifest.semantic,
+        manifest.optimization,
+        manifest.has_installation,
+        manifest.installation,
+        manifest.has_debug,
+        manifest.debug
+    );
+    let after_publication: [u8; 32] = match manifest.has_publication {
+        true -> {
+            mutable subject: [u8; 64];
+            copy_bytes32_into(@mutable subject[0u64..32u64], @base[..]);
+            copy_bytes32_into(@mutable subject[32u64..64u64], @manifest.publication[..]);
+            let published_domain: [u8; 23] = "psi-published-artifact\0";
+            |digest_encoder|::dde_content(domain_digest_encoder, @published_domain[..], @subject[..])
+        },
+        false -> base
+    };
+    let final_id: [u8; 32] = match manifest.has_named_mathematical_exports {
+        true -> {
+            mutable subject: [u8; 64];
+            copy_bytes32_into(@mutable subject[0u64..32u64], @after_publication[..]);
+            copy_bytes32_into(@mutable subject[32u64..64u64], @manifest.named_mathematical_exports[..]);
+            let math_domain: [u8; 34] = "psi-mathematical-exports-artifact\0";
+            |digest_encoder|::dde_content(domain_digest_encoder, @math_domain[..], @subject[..])
+        },
+        false -> after_publication
+    };
+    final_id
 }
 
 public machine artifact_manifest_with_publication(
@@ -277,25 +317,7 @@ public machine artifact_manifest_with_publication(
 ) -> TerminalArtifactManifest {
     let pub_domain: [u8; 24] = "psi-publication-section\0";
     let pub_fp: [u8; 32] = artifact_hash_section(domain_digest_encoder, @pub_domain[..], publication_bytes);
-    let base: [u8; 32] = match manifest.has_publication {
-        true ->
-            artifact_identity_digest(
-                domain_digest_encoder,
-                manifest.semantic,
-                manifest.optimization,
-                manifest.has_installation,
-                manifest.installation,
-                manifest.has_debug,
-                manifest.debug
-            ),
-        false -> manifest.identity
-    };
-    mutable subject: [u8; 64];
-    copy_bytes32_into(@mutable subject[0u64..32u64], @base[..]);
-    copy_bytes32_into(@mutable subject[32u64..64u64], @pub_fp[..]);
-    let published_domain: [u8; 23] = "psi-published-artifact\0";
-    let final_id: [u8; 32] = |digest_encoder|::dde_content(domain_digest_encoder, @published_domain[..], @subject[..]);
-    TerminalArtifactManifest {
+    let updated: TerminalArtifactManifest = TerminalArtifactManifest {
         semantic: manifest.semantic,
         optimization: manifest.optimization,
         has_installation: manifest.has_installation,
@@ -304,6 +326,58 @@ public machine artifact_manifest_with_publication(
         debug: manifest.debug,
         has_publication: true,
         publication: pub_fp,
+        has_named_mathematical_exports: manifest.has_named_mathematical_exports,
+        named_mathematical_exports: manifest.named_mathematical_exports,
+        identity: bytes32_zero()
+    };
+    let final_id: [u8; 32] = artifact_manifest_recompute_identity(domain_digest_encoder, updated);
+    TerminalArtifactManifest {
+        semantic: updated.semantic,
+        optimization: updated.optimization,
+        has_installation: updated.has_installation,
+        installation: updated.installation,
+        has_debug: updated.has_debug,
+        debug: updated.debug,
+        has_publication: updated.has_publication,
+        publication: updated.publication,
+        has_named_mathematical_exports: updated.has_named_mathematical_exports,
+        named_mathematical_exports: updated.named_mathematical_exports,
+        identity: final_id
+    }
+}
+
+public machine artifact_manifest_with_named_mathematical_exports(
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
+    manifest: TerminalArtifactManifest,
+    exports_bytes: @[u8]
+) -> TerminalArtifactManifest {
+    let exports_domain: [u8; 39] = "psi-named-mathematical-exports-section\0";
+    let exports_fp: [u8; 32] = artifact_hash_section(domain_digest_encoder, @exports_domain[..], exports_bytes);
+    let updated: TerminalArtifactManifest = TerminalArtifactManifest {
+        semantic: manifest.semantic,
+        optimization: manifest.optimization,
+        has_installation: manifest.has_installation,
+        installation: manifest.installation,
+        has_debug: manifest.has_debug,
+        debug: manifest.debug,
+        has_publication: manifest.has_publication,
+        publication: manifest.publication,
+        has_named_mathematical_exports: true,
+        named_mathematical_exports: exports_fp,
+        identity: bytes32_zero()
+    };
+    let final_id: [u8; 32] = artifact_manifest_recompute_identity(domain_digest_encoder, updated);
+    TerminalArtifactManifest {
+        semantic: updated.semantic,
+        optimization: updated.optimization,
+        has_installation: updated.has_installation,
+        installation: updated.installation,
+        has_debug: updated.has_debug,
+        debug: updated.debug,
+        has_publication: updated.has_publication,
+        publication: updated.publication,
+        has_named_mathematical_exports: updated.has_named_mathematical_exports,
+        named_mathematical_exports: updated.named_mathematical_exports,
         identity: final_id
     }
 }
@@ -328,6 +402,8 @@ public machine artifact_manifest_empty(
         debug: bytes32_zero(),
         has_publication: false,
         publication: bytes32_zero(),
+        has_named_mathematical_exports: false,
+        named_mathematical_exports: bytes32_zero(),
         identity: bytes32_zero()
     }
 }
@@ -409,6 +485,9 @@ public machine artifact_manifest_eq(
         || bytes32_eq(left.debug, right.debug)) && left.has_publication == right.has_publication && (!left.has_publication || bytes32_eq(
         left.publication,
         right.publication
+    )) && left.has_named_mathematical_exports == right.has_named_mathematical_exports && (!left.has_named_mathematical_exports || bytes32_eq(
+        left.named_mathematical_exports,
+        right.named_mathematical_exports
     )) && bytes32_eq(left.identity, right.identity)
 }
 

@@ -161,8 +161,12 @@ pub use sections::semantic_module::canonical_order::{
     canonical_proposition_order_key, canonical_scalar_term_order_key,
 };
 pub use sections::semantic_module::mathematical_proof_evidence_wire::{
-    DecodedMathematicalProofEvidence, decode_mathematical_proof_evidence,
-    encode_mathematical_proof_evidence,
+    DecodedMathematicalProofEvidence, NamedMathematicalAssumptionIdentity,
+    NamedMathematicalAssumptionRow, NamedMathematicalExportRoot, NamedMathematicalExports,
+    NamedMathematicalQuotientAssumption, decode_mathematical_proof_evidence,
+    decode_named_mathematical_exports, decode_shared_mathematical_signature,
+    encode_mathematical_proof_evidence, encode_named_mathematical_exports,
+    encode_shared_mathematical_signature,
 };
 pub use terminal_psi::{SemanticFingerprint, TerminalPsiIdentity};
 

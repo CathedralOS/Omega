@@ -3978,7 +3978,7 @@ id.
 ## Canonical artifact
 
 The transport envelope starts with `PSIART\0\0` and a `u16` format marker.
-Only marker 4 is valid. Readers reject any other marker before reading lengths.
+Only marker 5 is valid. Readers reject any other marker (including legacy marker 4) before reading lengths.
 
 <!-- artifact-framing -->
 | # | Framing field | Bytes |
@@ -3987,7 +3987,8 @@ Only marker 4 is valid. Readers reject any other marker before reading lengths.
 | 2 | optimization section length | `u64` byte length of the optimization execution section |
 | 3 | debug presence | `u8`: 0 absent; 1 + `u64` debug section byte length |
 | 4 | publication section length | `u64` byte length, zero when publication is absent |
-| 5 | section bytes | Semantic, optimization, debug (when present), then publication (when present) |
+| 5 | named mathematical exports section length | `u64` byte length, zero when named mathematical exports are absent |
+| 6 | section bytes | Semantic, optimization, debug (when present), publication (when present), then named mathematical exports (when present) |
 
 The publication section starts with a `u64` byte length followed by that many
 bytes of record-storage encoded `PublishedEntryMetadata`. Within that record,
@@ -4018,13 +4019,58 @@ and then the debug section fingerprints, each `u8` 0 absent or 1 + 32 bytes.
 The base identity hashes those bytes under `psi-terminal-artifact-manifest\0`.
 For a published artifact, hash the entire publication section under
 `psi-publication-section\0`, then hash the 32-byte base identity followed by
-the 32-byte publication fingerprint under `psi-published-artifact\0`. Each
+the 32-byte publication fingerprint under `psi-published-artifact\0`. When the
+optional named mathematical exports section is present, hash the entire
+`PSIMEX\0\0` section under `psi-named-mathematical-exports-section\0`, then
+hash the preceding 32-byte identity (base or published) followed by the
+32-byte exports fingerprint under `psi-mathematical-exports-artifact\0`. Each
 domain digest includes the `u64` byte length followed by the bytes being hashed.
+
+### Named mathematical exports
+
+An optional named mathematical exports section is `PSIMEX\0\0` + `u16` format
+marker 1 + the shared `PSICORE\0` term table (`u32` node count + postorder DAG
+node rows) + the shared `PSICORE\0` declaration signature (counted declaration
+rows) + counted explicit assumptions + counted exported roots. When no
+`Build::export_mathematics` selections exist, the section is omitted
+(zero length in the `PSIART\0\0` header). The section sits before optional
+trailing Section 6 `PSIALN\0\0` so `--omit-proof-certificates` preserves it
+intact while stripping Section 6.
+
+Each assumption row encodes its `u32` declaration index into the shared
+signature followed by a tagged trust identity:
+
+<!-- mathematical-export-assumption-tags -->
+| Tag | Assumption identity | Fields after the tag |
+| --- | --- | --- |
+| 1 | Declared | `bool` has package identity + optional 32-byte package identity + module path string + canonical name string + 32-byte source content digest |
+| 2 | QuotientScheme | `u8` quotient-scheme assumption tag |
+
+<!-- quotient-scheme-assumption-tags -->
+| Tag | Quotient-scheme assumption |
+| --- | --- |
+| 1 | Quotient |
+| 2 | Project |
+| 3 | Set |
+| 4 | Sound |
+| 5 | Effective |
+| 6 | Elim |
+| 7 | Beta |
+
+Assumption rows are strictly increasing by `declaration_index`, and each named
+declaration must be opaque (`body` absent). Exported roots must be nonempty and
+strictly increasing by `(package_identity, module_path, canonical_name)`. Each
+root encodes `bool` has package identity + optional 32-byte package identity +
+module path string + canonical name string + 32-byte source content digest +
+`u32` `declaration_index` (must name a transparent declaration in the shared
+signature) + counted strictly increasing `u32` indices into the assumptions
+table. Structural decoding checks canonical re-encoding without running the
+proof kernel.
 
 ### Modular proof ledger
 
 Format 339 permits one optional trailing Section 6 after the last declared
-section of a marker 4 artifact. The six packed semantic tables, program
+section of a marker 5 artifact. The six packed semantic tables, program
 fingerprint, manifest and execution authority are unchanged. By default
 `--emit-psi` includes the ledger. With `--omit-proof-certificates`, the file
 ends exactly at the last declared section, with no padding, sentinel or
@@ -4230,11 +4276,12 @@ outside this codec.
 | Envelope | Magic | `u16` marker | Vocabulary field |
 | --- | --- | --- | --- |
 | semantic module | `PSITERM\0` | 339 | yes |
-| canonical artifact | `PSIART\0\0` | 4 | no |
+| canonical artifact | `PSIART\0\0` | 5 | no |
 | operation evidence | `PSIOEVD\0` | 3 | yes |
 | debug map | `PSIDBG\0\0` | 1 | yes |
 | optimization execution | `PSIOEXE\0` | 2 | no |
 | mathematical proof evidence | `PSICORE\0` | 5 | no |
+| named mathematical exports | `PSIMEX\0\0` | 1 | no |
 
 Section 6 modular proof ledgers use magic `PSIALN\0\0` with a `u32` revision field (`4`), documented in the proof-ledger section above; earlier revisions reject fail-closed.
 

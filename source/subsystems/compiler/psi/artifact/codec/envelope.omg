@@ -1,4 +1,4 @@
-// Canonical Terminal artifact envelope (PSIART v4). The wire package owns the manifest.
+// Canonical Terminal artifact envelope (PSIART v5). The wire package owns the manifest.
 
 use {wire}/codec_bytes.omg;
 use {wire}/cursor.omg;
@@ -8,9 +8,10 @@ use {psi_artifact_wire}/verification/oracle_bitstream/prop_pool.omg;
 use publication/closed_module.omg;
 use proof_ledger.omg as ledger;
 
-public const ARTIFACT_FORMAT_MARKER: u16 = 4u16;
-// Fixed header prefix when has_debug == false: magic (8) + marker (2) + semantic_len (8) + opt_len (8) + has_debug (1) + pub_len (8).
-public const ENVELOPE_HEADER_BYTES_NO_DEBUG: u64 = 35u64;
+public const ARTIFACT_FORMAT_MARKER: u16 = 5u16;
+public const NAMED_MATHEMATICAL_EXPORTS_FORMAT_MARKER: u16 = 1u16;
+// Fixed header prefix when has_debug == false: magic (8) + marker (2) + semantic_len (8) + opt_len (8) + has_debug (1) + pub_len (8) + math_exports_len (8).
+public const ENVELOPE_HEADER_BYTES_NO_DEBUG: u64 = 43u64;
 
 public const ENV_OK: u8 = 0u8;
 public const ENV_INVALID_MAGIC: u8 = 1u8;
@@ -42,6 +43,9 @@ public data EnvelopeSlices [copy] {
     has_pub_evidence: bool8;
     pub_evidence_start: u64;
     pub_evidence_len: u64;
+    has_named_mathematical_exports: bool8;
+    named_mathematical_exports_start: u64;
+    named_mathematical_exports_len: u64;
     // Only a fully validated Section 6 contributes bytes. Zero means absent.
     proof_ledger_len: u64;
 }
@@ -97,6 +101,9 @@ machine empty_slices(
         has_pub_evidence: false,
         pub_evidence_start: 0u64,
         pub_evidence_len: 0u64,
+        has_named_mathematical_exports: false,
+        named_mathematical_exports_start: 0u64,
+        named_mathematical_exports_len: 0u64,
         proof_ledger_len: 0u64
     }
 }
@@ -144,6 +151,24 @@ machine check_artifact_magic(
         && slice[7u64] == 0u8
 }
 
+machine check_named_mathematical_exports_header(
+    bytes: @[u8],
+    start: u64,
+    length: u64
+) -> bool8 {
+    let outcome: bool8 = match start > bytes.length || length > bytes.length - start || length < 10u64 {
+        true -> false,
+        false -> {
+            let slice: @[u8] = @bytes[start..start + 10u64];
+            let magic_ok: bool8 = slice[0u64] == 80u8 && slice[1u64] == 83u8 && slice[2u64] == 73u8 && slice[3u64] == 77u8 && slice[4u64] == 69u8
+                && slice[5u64] == 88u8 && slice[6u64] == 0u8 && slice[7u64] == 0u8;
+            let version_ok: bool8 = slice[8u64] == 1u8 && slice[9u64] == 0u8;
+            magic_ok && version_ok
+        }
+    };
+    outcome
+}
+
 // Select the retained prefix before target comparison and the output quota.
 // The decoder supplies the suffix length so payload bytes are never scanned for magic.
 public machine portable_output_length(
@@ -158,19 +183,22 @@ public machine portable_output_length(
     }
 }
 
-public machine envelope_encoded_len(
+public machine envelope_encoded_len_with_math_exports(
     semantic_length: u64,
     optimization_length: u64,
     has_debug: bool8,
     debug_length: u64,
     has_publication: bool8,
-    publication_length: u64
+    publication_length: u64,
+    has_named_mathematical_exports: bool8,
+    named_mathematical_exports_length: u64
 ) -> u64 {
     let debug_header: u64 = match has_debug {
         true -> 9u64,
         _ -> 1u64
     };
     let pub_header: u64 = 8u64;
+    let math_header: u64 = 8u64;
     let dlen: u64 = match has_debug {
         true -> debug_length,
         _ -> 0u64
@@ -179,11 +207,27 @@ public machine envelope_encoded_len(
         true -> publication_length,
         _ -> 0u64
     };
-    let h0: u64 = 8u64 + 2u64 + 16u64 + debug_header + pub_header;
+    let mlen: u64 = match has_named_mathematical_exports {
+        true -> named_mathematical_exports_length,
+        _ -> 0u64
+    };
+    let h0: u64 = 8u64 + 2u64 + 16u64 + debug_header + pub_header + math_header;
     let total_with_semantic_length: u64 = saturating_add_u64(h0, semantic_length);
     let total_with_optimization_length: u64 = saturating_add_u64(total_with_semantic_length, optimization_length);
     let total_with_dlen: u64 = saturating_add_u64(total_with_optimization_length, dlen);
-    saturating_add_u64(total_with_dlen, plen)
+    let total_with_plen: u64 = saturating_add_u64(total_with_dlen, plen);
+    saturating_add_u64(total_with_plen, mlen)
+}
+
+public machine envelope_encoded_len(
+    semantic_length: u64,
+    optimization_length: u64,
+    has_debug: bool8,
+    debug_length: u64,
+    has_publication: bool8,
+    publication_length: u64
+) -> u64 {
+    envelope_encoded_len_with_math_exports(semantic_length, optimization_length, has_debug, debug_length, has_publication, publication_length, false, 0u64)
 }
 
 machine saturating_add_u64(
@@ -249,6 +293,31 @@ public machine envelope_encode(
     publication_bytes: @[u8],
     out: @mutable [u8]
 ) -> EnvelopeEncodeResult {
+    let empty_math: [u8; 0] = [];
+    envelope_encode_with_math_exports(
+        semantic_bytes,
+        optimization_bytes,
+        has_debug,
+        debug_bytes,
+        has_publication,
+        publication_bytes,
+        false,
+        @empty_math[..],
+        out
+    )
+}
+
+public machine envelope_encode_with_math_exports(
+    semantic_bytes: @[u8],
+    optimization_bytes: @[u8],
+    has_debug: bool8,
+    debug_bytes: @[u8],
+    has_publication: bool8,
+    publication_bytes: @[u8],
+    has_named_mathematical_exports: bool8,
+    named_mathematical_exports_bytes: @[u8],
+    out: @mutable [u8]
+) -> EnvelopeEncodeResult {
     let magic: [u8; 8] = [80u8, 83u8, 73u8, 65u8, 82u8, 84u8, 0u8, 0u8];
     let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(out, 0u64, @magic[..]);
     let outcome: EnvelopeEncodeResult = match w0.ok {
@@ -273,6 +342,8 @@ public machine envelope_encode(
                                         debug_bytes,
                                         has_publication,
                                         publication_bytes,
+                                        has_named_mathematical_exports,
+                                        named_mathematical_exports_bytes,
                                         out,
                                         w3.next_pos
                                     )
@@ -292,6 +363,8 @@ public machine envelope_encode(
         debug_bytes: @[u8],
         has_publication: bool8,
         publication_bytes: @[u8],
+        has_named_mathematical_exports: bool8,
+        named_mathematical_exports_bytes: @[u8],
         out: @mutable [u8],
         position: u64
     ) -> EnvelopeEncodeResult {
@@ -314,7 +387,28 @@ public machine envelope_encode(
                 };
                 match w_pub.ok {
                     false -> EnvelopeEncodeResult { status: ENV_BUFFER_TOO_SMALL, written: 0u64 },
-                    _ -> write_payloads(semantic_bytes, optimization_bytes, has_debug, debug_bytes, has_publication, publication_bytes, out, w_pub.next_pos)
+                    _ -> {
+                        let w_math: |codec_bytes|::WriteResult = match has_named_mathematical_exports {
+                            true -> |codec_bytes|::write_u64(out, w_pub.next_pos, named_mathematical_exports_bytes.length),
+                            false -> |codec_bytes|::write_u64(out, w_pub.next_pos, 0u64)
+                        };
+                        match w_math.ok {
+                            false -> EnvelopeEncodeResult { status: ENV_BUFFER_TOO_SMALL, written: 0u64 },
+                            _ ->
+                                write_payloads(
+                                    semantic_bytes,
+                                    optimization_bytes,
+                                    has_debug,
+                                    debug_bytes,
+                                    has_publication,
+                                    publication_bytes,
+                                    has_named_mathematical_exports,
+                                    named_mathematical_exports_bytes,
+                                    out,
+                                    w_math.next_pos
+                                )
+                        }
+                    }
                 }
             }
         };
@@ -328,6 +422,8 @@ public machine envelope_encode(
         debug_bytes: @[u8],
         has_publication: bool8,
         publication_bytes: @[u8],
+        has_named_mathematical_exports: bool8,
+        named_mathematical_exports_bytes: @[u8],
         out: @mutable [u8],
         position: u64
     ) -> EnvelopeEncodeResult {
@@ -351,8 +447,17 @@ public machine envelope_encode(
                                     _ -> w2
                                 };
                                 match w3.ok {
-                                    true -> EnvelopeEncodeResult { status: ENV_OK, written: w3.next_pos },
-                                    _ -> EnvelopeEncodeResult { status: ENV_BUFFER_TOO_SMALL, written: 0u64 }
+                                    false -> EnvelopeEncodeResult { status: ENV_BUFFER_TOO_SMALL, written: 0u64 },
+                                    _ -> {
+                                        let w4: |codec_bytes|::WriteResult = match has_named_mathematical_exports {
+                                            true -> |codec_bytes|::write_bytes(out, w3.next_pos, named_mathematical_exports_bytes),
+                                            _ -> w3
+                                        };
+                                        match w4.ok {
+                                            true -> EnvelopeEncodeResult { status: ENV_OK, written: w4.next_pos },
+                                            _ -> EnvelopeEncodeResult { status: ENV_BUFFER_TOO_SMALL, written: 0u64 }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -364,12 +469,23 @@ public machine envelope_encode(
     }
 }
 
-// Seals a PSIART v4 envelope in place when semantic_len bytes have already been
+// Seals a PSIART v5 envelope in place when semantic_len bytes have already been
 // written into out[ENVELOPE_HEADER_BYTES_NO_DEBUG..ENVELOPE_HEADER_BYTES_NO_DEBUG + semantic_len].
 public machine envelope_seal_no_debug(
     semantic_length: u64,
     optimization_bytes: @[u8],
     publication_bytes: @[u8],
+    output_bytes: @mutable [u8]
+) -> EnvelopeEncodeResult {
+    let empty_math: [u8; 0] = [];
+    envelope_seal_no_debug_with_math_exports(semantic_length, optimization_bytes, publication_bytes, @empty_math[..], output_bytes)
+}
+
+public machine envelope_seal_no_debug_with_math_exports(
+    semantic_length: u64,
+    optimization_bytes: @[u8],
+    publication_bytes: @[u8],
+    named_mathematical_exports_bytes: @[u8],
     output_bytes: @mutable [u8]
 ) -> EnvelopeEncodeResult {
     let outcome: EnvelopeEncodeResult = match output_bytes.length < ENVELOPE_HEADER_BYTES_NO_DEBUG || semantic_length > output_bytes.length - ENVELOPE_HEADER_BYTES_NO_DEBUG {
@@ -397,8 +513,12 @@ public machine envelope_seal_no_debug(
                 true -> |codec_bytes|::write_u64(output_bytes, byte_0_write_result.next_pos, publication_bytes.length),
                 _ -> byte_0_write_result
             };
+            let math_exports_length_write_result: |codec_bytes|::WriteResult = match publication_bytes_length_write_result.ok {
+                true -> |codec_bytes|::write_u64(output_bytes, publication_bytes_length_write_result.next_pos, named_mathematical_exports_bytes.length),
+                _ -> publication_bytes_length_write_result
+            };
             let tail_start: u64 = ENVELOPE_HEADER_BYTES_NO_DEBUG + semantic_length;
-            let optimization_bytes_write_result: |codec_bytes|::WriteResult = match publication_bytes_length_write_result.ok && publication_bytes_length_write_result.next_pos == ENVELOPE_HEADER_BYTES_NO_DEBUG {
+            let optimization_bytes_write_result: |codec_bytes|::WriteResult = match math_exports_length_write_result.ok && math_exports_length_write_result.next_pos == ENVELOPE_HEADER_BYTES_NO_DEBUG {
                 true -> |codec_bytes|::write_bytes(output_bytes, tail_start, optimization_bytes),
                 _ -> |codec_bytes|::WriteResult { ok: false, next_pos: 0u64 }
             };
@@ -406,10 +526,14 @@ public machine envelope_seal_no_debug(
                 true -> |codec_bytes|::write_bytes(output_bytes, optimization_bytes_write_result.next_pos, publication_bytes),
                 _ -> optimization_bytes_write_result
             };
-            match publication_bytes_write_result.ok {
+            let math_exports_bytes_write_result: |codec_bytes|::WriteResult = match publication_bytes_write_result.ok {
+                true -> |codec_bytes|::write_bytes(output_bytes, publication_bytes_write_result.next_pos, named_mathematical_exports_bytes),
+                _ -> publication_bytes_write_result
+            };
+            match math_exports_bytes_write_result.ok {
                 true -> EnvelopeEncodeResult {
                         status: ENV_OK,
-                        written: publication_bytes_write_result.next_pos
+                        written: math_exports_bytes_write_result.next_pos
                     },
                 _ -> EnvelopeEncodeResult { status: ENV_BUFFER_TOO_SMALL, written: 0u64 }
             }
@@ -433,6 +557,9 @@ data ParsedEnvelopeHeader [copy] {
     has_pub: bool8;
     pub_start: u64;
     pub_len: u64;
+    has_math_exports: bool8;
+    math_exports_start: u64;
+    math_exports_len: u64;
     remaining: u64;
 }
 
@@ -456,6 +583,9 @@ machine fail_header(
         has_pub: false,
         pub_start: 0u64,
         pub_len: 0u64,
+        has_math_exports: false,
+        math_exports_start: 0u64,
+        math_exports_len: 0u64,
         remaining: 0u64
     }
 }
@@ -553,49 +683,72 @@ machine parse_envelope_sections(
         let outcome: ParsedEnvelopeHeader = match !publication_length.ok {
             true -> fail_header(ENV_UNEXPECTED_END, 0u16, 0u8),
             false -> {
-                let has_pub: bool8 = publication_length.value != 0u64;
-                let pub_len: u64 = publication_length.value;
-                let sem_tk: |cursor|::TakeRangeResult = |cursor|::cursor_take(encoded, cursor, sem_len);
-                let opt_tk: |cursor|::TakeRangeResult = match sem_tk.ok {
-                    true -> |cursor|::cursor_take(encoded, cursor, opt_len),
-                    false -> |cursor|::TakeRangeResult { ok: false, start: 0u64, end: 0u64 }
-                };
-                let dbg_tk: |cursor|::TakeRangeResult = match opt_tk.ok {
-                    false -> |cursor|::TakeRangeResult { ok: false, start: 0u64, end: 0u64 },
-                    true ->
-                        match has_debug {
-                            true -> |cursor|::cursor_take(encoded, cursor, dbg_len),
-                            false -> |cursor|::TakeRangeResult { ok: true, start: 0u64, end: 0u64 }
-                        }
-                };
-                let pub_tk: |cursor|::TakeRangeResult = match dbg_tk.ok {
-                    false -> |cursor|::TakeRangeResult { ok: false, start: 0u64, end: 0u64 },
-                    true ->
-                        match has_pub {
-                            true -> |cursor|::cursor_take(encoded, cursor, pub_len),
-                            false -> |cursor|::TakeRangeResult { ok: true, start: 0u64, end: 0u64 }
-                        }
-                };
-                match !pub_tk.ok {
+                let math_exports_length: |cursor|::ReadU64Result = |cursor|::cursor_u64(encoded, cursor);
+                match !math_exports_length.ok {
                     true -> fail_header(ENV_UNEXPECTED_END, 0u16, 0u8),
-                    false ->
-                        ParsedEnvelopeHeader {
-                            status: ENV_OK,
-                            unsupported_marker: 0u16,
-                            invalid_debug_tag: 0u8,
-                            marker: marker,
-                            sem_start: sem_tk.start,
-                            sem_len: sem_len,
-                            opt_start: opt_tk.start,
-                            opt_len: opt_len,
-                            has_debug: has_debug,
-                            dbg_start: dbg_tk.start,
-                            dbg_len: dbg_len,
-                            has_pub: has_pub,
-                            pub_start: pub_tk.start,
-                            pub_len: pub_len,
-                            remaining: |cursor|::cursor_remaining(encoded, cursor)
+                    false -> {
+                        let has_pub: bool8 = publication_length.value != 0u64;
+                        let pub_len: u64 = publication_length.value;
+                        let has_math: bool8 = math_exports_length.value != 0u64;
+                        let math_len: u64 = math_exports_length.value;
+                        let sem_tk: |cursor|::TakeRangeResult = |cursor|::cursor_take(encoded, cursor, sem_len);
+                        let opt_tk: |cursor|::TakeRangeResult = match sem_tk.ok {
+                            true -> |cursor|::cursor_take(encoded, cursor, opt_len),
+                            false -> |cursor|::TakeRangeResult { ok: false, start: 0u64, end: 0u64 }
+                        };
+                        let dbg_tk: |cursor|::TakeRangeResult = match opt_tk.ok {
+                            false -> |cursor|::TakeRangeResult { ok: false, start: 0u64, end: 0u64 },
+                            true ->
+                                match has_debug {
+                                    true -> |cursor|::cursor_take(encoded, cursor, dbg_len),
+                                    false -> |cursor|::TakeRangeResult { ok: true, start: 0u64, end: 0u64 }
+                                }
+                        };
+                        let pub_tk: |cursor|::TakeRangeResult = match dbg_tk.ok {
+                            false -> |cursor|::TakeRangeResult { ok: false, start: 0u64, end: 0u64 },
+                            true ->
+                                match has_pub {
+                                    true -> |cursor|::cursor_take(encoded, cursor, pub_len),
+                                    false -> |cursor|::TakeRangeResult { ok: true, start: 0u64, end: 0u64 }
+                                }
+                        };
+                        let math_tk: |cursor|::TakeRangeResult = match pub_tk.ok {
+                            false -> |cursor|::TakeRangeResult { ok: false, start: 0u64, end: 0u64 },
+                            true ->
+                                match has_math {
+                                    true -> |cursor|::cursor_take(encoded, cursor, math_len),
+                                    false -> |cursor|::TakeRangeResult { ok: true, start: 0u64, end: 0u64 }
+                                }
+                        };
+                        match !math_tk.ok {
+                            true -> fail_header(ENV_UNEXPECTED_END, 0u16, 0u8),
+                            false ->
+                                match has_math && !check_named_mathematical_exports_header(encoded, math_tk.start, math_len) {
+                                    true -> fail_header(ENV_NON_CANONICAL_SECTIONS, 0u16, 0u8),
+                                    false ->
+                                        ParsedEnvelopeHeader {
+                                            status: ENV_OK,
+                                            unsupported_marker: 0u16,
+                                            invalid_debug_tag: 0u8,
+                                            marker: marker,
+                                            sem_start: sem_tk.start,
+                                            sem_len: sem_len,
+                                            opt_start: opt_tk.start,
+                                            opt_len: opt_len,
+                                            has_debug: has_debug,
+                                            dbg_start: dbg_tk.start,
+                                            dbg_len: dbg_len,
+                                            has_pub: has_pub,
+                                            pub_start: pub_tk.start,
+                                            pub_len: pub_len,
+                                            has_math_exports: has_math,
+                                            math_exports_start: math_tk.start,
+                                            math_exports_len: math_len,
+                                            remaining: |cursor|::cursor_remaining(encoded, cursor)
+                                        }
+                                }
                         }
+                    }
                 }
             }
         };
@@ -695,7 +848,8 @@ machine finish_decoded_envelope(
             // Pay for parsing and canonical re-encoding of companion sections
             // before reading them (`2 * companion_bytes`).
             let total_with_debug_length: u64 = saturating_add_u64(hdr.opt_len, hdr.dbg_len);
-            let companion_bytes: u64 = saturating_add_u64(total_with_debug_length, hdr.pub_len);
+            let total_with_pub_length: u64 = saturating_add_u64(total_with_debug_length, hdr.pub_len);
+            let companion_bytes: u64 = saturating_add_u64(total_with_pub_length, hdr.math_exports_len);
             let companion_cost: u64 = match companion_bytes <= 9223372036854775807u64 {
                 true -> companion_bytes * 2u64,
                 _ -> 18446744073709551615u64
@@ -739,6 +893,9 @@ machine finish_decoded_envelope(
                         has_pub_evidence: false,
                         pub_evidence_start: 0u64,
                         pub_evidence_len: 0u64,
+                        has_named_mathematical_exports: hdr.has_math_exports,
+                        named_mathematical_exports_start: hdr.math_exports_start,
+                        named_mathematical_exports_len: hdr.math_exports_len,
                         proof_ledger_len: hdr.remaining
                     }
                 },
@@ -786,6 +943,9 @@ machine finish_decoded_envelope(
                                                         has_pub_evidence: has_ev,
                                                         pub_evidence_start: ev_start,
                                                         pub_evidence_len: ev_remaining,
+                                                        has_named_mathematical_exports: hdr.has_math_exports,
+                                                        named_mathematical_exports_start: hdr.math_exports_start,
+                                                        named_mathematical_exports_len: hdr.math_exports_len,
                                                         proof_ledger_len: hdr.remaining
                                                     }
                                                 }

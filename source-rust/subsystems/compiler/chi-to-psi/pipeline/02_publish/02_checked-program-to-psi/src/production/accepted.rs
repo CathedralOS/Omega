@@ -1049,20 +1049,35 @@ impl PreparedTerminalPublication {
         let lowered_instructions = timings
             .is_enabled()
             .then(|| self.module.lowered_instruction_count());
+        let named_mathematical_exports = self.module.named_mathematical_exports().cloned();
         let (program, evidence, semantic_facts) = timings.record_result_counted(
             artifacts::compile_timings::source::PUBLISH,
             || {
                 let published = match self.kind {
                     terminal_codec::TerminalPublication::Portable => {
-                        self.module
-                            .publish()
-                            .map(|(artifact, seals, semantic_facts)| {
-                                (
-                                    terminal_codec::TerminalProgramProduct::Portable(artifact),
-                                    seals,
-                                    semantic_facts,
-                                )
-                            })
+                        let (mut artifact, seals, semantic_facts) =
+                            self.module.publish().map_err(publication_failure)?;
+                        if let Some(checked_exports) = named_mathematical_exports.as_deref() {
+                            let wire_exports =
+                                lower_checked_named_mathematical_exports(checked_exports)?;
+                            artifact = artifact
+                                .with_named_mathematical_exports(Arc::new(wire_exports))
+                                .map_err(|error| {
+                                    vec![
+                                        Diagnostic::error(format!(
+                                            "failed to attach named mathematical exports: {error}"
+                                        ))
+                                        .with_refusal_kind(
+                                            diagnostics::PublicationRefusalKind::AcceptedPublicationFailed,
+                                        ),
+                                    ]
+                                })?;
+                        }
+                        Ok((
+                            terminal_codec::TerminalProgramProduct::Portable(artifact),
+                            seals,
+                            semantic_facts,
+                        ))
                     }
                     terminal_codec::TerminalPublication::Invocation
                     | terminal_codec::TerminalPublication::LayoutPolicyInvocation => self
@@ -1074,9 +1089,10 @@ impl PreparedTerminalPublication {
                                 seals,
                                 semantic_facts,
                             )
-                        }),
+                        })
+                        .map_err(publication_failure),
                 };
-                published.map_err(publication_failure)
+                published
             },
             |result| {
                 let input = lowered_instructions.unwrap_or(0);
@@ -1129,6 +1145,95 @@ impl PreparedTerminalPublication {
             source_selections,
         })
     }
+}
+
+fn lower_checked_named_mathematical_exports(
+    checked: &checked_program::CheckedNamedMathematicalExports,
+) -> Result<terminal_codec::NamedMathematicalExports, Vec<Diagnostic>> {
+    use terminal_check_tables::mathematics::{AssumptionIdentity, QuotientSchemeAssumption};
+    use terminal_codec::{
+        NamedMathematicalAssumptionIdentity, NamedMathematicalAssumptionRow,
+        NamedMathematicalExportRoot, NamedMathematicalExports, NamedMathematicalQuotientAssumption,
+    };
+
+    let map_quotient = |assumption: QuotientSchemeAssumption| match assumption {
+        QuotientSchemeAssumption::Quotient => NamedMathematicalQuotientAssumption::Quotient,
+        QuotientSchemeAssumption::Project => NamedMathematicalQuotientAssumption::Project,
+        QuotientSchemeAssumption::Set => NamedMathematicalQuotientAssumption::Set,
+        QuotientSchemeAssumption::Sound => NamedMathematicalQuotientAssumption::Sound,
+        QuotientSchemeAssumption::Effective => NamedMathematicalQuotientAssumption::Effective,
+        QuotientSchemeAssumption::Elim => NamedMathematicalQuotientAssumption::Elim,
+        QuotientSchemeAssumption::Beta => NamedMathematicalQuotientAssumption::Beta,
+    };
+
+    let assumptions: Vec<NamedMathematicalAssumptionRow> = checked
+        .assumptions
+        .iter()
+        .map(|row| NamedMathematicalAssumptionRow {
+            declaration_index: row.declaration_index,
+            identity: match &row.identity {
+                AssumptionIdentity::Declared {
+                    package_identity,
+                    module_path,
+                    canonical_name,
+                    source_content_digest,
+                } => NamedMathematicalAssumptionIdentity::Declared {
+                    package_identity: *package_identity,
+                    module_path: module_path.clone(),
+                    canonical_name: canonical_name.clone(),
+                    source_content_digest: *source_content_digest,
+                },
+                AssumptionIdentity::QuotientScheme(assumption) => {
+                    NamedMathematicalAssumptionIdentity::QuotientScheme(map_quotient(*assumption))
+                }
+            },
+        })
+        .collect();
+
+    let mut roots = Vec::with_capacity(checked.roots.len());
+    for root in &checked.roots {
+        let mut assumption_indices = Vec::with_capacity(root.assumption_closure.len());
+        for assumption in &root.assumption_closure {
+            let index = checked
+                .assumptions
+                .binary_search_by_key(&assumption.declaration_index, |row| row.declaration_index)
+                .map_err(|_| {
+                    vec![
+                        Diagnostic::error(format!(
+                            "exported mathematical root `{}` referenced an assumption missing from the shared table",
+                            root.canonical_name
+                        ))
+                        .with_refusal_kind(
+                            diagnostics::PublicationRefusalKind::AcceptedPublicationFailed,
+                        ),
+                    ]
+                })?;
+            let index_u32 = u32::try_from(index).map_err(|_| {
+                vec![
+                    Diagnostic::error("exported mathematical assumption index exceeds u32")
+                        .with_refusal_kind(
+                            diagnostics::PublicationRefusalKind::AcceptedPublicationFailed,
+                        ),
+                ]
+            })?;
+            assumption_indices.push(index_u32);
+        }
+        roots.push(NamedMathematicalExportRoot {
+            package_identity: root.package_identity,
+            module_path: root.module_path.clone(),
+            canonical_name: root.canonical_name.clone(),
+            source_content_digest: root.source_content_digest,
+            declaration_index: root.declaration_index,
+            assumption_indices: assumption_indices.into_boxed_slice(),
+        });
+    }
+
+    Ok(NamedMathematicalExports {
+        arena: checked.arena.clone(),
+        declarations: checked.declarations.clone(),
+        assumptions: assumptions.into_boxed_slice(),
+        roots: roots.into_boxed_slice(),
+    })
 }
 
 /// Build [`DependencyCallOrigins`](semantic_vocabulary::dependency_reach::DependencyCallOrigins)

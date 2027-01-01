@@ -72,10 +72,437 @@ pub(crate) mod mathematical_proof_evidence_wire {
     // `mathematical_actual_round_trips_complete_signature_and_rejects_wire_changes`).
     const MAGIC: &[u8; 8] = b"PSICORE\0";
     const FORMAT_MARKER: u16 = 5;
+    // @Volatile: Magic and format marker are pinned against `encoding.md`.
+    const NAMED_EXPORTS_MAGIC: &[u8; 8] = b"PSIMEX\0\0";
+    const NAMED_EXPORTS_FORMAT_MARKER: u16 = 1;
 
     pub struct DecodedMathematicalProofEvidence {
         pub arena: TermArena,
         pub proof_evidence: MathematicalProofEvidence,
+    }
+
+    /// Identifies one of the 7 primitive set-quotient scheme assumptions in a
+    /// portable `PSIMEX\0\0` named mathematical exports section.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+    pub enum NamedMathematicalQuotientAssumption {
+        Quotient,
+        Project,
+        Set,
+        Sound,
+        Effective,
+        Elim,
+        Beta,
+    }
+
+    /// Exact trust identity for one explicit mathematical assumption in a
+    /// portable `PSIMEX\0\0` named mathematical exports section.
+    #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+    pub enum NamedMathematicalAssumptionIdentity {
+        Declared {
+            package_identity: Option<semantic_vocabulary::PackageKeyIdentity>,
+            module_path: Box<str>,
+            canonical_name: Box<str>,
+            source_content_digest: [u8; 32],
+        },
+        QuotientScheme(NamedMathematicalQuotientAssumption),
+    }
+
+    /// One explicit kernel assumption paired with its declaration slot in
+    /// [`NamedMathematicalExports::declarations`] and exact trust identity.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct NamedMathematicalAssumptionRow {
+        pub declaration_index: u32,
+        pub identity: NamedMathematicalAssumptionIdentity,
+    }
+
+    /// One Build-selected named mathematical export root bound to its
+    /// declaration slot in [`NamedMathematicalExports::declarations`] and its
+    /// strictly increasing indices into [`NamedMathematicalExports::assumptions`].
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct NamedMathematicalExportRoot {
+        pub package_identity: Option<semantic_vocabulary::PackageKeyIdentity>,
+        pub module_path: Box<str>,
+        pub canonical_name: Box<str>,
+        pub source_content_digest: [u8; 32],
+        pub declaration_index: u32,
+        pub assumption_indices: Box<[u32]>,
+    }
+
+    /// Decoded payload of the optional versioned `PSIMEX\0\0` named
+    /// mathematical exports section inside a `PSIART\0\0` v5 artifact.
+    #[derive(Debug, Clone)]
+    pub struct NamedMathematicalExports {
+        pub arena: TermArena,
+        pub declarations: Box<[Declaration]>,
+        pub assumptions: Box<[NamedMathematicalAssumptionRow]>,
+        pub roots: Box<[NamedMathematicalExportRoot]>,
+    }
+
+    pub(crate) fn decode_quotient_scheme_assumption(
+        reader: &mut Reader<'_>,
+    ) -> Result<NamedMathematicalQuotientAssumption, CodecError> {
+        Ok(match reader.u8()? {
+            1 => NamedMathematicalQuotientAssumption::Quotient,
+            2 => NamedMathematicalQuotientAssumption::Project,
+            3 => NamedMathematicalQuotientAssumption::Set,
+            4 => NamedMathematicalQuotientAssumption::Sound,
+            5 => NamedMathematicalQuotientAssumption::Effective,
+            6 => NamedMathematicalQuotientAssumption::Elim,
+            7 => NamedMathematicalQuotientAssumption::Beta,
+            tag => return Err(CodecError::InvalidTag("QuotientSchemeAssumption", tag)),
+        })
+    }
+
+    fn encode_quotient_scheme_assumption(
+        writer: &mut Writer,
+        assumption: NamedMathematicalQuotientAssumption,
+    ) {
+        let tag = match assumption {
+            NamedMathematicalQuotientAssumption::Quotient => 1,
+            NamedMathematicalQuotientAssumption::Project => 2,
+            NamedMathematicalQuotientAssumption::Set => 3,
+            NamedMathematicalQuotientAssumption::Sound => 4,
+            NamedMathematicalQuotientAssumption::Effective => 5,
+            NamedMathematicalQuotientAssumption::Elim => 6,
+            NamedMathematicalQuotientAssumption::Beta => 7,
+        };
+        writer.u8(tag);
+    }
+
+    fn encode_optional_package_identity(
+        writer: &mut Writer,
+        package_identity: Option<semantic_vocabulary::PackageKeyIdentity>,
+    ) {
+        match package_identity {
+            None => writer.boolean(false),
+            Some(identity) => {
+                writer.boolean(true);
+                writer.bytes(&identity.digest());
+            }
+        }
+    }
+
+    fn decode_optional_package_identity(
+        reader: &mut Reader<'_>,
+    ) -> Result<Option<semantic_vocabulary::PackageKeyIdentity>, CodecError> {
+        if !reader.boolean()? {
+            return Ok(None);
+        }
+        let digest = reader.array::<32>()?;
+        let identity = semantic_vocabulary::PackageKeyIdentity::from_digest(digest).ok_or(
+            CodecError::MalformedMathematicalProofEvidence(
+                "named mathematical export package identity cannot be zero",
+            ),
+        )?;
+        Ok(Some(identity))
+    }
+
+    pub(crate) fn decode_named_mathematical_assumption_identity(
+        reader: &mut Reader<'_>,
+    ) -> Result<NamedMathematicalAssumptionIdentity, CodecError> {
+        match reader.u8()? {
+            1 => {
+                let package_identity = decode_optional_package_identity(reader)?;
+                let module_path = Box::<str>::from(reader.str_slice("assumption module path")?);
+                let canonical_name =
+                    Box::<str>::from(reader.str_slice("assumption canonical name")?);
+                let source_content_digest = reader.array::<32>()?;
+                Ok(NamedMathematicalAssumptionIdentity::Declared {
+                    package_identity,
+                    module_path,
+                    canonical_name,
+                    source_content_digest,
+                })
+            }
+            2 => Ok(NamedMathematicalAssumptionIdentity::QuotientScheme(
+                decode_quotient_scheme_assumption(reader)?,
+            )),
+            tag => Err(CodecError::InvalidTag(
+                "NamedMathematicalAssumptionIdentity",
+                tag,
+            )),
+        }
+    }
+
+    fn encode_named_mathematical_assumption_identity(
+        writer: &mut Writer,
+        identity: &NamedMathematicalAssumptionIdentity,
+    ) -> Result<(), CodecError> {
+        match identity {
+            NamedMathematicalAssumptionIdentity::Declared {
+                package_identity,
+                module_path,
+                canonical_name,
+                source_content_digest,
+            } => {
+                writer.u8(1);
+                encode_optional_package_identity(writer, *package_identity);
+                writer.string("assumption module path", module_path)?;
+                writer.string("assumption canonical name", canonical_name)?;
+                writer.bytes(source_content_digest);
+            }
+            NamedMathematicalAssumptionIdentity::QuotientScheme(assumption) => {
+                writer.u8(2);
+                encode_quotient_scheme_assumption(writer, *assumption);
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_named_mathematical_exports(
+        exports: &NamedMathematicalExports,
+    ) -> Result<(), CodecError> {
+        if exports.roots.is_empty() {
+            return Err(CodecError::MalformedMathematicalProofEvidence(
+                "named mathematical exports section must contain at least one root",
+            ));
+        }
+        let declaration_count = exports.declarations.len();
+        let mut previous_assumption_declaration: Option<u32> = None;
+        for row in &exports.assumptions {
+            let declaration_index = usize::try_from(row.declaration_index).map_err(|_| {
+                CodecError::MalformedMathematicalProofEvidence(
+                    "assumption declaration index too large",
+                )
+            })?;
+            let declaration = exports.declarations.get(declaration_index).ok_or(
+                CodecError::MalformedMathematicalProofEvidence(
+                    "assumption declaration index outside shared signature",
+                ),
+            )?;
+            if declaration.body.is_some() {
+                return Err(CodecError::MalformedMathematicalProofEvidence(
+                    "assumption declaration must be opaque",
+                ));
+            }
+            if let Some(previous) = previous_assumption_declaration
+                && row.declaration_index <= previous
+            {
+                return Err(CodecError::MalformedMathematicalProofEvidence(
+                    "named mathematical export assumptions must be strictly ordered by declaration index",
+                ));
+            }
+            previous_assumption_declaration = Some(row.declaration_index);
+        }
+
+        let assumption_count = exports.assumptions.len();
+        let mut previous_root: Option<(
+            Option<semantic_vocabulary::PackageKeyIdentity>,
+            &str,
+            &str,
+        )> = None;
+        for root in &exports.roots {
+            let root_key = (
+                root.package_identity,
+                root.module_path.as_ref(),
+                root.canonical_name.as_ref(),
+            );
+            if let Some(previous) = previous_root
+                && root_key <= previous
+            {
+                return Err(CodecError::MalformedMathematicalProofEvidence(
+                    "named mathematical export roots must be strictly ordered by canonical identity",
+                ));
+            }
+            previous_root = Some(root_key);
+
+            let declaration_index = usize::try_from(root.declaration_index).map_err(|_| {
+                CodecError::MalformedMathematicalProofEvidence("root declaration index too large")
+            })?;
+            if declaration_index >= declaration_count {
+                return Err(CodecError::MalformedMathematicalProofEvidence(
+                    "root declaration index outside shared signature",
+                ));
+            }
+            if exports.declarations[declaration_index].body.is_none() {
+                return Err(CodecError::MalformedMathematicalProofEvidence(
+                    "named mathematical export root must have a transparent body",
+                ));
+            }
+            let mut previous_assumption_index: Option<u32> = None;
+            for &assumption_index in &root.assumption_indices {
+                let index = usize::try_from(assumption_index).map_err(|_| {
+                    CodecError::MalformedMathematicalProofEvidence("assumption index too large")
+                })?;
+                if index >= assumption_count {
+                    return Err(CodecError::MalformedMathematicalProofEvidence(
+                        "root assumption index outside assumptions table",
+                    ));
+                }
+                if let Some(previous) = previous_assumption_index
+                    && assumption_index <= previous
+                {
+                    return Err(CodecError::MalformedMathematicalProofEvidence(
+                        "root assumption indices must be strictly increasing",
+                    ));
+                }
+                previous_assumption_index = Some(assumption_index);
+            }
+        }
+        Ok(())
+    }
+
+    /// Encodes a shared `PSICORE\0` term table and declaration signature using
+    /// the exact same postorder DAG and declaration grammar as
+    /// [`encode_mathematical_proof_evidence`].
+    pub fn encode_shared_mathematical_signature(
+        writer: &mut Writer,
+        arena: &TermArena,
+        declarations: &[Declaration],
+    ) -> Result<(), CodecError> {
+        let count_offset = writer.reserve_u32();
+        let taken_writer = std::mem::take(writer);
+        let mut term_writer = MathematicalTermWriter::new(arena, taken_writer);
+        for declaration in declarations {
+            term_writer.encode_term(declaration.ty)?;
+            if let Some(body) = declaration.body {
+                term_writer.encode_term(body)?;
+            }
+        }
+        let (returned_writer, by_handle) = term_writer.finish(count_offset);
+        *writer = returned_writer;
+        let row =
+            |handle| encoded_row(&by_handle, handle).expect("encoded term row must be recorded");
+        writer.len("shared mathematical signature", declarations.len())?;
+        for declaration in declarations {
+            writer.u32(declaration.level_arity);
+            writer.u32(row(declaration.ty));
+            writer.boolean(declaration.body.is_some());
+            if let Some(body) = declaration.body {
+                writer.u32(row(body));
+            }
+            DeclKind::write(writer, &declaration.kind)?;
+        }
+        Ok(())
+    }
+
+    /// Decodes a shared `PSICORE\0` term table and declaration signature using
+    /// the exact same postorder DAG and declaration grammar as
+    /// [`decode_mathematical_proof_evidence`].
+    pub fn decode_shared_mathematical_signature(
+        reader: &mut Reader<'_>,
+    ) -> Result<(TermArena, Box<[Declaration]>), CodecError> {
+        let node_count = bounded_count(reader, 1)?;
+        let mut arena = TermArena::new();
+        let mut handles = Vec::with_capacity(node_count);
+        for _ in 0..node_count {
+            let term = decode_term(reader, &handles)?;
+            handles.push(arena.insert(term));
+        }
+        // Minimum Declaration: 4 (level_arity) + 4 (ty) + 1 (has_body) + 1 (kind) = 10 bytes.
+        let declaration_count = bounded_count(reader, 10)?;
+        let mut declarations = Vec::with_capacity(declaration_count);
+        for _ in 0..declaration_count {
+            declarations.push(Declaration {
+                level_arity: reader.u32()?,
+                ty: decode_root(reader, &handles)?,
+                body: if reader.boolean()? {
+                    Some(decode_root(reader, &handles)?)
+                } else {
+                    None
+                },
+                kind: DeclKind::read(reader)?,
+            });
+        }
+        Ok((arena, declarations.into_boxed_slice()))
+    }
+
+    /// Encodes a canonical version-1 `PSIMEX\0\0` named mathematical exports
+    /// section.
+    pub fn encode_named_mathematical_exports(
+        exports: &NamedMathematicalExports,
+    ) -> Result<Vec<u8>, CodecError> {
+        validate_named_mathematical_exports(exports)?;
+        let mut writer = Writer::default();
+        writer.bytes(NAMED_EXPORTS_MAGIC);
+        writer.u16(NAMED_EXPORTS_FORMAT_MARKER);
+        encode_shared_mathematical_signature(&mut writer, &exports.arena, &exports.declarations)?;
+        writer.len(
+            "named mathematical export assumptions",
+            exports.assumptions.len(),
+        )?;
+        for row in &exports.assumptions {
+            writer.u32(row.declaration_index);
+            encode_named_mathematical_assumption_identity(&mut writer, &row.identity)?;
+        }
+        writer.len("named mathematical export roots", exports.roots.len())?;
+        for root in &exports.roots {
+            encode_optional_package_identity(&mut writer, root.package_identity);
+            writer.string("export root module path", &root.module_path)?;
+            writer.string("export root canonical name", &root.canonical_name)?;
+            writer.bytes(&root.source_content_digest);
+            writer.u32(root.declaration_index);
+            writer.len("export root assumptions", root.assumption_indices.len())?;
+            for &assumption_index in &root.assumption_indices {
+                writer.u32(assumption_index);
+            }
+        }
+        Ok(writer.finish())
+    }
+
+    /// Decodes and structurally validates a canonical version-1 `PSIMEX\0\0`
+    /// named mathematical exports section without running the proof kernel.
+    pub fn decode_named_mathematical_exports(
+        bytes: &[u8],
+    ) -> Result<NamedMathematicalExports, CodecError> {
+        decode_canonical(
+            bytes,
+            |reader| {
+                if reader.take(NAMED_EXPORTS_MAGIC.len())? != NAMED_EXPORTS_MAGIC {
+                    return Err(CodecError::InvalidMagic);
+                }
+                let format_marker = reader.u16()?;
+                if format_marker != NAMED_EXPORTS_FORMAT_MARKER {
+                    return Err(CodecError::UnsupportedFormatMarker(format_marker));
+                }
+                let (arena, declarations) = decode_shared_mathematical_signature(reader)?;
+                // Minimum assumption row: 4 (declaration_index) + 1 (tag) + 1 (quotient tag) = 6 bytes.
+                let assumption_count = bounded_count(reader, 6)?;
+                let mut assumptions = Vec::with_capacity(assumption_count);
+                for _ in 0..assumption_count {
+                    let declaration_index = reader.u32()?;
+                    let identity = decode_named_mathematical_assumption_identity(reader)?;
+                    assumptions.push(NamedMathematicalAssumptionRow {
+                        declaration_index,
+                        identity,
+                    });
+                }
+                // Minimum root row: 1 (has_pkg) + 4 (mod_len) + 4 (name_len) + 32 (digest) + 4 (decl) + 4 (assumptions_len) = 49 bytes.
+                let root_count = bounded_count(reader, 49)?;
+                let mut roots = Vec::with_capacity(root_count);
+                for _ in 0..root_count {
+                    let package_identity = decode_optional_package_identity(reader)?;
+                    let module_path =
+                        Box::<str>::from(reader.str_slice("export root module path")?);
+                    let canonical_name =
+                        Box::<str>::from(reader.str_slice("export root canonical name")?);
+                    let source_content_digest = reader.array::<32>()?;
+                    let declaration_index = reader.u32()?;
+                    let assumption_index_count = bounded_count(reader, 4)?;
+                    let mut assumption_indices = Vec::with_capacity(assumption_index_count);
+                    for _ in 0..assumption_index_count {
+                        assumption_indices.push(reader.u32()?);
+                    }
+                    roots.push(NamedMathematicalExportRoot {
+                        package_identity,
+                        module_path,
+                        canonical_name,
+                        source_content_digest,
+                        declaration_index,
+                        assumption_indices: assumption_indices.into_boxed_slice(),
+                    });
+                }
+                let decoded = NamedMathematicalExports {
+                    arena,
+                    declarations,
+                    assumptions: assumptions.into_boxed_slice(),
+                    roots: roots.into_boxed_slice(),
+                };
+                validate_named_mathematical_exports(&decoded)?;
+                Ok(decoded)
+            },
+            encode_named_mathematical_exports,
+        )
     }
 
     wire_enum! {
@@ -530,6 +957,91 @@ pub(crate) mod mathematical_proof_evidence_wire {
         let rows = &terms.writer.as_bytes()[MAGIC.len()..];
         assert_eq!(rows.len(), 32 * 5);
         assert_eq!(&rows[..10], &[1, 0, 0, 0, 0, 1, 128, 0, 0, 0]);
+    }
+
+    #[test]
+    fn named_mathematical_exports_round_trip_and_reject_invalid_forms() {
+        let mut arena = TermArena::new();
+        let two = arena.insert(Term::Two);
+        let two_zero = arena.insert(Term::TwoZero);
+        let declarations = vec![
+            Declaration {
+                level_arity: 0,
+                ty: two,
+                body: None,
+                kind: DeclarationKind::Ordinary,
+            },
+            Declaration {
+                level_arity: 0,
+                ty: two,
+                body: Some(two_zero),
+                kind: DeclarationKind::Ordinary,
+            },
+        ]
+        .into_boxed_slice();
+        let pkg = semantic_vocabulary::PackageKeyIdentity::from_digest([0x33; 32]);
+        let exports = NamedMathematicalExports {
+            arena,
+            declarations,
+            assumptions: vec![NamedMathematicalAssumptionRow {
+                declaration_index: 0,
+                identity: NamedMathematicalAssumptionIdentity::Declared {
+                    package_identity: pkg,
+                    module_path: Box::from("cantor.omg"),
+                    canonical_name: Box::from("axiom_choice"),
+                    source_content_digest: [0x11; 32],
+                },
+            }]
+            .into_boxed_slice(),
+            roots: vec![NamedMathematicalExportRoot {
+                package_identity: pkg,
+                module_path: Box::from("cantor.omg"),
+                canonical_name: Box::from("diagonal"),
+                source_content_digest: [0x22; 32],
+                declaration_index: 1,
+                assumption_indices: vec![0].into_boxed_slice(),
+            }]
+            .into_boxed_slice(),
+        };
+
+        let bytes = encode_named_mathematical_exports(&exports).unwrap();
+        assert_eq!(&bytes[..8], NAMED_EXPORTS_MAGIC);
+        assert_eq!(u16::from_le_bytes([bytes[8], bytes[9]]), 1);
+        let decoded = decode_named_mathematical_exports(&bytes).unwrap();
+        assert_eq!(encode_named_mathematical_exports(&decoded).unwrap(), bytes);
+        assert_eq!(decoded.assumptions, exports.assumptions);
+        assert_eq!(decoded.roots, exports.roots);
+
+        // Negative twin: unknown version fails closed.
+        let mut bad_version = bytes.clone();
+        bad_version[8..10].copy_from_slice(&2u16.to_le_bytes());
+        assert!(matches!(
+            decode_named_mathematical_exports(&bad_version),
+            Err(CodecError::UnsupportedFormatMarker(2))
+        ));
+
+        // Negative twin: tampered byte inside payload fails closed.
+        let mut tampered = bytes.clone();
+        let last = tampered.len() - 1;
+        tampered[last] ^= 0x01;
+        assert!(decode_named_mathematical_exports(&tampered).is_err());
+
+        // Negative twin: out-of-bounds declaration_index rejected.
+        let mut bad_decl = decoded.clone();
+        bad_decl.roots[0].declaration_index = 99;
+        assert!(encode_named_mathematical_exports(&bad_decl).is_err());
+
+        // Negative twin: out-of-bounds assumption_index rejected.
+        let mut bad_assumption = decoded.clone();
+        bad_assumption.roots[0].assumption_indices = vec![5].into_boxed_slice();
+        assert!(encode_named_mathematical_exports(&bad_assumption).is_err());
+
+        // Negative twin: non-canonical root order rejected.
+        let mut unsorted_roots = decoded.clone();
+        let mut earlier = unsorted_roots.roots[0].clone();
+        earlier.canonical_name = Box::from("alpha");
+        unsorted_roots.roots = vec![unsorted_roots.roots[0].clone(), earlier].into_boxed_slice();
+        assert!(encode_named_mathematical_exports(&unsorted_roots).is_err());
     }
 
     fn encode_sort(writer: &mut Writer, sort: Sort) -> Result<(), CodecError> {

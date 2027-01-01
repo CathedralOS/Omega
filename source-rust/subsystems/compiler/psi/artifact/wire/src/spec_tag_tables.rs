@@ -705,6 +705,16 @@ fn tag_tables() -> Vec<TagTable> {
                 }
             },
         ),
+        table(
+            "mathematical-export-assumption-tags",
+            &["NamedMathematicalAssumptionIdentity"],
+            |reader| refusal(proof_evidence::decode_named_mathematical_assumption_identity(reader)),
+        ),
+        table(
+            "quotient-scheme-assumption-tags",
+            &["QuotientSchemeAssumption"],
+            |reader| refusal(proof_evidence::decode_quotient_scheme_assumption(reader)),
+        ),
     ]
 }
 

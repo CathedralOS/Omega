@@ -27,7 +27,7 @@ pub use admission::{
     admit_psi_cohort, admit_psi_preparation, admit_psi_publication, checked_synchronous_provider,
     checked_synchronous_providers, first_unreviewed_publication_row, first_unreviewed_row,
 };
-pub(crate) use admission::{admits_published_policy_entry, package_policies};
+pub(crate) use admission::{admits_published_policy_entry, package_policies, review_inventory};
 pub use transfers::dormant_portable_provider_calls;
 pub(super) use transfers::review_build_waits;
 use visit::{emit_global_rows, emit_machine_rows, installation_closure, operation};

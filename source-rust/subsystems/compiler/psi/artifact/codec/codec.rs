@@ -29,7 +29,7 @@ use crate::{
 // @Volatile: magic and format markers must match the envelope table in
 // `../wire/encoding.md` (enforced by `wire_guide_lists_both_artifact_envelopes`).
 const ARTIFACT_MAGIC: &[u8; 8] = b"PSIART\0\0";
-const ARTIFACT_FORMAT_MARKER: u16 = 4;
+const ARTIFACT_FORMAT_MARKER: u16 = 5;
 
 /// Borrowed ranges of one saved Psi envelope, including any proof ledger.
 /// Parsing validates the envelope and host byte limit only. The ranges
@@ -41,6 +41,7 @@ pub struct EncodedPsiSections<'input> {
     optimization_bytes: &'input [u8],
     debug_bytes: Option<&'input [u8]>,
     publication: Option<&'input [u8]>,
+    named_mathematical_exports: Option<&'input [u8]>,
     ledger: &'input [u8],
     account: terminal_wire::LoadAccount,
 }
@@ -70,11 +71,16 @@ impl<'input> EncodedPsiSections<'input> {
             tag => return Err(CanonicalTerminalArtifactEnvelopeError::InvalidDebugTag(tag).into()),
         };
         let publication_len = section_len(&mut cursor, "publication")?;
+        let named_mathematical_exports_len =
+            section_len(&mut cursor, "named mathematical exports")?;
         let semantic_bytes = cursor.take(semantic_len)?;
         let optimization_bytes = cursor.take(optimization_len)?;
         let debug_bytes = debug_len.map(|len| cursor.take(len)).transpose()?;
         let publication = (publication_len != 0)
             .then(|| cursor.take(publication_len))
+            .transpose()?;
+        let named_mathematical_exports = (named_mathematical_exports_len != 0)
+            .then(|| cursor.take(named_mathematical_exports_len))
             .transpose()?;
         let remaining = cursor.remaining();
         let prefix = bytes.len() - remaining;
@@ -88,6 +94,7 @@ impl<'input> EncodedPsiSections<'input> {
             optimization_bytes,
             debug_bytes,
             publication,
+            named_mathematical_exports,
             ledger: &bytes[prefix..],
             account,
         })
@@ -104,6 +111,9 @@ impl<'input> EncodedPsiSections<'input> {
     }
     pub fn publication(&self) -> Option<&'input [u8]> {
         self.publication
+    }
+    pub fn named_mathematical_exports(&self) -> Option<&'input [u8]> {
+        self.named_mathematical_exports
     }
     pub fn ledger(&self) -> &'input [u8] {
         self.ledger
@@ -200,6 +210,12 @@ impl ArtifactHeaders {
     }
 }
 
+#[derive(Debug, Clone)]
+struct NamedMathematicalExportsSection {
+    exports: std::sync::Arc<crate::NamedMathematicalExports>,
+    wire_bytes: std::sync::Arc<[u8]>,
+}
+
 #[derive(Clone)]
 #[must_use = "a canonical Terminal artifact owns the Psi-to-Omega handoff bytes"]
 pub struct CanonicalTerminalArtifact {
@@ -208,8 +224,9 @@ pub struct CanonicalTerminalArtifact {
     headers: std::sync::Arc<std::sync::OnceLock<ArtifactHeaders>>,
     pending: Option<PendingOptimization>,
     debug_bytes: Option<std::sync::Arc<[u8]>>, // Validated canonical debug-map bytes, if present.
-    published_manifest: std::sync::Arc<std::sync::OnceLock<TerminalArtifactManifest>>, // Lazily populated when `publication.is_some()`.
+    published_manifest: std::sync::Arc<std::sync::OnceLock<TerminalArtifactManifest>>, // Lazily populated when `publication` or `named_mathematical_exports` is present.
     publication: Option<PublicationSection>,
+    named_mathematical_exports: Option<NamedMathematicalExportsSection>,
     semantic_module: std::sync::Arc<ClosedTerminalModule>, // Always portable (`invocation_scope().is_none()`).
 }
 
@@ -226,10 +243,19 @@ impl PartialEq for CanonicalTerminalArtifact {
             (Some(left), Some(right)) => slice_eq_fast(left, right),
             _ => false,
         };
+        let exports_eq = match (
+            &self.named_mathematical_exports,
+            &other.named_mathematical_exports,
+        ) {
+            (None, None) => true,
+            (Some(left), Some(right)) => slice_eq_fast(&left.wire_bytes, &right.wire_bytes),
+            _ => false,
+        };
         self.manifest() == other.manifest()
             && slice_eq_fast(self.semantic_bytes(), other.semantic_bytes())
             && slice_eq_fast(self.optimization_bytes(), other.optimization_bytes())
             && debug_eq
+            && exports_eq
     }
 }
 
@@ -244,6 +270,10 @@ impl std::fmt::Debug for CanonicalTerminalArtifact {
                 &self.headers.get().map(|headers| headers.base_manifest),
             )
             .field("has_publication", &self.publication.is_some())
+            .field(
+                "has_named_mathematical_exports",
+                &self.named_mathematical_exports.is_some(),
+            )
             .field(
                 "debug_byte_count",
                 &self.debug_bytes.as_deref().map(<[u8]>::len),
@@ -307,7 +337,9 @@ impl CanonicalTerminalArtifact {
             })
             .transpose()
             .map_err(CanonicalTerminalArtifactError::Debug)?;
-        Self::from_validated_sections(closed, record, debug)
+        let mut rebound = Self::from_validated_sections(closed, record, debug)?;
+        rebound.named_mathematical_exports = self.named_mathematical_exports.clone();
+        Ok(rebound)
     }
 
     /// Rebind this artifact's primary entry root for `target_name` to `entry`
@@ -344,6 +376,7 @@ impl CanonicalTerminalArtifact {
             .transpose()
             .map_err(CanonicalTerminalArtifactError::Debug)?;
         let mut rebound = Self::from_validated_sections(closed, record, debug)?;
+        rebound.named_mathematical_exports = self.named_mathematical_exports.clone();
         if let Some(prior_section) = &self.publication {
             if !rebound.validate_publication_metadata(&prior_section.metadata) {
                 return Err(CanonicalTerminalArtifactEnvelopeError::InvalidPublication.into());
@@ -389,6 +422,7 @@ impl CanonicalTerminalArtifact {
             debug_bytes,
             published_manifest: Default::default(),
             publication: None,
+            named_mathematical_exports: None,
             ledger: None,
             ledger_bytes: None,
             semantic_module: std::sync::Arc::new(closed),
@@ -410,6 +444,7 @@ impl CanonicalTerminalArtifact {
             debug_bytes: None,
             published_manifest: Default::default(),
             publication: None,
+            named_mathematical_exports: None,
             ledger: None,
             ledger_bytes: None,
             semantic_module: std::sync::Arc::new(closed),
@@ -620,6 +655,42 @@ impl CanonicalTerminalArtifact {
         self.publication.as_ref().map(|section| &section.metadata)
     }
 
+    /// Attaches the optional versioned `PSIMEX\0\0` named mathematical exports
+    /// section to this artifact, hashing it into `TerminalArtifactManifest` and
+    /// preserving it independently of Section 6 `PSIALN\0\0`.
+    pub fn with_named_mathematical_exports(
+        mut self,
+        exports: std::sync::Arc<crate::NamedMathematicalExports>,
+    ) -> Result<Self, CanonicalTerminalArtifactError> {
+        if self.named_mathematical_exports.is_some() {
+            return Err(CanonicalTerminalArtifactEnvelopeError::InvalidPublication.into());
+        }
+        let wire_bytes = crate::encode_named_mathematical_exports(exports.as_ref())
+            .map_err(CanonicalTerminalArtifactError::Semantic)?;
+        self.published_manifest = std::sync::Arc::new(std::sync::OnceLock::new());
+        self.ledger = None;
+        self.ledger_bytes = None;
+        self.named_mathematical_exports = Some(NamedMathematicalExportsSection {
+            exports,
+            wire_bytes: wire_bytes.into(),
+        });
+        Ok(self)
+    }
+
+    pub fn named_mathematical_exports(
+        &self,
+    ) -> Option<&std::sync::Arc<crate::NamedMathematicalExports>> {
+        self.named_mathematical_exports
+            .as_ref()
+            .map(|section| &section.exports)
+    }
+
+    pub fn named_mathematical_exports_bytes(&self) -> Option<&[u8]> {
+        self.named_mathematical_exports
+            .as_ref()
+            .map(|section| section.wire_bytes.as_ref())
+    }
+
     pub fn calling_declaration_owner(
         &self,
         subject: crate::TerminalExecutionView<'_>,
@@ -682,14 +753,15 @@ impl CanonicalTerminalArtifact {
         let optimization = self.optimization_bytes();
         let debug = self.debug_bytes.as_deref();
         let publication = self.publication.as_ref().map(Self::publication_bytes);
-        // Maximum header size: 8 magic + 2 marker + 8 sem_len + 8 opt_len + 9 debug_hdr + 8 pub_len = 43.
-        let mut header = [0u8; 43];
+        let named_mathematical_exports = self.named_mathematical_exports_bytes();
+        // Maximum header size: 8 magic + 2 marker + 8 sem_len + 8 opt_len + 9 debug_hdr + 8 pub_len + 8 math_exports_len = 51.
+        let mut header = [0u8; 51];
         let mut cursor = 0usize;
-        let push = |header: &mut [u8; 43], cursor: &mut usize, slice: &[u8]| {
+        let push = |header: &mut [u8; 51], cursor: &mut usize, slice: &[u8]| {
             header[*cursor..*cursor + slice.len()].copy_from_slice(slice);
             *cursor += slice.len();
         };
-        let push_len = |header: &mut [u8; 43], cursor: &mut usize, len: usize| {
+        let push_len = |header: &mut [u8; 51], cursor: &mut usize, len: usize| {
             let bytes = u64::try_from(len)
                 .expect("an in-memory Terminal artifact section fits u64")
                 .to_le_bytes();
@@ -712,7 +784,20 @@ impl CanonicalTerminalArtifact {
             }
         }
         push_len(&mut header, &mut cursor, publication.map_or(0, <[u8]>::len));
-        let mut sections: [&[u8]; 6] = [&header[..cursor], semantic, optimization, &[], &[], &[]];
+        push_len(
+            &mut header,
+            &mut cursor,
+            named_mathematical_exports.map_or(0, <[u8]>::len),
+        );
+        let mut sections: [&[u8]; 7] = [
+            &header[..cursor],
+            semantic,
+            optimization,
+            &[],
+            &[],
+            &[],
+            &[],
+        ];
         let mut section_count = 3usize;
         if let Some(debug_bytes) = debug {
             sections[section_count] = debug_bytes;
@@ -720,6 +805,10 @@ impl CanonicalTerminalArtifact {
         }
         if let Some(publication_bytes) = publication {
             sections[section_count] = publication_bytes;
+            section_count += 1;
+        }
+        if let Some(exports_bytes) = named_mathematical_exports {
+            sections[section_count] = exports_bytes;
             section_count += 1;
         }
         if let Some(ledger) = &self.ledger_bytes {
@@ -954,16 +1043,19 @@ impl CanonicalTerminalArtifact {
             optimization_bytes,
             debug_bytes,
             publication,
+            named_mathematical_exports,
             ledger,
             mut account,
         } = sections;
         let remaining = ledger.len();
         let prefix = bytes.len() - remaining;
         let publication_len = publication.map_or(0, <[u8]>::len);
+        let named_mathematical_exports_len = named_mathematical_exports.map_or(0, <[u8]>::len);
         // Charge the companion parse and canonical checks before reading any rows.
         let companion_bytes = optimization_bytes.len()
             + debug_bytes.map_or(0, <[u8]>::len)
             + publication_len
+            + named_mathematical_exports_len
             + remaining;
         account
             .charge(
@@ -1057,6 +1149,21 @@ impl CanonicalTerminalArtifact {
                 rebind_seed: None,
             });
         }
+        if let Some(exports_bytes) = named_mathematical_exports {
+            let decoded_exports = crate::decode_named_mathematical_exports(exports_bytes)
+                .map_err(CanonicalTerminalArtifactError::Semantic)?;
+            let manifest = artifact
+                .published_manifest
+                .get()
+                .copied()
+                .unwrap_or_else(|| artifact.headers().base_manifest)
+                .with_named_mathematical_exports(exports_bytes);
+            artifact.published_manifest = std::sync::Arc::new(std::sync::OnceLock::from(manifest));
+            artifact.named_mathematical_exports = Some(NamedMathematicalExportsSection {
+                exports: std::sync::Arc::new(decoded_exports),
+                wire_bytes: exports_bytes.into(),
+            });
+        }
         if artifact.optimization_bytes() != optimization_bytes {
             return Err(CanonicalTerminalArtifactEnvelopeError::NonCanonicalSections.into());
         }
@@ -1102,6 +1209,7 @@ impl CanonicalTerminalArtifact {
             debug_bytes: self.debug_bytes.clone(),
             published_manifest: std::sync::Arc::clone(&self.published_manifest),
             publication: self.publication.clone(),
+            named_mathematical_exports: self.named_mathematical_exports.clone(),
             ledger: self.ledger.clone(),
             ledger_bytes: self.ledger_bytes.clone(),
             semantic_module: std::sync::Arc::new(self.semantic_module.host_admitted()?),
@@ -1135,6 +1243,7 @@ impl CanonicalTerminalArtifact {
             debug_bytes: self.debug_bytes.clone(),
             published_manifest: std::sync::Arc::clone(&self.published_manifest),
             publication: self.publication.clone(),
+            named_mathematical_exports: self.named_mathematical_exports.clone(),
             ledger: self.ledger.clone(),
             ledger_bytes: self.ledger_bytes.clone(),
             semantic_module: std::sync::Arc::new(self.semantic_module.contained_admitted()?),
@@ -1172,6 +1281,7 @@ impl CanonicalTerminalArtifact {
             debug_bytes: self.debug_bytes.clone(),
             published_manifest: std::sync::Arc::clone(&self.published_manifest),
             publication,
+            named_mathematical_exports: self.named_mathematical_exports.clone(),
             semantic_module: compacted,
         })
     }
@@ -1194,6 +1304,20 @@ impl CanonicalTerminalArtifact {
 
     pub fn admit_psi_preparation(&self) -> Result<(), String> {
         self.semantic_module.admit_psi_preparation()
+    }
+
+    /// Admits this artifact for portable `.psi` publication. Executable modules
+    /// require full `admit_psi_publication`; a mathematics-only package carrying
+    /// checked `PSIMEX\0\0` exports with zero machines and no entry is checked
+    /// via `review_inventory` so global obligations still fail closed.
+    pub fn admit_psi_publication(&self) -> Result<(), String> {
+        if self.named_mathematical_exports.is_some()
+            && self.semantic_module.module().machines.is_empty()
+            && self.semantic_module.module().entry.is_none()
+        {
+            return crate::synchronization::review_inventory(self.semantic_module.module());
+        }
+        self.semantic_module.admit_psi_publication()
     }
 
     pub fn first_unreviewed_publication_row(
@@ -1219,6 +1343,7 @@ impl CanonicalTerminalArtifact {
             debug_bytes,
             published_manifest,
             publication,
+            named_mathematical_exports: _,
             semantic_module,
         } = self;
         drop(headers);
@@ -1266,14 +1391,19 @@ impl CanonicalTerminalArtifact {
     }
 
     pub fn manifest(&self) -> TerminalArtifactManifest {
-        match &self.publication {
-            None => self.headers().base_manifest,
-            Some(section) => *self.published_manifest.get_or_init(|| {
-                self.headers()
-                    .base_manifest
-                    .with_publication(Self::publication_bytes(section))
-            }),
+        if self.publication.is_none() && self.named_mathematical_exports.is_none() {
+            return self.headers().base_manifest;
         }
+        *self.published_manifest.get_or_init(|| {
+            let mut manifest = self.headers().base_manifest;
+            if let Some(section) = &self.publication {
+                manifest = manifest.with_publication(Self::publication_bytes(section));
+            }
+            if let Some(exports) = &self.named_mathematical_exports {
+                manifest = manifest.with_named_mathematical_exports(&exports.wire_bytes);
+            }
+            manifest
+        })
     }
 }
 
@@ -1631,7 +1761,7 @@ mod tests {
     }
 
     #[test]
-    fn artifact_envelope_requires_v4_with_or_without_publication() {
+    fn artifact_envelope_requires_v5_with_or_without_publication_and_named_math_exports() {
         let closed = closed_module(false);
         let record = optimization_record(&closed);
         let bare = CanonicalTerminalArtifact::from_closed_parts(closed, record, None).unwrap();
@@ -1646,20 +1776,58 @@ mod tests {
             .clone()
             .with_publication(metadata.into(), None)
             .unwrap();
-        for artifact in [bare, published] {
+        let mut arena = mathematical_kernel::TermArena::new();
+        let two = arena.insert(mathematical_kernel::Term::Two);
+        let two_zero = arena.insert(mathematical_kernel::Term::TwoZero);
+        let exports = std::sync::Arc::new(crate::NamedMathematicalExports {
+            arena,
+            declarations: vec![mathematical_kernel::Declaration {
+                level_arity: 0,
+                ty: two,
+                body: Some(two_zero),
+                kind: mathematical_kernel::DeclarationKind::Ordinary,
+            }]
+            .into_boxed_slice(),
+            assumptions: Box::new([]),
+            roots: vec![crate::NamedMathematicalExportRoot {
+                package_identity: None,
+                module_path: Box::from("cantor.omg"),
+                canonical_name: Box::from("diagonal"),
+                source_content_digest: [0x55; 32],
+                declaration_index: 0,
+                assumption_indices: Box::new([]),
+            }]
+            .into_boxed_slice(),
+        });
+        let with_exports = published
+            .clone()
+            .with_named_mathematical_exports(exports)
+            .unwrap();
+        assert_ne!(
+            with_exports.manifest().identity(),
+            published.manifest().identity()
+        );
+        assert!(
+            with_exports
+                .manifest()
+                .named_mathematical_exports()
+                .is_some()
+        );
+        assert!(published.manifest().named_mathematical_exports().is_none());
+
+        for artifact in [bare, published, with_exports.clone()] {
             let bytes = artifact.to_bytes();
-            assert_eq!(&bytes[8..10], &4u16.to_le_bytes());
-            let row = r"| canonical artifact | `PSIART\0\0` | 4 | no |";
+            assert_eq!(&bytes[8..10], &5u16.to_le_bytes());
+            let row = r"| canonical artifact | `PSIART\0\0` | 5 | no |";
             assert!(
                 include_str!("../wire/encoding.md")
                     .lines()
                     .any(|line| line == row)
             );
-            assert_eq!(
-                CanonicalTerminalArtifact::from_bytes(&bytes).unwrap(),
-                artifact
-            );
-            for marker in [0u16, 1, 2, 3, 5, u16::MAX] {
+            let decoded = CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();
+            assert_eq!(decoded, artifact);
+            assert_eq!(decoded.to_bytes(), bytes);
+            for marker in [0u16, 1, 2, 3, 4, 6, u16::MAX] {
                 let mut header = bytes[..10].to_vec();
                 header[8..].copy_from_slice(&marker.to_le_bytes());
                 assert_eq!(
@@ -1671,6 +1839,24 @@ mod tests {
                 );
             }
         }
+
+        // Negative twin: tampered byte in the named mathematical exports section fails closed.
+        let mut tampered = with_exports.to_bytes();
+        let last = tampered.len() - 1;
+        tampered[last] ^= 0x01;
+        assert!(CanonicalTerminalArtifact::from_bytes(&tampered).is_err());
+
+        // Negative twin: exhausted input byte budget fails closed.
+        let bytes = with_exports.to_bytes();
+        let tight_limits = terminal_wire::PsiLoadLimits {
+            max_input_bytes: Some((bytes.len() - 1) as u64),
+            ..Default::default()
+        };
+        assert!(
+            CanonicalTerminalArtifact::from_bytes_within(&bytes, tight_limits)
+                .unwrap_err()
+                .is_resource_refusal()
+        );
     }
 
     fn program_with_debug_site() -> (CanonicalTerminalArtifact, TerminalDebugMap) {
@@ -2015,7 +2201,7 @@ mod tests {
                 "c6732f6ed136c5e92743be475c07c38af7c5be312cb75597fc2aa2c3c85b320f",
                 "0cd16df5b6278dd3171ffab79db1de63701b88c0a8002ddd01b7042efaf412fc",
                 "cdbec11a11f519f12059cd9e0b6a3ce7679dbffa024ad23f4a763870c336242f",
-                "9d3901125cab935dfa8a8e85159e73117ad8a8f4e503b23481e9c93be4b5469a",
+                "4abafa909c591a7fe8a1ff935d665b20476af9df10d3d88e9aaedf708aa52c7e",
             ]
         );
     }
