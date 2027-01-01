@@ -2484,13 +2484,21 @@ impl PreparedAllocationSession {
             functions: selected_functions.clone(),
         });
         if (has_structural_changes
-            || pair_rule_phase == Some(OptimizationExecutionPhase::SelectedLowering))
+            || pair_rule_phase == Some(OptimizationExecutionPhase::SelectedLowering)
+            || !self
+                .selections
+                .for_phase(OptimizationExecutionPhase::SelectedLowering)
+                .is_empty())
             && optimization_history.selected_lowering_output.is_none()
         {
             optimization_history.selected_lowering_output =
                 Some(SelectedInstructionPlanHandle::of(&selected_plan));
         }
-        if pair_rule_phase == Some(OptimizationExecutionPhase::PreAllocation)
+        if (pair_rule_phase == Some(OptimizationExecutionPhase::PreAllocation)
+            || !self
+                .selections
+                .for_phase(OptimizationExecutionPhase::PreAllocation)
+                .is_empty())
             && optimization_history.pre_allocation_output.is_none()
         {
             optimization_history.pre_allocation_output =

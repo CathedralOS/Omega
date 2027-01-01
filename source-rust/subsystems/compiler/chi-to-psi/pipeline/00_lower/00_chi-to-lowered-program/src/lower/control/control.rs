@@ -2191,6 +2191,13 @@ impl Lowering<'_> {
         if row.scalar_type == carrier {
             return Ok(operand);
         }
+        let secrecy = self
+            .outputs
+            .value_qualifications
+            .get((operand.get() - 1) as usize)
+            .copied()
+            .flatten()
+            .map_or(semantic_vocabulary::ScalarSecrecy::Public, |q| q.secrecy);
         let operation = self.operation_identity(source);
         let Value::Scalar(negated) = self.emit(
             operation,
@@ -2200,6 +2207,12 @@ impl Lowering<'_> {
         else {
             return Err(self.internal("logical negation produced no value"));
         };
+        if secrecy.is_secret() {
+            self.qualify(
+                negated,
+                crate::body::Qualification::NONE.with_secrecy(secrecy),
+            )?;
+        }
         let operation = self.operation_identity(source);
         let Value::Scalar(result) = self.emit(
             operation,
@@ -2209,6 +2222,12 @@ impl Lowering<'_> {
         else {
             return Err(self.internal("logical result produced no value"));
         };
+        if secrecy.is_secret() {
+            self.qualify(
+                result,
+                crate::body::Qualification::NONE.with_secrecy(secrecy),
+            )?;
+        }
         Ok(result)
     }
 

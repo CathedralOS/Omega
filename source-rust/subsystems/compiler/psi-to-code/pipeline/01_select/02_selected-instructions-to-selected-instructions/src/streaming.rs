@@ -962,7 +962,7 @@ impl PreparedSelectedOptimization {
                 final_value_ranges: selected_value_ranges,
                 instruction_count,
                 has_structural_changes: false,
-                pair_rule_phase: None,
+                pair_rule_phase: self.executed_phase.as_ref().map(|(phase, _, _)| *phase),
                 pair_rule_transformations: Vec::new(),
                 snapshots,
             });

@@ -443,6 +443,10 @@ name = "reflected_field_inspection"
 path = "tests/language/reflection/reflected_field_inspection.rs"
 
 [[test]]
+name = "secret_data"
+path = "tests/language/secret_data.rs"
+
+[[test]]
 name = "allocation_core_memory"
 path = "tests/library/allocation_core_memory.rs"
 
