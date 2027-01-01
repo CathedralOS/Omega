@@ -439,7 +439,9 @@ public machine test_records_hfa_arrays_and_opaque_remapping(
                         alignment: 4u16,
                         class_kind: |boundary_values|::BV_CLASS_FIXED_ARRAY,
                         aux0: 0u16,
-                        aux1: 1u16
+                        aux1: 1u16,
+                        has_element_stride: false,
+                        element_stride: 0u16
                     };
                     assert_true(!|boundary_values|::matches_value_slice(
                         @bufs.shapes_a[0u64..1u64],
@@ -457,7 +459,9 @@ public machine test_records_hfa_arrays_and_opaque_remapping(
                         alignment: 4u16,
                         class_kind: 99u8,
                         aux0: 0u16,
-                        aux1: 0u16
+                        aux1: 0u16,
+                        has_element_stride: false,
+                        element_stride: 0u16
                     };
                     assert_true(!|boundary_values|::matches_value_slice(
                         @bufs.shapes_a[0u64..1u64],
@@ -488,6 +492,136 @@ public machine test_records_hfa_arrays_and_opaque_remapping(
                     );
                     assert_true(bad_align.error == |boundary_values|::BV_ERR_INVALID_ALIGNMENT);
                     assert_true(header_a.shape_len == 0u64 && header_a.field_len == 0u64 && header_a.opaque_len == 0u64);
+
+                    // Strided repeated fixed arrays: positive and negative twins.
+                    let strided_recipes: [|boundary_values|::BoundaryValueRecipe; 11] = [
+                        |boundary_values|::recipe_integer(4u16),
+                        |boundary_values|::recipe_float(4u16),
+                        |boundary_values|::recipe_strided_fixed_array(0u16, 2u64, 8u64),
+                        |boundary_values|::recipe_fixed_array(0u16, 2u64),
+                        |boundary_values|::recipe_strided_fixed_array(1u16, 2u64, 8u64),
+                        |boundary_values|::recipe_strided_fixed_array(1u16, 4u64, 8u64),
+                        |boundary_values|::recipe_strided_fixed_array(0u16, 2u64, 2u64),
+                        |boundary_values|::recipe_strided_fixed_array(0u16, 2u64, 6u64),
+                        |boundary_values|::recipe_strided_fixed_array(0u16, 2u64, 40000u64),
+                        |boundary_values|::recipe_record(0u16, 1u16, true, 12u64, 4u64),
+                        |boundary_values|::recipe_record(0u16, 1u16, true, 16u64, 4u64)
+                    ];
+                    let strided_fields: [|boundary_values|::BoundaryFieldRecipe; 1] = [|boundary_values|::BoundaryFieldRecipe { value: 2u16, has_byte_offset: true, byte_offset: 0u64 }];
+                    header_a = |boundary_values|::init_boundary_layout_header(|target_profile|::target_macos_arm64());
+                    let sw_ok: |boundary_values|::ValueTypeResult = |boundary_values|::layout_value_type_slice(
+                        @mutable header_a,
+                        @mutable bufs.shapes_a[..],
+                        @mutable bufs.fields_a[..],
+                        @mutable bufs.opaques_a[..],
+                        @mutable bufs.field_scratch[..],
+                        @strided_recipes[..],
+                        @strided_fields[..],
+                        2u16,
+                        0u8
+                    );
+                    assert_true(sw_ok.error == |boundary_values|::BV_OK && sw_ok.shape.class_kind == |vocabulary|::VAL_CLASS_INTEGER && sw_ok.shape.byte_size == 16u32
+                        && sw_ok.shape.alignment == 4u16);
+                    let cw_ok: |boundary_values|::ValueTypeResult = |boundary_values|::layout_value_type_slice(
+                        @mutable header_a,
+                        @mutable bufs.shapes_a[..],
+                        @mutable bufs.fields_a[..],
+                        @mutable bufs.opaques_a[..],
+                        @mutable bufs.field_scratch[..],
+                        @strided_recipes[..],
+                        @strided_fields[..],
+                        3u16,
+                        0u8
+                    );
+                    assert_true(cw_ok.error == |boundary_values|::BV_OK && cw_ok.shape.byte_size == 8u32);
+                    let sf_ok: |boundary_values|::ValueTypeResult = |boundary_values|::layout_value_type_slice(
+                        @mutable header_a,
+                        @mutable bufs.shapes_a[..],
+                        @mutable bufs.fields_a[..],
+                        @mutable bufs.opaques_a[..],
+                        @mutable bufs.field_scratch[..],
+                        @strided_recipes[..],
+                        @strided_fields[..],
+                        4u16,
+                        0u8
+                    );
+                    assert_true(sf_ok.error == |boundary_values|::BV_OK && sf_ok.shape.class_kind == |vocabulary|::VAL_CLASS_INTEGER && sf_ok.shape.byte_size == 16u32
+                        && sf_ok.shape.alignment == 4u16);
+                    // Strided [f32; 4] with stride 8 must poison HFA (VAL_CLASS_INTEGER, 32B).
+                    let s4f_ok: |boundary_values|::ValueTypeResult = |boundary_values|::layout_value_type_slice(
+                        @mutable header_a,
+                        @mutable bufs.shapes_a[..],
+                        @mutable bufs.fields_a[..],
+                        @mutable bufs.opaques_a[..],
+                        @mutable bufs.field_scratch[..],
+                        @strided_recipes[..],
+                        @strided_fields[..],
+                        5u16,
+                        0u8
+                    );
+                    assert_true(s4f_ok.error == |boundary_values|::BV_OK && s4f_ok.shape.class_kind == |vocabulary|::VAL_CLASS_INTEGER && s4f_ok.shape.byte_size == 32u32
+                        && s4f_ok.shape.alignment == 4u16);
+                    let rec_ok: |boundary_values|::ValueTypeResult = |boundary_values|::layout_value_type_slice(
+                        @mutable header_a,
+                        @mutable bufs.shapes_a[..],
+                        @mutable bufs.fields_a[..],
+                        @mutable bufs.opaques_a[..],
+                        @mutable bufs.field_scratch[..],
+                        @strided_recipes[..],
+                        @strided_fields[..],
+                        10u16,
+                        0u8
+                    );
+                    assert_true(rec_ok.error == |boundary_values|::BV_OK && rec_ok.shape.byte_size == 16u32);
+                    // Negative twins: stride < element size, unaligned stride, u16 overflow, exceeds owner storage.
+                    let err_small: |boundary_values|::ValueTypeResult = |boundary_values|::layout_value_type_slice(
+                        @mutable header_a,
+                        @mutable bufs.shapes_a[..],
+                        @mutable bufs.fields_a[..],
+                        @mutable bufs.opaques_a[..],
+                        @mutable bufs.field_scratch[..],
+                        @strided_recipes[..],
+                        @strided_fields[..],
+                        6u16,
+                        0u8
+                    );
+                    assert_true(err_small.error == |boundary_values|::BV_ERR_INVALID_STRIDE);
+                    let err_align: |boundary_values|::ValueTypeResult = |boundary_values|::layout_value_type_slice(
+                        @mutable header_a,
+                        @mutable bufs.shapes_a[..],
+                        @mutable bufs.fields_a[..],
+                        @mutable bufs.opaques_a[..],
+                        @mutable bufs.field_scratch[..],
+                        @strided_recipes[..],
+                        @strided_fields[..],
+                        7u16,
+                        0u8
+                    );
+                    assert_true(err_align.error == |boundary_values|::BV_ERR_INVALID_STRIDE);
+                    let err_wide: |boundary_values|::ValueTypeResult = |boundary_values|::layout_value_type_slice(
+                        @mutable header_a,
+                        @mutable bufs.shapes_a[..],
+                        @mutable bufs.fields_a[..],
+                        @mutable bufs.opaques_a[..],
+                        @mutable bufs.field_scratch[..],
+                        @strided_recipes[..],
+                        @strided_fields[..],
+                        8u16,
+                        0u8
+                    );
+                    assert_true(err_wide.error == |boundary_values|::BV_ERR_EXCEEDS_U16);
+                    let err_owner: |boundary_values|::ValueTypeResult = |boundary_values|::layout_value_type_slice(
+                        @mutable header_a,
+                        @mutable bufs.shapes_a[..],
+                        @mutable bufs.fields_a[..],
+                        @mutable bufs.opaques_a[..],
+                        @mutable bufs.field_scratch[..],
+                        @strided_recipes[..],
+                        @strided_fields[..],
+                        9u16,
+                        0u8
+                    );
+                    assert_true(err_owner.error == |boundary_values|::BV_ERR_OVERFLOW);
                 },
                 _ -> {
                     crash Trap;

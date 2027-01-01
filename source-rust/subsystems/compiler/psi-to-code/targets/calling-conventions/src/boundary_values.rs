@@ -17,8 +17,15 @@ pub enum BoundaryValueClass {
     Integer,
     Float,
     Reference,
-    FixedArray { element: u16, length: u16 },
-    Record { first_field: u16, field_count: u16 },
+    FixedArray {
+        element: u16,
+        length: u16,
+        element_stride: Option<u16>,
+    },
+    Record {
+        first_field: u16,
+        field_count: u16,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -154,14 +161,35 @@ fn collect_boundary_scalar_leaves(
         BoundaryValueClass::Float => {
             classifier.push(u32::from(base_offset), u32::from(shape.byte_size), true);
         }
-        BoundaryValueClass::FixedArray { element, length } => {
+        BoundaryValueClass::FixedArray {
+            element,
+            length,
+            element_stride,
+        } => {
             let element_shape = signature
                 .shapes
                 .get(usize::from(element))
                 .ok_or_else(|| format!("array element shape {element} is outside the graph"))?;
+            let stride = match element_stride {
+                Some(stride) => {
+                    if stride < element_shape.byte_size {
+                        return Err(format!(
+                            "fixed-array element stride {stride} is smaller than element size {}",
+                            element_shape.byte_size
+                        ));
+                    }
+                    if element_shape.alignment == 0 || stride % element_shape.alignment != 0 {
+                        return Err(format!(
+                            "fixed-array element stride {stride} is not a multiple of element alignment {}",
+                            element_shape.alignment
+                        ));
+                    }
+                    stride
+                }
+                None => element_shape.byte_size,
+            };
             for index in 0..length {
-                let offset = element_shape
-                    .byte_size
+                let offset = stride
                     .checked_mul(index)
                     .and_then(|offset| base_offset.checked_add(offset))
                     .ok_or_else(|| "fixed-array leaf offset overflows u16".to_owned())?;
@@ -224,6 +252,7 @@ mod tests {
                 BoundaryValueClass::FixedArray {
                     element: 0,
                     length: 4,
+                    element_stride: None,
                 },
                 16,
                 4,
@@ -426,6 +455,7 @@ mod tests {
                 BoundaryValueClass::FixedArray {
                     element: 0,
                     length: 4,
+                    element_stride: None,
                 },
                 32,
                 8,
@@ -589,6 +619,7 @@ mod tests {
         shapes[1].class = BoundaryValueClass::FixedArray {
             element: 2,
             length: 1,
+            element_stride: None,
         };
         let graph = value_graph(&shapes, &[]);
         assert_eq!(
@@ -598,11 +629,164 @@ mod tests {
         shapes[1].class = BoundaryValueClass::FixedArray {
             element: 1,
             length: 1,
+            element_stride: None,
         };
         let graph = value_graph(&shapes, &[]);
         assert_eq!(
             graph.classify(1, CallingPolicy::Aapcs64),
             Err("boundary shape nesting exceeds 32 levels".to_owned())
+        );
+    }
+
+    #[test]
+    fn strided_fixed_arrays_classify_accurately_and_poison_hfa() {
+        // Positive twin 1: strided `[u32; 2]` with stride = 8 (16B, align 4).
+        let strided_u32 = [
+            shape(BoundaryValueClass::Integer, 4, 4),
+            shape(
+                BoundaryValueClass::FixedArray {
+                    element: 0,
+                    length: 2,
+                    element_stride: Some(8),
+                },
+                16,
+                4,
+            ),
+        ];
+        let u32_graph = value_graph(&strided_u32, &[]);
+        assert_eq!(
+            u32_graph.classify(1, CallingPolicy::MicrosoftX64).unwrap(),
+            ValueShape::integer(16, 4)
+        );
+        assert_eq!(
+            u32_graph.classify(1, CallingPolicy::Aapcs64).unwrap(),
+            ValueShape::integer(16, 4)
+        );
+        assert_eq!(
+            u32_graph.classify(1, CallingPolicy::DarwinAapcs64).unwrap(),
+            ValueShape::integer_aggregate(16, 4)
+        );
+        assert_eq!(
+            u32_graph.classify(1, CallingPolicy::SystemVAMD64).unwrap(),
+            ValueShape::integer(16, 4)
+        );
+
+        // Positive twin 2: strided `[f32; 2]` with stride = 8 (16B, align 4):
+        // leaves at byte 0 and byte 8 -> SysV SSE+SSE aggregate, non-HFA on AAPCS64.
+        let strided_f32_pair = [
+            shape(BoundaryValueClass::Float, 4, 4),
+            shape(
+                BoundaryValueClass::FixedArray {
+                    element: 0,
+                    length: 2,
+                    element_stride: Some(8),
+                },
+                16,
+                4,
+            ),
+        ];
+        let f32_pair_graph = value_graph(&strided_f32_pair, &[]);
+        assert_eq!(
+            f32_pair_graph
+                .classify(1, CallingPolicy::MicrosoftX64)
+                .unwrap(),
+            ValueShape::integer(16, 4)
+        );
+        assert_eq!(
+            f32_pair_graph.classify(1, CallingPolicy::Aapcs64).unwrap(),
+            ValueShape::integer(16, 4)
+        );
+        assert_eq!(
+            f32_pair_graph
+                .classify(1, CallingPolicy::DarwinAapcs64)
+                .unwrap(),
+            ValueShape::integer_aggregate(16, 4)
+        );
+        assert_eq!(
+            f32_pair_graph
+                .classify(1, CallingPolicy::SystemVAMD64)
+                .unwrap(),
+            ValueShape {
+                class: ValueClass::SystemVAggregate {
+                    first: SystemVEightbyteClass::Sse,
+                    second: SystemVEightbyteClass::Sse,
+                },
+                byte_size: 16,
+                alignment: 4,
+            }
+        );
+
+        // Negative twin: strided `[f32; 4]` with stride = 8 (32B, align 4) MUST NOT
+        // classify as AAPCS64 HFA.
+        let strided_f32_quad = [
+            shape(BoundaryValueClass::Float, 4, 4),
+            shape(
+                BoundaryValueClass::FixedArray {
+                    element: 0,
+                    length: 4,
+                    element_stride: Some(8),
+                },
+                32,
+                4,
+            ),
+        ];
+        let f32_quad_graph = value_graph(&strided_f32_quad, &[]);
+        assert_eq!(
+            f32_quad_graph.classify(1, CallingPolicy::Aapcs64).unwrap(),
+            ValueShape::integer(32, 4)
+        );
+        assert_eq!(
+            f32_quad_graph
+                .classify(1, CallingPolicy::DarwinAapcs64)
+                .unwrap(),
+            ValueShape::integer_aggregate(32, 4)
+        );
+        assert!(
+            f32_quad_graph
+                .validate_abi_shape(
+                    1,
+                    ValueShape::homogeneous_float_aggregate(4, 4),
+                    CallingPolicy::Aapcs64
+                )
+                .is_err()
+        );
+
+        // Negative twins: stride < element.byte_size and unaligned stride reject.
+        let bad_small = [
+            shape(BoundaryValueClass::Integer, 4, 4),
+            shape(
+                BoundaryValueClass::FixedArray {
+                    element: 0,
+                    length: 2,
+                    element_stride: Some(2),
+                },
+                4,
+                4,
+            ),
+        ];
+        assert!(
+            value_graph(&bad_small, &[])
+                .classify(1, CallingPolicy::Aapcs64)
+                .unwrap_err()
+                .contains("smaller than element size")
+        );
+        let bad_unaligned = [
+            shape(BoundaryValueClass::Integer, 4, 4),
+            shape(
+                BoundaryValueClass::FixedArray {
+                    element: 0,
+                    length: 2,
+                    element_stride: Some(6),
+                },
+                12,
+                4,
+            ),
+        ];
+        assert!(
+            value_graph(&bad_unaligned, &[])
+                .classify(1, CallingPolicy::Aapcs64)
+                .unwrap_err()
+                .contains("not a multiple of element alignment")
         );
     }
 }

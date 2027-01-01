@@ -601,7 +601,11 @@ pub(in super::super) fn encode_sparse_signature(
                     });
                     path.pop();
                 }
-                BoundaryValueClass::FixedArray { element, length } => {
+                BoundaryValueClass::FixedArray {
+                    element,
+                    length,
+                    element_stride: _,
+                } => {
                     let case = find_case(program, shape_cases, "FixedArray", "ValueClass")?;
                     let elem_field = find_field(program, &case.fields, "element", "FixedArray")?;
                     let len_field = find_field(program, &case.fields, "length", "FixedArray")?;

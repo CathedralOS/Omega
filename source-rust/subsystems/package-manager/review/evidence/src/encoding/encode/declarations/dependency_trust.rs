@@ -162,10 +162,24 @@ pub(crate) fn encode_boundary_shape_graph(
                     PackageReviewBoundaryShapeClass::Integer => encoder.tag("integer", 0),
                     PackageReviewBoundaryShapeClass::Float => encoder.tag("float", 1),
                     PackageReviewBoundaryShapeClass::Reference => encoder.tag("reference", 2),
-                    PackageReviewBoundaryShapeClass::FixedArray { element, length } => {
+                    PackageReviewBoundaryShapeClass::FixedArray {
+                        element,
+                        length,
+                        element_stride: None,
+                    } => {
                         encoder.tag("fixed_array", 3);
                         encoder.u16_field("element", element)?;
                         encoder.u16_field("length", length)?;
+                    }
+                    PackageReviewBoundaryShapeClass::FixedArray {
+                        element,
+                        length,
+                        element_stride: Some(element_stride),
+                    } => {
+                        encoder.tag("strided_fixed_array", 5);
+                        encoder.u16_field("element", element)?;
+                        encoder.u16_field("length", length)?;
+                        encoder.u16_field("element_stride", element_stride)?;
                     }
                     PackageReviewBoundaryShapeClass::Record {
                         first_field,

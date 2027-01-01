@@ -332,7 +332,11 @@ fn build_boundary_value_shape(shape: BoundaryValueShape) -> BuildTimeValue {
         BoundaryValueClass::Integer => case("Integer", vec![]),
         BoundaryValueClass::Float => case("Float", vec![]),
         BoundaryValueClass::Reference => case("Reference", vec![]),
-        BoundaryValueClass::FixedArray { element, length } => case(
+        BoundaryValueClass::FixedArray {
+            element,
+            length,
+            element_stride: _,
+        } => case(
             "FixedArray",
             vec![
                 row!("element".into() => BuildTimeValue::Int(i64::from(element))),

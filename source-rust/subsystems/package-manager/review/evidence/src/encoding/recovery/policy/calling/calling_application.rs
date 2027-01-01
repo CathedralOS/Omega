@@ -251,10 +251,16 @@ pub(in crate::encoding::recovery) fn graph(
                     3 => PackageReviewBoundaryShapeClass::FixedArray {
                         element: reader.u16()?,
                         length: reader.u16()?,
+                        element_stride: None,
                     },
                     4 => PackageReviewBoundaryShapeClass::Record {
                         first_field: reader.u16()?,
                         field_count: reader.u16()?,
+                    },
+                    5 => PackageReviewBoundaryShapeClass::FixedArray {
+                        element: reader.u16()?,
+                        length: reader.u16()?,
+                        element_stride: Some(reader.u16()?),
                     },
                 }),
                 byte_size: reader.u16()?,

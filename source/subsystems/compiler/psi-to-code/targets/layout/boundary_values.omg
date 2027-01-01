@@ -36,6 +36,7 @@ public const BV_ERR_DEPTH_LIMIT: u8 = 8u8;
 public const BV_ERR_INVALID_SCALAR: u8 = 9u8;
 public const BV_ERR_INVALID_INDEX: u8 = 10u8;
 public const BV_ERR_INVALID_ALIGNMENT: u8 = 11u8;
+public const BV_ERR_INVALID_STRIDE: u8 = 12u8;
 
 public data BoundaryValueShape [copy] {
     class_kind: u8;
@@ -43,6 +44,9 @@ public data BoundaryValueShape [copy] {
     aux0: u16;
     // FixedArray: length; Record: field_count.
     aux1: u16;
+    // FixedArray: explicit element stride when `has_element_stride` is true; 0 otherwise.
+    has_element_stride: bool8;
+    element_stride: u16;
     byte_size: u16;
     alignment: u16;
 }
@@ -65,6 +69,9 @@ public data BoundaryValueRecipe [copy] {
     child: u16;
     // FixedArray: length; Opaque: selection_ordinal.
     aux_u64: u64;
+    // FixedArray: explicit element stride when `has_element_stride` is true.
+    has_element_stride: bool8;
+    element_stride: u64;
     // Record: field recipe slice [fields_start .. fields_start + fields_len).
     fields_start: u16;
     fields_len: u16;
@@ -111,6 +118,8 @@ public data ScalarRecipeResult [copy] {
 data LayoutFrame [copy] {
     kind: u8;
     aux_u64: u64;
+    has_element_stride: bool8;
+    element_stride: u64;
     fields_start: u64;
     fields_len: u64;
     field_cursor: u64;
@@ -140,6 +149,8 @@ public machine recipe_absent(
         descriptor: false,
         child: 0u16,
         aux_u64: 0u64,
+        has_element_stride: false,
+        element_stride: 0u64,
         fields_start: 0u16,
         fields_len: 0u16,
         has_storage: false,
@@ -157,6 +168,8 @@ public machine recipe_integer(
         descriptor: false,
         child: 0u16,
         aux_u64: 0u64,
+        has_element_stride: false,
+        element_stride: 0u64,
         fields_start: 0u16,
         fields_len: 0u16,
         has_storage: false,
@@ -174,6 +187,8 @@ public machine recipe_float(
         descriptor: false,
         child: 0u16,
         aux_u64: 0u64,
+        has_element_stride: false,
+        element_stride: 0u64,
         fields_start: 0u16,
         fields_len: 0u16,
         has_storage: false,
@@ -191,6 +206,8 @@ public machine recipe_reference(
         descriptor: descriptor,
         child: 0u16,
         aux_u64: 0u64,
+        has_element_stride: false,
+        element_stride: 0u64,
         fields_start: 0u16,
         fields_len: 0u16,
         has_storage: false,
@@ -209,6 +226,29 @@ public machine recipe_fixed_array(
         descriptor: false,
         child: element,
         aux_u64: length,
+        has_element_stride: false,
+        element_stride: 0u64,
+        fields_start: 0u16,
+        fields_len: 0u16,
+        has_storage: false,
+        storage_byte_size: 0u64,
+        storage_byte_alignment: 1u64
+    }
+}
+
+public machine recipe_strided_fixed_array(
+    element: u16,
+    length: u64,
+    element_stride: u64
+) -> BoundaryValueRecipe {
+    BoundaryValueRecipe {
+        kind: RECIPE_FIXED_ARRAY,
+        byte_size: 0u16,
+        descriptor: false,
+        child: element,
+        aux_u64: length,
+        has_element_stride: true,
+        element_stride: element_stride,
         fields_start: 0u16,
         fields_len: 0u16,
         has_storage: false,
@@ -230,6 +270,8 @@ public machine recipe_record(
         descriptor: false,
         child: 0u16,
         aux_u64: 0u64,
+        has_element_stride: false,
+        element_stride: 0u64,
         fields_start: fields_start,
         fields_len: fields_len,
         has_storage: has_storage,
@@ -248,6 +290,8 @@ public machine recipe_opaque(
         descriptor: false,
         child: carrier,
         aux_u64: selection_ordinal,
+        has_element_stride: false,
+        element_stride: 0u64,
         fields_start: 0u16,
         fields_len: 0u16,
         has_storage: false,
@@ -371,12 +415,14 @@ machine clamp_int_align(
     outcome
 }
 
-machine push_shape_abi_slice(
+machine push_shape_abi_with_stride_slice(
     header: @mutable BoundaryValueLayoutHeader,
     shapes: @mutable [BoundaryValueShape],
     class_kind: u8,
     aux0: u16,
     aux1: u16,
+    has_element_stride: bool8,
+    element_stride: u16,
     abi: |vocabulary|::ValueShape
 ) -> ValueTypeResult {
     let outcome: ValueTypeResult = match abi.byte_size <= 65535u32 {
@@ -389,6 +435,8 @@ machine push_shape_abi_slice(
                         class_kind: class_kind,
                         aux0: aux0,
                         aux1: aux1,
+                        has_element_stride: has_element_stride,
+                        element_stride: element_stride,
                         byte_size: abi.byte_size as u16,
                         alignment: abi.alignment
                     };
@@ -405,6 +453,17 @@ machine push_shape_abi_slice(
         }
     };
     outcome
+}
+
+machine push_shape_abi_slice(
+    header: @mutable BoundaryValueLayoutHeader,
+    shapes: @mutable [BoundaryValueShape],
+    class_kind: u8,
+    aux0: u16,
+    aux1: u16,
+    abi: |vocabulary|::ValueShape
+) -> ValueTypeResult {
+    push_shape_abi_with_stride_slice(header, shapes, class_kind, aux0, aux1, false, 0u16, abi)
 }
 
 machine opaque_contains(
@@ -535,46 +594,50 @@ machine finalize_record_frame_slice(
         false -> frame.alignment
     };
     let live_fields: u64 = frame.emitted_fields;
-    let outcome: ValueTypeResult = match final_size == 0u64 {
-        true -> fail_value_type(BV_ERR_ZERO_SIZED),
-        false -> {
-            match final_align == 0u64 || (final_align & (final_align - 1u64)) != 0u64 {
-                true -> fail_value_type(BV_ERR_INVALID_ALIGNMENT),
+    let outcome: ValueTypeResult = match frame.has_storage && frame.size > frame.storage_byte_size {
+        true -> fail_value_type(BV_ERR_OVERFLOW),
+        false ->
+            match final_size == 0u64 {
+                true -> fail_value_type(BV_ERR_ZERO_SIZED),
                 false -> {
-                    match final_size <= 65535u64 && final_align <= 65535u64 && frame.scratch_base <= scratch.length && live_fields <= scratch.length - frame.scratch_base {
-                        true -> {
-                            let is_hfa: bool8 = !frame.float_broken && frame.has_float_size && frame.float_members >= 1u64 && frame.float_members <= 4u64
-                                && frame.float_member_size <= 65535u32 && final_align == (frame.float_member_size as u64) && final_size == (frame.float_member_size as u64) * frame.float_members
-                                && hfa_offsets_contiguous(scratch, frame.scratch_base, live_fields, frame.float_member_size as u64, 0u64, 0u64);
-                            let abi: |vocabulary|::ValueShape = match is_hfa {
-                                true -> |vocabulary|::shape_hfa(frame.float_member_size as u16, frame.float_members as u8),
-                                false -> |vocabulary|::shape_integer(final_size as u32, final_align as u16)
-                            };
-                            let current_fl: u64 = header.field_len;
-                            match header.shape_len >= shapes.length || header.shape_len >= 65536u64 {
-                                true -> fail_value_type(BV_ERR_SHAPE_CAPACITY),
-                                false -> {
-                                    match current_fl <= fields.length && current_fl <= 65535u64 && live_fields <= 65535u64 && live_fields <= fields.length - current_fl {
-                                        true -> {
-                                            match live_fields > 0u64 {
+                    match final_align == 0u64 || (final_align & (final_align - 1u64)) != 0u64 {
+                        true -> fail_value_type(BV_ERR_INVALID_ALIGNMENT),
+                        false -> {
+                            match final_size <= 65535u64 && final_align <= 65535u64 && frame.scratch_base <= scratch.length && live_fields <= scratch.length - frame.scratch_base {
+                                true -> {
+                                    let is_hfa: bool8 = !frame.float_broken && frame.has_float_size && frame.float_members >= 1u64 && frame.float_members <= 4u64
+                                        && frame.float_member_size <= 65535u32 && final_align == (frame.float_member_size as u64) && final_size == (frame.float_member_size as u64) * frame.float_members
+                                        && hfa_offsets_contiguous(scratch, frame.scratch_base, live_fields, frame.float_member_size as u64, 0u64, 0u64);
+                                    let abi: |vocabulary|::ValueShape = match is_hfa {
+                                        true -> |vocabulary|::shape_hfa(frame.float_member_size as u16, frame.float_members as u8),
+                                        false -> |vocabulary|::shape_integer(final_size as u32, final_align as u16)
+                                    };
+                                    let current_fl: u64 = header.field_len;
+                                    match header.shape_len >= shapes.length || header.shape_len >= 65536u64 {
+                                        true -> fail_value_type(BV_ERR_SHAPE_CAPACITY),
+                                        false -> {
+                                            match current_fl <= fields.length && current_fl <= 65535u64 && live_fields <= 65535u64 && live_fields <= fields.length - current_fl {
                                                 true -> {
-                                                    let _n: u64 = copy_fields(fields, current_fl, scratch, frame.scratch_base, live_fields, 0u64);
-                                                    header.field_len = current_fl + live_fields;
+                                                    match live_fields > 0u64 {
+                                                        true -> {
+                                                            let _n: u64 = copy_fields(fields, current_fl, scratch, frame.scratch_base, live_fields, 0u64);
+                                                            header.field_len = current_fl + live_fields;
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                    push_shape_abi_slice(header, shapes, BV_CLASS_RECORD, current_fl as u16, live_fields as u16, abi)
                                                 },
-                                                false -> {}
-                                            };
-                                            push_shape_abi_slice(header, shapes, BV_CLASS_RECORD, current_fl as u16, live_fields as u16, abi)
-                                        },
-                                        false -> fail_value_type(BV_ERR_FIELD_CAPACITY)
+                                                false -> fail_value_type(BV_ERR_FIELD_CAPACITY)
+                                            }
+                                        }
                                     }
-                                }
+                                },
+                                false -> fail_value_type(BV_ERR_EXCEEDS_U16)
                             }
-                        },
-                        false -> fail_value_type(BV_ERR_EXCEEDS_U16)
+                        }
                     }
                 }
             }
-        }
     };
     outcome
 }
@@ -728,6 +791,8 @@ public machine layout_value_type_slice(
                                         frames[sp] = LayoutFrame {
                                             kind: RECIPE_FIXED_ARRAY,
                                             aux_u64: record.aux_u64,
+                                            has_element_stride: record.has_element_stride,
+                                            element_stride: record.element_stride,
                                             fields_start: 0u64,
                                             fields_len: 0u64,
                                             field_cursor: 0u64,
@@ -768,6 +833,8 @@ public machine layout_value_type_slice(
                                         frames[sp] = LayoutFrame {
                                             kind: RECIPE_OPAQUE,
                                             aux_u64: record.aux_u64,
+                                            has_element_stride: false,
+                                            element_stride: 0u64,
                                             fields_start: 0u64,
                                             fields_len: 0u64,
                                             field_cursor: 0u64,
@@ -812,6 +879,8 @@ public machine layout_value_type_slice(
                                         let frame: LayoutFrame = LayoutFrame {
                                             kind: RECIPE_RECORD,
                                             aux_u64: 0u64,
+                                            has_element_stride: false,
+                                            element_stride: 0u64,
                                             fields_start: fs,
                                             fields_len: fl,
                                             field_cursor: first_live,
@@ -914,43 +983,66 @@ public machine layout_value_type_slice(
                         match {
                             frame_kind == RECIPE_FIXED_ARRAY -> {
                                 let arr_length: u64 = frames[top].aux_u64;
-                                match arr_length <= 65535u64 && child_result.shape.byte_size <= 65535u32 {
+                                let has_stride: bool8 = frames[top].has_element_stride;
+                                let element_size: u64 = child_result.shape.byte_size as u64;
+                                let element_align: u64 = child_result.shape.alignment as u64;
+                                let stride: u64 = match has_stride {
+                                    true -> frames[top].element_stride,
+                                    false -> element_size
+                                };
+                                let stride_valid: bool8 = match has_stride {
+                                    true -> stride >= element_size && element_align > 0u64 && (stride % element_align) == 0u64,
+                                    false -> true
+                                };
+                                match stride_valid {
+                                    false -> fail_value_type(BV_ERR_INVALID_STRIDE),
                                     true -> {
-                                        let element_size: u64 = (child_result.shape.byte_size as u64) * arr_length;
-                                        match element_size <= 65535u64 {
+                                        match arr_length <= 65535u64 && stride <= 65535u64 {
                                             true -> {
-                                                let abi: |vocabulary|::ValueShape = |vocabulary|::shape_integer(
-                                                    element_size as u32,
-                                                    child_result.shape.alignment
-                                                );
-                                                let range_value: ValueTypeResult = push_shape_abi_slice(
-                                                    header,
-                                                    shapes,
-                                                    BV_CLASS_FIXED_ARRAY,
-                                                    child_result.root,
-                                                    arr_length as u16,
-                                                    abi
-                                                );
-                                                deliver(
-                                                    header,
-                                                    shapes,
-                                                    fields,
-                                                    opaque_occurrences,
-                                                    recipes,
-                                                    recipe_fields,
-                                                    frames,
-                                                    scratch,
-                                                    top,
-                                                    scratch_top,
-                                                    limit,
-                                                    range_value,
-                                                    next_steps
-                                                )
+                                                let total_size: u64 = stride * arr_length;
+                                                match total_size <= 65535u64 {
+                                                    true -> {
+                                                        let arr_align: u16 = match arr_length == 0u64 {
+                                                            true -> 1u16,
+                                                            false -> child_result.shape.alignment
+                                                        };
+                                                        let stored_stride: u16 = match has_stride {
+                                                            true -> stride as u16,
+                                                            false -> 0u16
+                                                        };
+                                                        let abi: |vocabulary|::ValueShape = |vocabulary|::shape_integer(total_size as u32, arr_align);
+                                                        let range_value: ValueTypeResult = push_shape_abi_with_stride_slice(
+                                                            header,
+                                                            shapes,
+                                                            BV_CLASS_FIXED_ARRAY,
+                                                            child_result.root,
+                                                            arr_length as u16,
+                                                            has_stride,
+                                                            stored_stride,
+                                                            abi
+                                                        );
+                                                        deliver(
+                                                            header,
+                                                            shapes,
+                                                            fields,
+                                                            opaque_occurrences,
+                                                            recipes,
+                                                            recipe_fields,
+                                                            frames,
+                                                            scratch,
+                                                            top,
+                                                            scratch_top,
+                                                            limit,
+                                                            range_value,
+                                                            next_steps
+                                                        )
+                                                    },
+                                                    false -> fail_value_type(BV_ERR_EXCEEDS_U16)
+                                                }
                                             },
                                             false -> fail_value_type(BV_ERR_EXCEEDS_U16)
                                         }
-                                    },
-                                    false -> fail_value_type(BV_ERR_EXCEEDS_U16)
+                                    }
                                 }
                             },
                             frame_kind == RECIPE_OPAQUE -> {
@@ -1370,7 +1462,8 @@ machine match_worklist_slice(
                                             true -> {
                                                 match {
                                                     es.class_kind == BV_CLASS_FIXED_ARRAY -> {
-                                                        match es.aux1 == ps.aux1 && top < work.length {
+                                                        match es.aux1 == ps.aux1 && es.has_element_stride == ps.has_element_stride && (!es.has_element_stride
+                                                                || es.element_stride == ps.element_stride) && top < work.length {
                                                             true -> {
                                                                 work[top] = MatchPair { expected_root: es.aux0, actual_root: ps.aux0 };
                                                                 step(

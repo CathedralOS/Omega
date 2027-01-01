@@ -455,6 +455,76 @@ mod projection_tests {
             .expect("duplicate identity above threshold must reject");
         assert!(error.contains("repeats an identity"));
     }
+
+    #[test]
+    fn commitment_hash_distinguishes_fixed_array_element_strides() {
+        use crate::{
+            BoundaryCallingApplication, BoundarySignatureGeometry, BoundaryValueClass,
+            BoundaryValueShape, CallSignature, CallingPolicy, ValueShape,
+            evaluate_ordinary_boundary_entry_plan,
+        };
+        let commitment_for = |element_stride: Option<u16>, byte_size: u16| {
+            let plan = evaluate_ordinary_boundary_entry_plan(
+                CallingPolicy::MicrosoftX64,
+                &CallSignature {
+                    parameters: Vec::new(),
+                    result: Some(ValueShape::integer(u32::from(byte_size), 4)),
+                },
+            )
+            .unwrap();
+            let app = BoundaryCallingApplication {
+                abi: semantic_vocabulary::CallingAbiIdentity {
+                    requirement_identity: "pkg::Api::arr".into(),
+                    declaring_application: "pkg::Api".into(),
+                    operands: Vec::new(),
+                },
+                calling_owner_application: None,
+                requirement_identity: "pkg::Api::arr".into(),
+                target: target::NativeTarget::windows_x64(),
+                report_fingerprint: 1,
+                commitment: [0; 32],
+                plan,
+                dispatch_only_formal: None,
+                signature: BoundarySignatureGeometry {
+                    shapes: vec![
+                        BoundaryValueShape {
+                            class: BoundaryValueClass::Integer,
+                            byte_size: 4,
+                            alignment: 4,
+                        },
+                        BoundaryValueShape {
+                            class: BoundaryValueClass::FixedArray {
+                                element: 0,
+                                length: 2,
+                                element_stride,
+                            },
+                            byte_size,
+                            alignment: 4,
+                        },
+                    ],
+                    fields: Vec::new(),
+                    parameters: Vec::new(),
+                    result: Some(1),
+                    native_parameters: Default::default(),
+                    native_parameter_rows: Default::default(),
+                    callback_layouts: Default::default(),
+                    callback_layout_rows: Default::default(),
+                    callback_bindings: Default::default(),
+                    callback_binding_rows: Default::default(),
+                },
+                opaque_applications: Vec::new(),
+                callback_context: Default::default(),
+                callback_context_closed: false,
+            };
+            app.recomputed_commitment().unwrap()
+        };
+        let contiguous = commitment_for(None, 8);
+        let explicit_4 = commitment_for(Some(4), 8);
+        let strided_8 = commitment_for(Some(8), 16);
+        assert_ne!(contiguous, explicit_4);
+        assert_ne!(contiguous, strided_8);
+        assert_ne!(explicit_4, strided_8);
+    }
 }
 
 impl BoundaryCallingApplication {
@@ -483,7 +553,7 @@ impl BoundaryCallingApplication {
         // pinned across producer and admission commitment checks; bump the
         // version suffix on any encoding change.
         let mut strong =
-            crate::digest_encoder::DomainDigestEncoder::new(b"omega.boundary-plan-application.v11");
+            crate::digest_encoder::DomainDigestEncoder::new(b"omega.boundary-plan-application.v12");
         self.call_projection()?;
         match self.dispatch_only_formal {
             Some(formal) => {
@@ -547,10 +617,21 @@ impl BoundaryCallingApplication {
                 BoundaryValueClass::Integer => strong.byte(1),
                 BoundaryValueClass::Float => strong.byte(2),
                 BoundaryValueClass::Reference => strong.byte(3),
-                BoundaryValueClass::FixedArray { element, length } => {
+                BoundaryValueClass::FixedArray {
+                    element,
+                    length,
+                    element_stride,
+                } => {
                     strong.byte(4);
                     strong.raw(&element.to_le_bytes());
                     strong.raw(&length.to_le_bytes());
+                    match element_stride {
+                        Some(stride) => {
+                            strong.byte(1);
+                            strong.raw(&stride.to_le_bytes());
+                        }
+                        None => strong.byte(0),
+                    }
                 }
                 BoundaryValueClass::Record {
                     first_field,

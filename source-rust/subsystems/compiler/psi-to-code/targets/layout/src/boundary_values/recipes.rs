@@ -25,6 +25,7 @@ pub enum BoundaryValueRecipe {
     FixedArray {
         element: Handle<Self>,
         length: u64,
+        element_stride: Option<u64>,
     },
     Record {
         name: Arc<str>,

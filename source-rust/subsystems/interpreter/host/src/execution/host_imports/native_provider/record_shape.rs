@@ -730,6 +730,7 @@ pub(super) fn validate<'declaration>(
                         let BoundaryValueClass::FixedArray {
                             element: public_element,
                             length: public_length,
+                            element_stride: public_element_stride,
                         } = public.class
                         else {
                             return Err(rejection(
@@ -747,10 +748,15 @@ pub(super) fn validate<'declaration>(
                                 rejection("native value ABI lost its array element declaration")
                             })?;
                         let element_shape = shape(signature, public_element)?;
-                        let stride = usize::from(element_shape.byte_size);
-                        if stride.checked_mul(usize::from(public_length))
-                            != Some(usize::from(public.byte_size))
-                            || public.alignment != element_shape.alignment
+                        let stride =
+                            usize::from(public_element_stride.unwrap_or(element_shape.byte_size));
+                        if stride < usize::from(element_shape.byte_size)
+                            || element_shape.alignment == 0
+                            || stride % usize::from(element_shape.alignment) != 0
+                            || stride.checked_mul(usize::from(public_length))
+                                != Some(usize::from(public.byte_size))
+                            || (public.alignment != element_shape.alignment
+                                && !(public_length == 0 && public.alignment == 1))
                         {
                             return Err(rejection(
                                 "native public array extent or alignment changes its element geometry",
