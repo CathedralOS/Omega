@@ -1,0 +1,51 @@
+use arguments/directory_inputs.omg as directories;
+use commands/compile/compile.omg as command;
+use {cli_options}/compile.omg;
+use {platform_custody}/directories/directory_mappings.omg as mounts;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public trait DirectoryGrantTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool8
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_directory_grants_preserve_access_and_require_the_requested_scope()
+    satisfies DirectoryGrantTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable scope: |directories|::Scope = |directories|::empty(false);
+    mutable request: |compile|::ProjectBuildRequest = |compile|::ProjectBuildRequest { every_validator: true, .. };
+    check(|command|::directory_grants_match(request, @scope));
+    check(|directories|::retain(@mutable scope, "./output::/write", true));
+    check(|directories|::retain(@mutable scope, "./grammar::/read", false));
+    check(!|directories|::retain(@mutable scope, "./other::/read", true));
+    check(!|command|::directory_grants_match(request, @scope));
+    request.has_build_directories = true;
+    check(|command|::directory_grants_match(request, @scope));
+    match scope.storage in |directories|::Storage::Mapped {
+        true -> {
+            let entries: @[|mounts|::MountEntry] = |dynamic_buffer|::as_slice::<|mounts|::MountEntry>(@scope.storage.entries);
+            check(scope.header.count == 2 && entries.length >= 2 && entries[0].access == |mounts|::ACCESS_READ_ONLY && entries[1].access == |mounts|::ACCESS_READ_WRITE);
+        },
+        false -> check(false)
+    };
+    request.input.saved = true;
+    check(!|command|::directory_grants_match(request, @scope));
+    |directories|::release(move scope);
+}

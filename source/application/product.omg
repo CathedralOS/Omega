@@ -1,3 +1,4 @@
+use commands/compile/directory_grants_test.omg as grant_tests;
 use project_build/inputs/build_sources_test.omg as retained;
 use project_build/inputs/tier5_stdlib_test.omg as tier5_stdlib;
 use project_build/proof_ledgers_test.omg as proof_ledgers_tests;
@@ -264,4 +265,5 @@ machine build(
     _ = builder.tests.group::<|proof_ledgers_tests|::ProofLedgersTests::run>();
     _ = builder.tests.group::<|validator_tests|::CompileValidatorsTests::run, |validator_tests|::run_compile_validators_test>();
     _ = builder.tests.group::<|worker_budget_tests|::CompileWorkerHostTests::run, |worker_budget_tests|::run_compile_worker_host_test>();
+    _ = builder.tests.group::<|grant_tests|::DirectoryGrantTests::run>();
 }
