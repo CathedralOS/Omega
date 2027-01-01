@@ -2404,3 +2404,40 @@ public machine packed_integer_wire_spec(
     };
     outcome
 }
+
+// Reverse lookup from `(wire_op_tag, wire_selector)` (as stored in
+// `OP_PACKED_OPERATION.arg_a` via `pack_packed_op_meta`) to a representative
+// packed primitive ordinal (`0..PACKED_INTEGER_PRIMITIVE_COUNT - 1`).
+// Every duplicate `(wire_op_tag, wire_selector)` group shares identical CPU
+// feature requirements in `cpu_features::PACKED_FEATURE_MASKS`. Returns
+// `65535u16` (fail-closed) when no catalog entry matches.
+public machine packed_integer_from_wire_spec(
+    wire_op_tag: u8,
+    wire_selector: u8
+) -> u16
+    reaches none
+{
+    scan_wire_specs(wire_op_tag, wire_selector, 0u64)
+
+    machine scan_wire_specs(
+        target_tag: u8,
+        target_selector: u8,
+        ordinal: u64
+    ) -> u16
+        requires ordinal <= PACKED_INTEGER_PRIMITIVE_COUNT
+        reaches none
+        terminates by PACKED_INTEGER_PRIMITIVE_COUNT - ordinal
+    {
+        let outcome: u16 = match ordinal == PACKED_INTEGER_PRIMITIVE_COUNT {
+            true -> 65535u16,
+            false -> {
+                let spec: [u8; 4] = WIRE_SPECS[ordinal];
+                match spec[0u64] == target_tag && spec[1u64] == target_selector {
+                    true -> ordinal as u16,
+                    false -> scan_wire_specs(target_tag, target_selector, ordinal + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
