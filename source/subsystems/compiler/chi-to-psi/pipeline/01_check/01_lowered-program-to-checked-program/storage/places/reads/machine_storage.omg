@@ -61,6 +61,7 @@ public data SeededStorageFact [copy] {
 data UnknownWriteSite [copy] {
     block_slot: u32;
     position: u32;
+    view_elements_only: bool8;
 }
 
 // Tracked place origin for one SSA instruction or local alias during store-log
@@ -83,6 +84,7 @@ public data MachineStorageContext [linear] {
     store_log: |s_log|::StoreLog;
     has_writes: bool8;
     has_unknown_write: bool8;
+    has_non_view_unknown_write: bool8;
     unknown_writes: |db|::DynamicBuffer<UnknownWriteSite>;
     observed_reads: |db|::DynamicBuffer<|sr_obs|::ObservedRead>;
     observed_watched: |db|::DynamicBuffer<|s_log|::BackingSpan>;
@@ -380,6 +382,7 @@ machine create_with_cache(
                                     store_log: move store_log,
                                     has_writes: false,
                                     has_unknown_write: false,
+                                    has_non_view_unknown_write: false,
                                     unknown_writes: move unknown_writes,
                                     observed_reads: move observed_reads,
                                     observed_watched: move observed_watched,
@@ -416,6 +419,7 @@ public machine machine_storage_context_release(
         store_log,
         has_writes as _,
         has_unknown_write as _,
+        has_non_view_unknown_write as _,
         unknown_writes,
         observed_reads,
         observed_watched,
@@ -458,6 +462,7 @@ public machine machine_storage_context_clear(
     ctx.block_count = 0u64;
     ctx.has_writes = false;
     ctx.has_unknown_write = false;
+    ctx.has_non_view_unknown_write = false;
     |s_log|::store_log_clear(@mutable ctx.store_log);
     |db|::clear::<UnknownWriteSite>(@mutable ctx.unknown_writes);
     |db|::clear::<|sr_obs|::ObservedRead>(@mutable ctx.observed_reads);
@@ -882,7 +887,33 @@ machine record_unknown_write(
     reaches |virtual_memory|::OsPageMemory
 {
     ctx.has_unknown_write = true;
-    |db|::push_in_place::<UnknownWriteSite>(@mutable ctx.unknown_writes, UnknownWriteSite { block_slot: block_slot, position: position })
+    ctx.has_non_view_unknown_write = true;
+    |db|::push_in_place::<UnknownWriteSite>(
+        @mutable ctx.unknown_writes,
+        UnknownWriteSite {
+            block_slot: block_slot,
+            position: position,
+            view_elements_only: false
+        }
+    )
+}
+
+machine record_unknown_view_element_write(
+    ctx: @mutable MachineStorageContext,
+    block_slot: u32,
+    position: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    ctx.has_unknown_write = true;
+    |db|::push_in_place::<UnknownWriteSite>(
+        @mutable ctx.unknown_writes,
+        UnknownWriteSite {
+            block_slot: block_slot,
+            position: position,
+            view_elements_only: true
+        }
+    )
 }
 
 machine intern_int_type_for_lowered(
@@ -2496,17 +2527,23 @@ machine derive_machine_stores_and_reads(
                         let mutates: bool8 = tracked.is_mut_ref || arg_ty_mut || param_cls == 2u8;
                         match !mutates {
                             true -> true,
-                            false ->
+                            false -> {
+                                let is_slice_elem_mut: bool8 = arg_inst_id > 0u32 && ((arg_inst_id - 1u32) as u64) < program.insts.length && is_mutable_slice_or_array_ref_type(
+                                    program,
+                                    |lp_ir|::insts_at(program, (arg_inst_id - 1u32) as u64).type_id
+                                );
                                 match tracked.is_opaque || tracked.root == 0u64 {
-                                    true -> record_unknown_write(ctx, block_slot, pos),
+                                    true ->
+                                        match is_slice_elem_mut {
+                                            true -> record_unknown_view_element_write(ctx, block_slot, pos),
+                                            false -> record_unknown_write(ctx, block_slot, pos)
+                                        },
                                     false -> {
                                         let base_dest: |s_log|::PlacePathSpan = intern_tracked_path_into_store_log(
                                             |db|::as_slice::<|s_log|::LoggedSegment>(@scratch.tracked_segs),
                                             tracked,
                                             @mutable ctx.store_log
                                         );
-                                        let is_slice_elem_mut: bool8 = arg_inst_id > 0u32 && ((arg_inst_id - 1u32) as u64) < program.insts.length
-                                            && is_mutable_slice_or_array_ref_type(program, |lp_ir|::insts_at(program, (arg_inst_id - 1u32) as u64).type_id);
                                         emit_precise_call_param_stores(
                                             program,
                                             inst,
@@ -2521,6 +2558,7 @@ machine derive_machine_stores_and_reads(
                                         )
                                     }
                                 }
+                            }
                         }
                     }
                 };
@@ -5123,14 +5161,40 @@ machine collect_current_watched_backings(
     }
 }
 
+machine all_watched_are_direct_view_extents(
+    journal: @|s_log|::StoreLog,
+    watched: @[|s_log|::BackingSpan],
+    cursor: u64
+) -> bool8
+    requires cursor <= watched.length
+    reaches none
+    terminates by watched.length - cursor
+{
+    let segments: @[|s_log|::LoggedSegment] = |db|::as_slice::<|s_log|::LoggedSegment>(@journal.segments);
+    let ok_here: bool8 = match cursor < watched.length {
+        true -> {
+            let backing: |s_log|::BackingSpan = watched[cursor];
+            let seg_idx: u64 = backing.place.seg_start as u64;
+            backing.alt_len == 0u32 && backing.place.seg_len == 1u32 && seg_idx < segments.length && segments[seg_idx].kind == |s_log|::LOG_SEG_EXTENT
+        },
+        false -> false
+    };
+    transition {
+        cursor == watched.length -> watched.length > 0u64,
+        ok_here && cursor < watched.length -> all_watched_are_direct_view_extents(journal, watched, cursor + 1u64),
+        _ -> false
+    }
+}
+
 machine unknown_write_between(
     ctx: @mutable MachineStorageContext,
     from_point: |sr_flow|::Point,
-    to_point: |sr_flow|::Point
+    to_point: |sr_flow|::Point,
+    ignore_view_element_writes: bool8
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: bool8 = match !ctx.has_unknown_write {
+    let outcome: bool8 = match !ctx.has_unknown_write || (ignore_view_element_writes && !ctx.has_non_view_unknown_write) {
         true -> false,
         false -> {
             let from_slot: u64 = |sr_flow|::slot(@ctx.cfg, from_point.block_id);
@@ -5139,9 +5203,9 @@ machine unknown_write_between(
             let writes: @[UnknownWriteSite] = |db|::as_slice::<UnknownWriteSite>(@ctx.unknown_writes);
             match {
                 from_slot >= count || to_slot >= count -> true,
-                from_slot == to_slot -> has_unknown_in_range(writes, to_slot, from_point.position, to_point.position, false, 0u64),
+                from_slot == to_slot -> has_unknown_in_range(writes, to_slot, from_point.position, to_point.position, false, ignore_view_element_writes, 0u64),
                 _ ->
-                    match has_unknown_in_range(writes, to_slot, 0u64, to_point.position, true, 0u64) {
+                    match has_unknown_in_range(writes, to_slot, 0u64, to_point.position, true, ignore_view_element_writes, 0u64) {
                         true -> true,
                         false -> {
                             |db|::clear::<u32>(@mutable ctx.scratch_queue);
@@ -5155,6 +5219,7 @@ machine unknown_write_between(
                                         from_slot,
                                         from_point.position,
                                         to_slot,
+                                        ignore_view_element_writes,
                                         |db|::as_mut_slice::<bool8>(@mutable ctx.scratch_seen),
                                         @mutable ctx.scratch_queue
                                     )
@@ -5172,6 +5237,7 @@ machine unknown_write_between(
         after_pos: u64,
         up_to_pos: u64,
         whole_block: bool8,
+        ignore_view_elems: bool8,
         cursor: u64
     ) -> bool8
         requires cursor <= writes.length
@@ -5181,13 +5247,14 @@ machine unknown_write_between(
         let hit: bool8 = match cursor < writes.length {
             true -> {
                 let w: UnknownWriteSite = writes[cursor];
-                (w.block_slot as u64) == slot && (w.position as u64) <= up_to_pos && (whole_block || (w.position as u64) > after_pos)
+                (w.block_slot as u64) == slot && (w.position as u64) <= up_to_pos && (whole_block || (w.position as u64) > after_pos) && (!ignore_view_elems
+                    || !w.view_elements_only)
             },
             false -> false
         };
         transition {
             hit -> true,
-            cursor < writes.length -> has_unknown_in_range(writes, slot, after_pos, up_to_pos, whole_block, cursor + 1u64),
+            cursor < writes.length -> has_unknown_in_range(writes, slot, after_pos, up_to_pos, whole_block, ignore_view_elems, cursor + 1u64),
             _ -> false
         }
     }
@@ -5238,6 +5305,7 @@ machine unknown_write_between(
         from_slot: u64,
         from_pos: u64,
         start_slot: u64,
+        ignore_view_elems: bool8,
         seen: @mutable [bool8],
         queue: @mutable |db|::DynamicBuffer<u32>
     ) -> bool8
@@ -5258,7 +5326,7 @@ machine unknown_write_between(
         };
         let outcome: bool8 = match !init_ok {
             true -> true,
-            false -> walk_q(cfg, writes, from_slot, from_pos, offsets, preds, seen, queue, 0u64)
+            false -> walk_q(cfg, writes, from_slot, from_pos, ignore_view_elems, offsets, preds, seen, queue, 0u64)
         };
         outcome
 
@@ -5267,6 +5335,7 @@ machine unknown_write_between(
             ws: @[UnknownWriteSite],
             f_slot: u64,
             f_pos: u64,
+            ignore_view_elems: bool8,
             offs: @[u32],
             ps: @[u32],
             vis: @mutable [bool8],
@@ -5284,14 +5353,14 @@ machine unknown_write_between(
                 false -> {
                     let cur: u64 = q_slice[idx] as u64;
                     let at_producer: bool8 = cur == f_slot;
-                    let hit: bool8 = has_unknown_in_range(ws, cur, f_pos, 18446744073709551615u64, !at_producer, 0u64);
+                    let hit: bool8 = has_unknown_in_range(ws, cur, f_pos, 18446744073709551615u64, !at_producer, ignore_view_elems, 0u64);
                     match hit {
                         true -> true,
                         false ->
                             match at_producer {
                                 true ->
                                     match idx < vis.length {
-                                        true -> walk_q(c, ws, f_slot, f_pos, offs, ps, vis, q, idx + 1u64),
+                                        true -> walk_q(c, ws, f_slot, f_pos, ignore_view_elems, offs, ps, vis, q, idx + 1u64),
                                         false -> true
                                     },
                                 false -> {
@@ -5307,7 +5376,7 @@ machine unknown_write_between(
                                         }
                                     };
                                     match enq_ok && idx < vis.length {
-                                        true -> walk_q(c, ws, f_slot, f_pos, offs, ps, vis, q, idx + 1u64),
+                                        true -> walk_q(c, ws, f_slot, f_pos, ignore_view_elems, offs, ps, vis, q, idx + 1u64),
                                         false -> true
                                     }
                                 }
@@ -5349,10 +5418,15 @@ public machine prop_storage_unchanged_at(
                 @mutable ctx.scratch_watched,
                 @mutable ctx.scratch_work
             );
+            let only_direct_extents: bool8 = extracted && all_watched_are_direct_view_extents(
+                @ctx.store_log,
+                |db|::as_slice::<|s_log|::BackingSpan>(@ctx.scratch_watched),
+                0u64
+            );
             let unchanged: bool8 = match {
                 !extracted -> false,
                 ctx.scratch_watched.length == 0u64 -> true,
-                unknown_write_between(ctx, from_point, to_point) -> false,
+                unknown_write_between(ctx, from_point, to_point, only_direct_extents) -> false,
                 _ -> {
                     let graph: |sr_flow|::Graph = |sr_flow|::Graph { program: program, cfg: @ctx.cfg };
                     |sr_obs|::payloads_unchanged_at(@graph, @ctx.store_log, |db|::as_slice::<|s_log|::BackingSpan>(@ctx.scratch_watched), from_point, to_point)
@@ -5388,10 +5462,15 @@ public machine prop_is_write_invariant_in_machine(
                 @mutable ctx.scratch_watched,
                 @mutable ctx.scratch_work
             );
+            let only_direct_extents: bool8 = extracted && all_watched_are_direct_view_extents(
+                @ctx.store_log,
+                |db|::as_slice::<|s_log|::BackingSpan>(@ctx.scratch_watched),
+                0u64
+            );
             let invariant: bool8 = match {
                 !extracted -> false,
                 ctx.scratch_watched.length == 0u64 -> true,
-                ctx.has_unknown_write -> false,
+                ctx.has_non_view_unknown_write || (ctx.has_unknown_write && !only_direct_extents) -> false,
                 _ -> no_overlap_with_any_row(@ctx.store_log, |db|::as_slice::<|s_log|::BackingSpan>(@ctx.scratch_watched), 0u64)
             };
             |db|::truncate::<|s_log|::LoggedSegment>(@mutable ctx.store_log.segments, seg_mark);
