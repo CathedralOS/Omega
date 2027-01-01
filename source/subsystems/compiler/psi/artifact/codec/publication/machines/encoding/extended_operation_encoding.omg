@@ -2,7 +2,9 @@
 // operation kinds: PortWrite (36), NearestIeeeFloatFusedMultiplyAdd (45),
 // structural byte-sequence field ops (58, 59, 60, 86, 96, 106), AtomicAccess
 // (93, 131), ScalarRepresentationView (101, 102), AtomicFence (119),
-// RegisterAccess (121, 126), and CpuSupports (159).
+// RegisterAccess (121, 126), CpuSupports (159), and secrecy operations
+// ScalarSelect (161), ScalarClassify (162), ScalarDeclassify (163), and
+// ReclassifyStorage (164).
 //
 // Every encoder validates all tags, IDs, paths, and exact serialized byte
 // lengths before writing so any error writes zero bytes and leaves
@@ -32,6 +34,10 @@ public const OP_ATOMIC_FENCE: u8 = 119u8;
 public const OP_BORROW_AT: u8 = |bwire|::OP_BORROW_AT;
 public const OP_REGISTER_ACCESS_SERVICE: u8 = |call_ops|::OP_REGISTER_ACCESS_SERVICE;
 public const OP_UPGRADE_MUTABILITY: u8 = 146u8;
+public const OP_SCALAR_SELECT: u8 = |bwire|::OP_SCALAR_SELECT;
+public const OP_SCALAR_CLASSIFY: u8 = |bwire|::OP_SCALAR_CLASSIFY;
+public const OP_SCALAR_DECLASSIFY: u8 = |bwire|::OP_SCALAR_DECLASSIFY;
+public const OP_RECLASSIFY_STORAGE: u8 = |bwire|::OP_RECLASSIFY_STORAGE;
 public const TAG_CPU_PAUSE: u16 = |call_ops|::TAG_CPU_PAUSE;
 public const OP_ATOMIC_ACCESS: u8 = |atomic_wire|::OP_ATOMIC_ACCESS;
 public const ATOMIC_EVENT_LOAD: u8 = |atomic_wire|::TAG_EVENT_LOAD;
@@ -61,7 +67,8 @@ public machine is_extended_struct_op_tag(
         || op_tag == OP_STRUCTURAL_BYTE_SEQ_FIELD_BYTE_STORE || op_tag == OP_STRUCTURAL_BYTE_SEQ_FIELD_READ || op_tag == |atomic_wire|::OP_ATOMIC_ACCESS
         || op_tag == OP_BYTE_SEQUENCE_STORE || op_tag == |bwire|::OP_SCALAR_REPR_VIEW_PLAIN || op_tag == |bwire|::OP_BYTE_VIEW_FIELD_STORE_PLAIN
         || op_tag == OP_ATOMIC_FENCE || op_tag == |call_ops|::OP_REGISTER_ACCESS_SERVICE || op_tag == |bwire|::OP_CPU_SUPPORTS || op_tag == OP_BORROW_AT
-        || op_tag == OP_UPGRADE_MUTABILITY || |packed_desc|::is_packed_or_descriptor_op_tag(op_tag)
+        || op_tag == OP_UPGRADE_MUTABILITY || op_tag == OP_SCALAR_SELECT || op_tag == OP_SCALAR_CLASSIFY || op_tag == OP_SCALAR_DECLASSIFY || op_tag == OP_RECLASSIFY_STORAGE
+        || |packed_desc|::is_packed_or_descriptor_op_tag(op_tag)
 }
 
 machine map_atomic_error(
@@ -740,7 +747,149 @@ machine encode_simple_extended_op(
                     }
             }
         },
+        op_tag == OP_SCALAR_SELECT -> {
+            match !no_ranges || sop.first_a != 0u32 || sop.sub_tag != 0u8 || sop.result_kind != |bwire|::TAG_OP_RESULT_SCALAR || sop.id_a == 0u64
+                    || sop.id_b == 0u64 || sop.id_c == 0u64 || sop.id_d != 0u64 {
+                true -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                false ->
+                    match has_capacity(writer.offset, output_bytes.length, 25u64) {
+                        false -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
+                        true -> {
+                            mutable cursor: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: writer.offset, role: writer.role };
+                            let operand_ids: [u64; 3] = [sop.id_a, sop.id_b, sop.id_c];
+                            let tag_status: u8 = |decl_wire|::write_u8(@mutable cursor, output_bytes, OP_SCALAR_SELECT);
+                            let ids_status: u8 = match tag_status == |decl_err|::CODEC_OK {
+                                true -> write_fixed_ids_slice(@mutable cursor, output_bytes, @operand_ids[..], 0u64),
+                                false -> tag_status
+                            };
+                            match ids_status == |decl_err|::CODEC_OK {
+                                true -> {
+                                    writer.offset = cursor.offset;
+                                    |decl_err|::CODEC_OK
+                                },
+                                false -> ids_status
+                            }
+                        }
+                    }
+            }
+        },
+        op_tag == OP_SCALAR_CLASSIFY -> {
+            match !no_ranges || sop.first_a != 0u32 || sop.sub_tag != 0u8 || sop.result_kind != |bwire|::TAG_OP_RESULT_SCALAR || sop.id_a == 0u64
+                    || sop.id_b != 0u64 || sop.id_c != 0u64 || sop.id_d != 0u64 {
+                true -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                false ->
+                    match has_capacity(writer.offset, output_bytes.length, 9u64) {
+                        false -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
+                        true -> {
+                            mutable cursor: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: writer.offset, role: writer.role };
+                            let tag_status: u8 = |decl_wire|::write_u8(@mutable cursor, output_bytes, OP_SCALAR_CLASSIFY);
+                            let value_status: u8 = match tag_status == |decl_err|::CODEC_OK {
+                                true -> |decl_wire|::write_id(@mutable cursor, output_bytes, sop.id_a),
+                                false -> tag_status
+                            };
+                            match value_status == |decl_err|::CODEC_OK {
+                                true -> {
+                                    writer.offset = cursor.offset;
+                                    |decl_err|::CODEC_OK
+                                },
+                                false -> value_status
+                            }
+                        }
+                    }
+            }
+        },
+        op_tag == OP_SCALAR_DECLASSIFY -> {
+            let has_service_id: bool8 = sop.flag;
+            let ranges_empty: bool8 = sop.first_a == 0u32 && sop.count_a == 0u32 && sop.first_b == 0u32 && sop.count_b == 0u32;
+            let needed_bytes: u64 = match has_service_id {
+                true -> 18u64,
+                false -> 10u64
+            };
+            match !ranges_empty || sop.sub_tag != 0u8 || sop.result_kind != |bwire|::TAG_OP_RESULT_SCALAR || sop.id_a == 0u64 || (has_service_id
+                    && sop.id_b == 0u64) || (!has_service_id && sop.id_b != 0u64) || sop.id_c != 0u64 || sop.id_d != 0u64 {
+                true -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                false ->
+                    match has_capacity(writer.offset, output_bytes.length, needed_bytes) {
+                        false -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
+                        true -> {
+                            mutable cursor: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: writer.offset, role: writer.role };
+                            let tag_status: u8 = |decl_wire|::write_u8(@mutable cursor, output_bytes, OP_SCALAR_DECLASSIFY);
+                            let value_status: u8 = match tag_status == |decl_err|::CODEC_OK {
+                                true -> |decl_wire|::write_id(@mutable cursor, output_bytes, sop.id_a),
+                                false -> tag_status
+                            };
+                            let service_status: u8 = match value_status == |decl_err|::CODEC_OK {
+                                true -> |decl_wire|::write_optional_id(@mutable cursor, output_bytes, has_service_id, sop.id_b),
+                                false -> value_status
+                            };
+                            match service_status == |decl_err|::CODEC_OK {
+                                true -> {
+                                    writer.offset = cursor.offset;
+                                    |decl_err|::CODEC_OK
+                                },
+                                false -> service_status
+                            }
+                        }
+                    }
+            }
+        },
         _ -> |decl_err|::CODEC_ERR_INVALID_TAG
+    };
+    outcome
+}
+
+machine validate_reclassify_storage_op(
+    input: @|canon|::CanonicalPublishInput,
+    sop: |canon|::PublishedStructOp,
+    out_arg: @mutable |spwire|::StructuralArgument
+) -> bool8
+    requires input.path_seg_count <= input.path_segs.length
+{
+    let fields_ok: bool8 = !sop.flag && sop.sub_tag == 0u8 && sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL && sop.id_a == 0u64 && sop.id_b == 0u64
+        && sop.id_c == 0u64 && sop.id_d == 0u64 && sop.count_a == 1u32 && sop.first_b == 0u32 && sop.count_b == 0u32;
+    let outcome: bool8 = match fields_ok && input.struct_arg_count <= input.struct_args.length {
+        false -> false,
+        true ->
+            |operand_paths|::materialize_struct_arg(input, sop.first_a as u64, out_arg) && out_arg.place != 0u64 && (out_arg.access == |decl_tags|::ACCESS_OWNED
+                || out_arg.access == |decl_tags|::ACCESS_SHARED_BORROW)
+    };
+    outcome
+}
+
+machine encode_reclassify_storage_op(
+    input: @|canon|::CanonicalPublishInput,
+    output_bytes: @mutable [u8],
+    writer: @mutable |decl_wire|::WireWriter,
+    sop: |canon|::PublishedStructOp
+) -> u8
+    requires input.path_seg_count <= input.path_segs.length
+{
+    mutable source_arg: |spwire|::StructuralArgument;
+    let outcome: u8 = match validate_reclassify_storage_op(input, sop, @mutable source_arg) {
+        false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        true -> {
+            let path_size: u64 = operand_path_wire_size(@source_arg.path);
+            let total_size: u64 = 10u64 +| path_size;
+            match {
+                path_size == 0u64 -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                !has_capacity(writer.offset, output_bytes.length, total_size) -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
+                _ -> {
+                    mutable cursor: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: writer.offset, role: writer.role };
+                    let tag_status: u8 = |decl_wire|::write_u8(@mutable cursor, output_bytes, OP_RECLASSIFY_STORAGE);
+                    let arg_status: u8 = match tag_status == |decl_err|::CODEC_OK {
+                        true -> |spwire|::encode_structural_argument(@mutable cursor, output_bytes, @source_arg),
+                        false -> tag_status
+                    };
+                    match arg_status == |decl_err|::CODEC_OK {
+                        true -> {
+                            writer.offset = cursor.offset;
+                            |decl_err|::CODEC_OK
+                        },
+                        false -> arg_status
+                    }
+                }
+            }
+        }
     };
     outcome
 }
@@ -824,6 +973,19 @@ public machine validate_extended_struct_op(
             mutable source_arg: |spwire|::StructuralArgument;
             validate_upgrade_mutability_op(input, sop, @mutable source_arg)
         },
+        op_tag == OP_SCALAR_SELECT ->
+            no_ranges && sop.first_a == 0u32 && sop.sub_tag == 0u8 && sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && sop.id_a != 0u64 && sop.id_b != 0u64
+                && sop.id_c != 0u64 && sop.id_d == 0u64,
+        op_tag == OP_SCALAR_CLASSIFY ->
+            no_ranges && sop.first_a == 0u32 && sop.sub_tag == 0u8 && sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && sop.id_a != 0u64 && sop.id_b == 0u64
+                && sop.id_c == 0u64 && sop.id_d == 0u64,
+        op_tag == OP_SCALAR_DECLASSIFY ->
+            sop.first_a == 0u32 && sop.count_a == 0u32 && sop.first_b == 0u32 && sop.count_b == 0u32 && sop.sub_tag == 0u8 && sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR
+                && sop.id_a != 0u64 && ((sop.flag && sop.id_b != 0u64) || (!sop.flag && sop.id_b == 0u64)) && sop.id_c == 0u64 && sop.id_d == 0u64,
+        op_tag == OP_RECLASSIFY_STORAGE -> {
+            mutable source_arg: |spwire|::StructuralArgument;
+            validate_reclassify_storage_op(input, sop, @mutable source_arg)
+        },
         op_tag == |call_ops|::OP_REGISTER_ACCESS_SERVICE -> validate_register_struct_op(sop) == |decl_err|::CODEC_OK,
         op_tag == |bwire|::OP_CPU_SUPPORTS ->
             no_ranges && sop.first_a == 0u32 && sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && sop.id_b == 0u64 && sop.id_c == 0u64 && sop.id_d == 0u64
@@ -894,6 +1056,7 @@ public machine encode_struct_op_extended(
         !|canon|::valid_operation_variant(sop) -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
         op_tag == |atomic_wire|::OP_ATOMIC_ACCESS -> encode_atomic_struct_op(input, output_bytes, writer, sop),
         op_tag == OP_UPGRADE_MUTABILITY -> encode_upgrade_mutability_op(input, output_bytes, writer, sop),
+        op_tag == OP_RECLASSIFY_STORAGE -> encode_reclassify_storage_op(input, output_bytes, writer, sop),
         op_tag == |call_ops|::OP_REGISTER_ACCESS_SERVICE -> encode_register_struct_op(output_bytes, writer, sop),
         |packed_desc|::is_packed_or_descriptor_op_tag(op_tag) ->
             match input.struct_arg_count <= input.struct_args.length {

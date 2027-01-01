@@ -13,8 +13,10 @@ use engine/storage_alignment_ops.omg;
 use engine/structural_ops.omg as structural_operations;
 use {psi_artifact_codec}/inspection/module_inspection.omg;
 use {psi_artifact_codec}/inspection/operation_reader.omg as operations;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callable;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/tags.omg;
@@ -180,6 +182,1028 @@ machine is_obligation_binary_scalar_tag(
     tag: u8
 ) -> bool8 {
     tag >= 22u8 && tag <= 32u8
+}
+
+data SecrecyLookupResult [copy] {
+    found: bool8;
+    is_secret: bool8;
+}
+
+data DeclaredPrimitiveInfo [copy] {
+    ok: bool8;
+    is_secret: bool8;
+    qual_set: u64;
+}
+
+data DeclassServiceScan [copy] {
+    id_matches: u64;
+    app_matches: u64;
+    matched_identity: u32;
+    matched_valid: bool8;
+}
+
+data DeclassSchemaScan [copy] {
+    app_matches: u64;
+    matched_valid: bool8;
+}
+
+machine secrecy_bytes_equal_loop(
+    left: @[u8],
+    right: @[u8],
+    index: u64
+) -> bool8
+    requires left.length == right.length && index <= left.length
+    terminates by left.length - index
+{
+    let outcome: bool8 = match index >= left.length {
+        true -> true,
+        false ->
+            match left[index] == right[index] {
+                false -> false,
+                true -> secrecy_bytes_equal_loop(left, right, index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine secrecy_bytes_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool8 {
+    transition left.length == right.length {
+        true -> secrecy_bytes_equal_loop(left, right, 0u64),
+        false -> false
+    }
+}
+
+machine read_module_identity_span_loop(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    remaining: u64
+) -> |wire|::ReadSpanResult
+    terminates by remaining
+{
+    let span: |wire|::ReadSpanResult = |wire|::read_bytes_span(reader, semantic);
+    let outcome: |wire|::ReadSpanResult = match {
+        span.status != |codec|::CODEC_OK -> span,
+        remaining == 0u64 -> span,
+        _ -> read_module_identity_span_loop(reader, semantic, remaining - 1u64)
+    };
+    outcome
+}
+
+machine module_identity_matches(
+    semantic: @[u8],
+    summary: @|module_inspection|::ModuleSummary,
+    identity_index: u32,
+    expected: @[u8]
+) -> bool8 {
+    let target: u64 = identity_index as u64;
+    let outcome: bool8 = match identity_index == 0u32 || target >= summary.identity_count {
+        true -> false,
+        false -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: summary.identity_start };
+            let span: |wire|::ReadSpanResult = read_module_identity_span_loop(@mutable reader, semantic, target);
+            let start: u64 = span.start;
+            let len: u64 = span.len;
+            match span.status == |codec|::CODEC_OK && start <= semantic.length && len <= semantic.length - start {
+                false -> false,
+                true -> secrecy_bytes_equal(@semantic[start..start + len], expected)
+            }
+        }
+    };
+    outcome
+}
+
+machine scan_surface_identities_for_trait_loop(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    target_index: u64,
+    current_index: u64,
+    total_count: u64,
+    expected_trait: @[u8],
+    matched_trait: bool8
+) -> bool8
+    requires current_index <= total_count
+    terminates by total_count - current_index
+{
+    let outcome: bool8 = match current_index >= total_count {
+        true -> matched_trait,
+        false -> {
+            let span: |wire|::ReadSpanResult = |wire|::read_bytes_span(reader, semantic);
+            let start: u64 = span.start;
+            let len: u64 = span.len;
+            match span.status != |codec|::CODEC_OK || start > semantic.length || len > semantic.length - start {
+                true -> false,
+                false -> {
+                    let next_matched: bool8 = match current_index == target_index {
+                        true -> secrecy_bytes_equal(@semantic[start..start + len], expected_trait),
+                        false -> matched_trait
+                    };
+                    scan_surface_identities_for_trait_loop(reader, semantic, target_index, current_index + 1u64, total_count, expected_trait, next_matched)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine validate_core_declassification_schema_bytes(
+    semantic: @[u8],
+    schema_start: u64,
+    schema_end: u64
+) -> bool8 {
+    let expected_trait: [u8; 16] = "Declassification";
+    let outcome: bool8 = match schema_start <= schema_end && schema_end <= semantic.length {
+        false -> false,
+        true -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: schema_start };
+            let decl_r: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, semantic);
+            let app_r: |wire|::ReadU32Result = match decl_r.status == |codec|::CODEC_OK {
+                true -> |wire|::read_u32(@mutable reader, semantic),
+                false -> |wire|::ReadU32Result { status: decl_r.status, value: 0u32 }
+            };
+            let trait_name_r: |wire|::ReadU32Result = match app_r.status == |codec|::CODEC_OK {
+                true -> |wire|::read_u32(@mutable reader, semantic),
+                false -> |wire|::ReadU32Result { status: app_r.status, value: 0u32 }
+            };
+            let id_count_r: |wire|::ReadU32Result = match trait_name_r.status == |codec|::CODEC_OK {
+                true -> |wire|::read_u32(@mutable reader, semantic),
+                false -> |wire|::ReadU32Result { status: trait_name_r.status, value: 0u32 }
+            };
+            let trait_idx: u64 = trait_name_r.value as u64;
+            let id_count: u64 = id_count_r.value as u64;
+            let trait_ok: bool8 = match id_count_r.status == |codec|::CODEC_OK && trait_idx < id_count {
+                false -> false,
+                true -> scan_surface_identities_for_trait_loop(@mutable reader, semantic, trait_idx, 0u64, id_count, @expected_trait[..], false)
+            };
+            let has_pkg_r: |wire|::ReadBoolResult = match trait_ok {
+                true -> |wire|::read_bool(@mutable reader, semantic),
+                false -> |wire|::ReadBoolResult { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: true }
+            };
+            let recv_count_r: |wire|::ReadU32Result = match has_pkg_r.status == |codec|::CODEC_OK && !has_pkg_r.value {
+                true -> |wire|::read_u32(@mutable reader, semantic),
+                false -> |wire|::ReadU32Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u32 }
+            };
+            // Single receiver application: (app: u32, trait_name: u32, has_pkg: false, args: 0, lifetimes: 0, reqs: 0).
+            let recv_app_r: |wire|::ReadU32Result = match recv_count_r.status == |codec|::CODEC_OK && recv_count_r.value == 1u32 {
+                true -> |wire|::read_u32(@mutable reader, semantic),
+                false -> |wire|::ReadU32Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u32 }
+            };
+            let recv_trait_r: |wire|::ReadU32Result = match recv_app_r.status == |codec|::CODEC_OK {
+                true -> |wire|::read_u32(@mutable reader, semantic),
+                false -> |wire|::ReadU32Result { status: recv_app_r.status, value: 0u32 }
+            };
+            let recv_has_pkg_r: |wire|::ReadBoolResult = match recv_trait_r.status == |codec|::CODEC_OK && recv_trait_r.value == trait_name_r.value {
+                true -> |wire|::read_bool(@mutable reader, semantic),
+                false -> |wire|::ReadBoolResult { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: true }
+            };
+            let recv_args_r: |wire|::ReadU32Result = match recv_has_pkg_r.status == |codec|::CODEC_OK && !recv_has_pkg_r.value {
+                true -> |wire|::read_u32(@mutable reader, semantic),
+                false -> |wire|::ReadU32Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 1u32 }
+            };
+            let recv_lifetimes_r: |wire|::ReadU32Result = match recv_args_r.status == |codec|::CODEC_OK && recv_args_r.value == 0u32 {
+                true -> |wire|::read_u32(@mutable reader, semantic),
+                false -> |wire|::ReadU32Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 1u32 }
+            };
+            let recv_reqs_r: |wire|::ReadU32Result = match recv_lifetimes_r.status == |codec|::CODEC_OK && recv_lifetimes_r.value == 0u32 {
+                true -> |wire|::read_u32(@mutable reader, semantic),
+                false -> |wire|::ReadU32Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 1u32 }
+            };
+            let method_count_r: |wire|::ReadU32Result = match recv_reqs_r.status == |codec|::CODEC_OK && recv_reqs_r.value == 0u32 {
+                true -> |wire|::read_u32(@mutable reader, semantic),
+                false -> |wire|::ReadU32Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 1u32 }
+            };
+            method_count_r.status == |codec|::CODEC_OK && method_count_r.value == 0u32 && reader.offset == schema_end
+        }
+    };
+    outcome
+}
+
+machine scan_services_for_declass_loop(
+    semantic: @[u8],
+    summary: @|module_inspection|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
+    expected_application: @[u8],
+    target_service_id: u64,
+    service_count: u64,
+    index: u64,
+    state: DeclassServiceScan
+) -> DeclassServiceScan
+    requires index <= service_count && service_count <= tables.services.length
+    terminates by service_count - index
+{
+    let outcome: DeclassServiceScan = match index >= service_count {
+        true -> state,
+        false -> {
+            let row_id: u64 = tables.services[index].service_id;
+            let row_ident: u32 = tables.services[index].identity;
+            let row_parents: u64 = tables.services[index].parents_count;
+            let is_id: bool8 = row_id == target_service_id;
+            let is_app: bool8 = module_identity_matches(semantic, summary, row_ident, expected_application);
+            let next_id_matches: u64 = match is_id {
+                true -> state.id_matches +| 1u64,
+                false -> state.id_matches
+            };
+            let next_app_matches: u64 = match is_app {
+                true -> state.app_matches +| 1u64,
+                false -> state.app_matches
+            };
+            let next_identity: u32 = match is_id && is_app {
+                true -> row_ident,
+                false -> state.matched_identity
+            };
+            let next_valid: bool8 = match is_id && is_app {
+                true -> row_parents == 0u64,
+                false -> state.matched_valid
+            };
+            scan_services_for_declass_loop(
+                semantic,
+                summary,
+                tables,
+                expected_application,
+                target_service_id,
+                service_count,
+                index + 1u64,
+                DeclassServiceScan {
+                    id_matches: next_id_matches,
+                    app_matches: next_app_matches,
+                    matched_identity: next_identity,
+                    matched_valid: next_valid
+                }
+            )
+        }
+    };
+    outcome
+}
+
+machine scan_schemas_for_declass_loop(
+    semantic: @[u8],
+    summary: @|module_inspection|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
+    expected_declaration: @[u8],
+    app_identity: u32,
+    schema_count: u64,
+    index: u64,
+    state: DeclassSchemaScan
+) -> DeclassSchemaScan
+    requires index <= schema_count && schema_count <= tables.service_schemas.length
+    terminates by schema_count - index
+{
+    let outcome: DeclassSchemaScan = match index >= schema_count {
+        true -> state,
+        false -> {
+            let matches_app: bool8 = tables.service_schemas[index].application == app_identity;
+            let next_app_matches: u64 = match matches_app {
+                true -> state.app_matches +| 1u64,
+                false -> state.app_matches
+            };
+            let row_valid: bool8 = match matches_app {
+                false -> state.matched_valid,
+                true ->
+                    !tables.service_schemas[index].has_trait_package && tables.service_schemas[index].method_count == 0u64 && tables.service_schemas[index].receiver_count == 1u64
+                        && module_identity_matches(semantic, summary, tables.service_schemas[index].declaration, expected_declaration) && validate_core_declassification_schema_bytes(
+                        semantic,
+                        tables.service_schemas[index].start,
+                        tables.service_schemas[index].end
+                    )
+            };
+            scan_schemas_for_declass_loop(
+                semantic,
+                summary,
+                tables,
+                expected_declaration,
+                app_identity,
+                schema_count,
+                index + 1u64,
+                DeclassSchemaScan { app_matches: next_app_matches, matched_valid: row_valid }
+            )
+        }
+    };
+    outcome
+}
+
+// Mirrors Rust `service_schemas.rs::is_core_declassification_service`:
+// requires one unique `services` row matching `core_marker_service_application("Declassification")`
+// with zero parents and one unique `service_schemas` row matching `core::secret::Declassification`
+// with its exact compiled-in revision digest, empty methods, no trait package, and one bare receiver.
+machine is_core_declassification_service(
+    semantic: @[u8],
+    summary: @|module_inspection|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
+    target_service_id: u64
+) -> bool8 {
+    let expected_app: [u8; 108] = "trait-application(declaration(nominal\\(toolchain-owner\\,path\\(Declassification\\)\\)),arguments(),lifetimes())";
+    let expected_decl: [u8; 123] = "nominal(toolchain-source-owner(32:758d647ae633a0f1d7a0422bc583d892dd065b95d4e28010daf84a0f90ab46dd),path(Declassification))";
+    let service_count: u64 = summary.counts.service_count;
+    let schema_count: u64 = summary.counts.service_schema_count;
+    let outcome: bool8 = match target_service_id == 0u64 || service_count == 0u64 || schema_count == 0u64 || service_count > tables.services.length
+            || schema_count > tables.service_schemas.length {
+        true -> false,
+        false -> {
+            let svc: DeclassServiceScan = scan_services_for_declass_loop(
+                semantic,
+                summary,
+                tables,
+                @expected_app[..],
+                target_service_id,
+                service_count,
+                0u64,
+                DeclassServiceScan { .. }
+            );
+            match svc.id_matches == 1u64 && svc.app_matches == 1u64 && svc.matched_valid && svc.matched_identity != 0u32 {
+                false -> false,
+                true -> {
+                    let sch: DeclassSchemaScan = scan_schemas_for_declass_loop(
+                        semantic,
+                        summary,
+                        tables,
+                        @expected_decl[..],
+                        svc.matched_identity,
+                        schema_count,
+                        0u64,
+                        DeclassSchemaScan { .. }
+                    );
+                    sch.app_matches == 1u64 && sch.matched_valid
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine scan_value_declarations_secrecy_loop(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    value_id: u64,
+    remaining: u64
+) -> SecrecyLookupResult
+    terminates by remaining
+{
+    let outcome: SecrecyLookupResult = match remaining == 0u64 {
+        true -> SecrecyLookupResult { .. },
+        false -> {
+            let decl: |callable|::ScalarDeclaration = |callable|::decode_value_declaration(reader, semantic);
+            match {
+                decl.status != |codec|::CODEC_OK -> SecrecyLookupResult { .. },
+                decl.identity == value_id -> SecrecyLookupResult { found: true, is_secret: decl.is_secret },
+                _ -> scan_value_declarations_secrecy_loop(reader, semantic, value_id, remaining - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine scan_block_ops_secrecy_loop(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    value_id: u64,
+    remaining: u64
+) -> SecrecyLookupResult
+    terminates by remaining
+{
+    let outcome: SecrecyLookupResult = match remaining == 0u64 {
+        true -> SecrecyLookupResult { .. },
+        false -> {
+            let op: |operations|::Operation = |operations|::read_operation(reader, semantic);
+            match {
+                op.identity == 0u64 -> SecrecyLookupResult { .. },
+                op.scalar.identity == value_id -> SecrecyLookupResult { found: true, is_secret: op.scalar.is_secret },
+                _ -> scan_block_ops_secrecy_loop(reader, semantic, value_id, remaining - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine scan_machine_blocks_secrecy_loop(
+    semantic: @[u8],
+    blocks: @[|storage|::IndexedBlock],
+    start: u64,
+    count: u64,
+    index: u64,
+    value_id: u64
+) -> SecrecyLookupResult
+    requires start <=
+    blocks.length && count <=
+    blocks.length - start && index <= count
+    terminates by count - index
+{
+    let outcome: SecrecyLookupResult = match index >= count {
+        true -> SecrecyLookupResult { .. },
+        false -> {
+            let blk: |storage|::IndexedBlock = blocks[start + index];
+            mutable header_reader: |wire|::WireReader = |wire|::WireReader { offset: blk.offset };
+            let blk_id: |wire|::ReadU64Result = |wire|::read_id(@mutable header_reader, semantic);
+            let sc_param_count: |wire|::ReadU32Result = match blk_id.status == |codec|::CODEC_OK {
+                true -> |wire|::read_u32(@mutable header_reader, semantic),
+                false -> |wire|::ReadU32Result { status: blk_id.status, value: 0u32 }
+            };
+            let from_params: SecrecyLookupResult = match sc_param_count.status == |codec|::CODEC_OK && sc_param_count.value > 0u32 {
+                true -> scan_value_declarations_secrecy_loop(@mutable header_reader, semantic, value_id, sc_param_count.value as u64),
+                false -> SecrecyLookupResult { .. }
+            };
+            match from_params.found {
+                true -> from_params,
+                false -> {
+                    mutable body_reader: |wire|::WireReader = |wire|::WireReader { offset: blk.meta.body_offset };
+                    let from_ops: SecrecyLookupResult = scan_block_ops_secrecy_loop(@mutable body_reader, semantic, value_id, blk.meta.op_count as u64);
+                    match from_ops.found {
+                        true -> from_ops,
+                        false -> scan_machine_blocks_secrecy_loop(semantic, blocks, start, count, index + 1u64, value_id)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Resolves the Format 341 declared ScalarSecrecy of SSA scalar `value_id` in the active machine.
+machine lookup_declared_value_secrecy(
+    semantic: @[u8],
+    catalog_buffers: @|storage|::CatalogBuffers,
+    interpreter: @|storage|::InterpreterState,
+    frame_index: u64,
+    value_id: u64
+) -> SecrecyLookupResult
+    requires frame_index < |dynamic_buffer|::len::<|storage|::CallFrame>(@interpreter.frames)
+{
+    let frames: @[|storage|::CallFrame] = |dynamic_buffer|::as_slice::<|storage|::CallFrame>(@interpreter.frames);
+    let machines: @[|catalog|::MachineEntryRow] = |dynamic_buffer|::as_slice::<|catalog|::MachineEntryRow>(@catalog_buffers.machines);
+    let machine_idx: u64 = frames[frame_index].machine_idx;
+    let outcome: SecrecyLookupResult = match value_id == 0u64 || machine_idx >= machines.length {
+        true -> SecrecyLookupResult { .. },
+        false -> {
+            let param_count: u64 = machines[machine_idx].contract.scalar_parameter_count;
+            let from_machine_params: SecrecyLookupResult = match param_count > 0u64 {
+                false -> SecrecyLookupResult { .. },
+                true -> {
+                    mutable pr: |wire|::WireReader = |wire|::WireReader { offset: machines[machine_idx].contract.parameters_start };
+                    let count_r: |wire|::ReadU32Result = |wire|::read_u32(@mutable pr, semantic);
+                    match count_r.status == |codec|::CODEC_OK && count_r.value as u64 == param_count {
+                        true -> scan_value_declarations_secrecy_loop(@mutable pr, semantic, value_id, param_count),
+                        false -> SecrecyLookupResult { .. }
+                    }
+                }
+            };
+            match from_machine_params.found {
+                true -> from_machine_params,
+                false -> {
+                    let spans: @[|storage|::MachineBlockSpan] = |storage|::opt_as_slice::<|storage|::MachineBlockSpan>(@interpreter.machine_blocks);
+                    let blocks: @[|storage|::IndexedBlock] = |storage|::opt_as_slice::<|storage|::IndexedBlock>(@interpreter.blocks);
+                    match machine_idx < spans.length && spans[machine_idx].indexed {
+                        false -> SecrecyLookupResult { .. },
+                        true -> {
+                            let b_start: u64 = spans[machine_idx].start;
+                            let b_count: u64 = spans[machine_idx].count;
+                            match b_start <= blocks.length && b_count <= blocks.length - b_start {
+                                true -> scan_machine_blocks_secrecy_loop(semantic, blocks, b_start, b_count, 0u64, value_id),
+                                false -> SecrecyLookupResult { .. }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine skip_qual_ids_loop(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    remaining: u64
+) -> u8
+    terminates by remaining
+{
+    let outcome: u8 = match remaining == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let id_r: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+            match id_r.status != |codec|::CODEC_OK {
+                true -> id_r.status,
+                false -> skip_qual_ids_loop(reader, semantic, remaining - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine skip_qual_sets_loop(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    remaining: u64
+) -> u8
+    terminates by remaining
+{
+    let outcome: u8 = match remaining == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let set_id_r: |wire|::ReadU64Result = |wire|::read_u64(reader, semantic);
+            let dom_count_r: |wire|::ReadU64Result = match set_id_r.status == |codec|::CODEC_OK {
+                true -> |wire|::read_bounded_count(reader, semantic, 8u64),
+                false -> |wire|::ReadU64Result { status: set_id_r.status, value: 0u64 }
+            };
+            let dom_status: u8 = match dom_count_r.status == |codec|::CODEC_OK {
+                true -> skip_qual_ids_loop(reader, semantic, dom_count_r.value),
+                false -> dom_count_r.status
+            };
+            match dom_status != |codec|::CODEC_OK {
+                true -> dom_status,
+                false -> skip_qual_sets_loop(reader, semantic, remaining - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine skip_qual_rows_loop(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    remaining: u64
+) -> u8
+    terminates by remaining
+{
+    let outcome: u8 = match remaining == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let key_r: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+            let carrier_r: |places|::ReadScalarTypeResult = match key_r.status == |codec|::CODEC_OK {
+                true -> |places|::decode_scalar_type_wire(reader, semantic),
+                false -> |places|::ReadScalarTypeResult { status: key_r.status, .. }
+            };
+            let qset_r: |wire|::ReadU64Result = match carrier_r.status == |codec|::CODEC_OK {
+                true -> |wire|::read_u64(reader, semantic),
+                false -> |wire|::ReadU64Result { status: carrier_r.status, value: 0u64 }
+            };
+            let sec_r: |wire|::ReadU8Result = match qset_r.status == |codec|::CODEC_OK {
+                true -> |wire|::read_u8(reader, semantic),
+                false -> |wire|::ReadU8Result { status: qset_r.status, value: 0u8 }
+            };
+            match {
+                sec_r.status != |codec|::CODEC_OK -> sec_r.status,
+                sec_r.value > 1u8 -> |codec|::CODEC_ERR_INVALID_TAG,
+                _ -> skip_qual_rows_loop(reader, semantic, remaining - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine scan_qual_primitives_loop(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    elem_type_id: u64,
+    remaining: u64
+) -> DeclaredPrimitiveInfo
+    terminates by remaining
+{
+    let outcome: DeclaredPrimitiveInfo = match remaining == 0u64 {
+        true -> DeclaredPrimitiveInfo { ok: true, is_secret: false, qual_set: 0u64 },
+        false -> {
+            let key_r: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+            let carrier_r: |places|::ReadScalarTypeResult = match key_r.status == |codec|::CODEC_OK {
+                true -> |places|::decode_scalar_type_wire(reader, semantic),
+                false -> |places|::ReadScalarTypeResult { status: key_r.status, .. }
+            };
+            let qset_r: |wire|::ReadU64Result = match carrier_r.status == |codec|::CODEC_OK {
+                true -> |wire|::read_u64(reader, semantic),
+                false -> |wire|::ReadU64Result { status: carrier_r.status, value: 0u64 }
+            };
+            let sec_r: |wire|::ReadU8Result = match qset_r.status == |codec|::CODEC_OK {
+                true -> |wire|::read_u8(reader, semantic),
+                false -> |wire|::ReadU8Result { status: qset_r.status, value: 0u8 }
+            };
+            match {
+                sec_r.status != |codec|::CODEC_OK || sec_r.value > 1u8 -> DeclaredPrimitiveInfo { .. },
+                key_r.value == elem_type_id -> DeclaredPrimitiveInfo {
+                        ok: true,
+                        is_secret: sec_r.value == 1u8,
+                        qual_set: qset_r.value
+                    },
+                _ -> scan_qual_primitives_loop(reader, semantic, elem_type_id, remaining - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine lookup_declared_primitive_info(
+    semantic: @[u8],
+    tables: @|catalog|::ModuleCatalogTables,
+    elem_type_id: u64
+) -> DeclaredPrimitiveInfo {
+    let start: u64 = tables.qualifications.returns_end;
+    let outcome: DeclaredPrimitiveInfo = match start == 0u64 {
+        true -> DeclaredPrimitiveInfo { ok: true, is_secret: false, qual_set: 0u64 },
+        false -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: start };
+            let set_count_r: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, semantic, 1u64);
+            let sets_status: u8 = match set_count_r.status == |codec|::CODEC_OK {
+                true -> skip_qual_sets_loop(@mutable reader, semantic, set_count_r.value),
+                false -> set_count_r.status
+            };
+            let field_count_r: |wire|::ReadU64Result = match sets_status == |codec|::CODEC_OK {
+                true -> |wire|::read_bounded_count(@mutable reader, semantic, 1u64),
+                false -> |wire|::ReadU64Result { status: sets_status, value: 0u64 }
+            };
+            let fields_status: u8 = match field_count_r.status == |codec|::CODEC_OK {
+                true -> skip_qual_rows_loop(@mutable reader, semantic, field_count_r.value),
+                false -> field_count_r.status
+            };
+            let prim_count_r: |wire|::ReadU64Result = match fields_status == |codec|::CODEC_OK {
+                true -> |wire|::read_bounded_count(@mutable reader, semantic, 1u64),
+                false -> |wire|::ReadU64Result { status: fields_status, value: 0u64 }
+            };
+            match prim_count_r.status == |codec|::CODEC_OK {
+                false -> DeclaredPrimitiveInfo { .. },
+                true -> scan_qual_primitives_loop(@mutable reader, semantic, elem_type_id, prim_count_r.value)
+            }
+        }
+    };
+    outcome
+}
+
+machine scalar_types_equal(
+    left: |places|::ScalarTypeWire,
+    right: |places|::ScalarTypeWire
+) -> bool8 {
+    left.tag == right.tag && left.sub_tag == right.sub_tag && left.width_bits == right.width_bits && left.contract_id == right.contract_id
+}
+
+machine read_primitive_scalar_type(
+    semantic: @[u8],
+    structural_types: @[|structural|::StructuralRow],
+    interpreter: @|storage|::InterpreterState,
+    elem_type_id: u64
+) -> |places|::ReadScalarTypeResult {
+    let row: |storage|::IndexLookupResult = |paths|::find_structural_row_fast(interpreter, structural_types, elem_type_id);
+    let outcome: |places|::ReadScalarTypeResult = match !row.found || row.index >= structural_types.length || structural_types[row.index].header.shape.shape_tag != |stype|::TAG_PRIMITIVE_SCALAR {
+        true -> |places|::ReadScalarTypeResult { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. },
+        false -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: structural_types[row.index].header.shape.offset };
+            |places|::decode_scalar_type_wire(@mutable reader, semantic)
+        }
+    };
+    outcome
+}
+
+machine valid_public_to_secret_element_pair(
+    semantic: @[u8],
+    tables: @|catalog|::ModuleCatalogTables,
+    structural_types: @[|structural|::StructuralRow],
+    interpreter: @|storage|::InterpreterState,
+    src_elem: u64,
+    dst_elem: u64
+) -> bool8 {
+    let src_scalar: |places|::ReadScalarTypeResult = read_primitive_scalar_type(semantic, structural_types, interpreter, src_elem);
+    let dst_scalar: |places|::ReadScalarTypeResult = read_primitive_scalar_type(semantic, structural_types, interpreter, dst_elem);
+    let outcome: bool8 = match src_scalar.status == |codec|::CODEC_OK && dst_scalar.status == |codec|::CODEC_OK && scalar_types_equal(
+            src_scalar.value,
+            dst_scalar.value
+        ) {
+        false -> false,
+        true -> {
+            let src_info: DeclaredPrimitiveInfo = lookup_declared_primitive_info(semantic, tables, src_elem);
+            let dst_info: DeclaredPrimitiveInfo = lookup_declared_primitive_info(semantic, tables, dst_elem);
+            src_info.ok && dst_info.ok && !src_info.is_secret && dst_info.is_secret && src_info.qual_set == dst_info.qual_set
+        }
+    };
+    outcome
+}
+
+machine path_uses_only_public_indices_loop(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    catalog_buffers: @|storage|::CatalogBuffers,
+    interpreter: @|storage|::InterpreterState,
+    frame_index: u64,
+    remaining: u64
+) -> bool8
+    requires frame_index < |dynamic_buffer|::len::<|storage|::CallFrame>(@interpreter.frames)
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 {
+        true -> true,
+        false -> {
+            let seg_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
+            let seg: |places|::ReadSegmentResult = match seg_tag.status == |codec|::CODEC_OK {
+                true -> |places|::decode_path_segment_with_tag(reader, semantic, seg_tag.value),
+                false -> |places|::ReadSegmentResult { status: seg_tag.status, .. }
+            };
+            match {
+                seg.status != |codec|::CODEC_OK -> false,
+                seg_tag.value == |places|::SEG_RUNTIME_INDEX -> {
+                    let sec: SecrecyLookupResult = lookup_declared_value_secrecy(semantic, catalog_buffers, interpreter, frame_index, seg.value.u64_a);
+                    match sec.found && !sec.is_secret {
+                        false -> false,
+                        true -> path_uses_only_public_indices_loop(reader, semantic, catalog_buffers, interpreter, frame_index, remaining - 1u64)
+                    }
+                },
+                _ -> path_uses_only_public_indices_loop(reader, semantic, catalog_buffers, interpreter, frame_index, remaining - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+// 161: ScalarSelect — eager data-oblivious selection; result secrecy must match the join of all 3 operands.
+machine exec_scalar_select(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    catalog_buffers: @|storage|::CatalogBuffers,
+    interpreter: @mutable |storage|::InterpreterState,
+    frame_index: u64,
+    site: @|operations|::Operation
+) -> |engine|::OpOutcome
+    requires frame_index < |dynamic_buffer|::len::<|storage|::CallFrame>(@interpreter.frames)
+{
+    let cond_r: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+    let true_r: |wire|::ReadU64Result = match cond_r.status == |codec|::CODEC_OK {
+        true -> |wire|::read_id(reader, semantic),
+        false -> |wire|::ReadU64Result { status: cond_r.status, value: 0u64 }
+    };
+    let false_r: |wire|::ReadU64Result = match true_r.status == |codec|::CODEC_OK {
+        true -> |wire|::read_id(reader, semantic),
+        false -> |wire|::ReadU64Result { status: true_r.status, value: 0u64 }
+    };
+    let has_scalar: bool8 = site.scalar.identity != 0u64 && site.place == 0u64;
+    let outcome: |engine|::OpOutcome = match false_r.status == |codec|::CODEC_OK && reader.offset == site.payload_end && has_scalar {
+        false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 221u8 }),
+        true -> {
+            // Eagerly evaluate all three operands without short-circuiting.
+            let cond_val: |storage|::ScalarLookupResult = |storage|::frame_get_scalar(interpreter, cond_r.value);
+            let true_val: |storage|::ScalarLookupResult = |storage|::frame_get_scalar(interpreter, true_r.value);
+            let false_val: |storage|::ScalarLookupResult = |storage|::frame_get_scalar(interpreter, false_r.value);
+            let cond_sec: SecrecyLookupResult = lookup_declared_value_secrecy(semantic, catalog_buffers, interpreter, frame_index, cond_r.value);
+            let true_sec: SecrecyLookupResult = lookup_declared_value_secrecy(semantic, catalog_buffers, interpreter, frame_index, true_r.value);
+            let false_sec: SecrecyLookupResult = lookup_declared_value_secrecy(semantic, catalog_buffers, interpreter, frame_index, false_r.value);
+            let expected_secret: bool8 = cond_sec.is_secret || true_sec.is_secret || false_sec.is_secret;
+            let types_ok: bool8 = cond_val.found && true_val.found && false_val.found && cond_sec.found && true_sec.found && false_sec.found && cond_val.val.tag == |scalar_values|::VAL_BOOL
+                && |storage|::scalar_matches_type_vm(interpreter, true_val.val, site.scalar.scalar_type) && |storage|::scalar_matches_type_vm(
+                interpreter,
+                false_val.val,
+                site.scalar.scalar_type
+            ) && site.scalar.is_secret == expected_secret;
+            match types_ok {
+                false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 222u8 }),
+                true -> {
+                    let chosen: |scalar_values|::ScalarVal = match cond_val.val.lo != 0u64 {
+                        true -> true_val.val,
+                        false -> false_val.val
+                    };
+                    match |storage|::frame_set_scalar(
+                            interpreter,
+                            site.scalar.identity,
+                            |scalar_values|::with_qualifications(chosen, site.scalar.qualifications)
+                        ) {
+                        true -> |engine|::cont_op(),
+                        false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 223u8 })
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// 162: ScalarClassify — classifies a scalar value into a Secret scalar of the exact same carrier type.
+machine exec_scalar_classify(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    catalog_buffers: @|storage|::CatalogBuffers,
+    interpreter: @mutable |storage|::InterpreterState,
+    frame_index: u64,
+    site: @|operations|::Operation
+) -> |engine|::OpOutcome
+    requires frame_index < |dynamic_buffer|::len::<|storage|::CallFrame>(@interpreter.frames)
+{
+    let value_r: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+    let has_secret_scalar: bool8 = site.scalar.identity != 0u64 && site.place == 0u64 && site.scalar.is_secret;
+    let outcome: |engine|::OpOutcome = match value_r.status == |codec|::CODEC_OK && reader.offset == site.payload_end && has_secret_scalar {
+        false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 224u8 }),
+        true -> {
+            let val: |storage|::ScalarLookupResult = |storage|::frame_get_scalar(interpreter, value_r.value);
+            let sec: SecrecyLookupResult = lookup_declared_value_secrecy(semantic, catalog_buffers, interpreter, frame_index, value_r.value);
+            match val.found && sec.found && |storage|::scalar_matches_type_vm(interpreter, val.val, site.scalar.scalar_type) {
+                false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 225u8 }),
+                true ->
+                    match |storage|::frame_set_scalar(
+                            interpreter,
+                            site.scalar.identity,
+                            |scalar_values|::with_qualifications(val.val, site.scalar.qualifications)
+                        ) {
+                        true -> |engine|::cont_op(),
+                        false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 226u8 })
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// 163: ScalarDeclassify — declassifies a Secret scalar into a Public scalar under the authenticated Core Declassification service.
+machine exec_scalar_declassify(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    summary: @|module_inspection|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
+    catalog_buffers: @|storage|::CatalogBuffers,
+    interpreter: @mutable |storage|::InterpreterState,
+    frame_index: u64,
+    site: @|operations|::Operation
+) -> |engine|::OpOutcome
+    requires frame_index < |dynamic_buffer|::len::<|storage|::CallFrame>(@interpreter.frames)
+{
+    let value_r: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+    let service_r: |wire|::ReadOptIdResult = match value_r.status == |codec|::CODEC_OK {
+        true -> |wire|::read_optional_id(reader, semantic),
+        false -> |wire|::ReadOptIdResult { status: value_r.status, present: false, value: 0u64 }
+    };
+    let has_public_scalar: bool8 = site.scalar.identity != 0u64 && site.place == 0u64 && !site.scalar.is_secret;
+    let outcome: |engine|::OpOutcome = match service_r.status == |codec|::CODEC_OK && reader.offset == site.payload_end && has_public_scalar && service_r.present
+            && is_core_declassification_service(semantic, summary, tables, service_r.value) {
+        false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 227u8 }),
+        true -> {
+            let val: |storage|::ScalarLookupResult = |storage|::frame_get_scalar(interpreter, value_r.value);
+            let sec: SecrecyLookupResult = lookup_declared_value_secrecy(semantic, catalog_buffers, interpreter, frame_index, value_r.value);
+            match val.found && sec.found && sec.is_secret && |storage|::scalar_matches_type_vm(interpreter, val.val, site.scalar.scalar_type) {
+                false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 228u8 }),
+                true ->
+                    match |storage|::frame_set_scalar(
+                            interpreter,
+                            site.scalar.identity,
+                            |scalar_values|::with_qualifications(val.val, site.scalar.qualifications)
+                        ) {
+                        true -> |engine|::cont_op(),
+                        false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 229u8 })
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// 164: ReclassifyStorage — zero-copy storage reclassification:
+//   (1) shared ElementView<T> -> shared ElementView<Secret<T>>
+//   (2) shared readable ByteSequence -> shared ElementView<Secret<u8>>
+//   (3) owned FixedArray<T, N> -> owned FixedArray<Secret<T>, N> (consumes source place)
+machine exec_reclassify_storage(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    tables: @|catalog|::ModuleCatalogTables,
+    catalog_buffers: @|storage|::CatalogBuffers,
+    structural_types: @[|structural|::StructuralRow],
+    interpreter: @mutable |storage|::InterpreterState,
+    frame_index: u64,
+    site: @|operations|::Operation
+) -> |engine|::OpOutcome
+    requires frame_index < |dynamic_buffer|::len::<|storage|::CallFrame>(@interpreter.frames)
+{
+    let arg_start: u64 = reader.offset;
+    mutable peek_reader: |wire|::WireReader = |wire|::WireReader { offset: arg_start };
+    let peek_place: |wire|::ReadU64Result = |wire|::read_id(@mutable peek_reader, semantic);
+    let peek_access: |wire|::ReadU8Result = match peek_place.status == |codec|::CODEC_OK {
+        true -> |wire|::read_u8(@mutable peek_reader, semantic),
+        false -> |wire|::ReadU8Result { status: peek_place.status, value: 0u8 }
+    };
+    let orig_place: |storage|::PlaceLookupResult = match peek_access.status == |codec|::CODEC_OK {
+        true -> |storage|::frame_get_place(interpreter, peek_place.value),
+        false -> |storage|::PlaceLookupResult { found: false, binding: |storage|::empty_place() }
+    };
+    mutable arg_source: |paths|::ArgumentSource;
+    mutable src_binding: |storage|::PlaceBinding = |storage|::empty_place();
+    let eval_status: u8 = match peek_access.status == |codec|::CODEC_OK && orig_place.found && (peek_access.value == |tags|::ACCESS_OWNED || peek_access.value == |tags|::ACCESS_SHARED_BORROW) {
+        true -> |paths|::eval_structural_argument_into(reader, semantic, structural_types, interpreter, @mutable arg_source, @mutable src_binding),
+        false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
+    };
+    let has_place: bool8 = site.place != 0u64 && site.structural_type != 0u64 && site.scalar.identity == 0u64;
+    let dst_unused: bool8 = has_place && !|storage|::frame_get_place(interpreter, site.place).found;
+    let path_public: bool8 = match eval_status == |codec|::CODEC_OK && arg_source.path_length > 0u64 {
+        false -> eval_status == |codec|::CODEC_OK,
+        true -> {
+            mutable path_reader: |wire|::WireReader = |wire|::WireReader { offset: arg_source.path_start };
+            let pcount_r: |wire|::ReadU32Result = |wire|::read_u32(@mutable path_reader, semantic);
+            pcount_r.status == |codec|::CODEC_OK && pcount_r.value as u64 == arg_source.path_length && path_uses_only_public_indices_loop(
+                @mutable path_reader,
+                semantic,
+                catalog_buffers,
+                interpreter,
+                frame_index,
+                arg_source.path_length
+            )
+        }
+    };
+    let outcome: |engine|::OpOutcome = match eval_status == |codec|::CODEC_OK && reader.offset == site.payload_end && dst_unused && path_public {
+        false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 230u8 }),
+        true -> {
+            let src_row_lu: |storage|::IndexLookupResult = |paths|::find_structural_row_fast(interpreter, structural_types, src_binding.type_id);
+            let dst_row_lu: |storage|::IndexLookupResult = |paths|::find_structural_row_fast(interpreter, structural_types, site.structural_type);
+            match !src_row_lu.found || src_row_lu.index >= structural_types.length || !dst_row_lu.found || dst_row_lu.index >= structural_types.length {
+                true -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 231u8 }),
+                false -> {
+                    let src_tag: u8 = structural_types[src_row_lu.index].header.shape.shape_tag;
+                    let src_target_type: u64 = structural_types[src_row_lu.index].target_type;
+                    let src_target_access: u8 = structural_types[src_row_lu.index].target_access;
+                    let dst_tag: u8 = structural_types[dst_row_lu.index].header.shape.shape_tag;
+                    let dst_elem: u64 = structural_types[dst_row_lu.index].target_type;
+                    let dst_target_access: u8 = structural_types[dst_row_lu.index].target_access;
+                    let dst_shared_view: bool8 = dst_tag == |stype|::TAG_ELEMENT_VIEW && (dst_target_access == 0u8 || dst_target_access == |tags|::ACCESS_SHARED_BORROW);
+                    let src_is_elem_view_binding: bool8 = (src_binding.kind == |storage|::PLACE_ELEM_VIEW || src_binding.kind == |storage|::PLACE_BYTES_SEMANTIC
+                        || src_binding.kind == |storage|::PLACE_BYTES_ARENA) && src_tag == |stype|::TAG_PRIMITIVE_SCALAR;
+                    match {
+                        // Transition 1: Shared ElementView<T> -> Shared ElementView<Secret<T>>.
+                        dst_shared_view && peek_access.value == |tags|::ACCESS_SHARED_BORROW && ((src_tag == |stype|::TAG_ELEMENT_VIEW && (src_target_access == 0u8 || src_target_access == |tags|::ACCESS_SHARED_BORROW)) || (src_is_elem_view_binding && (arg_source.path_length != 0u64 || orig_place.binding.access == |tags|::ACCESS_SHARED_BORROW || orig_place.binding.kind == |storage|::PLACE_BYTES_SEMANTIC))) -> {
+                            let src_elem: u64 = match src_tag == |stype|::TAG_ELEMENT_VIEW {
+                                true -> src_target_type,
+                                false -> src_binding.type_id
+                            };
+                            match valid_public_to_secret_element_pair(semantic, tables, structural_types, interpreter, src_elem, dst_elem) {
+                                false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 232u8 }),
+                                true -> {
+                                    mutable rebound: |storage|::PlaceBinding = src_binding;
+                                    rebound.kind = match src_binding.kind == |storage|::PLACE_BYTES_SEMANTIC || src_binding.kind == |storage|::PLACE_BYTES_ARENA {
+                                        true -> src_binding.kind,
+                                        false -> |storage|::PLACE_ELEM_VIEW
+                                    };
+                                    rebound.type_id = dst_elem;
+                                    rebound.access = |tags|::ACCESS_SHARED_BORROW;
+                                    rebound.owned_multiplicity = site.multiplicity;
+                                    match |storage|::frame_set_place(interpreter, site.place, rebound) {
+                                        true -> |engine|::cont_op(),
+                                        false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 233u8 })
+                                    }
+                                }
+                            }
+                        },
+                        // Transition 2: Shared readable ByteSequence -> Shared ElementView<Secret<u8>>.
+                        dst_shared_view && peek_access.value == |tags|::ACCESS_SHARED_BORROW && src_tag == |stype|::TAG_BYTE_SEQUENCE -> {
+                            let shapes: @[|storage|::ZeroShape] = |storage|::opt_as_slice::<|storage|::ZeroShape>(@interpreter.zero_shapes);
+                            let shared_byte_view: bool8 = src_row_lu.index < shapes.length && shapes[src_row_lu.index].is_byte_view && (shapes[src_row_lu.index].byte_carrier_access == 0u8
+                                || shapes[src_row_lu.index].byte_carrier_access == |tags|::ACCESS_SHARED_BORROW);
+                            let dst_scalar: |places|::ReadScalarTypeResult = read_primitive_scalar_type(semantic, structural_types, interpreter, dst_elem);
+                            let dst_is_u8: bool8 = dst_scalar.status == |codec|::CODEC_OK && dst_scalar.value.tag == |places|::SCALAR_INTEGER
+                                && dst_scalar.value.sub_tag == |places|::INT_WIRE_UNSIGNED && dst_scalar.value.width_bits == 8u16 && dst_scalar.value.contract_id == 0u64;
+                            let dst_info: DeclaredPrimitiveInfo = lookup_declared_primitive_info(semantic, tables, dst_elem);
+                            match shared_byte_view && dst_is_u8 && dst_info.ok && dst_info.is_secret && dst_info.qual_set == 0u64 {
+                                false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 234u8 }),
+                                true -> {
+                                    mutable rebound: |storage|::PlaceBinding = match src_binding.kind == |storage|::PLACE_BYTES_SEMANTIC || src_binding.kind == |storage|::PLACE_BYTES_ARENA {
+                                        true -> {
+                                            mutable b: |storage|::PlaceBinding = src_binding;
+                                            b.type_id = dst_elem;
+                                            b.cap = b.len;
+                                            b
+                                        },
+                                        false ->
+                                            |paths|::whole_collection_view(structural_types, interpreter, src_binding, |storage|::PLACE_ELEM_VIEW, dst_elem)
+                                    };
+                                    rebound.access = |tags|::ACCESS_SHARED_BORROW;
+                                    rebound.owned_multiplicity = site.multiplicity;
+                                    match |storage|::frame_set_place(interpreter, site.place, rebound) {
+                                        true -> |engine|::cont_op(),
+                                        false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 235u8 })
+                                    }
+                                }
+                            }
+                        },
+                        // Transition 3: Owned FixedArray<T, N> -> Owned FixedArray<Secret<T>, N> (consumes source place).
+                        src_tag == |stype|::TAG_FIXED_ARRAY && dst_tag == |stype|::TAG_FIXED_ARRAY && peek_access.value == |tags|::ACCESS_OWNED && arg_source.path_length == 0u64 && orig_place.binding.access == |tags|::ACCESS_OWNED -> {
+                            let src_arr: |storage|::ArrayShape = |storage|::lookup_array_shape(interpreter, src_binding.type_id);
+                            let dst_arr: |storage|::ArrayShape = |storage|::lookup_array_shape(interpreter, site.structural_type);
+                            match src_arr.type_id != 0u64 && dst_arr.type_id != 0u64 && src_arr.extent == dst_arr.extent && valid_public_to_secret_element_pair(
+                                    semantic,
+                                    tables,
+                                    structural_types,
+                                    interpreter,
+                                    src_arr.element,
+                                    dst_arr.element
+                                ) {
+                                false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 236u8 }),
+                                true -> {
+                                    mutable rebound: |storage|::PlaceBinding = src_binding;
+                                    rebound.type_id = site.structural_type;
+                                    rebound.access = |tags|::ACCESS_OWNED;
+                                    rebound.owned_multiplicity = site.multiplicity;
+                                    match |storage|::frame_release_place(interpreter, arg_source.place) && |storage|::frame_set_place(
+                                            interpreter,
+                                            site.place,
+                                            rebound
+                                        ) {
+                                        true -> |engine|::cont_op(),
+                                        false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 237u8 })
+                                    }
+                                }
+                            }
+                        },
+                        _ -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 238u8 })
+                    }
+                }
+            }
+        }
+    };
+    outcome
 }
 
 machine exec_op_payload(
@@ -1297,6 +2321,11 @@ machine exec_op_payload(
         145u8 -> |content_ops|::exec_borrow_at(reader, semantic, structural_types, interpreter, site),
         // 154: FxState
         154u8 -> |processor_state_ops|::exec_fx_state(reader, semantic, structural_types, interpreter, site),
+        // 161: ScalarSelect, 162: ScalarClassify, 163: ScalarDeclassify, 164: ReclassifyStorage
+        161u8 -> exec_scalar_select(reader, semantic, catalog_buffers, interpreter, frame_index, site),
+        162u8 -> exec_scalar_classify(reader, semantic, catalog_buffers, interpreter, frame_index, site),
+        163u8 -> exec_scalar_declassify(reader, semantic, summary, tables, catalog_buffers, interpreter, frame_index, site),
+        164u8 -> exec_reclassify_storage(reader, semantic, tables, catalog_buffers, structural_types, interpreter, frame_index, site),
         // Binary scalar ops (3..8, 10..18, 22..32)
         _ ->
             match (tag >= 3u8 && tag <= 8u8) || (tag >= 10u8 && tag <= 18u8) || (tag >= 22u8 && tag <= 32u8) {
