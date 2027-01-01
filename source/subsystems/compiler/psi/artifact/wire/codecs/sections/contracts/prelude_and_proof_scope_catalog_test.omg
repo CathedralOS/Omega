@@ -656,10 +656,8 @@ machine put_populated_proof_scope(
     |support|::put_bool(writer, buffer, true); // product_eligible
     |support|::put_bool(writer, buffer, true); // supplies_body
     |support|::put_u32(writer, buffer, 1u32); // type_parameter_count
-    |support|::put_bool(writer, buffer, true); // evaluation_ok
-    |support|::put_string(writer, buffer, "floor_entry");
+    |support|::put_u8(writer, buffer, 2u8); // name is callable_identity
     |support|::put_u8(writer, buffer, 1u8); // Custody::Package
-    |support|::put_optional_word_digest(writer, buffer, true, 808u64); // matches header_package
     |support|::put_u32(writer, buffer, 1u32); // 1 service
     |support|::put_string(writer, buffer, "allocation");
     |support|::put_bool(writer, buffer, false); // may_suspend
@@ -1838,7 +1836,7 @@ machine check_non_canonical_proof_scope()
     |support|::require_true(header_order_result.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && header_order_result.callable_header_count == 0u64
         && header_order_result.next == 0u64);
 
-    // 13. proof_scope: custody package mismatch with header package
+    // 13. proof_scope: package custody without a header owner
     mutable custody_mismatch_bytes: [u8; 256];
     mutable custody_mismatch_writer: |wire|::WireWriter = |wire|::writer_new();
     |support|::put_u32(@mutable custody_mismatch_writer, @mutable custody_mismatch_bytes[..], 1u32); // 1 declaration
@@ -1848,14 +1846,13 @@ machine check_non_canonical_proof_scope()
     |support|::put_u32(@mutable custody_mismatch_writer, @mutable custody_mismatch_bytes[..], 1u32);
     |support|::put_bool(@mutable custody_mismatch_writer, @mutable custody_mismatch_bytes[..], true);
     |support|::put_u32(@mutable custody_mismatch_writer, @mutable custody_mismatch_bytes[..], 1u32);
-    |support|::put_optional_word_digest(@mutable custody_mismatch_writer, @mutable custody_mismatch_bytes[..], true, 808u64); // header digest 808
+    |support|::put_optional_word_digest(@mutable custody_mismatch_writer, @mutable custody_mismatch_bytes[..], false, 0u64); // absent header owner
     |support|::put_bool(@mutable custody_mismatch_writer, @mutable custody_mismatch_bytes[..], true);
     |support|::put_bool(@mutable custody_mismatch_writer, @mutable custody_mismatch_bytes[..], true);
     |support|::put_u32(@mutable custody_mismatch_writer, @mutable custody_mismatch_bytes[..], 0u32);
     |support|::put_bool(@mutable custody_mismatch_writer, @mutable custody_mismatch_bytes[..], true); // evaluation_ok
     |support|::put_string(@mutable custody_mismatch_writer, @mutable custody_mismatch_bytes[..], "mismatch");
     |support|::put_u8(@mutable custody_mismatch_writer, @mutable custody_mismatch_bytes[..], 1u8); // Custody::Package
-    |support|::put_optional_word_digest(@mutable custody_mismatch_writer, @mutable custody_mismatch_bytes[..], true, 999u64); // digest 999 != 808
     let custody_mismatch_end: u64 = custody_mismatch_writer.offset;
     |support|::require_in_bounds(custody_mismatch_end, custody_mismatch_bytes.length);
     let custody_mismatch_result: |prelude|::ProofScopeResult = |prelude|::decode_proof_scope(
@@ -1925,6 +1922,29 @@ machine check_non_canonical_proof_scope()
     );
     |support|::require_true(empty_component_result.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && empty_component_result.recursive_component_count == 0u64
         && empty_component_result.next == 0u64);
+}
+
+public machine test_evaluation_name_needs_a_resolved_callable()
+    satisfies PreludeAndProofScopeCatalogTests::run
+    crashes? Trap
+{
+    mutable buffer: [u8; 128];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 1);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1);
+    |support|::put_bool(@mutable writer, @mutable buffer[..], false);
+    |support|::put_string(@mutable writer, @mutable buffer[..], "unresolved");
+    |support|::put_false_flags(@mutable writer, @mutable buffer[..], 3);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 0);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 2);
+    let end: u64 = writer.offset;
+    |support|::require_in_bounds(end, buffer.length);
+    mutable scratch: [u32; 1];
+    let result: |prelude|::ProofScopeResult = |prelude|::decode_proof_scope(@buffer[..end], 0, 8, @mutable scratch[..]);
+    |support|::require_true(result.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && result.next == 0);
 }
 
 machine put_known_header(

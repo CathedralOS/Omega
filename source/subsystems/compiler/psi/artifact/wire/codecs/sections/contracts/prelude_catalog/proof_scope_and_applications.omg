@@ -338,24 +338,11 @@ public machine decode_proof_scope(
         bytes: @[u8],
         header_package: |pre_wire|::OptionalPackageSpan
     ) -> u8 {
-        let name_status: u8 = |pre_wire|::read_nonempty_string(reader, bytes);
-        let custody_tag: |wire|::ReadU8Result = match name_status == |codec|::CODEC_OK {
-            true -> |wire|::read_u8(reader, bytes),
-            false -> |wire|::ReadU8Result { status: name_status, value: 0u8 }
-        };
+        let custody_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
         let custody_status: u8 = match {
             custody_tag.status != |codec|::CODEC_OK -> custody_tag.status,
-            custody_tag.value == 1u8 -> {
-                let custody_pkg: |pre_wire|::OptionalPackageSpan = |pre_wire|::read_optional_package(reader, bytes, true);
-                match {
-                    custody_pkg.status != |codec|::CODEC_OK -> custody_pkg.status,
-                    _ ->
-                        match !header_package.present || !|pre_wire|::digest_slices_equal(bytes, header_package.digest_start, custody_pkg.digest_start, 0u64) {
-                            true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                            false -> |codec|::CODEC_OK
-                        }
-                }
-            },
+            custody_tag.value == 1u8 && !header_package.present -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+            custody_tag.value == 1u8 -> |codec|::CODEC_OK,
             custody_tag.value >= 2u8 && custody_tag.value <= 5u8 -> |codec|::CODEC_OK,
             _ -> |codec|::CODEC_ERR_INVALID_TAG
         };
@@ -499,14 +486,20 @@ public machine decode_proof_scope(
                             true -> |wire|::read_u32(reader, bytes),
                             false -> |wire|::ReadU32Result { status: supplies_body.status, value: 0u32 }
                         };
-                        let eval_ok: |wire|::ReadBoolResult = match type_parameter_count.status == |codec|::CODEC_OK {
-                            true -> |wire|::read_bool(reader, bytes),
-                            false -> |wire|::ReadBoolResult { status: type_parameter_count.status, value: false }
+                        let evaluation: |wire|::ReadU8Result = match type_parameter_count.status == |codec|::CODEC_OK {
+                            true -> |wire|::read_u8(reader, bytes),
+                            false -> |wire|::ReadU8Result { status: type_parameter_count.status, value: 0u8 }
                         };
-                        let eval_status: u8 = match {
-                            eval_ok.status != |codec|::CODEC_OK -> eval_ok.status,
-                            eval_ok.value -> read_eval_decl(reader, bytes, header_package),
-                            _ -> |pre_wire|::read_nonempty_string(reader, bytes)
+                        let name_status: u8 = match {
+                            evaluation.status != |codec|::CODEC_OK -> evaluation.status,
+                            evaluation.value == 0u8 || evaluation.value == 1u8 -> |pre_wire|::read_nonempty_string(reader, bytes),
+                            evaluation.value == 2u8 && callable.value == 0u32 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                            evaluation.value == 2u8 -> |codec|::CODEC_OK,
+                            _ -> |codec|::CODEC_ERR_INVALID_TAG
+                        };
+                        let eval_status: u8 = match name_status == |codec|::CODEC_OK && evaluation.value != 0u8 {
+                            true -> read_eval_decl(reader, bytes, header_package),
+                            false -> name_status
                         };
                         let sync_ok: |wire|::ReadBoolResult = match eval_status == |codec|::CODEC_OK {
                             true -> |wire|::read_bool(reader, bytes),

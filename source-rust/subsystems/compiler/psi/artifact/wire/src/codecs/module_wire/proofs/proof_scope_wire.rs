@@ -65,36 +65,141 @@ wire_record! {
         may_suspend: Flag,
         may_block: Flag,
     }
-    EvalDecl: CompilerEvaluationDeclaration {
-        name: Text,
-        custody: Custody,
-        effects: EvalEffects,
-        local_terminates: Flag,
-        entry_requires: Flag,
-        linear_carrier: Optional<Text>,
-        invocation_refusal: Optional<Text>,
-        selections: ResultField<List<AuthorityRequest>, Text>,
-    }
     SyncTarget: DeclaredSynchronousBoundaryTarget {
         declaration: Index,
         package: ProviderPackage,
         application: Optional<Index>,
-    }
-    CallableHeader: ProofCallableHeader {
-        declaration: DeclId,
-        callable: ResultField<Index, Text>,
-        package: ProviderPackage,
-        product_eligible: Flag,
-        supplies_checked_body: Flag,
-        type_parameter_count: UsizeCount,
-        compiler_evaluation: ResultField<EvalDecl, Text>,
-        synchronous_invocations: ResultField<List<SyncTarget>, Text>,
     }
     RecursiveCall: ProofCheckedRecursiveCall {
         caller: DeclId,
         call_ordinal: U32,
         callee: DeclId,
     }
+}
+
+pub(crate) enum Encoding<'a> {
+    Wire(&'a terminal_psi::TerminalIdentityTable),
+    Digest(&'a [bool]),
+}
+
+// These fields have an independent digest representation. Only the wire
+// representation may refer back to the enclosing callable and its package.
+fn write_header(
+    writer: &mut Writer,
+    header: &ProofCallableHeader,
+    encoding: &Encoding<'_>,
+) -> Result<(), CodecError> {
+    DeclId::write(writer, &header.declaration)?;
+    ResultField::<Index, Text>::write(writer, &header.callable)?;
+    ProviderPackage::write(writer, &header.package)?;
+    Flag::write(writer, &header.product_eligible)?;
+    Flag::write(writer, &header.supplies_checked_body)?;
+    UsizeCount::write(writer, &header.type_parameter_count)?;
+    match &header.compiler_evaluation {
+        Err(reason) => {
+            writer.u8(0);
+            Text::write(writer, reason)?;
+        }
+        Ok(facts) => {
+            let shared = match encoding {
+                Encoding::Wire(names) => {
+                    if facts.name.is_empty()
+                        || facts
+                            .custody
+                            .package_identity()
+                            .is_some_and(|owner| header.package != Some(owner))
+                    {
+                        return Err(CodecError::MalformedStructuralFoundation(
+                            "invalid evaluation name or package custody",
+                        ));
+                    }
+                    header
+                        .callable
+                        .as_ref()
+                        .is_ok_and(|index| names.text(*index) == Some(facts.name.as_ref()))
+                }
+                Encoding::Digest(_) => false,
+            };
+            if shared {
+                writer.u8(2);
+            } else {
+                writer.u8(1);
+                Text::write(writer, &facts.name)?;
+            }
+            match encoding {
+                Encoding::Wire(_) => Custody::write_tag(writer, &facts.custody)?,
+                Encoding::Digest(_) => Custody::write(writer, &facts.custody)?,
+            }
+            EvalEffects::write(writer, &facts.effects)?;
+            Flag::write(writer, &facts.local_terminates)?;
+            Flag::write(writer, &facts.entry_requires)?;
+            Optional::<Text>::write(writer, &facts.linear_carrier)?;
+            Optional::<Text>::write(writer, &facts.invocation_refusal)?;
+            ResultField::<List<AuthorityRequest>, Text>::write(writer, &facts.selections)?;
+        }
+    }
+    ResultField::<List<SyncTarget>, Text>::write(writer, &header.synchronous_invocations)
+}
+
+fn read_header(
+    reader: &mut Reader<'_>,
+    identities: &terminal_psi::TerminalIdentityTable,
+    account: &mut crate::LoadAccount,
+) -> Result<ProofCallableHeader, CodecError> {
+    let declaration = DeclId::read(reader)?;
+    let callable = ResultField::<Index, Text>::read(reader)?;
+    let package = ProviderPackage::read(reader)?;
+    let product_eligible = Flag::read(reader)?;
+    let supplies_checked_body = Flag::read(reader)?;
+    let type_parameter_count = UsizeCount::read(reader)?;
+    let tag = reader.u8()?;
+    let compiler_evaluation = if tag == 0 {
+        Err(Text::read(reader)?)
+    } else {
+        let coordinate = callable
+            .as_ref()
+            .ok()
+            .and_then(|index| identities.text(*index));
+        let name: std::sync::Arc<str> = match tag {
+            1 => {
+                let text: std::sync::Arc<str> = Text::read(reader)?;
+                if text.is_empty() || Some(text.as_ref()) == coordinate {
+                    return Err(CodecError::NonCanonicalEncoding);
+                }
+                text
+            }
+            2 => {
+                let name = coordinate.filter(|name| !name.is_empty()).ok_or(
+                    CodecError::MalformedStructuralFoundation(
+                        "shared evaluation name needs a resolved callable",
+                    ),
+                )?;
+                account.charge_bytes("restore proof callable name", name.len())?;
+                name.into()
+            }
+            _ => return Err(CodecError::InvalidTag("evaluation name", tag)),
+        };
+        Ok(CompilerEvaluationDeclaration {
+            name,
+            custody: Custody::read_tag(reader.u8()?, || Ok(package))?,
+            effects: EvalEffects::read(reader)?,
+            local_terminates: Flag::read(reader)?,
+            entry_requires: Flag::read(reader)?,
+            linear_carrier: Optional::<Text>::read(reader)?,
+            invocation_refusal: Optional::<Text>::read(reader)?,
+            selections: ResultField::<List<AuthorityRequest>, Text>::read(reader)?,
+        })
+    };
+    Ok(ProofCallableHeader {
+        declaration,
+        callable,
+        package,
+        product_eligible,
+        supplies_checked_body,
+        type_parameter_count,
+        compiler_evaluation,
+        synchronous_invocations: ResultField::<List<SyncTarget>, Text>::read(reader)?,
+    })
 }
 
 fn references(
@@ -139,17 +244,15 @@ fn read_references(
 
 #[cfg(test)]
 pub(crate) fn encode(writer: &mut Writer, scope: &ProofApplicationScope) -> Result<(), CodecError> {
-    encode_with_names(writer, scope, None)
+    encode_with_names(writer, scope, Encoding::Wire(&Default::default()))
 }
 
 pub(crate) fn encode_with_names(
     writer: &mut Writer,
     scope: &ProofApplicationScope,
-    local_names: Option<&[bool]>,
+    encoding: Encoding<'_>,
 ) -> Result<(), CodecError> {
-    let local = |name: terminal_psi::TerminalIdentityIndex| {
-        local_names.and_then(|names| names.get(name.0 as usize)) == Some(&true)
-    };
+    let local = |name: terminal_psi::TerminalIdentityIndex| matches!(&encoding, Encoding::Digest(names) if names.get(name.0 as usize)==Some(&true));
     writer.len("proof scope declarations", scope.declarations.len())?;
     for (_, declaration) in scope.declarations.iter() {
         match declaration {
@@ -207,9 +310,9 @@ pub(crate) fn encode_with_names(
                         );
                 }
             }
-            CallableHeader::write(writer, &projected)?;
+            write_header(writer, &projected, &encoding)?;
         } else {
-            CallableHeader::write(writer, header)?;
+            write_header(writer, header, &encoding)?;
         }
     }
     writer.len("proof scope callables", scope.callables.len())?;
@@ -361,7 +464,11 @@ fn read_bindings(
     Ok(graph.bindings.insert_many(roots))
 }
 
-pub(crate) fn decode(reader: &mut Reader<'_>) -> Result<ProofApplicationScope, CodecError> {
+pub(crate) fn decode(
+    reader: &mut Reader<'_>,
+    identities: &terminal_psi::TerminalIdentityTable,
+    account: &mut crate::LoadAccount,
+) -> Result<ProofApplicationScope, CodecError> {
     let mut result = ProofApplicationScope::default();
     for _ in 0..bounded_count(reader, 5)? {
         let declaration = match reader.u8()? {
@@ -378,7 +485,7 @@ pub(crate) fn decode(reader: &mut Reader<'_>) -> Result<ProofApplicationScope, C
     for _ in 0..bounded_count(reader, 16)? {
         result
             .callable_headers
-            .insert(CallableHeader::read(reader)?);
+            .insert(read_header(reader, identities, account)?);
     }
     for _ in 0..bounded_count(reader, 13)? {
         result.callables.insert(ProofCallableAssociation::Callable {
@@ -474,6 +581,88 @@ mod tests {
     use semantic_vocabulary::{BoundaryMachineId, MachineId, PackageKeyIdentity};
 
     use super::*;
+
+    fn evaluation_header() -> ProofCallableHeader {
+        let owner = PackageKeyIdentity::from_digest([73; 32]).unwrap();
+        ProofCallableHeader {
+            declaration: ProofDeclarationId(1),
+            callable: Ok(TerminalIdentityIndex(1)),
+            package: Some(owner),
+            product_eligible: true,
+            supplies_checked_body: true,
+            type_parameter_count: 0,
+            compiler_evaluation: Ok(CompilerEvaluationDeclaration {
+                name: "test::identity1".into(),
+                custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody::Package(
+                    owner,
+                ),
+                effects: CompilerEvaluationEffects {
+                    services: Vec::new(),
+                    may_suspend: false,
+                    may_block: false,
+                },
+                local_terminates: true,
+                entry_requires: false,
+                linear_carrier: None,
+                invocation_refusal: None,
+                selections: Ok(Vec::new()),
+            }),
+            synchronous_invocations: Ok(Vec::new()),
+        }
+    }
+
+    #[test]
+    fn evaluation_shares_only_the_exact_coordinate_and_package() {
+        let names = crate::semantic_module::entry_tests::identity_table(1);
+        for (name, copies) in [("test::identity1", 0), ("board.omg::test::identity1", 1)] {
+            let mut header = evaluation_header();
+            header.compiler_evaluation.as_mut().unwrap().name = name.into();
+            let mut writer = Writer::default();
+            write_header(&mut writer, &header, &Encoding::Wire(&names)).unwrap();
+            let bytes = writer.finish();
+            assert_eq!(
+                bytes
+                    .windows(name.len())
+                    .filter(|window| *window == name.as_bytes())
+                    .count(),
+                copies
+            );
+            assert_eq!(
+                bytes
+                    .windows(32)
+                    .filter(|window| *window == [73; 32])
+                    .count(),
+                1
+            );
+            let mut account = crate::LoadAccount::open(Default::default(), bytes.len()).unwrap();
+            let mut reader = Reader::new(&bytes);
+            assert_eq!(
+                read_header(&mut reader, &names, &mut account).unwrap(),
+                header
+            );
+            assert_eq!(reader.remaining(), 0);
+            if copies == 0 {
+                assert!(
+                    read_header(&mut Reader::new(&bytes), &Default::default(), &mut account)
+                        .is_err()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn mismatched_evaluation_custody_cannot_be_normalized_away() {
+        let mut header = evaluation_header();
+        header.package = PackageKeyIdentity::from_digest([74; 32]);
+        assert!(
+            write_header(
+                &mut Writer::default(),
+                &header,
+                &Encoding::Wire(&Default::default())
+            )
+            .is_err()
+        );
+    }
 
     fn scope() -> ProofApplicationScope {
         let mut scope = ProofApplicationScope::default();
@@ -576,7 +765,8 @@ mod tests {
         encode(&mut writer, &scope).unwrap();
         let bytes = writer.finish();
         let mut reader = Reader::new(&bytes);
-        let decoded = decode(&mut reader).unwrap();
+        let mut account = crate::LoadAccount::open(Default::default(), bytes.len()).unwrap();
+        let decoded = decode(&mut reader, &Default::default(), &mut account).unwrap();
         assert_eq!(decoded.declarations, scope.declarations);
         assert_eq!(decoded.callables, scope.callables);
         assert_eq!(reader.remaining(), 0);
@@ -595,7 +785,14 @@ mod tests {
         let mut writer = Writer::default();
         encode(&mut writer, &decoded).unwrap();
         assert_eq!(writer.finish(), bytes);
-        assert!(decode(&mut Reader::new(&bytes[..bytes.len() - 1])).is_err());
+        assert!(
+            decode(
+                &mut Reader::new(&bytes[..bytes.len() - 1]),
+                &Default::default(),
+                &mut account
+            )
+            .is_err()
+        );
     }
 
     #[test]
