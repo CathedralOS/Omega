@@ -3,6 +3,7 @@
 
 use {backend_target}/target_profile.omg as target_profile_mod;
 use correspondence_and_exclusions.omg as exclusions_mod;
+use authority_review.omg as review;
 use component_and_bindings.omg as bindings_mod;
 
 public const ADMIT_OK: u8 = 0u8;
@@ -29,7 +30,15 @@ public data AdmittedNativeCallableAuthority [copy] {
 public data ProviderAdmissionRequest [copy] {
     target_profile: u8;
     callable_authority: AdmittedNativeCallableAuthority;
-    required_binding_count: u64;
+    subject_digest_lo: u64;
+    subject_digest_hi: u64;
+    entry_machine_id: u64;
+    selected_closure: u64;
+    reviewed_closure: u64;
+    coverage: |exclusions_mod|::ClosureCoverage;
+    leaf_count: u64;
+    permission_policy: bool8;
+    review_target: u8;
 }
 
 public data ProviderAdmissionOutcome [copy] {
@@ -49,6 +58,8 @@ public machine is_admissible_target_profile(
 
 public machine admit_native_providers(
     request: ProviderAdmissionRequest,
+    leaves: @[|review|::AuthorityLeaf],
+    required: @[|bindings_mod|::BoundaryContract],
     bindings: @[|bindings_mod|::NativeBindingRecord],
     exclusions: @[|exclusions_mod|::BehaviorExclusionEntry],
     demanded_crashes: @[u64],
@@ -57,69 +68,107 @@ public machine admit_native_providers(
 ) -> ProviderAdmissionOutcome {
     let subject_valid: bool8 = (request.callable_authority.subject_digest_lo != 0u64 || request.callable_authority.subject_digest_hi != 0u64)
         && request.callable_authority.entry_machine_id != 0u64;
-    let outcome: ProviderAdmissionOutcome = match {
-        !subject_valid ->
-            ProviderAdmissionOutcome {
-                admitted: false,
-                status: ADMIT_ERR_INVALID_SUBJECT,
-                admitted_binding_count: 0u64,
-                admitted_exclusion_count: 0u64
-            },
-        !is_admissible_target_profile(request.target_profile) ->
-            ProviderAdmissionOutcome {
-                admitted: false,
-                status: ADMIT_ERR_UNSUPPORTED_TARGET,
-                admitted_binding_count: 0u64,
-                admitted_exclusion_count: 0u64
-            },
-        !request.callable_authority.authority_authorized ->
-            ProviderAdmissionOutcome {
-                admitted: false,
-                status: ADMIT_ERR_UNAUTHORIZED_CALLABLE,
-                admitted_binding_count: 0u64,
-                admitted_exclusion_count: 0u64
-            },
-        bindings.length < request.required_binding_count ->
-            ProviderAdmissionOutcome {
-                admitted: false,
-                status: ADMIT_ERR_MISSING_PROVIDER,
-                admitted_binding_count: 0u64,
-                admitted_exclusion_count: 0u64
-            },
+    let authority: AdmittedNativeCallableAuthority = request.callable_authority;
+    let subject_matches: bool8 = authority.subject_digest_lo == request.subject_digest_lo && authority.subject_digest_hi == request.subject_digest_hi
+        && authority.entry_machine_id == request.entry_machine_id;
+    let closure_matches: bool8 = request.selected_closure != 0u64 && request.reviewed_closure == request.selected_closure && request.review_target == request.target_profile
+        && request.leaf_count == leaves.length;
+    let status: u8 = match {
+        !subject_valid -> ADMIT_ERR_INVALID_SUBJECT,
+        !is_admissible_target_profile(request.target_profile) -> ADMIT_ERR_UNSUPPORTED_TARGET,
+        !authority.authority_authorized || !subject_matches || !closure_matches -> ADMIT_ERR_UNAUTHORIZED_CALLABLE,
+        bindings.length != required.length -> ADMIT_ERR_MISSING_PROVIDER,
+        !|review|::review_authority(leaves, request.permission_policy, request.coverage.unclassified_leaves) -> ADMIT_ERR_UNAUTHORIZED_CALLABLE,
         _ -> {
-            let bind_status: u8 = |bindings_mod|::retain_and_validate_native_bindings(bindings);
-            match bind_status != ADMIT_OK {
-                true -> ProviderAdmissionOutcome {
-                        admitted: false,
-                        status: bind_status,
-                        admitted_binding_count: 0u64,
-                        admitted_exclusion_count: 0u64
-                    },
-                false -> {
-                    let excl_status: u8 = |exclusions_mod|::check_behavior_exclusions_against_demand(
+            let binding_status: u8 = |bindings_mod|::retain_and_validate_native_bindings(request.target_profile, required, bindings);
+            match {
+                binding_status != ADMIT_OK -> binding_status,
+                !reviewed_bindings(bindings, leaves, 0u64) -> ADMIT_ERR_UNAUTHORIZED_CALLABLE,
+                !physical_policy_holds(exclusions, |review|::exercised_classes(leaves), exclusions.length) -> ADMIT_ERR_EXCLUSION_VIOLATION,
+                _ ->
+                    |exclusions_mod|::check_behavior_exclusions_against_demand(
                         exclusions,
+                        request.coverage,
                         demanded_crashes,
                         demanded_services,
                         demanded_authorities
-                    );
-                    match excl_status != ADMIT_OK {
-                        true -> ProviderAdmissionOutcome {
-                                admitted: false,
-                                status: excl_status,
-                                admitted_binding_count: 0u64,
-                                admitted_exclusion_count: 0u64
-                            },
-                        false ->
-                            ProviderAdmissionOutcome {
-                                admitted: true,
-                                status: ADMIT_OK,
-                                admitted_binding_count: bindings.length,
-                                admitted_exclusion_count: exclusions.length
-                            }
+                    )
+            }
+        }
+    };
+    let decision: ProviderAdmissionOutcome = match status == ADMIT_OK {
+        true ->
+            ProviderAdmissionOutcome {
+                admitted: true,
+                status: status,
+                admitted_binding_count: bindings.length,
+                admitted_exclusion_count: exclusions.length
+            },
+        false -> ProviderAdmissionOutcome {
+                admitted: false,
+                status: status,
+                admitted_binding_count: 0u64,
+                admitted_exclusion_count: 0u64
+            }
+    };
+    decision
+}
+
+machine reviewed_bindings(
+    bindings: @[|bindings_mod|::NativeBindingRecord],
+    leaves: @[|review|::AuthorityLeaf],
+    index: u64
+) -> bool8
+    requires index <= bindings.length
+    terminates by bindings.length - index
+{
+    let decision: bool8 = match index == bindings.length {
+        true -> true,
+        false -> {
+            let binding: |bindings_mod|::NativeBindingRecord = bindings[index];
+            match binding.authority_index >= leaves.length {
+                true -> false,
+                false -> {
+                    let leaf: |review|::AuthorityLeaf = leaves[binding.authority_index];
+                    match {
+                        leaf.subject != binding.retained.boundary_machine_id || leaf.requirement != binding.retained.requirement -> false,
+                        _ ->
+                            leaf.custody == |review|::NATIVE_BINDING && leaf.receipt == binding.receipt_digest_lo && leaf.receipt_hi == binding.receipt_digest_hi
                     }
                 }
             }
         }
     };
-    outcome
+    transition {
+        decision && index < bindings.length -> reviewed_bindings(bindings, leaves, index + 1u64),
+        _ -> decision
+    }
+}
+
+// Authority rows are the last section of the canonical policy. Check the
+// review itself even if the supplied demand projection omits a class.
+machine physical_policy_holds(
+    exclusions: @[|exclusions_mod|::BehaviorExclusionEntry],
+    exercised: u64,
+    end: u64
+) -> bool8
+    requires end <= exclusions.length
+    terminates by end
+{
+    let decision: bool8 = match end == 0u64 {
+        true -> true,
+        false -> {
+            let row: |exclusions_mod|::BehaviorExclusionEntry = exclusions[end - 1u64];
+            match {
+                row.kind == |exclusions_mod|::EXCLUSION_CRASH_CAUSE || row.kind == |exclusions_mod|::EXCLUSION_SERVICE -> true,
+                row.kind != |exclusions_mod|::EXCLUSION_AUTHORITY_CLASS || row.target_id >= 16u64 -> false,
+                _ -> (exercised & (1u64 << row.target_id)) == 0u64
+            }
+        }
+    };
+    transition {
+        decision && end > 0u64 && exclusions[end - 1u64].kind == |exclusions_mod|::EXCLUSION_AUTHORITY_CLASS ->
+            physical_policy_holds(exclusions, exercised, end - 1u64),
+        _ -> decision
+    }
 }

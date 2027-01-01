@@ -1,0 +1,171 @@
+// Receives operation identities classified by target capabilities. The
+// argument projection comes from the selected and original call sites.
+// All class masks use the canonical TerminalAuthorityClass positions.
+use {backend_target}/target_profile.omg as targets;
+
+public const DESCRIPTOR_FREE_POLL: u8 = 1u8;
+public const INTERNET_DATAGRAM: u8 = 2u8;
+public const SIGNED_32: u8 = 1u8;
+public const UNSIGNED_32: u8 = 2u8;
+public const UNSIGNED_64: u8 = 3u8;
+public const UNIT: u8 = 4u8;
+public const HOST_NETWORK_STACK: u64 = 16384u64;
+
+public data CheckedImport [copy] {
+    profile: u8;
+    operation: u8;
+    locator: u64;
+    reviewed_locator: u64;
+    normal_return: bool8;
+    plan: u64;
+    expected_plan: u64;
+    result_type: u8;
+    exercised: u64;
+}
+
+public data Argument [copy] {
+    original: u64;
+    selected: u64;
+    scalar_type: u8;
+    constant_type: u8;
+    value: u64;
+}
+
+machine original_argument(
+    argument: Argument
+) -> bool8 {
+    argument.original != 0u64 && argument.original == argument.selected
+}
+
+machine signed_constant(
+    argument: Argument
+) -> bool8 {
+    argument.scalar_type == SIGNED_32 && argument.constant_type == SIGNED_32
+}
+
+public machine validate_checked_import(
+    call: CheckedImport,
+    arguments: @[Argument]
+) -> bool8 {
+    let darwin: bool8 = call.profile == |targets|::PROFILE_MACOS_ARM64 || call.profile == |targets|::PROFILE_MACOS_X64;
+    let linux: bool8 = call.profile == |targets|::PROFILE_LINUX_ARM64 || call.profile == |targets|::PROFILE_LINUX_X64;
+    let decision: bool8 = match {
+        arguments.length != 3u64 || !call.normal_return || call.plan == 0u64 || call.plan != call.expected_plan -> false,
+        call.locator == 0u64 || call.locator != call.reviewed_locator -> false,
+        _ -> {
+            let first: Argument = arguments[0u64];
+            let second: Argument = arguments[1u64];
+            let third: Argument = arguments[2u64];
+            match {
+                !original_argument(first) || !original_argument(second) || !original_argument(third) -> false,
+                call.operation == DESCRIPTOR_FREE_POLL ->
+                    darwin && call.exercised == 0u64 && first.scalar_type == UNSIGNED_64 && (second.scalar_type == UNSIGNED_32 || second.scalar_type == UNSIGNED_64)
+                        && third.scalar_type == SIGNED_32 && (call.result_type == UNIT || call.result_type == SIGNED_32) && second.constant_type == second.scalar_type
+                        && second.value == 0u64,
+                call.operation == INTERNET_DATAGRAM ->
+                    (linux || darwin) && call.exercised == HOST_NETWORK_STACK && call.result_type == SIGNED_32 && signed_constant(first) && signed_constant(second)
+                        && signed_constant(third) && (first.value == 2u64 || (darwin && first.value == 30u64) || (linux && first.value == 10u64))
+                        && second.value == 2u64 && (third.value == 0u64 || third.value == 17u64),
+                _ -> false
+            }
+        }
+    };
+    decision
+}
+
+// One projection per successful acquisition. A row describes the handle
+// state along a path, with a rank decreasing until release. Joins must carry
+// the identical acquisition, and every exit must have consumed it exactly once.
+public const ACQUIRE: u8 = 1u8;
+public const PRESERVE: u8 = 2u8;
+public const RELEASE: u8 = 3u8;
+public const FINISH: u8 = 4u8;
+
+public data HandleStep [copy] {
+    kind: u8;
+    occurrence: u64;
+    mechanism: u64;
+    checked_contract: u64;
+    owner: u64;
+    live: bool8;
+    rank: u64;
+    edge_end: u64;
+    incoming: u64;
+}
+
+machine valid_edges(
+    steps: @[HandleStep],
+    edges: @[u64],
+    step: HandleStep,
+    index: u64,
+    live: bool8
+) -> bool8
+    requires index <= edges.length
+    terminates by edges.length - index
+{
+    let decision: bool8 = match {
+        index == step.edge_end -> true,
+        index == edges.length || edges[index] >= steps.length -> false,
+        _ -> {
+            let target: HandleStep = steps[edges[index]];
+            target.rank < step.rank && target.live == live && target.owner == step.owner
+        }
+    };
+    transition {
+        decision && index < edges.length && index < step.edge_end -> valid_edges(steps, edges, step, index + 1u64, live),
+        _ -> decision
+    }
+}
+
+machine check_steps(
+    steps: @[HandleStep],
+    edges: @[u64],
+    start: u64,
+    index: u64
+) -> bool8
+    requires index <= steps.length
+    requires start <= edges.length
+    terminates by steps.length - index
+{
+    mutable next_start: u64 = start;
+    let decision: bool8 = match index == steps.length {
+        true -> start == edges.length,
+        false -> {
+            let step: HandleStep = steps[index];
+            let kind_valid: bool8 = match {
+                step.kind == ACQUIRE -> index == 0u64 && !step.live && step.owner == step.occurrence,
+                step.kind == PRESERVE -> step.live,
+                step.kind == RELEASE -> step.live,
+                step.kind == FINISH -> !step.live,
+                _ -> false
+            };
+            match {
+                !kind_valid || step.occurrence == 0u64 || step.mechanism == 0u64 || step.checked_contract == 0u64 -> false,
+                index > 0u64 && (step.incoming >= start || edges[step.incoming] != index) -> false,
+                step.edge_end < start || step.edge_end > edges.length || (step.kind == FINISH) != (step.edge_end == start) -> false,
+                !valid_edges(steps, edges, step, start, step.kind != RELEASE) -> false,
+                _ -> {
+                    next_start = step.edge_end;
+                    true
+                }
+            }
+        }
+    };
+    let cursor: u64 = next_start;
+    transition {
+        decision && index < steps.length && cursor <= edges.length -> check_steps(steps, edges, cursor, index + 1u64),
+        cursor > edges.length -> false,
+        _ -> decision
+    }
+}
+
+public machine validate_bounded_release(
+    profile: u8,
+    steps: @[HandleStep],
+    edges: @[u64]
+) -> bool8 {
+    let hosted: bool8 = profile == |targets|::PROFILE_LINUX_ARM64 || profile == |targets|::PROFILE_LINUX_X64 || profile == |targets|::PROFILE_MACOS_ARM64
+        || profile == |targets|::PROFILE_MACOS_X64 || profile == |targets|::PROFILE_WINDOWS_ARM64 || profile == |targets|::PROFILE_WINDOWS_X64
+        || profile == |targets|::PROFILE_IOS_ARM64 || profile == |targets|::PROFILE_IOS_ARM64_SIMULATOR;
+    hosted && steps.length > 0u64 && steps[0u64].kind == ACQUIRE && check_steps(steps, edges, 0u64, 0u64)
+}

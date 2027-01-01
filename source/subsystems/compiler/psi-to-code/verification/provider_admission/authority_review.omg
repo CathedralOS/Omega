@@ -1,0 +1,123 @@
+// Leaf keys are interned canonical custody, subject, site and mechanism tuples.
+// Class bits are the closed physical-authority vocabulary, independent of the
+// receiving permission policy.
+public const SELECTED_BOUNDARY: u8 = 1u8;
+public const CHECKED_BOUNDARY: u8 = 2u8;
+public const CHECKED_PHYSICAL: u8 = 3u8;
+public const CHECKED_INTRINSIC: u8 = 4u8;
+public const CHECKED_TERMINATOR: u8 = 5u8;
+public const FOREIGN: u8 = 1u8;
+public const PHYSICAL: u8 = 2u8;
+public const INTRINSIC: u8 = 3u8;
+public const REQUIREMENT: u8 = 1u8;
+public const NATIVE_BINDING: u8 = 2u8;
+public const PROGRAM_ROOT: u8 = 3u8;
+
+public data AuthorityLeaf [copy] {
+    key: u64;
+    origin: u8;
+    custody: u8;
+    mechanism: u8;
+    subject: u64;
+    requirement: u64;
+    receipt: u64;
+    receipt_hi: u64;
+    context: u64;
+    checked_arguments: u64;
+    invoke_no_normal: bool8;
+    classified: bool8;
+    exercised: u64;
+    has_permissions: bool8;
+    permitted: u64;
+}
+
+machine valid_origin(
+    leaf: AuthorityLeaf
+) -> bool8 {
+    let decision: bool8 = match {
+        leaf.origin == SELECTED_BOUNDARY -> leaf.mechanism == FOREIGN || leaf.mechanism == INTRINSIC,
+        leaf.origin == CHECKED_BOUNDARY -> leaf.context != 0u64 && !leaf.invoke_no_normal && leaf.mechanism == FOREIGN && leaf.checked_arguments != 0u64,
+        leaf.origin == CHECKED_PHYSICAL -> leaf.mechanism == PHYSICAL,
+        leaf.origin == CHECKED_INTRINSIC || leaf.origin == CHECKED_TERMINATOR -> leaf.mechanism == INTRINSIC,
+        _ -> false
+    };
+    decision
+}
+
+machine valid_custody(
+    leaf: AuthorityLeaf
+) -> bool8 {
+    let decision: bool8 = match {
+        leaf.custody == PROGRAM_ROOT ->
+            leaf.origin >= CHECKED_PHYSICAL && leaf.origin <= CHECKED_TERMINATOR && !leaf.has_permissions && leaf.receipt == 0u64 && leaf.receipt_hi == 0u64
+                && leaf.requirement == 0u64,
+        leaf.custody == NATIVE_BINDING -> (leaf.receipt != 0u64 || leaf.receipt_hi != 0u64) && leaf.requirement != 0u64,
+        leaf.custody == REQUIREMENT -> leaf.requirement != 0u64 && leaf.receipt == 0u64 && leaf.receipt_hi == 0u64,
+        _ -> false
+    };
+    decision
+}
+
+machine review_step(
+    leaves: @[AuthorityLeaf],
+    permission_policy: bool8,
+    index: u64,
+    unclassified: u64
+) -> bool8
+    requires index <= leaves.length
+    terminates by leaves.length - index
+{
+    mutable next_unclassified: u64 = unclassified;
+    let decision: bool8 = match index == leaves.length {
+        true -> unclassified == 0u64,
+        false -> {
+            let leaf: AuthorityLeaf = leaves[index];
+            match {
+                leaf.exercised > 65535u64 || leaf.permitted > 65535u64 -> false,
+                leaf.key == 0u64 || leaf.subject == 0u64 || !valid_origin(leaf) || !valid_custody(leaf) -> false,
+                index > 0u64 && leaves[index - 1u64].key >= leaf.key -> false,
+                leaf.has_permissions != permission_policy -> false,
+                permission_policy && (!leaf.classified || (leaf.exercised & leaf.permitted) != leaf.exercised) -> false,
+                !permission_policy && leaf.permitted != 0u64 -> false,
+                leaf.classified -> true,
+                unclassified == 0u64 || leaf.exercised != 0u64 -> false,
+                _ -> {
+                    next_unclassified = unclassified - 1u64;
+                    true
+                }
+            }
+        }
+    };
+    transition {
+        decision && index < leaves.length -> review_step(leaves, permission_policy, index + 1u64, next_unclassified),
+        _ -> decision
+    }
+}
+
+public machine review_authority(
+    leaves: @[AuthorityLeaf],
+    permission_policy: bool8,
+    unclassified: u64
+) -> bool8 {
+    review_step(leaves, permission_policy, 0u64, unclassified)
+}
+
+public machine exercised_classes(
+    leaves: @[AuthorityLeaf]
+) -> u64 {
+    union_classes(leaves, 0u64, 0u64)
+}
+
+machine union_classes(
+    leaves: @[AuthorityLeaf],
+    index: u64,
+    mask: u64
+) -> u64
+    requires index <= leaves.length
+    terminates by leaves.length - index
+{
+    transition index == leaves.length {
+        true -> mask,
+        false -> union_classes(leaves, index + 1u64, mask | leaves[index].exercised)
+    }
+}

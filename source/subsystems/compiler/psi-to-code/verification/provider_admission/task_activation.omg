@@ -1,0 +1,150 @@
+// Canonical crossing -> live place -> claim ranges. Ends are exclusive.
+// The checked preparation and selected runtime use the same identity arena.
+use provider_admission.omg as root;
+
+public const CALLER: u8 = 1u8;
+public const TASK_RUNTIME: u8 = 2u8;
+public const FIXED: u8 = 1u8;
+public const SPLIT: u8 = 2u8;
+
+public data Activation [copy] {
+    origin: u8;
+    storage: u8;
+    target_profile: u8;
+    preparation: u64;
+    runtime_plan: u64;
+    root_frame: u64;
+    contract: u64;
+    entry: u64;
+    argument_layout: u64;
+    stack_bytes: u64;
+    alignment: u64;
+    may_suspend: bool8;
+}
+
+public data Crossing [copy] {
+    identity: u64;
+    live_end: u64;
+}
+
+public data LivePlace [copy] {
+    place: u64;
+    value_type: u64;
+    claim_end: u64;
+}
+
+machine check_claims(
+    claims: @[u64],
+    index: u64,
+    end: u64,
+    previous: u64
+) -> bool8
+    requires index <= end
+    requires end <= claims.length
+    terminates by end - index
+{
+    transition {
+        index == end -> true,
+        claims[index] <= previous -> false,
+        _ -> check_claims(claims, index + 1u64, end, claims[index])
+    }
+}
+
+machine check_places(
+    places: @[LivePlace],
+    claims: @[u64],
+    index: u64,
+    end: u64,
+    previous: u64
+) -> bool8
+    requires index <= end
+    requires end <= places.length
+    terminates by end - index
+{
+    mutable next_previous: u64 = previous;
+    let decision: bool8 = match index == end {
+        true -> true,
+        false -> {
+            let row: LivePlace = places[index];
+            let start: u64 = match index > 0u64 {
+                true -> places[index - 1u64].claim_end,
+                false -> 0u64
+            };
+            match {
+                row.place <= previous || row.value_type == 0u64 -> false,
+                start > row.claim_end || row.claim_end > claims.length -> false,
+                !check_claims(claims, start, row.claim_end, 0u64) -> false,
+                _ -> {
+                    next_previous = row.place;
+                    true
+                }
+            }
+        }
+    };
+    transition {
+        decision && index < end -> check_places(places, claims, index + 1u64, end, next_previous),
+        _ -> decision
+    }
+}
+
+machine check_crossings(
+    crossings: @[Crossing],
+    places: @[LivePlace],
+    claims: @[u64],
+    index: u64,
+    start: u64,
+    previous: u64
+) -> bool8
+    requires index <= crossings.length
+    terminates by crossings.length - index
+{
+    mutable next_start: u64 = start;
+    mutable next_previous: u64 = previous;
+    let decision: bool8 = match index == crossings.length {
+        true -> start == places.length,
+        false -> {
+            let row: Crossing = crossings[index];
+            match {
+                row.identity <= previous || start > row.live_end || row.live_end > places.length -> false,
+                !check_places(places, claims, start, row.live_end, 0u64) -> false,
+                _ -> {
+                    next_start = row.live_end;
+                    next_previous = row.identity;
+                    true
+                }
+            }
+        }
+    };
+    transition {
+        decision && index < crossings.length -> check_crossings(crossings, places, claims, index + 1u64, next_start, next_previous),
+        _ -> decision
+    }
+}
+
+public machine validate_task_activation(
+    demand: Activation,
+    selected: Activation,
+    crossings: @[Crossing],
+    places: @[LivePlace],
+    claims: @[u64]
+) -> bool8 {
+    let origin_valid: bool8 = match {
+        demand.origin == CALLER -> demand.preparation != 0u64 && demand.runtime_plan == 0u64 && (demand.storage == FIXED || demand.storage == SPLIT),
+        demand.origin == TASK_RUNTIME -> demand.runtime_plan != 0u64 && demand.preparation == 0u64 && demand.storage == FIXED,
+        _ -> false
+    };
+    let decision: bool8 = match {
+        !origin_valid || demand.origin != selected.origin || demand.storage != selected.storage -> false,
+        !|root|::is_admissible_target_profile(demand.target_profile) || demand.target_profile != selected.target_profile -> false,
+        demand.preparation != selected.preparation || demand.runtime_plan != selected.runtime_plan -> false,
+        demand.root_frame == 0u64 || demand.root_frame != selected.root_frame || demand.contract == 0u64 || demand.contract != selected.contract -> false,
+        demand.entry == 0u64 || demand.entry != selected.entry || demand.argument_layout == 0u64 || demand.argument_layout != selected.argument_layout -> false,
+        demand.stack_bytes != selected.stack_bytes || demand.alignment != selected.alignment -> false,
+        demand.alignment == 0u64 || (demand.alignment & (demand.alignment - 1u64)) != 0u64 -> false,
+        demand.may_suspend != selected.may_suspend || demand.may_suspend != (crossings.length != 0u64) -> false,
+        places.length == 0u64 && claims.length != 0u64 -> false,
+        places.length > 0u64 && places[places.length - 1u64].claim_end != claims.length -> false,
+        _ -> check_crossings(crossings, places, claims, 0u64, 0u64, 0u64)
+    };
+    decision
+}

@@ -1,0 +1,220 @@
+// Products are ordered by (receiver, boundary), edges by (product, caller).
+// Index zero is the root caller. Other callers are one-based product indices.
+// A strict rank increase on every edge and at least one incoming edge per
+// product prove reachability and acyclicity even for shared subgraphs.
+use correspondence_and_exclusions.omg as receipt;
+use provider_admission.omg as root;
+
+public const ROSTER_INVALID: u8 = 15u8;
+public const CALL_MISMATCH: u8 = 16u8;
+
+public data ComponentCall [copy] {
+    receiver: u64;
+    boundary: u64;
+    provider: u64;
+    candidate: u64;
+    locator: u64;
+    export_slot: u64;
+    application: u64;
+    entry_plan: u64;
+    provider_plan: u64;
+    stack_bytes: u64;
+    alignment: u64;
+    hosted_frames: u64;
+}
+
+public data RuntimeComponent [copy] {
+    call: ComponentCall;
+    rank: u64;
+    artifact: u64;
+    runtime_entry: u64;
+    target_profile: u8;
+    authority_subject: u64;
+    authority_entry: u64;
+    authority_target: u8;
+    measured_subject: u64;
+    measured_entry: u64;
+    measured_target: u8;
+    compiler_imports: u64;
+    reconstructed_application: u64;
+    image_slot: u64;
+}
+
+public data HostProvision [copy] {
+    product: u64;
+    caller: u64;
+    call: ComponentCall;
+}
+
+machine valid_product(
+    product: RuntimeComponent,
+    profile: u8
+) -> bool8 {
+    let selected: ComponentCall = product.call;
+    selected.provider != 0u64 && selected.provider == product.artifact && product.authority_subject == selected.provider && product.measured_subject == selected.provider
+        && selected.candidate != 0u64 && selected.candidate == product.runtime_entry && product.authority_entry == selected.candidate && product.measured_entry == selected.candidate
+        && product.target_profile == profile && product.authority_target == profile && product.measured_target == profile && product.compiler_imports == 0u64
+        && product.rank > 0u64 && selected.alignment > 0u64 && (selected.alignment & (selected.alignment - 1u64)) == 0u64 && selected.application != 0u64
+        && selected.application == product.reconstructed_application && selected.export_slot != 0u64 && selected.export_slot == product.image_slot
+        && selected.boundary != 0u64 && selected.locator != 0u64 && selected.entry_plan != 0u64 && selected.provider_plan != 0u64
+}
+
+machine same_call(
+    expected: ComponentCall,
+    supplied: ComponentCall
+) -> bool8 {
+    expected.receiver == supplied.receiver && expected.boundary == supplied.boundary && expected.provider == supplied.provider && expected.candidate == supplied.candidate
+        && expected.locator == supplied.locator && expected.export_slot == supplied.export_slot && expected.application == supplied.application
+        && expected.entry_plan == supplied.entry_plan && expected.provider_plan == supplied.provider_plan && expected.stack_bytes == supplied.stack_bytes
+        && expected.alignment == supplied.alignment && expected.hosted_frames == supplied.hosted_frames
+}
+
+machine products_ordered(
+    left: ComponentCall,
+    right: ComponentCall
+) -> bool8 {
+    left.receiver < right.receiver || (left.receiver == right.receiver && left.boundary < right.boundary)
+}
+
+machine verify_edges(
+    subject: u64,
+    profile: u8,
+    products: @[RuntimeComponent],
+    provisions: @[HostProvision],
+    index: u64,
+    consumed: u64
+) -> u8
+    requires index <= provisions.length
+    requires consumed <= products.length
+    terminates by provisions.length - index
+{
+    mutable next_consumed: u64 = consumed;
+    let decision: u8 = match index == provisions.length {
+        true ->
+            match consumed == products.length {
+                true -> |root|::ADMIT_OK,
+                false -> ROSTER_INVALID
+            },
+        false -> {
+            let edge: HostProvision = provisions[index];
+            match {
+                edge.product >= products.length || edge.caller > products.length -> ROSTER_INVALID,
+                edge.product > consumed || (edge.product < consumed && edge.product + 1u64 != consumed) -> ROSTER_INVALID,
+                index > 0u64 && edge.product < consumed && provisions[index - 1u64].caller >= edge.caller -> ROSTER_INVALID,
+                _ -> {
+                    let product: RuntimeComponent = products[edge.product];
+                    let receiver_ok: bool8 = match edge.caller == 0u64 {
+                        true -> product.call.receiver == subject,
+                        false -> products[edge.caller - 1u64].call.provider == product.call.receiver && products[edge.caller - 1u64].rank < product.rank
+                    };
+                    match {
+                        !receiver_ok -> ROSTER_INVALID,
+                        edge.product > 0u64 && !products_ordered(products[edge.product - 1u64].call, product.call) -> ROSTER_INVALID,
+                        !valid_product(product, profile) || !same_call(edge.call, product.call) -> CALL_MISMATCH,
+                        _ -> {
+                            next_consumed = edge.product + 1u64;
+                            0u8
+                        }
+                    }
+                }
+            }
+        }
+    };
+    let cursor: u64 = next_consumed;
+    transition {
+        decision == 0u8 && index < provisions.length && cursor <= products.length -> verify_edges(subject, profile, products, provisions, index + 1u64, cursor),
+        cursor > products.length -> ROSTER_INVALID,
+        _ -> decision
+    }
+}
+
+public machine validate_component_roster(
+    publication: |receipt|::RuntimePublicationReceipt,
+    profile: u8,
+    subject: u64,
+    products: @[RuntimeComponent],
+    provisions: @[HostProvision]
+) -> u8 {
+    let status: u8 = |receipt|::verify_runtime_publication(publication, profile);
+    let decision: u8 = match {
+        status != |root|::ADMIT_OK -> status,
+        subject == 0u64 || subject != publication.checked.subject -> |root|::ADMIT_ERR_INVALID_SUBJECT,
+        _ -> verify_edges(subject, profile, products, provisions, 0u64, 0u64)
+    };
+    decision
+}
+
+public const PROCESS_EXIT: u8 = 1u8;
+public const NATIVE_BINDING: u8 = 2u8;
+public const FOREIGN_IMPORT: u8 = 3u8;
+public const COMPONENT: u8 = 4u8;
+
+public data RuntimeRequirement [copy] {
+    boundary: u64;
+    requirement: u64;
+    contract: u64;
+    mechanism: u8;
+    target_profile: u8;
+    application: u64;
+    execution: u64;
+    adapter: u64;
+    borrowed_layouts: u64;
+}
+
+machine valid_requirement(
+    row: RuntimeRequirement,
+    profile: u8
+) -> bool8 {
+    let decision: bool8 = match {
+        row.boundary == 0u64 || row.requirement == 0u64 || row.contract == 0u64 || row.target_profile != profile -> false,
+        row.mechanism == PROCESS_EXIT -> row.execution != 0u64 && row.adapter == 0u64,
+        row.mechanism == NATIVE_BINDING || row.mechanism == COMPONENT -> row.application != 0u64 && row.execution != 0u64 && row.adapter == 0u64,
+        row.mechanism == FOREIGN_IMPORT -> row.application != 0u64 && row.execution != 0u64 && row.adapter != 0u64,
+        _ -> false
+    };
+    decision
+}
+
+machine verify_host_step(
+    profile: u8,
+    required: @[RuntimeRequirement],
+    retained: @[RuntimeRequirement],
+    index: u64
+) -> u8
+    requires index <= required.length
+    terminates by required.length - index
+{
+    let decision: u8 = match {
+        index == required.length -> |root|::ADMIT_OK,
+        index >= retained.length -> ROSTER_INVALID,
+        _ -> {
+            let expected: RuntimeRequirement = required[index];
+            let row: RuntimeRequirement = retained[index];
+            match {
+                !valid_requirement(row, profile) -> CALL_MISMATCH,
+                index > 0u64 && retained[index - 1u64].boundary >= row.boundary -> ROSTER_INVALID,
+                expected.boundary != row.boundary || expected.requirement != row.requirement || expected.contract != row.contract -> CALL_MISMATCH,
+                expected.mechanism != row.mechanism || expected.target_profile != profile || expected.application != row.application -> CALL_MISMATCH,
+                expected.execution == row.execution && expected.adapter == row.adapter && expected.borrowed_layouts == row.borrowed_layouts -> |root|::ADMIT_OK,
+                _ -> CALL_MISMATCH
+            }
+        }
+    };
+    transition {
+        decision == 0u8 && index < required.length -> verify_host_step(profile, required, retained, index + 1u64),
+        _ -> decision
+    }
+}
+
+public machine verify_host_provisions(
+    profile: u8,
+    required: @[RuntimeRequirement],
+    retained: @[RuntimeRequirement]
+) -> u8 {
+    let decision: u8 = match {
+        !|root|::is_admissible_target_profile(profile) -> |root|::ADMIT_ERR_UNSUPPORTED_TARGET,
+        required.length != retained.length -> ROSTER_INVALID,
+        _ -> verify_host_step(profile, required, retained, 0u64)
+    };
+    decision
+}

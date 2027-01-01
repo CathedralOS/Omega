@@ -1,0 +1,124 @@
+// Reachable unoptimized machine contexts in discovery order, with their
+// operations stored in CSR order. A non-root must name its incoming operation
+// in an earlier context. Other calls can point backwards (recursive bodies).
+// Each context includes its open callable arguments and selected provider.
+use correspondence_and_exclusions.omg as exclusions;
+
+public const CRASH_SITE: u8 = 1u8;
+public const CALL: u8 = 2u8;
+public const SERVICE: u8 = 3u8;
+public const COMPONENT_CALL: u8 = 4u8;
+public const CALLBACK: u8 = 5u8;
+
+public data MachineContext [copy] {
+    identity: u64;
+    unoptimized_body: u64;
+    incoming: u64;
+    operation_end: u64;
+}
+
+public data Operation [copy] {
+    kind: u8;
+    target_index: u64;
+    target_identity: u64;
+    service: u64;
+    selected_plan: u64;
+    realized_plan: u64;
+    component_policy: u64;
+}
+
+machine calls_machine(
+    kind: u8
+) -> bool8 {
+    kind == CALL || kind == CALLBACK
+}
+
+machine check_operations(
+    machines: @[MachineContext],
+    operations: @[Operation],
+    policy: @[|exclusions|::BehaviorExclusionEntry],
+    policy_identity: u64,
+    index: u64
+) -> bool8
+    requires index <= operations.length
+    terminates by operations.length - index
+{
+    let decision: bool8 = match index == operations.length {
+        true -> true,
+        false -> {
+            let row: Operation = operations[index];
+            let valid: bool8 = match {
+                row.kind == CRASH_SITE ->
+                    |exclusions|::valid_target(|exclusions|::EXCLUSION_CRASH_CAUSE, row.target_identity) && !|exclusions|::excludes_crash_cause(
+                        policy,
+                        row.target_identity
+                    ),
+                calls_machine(row.kind) -> row.target_index < machines.length && machines[row.target_index].identity == row.target_identity,
+                row.kind == SERVICE || row.kind == COMPONENT_CALL ->
+                    row.service != 0u64 && !|exclusions|::excludes_service(policy, row.service) && row.selected_plan != 0u64 && row.realized_plan == row.selected_plan
+                        && (row.kind != COMPONENT_CALL || row.component_policy == policy_identity),
+                _ -> false
+            };
+            match valid {
+                true -> true,
+                false -> false
+            }
+        }
+    };
+    transition {
+        decision && index < operations.length -> check_operations(machines, operations, policy, policy_identity, index + 1u64),
+        _ -> decision
+    }
+}
+
+machine check_contexts(
+    entries: @[u64],
+    machines: @[MachineContext],
+    operations: @[Operation],
+    index: u64,
+    start: u64
+) -> bool8
+    requires index <= machines.length
+    terminates by machines.length - index
+{
+    mutable next_start: u64 = start;
+    let decision: bool8 = match index == machines.length {
+        true -> start == operations.length,
+        false -> {
+            let row: MachineContext = machines[index];
+            let reachable: bool8 = match {
+                index < entries.length -> entries[index] == row.identity,
+                row.incoming >= start || row.incoming >= operations.length -> false,
+                _ -> calls_machine(operations[row.incoming].kind) && operations[row.incoming].target_index == index
+            };
+            match {
+                !reachable || row.identity == 0u64 || row.unoptimized_body == 0u64 -> false,
+                row.operation_end < start || row.operation_end > operations.length -> false,
+                _ -> {
+                    next_start = row.operation_end;
+                    true
+                }
+            }
+        }
+    };
+    transition {
+        decision && index < machines.length -> check_contexts(entries, machines, operations, index + 1u64, next_start),
+        _ -> decision
+    }
+}
+
+public machine verify_semantic_scope(
+    entries: @[u64],
+    machines: @[MachineContext],
+    operations: @[Operation],
+    policy: @[|exclusions|::BehaviorExclusionEntry],
+    policy_identity: u64
+) -> bool8 {
+    let decision: bool8 = match {
+        policy_identity == 0u64 || !|exclusions|::exclusions_are_strictly_sorted(policy) -> false,
+        entries.length == 0u64 || entries.length > machines.length -> false,
+        !check_contexts(entries, machines, operations, 0u64, 0u64) -> false,
+        _ -> check_operations(machines, operations, policy, policy_identity, 0u64)
+    };
+    decision
+}

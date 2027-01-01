@@ -1,7 +1,16 @@
 // Positive and fail-closed negative twin tests for `verification/provider_admission` (Matrix B.13).
 
 use {backend_target}/target_profile.omg as target_profile_mod;
+use behavior_closure.omg as behavior;
+use arrival.omg;
+use authority_review.omg as review;
+use component_description.omg as component;
+use runtime_publication.omg as runtime;
+use task_activation.omg as task;
+use provider_grants.omg as grants;
+use host_authority.omg as host_policy;
 use provider_admission.omg as pa;
+use installation_reach.omg as reach;
 use installation_admission.omg as ia;
 use correspondence_and_exclusions.omg as ce;
 use component_and_bindings.omg as cb;
@@ -29,27 +38,70 @@ public machine test_provider_admission_and_authority_twins()
     satisfies ProviderAdmissionTests::run
     crashes? Trap
 {
+    let leaves: [|review|::AuthorityLeaf; 1] = [checked_leaf()];
     let auth: |pa|::AdmittedNativeCallableAuthority = |pa|::AdmittedNativeCallableAuthority {
         subject_digest_lo: 111u64,
         subject_digest_hi: 222u64,
         entry_machine_id: 1u64,
         authority_authorized: true
     };
-    let bindings: [|cb|::NativeBindingRecord; 1] = [|cb|::NativeBindingRecord { binding_id: 1u64, boundary_machine_id: 5u64, supplier_kind: |cb|::SUPPLIER_DIRECT_MACHINE, caller_stack_bytes: 128u64, stack_limit_bytes: 512u64, receipt_digest_lo: 77u64, receipt_digest_hi: 88u64, expected_digest_lo: 77u64, expected_digest_hi: 88u64, realized: true }];
+    let contract: |cb|::BoundaryContract = |cb|::BoundaryContract {
+        boundary_machine_id: 5u64,
+        requirement: 11u64,
+        service_schema: 12u64,
+        method: 13u64,
+        calling_application: 14u64,
+        layout: 15u64,
+        parameter_telescope: 21u64,
+        result_type: 22u64,
+        completion_contract: 23u64,
+        specialization: 0u64,
+        template: 0u64,
+        callback_binders: 1u64,
+        table_issuer: 0u64,
+        field_offset: 0u64,
+        dispatch_only: false,
+        erased_result: false,
+        external_completion: false,
+        result_proved_empty: false,
+        plan_report: 24u64,
+        stack_alignment: 16u64,
+        provider_plan: 16u64,
+        producer_package: 17u64,
+        producer_callable: 18u64,
+        build_occurrence: 19u64,
+        locator: 20u64,
+        target_profile: |target_profile_mod|::PROFILE_LINUX_X64,
+        supplier_kind: |cb|::SUPPLIER_DIRECT_MACHINE,
+        requires_non_observation: false,
+        qualified_result: false
+    };
+    let required: [|cb|::BoundaryContract; 1] = [contract];
+    mutable bindings: [|cb|::NativeBindingRecord; 1] = [|cb|::NativeBindingRecord { binding_id: 1u64, authority_index: 0u64, retained: contract, caller_stack_bytes: 128u64, stack_limit_bytes: 512u64, receipt_digest_lo: 77u64, receipt_digest_hi: 88u64, expected_digest_lo: 77u64, expected_digest_hi: 88u64, realized: true, closed_binders: 1u64, materializations: 1u64, recomputed_calling_application: 14u64 }];
     let exclusions: [|ce|::BehaviorExclusionEntry; 2] = [
-        |ce|::BehaviorExclusionEntry { kind: |ce|::EXCLUSION_CRASH_CAUSE, target_id: 9u64 },
+        |ce|::BehaviorExclusionEntry { kind: |ce|::EXCLUSION_CRASH_CAUSE, target_id: 1u64 },
         |ce|::BehaviorExclusionEntry { kind: |ce|::EXCLUSION_SERVICE, target_id: 42u64 }
     ];
-    let ok_crashes: [u64; 1] = [3u64];
+    let ok_crashes: [u64; 1] = [2u64];
     let ok_services: [u64; 1] = [10u64];
     let ok_auths: [u64; 1] = [1u64];
     let req: |pa|::ProviderAdmissionRequest = |pa|::ProviderAdmissionRequest {
         target_profile: |target_profile_mod|::PROFILE_LINUX_X64,
         callable_authority: auth,
-        required_binding_count: 1u64
+        subject_digest_lo: 111u64,
+        subject_digest_hi: 222u64,
+        entry_machine_id: 1u64,
+        selected_closure: 7u64,
+        reviewed_closure: 7u64,
+        coverage: complete_coverage(),
+        leaf_count: 1u64,
+        permission_policy: true,
+        review_target: |target_profile_mod|::PROFILE_LINUX_X64
     };
     let admitted: |pa|::ProviderAdmissionOutcome = |pa|::admit_native_providers(
         req,
+        @leaves[..],
+        @required[..],
         @bindings[..],
         @exclusions[..],
         @ok_crashes[..],
@@ -58,6 +110,97 @@ public machine test_provider_admission_and_authority_twins()
     );
     require_ok(admitted.admitted && admitted.status == |pa|::ADMIT_OK && admitted.admitted_binding_count == 1u64);
 
+    let original: |cb|::NativeBindingRecord = bindings[0u64];
+    bindings[0u64].retained.requirement = 99u64;
+    require_ok(|cb|::retain_and_validate_native_bindings(req.target_profile, @required[..], @bindings[..]) == |cb|::STATUS_BOUNDARY_MISMATCH);
+    bindings[0u64] = original;
+    bindings[0u64].retained.service_schema = 99u64;
+    require_ok(|cb|::retain_and_validate_native_bindings(req.target_profile, @required[..], @bindings[..]) == |cb|::STATUS_BOUNDARY_MISMATCH);
+    bindings[0u64] = original;
+    bindings[0u64].retained.method = 99u64;
+    require_ok(|cb|::retain_and_validate_native_bindings(req.target_profile, @required[..], @bindings[..]) == |cb|::STATUS_BOUNDARY_MISMATCH);
+    bindings[0u64] = original;
+    bindings[0u64].retained.calling_application = 99u64;
+    require_ok(|cb|::retain_and_validate_native_bindings(req.target_profile, @required[..], @bindings[..]) == |cb|::STATUS_BOUNDARY_MISMATCH);
+    bindings[0u64] = original;
+    bindings[0u64].retained.layout = 99u64;
+    require_ok(|cb|::retain_and_validate_native_bindings(req.target_profile, @required[..], @bindings[..]) == |cb|::STATUS_BOUNDARY_MISMATCH);
+    bindings[0u64] = original;
+    bindings[0u64].retained.provider_plan = 99u64;
+    require_ok(|cb|::retain_and_validate_native_bindings(req.target_profile, @required[..], @bindings[..]) == |cb|::STATUS_BOUNDARY_MISMATCH);
+    bindings[0u64] = original;
+    bindings[0u64].retained.producer_package = 99u64;
+    require_ok(|cb|::retain_and_validate_native_bindings(req.target_profile, @required[..], @bindings[..]) == |cb|::STATUS_BOUNDARY_MISMATCH);
+    bindings[0u64] = original;
+    bindings[0u64].retained.producer_callable = 99u64;
+    require_ok(|cb|::retain_and_validate_native_bindings(req.target_profile, @required[..], @bindings[..]) == |cb|::STATUS_BOUNDARY_MISMATCH);
+    bindings[0u64] = original;
+    bindings[0u64].retained.build_occurrence = 99u64;
+    require_ok(|cb|::retain_and_validate_native_bindings(req.target_profile, @required[..], @bindings[..]) == |cb|::STATUS_BOUNDARY_MISMATCH);
+    bindings[0u64] = original;
+    bindings[0u64].retained.locator = 99u64;
+    require_ok(|cb|::retain_and_validate_native_bindings(req.target_profile, @required[..], @bindings[..]) == |cb|::STATUS_BOUNDARY_MISMATCH);
+    bindings[0u64] = original;
+    bindings[0u64].caller_stack_bytes = 513u64;
+    require_ok(|cb|::retain_and_validate_native_bindings(req.target_profile, @required[..], @bindings[..]) == |pa|::ADMIT_ERR_STACK_OVERFLOW);
+    bindings[0u64] = original;
+    bindings[0u64].receipt_digest_hi = 89u64;
+    require_ok(|cb|::retain_and_validate_native_bindings(req.target_profile, @required[..], @bindings[..]) == |pa|::ADMIT_ERR_DIGEST_MISMATCH);
+    bindings[0u64] = original;
+    mutable stale: |pa|::ProviderAdmissionRequest = req;
+    stale.reviewed_closure = 8u64;
+    let refused: |pa|::ProviderAdmissionOutcome = |pa|::admit_native_providers(
+        stale,
+        @leaves[..],
+        @required[..],
+        @bindings[..],
+        @exclusions[..],
+        @ok_crashes[..],
+        @ok_services[..],
+        @ok_auths[..]
+    );
+    require_ok(!refused.admitted && refused.status == |pa|::ADMIT_ERR_UNAUTHORIZED_CALLABLE && refused.admitted_binding_count == 0u64);
+    let missing: |pa|::ProviderAdmissionOutcome = |pa|::admit_native_providers(
+        req,
+        @leaves[..],
+        @required[..],
+        @bindings[..0u64],
+        @exclusions[..],
+        @ok_crashes[..],
+        @ok_services[..],
+        @ok_auths[..]
+    );
+    require_ok(!missing.admitted && missing.status == |pa|::ADMIT_ERR_MISSING_PROVIDER);
+    let unrelated: |review|::AuthorityLeaf = checked_leaf();
+    mutable wrong_receipt: [|review|::AuthorityLeaf; 1] = [unrelated];
+    wrong_receipt[0u64].receipt_hi = 99u64;
+    let mismatched: |pa|::ProviderAdmissionOutcome = |pa|::admit_native_providers(
+        req,
+        @wrong_receipt[..],
+        @required[..],
+        @bindings[..],
+        @exclusions[..],
+        @ok_crashes[..],
+        @ok_services[..],
+        @ok_auths[..]
+    );
+    require_ok(!mismatched.admitted && mismatched.status == |pa|::ADMIT_ERR_UNAUTHORIZED_CALLABLE);
+    let physical: [|ce|::BehaviorExclusionEntry; 1] = [|ce|::BehaviorExclusionEntry { kind: |ce|::EXCLUSION_AUTHORITY_CLASS, target_id: 0u64 }];
+    let hidden: |pa|::ProviderAdmissionOutcome = |pa|::admit_native_providers(
+        req,
+        @leaves[..],
+        @required[..],
+        @bindings[..],
+        @physical[..],
+        @ok_crashes[..],
+        @ok_services[..],
+        @ok_auths[..]
+    );
+    require_ok(!hidden.admitted && hidden.status == |pa|::ADMIT_ERR_EXCLUSION_VIOLATION);
+    require_ok(!|ce|::valid_target(|ce|::EXCLUSION_AUTHORITY_CLASS, 16u64));
+    require_ok(!|ce|::valid_target(|ce|::EXCLUSION_CRASH_CAUSE, 3u64));
+    require_ok(!|ce|::valid_target(255u8, 1u64));
+    check_binding_provenance(original);
     // Negative twin 1: unauthorized callable authority fails closed.
     let bad_req: |pa|::ProviderAdmissionRequest = |pa|::ProviderAdmissionRequest {
         target_profile: |target_profile_mod|::PROFILE_LINUX_X64,
@@ -67,10 +210,20 @@ public machine test_provider_admission_and_authority_twins()
             entry_machine_id: 1u64,
             authority_authorized: false
         },
-        required_binding_count: 1u64
+        subject_digest_lo: 111u64,
+        subject_digest_hi: 222u64,
+        entry_machine_id: 1u64,
+        selected_closure: 7u64,
+        reviewed_closure: 7u64,
+        coverage: complete_coverage(),
+        leaf_count: 1u64,
+        permission_policy: true,
+        review_target: |target_profile_mod|::PROFILE_LINUX_X64
     };
     let refused_auth: |pa|::ProviderAdmissionOutcome = |pa|::admit_native_providers(
         bad_req,
+        @leaves[..],
+        @required[..],
         @bindings[..],
         @exclusions[..],
         @ok_crashes[..],
@@ -83,6 +236,8 @@ public machine test_provider_admission_and_authority_twins()
     let bad_services: [u64; 1] = [42u64];
     let refused_excl: |pa|::ProviderAdmissionOutcome = |pa|::admit_native_providers(
         req,
+        @leaves[..],
+        @required[..],
         @bindings[..],
         @exclusions[..],
         @ok_crashes[..],
@@ -96,8 +251,35 @@ public machine test_installation_guard_admission_twins()
     satisfies ProviderAdmissionTests::run
     crashes? Trap
 {
-    let ok_guard: |ia|::InstallationGuardOutcome = |ia|::admit_planned_guards(|ia|::InstallationGuardInput {
+    let first: |ia|::HandlerPlacement = |ia|::HandlerPlacement {
+        machine_id: 1u64,
+        operation_id: 2u64,
+        placement_index: 0u64,
+        entry: 4u64,
+        entry_plan: 5u64
+    };
+    mutable second: |ia|::HandlerPlacement = first;
+    second.placement_index = 1u64;
+    let active: [|ia|::HandlerPlacement; 2] = [first, second];
+    let row: |ia|::HandlerMeasurement = |ia|::HandlerMeasurement {
+        placement: first,
+        subject: 7u64,
         target_profile: |target_profile_mod|::PROFILE_LINUX_ARM64,
+        body_bytes: 480u64,
+        bridge_bytes: 24u64,
+        call_stack_bias: 8u64,
+        alignment: 16u64,
+        arrival_domain_bytes: 512u64,
+        backing_bytes: 512u64
+    };
+    mutable measured: [|ia|::HandlerMeasurement; 2] = [row, row];
+    measured[1u64].placement = second;
+    mutable guard: |ia|::InstallationGuardInput = |ia|::InstallationGuardInput {
+        target_profile: |target_profile_mod|::PROFILE_LINUX_ARM64,
+        subject: 7u64,
+        interrupt_subject: 7u64,
+        callback_subject: 7u64,
+        restores_vector_registers: true,
         handler_count: 2u64,
         max_handler_stack_bytes: 512u64,
         available_ram_bytes: 4096u64,
@@ -106,21 +288,64 @@ public machine test_installation_guard_admission_twins()
         permits_vector_registers: true,
         uses_vector_registers: true,
         arrival_verified: true
-    });
+    };
+    let ok_guard: |ia|::InstallationGuardOutcome = |ia|::admit_planned_guards(guard, @active[..], @measured[..]);
     require_ok(ok_guard.admitted && ok_guard.status == |pa|::ADMIT_OK && ok_guard.permits_opportunistic_vector_registers);
 
+    let original: |ia|::HandlerMeasurement = measured[1u64];
+    measured[1u64].alignment = 0u64;
+    require_ok(|ia|::admit_planned_guards(guard, @active[..], @measured[..]).status == |pa|::ADMIT_ERR_GUARD_FAILED);
+    measured[1u64] = original;
+    measured[1u64].alignment = 3u64;
+    require_ok(|ia|::admit_planned_guards(guard, @active[..], @measured[..]).status == |pa|::ADMIT_ERR_GUARD_FAILED);
+    measured[1u64] = original;
+    measured[1u64].placement.placement_index = 0u64;
+    require_ok(|ia|::admit_planned_guards(guard, @active[..], @measured[..]).status == |pa|::ADMIT_ERR_GUARD_FAILED);
+    measured[1u64] = original;
+    measured[1u64].placement.entry_plan = 7u64;
+    require_ok(|ia|::admit_planned_guards(guard, @active[..], @measured[..]).status == |pa|::ADMIT_ERR_GUARD_FAILED);
+    measured[1u64] = original;
+    measured[1u64].subject = 1u64;
+    require_ok(|ia|::admit_planned_guards(guard, @active[..], @measured[..]).status == |pa|::ADMIT_ERR_GUARD_FAILED);
+    measured[1u64] = original;
+    measured[1u64].body_bytes = 18446744073709551615u64;
+    require_ok(|ia|::admit_planned_guards(guard, @active[..], @measured[..]).status == |pa|::ADMIT_ERR_STACK_OVERFLOW);
+    measured[1u64] = original;
+    measured[1u64].arrival_domain_bytes = 513u64;
+    require_ok(|ia|::admit_planned_guards(guard, @active[..], @measured[..]).status == |pa|::ADMIT_ERR_STACK_OVERFLOW);
+    measured[1u64] = original;
+    measured[1u64].backing_bytes = 511u64;
+    require_ok(|ia|::admit_planned_guards(guard, @active[..], @measured[..]).status == |pa|::ADMIT_ERR_STACK_OVERFLOW);
+    measured[1u64] = original;
+    require_ok(!|ia|::admit_planned_guards(guard, @active[..], @measured[..1u64]).admitted);
+    guard.restores_vector_registers = false;
+    require_ok(!|ia|::admit_planned_guards(guard, @active[..], @measured[..]).admitted);
+    guard.uses_vector_registers = false;
+    let scalar: |ia|::InstallationGuardOutcome = |ia|::admit_planned_guards(guard, @active[..], @measured[..]);
+    require_ok(scalar.admitted && !scalar.permits_opportunistic_vector_registers);
+    guard.callback_subject = 1u64;
+    require_ok(!|ia|::admit_planned_guards(guard, @active[..], @measured[..]).admitted);
+
     // Negative twin: missing required CPU feature fails closed.
-    let bad_cpu: |ia|::InstallationGuardOutcome = |ia|::admit_planned_guards(|ia|::InstallationGuardInput {
-        target_profile: |target_profile_mod|::PROFILE_LINUX_ARM64,
-        handler_count: 2u64,
-        max_handler_stack_bytes: 512u64,
-        available_ram_bytes: 4096u64,
-        required_cpu_features: 0x15u64,
-        supported_cpu_features: 0x0fu64,
-        permits_vector_registers: true,
-        uses_vector_registers: false,
-        arrival_verified: true
-    });
+    let bad_cpu: |ia|::InstallationGuardOutcome = |ia|::admit_planned_guards(
+        |ia|::InstallationGuardInput {
+            target_profile: |target_profile_mod|::PROFILE_LINUX_ARM64,
+            subject: 7u64,
+            interrupt_subject: 7u64,
+            callback_subject: 7u64,
+            restores_vector_registers: true,
+            handler_count: 2u64,
+            max_handler_stack_bytes: 512u64,
+            available_ram_bytes: 4096u64,
+            required_cpu_features: 0x15u64,
+            supported_cpu_features: 0x0fu64,
+            permits_vector_registers: true,
+            uses_vector_registers: false,
+            arrival_verified: true
+        },
+        @active[..],
+        @measured[..]
+    );
     require_ok(!bad_cpu.admitted && bad_cpu.status == |pa|::ADMIT_ERR_GUARD_FAILED);
 }
 
@@ -128,14 +353,61 @@ public machine test_correspondence_component_and_runtime_pub_twins()
     satisfies ProviderAdmissionTests::run
     crashes? Trap
 {
-    let corr_ok: [|ce|::ProviderCorrespondenceRow; 1] = [|ce|::ProviderCorrespondenceRow { provider_id: 10u64, declared_digest_lo: 1u64, declared_digest_hi: 2u64, realized_digest_lo: 1u64, realized_digest_hi: 2u64, target_profile: |target_profile_mod|::PROFILE_MACOS_ARM64 }];
+    let declaration: |ce|::ProviderProjection = |ce|::ProviderProjection {
+        subject: 1u64,
+        owner_package: 2u64,
+        requirement: 3u64,
+        schema: 4u64,
+        method: 5u64,
+        application: 6u64,
+        body: 7u64,
+        plan: 8u64,
+        route: |ce|::CALLBACK,
+        registrar_machine: 9u64,
+        registrar_operation: 10u64,
+        thunk: 11u64,
+        numeric_operation: 0u64
+    };
+    mutable corr_ok: [|ce|::ProviderCorrespondenceRow; 1] = [|ce|::ProviderCorrespondenceRow { provider_id: 10u64, declared: declaration, selected: declaration, declared_digest_lo: 1u64, declared_digest_hi: 2u64, realized_digest_lo: 1u64, realized_digest_hi: 2u64, target_profile: |target_profile_mod|::PROFILE_MACOS_ARM64 }];
     require_ok(|ce|::verify_provider_correspondence(@corr_ok[..], |target_profile_mod|::PROFILE_MACOS_ARM64) == |pa|::ADMIT_OK);
-    let corr_bad: [|ce|::ProviderCorrespondenceRow; 1] = [|ce|::ProviderCorrespondenceRow { provider_id: 10u64, declared_digest_lo: 1u64, declared_digest_hi: 2u64, realized_digest_lo: 99u64, realized_digest_hi: 2u64, target_profile: |target_profile_mod|::PROFILE_MACOS_ARM64 }];
+    let corr_bad: [|ce|::ProviderCorrespondenceRow; 1] = [|ce|::ProviderCorrespondenceRow { provider_id: 10u64, declared: declaration, selected: declaration, declared_digest_lo: 1u64, declared_digest_hi: 2u64, realized_digest_lo: 99u64, realized_digest_hi: 2u64, target_profile: |target_profile_mod|::PROFILE_MACOS_ARM64 }];
     require_ok(|ce|::verify_provider_correspondence(@corr_bad[..], |target_profile_mod|::PROFILE_MACOS_ARM64) == |pa|::ADMIT_ERR_DIGEST_MISMATCH);
 
+    corr_ok[0u64].selected.body = 42u64;
+    require_ok(|ce|::verify_provider_correspondence(@corr_ok[..], |target_profile_mod|::PROFILE_MACOS_ARM64) == |pa|::ADMIT_ERR_DIGEST_MISMATCH);
+    corr_ok[0u64].selected = declaration;
+    corr_ok[0u64].selected.subject = 42u64;
+    require_ok(|ce|::verify_provider_correspondence(@corr_ok[..], |target_profile_mod|::PROFILE_MACOS_ARM64) == |pa|::ADMIT_ERR_DIGEST_MISMATCH);
+    corr_ok[0u64].selected = declaration;
+    corr_ok[0u64].selected.owner_package = 42u64;
+    require_ok(|ce|::verify_provider_correspondence(@corr_ok[..], |target_profile_mod|::PROFILE_MACOS_ARM64) == |pa|::ADMIT_ERR_DIGEST_MISMATCH);
+    corr_ok[0u64].selected = declaration;
+    corr_ok[0u64].selected.registrar_machine = 42u64;
+    require_ok(|ce|::verify_provider_correspondence(@corr_ok[..], |target_profile_mod|::PROFILE_MACOS_ARM64) == |pa|::ADMIT_ERR_DIGEST_MISMATCH);
+    corr_ok[0u64].selected = declaration;
+    corr_ok[0u64].selected.registrar_operation = 42u64;
+    require_ok(|ce|::verify_provider_correspondence(@corr_ok[..], |target_profile_mod|::PROFILE_MACOS_ARM64) == |pa|::ADMIT_ERR_DIGEST_MISMATCH);
+    corr_ok[0u64].selected = declaration;
+    corr_ok[0u64].selected.thunk = 42u64;
+    require_ok(|ce|::verify_provider_correspondence(@corr_ok[..], |target_profile_mod|::PROFILE_MACOS_ARM64) == |pa|::ADMIT_ERR_DIGEST_MISMATCH);
+    corr_ok[0u64].selected = declaration;
+    corr_ok[0u64].selected.numeric_operation = 42u64;
+    require_ok(|ce|::verify_provider_correspondence(@corr_ok[..], |target_profile_mod|::PROFILE_MACOS_ARM64) == |pa|::ADMIT_ERR_DIGEST_MISMATCH);
+    corr_ok[0u64].selected = declaration;
+    corr_ok[0u64].selected.schema = 42u64;
+    require_ok(|ce|::verify_provider_correspondence(@corr_ok[..], |target_profile_mod|::PROFILE_MACOS_ARM64) == |pa|::ADMIT_ERR_DIGEST_MISMATCH);
+    corr_ok[0u64].selected = declaration;
+    corr_ok[0u64].selected.application = 42u64;
+    require_ok(|ce|::verify_provider_correspondence(@corr_ok[..], |target_profile_mod|::PROFILE_MACOS_ARM64) == |pa|::ADMIT_ERR_DIGEST_MISMATCH);
+    corr_ok[0u64].selected = declaration;
+    corr_ok[0u64].selected.plan = 42u64;
+    require_ok(|ce|::verify_provider_correspondence(@corr_ok[..], |target_profile_mod|::PROFILE_MACOS_ARM64) == |pa|::ADMIT_ERR_DIGEST_MISMATCH);
+    corr_ok[0u64].selected = declaration;
+    require_ok(|ce|::verify_provider_correspondence(@corr_ok[..0u64], 255u8) == |pa|::ADMIT_ERR_UNSUPPORTED_TARGET);
     let comp_ok: |cb|::ComponentDescriptionRecord = |cb|::ComponentDescriptionRecord {
         component_id: 7u64,
-        schema_version: 1u16,
+        schema_version: 4u32,
+        frontier: 3u8,
         import_count: 2u32,
         export_count: 1u32,
         schema_digest_lo: 123u64,
@@ -145,20 +417,1080 @@ public machine test_correspondence_component_and_runtime_pub_twins()
     require_ok(|cb|::verify_component_description(comp_ok, 4096u64) == |pa|::ADMIT_OK);
     require_ok(|cb|::verify_component_description(comp_ok, 512u64) == |pa|::ADMIT_ERR_COMPONENT_SCHEMA);
 
-    let pub_ok: |ce|::RuntimePublicationReceipt = |ce|::RuntimePublicationReceipt {
+    mutable pub_ok: |ce|::RuntimePublicationReceipt = |ce|::RuntimePublicationReceipt {
         issuer_tag: |ce|::RUNTIME_INPUT_ISSUER_TAG,
         target_profile: |target_profile_mod|::PROFILE_WINDOWS_X64,
+        checked: runtime_entry(|target_profile_mod|::PROFILE_WINDOWS_X64, 9u64),
+        lowered: runtime_entry(|target_profile_mod|::PROFILE_WINDOWS_X64, 9u64),
         artifact_digest_lo: 9u64,
         artifact_digest_hi: 0u64,
         authorized: true
     };
     require_ok(|ce|::verify_runtime_publication(pub_ok, |target_profile_mod|::PROFILE_WINDOWS_X64) == |pa|::ADMIT_OK);
+    pub_ok.lowered.native_bindings = 10u64;
+    require_ok(|ce|::verify_runtime_publication(pub_ok, |target_profile_mod|::PROFILE_WINDOWS_X64) == |pa|::ADMIT_ERR_RUNTIME_ISSUER);
+    pub_ok.lowered = pub_ok.checked;
+    pub_ok.lowered.native_entry = 9u64;
+    require_ok(|ce|::verify_runtime_publication(pub_ok, |target_profile_mod|::PROFILE_WINDOWS_X64) == |pa|::ADMIT_ERR_RUNTIME_ISSUER);
+    pub_ok.lowered = pub_ok.checked;
+    pub_ok.lowered.signature = 99u64;
+    require_ok(|ce|::verify_runtime_publication(pub_ok, |target_profile_mod|::PROFILE_WINDOWS_X64) == |pa|::ADMIT_ERR_RUNTIME_ISSUER);
+    pub_ok.lowered = pub_ok.checked;
+    pub_ok.target_profile = 255u8;
+    require_ok(|ce|::verify_runtime_publication(pub_ok, 255u8) == |pa|::ADMIT_ERR_UNSUPPORTED_TARGET);
     let pub_bad: |ce|::RuntimePublicationReceipt = |ce|::RuntimePublicationReceipt {
         issuer_tag: 0u64,
         target_profile: |target_profile_mod|::PROFILE_WINDOWS_X64,
+        checked: runtime_entry(|target_profile_mod|::PROFILE_WINDOWS_X64, 9u64),
+        lowered: runtime_entry(|target_profile_mod|::PROFILE_WINDOWS_X64, 9u64),
         artifact_digest_lo: 9u64,
         artifact_digest_hi: 0u64,
         authorized: true
     };
     require_ok(|ce|::verify_runtime_publication(pub_bad, |target_profile_mod|::PROFILE_WINDOWS_X64) == |pa|::ADMIT_ERR_RUNTIME_ISSUER);
+}
+
+machine complete_coverage(
+) -> |ce|::ClosureCoverage {
+    |ce|::ClosureCoverage {
+        missing_unoptimized_bodies: 0u64,
+        unknown_boundaries: 0u64,
+        unclassified_leaves: 0u64
+    }
+}
+
+public machine test_saved_exclusion_scope_and_coverage()
+    satisfies ProviderAdmissionTests::run
+    crashes? Trap
+{
+    let scope: |ce|::ExclusionScope = |ce|::ExclusionScope {
+        artifact: 1u64,
+        subject: 2u64,
+        entry: 3u64,
+        selected_machines: 4u64,
+        providers: 5u64,
+        review: 6u64,
+        realization: 7u64,
+        target_profile: |target_profile_mod|::PROFILE_LINUX_X64
+    };
+    mutable saved: |ce|::SavedExclusions = |ce|::SavedExclusions { schema: 1u32, scope: scope, evidence: 11u64 };
+    let crash_row: |ce|::BehaviorExclusionEntry = |ce|::BehaviorExclusionEntry { kind: |ce|::EXCLUSION_CRASH_CAUSE, target_id: 1u64 };
+    let authority: |ce|::BehaviorExclusionEntry = |ce|::BehaviorExclusionEntry { kind: |ce|::EXCLUSION_AUTHORITY_CLASS, target_id: 8u64 };
+    let policy: [|ce|::BehaviorExclusionEntry; 2] = [crash_row, authority];
+    let required: [|ce|::BehaviorExclusionEntry; 1] = [authority];
+    let duplicate: [|ce|::BehaviorExclusionEntry; 2] = [authority, authority];
+    let none_used: [u64; 0] = [];
+    let causes: [u64; 1] = [1u64];
+    let classes: [u64; 1] = [8u64];
+    mutable coverage: |ce|::ClosureCoverage = complete_coverage();
+
+    require_ok(|ce|::verify_saved_publication_exclusions(
+        saved,
+        scope,
+        11u64,
+        @policy[..],
+        @required[..],
+        coverage,
+        @none_used[..],
+        @none_used[..],
+        @none_used[..]
+    ) == |pa|::ADMIT_OK);
+    saved.scope.selected_machines = 9u64;
+    require_ok(|ce|::verify_saved_publication_exclusions(
+        saved,
+        scope,
+        11u64,
+        @policy[..],
+        @required[..],
+        coverage,
+        @none_used[..],
+        @none_used[..],
+        @none_used[..]
+    ) == |pa|::ADMIT_ERR_DIGEST_MISMATCH);
+    saved.scope = scope;
+    saved.scope.review = 8u64;
+    require_ok(|ce|::verify_saved_publication_exclusions(
+        saved,
+        scope,
+        11u64,
+        @policy[..],
+        @required[..],
+        coverage,
+        @none_used[..],
+        @none_used[..],
+        @none_used[..]
+    ) == |pa|::ADMIT_ERR_DIGEST_MISMATCH);
+    saved.scope = scope;
+    saved.scope.providers = 10u64;
+    require_ok(|ce|::verify_saved_publication_exclusions(
+        saved,
+        scope,
+        11u64,
+        @policy[..],
+        @required[..],
+        coverage,
+        @none_used[..],
+        @none_used[..],
+        @none_used[..]
+    ) == |pa|::ADMIT_ERR_DIGEST_MISMATCH);
+    saved.scope = scope;
+    saved.evidence = 12u64;
+    require_ok(|ce|::verify_saved_publication_exclusions(
+        saved,
+        scope,
+        11u64,
+        @policy[..],
+        @required[..],
+        coverage,
+        @none_used[..],
+        @none_used[..],
+        @none_used[..]
+    ) == |pa|::ADMIT_ERR_DIGEST_MISMATCH);
+    saved.evidence = 11u64;
+    coverage.unclassified_leaves = 1u64;
+    require_ok(|ce|::verify_saved_publication_exclusions(
+        saved,
+        scope,
+        11u64,
+        @policy[..],
+        @required[..],
+        coverage,
+        @none_used[..],
+        @none_used[..],
+        @none_used[..]
+    ) == |pa|::ADMIT_ERR_EXCLUSION_VIOLATION);
+    coverage = complete_coverage();
+    coverage.unknown_boundaries = 1u64;
+    require_ok(|ce|::verify_saved_publication_exclusions(
+        saved,
+        scope,
+        11u64,
+        @policy[..],
+        @required[..],
+        coverage,
+        @none_used[..],
+        @none_used[..],
+        @none_used[..]
+    ) == |pa|::ADMIT_ERR_EXCLUSION_VIOLATION);
+    coverage = complete_coverage();
+    coverage.missing_unoptimized_bodies = 1u64;
+    require_ok(|ce|::verify_saved_publication_exclusions(
+        saved,
+        scope,
+        11u64,
+        @policy[..],
+        @required[..],
+        coverage,
+        @none_used[..],
+        @none_used[..],
+        @none_used[..]
+    ) == |pa|::ADMIT_ERR_EXCLUSION_VIOLATION);
+    coverage = complete_coverage();
+    require_ok(|ce|::verify_saved_publication_exclusions(
+        saved,
+        scope,
+        11u64,
+        @policy[..1u64],
+        @required[..],
+        coverage,
+        @none_used[..],
+        @none_used[..],
+        @none_used[..]
+    ) == |pa|::ADMIT_ERR_EXCLUSION_VIOLATION);
+    require_ok(|ce|::check_behavior_exclusions_against_demand(@duplicate[..], coverage, @none_used[..], @none_used[..], @none_used[..]) == |pa|::ADMIT_ERR_UNSORTED_INPUT);
+    require_ok(|ce|::check_behavior_exclusions_against_demand(@policy[..], coverage, @causes[..], @none_used[..], @none_used[..]) == |pa|::ADMIT_ERR_EXCLUSION_VIOLATION);
+    require_ok(|ce|::check_behavior_exclusions_against_demand(@policy[..], coverage, @none_used[..], @none_used[..], @classes[..]) == |pa|::ADMIT_ERR_EXCLUSION_VIOLATION);
+}
+
+public machine test_component_inventory()
+    satisfies ProviderAdmissionTests::run
+    crashes? Trap
+{
+    mutable description: |cb|::ComponentDescriptionRecord = |cb|::ComponentDescriptionRecord {
+        component_id: 1u64,
+        schema_version: 4u32,
+        frontier: 3u8,
+        import_count: 1u32,
+        export_count: 1u32,
+        schema_digest_lo: 2u64,
+        schema_digest_hi: 3u64,
+        wire_byte_length: 512u64
+    };
+    let inventory: [|component|::InventoryRow; 10] = [
+        |component|::InventoryRow {
+            section: |component|::IMPORT_SLOT,
+            kind: 0u8,
+            identity: 1u64,
+            evidence: 0u8,
+            payload: 9u64
+        },
+        |component|::InventoryRow {
+            section: |component|::EXPORT_SURFACE,
+            kind: 0u8,
+            identity: 2u64,
+            evidence: 0u8,
+            payload: 0u64
+        },
+        |component|::InventoryRow {
+            section: |component|::ENTRY,
+            kind: 1u8,
+            identity: 3u64,
+            evidence: 0u8,
+            payload: 0u64
+        },
+        |component|::InventoryRow {
+            section: |component|::OUTGOING,
+            kind: 1u8,
+            identity: 1u64,
+            evidence: 0u8,
+            payload: 0u64
+        },
+        |component|::InventoryRow {
+            section: |component|::SERVICE_BOUND,
+            kind: 0u8,
+            identity: 1u64,
+            evidence: 0u8,
+            payload: 12u64
+        },
+        |component|::InventoryRow {
+            section: |component|::CUSTODY,
+            kind: 2u8,
+            identity: 4u64,
+            evidence: 0u8,
+            payload: 0u64
+        },
+        |component|::InventoryRow {
+            section: |component|::PROVIDER,
+            kind: 0u8,
+            identity: 5u64,
+            evidence: 0u8,
+            payload: 13u64
+        },
+        |component|::InventoryRow {
+            section: |component|::OBLIGATION,
+            kind: 2u8,
+            identity: 13u64,
+            evidence: 0u8,
+            payload: 0u64
+        },
+        |component|::InventoryRow {
+            section: |component|::OBLIGATION,
+            kind: 3u8,
+            identity: 1u64,
+            evidence: 0u8,
+            payload: 0u64
+        },
+        |component|::InventoryRow {
+            section: |component|::ASSUMPTION,
+            kind: 0u8,
+            identity: 6u64,
+            evidence: 0u8,
+            payload: 0u64
+        }
+    ];
+    mutable published: [|component|::InventoryRow; 10] = inventory;
+    require_ok(|component|::verify_component(description, 512u64, 1u64, 1u64, @published[..], @inventory[..]) == |pa|::ADMIT_OK);
+    require_ok(|component|::verify_component(description, 512u64, 1u64, 2u64, @published[..], @inventory[..]) == |pa|::ADMIT_ERR_INVALID_SUBJECT);
+    require_ok(|component|::verify_component(description, 512u64, 1u64, 1u64, @published[..7u64], @inventory[..]) == |pa|::ADMIT_ERR_COMPONENT_SCHEMA);
+    published[0u64].payload = 10u64;
+    require_ok(|component|::verify_component(description, 512u64, 1u64, 1u64, @published[..], @inventory[..]) == |pa|::ADMIT_ERR_COMPONENT_SCHEMA);
+    published = inventory;
+    published[1u64].identity = 7u64;
+    require_ok(|component|::verify_component(description, 512u64, 1u64, 1u64, @published[..], @inventory[..]) == |pa|::ADMIT_ERR_COMPONENT_SCHEMA);
+    published = inventory;
+    published[2u64].kind = 8u8;
+    require_ok(|component|::verify_component(description, 512u64, 1u64, 1u64, @published[..], @inventory[..]) == |pa|::ADMIT_ERR_COMPONENT_SCHEMA);
+    published = inventory;
+    published[3u64].evidence = 2u8;
+    require_ok(|component|::verify_component(description, 512u64, 1u64, 1u64, @published[..], @inventory[..]) == |pa|::ADMIT_ERR_COMPONENT_SCHEMA);
+    published = inventory;
+    published[4u64].payload = 11u64;
+    require_ok(|component|::verify_component(description, 512u64, 1u64, 1u64, @published[..], @inventory[..]) == |pa|::ADMIT_ERR_COMPONENT_SCHEMA);
+    published = inventory;
+    published[5u64].identity = 10u64;
+    require_ok(|component|::verify_component(description, 512u64, 1u64, 1u64, @published[..], @inventory[..]) == |pa|::ADMIT_ERR_COMPONENT_SCHEMA);
+    published = inventory;
+    published[6u64].payload = 12u64;
+    require_ok(|component|::verify_component(description, 512u64, 1u64, 1u64, @published[..], @inventory[..]) == |pa|::ADMIT_ERR_COMPONENT_SCHEMA);
+    published = inventory;
+    published[7u64].kind = 1u8;
+    require_ok(|component|::verify_component(description, 512u64, 1u64, 1u64, @published[..], @inventory[..]) == |pa|::ADMIT_ERR_COMPONENT_SCHEMA);
+    published = inventory;
+    published[9u64].identity = 9u64;
+    require_ok(|component|::verify_component(description, 512u64, 1u64, 1u64, @published[..], @inventory[..]) == |pa|::ADMIT_ERR_COMPONENT_SCHEMA);
+    published = inventory;
+    description.import_count = 2u32;
+    require_ok(|component|::verify_component(description, 512u64, 1u64, 1u64, @published[..], @inventory[..]) == |pa|::ADMIT_ERR_COMPONENT_SCHEMA);
+    description.import_count = 1u32;
+    description.frontier = 2u8;
+    require_ok(|component|::verify_component(description, 512u64, 1u64, 1u64, @published[..], @inventory[..]) == |pa|::ADMIT_ERR_COMPONENT_SCHEMA);
+    description.frontier = 3u8;
+    description.schema_version = 1u32;
+    require_ok(|component|::verify_component(description, 512u64, 1u64, 1u64, @published[..], @inventory[..]) == |pa|::ADMIT_ERR_COMPONENT_SCHEMA);
+}
+
+public machine test_runtime_component_roster()
+    satisfies ProviderAdmissionTests::run
+    crashes? Trap
+{
+    let profile: u8 = |target_profile_mod|::PROFILE_LINUX_X64;
+    let publication: |ce|::RuntimePublicationReceipt = |ce|::RuntimePublicationReceipt {
+        issuer_tag: |ce|::RUNTIME_INPUT_ISSUER_TAG,
+        target_profile: profile,
+        checked: runtime_entry(profile, 1u64),
+        lowered: runtime_entry(profile, 1u64),
+        artifact_digest_lo: 1u64,
+        artifact_digest_hi: 0u64,
+        authorized: true
+    };
+    let call: |runtime|::ComponentCall = |runtime|::ComponentCall {
+        receiver: 1u64,
+        boundary: 3u64,
+        provider: 2u64,
+        candidate: 4u64,
+        locator: 5u64,
+        export_slot: 6u64,
+        application: 7u64,
+        entry_plan: 8u64,
+        provider_plan: 9u64,
+        stack_bytes: 64u64,
+        alignment: 16u64,
+        hosted_frames: 10u64
+    };
+    let first: |runtime|::RuntimeComponent = |runtime|::RuntimeComponent {
+        call: call,
+        rank: 1u64,
+        artifact: 2u64,
+        runtime_entry: 4u64,
+        target_profile: profile,
+        authority_subject: 2u64,
+        authority_entry: 4u64,
+        authority_target: profile,
+        measured_subject: 2u64,
+        measured_entry: 4u64,
+        measured_target: profile,
+        compiler_imports: 0u64,
+        reconstructed_application: 7u64,
+        image_slot: 6u64
+    };
+    mutable second: |runtime|::RuntimeComponent = first;
+    second.rank = 2u64;
+    second.call.receiver = 2u64;
+    second.call.provider = 3u64;
+    second.artifact = 3u64;
+    second.authority_subject = 3u64;
+    second.measured_subject = 3u64;
+    mutable products: [|runtime|::RuntimeComponent; 2] = [first, second];
+    let child: |runtime|::HostProvision = |runtime|::HostProvision { product: 1u64, caller: 1u64, call: second.call };
+    mutable edges: [|runtime|::HostProvision; 2] = [
+        |runtime|::HostProvision { product: 0u64, caller: 0u64, call: call },
+        child
+    ];
+    require_ok(|runtime|::validate_component_roster(publication, profile, 1u64, @products[..], @edges[..]) == |pa|::ADMIT_OK);
+    require_ok(|runtime|::validate_component_roster(publication, profile, 1u64, @products[..], @edges[..1u64]) == |runtime|::ROSTER_INVALID);
+    require_ok(|runtime|::validate_component_roster(publication, profile, 1u64, @products[..1u64], @edges[..]) == |runtime|::ROSTER_INVALID);
+    edges[1u64].caller = 2u64;
+    require_ok(|runtime|::validate_component_roster(publication, profile, 1u64, @products[..], @edges[..]) == |runtime|::ROSTER_INVALID);
+    edges[1u64] = child;
+    products[1u64].rank = 1u64;
+    require_ok(|runtime|::validate_component_roster(publication, profile, 1u64, @products[..], @edges[..]) == |runtime|::ROSTER_INVALID);
+    products[1u64] = second;
+    edges[1u64].product = 0u64;
+    require_ok(|runtime|::validate_component_roster(publication, profile, 1u64, @products[..], @edges[..]) == |runtime|::ROSTER_INVALID);
+    edges[1u64] = child;
+    products[1u64].image_slot = 1u64;
+    require_ok(|runtime|::validate_component_roster(publication, profile, 1u64, @products[..], @edges[..]) == |runtime|::CALL_MISMATCH);
+    products[1u64] = second;
+    products[1u64].authority_entry = 5u64;
+    require_ok(|runtime|::validate_component_roster(publication, profile, 1u64, @products[..], @edges[..]) == |runtime|::CALL_MISMATCH);
+    products[1u64] = second;
+    products[1u64].measured_target = 255u8;
+    require_ok(|runtime|::validate_component_roster(publication, profile, 1u64, @products[..], @edges[..]) == |runtime|::CALL_MISMATCH);
+    products[1u64] = second;
+    products[1u64].compiler_imports = 1u64;
+    require_ok(|runtime|::validate_component_roster(publication, profile, 1u64, @products[..], @edges[..]) == |runtime|::CALL_MISMATCH);
+    products[1u64] = second;
+    products[1u64].reconstructed_application = 1u64;
+    require_ok(|runtime|::validate_component_roster(publication, profile, 1u64, @products[..], @edges[..]) == |runtime|::CALL_MISMATCH);
+    products[1u64] = second;
+    edges[1u64].call.stack_bytes = 65u64;
+    require_ok(|runtime|::validate_component_roster(publication, profile, 1u64, @products[..], @edges[..]) == |runtime|::CALL_MISMATCH);
+    edges[1u64] = child;
+    edges[1u64].call.alignment = 8u64;
+    require_ok(|runtime|::validate_component_roster(publication, profile, 1u64, @products[..], @edges[..]) == |runtime|::CALL_MISMATCH);
+    edges[1u64] = child;
+    edges[1u64].call.hosted_frames = 8u64;
+    require_ok(|runtime|::validate_component_roster(publication, profile, 1u64, @products[..], @edges[..]) == |runtime|::CALL_MISMATCH);
+    edges[1u64] = child;
+    edges[1u64].call.provider_plan = 1u64;
+    require_ok(|runtime|::validate_component_roster(publication, profile, 1u64, @products[..], @edges[..]) == |runtime|::CALL_MISMATCH);
+    edges[1u64] = child;
+}
+
+machine checked_leaf(
+) -> |review|::AuthorityLeaf {
+    |review|::AuthorityLeaf {
+        key: 1u64,
+        origin: |review|::CHECKED_BOUNDARY,
+        custody: |review|::NATIVE_BINDING,
+        mechanism: |review|::FOREIGN,
+        subject: 5u64,
+        requirement: 11u64,
+        receipt: 77u64,
+        receipt_hi: 88u64,
+        context: 4u64,
+        checked_arguments: 5u64,
+        invoke_no_normal: false,
+        classified: true,
+        exercised: 3u64,
+        has_permissions: true,
+        permitted: 7u64
+    }
+}
+
+public machine test_authority_leaf_origin_and_permissions()
+    satisfies ProviderAdmissionTests::run
+    crashes? Trap
+{
+    mutable leaves: [|review|::AuthorityLeaf; 2] = [checked_leaf(), checked_leaf()];
+    require_ok(!|review|::review_authority(@leaves[..], true, 0u64));
+    leaves[1u64].key = 2u64;
+    require_ok(|review|::review_authority(@leaves[..], true, 0u64));
+    require_ok(!|review|::review_authority(@leaves[..], false, 0u64));
+    leaves[0u64].context = 0u64;
+    require_ok(!|review|::review_authority(@leaves[..], true, 0u64));
+    leaves[0u64] = checked_leaf();
+    leaves[0u64].receipt = 0u64;
+    leaves[0u64].receipt_hi = 0u64;
+    require_ok(!|review|::review_authority(@leaves[..], true, 0u64));
+    leaves[0u64] = checked_leaf();
+    leaves[0u64].origin = 255u8;
+    require_ok(!|review|::review_authority(@leaves[..], true, 0u64));
+    leaves[0u64] = checked_leaf();
+    leaves[0u64].mechanism = |review|::PHYSICAL;
+    require_ok(!|review|::review_authority(@leaves[..], true, 0u64));
+    leaves[0u64] = checked_leaf();
+    leaves[0u64].checked_arguments = 0u64;
+    require_ok(!|review|::review_authority(@leaves[..], true, 0u64));
+    leaves[0u64] = checked_leaf();
+    leaves[0u64].invoke_no_normal = true;
+    require_ok(!|review|::review_authority(@leaves[..], true, 0u64));
+    leaves[0u64] = checked_leaf();
+    leaves[0u64].permitted = 1u64;
+    require_ok(!|review|::review_authority(@leaves[..], true, 0u64));
+    leaves[0u64] = checked_leaf();
+    leaves[0u64].classified = false;
+    require_ok(!|review|::review_authority(@leaves[..], true, 0u64));
+    leaves[0u64] = checked_leaf();
+    leaves[0u64].custody = |review|::PROGRAM_ROOT;
+    require_ok(!|review|::review_authority(@leaves[..], true, 0u64));
+    leaves[0u64] = checked_leaf();
+    leaves[0u64].origin = |review|::CHECKED_PHYSICAL;
+    leaves[0u64].mechanism = |review|::PHYSICAL;
+    leaves[0u64].custody = |review|::PROGRAM_ROOT;
+    leaves[0u64].receipt = 0u64;
+    leaves[0u64].receipt_hi = 0u64;
+    leaves[0u64].requirement = 0u64;
+    leaves[0u64].has_permissions = false;
+    leaves[0u64].permitted = 0u64;
+    require_ok(|review|::review_authority(@leaves[..1u64], false, 0u64));
+}
+
+public machine test_installation_service_reach()
+    satisfies ProviderAdmissionTests::run
+    crashes? Trap
+{
+    mutable publishers: [|reach|::Publisher; 3] = [
+        |reach|::Publisher {
+            requirement: 1u64,
+            plan: 2u64,
+            rank: 2u64,
+            word_start: 0u64,
+            dependency_end: 1u64
+        },
+        |reach|::Publisher {
+            requirement: 2u64,
+            plan: 1u64,
+            rank: 1u64,
+            word_start: 2u64,
+            dependency_end: 1u64
+        },
+        |reach|::Publisher {
+            requirement: 2u64,
+            plan: 2u64,
+            rank: 1u64,
+            word_start: 4u64,
+            dependency_end: 1u64
+        }
+    ];
+    mutable edges: [|reach|::Dependency; 1] = [|reach|::Dependency { requirement: 2u64, publisher: 2u64 }];
+    let empty: |reach|::ServiceWord = |reach|::ServiceWord { direct: 0u64, resolved: 0u64 };
+    let fixed: |reach|::ServiceWord = |reach|::ServiceWord { direct: 2u64, resolved: 2u64 };
+    mutable words: [|reach|::ServiceWord; 6] = [
+        empty,
+        |reach|::ServiceWord { direct: 1u64, resolved: 3u64 },
+        empty,
+        fixed,
+        empty,
+        fixed
+    ];
+    require_ok(|reach|::verify_installation_reach(@publishers[..], @edges[..], @words[..], 2u64));
+    edges[0u64].publisher = 1u64;
+    require_ok(!|reach|::verify_installation_reach(@publishers[..], @edges[..], @words[..], 2u64));
+    require_ok(|reach|::verify_installation_reach(@publishers[..2u64], @edges[..], @words[..4u64], 2u64));
+    edges[0u64].publisher = 2u64;
+    publishers[2u64].rank = 2u64;
+    require_ok(!|reach|::verify_installation_reach(@publishers[..], @edges[..], @words[..], 2u64));
+    publishers[2u64].rank = 1u64;
+    words[1u64].resolved = 1u64;
+    require_ok(!|reach|::verify_installation_reach(@publishers[..], @edges[..], @words[..], 2u64));
+    words[1u64].resolved = 3u64;
+    require_ok(!|reach|::verify_installation_reach(@publishers[..], @edges[..0u64], @words[..], 2u64));
+}
+
+public machine test_activation_storage_and_suspension()
+    satisfies ProviderAdmissionTests::run
+    crashes? Trap
+{
+    mutable demand: |task|::Activation = |task|::Activation {
+        origin: |task|::TASK_RUNTIME,
+        storage: |task|::FIXED,
+        target_profile: |target_profile_mod|::PROFILE_LINUX_X64,
+        preparation: 0u64,
+        runtime_plan: 4u64,
+        root_frame: 5u64,
+        contract: 6u64,
+        entry: 7u64,
+        argument_layout: 8u64,
+        stack_bytes: 256u64,
+        alignment: 16u64,
+        may_suspend: true
+    };
+    mutable crossings: [|task|::Crossing; 2] = [
+        |task|::Crossing { identity: 1u64, live_end: 2u64 },
+        |task|::Crossing { identity: 2u64, live_end: 2u64 }
+    ];
+    mutable places: [|task|::LivePlace; 2] = [
+        |task|::LivePlace { place: 1u64, value_type: 8u64, claim_end: 2u64 },
+        |task|::LivePlace { place: 2u64, value_type: 8u64, claim_end: 2u64 }
+    ];
+    mutable claims: [u64; 2] = [1u64, 2u64];
+    require_ok(|task|::validate_task_activation(demand, demand, @crossings[..], @places[..], @claims[..]));
+    require_ok(!|task|::validate_task_activation(demand, demand, @crossings[..0u64], @places[..0u64], @claims[..0u64]));
+    claims[1u64] = 1u64;
+    require_ok(!|task|::validate_task_activation(demand, demand, @crossings[..], @places[..], @claims[..]));
+    claims[1u64] = 2u64;
+    places[1u64].place = 1u64;
+    require_ok(!|task|::validate_task_activation(demand, demand, @crossings[..], @places[..], @claims[..]));
+    places[1u64].place = 2u64;
+    crossings[1u64].identity = 1u64;
+    require_ok(!|task|::validate_task_activation(demand, demand, @crossings[..], @places[..], @claims[..]));
+    crossings[1u64].identity = 2u64;
+    demand.storage = |task|::SPLIT;
+    require_ok(!|task|::validate_task_activation(demand, demand, @crossings[..], @places[..], @claims[..]));
+    demand.origin = |task|::CALLER;
+    demand.preparation = 3u64;
+    demand.runtime_plan = 0u64;
+    require_ok(|task|::validate_task_activation(demand, demand, @crossings[..], @places[..], @claims[..]));
+    demand.may_suspend = false;
+    require_ok(!|task|::validate_task_activation(demand, demand, @crossings[..], @places[..], @claims[..]));
+    require_ok(|task|::validate_task_activation(demand, demand, @crossings[..0u64], @places[..0u64], @claims[..0u64]));
+}
+
+machine gate(
+    vector: u64
+) -> |arrival|::Arrival
+    requires vector <= 255u64
+{
+    |arrival|::Arrival {
+        gate_offset: vector * 16u64,
+        placement: vector,
+        domain: 0u64,
+        bytes: 9u64,
+        alignment: 8u64,
+        fault_excluded: true
+    }
+}
+
+public machine test_fatal_arrival_histories()
+    satisfies ProviderAdmissionTests::run
+    crashes? Trap
+{
+    let delivery: |arrival|::Delivery = |arrival|::Delivery {
+        subject: 1u64,
+        installation: 2u64,
+        anchor: 3u64,
+        semantic_entry: 4u64,
+        physical_adapter: 5u64
+    };
+    mutable rows: [|arrival|::Arrival; 32] = [
+        gate(0u64),
+        gate(1u64),
+        gate(2u64),
+        gate(3u64),
+        gate(4u64),
+        gate(5u64),
+        gate(6u64),
+        gate(7u64),
+        gate(8u64),
+        gate(9u64),
+        gate(10u64),
+        gate(11u64),
+        gate(12u64),
+        gate(13u64),
+        gate(14u64),
+        gate(15u64),
+        gate(16u64),
+        gate(17u64),
+        gate(18u64),
+        gate(19u64),
+        gate(20u64),
+        gate(21u64),
+        gate(22u64),
+        gate(23u64),
+        gate(24u64),
+        gate(25u64),
+        gate(26u64),
+        gate(27u64),
+        gate(28u64),
+        gate(29u64),
+        gate(30u64),
+        gate(31u64)
+    ];
+    let placements: [u64; 32] = [
+        0u64, 1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64, 12u64, 13u64, 14u64, 15u64, 16u64, 17u64, 18u64, 19u64, 20u64, 21u64, 22u64,
+        23u64, 24u64, 25u64, 26u64, 27u64, 28u64, 29u64, 30u64, 31u64
+    ];
+    mutable peaks: [u64; 2] = [99u64, 99u64];
+    mutable expected: [u64; 2] = [41u64, 0u64];
+    require_ok(|arrival|::verify_fatal_arrival(delivery, delivery, @rows[..], @placements[..], @expected[..], @mutable peaks[..]));
+    rows[2u64].domain = 1u64;
+    expected[0u64] = 25u64;
+    expected[1u64] = 25u64;
+    require_ok(|arrival|::verify_fatal_arrival(delivery, delivery, @rows[..], @placements[..], @expected[..], @mutable peaks[..]));
+    rows[18u64].domain = 1u64;
+    require_ok(!|arrival|::verify_fatal_arrival(delivery, delivery, @rows[..], @placements[..], @expected[..], @mutable peaks[..]));
+    rows[18u64].domain = 0u64;
+    rows[1u64].bytes = 18446744073709551615u64;
+    require_ok(!|arrival|::verify_fatal_arrival(delivery, delivery, @rows[..], @placements[..], @expected[..], @mutable peaks[..]));
+    rows[1u64] = gate(1u64);
+    rows[1u64].fault_excluded = false;
+    require_ok(!|arrival|::verify_fatal_arrival(delivery, delivery, @rows[..], @placements[..], @expected[..], @mutable peaks[..]));
+    rows[1u64] = gate(1u64);
+    rows[1u64].gate_offset = 17u64;
+    require_ok(!|arrival|::verify_fatal_arrival(delivery, delivery, @rows[..], @placements[..], @expected[..], @mutable peaks[..]));
+    rows[1u64] = gate(1u64);
+    require_ok(!|arrival|::verify_fatal_arrival(delivery, delivery, @rows[..31u64], @placements[..31u64], @expected[..], @mutable peaks[..]));
+}
+
+machine check_binding_provenance(
+    original: |cb|::NativeBindingRecord
+)
+    crashes? Trap
+{
+    let profile: u8 = original.retained.target_profile;
+    mutable expected: [|cb|::BoundaryContract; 1] = [original.retained];
+    mutable records: [|cb|::NativeBindingRecord; 1] = [original];
+    records[0u64].materializations = 0u64;
+    require_ok(|cb|::retain_and_validate_native_bindings(profile, @expected[..], @records[..]) == |cb|::STATUS_BOUNDARY_MISMATCH);
+    records[0u64] = original;
+    expected[0u64].stack_alignment = 3u64;
+    records[0u64].retained = expected[0u64];
+    require_ok(|cb|::retain_and_validate_native_bindings(profile, @expected[..], @records[..]) == |cb|::STATUS_BOUNDARY_MISMATCH);
+    expected[0u64].stack_alignment = 16u64;
+    expected[0u64].erased_result = true;
+    records[0u64].retained = expected[0u64];
+    require_ok(|cb|::retain_and_validate_native_bindings(profile, @expected[..], @records[..]) == |cb|::STATUS_BOUNDARY_MISMATCH);
+    expected[0u64].result_proved_empty = true;
+    records[0u64].retained = expected[0u64];
+    require_ok(|cb|::retain_and_validate_native_bindings(profile, @expected[..], @records[..]) == |pa|::ADMIT_OK);
+    expected[0u64].supplier_kind = |cb|::SUPPLIER_ENTRY_TABLE;
+    records[0u64].retained = expected[0u64];
+    require_ok(|cb|::retain_and_validate_native_bindings(profile, @expected[..], @records[..]) == |cb|::STATUS_BOUNDARY_MISMATCH);
+    expected[0u64].table_issuer = 1u64;
+    records[0u64].retained = expected[0u64];
+    require_ok(|cb|::retain_and_validate_native_bindings(profile, @expected[..], @records[..]) == |pa|::ADMIT_OK);
+    expected[0u64].requires_non_observation = true;
+    records[0u64].retained = expected[0u64];
+    require_ok(|cb|::retain_and_validate_native_bindings(profile, @expected[..], @records[..]) == |cb|::STATUS_PROVENANCE);
+    expected[0u64].requires_non_observation = false;
+    expected[0u64].qualified_result = true;
+    records[0u64].retained = expected[0u64];
+    require_ok(|cb|::retain_and_validate_native_bindings(profile, @expected[..], @records[..]) == |cb|::STATUS_PROVENANCE);
+    expected[0u64].supplier_kind = |cb|::SUPPLIER_COMPONENT;
+    expected[0u64].table_issuer = 0u64;
+    records[0u64].retained = expected[0u64];
+    require_ok(|cb|::retain_and_validate_native_bindings(profile, @expected[..], @records[..]) == |pa|::ADMIT_OK);
+}
+
+public machine test_component_wire_envelope()
+    satisfies ProviderAdmissionTests::run
+    crashes? Trap
+{
+    // Opaque bytes stand in for the independently verified codec input.
+    let artifact: [u8; 1] = [42u8];
+    mutable wire: [u8; 87] = [
+        79u8, 77u8, 71u8, 67u8, 77u8, 80u8, 68u8, 0u8, 4u8, 0u8, 0u8, 0u8, 3u8, 1u8, 0u8, 0u8, 0u8, 42u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+    ];
+    let canonical: [u8; 87] = wire;
+    mutable services: [u8; 112] = [
+        79u8, 77u8, 71u8, 67u8, 77u8, 80u8, 68u8, 0u8, 4u8, 0u8, 0u8, 0u8, 3u8, 1u8, 0u8, 0u8, 0u8, 42u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 65u8, 2u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 2u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+    ];
+    require_ok(|component|::verify_component_wire(@services[..], @services[..], @artifact[..]));
+    services[55u64] = 1u8;
+    require_ok(!|component|::verify_component_wire(@services[..], @services[..], @artifact[..]));
+    services[55u64] = 2u8;
+    services[42u64] = 255u8;
+    require_ok(!|component|::verify_component_wire(@services[..], @services[..], @artifact[..]));
+    require_ok(|component|::verify_component_wire(@wire[..], @canonical[..], @artifact[..]));
+    wire[86u64] = 1u8;
+    require_ok(!|component|::verify_component_wire(@wire[..], @wire[..], @artifact[..]));
+    wire = canonical;
+    wire[19u64] = 17u8;
+    require_ok(!|component|::verify_component_wire(@wire[..], @wire[..], @artifact[..]));
+    wire = canonical;
+    wire[34u64] = 1u8;
+    wire[43u64] = 17u8;
+    require_ok(!|component|::verify_component_wire(@wire[..], @wire[..], @artifact[..]));
+    wire = canonical;
+    wire[86u64] = 1u8;
+    require_ok(!|component|::verify_component_wire(@wire[..], @canonical[..], @artifact[..]));
+    wire = canonical;
+    wire[13u64] = 2u8;
+    require_ok(!|component|::verify_component_wire(@wire[..], @wire[..], @artifact[..]));
+    wire = canonical;
+    wire[0u64] = 0u8;
+    require_ok(!|component|::verify_component_wire(@wire[..], @wire[..], @artifact[..]));
+    require_ok(!|component|::verify_component_wire(@canonical[..86u64], @canonical[..86u64], @artifact[..]));
+}
+
+public machine test_runtime_host_and_installed_ram()
+    satisfies ProviderAdmissionTests::run
+    crashes? Trap
+{
+    let profile: u8 = |target_profile_mod|::PROFILE_LINUX_X64;
+    let host: |runtime|::RuntimeRequirement = |runtime|::RuntimeRequirement {
+        boundary: 1u64,
+        requirement: 2u64,
+        contract: 3u64,
+        mechanism: |runtime|::FOREIGN_IMPORT,
+        target_profile: profile,
+        application: 4u64,
+        execution: 5u64,
+        adapter: 6u64,
+        borrowed_layouts: 7u64
+    };
+    let required: [|runtime|::RuntimeRequirement; 1] = [host];
+    mutable supplied: [|runtime|::RuntimeRequirement; 2] = [host, host];
+    require_ok(|runtime|::verify_host_provisions(profile, @required[..], @supplied[..1u64]) == |pa|::ADMIT_OK);
+    require_ok(|runtime|::verify_host_provisions(profile, @supplied[..], @supplied[..]) == |runtime|::ROSTER_INVALID);
+    require_ok(|runtime|::verify_host_provisions(profile, @required[..], @supplied[..0u64]) == |runtime|::ROSTER_INVALID);
+    supplied[0u64].adapter = 0u64;
+    require_ok(|runtime|::verify_host_provisions(profile, @required[..], @supplied[..1u64]) == |runtime|::CALL_MISMATCH);
+    supplied[0u64] = host;
+    supplied[0u64].borrowed_layouts = 8u64;
+    require_ok(|runtime|::verify_host_provisions(profile, @required[..], @supplied[..1u64]) == |runtime|::CALL_MISMATCH);
+    let closure: [u64; 2] = [3u64, 4u64];
+    let obligations: [u64; 2] = [1u64, 2u64];
+    mutable sources: [|ia|::RamSource; 2] = [
+        |ia|::RamSource {
+            owner: 1u64,
+            kind: |ia|::CONTEXT,
+            placement: 1u64,
+            target_index: 0u64,
+            target_machine: 0u64,
+            matching_calls: 0u64
+        },
+        |ia|::RamSource {
+            owner: 2u64,
+            kind: |ia|::BOUNDARY_CALL,
+            placement: 1u64,
+            target_index: 1u64,
+            target_machine: 4u64,
+            matching_calls: 1u64
+        }
+    ];
+    require_ok(|ia|::validate_ram_sources(1u64, @closure[..], @obligations[..], @sources[..]));
+    require_ok(!|ia|::validate_ram_sources(1u64, @closure[..1u64], @obligations[..], @sources[..]));
+    sources[1u64].matching_calls = 2u64;
+    require_ok(!|ia|::validate_ram_sources(1u64, @closure[..], @obligations[..], @sources[..]));
+    sources[1u64].matching_calls = 1u64;
+    sources[0u64].kind = 255u8;
+    require_ok(!|ia|::validate_ram_sources(1u64, @closure[..], @obligations[..], @sources[..]));
+}
+
+public machine test_reachable_behavior_and_provider_gaps()
+    satisfies ProviderAdmissionTests::run
+    crashes? Trap
+{
+    let roots: [u64; 1] = [1u64];
+    let policy: [|ce|::BehaviorExclusionEntry; 2] = [
+        |ce|::BehaviorExclusionEntry { kind: |ce|::EXCLUSION_CRASH_CAUSE, target_id: 1u64 },
+        |ce|::BehaviorExclusionEntry { kind: |ce|::EXCLUSION_SERVICE, target_id: 4u64 }
+    ];
+    mutable contexts: [|behavior|::MachineContext; 2] = [
+        |behavior|::MachineContext {
+            identity: 1u64,
+            unoptimized_body: 1u64,
+            incoming: 0u64,
+            operation_end: 1u64
+        },
+        |behavior|::MachineContext {
+            identity: 2u64,
+            unoptimized_body: 2u64,
+            incoming: 0u64,
+            operation_end: 4u64
+        }
+    ];
+    mutable operations: [|behavior|::Operation; 4] = [
+        |behavior|::Operation {
+            kind: |behavior|::CALLBACK,
+            target_index: 1u64,
+            target_identity: 2u64,
+            service: 0u64,
+            selected_plan: 0u64,
+            realized_plan: 0u64,
+            component_policy: 0u64
+        },
+        |behavior|::Operation {
+            kind: |behavior|::CALL,
+            target_index: 0u64,
+            target_identity: 1u64,
+            service: 0u64,
+            selected_plan: 0u64,
+            realized_plan: 0u64,
+            component_policy: 0u64
+        },
+        |behavior|::Operation {
+            kind: |behavior|::CRASH_SITE,
+            target_index: 0u64,
+            target_identity: 2u64,
+            service: 0u64,
+            selected_plan: 0u64,
+            realized_plan: 0u64,
+            component_policy: 0u64
+        },
+        |behavior|::Operation {
+            kind: |behavior|::COMPONENT_CALL,
+            target_index: 0u64,
+            target_identity: 5u64,
+            service: 5u64,
+            selected_plan: 7u64,
+            realized_plan: 7u64,
+            component_policy: 9u64
+        }
+    ];
+    require_ok(|behavior|::verify_semantic_scope(@roots[..], @contexts[..], @operations[..], @policy[..], 9u64));
+    operations[2u64].target_identity = 1u64;
+    require_ok(!|behavior|::verify_semantic_scope(@roots[..], @contexts[..], @operations[..], @policy[..], 9u64));
+    operations[2u64].target_identity = 2u64;
+    operations[3u64].service = 4u64;
+    require_ok(!|behavior|::verify_semantic_scope(@roots[..], @contexts[..], @operations[..], @policy[..], 9u64));
+    operations[3u64].service = 5u64;
+    operations[3u64].realized_plan = 8u64;
+    require_ok(!|behavior|::verify_semantic_scope(@roots[..], @contexts[..], @operations[..], @policy[..], 9u64));
+    operations[3u64].realized_plan = 7u64;
+    operations[3u64].component_policy = 10u64;
+    require_ok(!|behavior|::verify_semantic_scope(@roots[..], @contexts[..], @operations[..], @policy[..], 9u64));
+    operations[3u64].component_policy = 9u64;
+    operations[0u64].target_index = 2u64;
+    require_ok(!|behavior|::verify_semantic_scope(@roots[..], @contexts[..], @operations[..], @policy[..], 9u64));
+    operations[0u64].target_index = 1u64;
+    contexts[1u64].unoptimized_body = 0u64;
+    require_ok(!|behavior|::verify_semantic_scope(@roots[..], @contexts[..], @operations[..], @policy[..], 9u64));
+    contexts[1u64].unoptimized_body = 2u64;
+    contexts[1u64].incoming = 1u64;
+    require_ok(!|behavior|::verify_semantic_scope(@roots[..], @contexts[..], @operations[..], @policy[..], 9u64));
+    contexts[1u64].incoming = 0u64;
+}
+
+public machine test_grant_owner_and_target()
+    satisfies ProviderAdmissionTests::run
+    crashes? Trap
+{
+    let profile: u8 = |target_profile_mod|::PROFILE_LINUX_X64;
+    let named: |grants|::GrantKey = |grants|::GrantKey {
+        kind: |grants|::NAMED_PROVIDER,
+        declaration: 1u64,
+        application: 2u64
+    };
+    let native: |grants|::GrantKey = |grants|::GrantKey {
+        kind: |grants|::NATIVE_REQUIREMENT,
+        declaration: 3u64,
+        application: 4u64
+    };
+    mutable authored: [|grants|::Grant; 2] = [
+        |grants|::Grant { key: named, package_id: 5u64, selected_targets: 0u64 },
+        |grants|::Grant { key: native, package_id: 6u64, selected_targets: 0u64 }
+    ];
+    mutable owners: [|grants|::SelectedOwner; 2] = [
+        |grants|::SelectedOwner {
+            key: named,
+            package_id: 5u64,
+            profile: profile,
+            contract: 0u64,
+            occurrence: 0u64,
+            receipt_callable: 0u64
+        },
+        |grants|::SelectedOwner {
+            key: native,
+            package_id: 6u64,
+            profile: profile,
+            contract: 1u64,
+            occurrence: 2u64,
+            receipt_callable: 4u64
+        }
+    ];
+    require_ok(|grants|::selected_provider_grants(@owners[..], @authored[..], profile));
+    owners[1u64].receipt_callable = 3u64;
+    require_ok(!|grants|::selected_provider_grants(@owners[..], @authored[..], profile));
+    owners[1u64].receipt_callable = 4u64;
+    authored[0u64].package_id = 8u64;
+    require_ok(!|grants|::selected_provider_grants(@owners[..], @authored[..], profile));
+    authored[0u64].package_id = 5u64;
+    authored[0u64].key.application = 7u64;
+    require_ok(!|grants|::selected_provider_grants(@owners[..], @authored[..], profile));
+    authored[0u64].selected_targets = 1u64 << (|target_profile_mod|::PROFILE_MACOS_X64 as u64);
+    require_ok(|grants|::selected_provider_grants(@owners[..], @authored[..], profile));
+    authored[0u64].key.kind = 255u8;
+    require_ok(!|grants|::selected_provider_grants(@owners[..], @authored[..], profile));
+}
+
+public machine test_checked_posix_calls_and_release()
+    satisfies ProviderAdmissionTests::run
+    crashes? Trap
+{
+    let linux: u8 = |target_profile_mod|::PROFILE_LINUX_X64;
+    mutable call: |host_policy|::CheckedImport = |host_policy|::CheckedImport {
+        profile: linux,
+        operation: |host_policy|::INTERNET_DATAGRAM,
+        locator: 5u64,
+        reviewed_locator: 5u64,
+        normal_return: true,
+        plan: 6u64,
+        expected_plan: 6u64,
+        result_type: |host_policy|::SIGNED_32,
+        exercised: |host_policy|::HOST_NETWORK_STACK
+    };
+    mutable arguments: [|host_policy|::Argument; 3] = [
+        |host_policy|::Argument {
+            original: 1u64,
+            selected: 1u64,
+            scalar_type: |host_policy|::SIGNED_32,
+            constant_type: |host_policy|::SIGNED_32,
+            value: 10u64
+        },
+        |host_policy|::Argument {
+            original: 2u64,
+            selected: 2u64,
+            scalar_type: |host_policy|::SIGNED_32,
+            constant_type: |host_policy|::SIGNED_32,
+            value: 2u64
+        },
+        |host_policy|::Argument {
+            original: 3u64,
+            selected: 3u64,
+            scalar_type: |host_policy|::SIGNED_32,
+            constant_type: |host_policy|::SIGNED_32,
+            value: 17u64
+        }
+    ];
+    require_ok(|host_policy|::validate_checked_import(call, @arguments[..]));
+    call.profile = |target_profile_mod|::PROFILE_MACOS_ARM64;
+    require_ok(!|host_policy|::validate_checked_import(call, @arguments[..]));
+    arguments[0u64].value = 30u64;
+    require_ok(|host_policy|::validate_checked_import(call, @arguments[..]));
+    arguments[1u64].selected = 3u64;
+    require_ok(!|host_policy|::validate_checked_import(call, @arguments[..]));
+    arguments[1u64].selected = 2u64;
+    call.operation = |host_policy|::DESCRIPTOR_FREE_POLL;
+    call.exercised = 0u64;
+    arguments[0u64].scalar_type = |host_policy|::UNSIGNED_64;
+    arguments[0u64].constant_type = 0u8;
+    arguments[1u64].scalar_type = |host_policy|::UNSIGNED_32;
+    arguments[1u64].constant_type = |host_policy|::UNSIGNED_32;
+    require_ok(!|host_policy|::validate_checked_import(call, @arguments[..]));
+    arguments[1u64].value = 0u64;
+    require_ok(|host_policy|::validate_checked_import(call, @arguments[..]));
+    arguments[1u64].constant_type = 0u8;
+    require_ok(!|host_policy|::validate_checked_import(call, @arguments[..]));
+    mutable steps: [|host_policy|::HandleStep; 4] = [
+        |host_policy|::HandleStep {
+            kind: |host_policy|::ACQUIRE,
+            occurrence: 1u64,
+            mechanism: 5u64,
+            checked_contract: 8u64,
+            owner: 1u64,
+            live: false,
+            rank: 4u64,
+            edge_end: 2u64,
+            incoming: 0u64
+        },
+        |host_policy|::HandleStep {
+            kind: |host_policy|::PRESERVE,
+            occurrence: 2u64,
+            mechanism: 6u64,
+            checked_contract: 8u64,
+            owner: 1u64,
+            live: true,
+            rank: 3u64,
+            edge_end: 3u64,
+            incoming: 0u64
+        },
+        |host_policy|::HandleStep {
+            kind: |host_policy|::RELEASE,
+            occurrence: 3u64,
+            mechanism: 7u64,
+            checked_contract: 8u64,
+            owner: 1u64,
+            live: true,
+            rank: 2u64,
+            edge_end: 4u64,
+            incoming: 1u64
+        },
+        |host_policy|::HandleStep {
+            kind: |host_policy|::FINISH,
+            occurrence: 4u64,
+            mechanism: 8u64,
+            checked_contract: 8u64,
+            owner: 1u64,
+            live: false,
+            rank: 1u64,
+            edge_end: 4u64,
+            incoming: 3u64
+        }
+    ];
+    mutable edges: [u64; 4] = [1u64, 2u64, 2u64, 3u64];
+    require_ok(|host_policy|::validate_bounded_release(linux, @steps[..], @edges[..]));
+    steps[1u64].kind = |host_policy|::RELEASE;
+    require_ok(!|host_policy|::validate_bounded_release(linux, @steps[..], @edges[..]));
+    steps[1u64].kind = |host_policy|::PRESERVE;
+    edges[2u64] = 3u64;
+    require_ok(!|host_policy|::validate_bounded_release(linux, @steps[..], @edges[..]));
+    edges[2u64] = 1u64;
+    require_ok(!|host_policy|::validate_bounded_release(linux, @steps[..], @edges[..]));
+}
+
+machine runtime_entry(
+    profile: u8,
+    manifest: u64
+) -> |ce|::RuntimeEntry {
+    |ce|::RuntimeEntry {
+        subject: 1u64,
+        checked_entry: 2u64,
+        native_entry: 3u64,
+        adapter_subject: 1u64,
+        signature: 4u64,
+        selected_providers: 5u64,
+        source_providers: 6u64,
+        native_bindings: 7u64,
+        manifest_lo: manifest,
+        manifest_hi: 0u64,
+        target_profile: profile
+    }
 }
