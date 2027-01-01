@@ -839,7 +839,7 @@ public machine install_reason(
             match {
                 count > 18446744073709551615u64 - extra_calls -> 8u8,
                 !|dynamic_buffer|::ensure_len_zeroed_in_place::<|requests|::Site>(@mutable buffers.calls, count + extra_calls) -> 8u8,
-                _ -> install_with_calls(companion, session, buffers, count, roots, providers, group_count, last, count + extra_calls, launch)
+                _ -> install_with_calls(companion, session, buffers, count, roots, providers, group_count, last, count + extra_calls, network, launch)
             }
         }
     };
@@ -862,6 +862,7 @@ machine install_with_calls(
     group_count: u64,
     last: u64,
     total_calls: u64,
+    network: bool8,
     launch: bool8
 ) -> u8
     requires count <= companion.calls.length && total_calls == count + (roots + providers + group_count) * 2
@@ -877,10 +878,11 @@ machine install_with_calls(
         total_calls > mutable_calls.length -> 8u8,
         !collect(@companion.calls[..count], @mutable mutable_calls[..count], @mutable buffers.host_bufs, @mutable rows, 0) -> 10u8,
         rows.launches_program && !launch -> 18u8,
+        rows.datagrams && !network -> 19u8,
         rows.services != rows.descriptions || rows.product_services != rows.product_descriptions -> 11u8,
         rows.native_preparations != rows.native_commits || rows.native_commits > |tickets|::SITE_PAIR_INDEX_BOUND -> 12u8,
         rows.unsafe_preparations != rows.unsafe_selections -> 13u8,
-        rows.boundary_preparations != rows.boundary_selections || rows.repr_preparations != rows.repr_selections || rows.audit_preparations != rows.audit_selections || rows.exclusion_preparations != rows.exclusion_selections || rows.math_preparations != rows.math_selections ->
+        rows.boundary_preparations != rows.boundary_selections || rows.repr_preparations != rows.repr_selections || rows.audit_preparations != rows.audit_selections || rows.exclusion_preparations != rows.exclusion_selections || rows.math_preparations != rows.math_selections || rows.wire_preparations != rows.wire_selections ->
             17u8,
         !|bindings|::collect(@companion.roots, @buffers.published_names.roots, mutable_calls, count, 0) -> 14u8,
         !|selected|::collect_providers(@companion.providers, @buffers.published_names.providers, mutable_calls, count + roots * 2, 0) -> 15u8,
@@ -953,6 +955,7 @@ machine providers_select_sorted(
 // occurrences are paired against the inspected module at the first pause.
 data RowCounts {
     launches_program: bool8;
+    datagrams: bool8;
     registrations: u64;
     services: u64;
     descriptions: u64;
@@ -970,6 +973,8 @@ data RowCounts {
     math_selections: u64;
     exclusion_preparations: u64;
     exclusion_selections: u64;
+    wire_preparations: u64;
+    wire_selections: u64;
     native_preparations: u64;
     native_commits: u64;
 }
@@ -1065,6 +1070,14 @@ machine collect(
                             rows.audit_selections = rows.audit_selections +| 1;
                             true
                         },
+                        |source|::Request::PrepareWire { .. } -> {
+                            rows.wire_preparations = rows.wire_preparations +| 1;
+                            true
+                        },
+                        |source|::Request::SelectWire { .. } -> {
+                            rows.wire_selections = rows.wire_selections +| 1;
+                            true
+                        },
                         |source|::Request::PrepareMathematicsExport { .. } -> {
                             rows.math_preparations = rows.math_preparations +| 1;
                             true
@@ -1096,6 +1109,14 @@ machine collect(
                         |source|::Request::FilesystemForwardDirectory -> true,
                         |source|::Request::LaunchProgram -> {
                             rows.launches_program = true;
+                            true
+                        },
+                        |source|::Request::SendDatagram -> {
+                            rows.datagrams = true;
+                            true
+                        },
+                        |source|::Request::ReceiveDatagram -> {
+                            rows.datagrams = true;
                             true
                         },
                         |source|::Request::WriteLog -> true,

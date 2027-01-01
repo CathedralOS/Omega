@@ -1691,6 +1691,9 @@ public data Publication [linear] {
     filesystem_protocol: u32;
     program_protocol: u32;
     program_result: u32;
+    datagram_protocol: u32;
+    replies_protocol: u32;
+    receive_result: u32;
     selection_protocol: u32;
     selection_receiver: u32;
     selection_target: u32;
@@ -2058,6 +2061,9 @@ public machine publication_create(
                                             filesystem_protocol: 0u32,
                                             program_protocol: 0u32,
                                             program_result: 0u32,
+                                            datagram_protocol: 0u32,
+                                            replies_protocol: 0u32,
+                                            receive_result: 0u32,
                                             selection_protocol: 0u32,
                                             selection_receiver: 0u32,
                                             selection_target: 0u32,
@@ -2107,6 +2113,9 @@ public machine publication_release(
         filesystem_protocol as _,
         program_protocol as _,
         program_result as _,
+        datagram_protocol as _,
+        replies_protocol as _,
+        receive_result as _,
         selection_protocol as _,
         selection_receiver as _,
         selection_target as _,
@@ -2173,6 +2182,9 @@ public machine publication_clear(
     facts.filesystem_protocol = 0u32;
     facts.program_protocol = 0u32;
     facts.program_result = 0u32;
+    facts.datagram_protocol = 0u32;
+    facts.replies_protocol = 0u32;
+    facts.receive_result = 0u32;
     facts.selection_protocol = 0u32;
     facts.selection_receiver = 0u32;
     facts.selection_target = 0u32;

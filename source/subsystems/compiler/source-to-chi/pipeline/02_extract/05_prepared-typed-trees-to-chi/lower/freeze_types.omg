@@ -719,6 +719,51 @@ machine boundaries_into(
     outcome
 }
 
+// Wire selections own consecutive rows in selection order. No parser page
+// or source text survives into publication.
+machine freeze_wire(
+    source: @[|typed_syntax_side_table|::ProductOperands],
+    destination: @mutable |dynamic_buffer|::DynamicBuffer<|frozen|::ProductOperands>,
+    start: u64,
+    count: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match {
+        count < 5 || count > 9 || start > source.length || count > source.length - start -> false,
+        !|dynamic_buffer|::ensure_len_zeroed_in_place::<|frozen|::ProductOperands>(destination, start + count) -> false,
+        _ -> copy_rows(source, |dynamic_buffer|::as_mut_slice::<|frozen|::ProductOperands>(destination), start, start + count)
+    };
+    outcome
+
+    machine copy_rows(
+        source: @[|typed_syntax_side_table|::ProductOperands],
+        destination: @mutable [|frozen|::ProductOperands],
+        index: u64,
+        end: u64
+    ) -> bool8
+        terminates by end -| index
+    {
+        let copied: bool8 = match {
+            index >= end -> true,
+            index >= source.length || index >= destination.length -> false,
+            _ -> {
+                let item: |typed_syntax_side_table|::ProductOperands = source[index];
+                destination[index] = |frozen|::ProductOperands {
+                    source_span: origin(item.source_span),
+                    subject: operand(item.subject),
+                    provider: operand(item.provider)
+                };
+                true
+            }
+        };
+        transition {
+            !copied || index >= end -> copied,
+            _ -> copy_rows(source, destination, index + 1, end)
+        }
+    }
+}
+
 machine selections_into(
     input: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     output: @mutable |frozen|::LoweredTypes,
@@ -730,7 +775,7 @@ machine selections_into(
     terminates by count - index
 {
     let outcome: bool8 = match index < count {
-        false -> true,
+        false -> output.wire_operands.length == input.wire_operands.length,
         true -> {
             let selection: |typed_syntax_side_table|::BuildSelection = |typed_syntax_side_table|::selections_get(input, index);
             let receiver: |frozen|::SelectionReceiver = match selection.receiver {
@@ -756,6 +801,7 @@ machine selections_into(
                 },
                 requirement_symbol: selection.requirement_symbol,
                 unsafe_atom: selection.unsafe_atom,
+                wire_start: output.wire_operands.length,
                 name_count: selection.names.count,
                 value_count: selection.values.count,
                 names_present: selection.names.start.generation != 0,
@@ -771,7 +817,14 @@ machine selections_into(
             let valid: bool8 = row.route.kind != |declarations|::CALL_PRODUCT || row.route.operation != |build_operations|::BUILD_OP_MATHEMATICS_EXPORT
                 || (row.protocol == |build_operations|::SEL_PROTO_SELECT && row.name_count == 1 && row.value_count == 0 && row.target == 0 && row.requirement_symbol == 0
                 && row.operands.subject.name != 0 && !row.operands.subject.applied && row.operands.provider.name == 0);
-            match valid && |frozen|::push_selection(output, row) {
+            let wire: bool8 = row.route.kind == |declarations|::CALL_PRODUCT && row.route.operation == |build_operations|::BUILD_OP_WIRE_COMPATIBILITY_REQUEST;
+            let retained: bool8 = !wire || freeze_wire(
+                |dynamic_buffer|::as_slice::<|typed_syntax_side_table|::ProductOperands>(@input.wire_operands),
+                @mutable output.wire_operands,
+                row.wire_start,
+                row.name_count as u64
+            );
+            match valid && retained && |frozen|::push_selection(output, row) {
                 false -> false,
                 true -> selections_into(input, output, index + 1, count)
             }
@@ -814,6 +867,8 @@ machine request_member(
         name == names.member_forward_directory -> |frozen|::RequestMember::FilesystemForwardDirectory,
         name == names.member_can_complete -> |frozen|::RequestMember::FilesystemCanComplete,
         name == names.member_launch_program -> |frozen|::RequestMember::LaunchProgram,
+        name == names.member_send -> |frozen|::RequestMember::SendDatagram,
+        name == names.member_receive -> |frozen|::RequestMember::ReceiveDatagram,
         name == names.member_write_log -> |frozen|::RequestMember::WriteLog,
         _ -> |frozen|::RequestMember::Other
     }
@@ -944,6 +999,32 @@ machine freeze_publication(
     output.publication.filesystem_protocol = resolved.filesystem_protocol;
     output.publication.program_protocol = 0;
     output.publication.program_result = 0;
+    output.publication.datagram_protocol = 0;
+    output.publication.replies_protocol = 0;
+    output.publication.receive_result = 0;
+    match resolved.datagram_module != 0 {
+        true -> {
+            output.publication.datagram_protocol = |declarations|::find_child_by_name_and_kind(
+                resolved,
+                resolved.datagram_module,
+                resolved.build_names.type_datagram,
+                |declarations|::KIND_TRAIT
+            );
+            output.publication.replies_protocol = |declarations|::find_child_by_name_and_kind(
+                resolved,
+                resolved.datagram_module,
+                resolved.build_names.type_datagram_replies,
+                |declarations|::KIND_TRAIT
+            );
+            output.publication.receive_result = |declarations|::find_child_by_name_and_kind(
+                resolved,
+                resolved.datagram_module,
+                resolved.build_names.type_receive_result,
+                |declarations|::KIND_DATA
+            );
+        },
+        false -> {}
+    };
     match resolved.program_module != 0 {
         true -> {
             output.publication.program_protocol = |declarations|::find_child_by_name_and_kind(

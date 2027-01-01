@@ -49,7 +49,7 @@ machine call(
         machine_id: 1,
         operation_id: operation,
         boundary_id: match (action in |source|::Request::PrepareService) || (action in |source|::Request::PrepareProductService) || (action in |source|::Request::PrepareUnsafe)
-                || (action in |source|::Request::PrepareRepresentation) {
+                || (action in |source|::Request::PrepareRepresentation) || (action in |source|::Request::PrepareWire) {
             true -> 4,
             false -> 8
         },
@@ -93,7 +93,7 @@ public machine test_interleaved_service_descriptions_use_the_checked_application
         @mutable host,
         @mutable buffers.session_buffers.activation,
         @publication,
-        @buffers.session_buffers.published_names.services,
+        @buffers.session_buffers.published_names,
         @summary,
         @buffers.tables,
         @semantic[..],
@@ -105,7 +105,7 @@ public machine test_interleaved_service_descriptions_use_the_checked_application
         @mutable host,
         @mutable buffers.session_buffers.activation,
         @publication,
-        @buffers.session_buffers.published_names.services,
+        @buffers.session_buffers.published_names,
         @summary,
         @buffers.tables,
         @semantic[..],
@@ -118,7 +118,7 @@ public machine test_interleaved_service_descriptions_use_the_checked_application
         @mutable host,
         @mutable buffers.session_buffers.activation,
         @publication,
-        @buffers.session_buffers.published_names.services,
+        @buffers.session_buffers.published_names,
         @summary,
         @buffers.tables,
         @semantic[..],
@@ -129,7 +129,7 @@ public machine test_interleaved_service_descriptions_use_the_checked_application
         @mutable host,
         @mutable buffers.session_buffers.activation,
         @publication,
-        @buffers.session_buffers.published_names.services,
+        @buffers.session_buffers.published_names,
         @summary,
         @buffers.tables,
         @semantic[..],
@@ -141,7 +141,7 @@ public machine test_interleaved_service_descriptions_use_the_checked_application
         @mutable host,
         @mutable buffers.session_buffers.activation,
         @publication,
-        @buffers.session_buffers.published_names.services,
+        @buffers.session_buffers.published_names,
         @summary,
         @buffers.tables,
         @semantic[..],
@@ -154,7 +154,7 @@ public machine test_interleaved_service_descriptions_use_the_checked_application
         @mutable host,
         @mutable buffers.session_buffers.activation,
         @publication,
-        @buffers.session_buffers.published_names.services,
+        @buffers.session_buffers.published_names,
         @summary,
         @buffers.tables,
         @semantic[..],
@@ -167,7 +167,7 @@ public machine test_interleaved_service_descriptions_use_the_checked_application
         @mutable host,
         @mutable buffers.session_buffers.activation,
         @publication,
-        @buffers.session_buffers.published_names.services,
+        @buffers.session_buffers.published_names,
         @summary,
         @buffers.tables,
         @semantic[..],
@@ -179,7 +179,7 @@ public machine test_interleaved_service_descriptions_use_the_checked_application
         @mutable host,
         @mutable buffers.session_buffers.activation,
         @publication,
-        @buffers.session_buffers.published_names.services,
+        @buffers.session_buffers.published_names,
         @summary,
         @buffers.tables,
         @semantic[..],
@@ -285,7 +285,7 @@ public machine test_product_service_pair_preserves_the_unresolved_path(
         @mutable host,
         @mutable buffers.session_buffers.activation,
         @publication,
-        @buffers.session_buffers.published_names.services,
+        @buffers.session_buffers.published_names,
         @summary,
         @buffers.tables,
         "",
@@ -297,7 +297,7 @@ public machine test_product_service_pair_preserves_the_unresolved_path(
         @mutable host,
         @mutable buffers.session_buffers.activation,
         @publication,
-        @buffers.session_buffers.published_names.services,
+        @buffers.session_buffers.published_names,
         @summary,
         @buffers.tables,
         "",
@@ -309,7 +309,7 @@ public machine test_product_service_pair_preserves_the_unresolved_path(
         @mutable host,
         @mutable buffers.session_buffers.activation,
         @publication,
-        @buffers.session_buffers.published_names.services,
+        @buffers.session_buffers.published_names,
         @summary,
         @buffers.tables,
         "",
@@ -322,7 +322,7 @@ public machine test_product_service_pair_preserves_the_unresolved_path(
         @mutable host,
         @mutable buffers.session_buffers.activation,
         @publication,
-        @buffers.session_buffers.published_names.services,
+        @buffers.session_buffers.published_names,
         @summary,
         @buffers.tables,
         "",
@@ -336,7 +336,7 @@ public machine test_product_service_pair_preserves_the_unresolved_path(
         @mutable host,
         @mutable buffers.session_buffers.activation,
         @publication,
-        @buffers.session_buffers.published_names.services,
+        @buffers.session_buffers.published_names,
         @summary,
         @buffers.tables,
         "",
@@ -348,7 +348,7 @@ public machine test_product_service_pair_preserves_the_unresolved_path(
         @mutable host,
         @mutable buffers.session_buffers.activation,
         @publication,
-        @buffers.session_buffers.published_names.services,
+        @buffers.session_buffers.published_names,
         @summary,
         @buffers.tables,
         "",
@@ -472,7 +472,7 @@ public machine test_interleaved_unsafe_selection_requires_its_own_preparation(
         @mutable host,
         @mutable buffers.session_buffers.activation,
         @publication,
-        @buffers.session_buffers.published_names.services,
+        @buffers.session_buffers.published_names,
         @summary,
         @buffers.tables,
         "Read",
@@ -485,7 +485,7 @@ public machine test_interleaved_unsafe_selection_requires_its_own_preparation(
         @mutable host,
         @mutable buffers.session_buffers.activation,
         @publication,
-        @buffers.session_buffers.published_names.services,
+        @buffers.session_buffers.published_names,
         @summary,
         @buffers.tables,
         "Read",
@@ -497,7 +497,7 @@ public machine test_interleaved_unsafe_selection_requires_its_own_preparation(
         @mutable host,
         @mutable buffers.session_buffers.activation,
         @publication,
-        @buffers.session_buffers.published_names.services,
+        @buffers.session_buffers.published_names,
         @summary,
         @buffers.tables,
         "Read",
@@ -508,7 +508,7 @@ public machine test_interleaved_unsafe_selection_requires_its_own_preparation(
         @mutable host,
         @mutable buffers.session_buffers.activation,
         @publication,
-        @buffers.session_buffers.published_names.services,
+        @buffers.session_buffers.published_names,
         @summary,
         @buffers.tables,
         "Read",
@@ -571,7 +571,7 @@ public machine test_representation_selection_installs_paired_operands_and_refuse
         @mutable host,
         @mutable buffers.session_buffers.activation,
         @publication,
-        @buffers.session_buffers.published_names.services,
+        @buffers.session_buffers.published_names,
         @summary,
         @buffers.tables,
         "",
@@ -586,7 +586,7 @@ public machine test_representation_selection_installs_paired_operands_and_refuse
         @mutable host,
         @mutable buffers.session_buffers.activation,
         @publication,
-        @buffers.session_buffers.published_names.services,
+        @buffers.session_buffers.published_names,
         @summary,
         @buffers.tables,
         "",
@@ -600,7 +600,7 @@ public machine test_representation_selection_installs_paired_operands_and_refuse
         @mutable host,
         @mutable buffers.session_buffers.activation,
         @publication,
-        @buffers.session_buffers.published_names.services,
+        @buffers.session_buffers.published_names,
         @summary,
         @buffers.tables,
         "",
@@ -671,15 +671,37 @@ public machine test_wire_pair_and_returned_demand(
         @operands[..],
         @operands[..]
     ));
-    check(|adapter|::install_wire_pair(
+    mutable publication: |source|::Companions;
+    mutable summary: |inspection|::ModuleSummary;
+    summary.identity_count = 1;
+    mutable names: [|prefix|::IdentitySlot; 1];
+    publication.count = 2;
+    |dynamic_buffer|::clear::<|published_types|::ProductOperands>(@mutable buffers.session_buffers.published_names.wire_operands);
+    check(append_operands(@operands[..5], @mutable buffers.session_buffers.published_names.wire_operands, 0));
+    check(append_operands(@operands[..5], @mutable buffers.session_buffers.published_names.wire_operands, 0));
+    publication.calls[0] = call(1, |source|::Request::PrepareWire { occurrence: 1, start: 0, count: 5 });
+    publication.calls[1] = call(2, |source|::Request::SelectWire { occurrence: 1, start: 4, count: 5 });
+    check(!|adapter|::install(
         @mutable host,
         @mutable buffers.session_buffers.activation,
-        prepare,
-        select,
-        1,
-        @buffers.session_buffers.published_names.services,
-        @operands[..5],
-        @operands[..5]
+        @publication,
+        @buffers.session_buffers.published_names,
+        @summary,
+        @buffers.tables,
+        "",
+        @names[..]
+    ));
+    check(host.count == 0);
+    publication.calls[1] = call(2, |source|::Request::SelectWire { occurrence: 1, start: 5, count: 5 });
+    check(|adapter|::install(
+        @mutable host,
+        @mutable buffers.session_buffers.activation,
+        @publication,
+        @buffers.session_buffers.published_names,
+        @summary,
+        @buffers.tables,
+        "",
+        @names[..]
     ));
     check(host.wire_count == 0);
     check(|tickets|::dispatch(@mutable host, @mutable buffers.session_buffers.activation, owner, prepare, |tickets|::Arguments::Original { receiver: receiver }) in |tickets|::Result::Ticket);
@@ -690,4 +712,20 @@ public machine test_wire_pair_and_returned_demand(
     check(!|plan|::admits_wire(|returned|::Destination::Unselected, true, false, 3, @host, @buffers.session_buffers.activation));
     let sites: @[|tickets|::WireRequest] = |dynamic_buffer|::as_slice::<|tickets|::WireRequest>(@buffers.session_buffers.activation.wire_sites);
     check(sites.length == 1 && sites[0].facts == 1 && sites[0].names[3] == operands[3].subject.name);
+}
+
+machine append_operands(
+    items: @[|published_types|::ProductOperands],
+    output: @mutable |dynamic_buffer|::DynamicBuffer<|published_types|::ProductOperands>,
+    index: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    terminates by items.length -| index
+{
+    let added: bool8 = index < items.length && |dynamic_buffer|::push_in_place::<|published_types|::ProductOperands>(output, items[index]);
+    transition {
+        index >= items.length -> true,
+        !added -> false,
+        _ -> append_operands(items, output, index + 1)
+    }
 }

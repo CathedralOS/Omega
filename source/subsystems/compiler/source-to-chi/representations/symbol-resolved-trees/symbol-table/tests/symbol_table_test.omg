@@ -1,3 +1,4 @@
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {system}/virtual_memory/virtual_memory.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {omega}/language/core/collections/slice.omg;
@@ -1411,4 +1412,33 @@ public machine test_trait_parent_member_lookup_and_unique_boundary_owner_twins()
             }
         };
     }
+}
+
+public machine test_only_installed_datagram_declarations_supply_network_authority()
+    satisfies SymbolTableTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable symbols: |side|::ResolvedSyntaxSideTable = create_resolved_table();
+    let spelling: @[u8] = "language/core/sandbox/datagram.omg";
+    let package_file: |side|::ModuleFile = |side|::ModuleFile {
+        scope: |side|::ROOT_SYMBOL,
+        filename: |side|::intern_name(@mutable symbols.names, spelling),
+        owner: |side|::FileOwner::Package { key: |provenance|::PackageKeyIdentity { .. } }
+    };
+    require_true(|side|::retain_file(@mutable symbols, package_file));
+    require_true(symbols.datagram_module == |side|::SYMBOL_NONE);
+    |side|::init_side_table(@mutable symbols);
+    mutable revision: [u8; 32];
+    revision[0] = 1;
+    let installed_file: |side|::ModuleFile = |side|::ModuleFile {
+        scope: |side|::ROOT_SYMBOL,
+        filename: |side|::intern_name(@mutable symbols.names, spelling),
+        owner: |side|::FileOwner::Toolchain { revision: revision }
+    };
+    require_true(|side|::retain_file(@mutable symbols, installed_file));
+    require_true(symbols.datagram_module == |side|::ROOT_SYMBOL);
+    |side|::init_side_table(@mutable symbols);
+    require_true(symbols.datagram_module == |side|::SYMBOL_NONE);
+    |side|::resolved_syntax_side_table_release(move symbols);
 }

@@ -1,3 +1,4 @@
+use {lowered_program_names}/publication_facts.omg as symbols;
 use {compiler_build_settings}/settings.omg as build_settings;
 use {system}/virtual_memory/virtual_memory.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
@@ -1346,6 +1347,14 @@ machine run_build_log_and_filesystem_twins(
     |fixtures|::check(session.host.allow_program_launch && !session.host.allow_network);
     |fixtures|::check(|installed|::install_reason(companion, 2, @fingerprint, session, session_buffers) == 18u8);
     |fixtures|::check(!session.host.allow_program_launch);
+    companion.calls[4].request = |source|::Request::SendDatagram;
+    |fixtures|::check(|installed|::install_reason(companion, 2, @fingerprint, session, session_buffers) == 19u8);
+    |installed|::configure_build_grants(session, true, false);
+    |fixtures|::check(|installed|::install(companion, 2, @fingerprint, session, session_buffers));
+    companion.calls[4].request = |source|::Request::ReceiveDatagram;
+    |fixtures|::check(|installed|::install_reason(companion, 2, @fingerprint, session, session_buffers) == 19u8);
+    |installed|::configure_build_grants(session, true, false);
+    |fixtures|::check(|installed|::install(companion, 2, @fingerprint, session, session_buffers));
     companion.calls[4].request = |source|::Request::WriteLog;
     |fixtures|::check(|installed|::install(companion, 2, @fingerprint, session, session_buffers));
     session.host.roots.active = true;
@@ -1683,4 +1692,136 @@ machine check_launch_arguments(
             |dynamic_buffer|::release::<u8>(move buffer);
         }
     };
+}
+
+public machine test_datagram_companions_require_the_installed_trait_and_exact_windows()
+    satisfies BuildLogAndFilesystemRequestTests::run
+    reaches |virtual_memory|::OsPageMemory
+    terminates?
+    crashes? Trap
+{
+    match |published_types|::lowered_types_create() {
+        |published_types|::LoweredTypesCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |published_types|::LoweredTypesCreateOutcome::Ok { types as created } -> {
+            mutable types: |published_types|::LoweredTypes = move created;
+            |fixtures|::check(|symbols|::ensure_publication_symbol_capacity(@mutable types.publication, 6));
+            |fixtures|::check(|published_types|::ensure_type_pool_capacity(@mutable types.pool, 26));
+            |fixtures|::check(|published_types|::ensure_type_args_capacity(@mutable types.pool, 3));
+            types.symbol_count = 6;
+            types.publication.symbol_count = 6;
+            types.publication.datagram_protocol = 1;
+            types.publication.replies_protocol = 2;
+            types.publication.receive_result = 3;
+            types.pool.args_count = 3;
+            types.pool.count = 26;
+            members(@mutable types.publication);
+            |fixtures|::check(|published_types|::set_boundary_owner(@mutable types, 3, 1));
+            |fixtures|::check(|published_types|::set_boundary_owner(@mutable types, 4, 2));
+            signature(@mutable types.pool);
+            let send: |published_types|::RequestMember = |published_types|::RequestMember::SendDatagram;
+            let receive: |published_types|::RequestMember = |published_types|::RequestMember::ReceiveDatagram;
+            |fixtures|::check(|source|::classify(@types.publication, @types, send, 4, 25) in |source|::Request::SendDatagram);
+            |fixtures|::check(|source|::classify(@types.publication, @types, receive, 5, 26) in |source|::Request::ReceiveDatagram);
+            |fixtures|::check(|source|::classify(@types.publication, @types, send, 5, 25) in |source|::Request::Unsupported);
+            |fixtures|::check(|source|::classify(@types.publication, @types, receive, 4, 26) in |source|::Request::Unsupported);
+            types.publication.receive_result = 6;
+            |fixtures|::check(|source|::classify(@types.publication, @types, receive, 5, 26) in |source|::Request::Unsupported);
+            types.publication.receive_result = 3;
+            |fixtures|::check(|published_types|::set_pool_arg_at(@mutable types.pool, 2, 20));
+            |fixtures|::check(|published_types|::set_pool_arg_at(@mutable types.pool, 1, 21));
+            |fixtures|::check(|source|::classify(@types.publication, @types, receive, 5, 26) in |source|::Request::Unsupported);
+            |fixtures|::check(|source|::classify(@types.publication, @types, send, 4, 25) in |source|::Request::Unsupported);
+            |published_types|::lowered_types_release(move types);
+        }
+    };
+
+    machine members(
+        publication: @mutable |symbols|::Publication
+    )
+        crashes? Trap
+    {
+        let kinds: @mutable [u8] = |symbols|::symbol_kind_mut_slice(publication);
+        match kinds.length >= 5 {
+            true -> {
+                kinds[3] = |symbols|::KIND_STATE;
+                kinds[4] = |symbols|::KIND_STATE;
+            },
+            false -> {
+                crash Trap;
+            }
+        };
+        let parents: @mutable [u32] = |symbols|::symbol_parent_mut_slice(publication);
+        match parents.length >= 5 {
+            true -> {
+                parents[3] = 1;
+                parents[4] = 2;
+            },
+            false -> {
+                crash Trap;
+            }
+        };
+    }
+
+    machine signature(
+        pool: @mutable |published_types|::TypePool
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let kinds: @mutable [u8] = |published_types|::pool_kind_mut_slice(pool);
+        match kinds.length >= 26 {
+            true -> {
+                kinds[18] = |published_types|::TY_KIND_SLICE;
+                kinds[19] = |published_types|::TY_KIND_REFERENCE;
+                kinds[20] = |published_types|::TY_KIND_REFERENCE;
+                kinds[21] = |published_types|::TY_KIND_DATA;
+                kinds[24] = |published_types|::TY_KIND_MACHINE;
+                kinds[25] = |published_types|::TY_KIND_MACHINE;
+            },
+            false -> {
+                crash Trap;
+            }
+        };
+        let subjects: @mutable [u32] = |published_types|::pool_data_a_mut_slice(pool);
+        match subjects.length >= 26 {
+            true -> {
+                subjects[18] = |published_types|::TYPE_U8;
+                subjects[19] = 19;
+                subjects[20] = 19;
+                subjects[21] = 3;
+                subjects[24] = 0;
+                subjects[25] = 2;
+            },
+            false -> {
+                crash Trap;
+            }
+        };
+        let access: @mutable [u32] = |published_types|::pool_data_b_mut_slice(pool);
+        match access.length >= 26 {
+            true -> {
+                access[19] = |published_types|::REF_ACCESS_SHARED;
+                access[20] = |published_types|::REF_ACCESS_MUTABLE;
+                access[24] = 2;
+                access[25] = 1;
+            },
+            false -> {
+                crash Trap;
+            }
+        };
+        let results: @mutable [u32] = |published_types|::pool_data_c_mut_slice(pool);
+        match results.length >= 26 {
+            true -> {
+                results[24] = |published_types|::TYPE_BOOL;
+                results[25] = 22;
+            },
+            false -> {
+                crash Trap;
+            }
+        };
+        |fixtures|::check(|published_types|::set_pool_arg_at(pool, 0, 20));
+        |fixtures|::check(|published_types|::set_pool_arg_at(pool, 1, 20));
+        |fixtures|::check(|published_types|::set_pool_arg_at(pool, 2, 21));
+    }
 }
