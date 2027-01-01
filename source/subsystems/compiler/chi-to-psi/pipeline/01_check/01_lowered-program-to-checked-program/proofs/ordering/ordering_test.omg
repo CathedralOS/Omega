@@ -1564,3 +1564,123 @@ public machine test_p1_s06b_order_and_comparison_parity_twins()
         }
     };
 }
+
+// Bitset shift-left and remainder interval twins (`1u64 << (x & 63)` and `1u64 << (x % 64)`):
+// - P1: `v == (x & 63)` proves `embed(1u64) << embed(v) <= u64::MAX`.
+// - P2: `v == (x % 64)` proves `embed(1u64) << embed(v) <= u64::MAX`.
+// - N1: `v == (x & 63)` MUST NOT prove `embed(2u64) << embed(v) <= u64::MAX` (`2 << 63 = 2^64 > u64::MAX`).
+// - N2: signed `sv == (sx % 64i64)` without `sx >= 0` MUST NOT prove `embed(1u64) << embed(sv) <= u64::MAX`.
+public machine test_shift_left_and_remainder_interval_twins()
+    satisfies OrderingTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
+            mutable arena: |sa|::SymbolicPropArena = move arena_init;
+            match |cmp|::comparison_scratch_create() {
+                |cmp|::ComparisonScratchCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move arena);
+                    crash Trap;
+                },
+                |cmp|::ComparisonScratchCreateOutcome::Ok { scratch as scratch_init } -> {
+                    mutable cmp_scratch: |cmp|::ComparisonScratch = move scratch_init;
+                    let u64_int: u32 = |sa|::symbolic_arena_intern_int_type(
+                        @mutable arena,
+                        |sa|::IntTypeRow {
+                            carrier: |lp_val|::INT_CARRIER_FIXED,
+                            bits: 64u16,
+                            sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED
+                        }
+                    );
+                    let i64_int: u32 = |sa|::symbolic_arena_intern_int_type(
+                        @mutable arena,
+                        |sa|::IntTypeRow {
+                            carrier: |lp_val|::INT_CARRIER_FIXED,
+                            bits: 64u16,
+                            sign: |lp_val|::SYMBOLIC_INT_SIGN_SIGNED
+                        }
+                    );
+                    let u64_ty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                        @mutable arena,
+                        |sa|::ScalarTypeRow {
+                            kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                            int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                            int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                            float_format: 0u8,
+                            int_bits: 64u16,
+                            callable_contract_id: 0u64
+                        }
+                    );
+                    let i64_ty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                        @mutable arena,
+                        |sa|::ScalarTypeRow {
+                            kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                            int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                            int_sign: |lp_val|::SYMBOLIC_INT_SIGN_SIGNED,
+                            float_format: 0u8,
+                            int_bits: 64u16,
+                            callable_contract_id: 0u64
+                        }
+                    );
+                    let vx: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 101u32, u64_ty);
+                    let vand: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 102u32, u64_ty);
+                    let vrem: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 103u32, u64_ty);
+                    let sx: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 104u32, i64_ty);
+                    let svrem: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 105u32, i64_ty);
+                    let lit_1: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_int, 1u64, false);
+                    let lit_2: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_int, 2u64, false);
+                    let lit_63: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_int, 63u64, false);
+                    let lit_64: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_int, 64u64, false);
+                    let lit_64s: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, i64_int, 64u64, false);
+                    let u64_max_m: u32 = |sa|::symbolic_arena_intern_math_literal_inline(@mutable arena, 18446744073709551615u64, false);
+
+                    let m_1: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable arena, lit_1);
+                    let m_2: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable arena, lit_2);
+                    let m_and: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable arena, vand);
+                    let m_rem: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable arena, vrem);
+                    let m_srem: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable arena, svrem);
+
+                    // P1: `vand == (vx & 63)` -> `1 << vand <= u64::MAX` PROVED.
+                    let rhs_and: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_INTEGER_BITWISE_AND, vx, lit_63, u64_int);
+                    let eq_and: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, vand, rhs_and);
+                    let shl_1_and: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_SHIFT_LEFT, m_1, m_and);
+                    let g_p1: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, shl_1_and, u64_max_m);
+                    let f_p1: [|ord|::OrderFactRow; 1] = [|ord|::OrderFactRow { prop_id: eq_and, source_id: 1u32, is_axiom: true }];
+                    let r_p1: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @f_p1[..], g_p1, @mutable cmp_scratch);
+                    assert_true(r_p1.proved);
+
+                    // P2: `vrem == (vx % 64)` -> `1 << vrem <= u64::MAX` PROVED.
+                    let rhs_rem: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_EXACT_REMAINDER, vx, lit_64, u64_int);
+                    let eq_rem: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, vrem, rhs_rem);
+                    let shl_1_rem: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_SHIFT_LEFT, m_1, m_rem);
+                    let g_p2: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, shl_1_rem, u64_max_m);
+                    let f_p2: [|ord|::OrderFactRow; 1] = [|ord|::OrderFactRow { prop_id: eq_rem, source_id: 2u32, is_axiom: true }];
+                    let r_p2: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @f_p2[..], g_p2, @mutable cmp_scratch);
+                    assert_true(r_p2.proved);
+
+                    // N1: `vand == (vx & 63)` -> `2 << vand <= u64::MAX` MUST NOT BE PROVED.
+                    let shl_2_and: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_SHIFT_LEFT, m_2, m_and);
+                    let g_n1: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, shl_2_and, u64_max_m);
+                    let r_n1: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @f_p1[..], g_n1, @mutable cmp_scratch);
+                    assert_true(!r_n1.proved);
+
+                    // N2: signed `svrem == (sx % 64i64)` without `sx >= 0` -> `1 << svrem <= u64::MAX` MUST NOT BE PROVED.
+                    let rhs_srem: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_EXACT_REMAINDER, sx, lit_64s, i64_int);
+                    let eq_srem: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, svrem, rhs_srem);
+                    let shl_1_srem: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_SHIFT_LEFT, m_1, m_srem);
+                    let g_n2: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, shl_1_srem, u64_max_m);
+                    let f_n2: [|ord|::OrderFactRow; 1] = [|ord|::OrderFactRow { prop_id: eq_srem, source_id: 3u32, is_axiom: true }];
+                    let r_n2: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @f_n2[..], g_n2, @mutable cmp_scratch);
+                    assert_true(!r_n2.proved);
+
+                    |cmp|::comparison_scratch_release(move cmp_scratch);
+                    |sa|::symbolic_arena_release(move arena);
+                }
+            };
+        }
+    };
+}

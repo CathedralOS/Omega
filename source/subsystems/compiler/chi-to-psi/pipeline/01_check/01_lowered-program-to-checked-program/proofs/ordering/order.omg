@@ -52,6 +52,38 @@ const EVAL_OP_MUL: u8 = 3u8;
 const EVAL_OP_CAST: u8 = 4u8;
 const EVAL_OP_EMBED: u8 = 5u8;
 const EVAL_OP_BIT_AND: u8 = 6u8;
+const EVAL_OP_REM: u8 = 7u8;
+const EVAL_OP_SHL: u8 = 8u8;
+
+// Exact `val << shift` in signed `i128` without overflow. Fails closed if
+// `shift > 126` or if shifting would overflow/underflow `i128`.
+machine safe_shl_i128(
+    val: i128,
+    shift: u64
+) -> OptI128 {
+    let outcome: OptI128 = match {
+        shift > 126u64 -> OptI128 { present: false, value: 0i128 },
+        shift == 0u64 -> OptI128 { present: true, value: val },
+        val == 0i128 -> OptI128 { present: true, value: 0i128 },
+        val > 0i128 -> {
+            let max_base: i128 = 170141183460469231731687303715884105727i128 >>(shift as i128);
+            match val <= max_base {
+                true -> OptI128 { present: true, value: val <<% (shift as i128) },
+                false -> OptI128 { present: false, value: 0i128 }
+            }
+        },
+        val > - 170141183460469231731687303715884105727i128 -> {
+            let abs_val: i128 = 0i128 - val;
+            let max_base: i128 = 170141183460469231731687303715884105727i128 >>(shift as i128);
+            match abs_val <= max_base {
+                true -> OptI128 { present: true, value: 0i128 -% (abs_val <<% (shift as i128)) },
+                false -> OptI128 { present: false, value: 0i128 }
+            }
+        },
+        _ -> OptI128 { present: false, value: 0i128 }
+    };
+    outcome
+}
 
 const I128_HALF_LIMIT: i128 = 85070591730234615865843651857942052863i128;
 const SQRT_I128_SAFE: i128 = 9223372036854775807i128;
@@ -1238,6 +1270,61 @@ machine eval_interval_worklist(
                     _ -> empty_exact_interval()
                 }
             },
+            op_kind == EVAL_OP_REM -> {
+                let l_nonneg: bool8 = left_iv.has_lower && left_iv.lower >= 0i128;
+                let r_pos_bounded: bool8 = right_iv.has_lower && right_iv.lower > 0i128 && right_iv.has_upper && right_iv.upper >= right_iv.lower;
+                match l_nonneg && r_pos_bounded {
+                    false -> empty_exact_interval(),
+                    true -> {
+                        let rem_hi: i128 = right_iv.upper - 1i128;
+                        let out_hi: i128 = match left_iv.has_upper && left_iv.upper < rem_hi {
+                            true -> left_iv.upper,
+                            false -> rem_hi
+                        };
+                        ExactInterval {
+                            has_lower: true,
+                            has_upper: true,
+                            lower: 0i128,
+                            upper: out_hi,
+                            lower_source: 0u32,
+                            upper_source: 0u32
+                        }
+                    }
+                }
+            },
+            op_kind == EVAL_OP_SHL -> {
+                let shift_ok: bool8 = left_iv.has_lower && left_iv.has_upper && left_iv.lower <= left_iv.upper && right_iv.has_lower && right_iv.has_upper
+                    && right_iv.lower >= 0i128 && right_iv.lower <= right_iv.upper && right_iv.upper <= 126i128;
+                match !shift_ok {
+                    true -> empty_exact_interval(),
+                    false -> {
+                        let r_lo: u64 = right_iv.lower as u64;
+                        let r_hi: u64 = right_iv.upper as u64;
+                        let lo_shift: u64 = match left_iv.lower >= 0i128 {
+                            true -> r_lo,
+                            false -> r_hi
+                        };
+                        let hi_shift: u64 = match left_iv.upper >= 0i128 {
+                            true -> r_hi,
+                            false -> r_lo
+                        };
+                        let s_lo: OptI128 = safe_shl_i128(left_iv.lower, lo_shift);
+                        let s_hi: OptI128 = safe_shl_i128(left_iv.upper, hi_shift);
+                        match s_lo.present && s_hi.present && s_lo.value <= s_hi.value {
+                            true ->
+                                ExactInterval {
+                                    has_lower: true,
+                                    has_upper: true,
+                                    lower: s_lo.value,
+                                    upper: s_hi.value,
+                                    lower_source: 0u32,
+                                    upper_source: 0u32
+                                },
+                            false -> empty_exact_interval()
+                        }
+                    }
+                }
+            },
             _ -> empty_exact_interval()
         };
         outcome
@@ -1395,6 +1482,18 @@ machine eval_interval_worklist(
                                         )
                                 }
                             },
+                            node.kind == |st|::SCALAR_KIND_EXACT_REMAINDER || node.kind == |st|::SCALAR_KIND_WRAPPING_REMAINDER || node.kind == |st|::SCALAR_KIND_SATURATING_REMAINDER -> {
+                                let ty_rem: |sa|::IntTypeLookup = scalar_int_type_row(arena, frame.term_id);
+                                match ty_rem.found && ty_rem.row.sign == |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED && ty_rem.row.carrier == |lp_val|::INT_CARRIER_FIXED
+                                        && ty_rem.row.bits > 0u16 && ty_rem.row.bits <= 64u16 {
+                                    true -> push_binary_expansion(scratch, EVAL_DOMAIN_SCALAR, EVAL_OP_REM, frame.term_id, node.a, node.b),
+                                    false ->
+                                        |dynamic_buffer|::push_in_place::<ExactInterval>(
+                                            @mutable scratch.eval_values,
+                                            scalar_leaf_interval(arena, facts, frame.term_id)
+                                        )
+                                }
+                            },
                             node.kind == |st|::SCALAR_KIND_VALUE -> {
                                 let def_l: TermDefLookup = find_value_definition(arena, facts, frame.term_id);
                                 let unfold_def: bool8 = match def_l.found && def_l.rhs_term_id != frame.term_id {
@@ -1403,7 +1502,9 @@ machine eval_interval_worklist(
                                         let rhs_l: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, def_l.rhs_term_id);
                                         rhs_l.found && (rhs_l.node.kind == |st|::SCALAR_KIND_INTEGER_WIDEN || rhs_l.node.kind == |st|::SCALAR_KIND_INTEGER_EXACT_CAST
                                             || rhs_l.node.kind == |st|::SCALAR_KIND_INTEGER_BITWISE_AND || rhs_l.node.kind == |st|::SCALAR_KIND_EXACT_ADD
-                                            || rhs_l.node.kind == |st|::SCALAR_KIND_EXACT_SUBTRACT || rhs_l.node.kind == |st|::SCALAR_KIND_EXACT_MULTIPLY)
+                                            || rhs_l.node.kind == |st|::SCALAR_KIND_EXACT_SUBTRACT || rhs_l.node.kind == |st|::SCALAR_KIND_EXACT_MULTIPLY
+                                            || rhs_l.node.kind == |st|::SCALAR_KIND_EXACT_REMAINDER || rhs_l.node.kind == |st|::SCALAR_KIND_WRAPPING_REMAINDER
+                                            || rhs_l.node.kind == |st|::SCALAR_KIND_SATURATING_REMAINDER)
                                     }
                                 };
                                 match unfold_def {
@@ -1491,6 +1592,10 @@ machine eval_interval_worklist(
                                         push_binary_expansion(scratch, EVAL_DOMAIN_MATH, EVAL_OP_SUB, frame.term_id, node.a, node.b),
                                     node.kind == |st|::MATH_KIND_MULTIPLY ->
                                         push_binary_expansion(scratch, EVAL_DOMAIN_MATH, EVAL_OP_MUL, frame.term_id, node.a, node.b),
+                                    node.kind == |st|::MATH_KIND_SHIFT_LEFT ->
+                                        push_binary_expansion(scratch, EVAL_DOMAIN_MATH, EVAL_OP_SHL, frame.term_id, node.a, node.b),
+                                    node.kind == |st|::MATH_KIND_REMAINDER ->
+                                        push_binary_expansion(scratch, EVAL_DOMAIN_MATH, EVAL_OP_REM, frame.term_id, node.a, node.b),
                                     node.kind == |st|::MATH_KIND_EMBED -> {
                                         let ok1: bool8 = |dynamic_buffer|::push_in_place::<EvalFrame>(
                                             @mutable scratch.eval_frames,
