@@ -4472,7 +4472,28 @@ machine seed_machine_storage_entry_facts(
     }
 }
 
+machine located_point_to_storage_flow_point(
+    program: @|lp_ir|::LoweredProgram,
+    storage_ctx: @|sr_mach|::MachineStorageContext,
+    loc: |kis|::LocatedPoint
+) -> |sr_flow|::Point
+    reaches none
+{
+    let blk_idx: u64 = storage_ctx.block_start +| (loc.block_slot as u64);
+    let max_pos: u64 = match blk_idx < program.blocks.length {
+        true -> |lp_ir|::blocks_at(program, blk_idx).inst_count as u64,
+        false -> 0u64
+    };
+    let raw_pos: u64 = loc.position as u64;
+    let clamped_pos: u64 = match raw_pos > max_pos {
+        true -> max_pos,
+        false -> raw_pos
+    };
+    |sr_flow|::point(|sb_terms|::handle(blk_idx +| 1u64), clamped_pos)
+}
+
 machine program_point_to_storage_flow_point(
+    program: @|lp_ir|::LoweredProgram,
     graph_dom: @|kis|::SymbolicGraphDom,
     storage_ctx: @|sr_mach|::MachineStorageContext,
     pt: |lp_obl|::ProgramPoint
@@ -4487,7 +4508,7 @@ machine program_point_to_storage_flow_point(
                 false -> {
                     let loc: |kis|::LocatedPoint = |kis|::graph_locate_point(graph_dom, pt);
                     match loc.found {
-                        true -> |sr_flow|::point(|sb_terms|::handle(storage_ctx.block_start +| (loc.block_slot as u64) +| 1u64), loc.position as u64),
+                        true -> located_point_to_storage_flow_point(program, storage_ctx, loc),
                         false -> |sr_flow|::point(0u32, 0u64)
                     }
                 }
@@ -4496,7 +4517,7 @@ machine program_point_to_storage_flow_point(
         false -> {
             let loc: |kis|::LocatedPoint = |kis|::graph_locate_point(graph_dom, pt);
             match loc.found {
-                true -> |sr_flow|::point(|sb_terms|::handle(storage_ctx.block_start +| (loc.block_slot as u64) +| 1u64), loc.position as u64),
+                true -> located_point_to_storage_flow_point(program, storage_ctx, loc),
                 false -> |sr_flow|::point(0u32, 0u64)
             }
         }
@@ -4521,7 +4542,7 @@ machine build_filtered_knowledge_for_point(
     reaches |virtual_memory|::OsPageMemory
 {
     |lp_know|::knowledge_table_clear(out_knowledge);
-    let obl_pt: |sr_flow|::Point = |sr_flow|::point(|sb_terms|::handle(storage_ctx.block_start +| (obl_loc.block_slot as u64) +| 1u64), obl_loc.position as u64);
+    let obl_pt: |sr_flow|::Point = located_point_to_storage_flow_point(program, @$storage_ctx, obl_loc);
     let know_rows: @[|lp_val|::KnowledgeRow] = |dynamic_buffer|::as_slice::<|lp_val|::KnowledgeRow>(@program.wave_tables.knowledge.rows);
     let blk_count: u64 = storage_ctx.block_count;
     let snap_len: u64 = storage_ctx.entry_snapshot_facts.length;
@@ -4644,7 +4665,7 @@ machine build_filtered_knowledge_for_point(
                 let step_ok: bool8 = match |kis|::graph_dominates_point(gdom, row.available_from, o_point) {
                     false -> true,
                     true -> {
-                        let from_pt: |sr_flow|::Point = program_point_to_storage_flow_point(gdom, @$sctx, row.available_from);
+                        let from_pt: |sr_flow|::Point = program_point_to_storage_flow_point(prog, gdom, @$sctx, row.available_from);
                         push_fresh_conjuncts(prog, ar, sctx, conjs, row.proposition, from_pt, row.available_from, row.justification, o_pt, out_know)
                     }
                 };
