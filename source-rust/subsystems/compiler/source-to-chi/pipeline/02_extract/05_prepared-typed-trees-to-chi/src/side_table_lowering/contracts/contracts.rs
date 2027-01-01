@@ -50,8 +50,8 @@ pub(crate) use machine_contracts::{
     lower_machine_contracts, lower_machine_contracts_read_only, lower_state_signature_contracts,
 };
 pub(super) use math_and_types::{
-    CoreNatBinaryOp, callback_result_relation_declaration, callback_subject_record_type,
-    core_nat_binary_op, static_callback,
+    callback_result_relation_declaration, callback_subject_record_type, core_nat_binary_op,
+    static_callback,
 };
 pub(in crate::side_table_lowering) use propositions::scalar_type_from_type_id;
 pub(super) use propositions::{is_identity, is_mere_call, lookup_record_or_sum_field};
