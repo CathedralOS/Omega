@@ -277,7 +277,7 @@ public machine test_single_form_entry_and_layout_regressions()
     let clean_layout_matched: bool8 = clean_layout_ok && |text_list|::text_list_count(@clean_layout) == 0u64;
     |text_list|::text_list_release(move clean_layout);
 
-    blocks? |x4_tests_helpers|::write_relative_file(root_slice, "source-rust/subsystems/compiler/source-to-psi/pipeline/bogus-stage/marker.txt", "unexpected");
+    blocks? |x4_tests_helpers|::write_relative_file(root_slice, "source-rust/subsystems/compiler/source-to-chi/pipeline/bogus-stage/marker.txt", "unexpected");
     blocks? |x4_tests_helpers|::write_relative_file(
         root_slice,
         "source-rust/subsystems/compiler/psi-to-code/pipeline/00_admit/unexpected-stage/marker.txt",
@@ -700,7 +700,7 @@ public machine test_unreadable_production_source_reported_by_both_audits()
 
     blocks? |x4_tests_helpers|::write_relative_file(root_slice, "source-rust/subsystems/compiler/build/Cargo.toml", "[package]\nname=\"b\"\n");
     blocks? |x4_tests_helpers|::write_relative_file(root_slice, "source-rust/subsystems/package-manager/Cargo.toml", "[package]\nname=\"pm\"\n");
-    blocks? |x4_tests_helpers|::write_relative_file(root_slice, "source-rust/subsystems/compiler/source-to-psi/Cargo.toml", "[package]\nname=\"sd\"\n");
+    blocks? |x4_tests_helpers|::write_relative_file(root_slice, "source-rust/subsystems/compiler/source-to-chi/Cargo.toml", "[package]\nname=\"sd\"\n");
     blocks? |x4_tests_helpers|::write_relative_file(root_slice, "source-rust/subsystems/compiler/psi-to-code/Cargo.toml", "[package]\nname=\"nd\"\n");
     blocks? |x4_tests_helpers|::write_relative_file(root_slice, "source-rust/subsystems/compiler/input.rs", "fn valid() {}\n");
     blocks? |x4_tests_helpers|::write_relative_file(root_slice, "source-rust/subsystems/interpreter/clean.rs", "fn clean() {}\n");

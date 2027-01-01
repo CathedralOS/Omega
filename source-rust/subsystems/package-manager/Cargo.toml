@@ -14,7 +14,7 @@ build-consent = { path = "../compiler/build/evaluation/authority/consent" }
 build-providers = { path = "../compiler/build/providers" }
 build-model = { path = "../compiler/build/model" }
 project-build = { path = "../compiler/build", default-features = false }
-source-completion-accounting = { path = "../compiler/source-to-psi/representations/evaluation-receipts", default-features = false }
+source-completion-accounting = { path = "../compiler/chi-to-psi/representations/evaluation-receipts", default-features = false }
 host-provider-inputs = { path = "../compiler/psi-to-code/representations/admitted-native-inputs/host-providers" }
 declaration-scope = { path = "../compiler/foundation/declaration-scope" }
 record-storage = { path = "../../foundation/record-storage" }
@@ -33,10 +33,10 @@ target = { path = "../compiler/psi-to-code/targets/target" }
 provider-admission = { path = "../compiler/psi-to-code/verification/provider-admission" }
 semantic-vocabulary = { path = "../compiler/foundation/semantic-records" }
 diagnostics = { path = "../../foundation/diagnostics" }
-source-syntax = { path = "../compiler/source-to-psi/source-syntax" }
-syntax-trees = { path = "../compiler/source-to-psi/representations/syntax-trees" }
+source-syntax = { path = "../compiler/source-to-chi/source-syntax" }
+syntax-trees = { path = "../compiler/source-to-chi/representations/syntax-trees" }
 terminal-psi = { path = "../compiler/psi" }
-tokens = { path = "../compiler/source-to-psi/representations/tokens" }
+tokens = { path = "../compiler/source-to-chi/representations/tokens" }
 
 [[example]]
 name = "bootstrap-hosted-build"

@@ -137,7 +137,21 @@ public machine source_compiler(
 ) -> @[u8]
     reaches none
 {
-    "source-rust/subsystems/compiler/source-to-psi"
+    "source-rust/subsystems/compiler/source-to-chi"
+}
+
+public machine chi_root(
+) -> @[u8]
+    reaches none
+{
+    "source-rust/subsystems/compiler/chi"
+}
+
+public machine chi_to_psi_root(
+) -> @[u8]
+    reaches none
+{
+    "source-rust/subsystems/compiler/chi-to-psi"
 }
 
 public machine source_driver(
@@ -200,7 +214,7 @@ public machine source_provider_publication(
 ) -> @[u8]
     reaches none
 {
-    "source-rust/subsystems/compiler/source-to-psi/representations/published-target-providers"
+    "source-rust/subsystems/compiler/chi-to-psi/representations/published-target-providers"
 }
 
 public machine native_provider_demand(
@@ -242,13 +256,15 @@ public machine text_reader(
 ) -> @[u8]
     reaches none
 {
-    "source-rust/subsystems/compiler/source-to-psi/source-syntax"
+    "source-rust/subsystems/compiler/source-to-chi/source-syntax"
 }
 
 public const SHARED_PSI_COUNT: u64 = 2u64;
 public const PSI_CONSUMERS_COUNT: u64 = 4u64;
 public const PERMITTED_OWNERS_COUNT: u64 = 13u64;
 public const PSI_STAGES_COUNT: u64 = 8u64;
+public const SOURCE_TO_CHI_STAGES_COUNT: u64 = 6u64;
+public const CHI_TO_PSI_STAGES_COUNT: u64 = 2u64;
 public const NATIVE_STAGES_COUNT: u64 = 5u64;
 public const FRONTEND_COUNT: u64 = 4u64;
 public const FRONTEND_OPERATIONS_COUNT: u64 = 2u64;
@@ -314,10 +330,10 @@ public machine frontend_at(
     reaches none
 {
     let items: [@[u8]; 4] = [
-        "source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens",
-        "source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees",
-        "source-rust/subsystems/compiler/source-to-psi/representations/tokens",
-        "source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees"
+        "source-rust/subsystems/compiler/source-to-chi/pipeline/00_ingest/00_source-files-to-tokens",
+        "source-rust/subsystems/compiler/source-to-chi/pipeline/00_ingest/01_tokens-to-syntax-trees",
+        "source-rust/subsystems/compiler/source-to-chi/representations/tokens",
+        "source-rust/subsystems/compiler/source-to-chi/representations/syntax-trees"
     ];
     transition entry_index < 4u64 {
         true -> items[entry_index],
@@ -344,15 +360,37 @@ public machine psi_stage_at(
     let items: [@[u8]; 8] = [
         frontend_at(0u64),
         frontend_at(1u64),
-        "source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees",
-        "source-rust/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees",
-        "source-rust/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees",
-        "source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program",
-        "source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program",
-        "source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi"
+        "source-rust/subsystems/compiler/source-to-chi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees",
+        "source-rust/subsystems/compiler/source-to-chi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees",
+        "source-rust/subsystems/compiler/source-to-chi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees",
+        "source-rust/subsystems/compiler/source-to-chi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program",
+        "source-rust/subsystems/compiler/chi-to-psi/pipeline/01_check/01_lowered-program-to-checked-program",
+        "source-rust/subsystems/compiler/chi-to-psi/pipeline/02_publish/02_checked-program-to-psi"
     ];
     transition entry_index < 8u64 {
         true -> items[entry_index],
+        false -> ""
+    }
+}
+
+public machine source_to_chi_stage_at(
+    entry_index: u64
+) -> @[u8]
+    reaches none
+{
+    transition entry_index < SOURCE_TO_CHI_STAGES_COUNT {
+        true -> psi_stage_at(entry_index),
+        false -> ""
+    }
+}
+
+public machine chi_to_psi_stage_at(
+    entry_index: u64
+) -> @[u8]
+    reaches none
+{
+    transition entry_index < CHI_TO_PSI_STAGES_COUNT {
+        true -> psi_stage_at(entry_index + SOURCE_TO_CHI_STAGES_COUNT),
         false -> ""
     }
 }

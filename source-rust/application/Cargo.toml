@@ -28,7 +28,7 @@ terminal-runtime = { path = "../subsystems/interpreter/host" }
 libmimalloc-sys = "0.1.49"
 mimalloc = { version = "0.1", default-features = false }
 compiler = { path = "../subsystems/compiler", default-features = false }
-source-compiler = { path = "../subsystems/compiler/source-to-psi", default-features = false }
+source-compiler = { path = "../subsystems/compiler/source-to-chi", default-features = false }
 project-build = { path = "../subsystems/compiler/build", default-features = false }
 artifacts = { path = "../subsystems/compiler/foundation/measurements" }
 compiler-identity = { path = "../subsystems/compiler/foundation/compiler-identity" }

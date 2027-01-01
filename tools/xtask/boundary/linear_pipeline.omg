@@ -22,7 +22,14 @@ public machine source_pipeline_root(
 ) -> @[u8]
     reaches none
 {
-    "source-rust/subsystems/compiler/source-to-psi/pipeline"
+    "source-rust/subsystems/compiler/source-to-chi/pipeline"
+}
+
+public machine chi_to_psi_pipeline_root(
+) -> @[u8]
+    reaches none
+{
+    "source-rust/subsystems/compiler/chi-to-psi/pipeline"
 }
 
 public machine native_pipeline_root(
@@ -32,7 +39,7 @@ public machine native_pipeline_root(
     "source-rust/subsystems/compiler/psi-to-code/pipeline"
 }
 
-public const REPRESENTATIONS_COUNT: u64 = 2u64;
+public const REPRESENTATIONS_COUNT: u64 = 3u64;
 
 public machine representation_root_at(
     index: u64
@@ -40,28 +47,30 @@ public machine representation_root_at(
     reaches none
 {
     transition index {
-        0u64 -> "source-rust/subsystems/compiler/source-to-psi/representations",
-        1u64 -> "source-rust/subsystems/compiler/psi-to-code/representations",
+        0u64 -> "source-rust/subsystems/compiler/source-to-chi/representations",
+        1u64 -> "source-rust/subsystems/compiler/chi-to-psi/representations",
+        2u64 -> "source-rust/subsystems/compiler/psi-to-code/representations",
         _ -> ""
     }
 }
 
-public const RETIRED_COUNT: u64 = 6u64;
+public const RETIRED_COUNT: u64 = 7u64;
 
 public machine retired_path_at(
     index: u64
 ) -> @[u8]
     reaches none
 {
-    let items: [@[u8]; 6] = [
+    let items: [@[u8]; 7] = [
         "source-rust/subsystems/compiler/psi-to-code/saved-inputs",
         "omega-rust/omega/compilation/pipeline/07_native-layout",
         "omega-rust/omega/compilation/backend",
         "omega-rust/omega/compilation/realization",
         "omega-rust/omega/foundation",
-        "source-rust/subsystems/compiler/source-to-psi/driver/resolve_and_type"
+        "source-rust/subsystems/compiler/source-to-psi",
+        "source-rust/subsystems/compiler/source-to-chi/driver/resolve_and_type"
     ];
-    transition index < 6u64 {
+    transition index < 7u64 {
         true -> items[index],
         false -> ""
     }
@@ -136,7 +145,11 @@ public machine classify_stage(
 ) -> StagePhase
     reaches none
 {
-    let outcome: StagePhase = match |byte_buffer|::bytes_equal(path, |paths|::source_driver()) {
+    let is_source_or_chi_driver: bool8 = |byte_buffer|::bytes_equal(path, |paths|::source_driver()) || |byte_buffer|::bytes_equal(
+        path,
+        |paths|::chi_to_psi_root()
+    );
+    let outcome: StagePhase = match is_source_or_chi_driver {
         true -> StagePhase {
                 has_phase: true,
                 group: 0u64,
@@ -200,8 +213,8 @@ public machine issuer_crate_at(
     reaches none
 {
     let crates: [@[u8]; 2] = [
-        "source-rust/subsystems/compiler/source-to-psi/representations/lowered-source-publication/issuer",
-        "source-rust/subsystems/compiler/source-to-psi/representations/checked-program/issuer"
+        "source-rust/subsystems/compiler/chi-to-psi/representations/lowered-source-publication/issuer",
+        "source-rust/subsystems/compiler/chi-to-psi/representations/checked-program/issuer"
     ];
     transition index < 2u64 {
         true -> crates[index],
@@ -227,8 +240,8 @@ public machine issuer_representation_at(
     reaches none
 {
     let representations: [@[u8]; 2] = [
-        "source-rust/subsystems/compiler/source-to-psi/representations/lowered-source-publication",
-        "source-rust/subsystems/compiler/source-to-psi/representations/checked-program"
+        "source-rust/subsystems/compiler/chi-to-psi/representations/lowered-source-publication",
+        "source-rust/subsystems/compiler/chi-to-psi/representations/checked-program"
     ];
     transition index < 2u64 {
         true -> representations[index],
@@ -308,16 +321,16 @@ public machine source_representation_stage(
     let outcome: |support|::IndexLookup = match {
         |byte_buffer|::bytes_equal(path, |paths|::frontend_at(2u64)) -> |support|::IndexLookup::Found { index: 0u64 },
         |support|::under(path, |paths|::frontend_at(3u64)) -> |support|::IndexLookup::Found { index: 1u64 },
-        |support|::under(path, "source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees") ->
+        |support|::under(path, "source-rust/subsystems/compiler/source-to-chi/representations/symbol-resolved-trees") ->
             |support|::IndexLookup::Found { index: 2u64 },
-        |support|::under(path, "source-rust/subsystems/compiler/source-to-psi/representations/typed-trees") -> |support|::IndexLookup::Found { index: 3u64 },
-        |support|::under(path, "source-rust/subsystems/compiler/source-to-psi/representations/prepared-source") -> |support|::IndexLookup::Found { index: 4u64 },
-        |support|::under(path, "source-rust/subsystems/compiler/source-to-psi/representations/lowered-program") || |support|::under(path, "source-rust/subsystems/compiler/source-to-psi/representations/lowered-source-publication") ->
+        |support|::under(path, "source-rust/subsystems/compiler/source-to-chi/representations/typed-trees") -> |support|::IndexLookup::Found { index: 3u64 },
+        |support|::under(path, "source-rust/subsystems/compiler/source-to-chi/representations/prepared-source") -> |support|::IndexLookup::Found { index: 4u64 },
+        |support|::under(path, "source-rust/subsystems/compiler/chi-to-psi/representations/lowered-program") || |support|::under(path, "source-rust/subsystems/compiler/chi-to-psi/representations/lowered-source-publication") ->
             |support|::IndexLookup::Found { index: 5u64 },
-        |support|::under(path, "source-rust/subsystems/compiler/source-to-psi/representations/checked-program") -> |support|::IndexLookup::Found { index: 6u64 },
-        |support|::under(path, |paths|::source_provider_publication()) || |support|::under(path, "source-rust/subsystems/compiler/source-to-psi/representations/provider-choice-inputs") ->
+        |support|::under(path, "source-rust/subsystems/compiler/chi-to-psi/representations/checked-program") -> |support|::IndexLookup::Found { index: 6u64 },
+        |support|::under(path, |paths|::source_provider_publication()) || |support|::under(path, "source-rust/subsystems/compiler/chi-to-psi/representations/provider-choice-inputs") ->
             |support|::IndexLookup::Found { index: 7u64 },
-        |support|::under(path, "source-rust/subsystems/compiler/source-to-psi/representations/evaluation-receipts") || |support|::under(path, "source-rust/subsystems/compiler/source-to-psi/representations/retained-product-selections") ->
+        |support|::under(path, "source-rust/subsystems/compiler/chi-to-psi/representations/evaluation-receipts") || |support|::under(path, "source-rust/subsystems/compiler/chi-to-psi/representations/retained-product-selections") ->
             |support|::IndexLookup::Found { index: 8u64 },
         _ -> |support|::IndexLookup::Missing
     };
@@ -334,23 +347,23 @@ public machine forbidden_frontend(
     let parser: @[u8] = |paths|::frontend_at(1u64);
     let tokens: @[u8] = |paths|::frontend_at(2u64);
     let syntax: @[u8] = |paths|::frontend_at(3u64);
-    let source_files: @[u8] = "source-rust/subsystems/compiler/source-to-psi/representations/source-files";
-    let resolved: @[u8] = "source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees";
-    let declarations: @[u8] = "source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations";
-    let symbol_table: @[u8] = "source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table";
-    let lowered: @[u8] = "source-rust/subsystems/compiler/source-to-psi/representations/lowered-program";
-    let checked: @[u8] = "source-rust/subsystems/compiler/source-to-psi/representations/checked-program";
+    let source_files: @[u8] = "source-rust/subsystems/compiler/source-to-chi/representations/source-files";
+    let resolved: @[u8] = "source-rust/subsystems/compiler/source-to-chi/representations/symbol-resolved-trees";
+    let declarations: @[u8] = "source-rust/subsystems/compiler/source-to-chi/representations/symbol-resolved-trees/declarations";
+    let symbol_table: @[u8] = "source-rust/subsystems/compiler/source-to-chi/representations/symbol-resolved-trees/symbol-table";
+    let lowered: @[u8] = "source-rust/subsystems/compiler/chi-to-psi/representations/lowered-program";
+    let checked: @[u8] = "source-rust/subsystems/compiler/chi-to-psi/representations/checked-program";
     let source_level_reps: [@[u8]; 10] = [
         tokens,
         syntax,
         resolved,
-        "source-rust/subsystems/compiler/source-to-psi/representations/typed-trees",
-        "source-rust/subsystems/compiler/source-to-psi/representations/prepared-source",
-        "source-rust/subsystems/compiler/source-to-psi/representations/lowered-source-publication",
+        "source-rust/subsystems/compiler/source-to-chi/representations/typed-trees",
+        "source-rust/subsystems/compiler/source-to-chi/representations/prepared-source",
+        "source-rust/subsystems/compiler/chi-to-psi/representations/lowered-source-publication",
         |paths|::source_provider_publication(),
-        "source-rust/subsystems/compiler/source-to-psi/representations/provider-choice-inputs",
-        "source-rust/subsystems/compiler/source-to-psi/representations/evaluation-receipts",
-        "source-rust/subsystems/compiler/source-to-psi/representations/retained-product-selections"
+        "source-rust/subsystems/compiler/chi-to-psi/representations/provider-choice-inputs",
+        "source-rust/subsystems/compiler/chi-to-psi/representations/evaluation-receipts",
+        "source-rust/subsystems/compiler/chi-to-psi/representations/retained-product-selections"
     ];
     let late_source_owner: bool8 = |support|::under(start, |paths|::psi_stage_at(6u64)) || |support|::under(start, lowered) || |support|::under(start, checked)
         || |support|::under(start, |paths|::source_provider_publication());
@@ -502,10 +515,10 @@ public machine layout_violations(
 {
     let ok: bool8 = blocks? check_pipeline_layout(repository_root, source_pipeline_root(), 0u64, violations_out) && blocks? check_pipeline_layout(
         repository_root,
-        native_pipeline_root(),
-        1u64,
+        chi_to_psi_pipeline_root(),
+        2u64,
         violations_out
-    );
+    ) && blocks? check_pipeline_layout(repository_root, native_pipeline_root(), 1u64, violations_out);
     let result: bool8 = match ok {
         false -> false,
         true -> {
@@ -521,9 +534,10 @@ public machine layout_violations(
     ) -> @[u8]
         reaches none
     {
-        transition stage_kind == 0u64 {
-            true -> |paths|::psi_stage_at(index),
-            false -> |paths|::native_stage_at(index)
+        transition stage_kind {
+            0u64 -> |paths|::source_to_chi_stage_at(index),
+            2u64 -> |paths|::chi_to_psi_stage_at(index),
+            _ -> |paths|::native_stage_at(index)
         }
     }
 
@@ -532,9 +546,10 @@ public machine layout_violations(
     ) -> u64
         reaches none
     {
-        transition stage_kind == 0u64 {
-            true -> |paths|::PSI_STAGES_COUNT,
-            false -> |paths|::NATIVE_STAGES_COUNT
+        transition stage_kind {
+            0u64 -> |paths|::SOURCE_TO_CHI_STAGES_COUNT,
+            2u64 -> |paths|::CHI_TO_PSI_STAGES_COUNT,
+            _ -> |paths|::NATIVE_STAGES_COUNT
         }
     }
 
@@ -1097,8 +1112,8 @@ public machine violations_in_memory(
                 let phase: StagePhase = classify_stage(start);
                 let bad_location: bool8 = is_in_retired(start, 0u64) || ((|support|::under(start, source_pipeline_root()) || |support|::under(
                     start,
-                    native_pipeline_root()
-                )) && !phase.has_phase);
+                    chi_to_psi_pipeline_root()
+                ) || |support|::under(start, native_pipeline_root())) && !phase.has_phase);
                 match bad_location {
                     false -> {},
                     true -> {
@@ -1113,7 +1128,8 @@ public machine violations_in_memory(
                     start,
                     |paths|::native_provider_runtime_root()
                 );
-                let is_representation: bool8 = |support|::under(start, representation_root_at(0u64)) || |support|::under(start, representation_root_at(1u64));
+                let is_representation: bool8 = |support|::under(start, representation_root_at(0u64)) || |support|::under(start, representation_root_at(1u64))
+                    || |support|::under(start, representation_root_at(2u64));
                 let is_frontend: bool8 = |byte_buffer|::bytes_equal(start, |paths|::frontend_at(0u64)) || |byte_buffer|::bytes_equal(
                     start,
                     |paths|::frontend_at(1u64)
@@ -1449,7 +1465,7 @@ public machine check_retired_cloned_asts_on_disk(
     crashes? Abort
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
 {
-    let retired_directory: @[u8] = "source-rust/subsystems/compiler/source-to-psi/driver/resolve_and_type";
+    let retired_directory: @[u8] = "source-rust/subsystems/compiler/source-to-chi/driver/resolve_and_type";
     let retired_full: |byte_buffer|::ByteBuffer = |host_io|::path_join(repository_root, retired_directory);
     let retired_exists: bool8 = blocks? |host_io|::path_exists(|byte_buffer|::buffer_as_bytes(@retired_full));
     |byte_buffer|::buffer_release(move retired_full);
@@ -1464,9 +1480,9 @@ public machine check_retired_cloned_asts_on_disk(
         }
     };
     let definition_paths: [@[u8]; 3] = [
-        "source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol_resolved_trees.rs",
-        "source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/typed_trees.rs",
-        "source-rust/subsystems/compiler/source-to-psi/representations/prepared-source/lib.rs"
+        "source-rust/subsystems/compiler/source-to-chi/representations/symbol-resolved-trees/symbol_resolved_trees.rs",
+        "source-rust/subsystems/compiler/source-to-chi/representations/typed-trees/typed_trees.rs",
+        "source-rust/subsystems/compiler/source-to-chi/representations/prepared-source/lib.rs"
     ];
     let definition_markers: [@[u8]; 3] = [
         "struct SymbolResolvedTrees",

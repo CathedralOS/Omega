@@ -11,7 +11,7 @@ path = "lowered_program.rs"
 # Retained representations. This crate must never depend on pipeline stages:
 # it is the contract the checker on the lowered form is built against.
 [dependencies]
-source-admission = { path = "../source-files/custody" }
+source-admission = { path = "../../../source-to-chi/representations/source-files/custody" }
 source-text = { path = "../../../../../foundation/source-text" }
 record-storage = { path = "../../../../../foundation/record-storage" }
 arena = { path = "../../../../../foundation/arena" }

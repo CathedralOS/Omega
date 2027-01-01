@@ -36,7 +36,7 @@ public machine test_retired_generic_bound_paths()
     reaches |virtual_memory|::OsPageMemory
 {
     mutable retired: |text_list|::TextList = |text_list|::text_list_create();
-    |rust_audit|::audit_rust_file_text("source-rust/subsystems/compiler/source-to-psi/tests.rs", "struct GenericConformanceBound {}", @mutable retired);
+    |rust_audit|::audit_rust_file_text("source-rust/subsystems/compiler/source-to-chi/tests.rs", "struct GenericConformanceBound {}", @mutable retired);
     mutable graph: |source_graph|::SourceGraph = |source_graph|::source_graph_create();
     |source_graph|::source_graph_parse_module_text(
         @mutable graph,
@@ -160,19 +160,19 @@ machine test_static_tables(
     );
     let rule_matched: bool8 = hardware_denied && |subsystems_rules|::find_subsystem_rule_index("source/subsystems/compiler/facade/mod.omg") == 0i64
         && |subsystems_rules|::is_build_only_registration("source/subsystems/compiler/source-to-psi/build.omg", "source/subsystems/compiler/psi/artifact/wire");
-    let source_stage_matched: bool8 = match |linear_pipeline|::source_stage_number("source-rust/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees") {
+    let source_stage_matched: bool8 = match |linear_pipeline|::source_stage_number("source-rust/subsystems/compiler/source-to-chi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees") {
         |support|::IndexLookup::Found { index } -> index == 3u64,
         |support|::IndexLookup::Missing -> false
     };
     let source_pipeline_matched: bool8 = source_stage_matched && |linear_pipeline|::links_another_source_stage(
-        "source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program",
-        "source-rust/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees"
+        "source-rust/subsystems/compiler/source-to-chi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program",
+        "source-rust/subsystems/compiler/source-to-chi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees"
     ) && |linear_pipeline|::forbidden_frontend(
-        "source-rust/subsystems/compiler/source-to-psi/source-syntax",
-        "source-rust/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees"
+        "source-rust/subsystems/compiler/source-to-chi/source-syntax",
+        "source-rust/subsystems/compiler/source-to-chi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees"
     ) && !|linear_pipeline|::forbidden_frontend(
-        "source-rust/subsystems/compiler/source-to-psi/source-syntax",
-        "source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens"
+        "source-rust/subsystems/compiler/source-to-chi/source-syntax",
+        "source-rust/subsystems/compiler/source-to-chi/pipeline/00_ingest/00_source-files-to-tokens"
     );
     let source_edge_matched: bool8 = !|source_pipeline|::forbidden_stage_edge(
         "source/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/build.omg",
@@ -1176,9 +1176,9 @@ public machine stage06_and_stage07_forbid_syntax_trees_and_source_symbol_table()
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    let source_symbol_table: @[u8] = "source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table";
-    let checked_program: @[u8] = "source-rust/subsystems/compiler/source-to-psi/representations/checked-program";
-    let provider_choice_inputs: @[u8] = "source-rust/subsystems/compiler/source-to-psi/representations/provider-choice-inputs";
+    let source_symbol_table: @[u8] = "source-rust/subsystems/compiler/source-to-chi/representations/symbol-resolved-trees/symbol-table";
+    let checked_program: @[u8] = "source-rust/subsystems/compiler/chi-to-psi/representations/checked-program";
+    let provider_choice_inputs: @[u8] = "source-rust/subsystems/compiler/chi-to-psi/representations/provider-choice-inputs";
     let matched: bool8 = |linear_pipeline|::forbidden_frontend(|paths|::psi_stage_at(6u64), |paths|::frontend_at(3u64)) && |linear_pipeline|::forbidden_frontend(
         |paths|::psi_stage_at(6u64),
         source_symbol_table

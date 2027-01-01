@@ -47,7 +47,7 @@ public machine fail_open_is_none_or_root(
     reaches none
 {
     transition root_index {
-        0u64 -> "source-rust/subsystems/compiler/source-to-psi/pipeline/03_check",
+        0u64 -> "source-rust/subsystems/compiler/chi-to-psi/pipeline",
         1u64 -> "source-rust/subsystems/compiler/psi/semantics",
         2u64 -> "source-rust/subsystems/compiler/psi/artifact",
         3u64 -> "source-rust/subsystems/interpreter",
@@ -243,9 +243,9 @@ machine checking_state_root(
     reaches none
 {
     transition root_index {
-        0u64 -> "source-rust/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees",
-        1u64 -> "source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program",
-        2u64 -> "source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program",
+        0u64 -> "source-rust/subsystems/compiler/source-to-chi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees",
+        1u64 -> "source-rust/subsystems/compiler/source-to-chi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program",
+        2u64 -> "source-rust/subsystems/compiler/chi-to-psi/pipeline/01_check/01_lowered-program-to-checked-program",
         _ -> ""
     }
 }

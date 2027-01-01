@@ -385,7 +385,7 @@ fn cleanup_targets_the_resolved_machine_and_rejects_unknown_owners() {
     let root = repo_root();
     let library = root.join("source/library");
     let fixture_path = root.join(
-        "source-rust/subsystems/compiler/source-to-psi/tests/fixtures/cleanup/tier1/distinct_owner/main.omg",
+        "source-rust/subsystems/compiler/source-to-chi/tests/fixtures/cleanup/tier1/distinct_owner/main.omg",
     );
     let source = std::fs::read_to_string(&fixture_path).expect("read distinct_owner fixture");
     let import_roots = super::SideTableImportRoots::with_library_root(&library);
@@ -1362,7 +1362,7 @@ fn access_policy_contract_refusals() {
 #[test]
 fn empty_issuer_plan_refuses_source_establishment() {
     assert_sample_refuses(
-        "source-rust/subsystems/compiler/source-to-psi/tests/fixtures/access/refuse/empty_issuers/main.omg",
+        "source-rust/subsystems/compiler/source-to-chi/tests/fixtures/access/refuse/empty_issuers/main.omg",
         "access policy permits no source issuer",
     );
 }

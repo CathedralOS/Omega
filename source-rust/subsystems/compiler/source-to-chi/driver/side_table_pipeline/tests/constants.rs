@@ -70,7 +70,7 @@ fn product_lookups_publish_the_table_without_its_initializer() {
 fn imported_constant_initializers_keep_their_distinct_applications() {
     let root = repo_root();
     let inputs =
-        "source-rust/subsystems/compiler/source-to-psi/tests/fixtures/constant_initializers";
+        "source-rust/subsystems/compiler/source-to-chi/tests/fixtures/constant_initializers";
     let publish = |case: &str| {
         publish_additive_sample_entry_for_parity(
             &root,

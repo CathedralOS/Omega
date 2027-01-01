@@ -22,16 +22,16 @@ psi-authorization = { path = "../psi/artifact/authorization" }
 psi-provider-selections = { path = "../psi/execution-inputs/providers" }
 psi-target-layouts = { path = "../psi/execution-inputs/target-layouts" }
 declaration-scope = { path = "../foundation/declaration-scope" }
-provider-choice-inputs = { path = "../source-to-psi/representations/provider-choice-inputs", default-features = false }
-retained-product-selections = { path = "../source-to-psi/representations/retained-product-selections" }
+provider-choice-inputs = { path = "../chi-to-psi/representations/provider-choice-inputs", default-features = false }
+retained-product-selections = { path = "../chi-to-psi/representations/retained-product-selections" }
 review-evidence = { path = "../../package-manager/review/evidence" }
 runtime-abi = { path = "../psi-to-code/targets/runtime-abi" }
 record-storage = { path = "../../../foundation/record-storage" }
 semantic-vocabulary = { path = "../foundation/semantic-records" }
 installation-conditions = { path = "../psi-to-code/verification/installation-admission/conditions" }
-source-completion-accounting = { path = "../source-to-psi/representations/evaluation-receipts", default-features = false }
-source-declarations = { path = "../source-to-psi/representations/symbol-resolved-trees/declarations" }
-source-compiler = { path = "../source-to-psi", default-features = false }
+source-completion-accounting = { path = "../chi-to-psi/representations/evaluation-receipts", default-features = false }
+source-declarations = { path = "../source-to-chi/representations/symbol-resolved-trees/declarations" }
+source-compiler = { path = "../source-to-chi", default-features = false }
 artifacts = { path = "../foundation/measurements" }
 compiler-identity = { path = "../foundation/compiler-identity" }
 package-compilation = { path = "inputs", default-features = false }
@@ -51,7 +51,7 @@ target-provider-admission = { path = "../psi-to-code/verification/target-provide
 service-surface = { path = "../psi/interfaces/service-surface" }
 source-provenance = { path = "../foundation/source-provenance" }
 numeric-literals = { path = "../foundation/numeric-literals" }
-source-admission = { path = "../source-to-psi/representations/source-files/custody" }
+source-admission = { path = "../source-to-chi/representations/source-files/custody" }
 source-text = { path = "../../../foundation/source-text" }
 arena = { path = "../../../foundation/arena" }
 calling-conventions = { path = "../psi-to-code/targets/calling-conventions" }
@@ -60,7 +60,7 @@ symbols = { path = "../foundation/declaration-identity" }
 numerics = { path = "../foundation/numerics" }
 language-core = { path = "../foundation/language-core" }
 terminal-semantics = { path = "../psi/semantics" }
-syntax-trees = { path = "../source-to-psi/representations/syntax-trees" }
+syntax-trees = { path = "../source-to-chi/representations/syntax-trees" }
 
 [dev-dependencies]
 native-binding-admission = { path = "../psi-to-code/verification/native-bindings" }
@@ -71,5 +71,5 @@ psi-entry-memory = { path = "../psi/execution-inputs/entry-memory" }
 provider-realization = { package = "admitted-native-inputs-to-abstract-operations", path = "../psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations", features = ["test-support"] }
 package-manager = { path = "../../package-manager" }
 host-provider-inputs = { path = "../psi-to-code/representations/admitted-native-inputs/host-providers" }
-source-compiler = { path = "../source-to-psi", features = ["test-support"] }
-tokens = { path = "../source-to-psi/representations/tokens" }
+source-compiler = { path = "../source-to-chi", features = ["test-support"] }
+tokens = { path = "../source-to-chi/representations/tokens" }

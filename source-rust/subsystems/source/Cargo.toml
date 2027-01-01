@@ -15,7 +15,7 @@ target = { path = "../compiler/psi-to-code/targets/target", optional = true }
 wire = { path = "../../foundation/wire", optional = true }
 application-identity = { path = "../compiler/psi/identities/applications", optional = true }
 terminal-semantics = { path = "../compiler/psi/semantics", optional = true }
-source-syntax = { path = "../compiler/source-to-psi/source-syntax" }
+source-syntax = { path = "../compiler/source-to-chi/source-syntax" }
 semantic-vocabulary = { path = "../compiler/foundation/semantic-records", optional = true }
 terminal-psi = { path = "../compiler/psi", optional = true }
 terminal-work = { path = "../compiler/psi/semantics/work", optional = true }

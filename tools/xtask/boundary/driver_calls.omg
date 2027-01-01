@@ -85,7 +85,7 @@ public machine operation_owner(
                         module_path,
                         "driver/compile_product/compile_product.rs"
                     )),
-                _ -> |support|::under(relative, source_root) && !|support|::under(relative, "source-rust/subsystems/compiler/source-to-psi/representations")
+                _ -> |support|::under(relative, source_root) && !|support|::under(relative, "source-rust/subsystems/compiler/source-to-chi/representations")
             };
             match allowed {
                 true -> OwnerDecision::Permitted,
