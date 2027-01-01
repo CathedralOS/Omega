@@ -1,0 +1,137 @@
+// Admit the service binding against its selected plan and check the settled
+// roster before returning an accepted phase result to project-build.
+// model/ defines the retained records. validation/ checks their invariants.
+use model/plans.omg as provider_plans;
+use validation/acceptance.omg as provider_acceptance;
+use validation/selections.omg as provider_selections;
+use validation/schema_method_validation.omg as schema_validation;
+use validation/settled_roster.omg;
+use validation/closure_recovery.omg;
+
+public const PROVIDER_OK: u8 = 0u8;
+public const PROVIDER_ERR_ACCEPTANCE: u8 = 10u8;
+public const PROVIDER_ERR_PERMISSIONS: u8 = 11u8;
+public const PROVIDER_ERR_PLAN_HEADER: u8 = 12u8;
+public const PROVIDER_ERR_PLAN_INVALID: u8 = 13u8;
+public const PROVIDER_ERR_DUPLICATE_OR_CONFLICT: u8 = 14u8;
+public const PROVIDER_ERR_CLOSURE_RECOVERY: u8 = 16u8;
+public const PROVIDER_ERR_REACH_BOUND: u8 = 17u8;
+
+public const RECOVERY_ROSTER_CHANGED: u8 = 1u8;
+
+public data ProviderPhaseRequest [copy] {
+    binding: |provider_acceptance|::AcceptedSemanticBinding;
+    plan_header: |schema_validation|::PlanHeaderCheck;
+    selected_index: u64;
+}
+
+public data ProviderPhaseResult [copy] {
+    status: u8;
+    detail_code: u8;
+    admitted_plan_count: u64;
+    settled_roster_count: u64;
+    canonical_role_tag: u8;
+}
+
+// Rust reconstructs the ordinary prefix first, then joins the settled suffix.
+// Once plan keys are unique, membership and equal cardinality prove exact
+// agreement with the sorted recovered set, regardless of suffix key order.
+machine settled_roster_matches(
+    plans: @[|provider_selections|::SelectedPlanSummary],
+    recovered: @[u64],
+    index: u64
+) -> bool8
+    requires index <= plans.length
+    terminates by plans.length - index
+{
+    let outcome: bool8 = match {
+        recovered.length > plans.length -> false,
+        index == plans.length -> true,
+        plans[index].toolchain_settled != (index >= plans.length - recovered.length) -> false,
+        plans[index].toolchain_settled && !|settled_roster|::contains_u64(recovered, recovered.length, |provider_plans|::report_key(@plans[index].plan_digest)) ->
+            false,
+        _ -> settled_roster_matches(plans, recovered, index + 1)
+    };
+    outcome
+}
+
+public machine admit_and_settle_providers(
+    request: ProviderPhaseRequest,
+    declaration_path: @[u8],
+    permissions: @[|provider_acceptance|::ServiceTerminalAuthorityPermission],
+    permission_bytes: @[u8],
+    permission_ids: @[|provider_acceptance|::TextSpan],
+    schema_methods: @[|provider_selections|::SchemaMethodSummary],
+    plan_rows: @[|provider_selections|::PlanRowSummary],
+    selected_plans: @[|provider_selections|::SelectedPlanSummary],
+    receivers: @[u64],
+    recovered_settled_ids: @[u64],
+    resolved_service_ids: @[u64],
+    upper_bound_service_ids: @[u64]
+) -> ProviderPhaseResult {
+    let binding: |provider_acceptance|::AcceptedSemanticBinding = request.binding;
+    let role: u8 = |provider_acceptance|::role_canonical_tag(binding.role);
+    let acceptance: u8 = |provider_acceptance|::validate_accepted_binding(binding, declaration_path, permissions, permission_bytes, permission_ids);
+    let header: u8 = |schema_validation|::validate_plan_header(request.plan_header);
+    let outcome: ProviderPhaseResult = match {
+        |provider_acceptance|::digest32_is_zero(@binding.package_digest[..]) || |provider_acceptance|::digest32_is_zero(@binding.normalized_schema_digest[..]) ->
+            refused(role, PROVIDER_ERR_ACCEPTANCE, |provider_acceptance|::ACC_BIND_ERR_ROLE_PLAN_MISMATCH),
+        acceptance == |provider_acceptance|::ACC_BIND_ERR_ROLE_PLAN_MISMATCH || acceptance == |provider_acceptance|::ACC_BIND_ERR_INVALID_DECL_PATH ->
+            refused(role, PROVIDER_ERR_ACCEPTANCE, acceptance),
+        acceptance != |provider_acceptance|::ACC_BIND_OK -> refused(role, PROVIDER_ERR_PERMISSIONS, acceptance),
+        header != |schema_validation|::PLAN_HEADER_OK -> refused(role, PROVIDER_ERR_PLAN_HEADER, header),
+        request.plan_header.row_count != plan_rows.length -> refused(role, PROVIDER_ERR_PLAN_HEADER, |schema_validation|::PLAN_HEADER_INCOMPLETE_NUMERIC_ROWS),
+        request.selected_index >= selected_plans.length -> refused(role, PROVIDER_ERR_PLAN_INVALID, |provider_selections|::PLAN_ERR_EMPTY_IDENTITY),
+        _ -> {
+            let plan: |provider_selections|::SelectedPlanSummary = selected_plans[request.selected_index];
+            let plan_status: u8 = |provider_selections|::validate_provider_plan_rows(
+                |provider_plans|::report_key(@plan.plan_digest),
+                plan.slot_id,
+                plan.origin_pkg_id,
+                plan.provider_id != 0,
+                schema_methods,
+                plan_rows
+            );
+            match {
+                !|provider_acceptance|::digest32_eq(@plan.schema_digest[..], @binding.normalized_schema_digest[..]) ->
+                    refused(role, PROVIDER_ERR_ACCEPTANCE, |provider_acceptance|::ACC_BIND_ERR_SCHEMA_MISMATCH),
+                binding.has_selected_plan_digest && !|provider_acceptance|::digest32_eq(@plan.plan_digest[..], @binding.selected_provider_plan_digest[..]) ->
+                    refused(role, PROVIDER_ERR_ACCEPTANCE, |provider_acceptance|::ACC_BIND_ERR_ROLE_PLAN_MISMATCH),
+                plan_status != |provider_selections|::PLAN_OK -> refused(role, PROVIDER_ERR_PLAN_INVALID, plan_status),
+                _ -> {
+                    let closure: u8 = |provider_selections|::validate_selected_provider_plans(selected_plans, receivers);
+                    match {
+                        closure != |provider_selections|::SEL_OK -> refused(role, PROVIDER_ERR_DUPLICATE_OR_CONFLICT, closure),
+                        !settled_roster_matches(selected_plans, recovered_settled_ids, 0) ->
+                            refused(role, PROVIDER_ERR_CLOSURE_RECOVERY, RECOVERY_ROSTER_CHANGED),
+                        !|closure_recovery|::resolved_services_within_upper_bound(resolved_service_ids, upper_bound_service_ids) ->
+                            refused(role, PROVIDER_ERR_REACH_BOUND, |provider_selections|::SEL_ERR_REACH_EXCEEDS_BOUND),
+                        _ ->
+                            ProviderPhaseResult {
+                                status: PROVIDER_OK,
+                                detail_code: 0u8,
+                                admitted_plan_count: selected_plans.length,
+                                settled_roster_count: recovered_settled_ids.length,
+                                canonical_role_tag: role
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine refused(
+        role: u8,
+        status: u8,
+        detail: u8
+    ) -> ProviderPhaseResult {
+        ProviderPhaseResult {
+            status: status,
+            detail_code: detail,
+            admitted_plan_count: 0,
+            settled_roster_count: 0,
+            canonical_role_tag: role
+        }
+    }
+}

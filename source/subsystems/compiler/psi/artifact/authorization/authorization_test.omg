@@ -1,0 +1,1193 @@
+use inspection.omg as admission;
+use {wire}/hashes/digest_encoder.omg as digest;
+use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
+// Unit & parity tests for `source/subsystems/compiler/psi/artifact/authorization/`.
+// Covers HostProducerTrust token distinctness, Authorized/Contained/Admitted
+// admission wrappers, ProductSchemaCustody conflict detection, and full
+// selection-question physical coverage and Build/Product custody admission.
+
+use {compiler_foundation}/declaration-scope/declaration_scope.omg;
+use {compiler_foundation}/source-provenance/source_provenance.omg;
+use authorization.omg;
+use selection_questions.omg;
+
+data TestSelectionPacket {
+    decl_count: u64;
+    decls: [|selection_questions|::SelectionDeclaration; 64];
+    question_count: u64;
+    questions: [|selection_questions|::SelectionQuestion; 64];
+    join_count: u64;
+    joins: [|selection_questions|::SelectionJoin; 128];
+    pool_len: u64;
+    pool: [u8; 4096];
+}
+
+data TestSelectionModuleView {
+    has_invocation_scope: bool8;
+    machine_count: u64;
+    machines: [|selection_questions|::EmittedMachineInfo; 32];
+    boundary_count: u64;
+    boundaries: [|selection_questions|::EmittedBoundaryInfo; 32];
+    call_count: u64;
+    calls: [|selection_questions|::EmittedCallInfo; 64];
+    desc_count: u64;
+    descs: [|selection_questions|::EmittedDescriptorInfo; 64];
+    edge_count: u64;
+    edges: [|selection_questions|::EmittedEdgeInfo; 64];
+    schema_req_count: u64;
+    schema_reqs: [|selection_questions|::SchemaRequestInfo; 32];
+    pool_len: u64;
+    pool: [u8; 4096];
+}
+
+data TestProductSchemaCustody {
+    artifact: |authorization|::TerminalArtifactIdentity;
+    count: u64;
+    rows: [|selection_questions|::SchemaDeclarationRow; 32];
+}
+
+data TestInvocationConsent [copy] {
+    question_count: u64;
+    allowed_questions: [u64; 64];
+    supplied_count: u64;
+    allowed_supplied: [u64; 64];
+}
+
+data TestValidateScratch {
+    counts: |selection_questions|::ValidateScratchCounts;
+    covered_calls: [bool8; 64];
+    covered_descs: [bool8; 64];
+    joined_questions: [u64; 128];
+    origin_machine: [u64; 128];
+    origin_decl: [u64; 128];
+    origin_head: [u64; 128];
+    borigin_boundary: [u64; 32];
+    borigin_decl: [u64; 32];
+    folded_machine: [u64; 128];
+    folded_edge: [u64; 128];
+}
+
+public data AuthTestBufs {
+    module_view: TestSelectionModuleView;
+    packet: TestSelectionPacket;
+    custody: TestProductSchemaCustody;
+    scratch: TestValidateScratch;
+    build_scope_hdr: |declaration_scope|::PackageDeclarationScopeHeader;
+    build_scope_pkgs: [|source_provenance|::PackageKeyIdentity; 8];
+    build_scope_words: [u64; 8];
+    product_scope_hdr: |declaration_scope|::PackageDeclarationScopeHeader;
+    product_scope_pkgs: [|source_provenance|::PackageKeyIdentity; 8];
+    product_scope_words: [u64; 8];
+    consent: TestInvocationConsent;
+}
+
+public trait AuthorizationTests {
+    machine run(
+        buffers: @mutable AuthTestBufs
+    )
+        crashes? Trap;
+}
+
+public data AuthTestFn = machine(buffers: @mutable AuthTestBufs) crashes? Trap;
+
+public machine with_authorization_bufs<const Test: AuthTestFn>()
+    crashes? Trap
+{
+    mutable buffers: AuthTestBufs;
+    Test(@mutable buffers);
+}
+
+machine init_selection_packet(
+    packet: @mutable TestSelectionPacket
+) {
+    packet.decl_count = 0u64;
+    packet.question_count = 0u64;
+    packet.join_count = 0u64;
+    packet.pool_len = 0u64;
+}
+
+machine init_module_view(
+    module_view: @mutable TestSelectionModuleView,
+    has_invocation_scope: bool8
+) {
+    module_view.has_invocation_scope = has_invocation_scope;
+    module_view.machine_count = 0u64;
+    module_view.boundary_count = 0u64;
+    module_view.call_count = 0u64;
+    module_view.desc_count = 0u64;
+    module_view.edge_count = 0u64;
+    module_view.schema_req_count = 0u64;
+    module_view.pool_len = 0u64;
+}
+
+machine push_packet_bytes(
+    packet: @mutable TestSelectionPacket,
+    bytes: @[u8]
+) -> |selection_questions|::TextSpan {
+    |selection_questions|::push_bytes_slice(@mutable packet.pool[..], @mutable packet.pool_len, bytes)
+}
+
+machine push_module_bytes(
+    module_view: @mutable TestSelectionModuleView,
+    bytes: @[u8]
+) -> |selection_questions|::TextSpan {
+    |selection_questions|::push_bytes_slice(@mutable module_view.pool[..], @mutable module_view.pool_len, bytes)
+}
+
+machine build_custody_table(
+    artifact: |authorization|::TerminalArtifactIdentity,
+    module_view: @TestSelectionModuleView,
+    packet: @TestSelectionPacket,
+    custody_output: @mutable TestProductSchemaCustody
+) {
+    custody_output.artifact = artifact;
+    custody_output.count = 0u64;
+    mutable row_texts: [|selection_questions|::TextSpan; 32];
+    _ = |selection_questions|::product_schema_custody_build_slice(
+        @module_view.schema_reqs[..],
+        module_view.schema_req_count,
+        @module_view.pool[..],
+        @packet.decls[..],
+        packet.decl_count,
+        @packet.pool[..],
+        @mutable custody_output.rows[..],
+        @mutable row_texts[..],
+        @mutable custody_output.count
+    );
+}
+
+machine lookup_custody_entry(
+    custody: @TestProductSchemaCustody,
+    artifact: @|authorization|::TerminalArtifactIdentity,
+    schema_identity: u32,
+    want_entry: bool8
+) -> |selection_questions|::SchemaCustodyResult {
+    |selection_questions|::product_schema_custody_lookup_slice(@custody.artifact, @custody.rows[..], custody.count, artifact, schema_identity, want_entry)
+}
+
+machine validate_buffered_selection_questions(
+    buffers: @mutable AuthTestBufs
+) -> u8 {
+    |selection_questions|::validate_selection_questions_slice(
+        @buffers.module_view.machines[..],
+        buffers.module_view.machine_count,
+        @buffers.module_view.boundaries[..],
+        buffers.module_view.boundary_count,
+        @buffers.module_view.calls[..],
+        buffers.module_view.call_count,
+        @buffers.module_view.descs[..],
+        buffers.module_view.desc_count,
+        @buffers.module_view.edges[..],
+        buffers.module_view.edge_count,
+        @buffers.module_view.pool[..],
+        @buffers.packet.decls[..],
+        buffers.packet.decl_count,
+        @buffers.packet.questions[..],
+        buffers.packet.question_count,
+        @buffers.packet.joins[..],
+        buffers.packet.join_count,
+        @buffers.packet.pool[..],
+        @mutable buffers.scratch.counts,
+        @mutable buffers.scratch.covered_calls[..],
+        @mutable buffers.scratch.covered_descs[..],
+        @mutable buffers.scratch.joined_questions[..],
+        @mutable buffers.scratch.origin_machine[..],
+        @mutable buffers.scratch.origin_decl[..],
+        @mutable buffers.scratch.origin_head[..],
+        @mutable buffers.scratch.borigin_boundary[..],
+        @mutable buffers.scratch.borigin_decl[..],
+        @mutable buffers.scratch.folded_machine[..],
+        @mutable buffers.scratch.folded_edge[..]
+    )
+}
+
+machine admit_buffered_selection_questions(
+    buffers: @mutable AuthTestBufs,
+    has_build_scope: bool8,
+    has_product_scope: bool8,
+    has_consent: bool8
+) -> u8 {
+    |selection_questions|::admit_selection_questions_with_consent_slice(
+        buffers.module_view.has_invocation_scope,
+        @buffers.module_view.machines[..],
+        buffers.module_view.machine_count,
+        @buffers.module_view.boundaries[..],
+        buffers.module_view.boundary_count,
+        @buffers.module_view.calls[..],
+        buffers.module_view.call_count,
+        @buffers.module_view.descs[..],
+        buffers.module_view.desc_count,
+        @buffers.module_view.edges[..],
+        buffers.module_view.edge_count,
+        @buffers.module_view.pool[..],
+        @buffers.packet.decls[..],
+        buffers.packet.decl_count,
+        @buffers.packet.questions[..],
+        buffers.packet.question_count,
+        @buffers.packet.joins[..],
+        buffers.packet.join_count,
+        @buffers.packet.pool[..],
+        has_build_scope,
+        @buffers.build_scope_hdr,
+        @buffers.build_scope_pkgs[..],
+        @buffers.build_scope_words[..],
+        has_product_scope,
+        @buffers.product_scope_hdr,
+        @buffers.product_scope_pkgs[..],
+        @buffers.product_scope_words[..],
+        has_consent,
+        @buffers.consent.allowed_questions[..],
+        buffers.consent.question_count,
+        @buffers.consent.allowed_supplied[..],
+        buffers.consent.supplied_count,
+        @mutable buffers.scratch.counts,
+        @mutable buffers.scratch.covered_calls[..],
+        @mutable buffers.scratch.covered_descs[..],
+        @mutable buffers.scratch.joined_questions[..],
+        @mutable buffers.scratch.origin_machine[..],
+        @mutable buffers.scratch.origin_decl[..],
+        @mutable buffers.scratch.origin_head[..],
+        @mutable buffers.scratch.borigin_boundary[..],
+        @mutable buffers.scratch.borigin_decl[..],
+        @mutable buffers.scratch.folded_machine[..],
+        @mutable buffers.scratch.folded_edge[..]
+    )
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition (condition) {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_id32(
+    fill_byte: u8
+) -> [u8; 32] {
+    mutable digest: [u8; 32];
+    fill_loop(@mutable digest, fill_byte, 0u64);
+    digest
+
+    machine fill_loop(
+        target_digest: @mutable [u8; 32],
+        value_byte: u8,
+        byte_index: u64
+    )
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
+    {
+        match (byte_index < 32u64) {
+            true -> {
+                target_digest[byte_index] = value_byte;
+                fill_loop(target_digest, value_byte, byte_index + 1u64)
+            },
+            false -> {}
+        };
+    }
+}
+
+machine make_declaration(
+    declaration_id: u64,
+    identity: |selection_questions|::TextSpan,
+    has_callable_identity: bool8,
+    callable_identity: |selection_questions|::TextSpan,
+    purpose: u8,
+    custody: |declaration_scope|::DeclarationCustody
+) -> |selection_questions|::SelectionDeclaration {
+    |selection_questions|::SelectionDeclaration {
+        id: declaration_id,
+        identity: identity,
+        has_callable_identity: has_callable_identity,
+        callable_identity: callable_identity,
+        purpose: purpose,
+        custody: custody
+    }
+}
+
+machine make_published_question(
+    question_id: u64,
+    lexical_owner: u64,
+    node_index: u32,
+    purpose: u8,
+    referenced_declaration: u64
+) -> |selection_questions|::SelectionQuestion {
+    mutable question: |selection_questions|::SelectionQuestion;
+    question.id = question_id;
+    question.lexical_owner = lexical_owner;
+    question.node_kind = |selection_questions|::NODE_EXPRESSION;
+    question.node_index = node_index;
+    question.node_generation = 1u32;
+    question.purpose = purpose;
+    question.form = |selection_questions|::FORM_PUBLISHED;
+    question.role = |selection_questions|::ROLE_EXECUTABLE;
+    question.ref_kind = |selection_questions|::REF_DECLARATION;
+    question.ref_decl = referenced_declaration;
+    question
+}
+
+machine make_machine_join(
+    declaration_id: u64,
+    machine_id: u64,
+    entry_block: u64
+) -> |selection_questions|::SelectionJoin {
+    mutable join_row: |selection_questions|::SelectionJoin;
+    join_row.kind = |selection_questions|::JOIN_MACHINE;
+    join_row.declaration = declaration_id;
+    join_row.
+
+    machine = machine_id;
+
+    join_row.block_or_head = entry_block;
+    join_row
+}
+
+machine make_boundary_join(
+    declaration_id: u64,
+    boundary_id: u64
+) -> |selection_questions|::SelectionJoin {
+    mutable join_row: |selection_questions|::SelectionJoin;
+    join_row.kind = |selection_questions|::JOIN_BOUNDARY;
+    join_row.declaration = declaration_id;
+    join_row.target_id = boundary_id;
+    join_row
+}
+
+machine make_invocation_join(
+    question_id: u64,
+    declaration_id: u64,
+    machine_id: u64,
+    site_id: u64,
+    target_kind: u8,
+    target_id: u64
+) -> |selection_questions|::SelectionJoin {
+    mutable join_row: |selection_questions|::SelectionJoin;
+    join_row.kind = |selection_questions|::JOIN_INVOCATION;
+    join_row.question = question_id;
+    join_row.declaration = declaration_id;
+    join_row.
+
+    machine = machine_id;
+
+    join_row.site_kind = |selection_questions|::SITE_INVOCATION;
+    join_row.site_id = site_id;
+    join_row.site_ordinal = 0u32;
+    join_row.target_kind = target_kind;
+    join_row.target_id = target_id;
+    join_row
+}
+
+machine make_emitted_call(
+    machine_id: u64,
+    site_id: u64,
+    target_kind: u8,
+    target_id: u64,
+    contract_identity: |selection_questions|::TextSpan
+) -> |selection_questions|::EmittedCallInfo {
+    |selection_questions|::EmittedCallInfo {
+        machine: machine_id,
+        site_kind: |selection_questions|::SITE_INVOCATION,
+        site_id: site_id,
+        site_ordinal: 0u32,
+        target_kind: target_kind,
+        target_id: target_id,
+        contract_identity: contract_identity
+    }
+}
+
+public machine test_host_trust_and_contained_admission(
+    buffers: @mutable AuthTestBufs
+)
+    satisfies AuthorizationTests::run
+    crashes? Trap
+{
+    mutable trust_a_slot: [u8; 1] = [|authorization|::HOST_ACCEPTED];
+    let trust_a: |authorization|::HostProducerTrust = |authorization|::host_trust_accept(@mutable trust_a_slot, "trusted-compiler");
+    require_true(|authorization|::host_trust_is_valid(@trust_a));
+    mutable trust_b_slot: [u8; 1] = [|authorization|::HOST_ACCEPTED];
+    let trust_b: |authorization|::HostProducerTrust = |authorization|::host_trust_accept(@mutable trust_b_slot, "trusted-compiler");
+    require_true(|authorization|::host_trust_is_valid(@trust_b));
+
+    // Separate accept calls with identical descriptions stay distinct (Arc::ptr_eq semantics).
+    require_true(|authorization|::host_trust_eq(@trust_a, @trust_a));
+    require_true(!|authorization|::host_trust_eq(@trust_a, @trust_b));
+
+    let artifact_identity: |authorization|::TerminalArtifactIdentity = make_id32(2u8);
+    let other_identity: |authorization|::TerminalArtifactIdentity = make_id32(9u8);
+    let handle_ok: |authorization|::ReceivedArtifactHandle = |authorization|::ReceivedArtifactHandle {
+        identity: artifact_identity,
+        prep_status: |authorization|::PREP_OK
+    };
+    let handle_work: |authorization|::ReceivedArtifactHandle = |authorization|::ReceivedArtifactHandle {
+        identity: artifact_identity,
+        prep_status: |authorization|::PREP_ERR_LOAD_WORK_EXHAUSTED
+    };
+    let handle_bad: |authorization|::ReceivedArtifactHandle = |authorization|::ReceivedArtifactHandle {
+        identity: artifact_identity,
+        prep_status: |authorization|::PREP_ERR_VALIDATION
+    };
+
+    // Missing producer trust is refused; preparation failures map to exact trust error categories.
+    require_true(|authorization|::authorize_terminal_artifact(handle_ok, false, @trust_a).status == |authorization|::TRUST_ERR_PRODUCER_REQUIRED);
+    require_true(|authorization|::authorize_terminal_artifact(handle_work, true, @trust_a).status == |authorization|::TRUST_ERR_LOAD_WORK_EXHAUSTED);
+    require_true(|authorization|::authorize_terminal_artifact(handle_bad, true, @trust_a).status == |authorization|::TRUST_ERR_EXEC_PREP);
+
+    // Authorized artifact matches its own identity and producer only.
+    let authorized_outcome: |authorization|::AuthorizeResult = |authorization|::authorize_terminal_artifact(handle_ok, true, @trust_a);
+    require_true(authorized_outcome.status == |authorization|::TRUST_OK);
+    require_true(|authorization|::authorized_by(@authorized_outcome.artifact, @trust_a));
+    require_true(!|authorization|::authorized_by(@authorized_outcome.artifact, @trust_b));
+    require_true(|authorization|::authorized_require_artifact(@authorized_outcome.artifact, @artifact_identity) == |authorization|::TRUST_OK);
+    require_true(|authorization|::authorized_require_artifact(@authorized_outcome.artifact, @other_identity) == |authorization|::TRUST_ERR_ARTIFACT_MISMATCH);
+
+    // Contained admission succeeds without producer trust, but `admitted_authorized` refuses it.
+    let contained_outcome: |authorization|::ContainedResult = |authorization|::admit_contained_interpretation(handle_ok);
+    require_true(contained_outcome.status == |authorization|::TRUST_OK);
+    let admitted_contained: |authorization|::AdmittedTerminalArtifact = |authorization|::AdmittedTerminalArtifact::Contained {
+        artifact: contained_outcome.artifact
+    };
+    require_true(|authorization|::admitted_is_contained(admitted_contained));
+    require_true(|authorization|::admitted_require_artifact(admitted_contained, @artifact_identity) == |authorization|::TRUST_OK);
+    require_true(|authorization|::admitted_require_artifact(admitted_contained, @other_identity) == |authorization|::TRUST_ERR_ARTIFACT_MISMATCH);
+    require_true(|authorization|::admitted_authorized(admitted_contained).status == |authorization|::TRUST_ERR_PRODUCER_REQUIRED);
+
+    let admitted_authorized: |authorization|::AdmittedTerminalArtifact = |authorization|::AdmittedTerminalArtifact::Authorized {
+        artifact: authorized_outcome.artifact
+    };
+    require_true(!|authorization|::admitted_is_contained(admitted_authorized));
+    require_true(|authorization|::admitted_require_artifact(admitted_authorized, @artifact_identity) == |authorization|::TRUST_OK);
+    require_true(|authorization|::admitted_require_artifact(admitted_authorized, @other_identity) == |authorization|::TRUST_ERR_ARTIFACT_MISMATCH);
+    require_true(|authorization|::admitted_authorized(admitted_authorized).status == |authorization|::TRUST_OK);
+}
+
+public machine test_product_schema_custody_and_conflicts(
+    buffers: @mutable AuthTestBufs
+)
+    satisfies AuthorizationTests::run
+    crashes? Trap
+{
+    let artifact_identity: |authorization|::TerminalArtifactIdentity = make_id32(5u8);
+    let other_identity: |authorization|::TerminalArtifactIdentity = make_id32(6u8);
+    let package_alpha: |source_provenance|::PackageKeyIdentity = |source_provenance|::PackageKeyIdentity { digest: make_id32(10u8) };
+    let package_beta: |source_provenance|::PackageKeyIdentity = |source_provenance|::PackageKeyIdentity { digest: make_id32(20u8) };
+
+    init_module_view(@mutable buffers.module_view, false);
+    init_selection_packet(@mutable buffers.packet);
+
+    let entry_name: [u8; 10] = "pkg::Entry";
+    let policy_name: [u8; 11] = "pkg::Policy";
+    let module_entry_span: |selection_questions|::TextSpan = push_module_bytes(@mutable buffers.module_view, @entry_name[..]);
+    let module_policy_span: |selection_questions|::TextSpan = push_module_bytes(@mutable buffers.module_view, @policy_name[..]);
+    let packet_entry_span: |selection_questions|::TextSpan = push_packet_bytes(@mutable buffers.packet, @entry_name[..]);
+    let packet_policy_span: |selection_questions|::TextSpan = push_packet_bytes(@mutable buffers.packet, @policy_name[..]);
+
+    // Insert higher identity first and split `pkg::Entry` across two requests to exercise
+    // duplicate-name flag merging and identity-sorted storage for binary search.
+    buffers.module_view.schema_reqs[0] = |selection_questions|::SchemaRequestInfo {
+        identity_index: 12u32,
+        identity_text: module_policy_span,
+        is_calling_policy: true,
+        is_entry: false
+    };
+    buffers.module_view.schema_reqs[1] = |selection_questions|::SchemaRequestInfo {
+        identity_index: 7u32,
+        identity_text: module_entry_span,
+        is_calling_policy: true,
+        is_entry: false
+    };
+    buffers.module_view.schema_reqs[2] = |selection_questions|::SchemaRequestInfo {
+        identity_index: 7u32,
+        identity_text: module_entry_span,
+        is_calling_policy: false,
+        is_entry: true
+    };
+    buffers.module_view.schema_req_count = 3u64;
+
+    let empty_span: |selection_questions|::TextSpan = |selection_questions|::text_span_empty();
+    let custody_alpha: |declaration_scope|::DeclarationCustody = |declaration_scope|::custody_package(package_alpha);
+    buffers.packet.decls[0] = make_declaration(1u64, packet_entry_span, false, empty_span, |selection_questions|::PURPOSE_PRODUCT, custody_alpha);
+    buffers.packet.decls[1] = make_declaration(2u64, packet_policy_span, false, empty_span, |selection_questions|::PURPOSE_PRODUCT, custody_alpha);
+    buffers.packet.decl_count = 2u64;
+
+    build_custody_table(artifact_identity, @buffers.module_view, @buffers.packet, @mutable buffers.custody);
+    require_true(buffers.custody.count == 2u64 && buffers.custody.rows[0].identity == 7u32 && buffers.custody.rows[1].identity == 12u32);
+
+    let entry_hit: |selection_questions|::SchemaCustodyResult = lookup_custody_entry(@buffers.custody, @artifact_identity, 7u32, true);
+    let policy_hit: |selection_questions|::SchemaCustodyResult = lookup_custody_entry(@buffers.custody, @artifact_identity, 7u32, false);
+    let policy_twelve: |selection_questions|::SchemaCustodyResult = lookup_custody_entry(@buffers.custody, @artifact_identity, 12u32, false);
+    require_true(entry_hit.status == |selection_questions|::SQ_OK && entry_hit.custody.kind == |declaration_scope|::CUSTODY_PACKAGE);
+    require_true(policy_hit.status == |selection_questions|::SQ_OK && policy_hit.custody.kind == |declaration_scope|::CUSTODY_PACKAGE);
+    require_true(policy_twelve.status == |selection_questions|::SQ_OK && policy_twelve.custody.kind == |declaration_scope|::CUSTODY_PACKAGE);
+
+    // Policy-only schema must refuse entry lookup, and out-of-range identities must be refused.
+    require_true(lookup_custody_entry(@buffers.custody, @artifact_identity, 12u32, true).status == |selection_questions|::SQ_ERR_CUSTODY_REFUSED);
+    require_true(lookup_custody_entry(@buffers.custody, @artifact_identity, 3u32, false).status == |selection_questions|::SQ_ERR_CUSTODY_REFUSED);
+    require_true(lookup_custody_entry(@buffers.custody, @artifact_identity, 9u32, false).status == |selection_questions|::SQ_ERR_CUSTODY_REFUSED);
+    require_true(lookup_custody_entry(@buffers.custody, @artifact_identity, 99u32, false).status == |selection_questions|::SQ_ERR_CUSTODY_REFUSED);
+    require_true(lookup_custody_entry(@buffers.custody, @other_identity, 7u32, true).status == |selection_questions|::SQ_ERR_ARTIFACT_MISMATCH);
+
+    // Adding a second Product declaration with a conflicting package owner must be flagged.
+    buffers.packet.decls[2] = make_declaration(
+        3u64,
+        packet_entry_span,
+        false,
+        empty_span,
+        |selection_questions|::PURPOSE_PRODUCT,
+        |declaration_scope|::custody_package(package_beta)
+    );
+    buffers.packet.decl_count = 3u64;
+    build_custody_table(artifact_identity, @buffers.module_view, @buffers.packet, @mutable buffers.custody);
+    require_true(lookup_custody_entry(@buffers.custody, @artifact_identity, 7u32, false).status == |selection_questions|::SQ_ERR_CONFLICTING_CUSTODY);
+}
+
+public machine test_selection_questions_validation_and_admission(
+    buffers: @mutable AuthTestBufs
+)
+    satisfies AuthorizationTests::run
+    crashes? Trap
+{
+    let package_application: |source_provenance|::PackageKeyIdentity = |source_provenance|::PackageKeyIdentity { digest: make_id32(11u8) };
+    let package_dependency: |source_provenance|::PackageKeyIdentity = |source_provenance|::PackageKeyIdentity { digest: make_id32(22u8) };
+
+    init_module_view(@mutable buffers.module_view, true);
+    init_selection_packet(@mutable buffers.packet);
+    buffers.build_scope_hdr = |declaration_scope|::PackageDeclarationScopeHeader { count: 0u64, words_per_row: 0u64 };
+    buffers.product_scope_hdr = |declaration_scope|::PackageDeclarationScopeHeader { count: 0u64, words_per_row: 0u64 };
+
+    // Wire direct dependency app -> dep in product_scope.
+    let owners: [|source_provenance|::PackageKeyIdentity; 2] = [package_application, package_dependency];
+    let deps_from: [|source_provenance|::PackageKeyIdentity; 1] = [package_application];
+    let deps_to: [|source_provenance|::PackageKeyIdentity; 1] = [package_dependency];
+    require_true(|declaration_scope|::scope_from_direct_dependencies_slices(
+        @mutable buffers.product_scope_hdr,
+        @mutable buffers.product_scope_pkgs[..],
+        @mutable buffers.product_scope_words[..],
+        @owners[..],
+        @deps_from[..],
+        @deps_to[..]
+    ));
+
+    let main_name: [u8; 9] = "app::main";
+    let helper_name: [u8; 11] = "dep::helper";
+    let module_main: |selection_questions|::TextSpan = push_module_bytes(@mutable buffers.module_view, @main_name[..]);
+    let module_helper: |selection_questions|::TextSpan = push_module_bytes(@mutable buffers.module_view, @helper_name[..]);
+    let packet_main: |selection_questions|::TextSpan = push_packet_bytes(@mutable buffers.packet, @main_name[..]);
+    let packet_helper: |selection_questions|::TextSpan = push_packet_bytes(@mutable buffers.packet, @helper_name[..]);
+    let empty_span: |selection_questions|::TextSpan = |selection_questions|::text_span_empty();
+
+    buffers.module_view.machines[0] = |selection_questions|::EmittedMachineInfo { id: 1u64, entry: 10u64, semantic_declaration: module_main };
+    buffers.module_view.machines[1] = |selection_questions|::EmittedMachineInfo { id: 2u64, entry: 20u64, semantic_declaration: module_helper };
+    buffers.module_view.machine_count = 2u64;
+    buffers.module_view.boundaries[0] = |selection_questions|::EmittedBoundaryInfo {
+        id: 77u64,
+        semantic_declaration: module_main,
+        is_generated_accessor: true
+    };
+    buffers.module_view.boundary_count = 1u64;
+    buffers.module_view.calls[0] = make_emitted_call(1u64, 100u64, |selection_questions|::CALL_TARGET_MACHINE, 2u64, empty_span);
+    buffers.module_view.call_count = 1u64;
+
+    buffers.packet.decls[0] = make_declaration(
+        1u64,
+        packet_main,
+        false,
+        empty_span,
+        |selection_questions|::PURPOSE_PRODUCT,
+        |declaration_scope|::custody_package(package_application)
+    );
+    buffers.packet.decls[1] = make_declaration(
+        2u64,
+        packet_helper,
+        false,
+        empty_span,
+        |selection_questions|::PURPOSE_PRODUCT,
+        |declaration_scope|::custody_package(package_dependency)
+    );
+    buffers.packet.decl_count = 2u64;
+    buffers.packet.questions[0] = make_published_question(1u64, 1u64, 1u32, |selection_questions|::PURPOSE_PRODUCT, 2u64);
+    buffers.packet.question_count = 1u64;
+    buffers.packet.joins[0] = make_machine_join(1u64, 1u64, 10u64);
+    buffers.packet.joins[1] = make_machine_join(2u64, 2u64, 20u64);
+    buffers.packet.joins[2] = make_invocation_join(1u64, 1u64, 1u64, 100u64, |selection_questions|::CALL_TARGET_MACHINE, 2u64);
+    buffers.packet.join_count = 3u64;
+
+    // Passes validation and Product admission with direct dependency edge app -> dep.
+    require_true(validate_buffered_selection_questions(buffers) == |selection_questions|::SQ_OK);
+    require_true(admit_buffered_selection_questions(buffers, false, true, false) == |selection_questions|::SQ_OK);
+    // Without product_scope authority, cross-package selection must be refused.
+    require_true(admit_buffered_selection_questions(buffers, false, false, false) == |selection_questions|::SQ_ERR_CUSTODY_REFUSED);
+    // Dropping the call join leaves an uncovered emitted call and must fail validation.
+    buffers.packet.join_count = 2u64;
+    require_true(validate_buffered_selection_questions(buffers) == |selection_questions|::SQ_ERR_UNCOVERED_EMITTED);
+}
+
+public machine test_selection_questions_fast_paths(
+    _buffers: @mutable AuthTestBufs
+)
+    satisfies AuthorizationTests::run
+    crashes? Trap
+{
+    // 1. O(1) dense 1-based probe + binary-search fallback on boundary origins.
+    let boundary_origins: [|selection_questions|::BoundaryOriginEntry; 3] = [
+        |selection_questions|::BoundaryOriginEntry { boundary_id: 1u64, declaration_id: 10u64 },
+        |selection_questions|::BoundaryOriginEntry { boundary_id: 2u64, declaration_id: 20u64 },
+        |selection_questions|::BoundaryOriginEntry { boundary_id: 6u64, declaration_id: 60u64 }
+    ];
+    require_true(|selection_questions|::lookup_boundary_origin_dense(@boundary_origins[..], 1u64) == 0u64);
+    require_true(|selection_questions|::lookup_boundary_origin_dense(@boundary_origins[..], 2u64) == 1u64);
+    require_true(|selection_questions|::lookup_boundary_origin_dense(@boundary_origins[..], 6u64) == 2u64);
+    require_true(|selection_questions|::lookup_boundary_origin_dense(@boundary_origins[..], 0u64) == 3u64);
+    require_true(|selection_questions|::lookup_boundary_origin_dense(@boundary_origins[..], 4u64) == 3u64);
+    require_true(|selection_questions|::lookup_boundary_origin_dense(@boundary_origins[..], 9u64) == 3u64);
+    require_true(|selection_questions|::lookup_boundary_origin_dense(@boundary_origins[0..0], 1u64) == 0u64);
+
+    // 2. Strictly-sorted fast path + sorted-guard + sort + dedup normalization.
+    mutable question_ids: [u64; 5] = [8u64, 2u64, 8u64, 5u64, 2u64];
+    let deduped_count: u64 = |selection_questions|::normalize_u64_ids(@mutable question_ids[..], 5u64);
+    require_true(deduped_count == 3u64 && question_ids[0u64] == 2u64 && question_ids[1u64] == 5u64 && question_ids[2u64] == 8u64);
+    let stable_count: u64 = |selection_questions|::normalize_u64_ids(@mutable question_ids[..], deduped_count);
+    require_true(stable_count == 3u64 && question_ids[0u64] == 2u64 && question_ids[2u64] == 8u64);
+    mutable sorted_duplicates: [u64; 4] = [3u64, 3u64, 7u64, 7u64];
+    let compacted_count: u64 = |selection_questions|::normalize_u64_ids(@mutable sorted_duplicates[..], 4u64);
+    require_true(compacted_count == 2u64 && sorted_duplicates[0u64] == 3u64 && sorted_duplicates[1u64] == 7u64);
+}
+
+public machine test_authorization_fail_closed_tags_and_ids(
+    buffers: @mutable AuthTestBufs
+)
+    satisfies AuthorizationTests::run
+    crashes? Trap
+{
+    // 1. An unaccepted host decision must fail closed instead of issuing token 0.
+    mutable refused_slot: [u8; 1] = [0u8];
+    let refused: |authorization|::HostProducerTrust = |authorization|::host_trust_accept(@mutable refused_slot, "test");
+    require_true(!|authorization|::host_trust_is_valid(@refused));
+    mutable trust_a_slot: [u8; 1] = [|authorization|::HOST_ACCEPTED];
+    let trust_a: |authorization|::HostProducerTrust = |authorization|::host_trust_accept(@mutable trust_a_slot, "test");
+    require_true(|authorization|::host_trust_is_valid(@trust_a));
+
+    // 2. Build a minimal valid selection packet and mutate one tag/ID at a time.
+    let package_application: |source_provenance|::PackageKeyIdentity = |source_provenance|::PackageKeyIdentity { digest: make_id32(31u8) };
+    let application_custody: |declaration_scope|::DeclarationCustody = |declaration_scope|::custody_package(package_application);
+    init_module_view(@mutable buffers.module_view, false);
+    init_selection_packet(@mutable buffers.packet);
+
+    let main_name: [u8; 9] = "app::main";
+    let sub_name: [u8; 9] = "app::sub1";
+    let iface_name: [u8; 10] = "app::iface";
+    let module_main: |selection_questions|::TextSpan = push_module_bytes(@mutable buffers.module_view, @main_name[..]);
+    let module_iface: |selection_questions|::TextSpan = push_module_bytes(@mutable buffers.module_view, @iface_name[..]);
+    let packet_main: |selection_questions|::TextSpan = push_packet_bytes(@mutable buffers.packet, @main_name[..]);
+    let packet_sub: |selection_questions|::TextSpan = push_packet_bytes(@mutable buffers.packet, @sub_name[..]);
+    let packet_iface: |selection_questions|::TextSpan = push_packet_bytes(@mutable buffers.packet, @iface_name[..]);
+
+    buffers.module_view.machines[0] = |selection_questions|::EmittedMachineInfo { id: 1u64, entry: 10u64, semantic_declaration: module_main };
+    buffers.module_view.machine_count = 1u64;
+    buffers.module_view.calls[0] = make_emitted_call(1u64, 100u64, |selection_questions|::CALL_TARGET_SELECTED, 7u64, module_iface);
+    buffers.module_view.call_count = 1u64;
+
+    buffers.packet.decls[0] = make_declaration(1u64, packet_main, true, packet_iface, |selection_questions|::PURPOSE_PRODUCT, application_custody);
+    buffers.packet.decl_count = 1u64;
+    let base_question: |selection_questions|::SelectionQuestion = make_published_question(1u64, 1u64, 1u32, |selection_questions|::PURPOSE_PRODUCT, 1u64);
+    buffers.packet.questions[0] = base_question;
+    buffers.packet.question_count = 1u64;
+    buffers.packet.joins[0] = make_machine_join(1u64, 1u64, 10u64);
+    buffers.packet.joins[1] = make_invocation_join(1u64, 1u64, 1u64, 100u64, |selection_questions|::CALL_TARGET_SELECTED, 7u64);
+    buffers.packet.join_count = 2u64;
+
+    // Positive baseline.
+    require_true(validate_buffered_selection_questions(buffers) == |selection_questions|::SQ_OK);
+
+    buffers.packet.questions[0].id = 0;
+    require_true(validate_buffered_selection_questions(buffers) == |selection_questions|::SQ_ERR_BAD_REF);
+    buffers.packet.questions[0] = base_question;
+    buffers.packet.decls[0].callable_identity.start = 4294967295u32;
+    require_true(validate_buffered_selection_questions(buffers) == |selection_questions|::SQ_ERR_EMPTY_IDENTITY);
+    buffers.packet.decls[0].callable_identity = packet_iface;
+
+    // Negative twin: invalid CALL_TARGET tag (99) on both emitted call and join must fail closed.
+    buffers.module_view.calls[0].target_kind = 99u8;
+    buffers.packet.joins[1].target_kind = 99u8;
+    require_true(validate_buffered_selection_questions(buffers) == |selection_questions|::SQ_ERR_BAD_JOIN);
+    buffers.module_view.calls[0].target_kind = |selection_questions|::CALL_TARGET_SELECTED;
+    buffers.packet.joins[1].target_kind = |selection_questions|::CALL_TARGET_SELECTED;
+
+    // Negative twin: unknown join kind (99) must fail closed.
+    mutable bad_join: |selection_questions|::SelectionJoin;
+    bad_join.kind = 99u8;
+    buffers.packet.joins[2] = bad_join;
+    buffers.packet.join_count = 3u64;
+    require_true(validate_buffered_selection_questions(buffers) == |selection_questions|::SQ_ERR_BAD_JOIN);
+
+    // Negative twin: JOIN_STRUCTURE referencing absent declaration must fail closed; valid decl passes.
+    buffers.packet.joins[2].kind = |selection_questions|::JOIN_STRUCTURE;
+    buffers.packet.joins[2].declaration = 999u64;
+    require_true(validate_buffered_selection_questions(buffers) == |selection_questions|::SQ_ERR_BAD_ORIGIN);
+    buffers.packet.joins[2].declaration = 1u64;
+    require_true(validate_buffered_selection_questions(buffers) == |selection_questions|::SQ_OK);
+    buffers.packet.join_count = 2u64;
+
+    // Negative twin: invalid question form tag (99) must fail closed instead of bypassing published checks.
+    buffers.packet.questions[0].form = 99u8;
+    require_true(validate_buffered_selection_questions(buffers) == |selection_questions|::SQ_ERR_BAD_REF);
+    buffers.packet.questions[0].form = |selection_questions|::FORM_PUBLISHED;
+
+    // Negative twin: duplicate question ID must fail closed.
+    buffers.packet.questions[1] = base_question;
+    buffers.packet.question_count = 2u64;
+    require_true(validate_buffered_selection_questions(buffers) == |selection_questions|::SQ_ERR_DUP_SITE);
+    buffers.packet.question_count = 1u64;
+
+    // Negative twin: duplicate declaration ID (even with distinct identity text) must fail closed.
+    buffers.packet.decls[1] = make_declaration(
+        1u64,
+        packet_sub,
+        false,
+        |selection_questions|::text_span_empty(),
+        |selection_questions|::PURPOSE_PRODUCT,
+        application_custody
+    );
+    buffers.packet.decl_count = 2u64;
+    require_true(validate_buffered_selection_questions(buffers) == |selection_questions|::SQ_ERR_DUP_DECL);
+}
+
+public machine test_wired_authorization_entrypoints(
+    buffers: @mutable AuthTestBufs
+)
+    satisfies AuthorizationTests::run
+    crashes? Trap
+{
+    mutable first_id: |authorization|::TerminalArtifactIdentity;
+    mutable second_id: |authorization|::TerminalArtifactIdentity;
+    first_id[0u64] = 1u8;
+    second_id[0u64] = 1u8;
+    require_true(|authorization|::artifact_identity_eq(@first_id, @second_id));
+    second_id[0u64] = 2u8;
+    require_true(!|authorization|::artifact_identity_eq(@first_id, @second_id));
+
+    require_true(|selection_questions|::text_span_empty().len == 0u64);
+    init_module_view(@mutable buffers.module_view, false);
+    init_selection_packet(@mutable buffers.packet);
+    require_true(validate_buffered_selection_questions(buffers) == |selection_questions|::SQ_OK);
+}
+
+machine fill_unbounded_schema_fixture(
+    schema_reqs: @mutable [|selection_questions|::SchemaRequestInfo],
+    module_pool: @mutable [u8],
+    module_pool_length: @mutable u64,
+    declarations: @mutable [|selection_questions|::SelectionDeclaration],
+    packet_pool: @mutable [u8],
+    packet_pool_length: @mutable u64,
+    owner_custody: |declaration_scope|::DeclarationCustody,
+    total_rows: u64,
+    row_index: u64
+)
+    requires total_rows <= schema_reqs.length && total_rows <= declarations.length && total_rows <= 200u64 && row_index <= total_rows
+    terminates by total_rows - row_index
+{
+    match (row_index < total_rows) {
+        true -> {
+            let reverse_index: u64 = total_rows - 1u64 - row_index;
+            let name_bytes: [u8; 3] = [
+                83u8,
+                (48u64 + (reverse_index / 10u64)) as u8,
+                (48u64 + (reverse_index % 10u64)) as u8
+            ];
+            let module_span: |selection_questions|::TextSpan = |selection_questions|::push_bytes_slice(module_pool, module_pool_length, @name_bytes[..]);
+            let packet_span: |selection_questions|::TextSpan = |selection_questions|::push_bytes_slice(packet_pool, packet_pool_length, @name_bytes[..]);
+            schema_reqs[row_index] = |selection_questions|::SchemaRequestInfo {
+                identity_index: (100u64 + reverse_index) as u32,
+                identity_text: module_span,
+                is_calling_policy: true,
+                is_entry: (reverse_index % 2u64) == 0u64
+            };
+            declarations[row_index] = make_declaration(
+                1u64 + row_index,
+                packet_span,
+                false,
+                |selection_questions|::text_span_empty(),
+                |selection_questions|::PURPOSE_PRODUCT,
+                owner_custody
+            );
+            fill_unbounded_schema_fixture(
+                schema_reqs,
+                module_pool,
+                module_pool_length,
+                declarations,
+                packet_pool,
+                packet_pool_length,
+                owner_custody,
+                total_rows,
+                row_index + 1u64
+            )
+        },
+        false -> {}
+    };
+}
+
+data LargeSelectionFixture {
+    machines: [|selection_questions|::EmittedMachineInfo; 70];
+    boundaries: [|selection_questions|::EmittedBoundaryInfo; 70];
+    calls: [|selection_questions|::EmittedCallInfo; 70];
+    descs: [|selection_questions|::EmittedDescriptorInfo; 1];
+    edges: [|selection_questions|::EmittedEdgeInfo; 1];
+    module_pool: [u8; 512];
+    module_pool_length: u64;
+    decls: [|selection_questions|::SelectionDeclaration; 70];
+    questions: [|selection_questions|::SelectionQuestion; 70];
+    joins: [|selection_questions|::SelectionJoin; 210];
+    packet_pool: [u8; 512];
+    packet_pool_length: u64;
+    allowed_questions: [u64; 70];
+    allowed_supplied: [u64; 1];
+    counts: |selection_questions|::ValidateScratchCounts;
+    covered_calls: [bool8; 70];
+    covered_descs: [bool8; 1];
+    joined_questions: [u64; 70];
+    origin_machine: [u64; 70];
+    origin_decl: [u64; 70];
+    origin_head: [u64; 70];
+    borigin_boundary: [u64; 70];
+    borigin_decl: [u64; 70];
+    folded_machine: [u64; 1];
+    folded_edge: [u64; 1];
+}
+
+machine populate_large_selection_fixture(
+    fixture: @mutable LargeSelectionFixture,
+    item_count: u64,
+    entry_index: u64
+)
+    requires item_count <= 70u64 && entry_index <= item_count
+    terminates by item_count - entry_index
+{
+    match (entry_index < item_count) {
+        true -> {
+            let name_bytes: [u8; 3] = [
+                68u8,
+                (48u64 + (entry_index / 10u64)) as u8,
+                (48u64 + (entry_index % 10u64)) as u8
+            ];
+            let module_span: |selection_questions|::TextSpan = |selection_questions|::push_bytes_slice(
+                @mutable fixture.module_pool[..],
+                @mutable fixture.module_pool_length,
+                @name_bytes[..]
+            );
+            let packet_span: |selection_questions|::TextSpan = |selection_questions|::push_bytes_slice(
+                @mutable fixture.packet_pool[..],
+                @mutable fixture.packet_pool_length,
+                @name_bytes[..]
+            );
+            let item_id: u64 = 1u64 + entry_index;
+            let entry_block: u64 = 1000u64 + entry_index;
+            let site_id: u64 = 2000u64 + entry_index;
+            let boundary_id: u64 = 3000u64 + entry_index;
+
+            fixture.machines[entry_index] = |selection_questions|::EmittedMachineInfo {
+                id: item_id,
+                entry: entry_block,
+                semantic_declaration: module_span
+            };
+            fixture.boundaries[entry_index] = |selection_questions|::EmittedBoundaryInfo {
+                id: boundary_id,
+                semantic_declaration: module_span,
+                is_generated_accessor: false
+            };
+            fixture.calls[entry_index] = make_emitted_call(item_id, site_id, |selection_questions|::CALL_TARGET_BOUNDARY, boundary_id, module_span);
+            fixture.decls[entry_index] = make_declaration(
+                item_id,
+                packet_span,
+                true,
+                packet_span,
+                |selection_questions|::PURPOSE_BUILD,
+                |declaration_scope|::custody_kind(|declaration_scope|::CUSTODY_UNOWNED_USER)
+            );
+            fixture.questions[entry_index] = make_published_question(
+                item_id,
+                item_id,
+                (1u64 + entry_index) as u32,
+                |selection_questions|::PURPOSE_BUILD,
+                item_id
+            );
+            fixture.allowed_questions[entry_index] = item_id;
+
+            let join_base: u64 = entry_index * 3u64;
+            fixture.joins[join_base] = make_machine_join(item_id, item_id, entry_block);
+            fixture.joins[join_base + 1u64] = make_boundary_join(item_id, boundary_id);
+            fixture.joins[join_base + 2u64] = make_invocation_join(item_id, item_id, item_id, site_id, |selection_questions|::CALL_TARGET_BOUNDARY, boundary_id);
+            populate_large_selection_fixture(fixture, item_count, entry_index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine admit_large_selection(
+    buffers: @AuthTestBufs,
+    fixture: @mutable LargeSelectionFixture,
+    allowed_question_count: u64
+) -> u8 {
+    |selection_questions|::admit_selection_questions_with_consent_slice(
+        true,
+        @fixture.machines[..],
+        70u64,
+        @fixture.boundaries[..],
+        70u64,
+        @fixture.calls[..],
+        70u64,
+        @fixture.descs[..],
+        0u64,
+        @fixture.edges[..],
+        0u64,
+        @fixture.module_pool[..],
+        @fixture.decls[..],
+        70u64,
+        @fixture.questions[..],
+        70u64,
+        @fixture.joins[..],
+        210u64,
+        @fixture.packet_pool[..],
+        false,
+        @buffers.build_scope_hdr,
+        @buffers.build_scope_pkgs[..],
+        @buffers.build_scope_words[..],
+        false,
+        @buffers.product_scope_hdr,
+        @buffers.product_scope_pkgs[..],
+        @buffers.product_scope_words[..],
+        true,
+        @fixture.allowed_questions[..],
+        allowed_question_count,
+        @fixture.allowed_supplied[..],
+        0u64,
+        @mutable fixture.counts,
+        @mutable fixture.covered_calls[..],
+        @mutable fixture.covered_descs[..],
+        @mutable fixture.joined_questions[..],
+        @mutable fixture.origin_machine[..],
+        @mutable fixture.origin_decl[..],
+        @mutable fixture.origin_head[..],
+        @mutable fixture.borigin_boundary[..],
+        @mutable fixture.borigin_decl[..],
+        @mutable fixture.folded_machine[..],
+        @mutable fixture.folded_edge[..]
+    )
+}
+
+public machine test_unbounded_selection_questions_slices(
+    buffers: @mutable AuthTestBufs
+)
+    satisfies AuthorizationTests::run
+    crashes? Trap
+{
+    buffers.build_scope_hdr = |declaration_scope|::PackageDeclarationScopeHeader { count: 0u64, words_per_row: 0u64 };
+    buffers.product_scope_hdr = |declaration_scope|::PackageDeclarationScopeHeader { count: 0u64, words_per_row: 0u64 };
+    let artifact_alpha: |authorization|::TerminalArtifactIdentity = make_id32(7u8);
+    let package_alpha: |source_provenance|::PackageKeyIdentity = |source_provenance|::PackageKeyIdentity { digest: make_id32(11u8) };
+    let custody_alpha: |declaration_scope|::DeclarationCustody = |declaration_scope|::custody_package(package_alpha);
+
+    // 1. ProductSchemaCustody over 40 distinct schemas (> fixed 32 cap), inserted out of order.
+    mutable schema_reqs: [|selection_questions|::SchemaRequestInfo; 40];
+    mutable schema_decls: [|selection_questions|::SelectionDeclaration; 40];
+    mutable schema_module_pool: [u8; 256];
+    mutable schema_module_length: u64 = 0u64;
+    mutable schema_packet_pool: [u8; 256];
+    mutable schema_packet_length: u64 = 0u64;
+    fill_unbounded_schema_fixture(
+        @mutable schema_reqs[..],
+        @mutable schema_module_pool[..],
+        @mutable schema_module_length,
+        @mutable schema_decls[..],
+        @mutable schema_packet_pool[..],
+        @mutable schema_packet_length,
+        custody_alpha,
+        40u64,
+        0u64
+    );
+
+    mutable built_rows: [|selection_questions|::SchemaDeclarationRow; 40];
+    mutable row_texts: [|selection_questions|::TextSpan; 40];
+    mutable built_count: u64 = 0u64;
+    let build_status: u8 = |selection_questions|::product_schema_custody_build_slice(
+        @schema_reqs[..],
+        40u64,
+        @schema_module_pool[..],
+        @schema_decls[..],
+        40u64,
+        @schema_packet_pool[..],
+        @mutable built_rows[..],
+        @mutable row_texts[..],
+        @mutable built_count
+    );
+    require_true(build_status == |selection_questions|::SQ_OK && built_count == 40u64);
+    let mid_lookup: |selection_questions|::SchemaCustodyResult = |selection_questions|::product_schema_custody_lookup_slice(
+        @artifact_alpha,
+        @built_rows[..],
+        40u64,
+        @artifact_alpha,
+        138u32,
+        true
+    );
+    require_true(mid_lookup.status == |selection_questions|::SQ_OK && mid_lookup.custody.kind == |declaration_scope|::CUSTODY_PACKAGE);
+    require_true(|selection_questions|::product_schema_custody_lookup_slice(@artifact_alpha, @built_rows[..], 40u64, @artifact_alpha, 139u32, true).status == |selection_questions|::SQ_ERR_CUSTODY_REFUSED);
+    require_true(|selection_questions|::product_schema_custody_lookup_slice(@artifact_alpha, @built_rows[..], 40u64, @artifact_alpha, 139u32, false).status == |selection_questions|::SQ_OK);
+
+    // Negative twin: undersized output rows return SQ_ERR_CAPACITY instead of silently truncating.
+    mutable short_rows: [|selection_questions|::SchemaDeclarationRow; 32];
+    mutable short_texts: [|selection_questions|::TextSpan; 32];
+    let capacity_status: u8 = |selection_questions|::product_schema_custody_build_slice(
+        @schema_reqs[..],
+        40u64,
+        @schema_module_pool[..],
+        @schema_decls[..],
+        40u64,
+        @schema_packet_pool[..],
+        @mutable short_rows[..],
+        @mutable short_texts[..],
+        @mutable built_count
+    );
+    require_true(capacity_status == |selection_questions|::SQ_ERR_CAPACITY);
+
+    // 2. Unbounded validate & admit over 70 machines/boundaries/calls/decls/questions/consents (>32/64) and 210 joins (>128).
+    mutable fixture: LargeSelectionFixture;
+    fixture.module_pool_length = 0u64;
+    fixture.packet_pool_length = 0u64;
+    fixture.allowed_supplied[0] = 0u64;
+    populate_large_selection_fixture(@mutable fixture, 70u64, 0u64);
+
+    require_true(admit_large_selection(buffers, @mutable fixture, 70u64) == |selection_questions|::SQ_OK);
+    require_true(fixture.counts.origin_count == 70u64 && fixture.counts.borigin_count == 70u64 && fixture.counts.joined_q_count == 70u64);
+
+    // Negative twin: undersized joined_questions scratch returns SQ_ERR_CAPACITY instead of silently dropping entries.
+    mutable short_joined: [u64; 64];
+    let join_capacity_status: u8 = |selection_questions|::validate_selection_questions_slice(
+        @fixture.machines[..],
+        70u64,
+        @fixture.boundaries[..],
+        70u64,
+        @fixture.calls[..],
+        70u64,
+        @fixture.descs[..],
+        0u64,
+        @fixture.edges[..],
+        0u64,
+        @fixture.module_pool[..],
+        @fixture.decls[..],
+        70u64,
+        @fixture.questions[..],
+        70u64,
+        @fixture.joins[..],
+        210u64,
+        @fixture.packet_pool[..],
+        @mutable fixture.counts,
+        @mutable fixture.covered_calls[..],
+        @mutable fixture.covered_descs[..],
+        @mutable short_joined[..],
+        @mutable fixture.origin_machine[..],
+        @mutable fixture.origin_decl[..],
+        @mutable fixture.origin_head[..],
+        @mutable fixture.borigin_boundary[..],
+        @mutable fixture.borigin_decl[..],
+        @mutable fixture.folded_machine[..],
+        @mutable fixture.folded_edge[..]
+    );
+    require_true(join_capacity_status == |selection_questions|::SQ_ERR_CAPACITY);
+
+    // Negative twin: omitting the 70th question from invocation consent refuses admission.
+    require_true(admit_large_selection(buffers, @mutable fixture, 69u64) == |selection_questions|::SQ_ERR_CUSTODY_REFUSED);
+}
+
+public machine test_authorization_rejects_forged_identities_and_invalid_trust(
+    buffers: @mutable AuthTestBufs
+)
+    satisfies AuthorizationTests::run
+    crashes? Trap
+{
+    // Descriptions are labels only, including an empty label.
+    mutable anonymous_slot: [u8; 1] = [|authorization|::HOST_ACCEPTED];
+    let anonymous: |authorization|::HostProducerTrust = |authorization|::host_trust_accept(@mutable anonymous_slot, "");
+    require_true(|authorization|::host_trust_is_valid(@anonymous));
+    mutable trust_a_slot: [u8; 1] = [|authorization|::HOST_ACCEPTED];
+    let trust_a: |authorization|::HostProducerTrust = |authorization|::host_trust_accept(@mutable trust_a_slot, "producer");
+    require_true(|authorization|::host_trust_is_valid(@trust_a));
+
+    // Zero artifact identity must fail closed on both authorized and contained routes.
+    let zero_identity: |authorization|::TerminalArtifactIdentity = make_id32(0u8);
+    let zero_handle: |authorization|::ReceivedArtifactHandle = |authorization|::ReceivedArtifactHandle {
+        identity: zero_identity,
+        prep_status: |authorization|::PREP_OK
+    };
+    require_true(|authorization|::authorize_terminal_artifact(zero_handle, true, @trust_a).status == |authorization|::TRUST_ERR_EXEC_PREP);
+    require_true(|authorization|::admit_contained_interpretation(zero_handle).status == |authorization|::TRUST_ERR_EXEC_PREP);
+
+    // Unknown prep_status must fail closed.
+    let valid_identity: |authorization|::TerminalArtifactIdentity = make_id32(7u8);
+    let unknown_prep_handle: |authorization|::ReceivedArtifactHandle = |authorization|::ReceivedArtifactHandle { identity: valid_identity, prep_status: 99u8 };
+    require_true(|authorization|::authorize_terminal_artifact(unknown_prep_handle, true, @trust_a).status == |authorization|::TRUST_ERR_EXEC_PREP);
+    require_true(|authorization|::admit_contained_interpretation(unknown_prep_handle).status == |authorization|::TRUST_ERR_EXEC_PREP);
+
+    // Refusal outputs cannot be reused as a successful authorization.
+    let refused: |authorization|::AuthorizeResult = |authorization|::authorize_terminal_artifact(unknown_prep_handle, true, @trust_a);
+    require_true(!|authorization|::authorized_by(@refused.artifact, @trust_a));
+    require_true(|authorization|::authorized_require_artifact(@refused.artifact, @valid_identity) == |authorization|::TRUST_ERR_ARTIFACT_MISMATCH);
+    require_true(|authorization|::admitted_authorized(|authorization|::AdmittedTerminalArtifact::Authorized { artifact: refused.artifact }).status == |authorization|::TRUST_ERR_PRODUCER_REQUIRED);
+
+    mutable forged_contained: |authorization|::ContainedTerminalArtifact;
+    require_true(|authorization|::contained_require_artifact(@forged_contained, @zero_identity) == |authorization|::TRUST_ERR_ARTIFACT_MISMATCH);
+}
+
+public machine test_preparation_refusals_remain_distinct(
+    buffers: @mutable AuthTestBufs
+)
+    satisfies AuthorizationTests::run
+    crashes? Trap
+{
+    mutable encoder: |digest|::DomainDigestEncoder;
+    let exhausted: |inspection|::ModuleInspection = |inspection|::resource_limit_refusal();
+    let rejected: |inspection|::ModuleInspection = |inspection|::ModuleInspection::UnsupportedDebugSection;
+    let over_budget: |authorization|::ReceivedArtifactHandle = |admission|::received_artifact("", @exhausted, @mutable encoder);
+    let invalid: |authorization|::ReceivedArtifactHandle = |admission|::received_artifact("", @rejected, @mutable encoder);
+    let description: [u8; 256];
+    mutable trust_slot: [u8; 1];
+    trust_slot[0] = |authorization|::HOST_ACCEPTED;
+    let trust: |authorization|::HostProducerTrust = |authorization|::host_trust_accept(@mutable trust_slot, @description[..]);
+    require_true(trust.description.length == 256u64);
+    require_true(|authorization|::authorize_terminal_artifact(over_budget, true, @trust).status == |authorization|::TRUST_ERR_LOAD_WORK_EXHAUSTED);
+    require_true(|authorization|::authorize_terminal_artifact(invalid, true, @trust).status == |authorization|::TRUST_ERR_EXEC_PREP);
+    require_true(|authorization|::admit_contained_interpretation(invalid).status == |authorization|::TRUST_ERR_EXEC_PREP);
+}
+
+public machine test_product_input_reference(
+    buffers: @mutable AuthTestBufs
+)
+    satisfies AuthorizationTests::run
+    crashes? Trap
+{
+    init_module_view(@mutable buffers.module_view, false);
+    init_selection_packet(@mutable buffers.packet);
+    let name: |selection_questions|::TextSpan = push_packet_bytes(@mutable buffers.packet, "build");
+    buffers.packet.decls[0] = make_declaration(
+        1u64,
+        name,
+        false,
+        name,
+        |selection_questions|::PURPOSE_BUILD,
+        |declaration_scope|::custody_kind(|declaration_scope|::CUSTODY_UNOWNED_USER)
+    );
+    buffers.packet.decl_count = 1u64;
+    mutable question: |selection_questions|::SelectionQuestion = make_published_question(1u64, 1u64, 1u32, |selection_questions|::PURPOSE_PRODUCT, 1u64);
+    question.form = |selection_questions|::FORM_SEMANTIC;
+    question.role = |selection_questions|::ROLE_PRODUCT_DESIGNATION;
+    question.ref_kind = |selection_questions|::REF_PRODUCT_INPUT;
+    question.input_selection = make_id32(7u8);
+    question.ref_input_selection = question.input_selection;
+    buffers.packet.questions[0] = question;
+    buffers.packet.question_count = 1u64;
+    require_true(validate_buffered_selection_questions(buffers) == |selection_questions|::SQ_OK);
+    buffers.packet.questions[0].ref_input_selection[31] = 9u8;
+    require_true(validate_buffered_selection_questions(buffers) == |selection_questions|::SQ_ERR_BAD_REF);
+}

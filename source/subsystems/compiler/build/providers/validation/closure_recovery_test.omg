@@ -1,0 +1,325 @@
+use validation/selections.omg;
+use build_providers_support_test.omg as support;
+use validation/closure_recovery.omg;
+
+public trait BuildProviderClosureRecoveryTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_external_requirement_application_validation()
+    satisfies BuildProviderClosureRecoveryTests::run
+    crashes? Trap
+{
+    let empty_row: |closure_recovery|::ExternalApplicationCheck = |closure_recovery|::ExternalApplicationCheck {
+        requirement_identity: 0u64,
+        selected_requirement_identity: 0u64,
+        provider_plan_fingerprint: 0u64,
+        expected_plan_digest: test_plan_digest(0, 0),
+        actual_plan_digest: test_plan_digest(0, 0),
+        plan_is_selected: false,
+        matching_row_count: 0u64,
+        matched_binding_kind: 0u8,
+        conflicts_with_specialization_or_plan_row: false
+    };
+    let valid_row: |closure_recovery|::ExternalApplicationCheck = |closure_recovery|::ExternalApplicationCheck {
+        requirement_identity: 10u64,
+        selected_requirement_identity: 20u64,
+        provider_plan_fingerprint: 1001u64,
+        expected_plan_digest: test_plan_digest(233, 3),
+        actual_plan_digest: test_plan_digest(233, 3),
+        plan_is_selected: true,
+        matching_row_count: 1u64,
+        matched_binding_kind: |closure_recovery|::BINDING_KIND_IMPORT,
+        conflicts_with_specialization_or_plan_row: false
+    };
+    mutable substituted: |closure_recovery|::ExternalApplicationCheck = valid_row;
+    substituted.actual_plan_digest[31] = 1;
+    assert_true(|closure_recovery|::check_external_requirement_application(substituted) == |closure_recovery|::EXTERNAL_APP_PLAN_DIGEST_MISMATCH);
+    let valid_batch: [|closure_recovery|::ExternalApplicationCheck; 8] = [
+        valid_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row
+    ];
+    assert_true(|closure_recovery|::validate_external_requirement_applications(@valid_batch[..0u64]) == |closure_recovery|::EXTERNAL_APP_OK);
+    assert_true(|closure_recovery|::validate_external_requirement_applications(@valid_batch[..1u64]) == |closure_recovery|::EXTERNAL_APP_OK);
+
+    let syscall_row: |closure_recovery|::ExternalApplicationCheck = |closure_recovery|::ExternalApplicationCheck {
+        requirement_identity: 10u64,
+        selected_requirement_identity: 20u64,
+        provider_plan_fingerprint: 1001u64,
+        expected_plan_digest: test_plan_digest(233, 3),
+        actual_plan_digest: test_plan_digest(233, 3),
+        plan_is_selected: true,
+        matching_row_count: 1u64,
+        matched_binding_kind: |closure_recovery|::BINDING_KIND_SYSCALL,
+        conflicts_with_specialization_or_plan_row: false
+    };
+    assert_true(|closure_recovery|::check_external_requirement_application(syscall_row) == |closure_recovery|::EXTERNAL_APP_REQUIRES_UNIQUE_IMPORT);
+
+    let duplicate_batch: [|closure_recovery|::ExternalApplicationCheck; 8] = [
+        valid_row,
+        valid_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row
+    ];
+    assert_true(|closure_recovery|::validate_external_requirement_applications(@duplicate_batch[..2u64]) == |closure_recovery|::EXTERNAL_APP_DUPLICATE_REQUIREMENT);
+
+    // Non-adjacent duplicate on unsorted input must also fail closed.
+    let second_row: |closure_recovery|::ExternalApplicationCheck = |closure_recovery|::ExternalApplicationCheck {
+        requirement_identity: 20u64,
+        selected_requirement_identity: 30u64,
+        provider_plan_fingerprint: 1001u64,
+        expected_plan_digest: test_plan_digest(233, 3),
+        actual_plan_digest: test_plan_digest(233, 3),
+        plan_is_selected: true,
+        matching_row_count: 1u64,
+        matched_binding_kind: |closure_recovery|::BINDING_KIND_IMPORT,
+        conflicts_with_specialization_or_plan_row: false
+    };
+    let unsorted_distinct: [|closure_recovery|::ExternalApplicationCheck; 8] = [
+        second_row,
+        valid_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row
+    ];
+    assert_true(|closure_recovery|::validate_external_requirement_applications(@unsorted_distinct[..2u64]) == |closure_recovery|::EXTERNAL_APP_OK);
+
+    let non_adjacent_dup: [|closure_recovery|::ExternalApplicationCheck; 8] = [
+        valid_row,
+        second_row,
+        valid_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row
+    ];
+    assert_true(|closure_recovery|::validate_external_requirement_applications(@non_adjacent_dup[..3u64]) == |closure_recovery|::EXTERNAL_APP_DUPLICATE_REQUIREMENT);
+}
+
+public machine test_checked_specialization_filter_and_sorted_reach_subset()
+    satisfies BuildProviderClosureRecoveryTests::run
+    crashes? Trap
+{
+    check_filter(0, 2, 0);
+    check_filter(3, 2, 1);
+    let upper_bounds: [u64; 8] = [2u64, 5u64, 9u64, 14u64, 0u64, 0u64, 0u64, 0u64];
+    let valid_resolved: [u64; 8] = [2u64, 9u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let exceeding_resolved: [u64; 8] = [2u64, 7u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    assert_true(|closure_recovery|::resolved_services_within_upper_bound(@valid_resolved[..2u64], @upper_bounds[..4u64]));
+    assert_true(!|closure_recovery|::resolved_services_within_upper_bound(@exceeding_resolved[..2u64], @upper_bounds[..4u64]));
+}
+
+public machine test_fail_closed_zero_digests_and_unsorted_reach_lists()
+    satisfies BuildProviderClosureRecoveryTests::run
+    crashes? Trap
+{
+    let zero_fp: |closure_recovery|::ExternalApplicationCheck = |closure_recovery|::ExternalApplicationCheck {
+        requirement_identity: 10u64,
+        selected_requirement_identity: 20u64,
+        provider_plan_fingerprint: 0u64,
+        expected_plan_digest: test_plan_digest(233, 3),
+        actual_plan_digest: test_plan_digest(233, 3),
+        plan_is_selected: true,
+        matching_row_count: 1u64,
+        matched_binding_kind: |closure_recovery|::BINDING_KIND_IMPORT,
+        conflicts_with_specialization_or_plan_row: false
+    };
+    assert_true(|closure_recovery|::check_external_requirement_application(zero_fp) == |closure_recovery|::EXTERNAL_APP_INVALID_IDENTITIES);
+
+    let zero_digests: |closure_recovery|::ExternalApplicationCheck = |closure_recovery|::ExternalApplicationCheck {
+        requirement_identity: 10u64,
+        selected_requirement_identity: 20u64,
+        provider_plan_fingerprint: 1001u64,
+        expected_plan_digest: test_plan_digest(0, 0),
+        actual_plan_digest: test_plan_digest(0, 0),
+        plan_is_selected: true,
+        matching_row_count: 1u64,
+        matched_binding_kind: |closure_recovery|::BINDING_KIND_IMPORT,
+        conflicts_with_specialization_or_plan_row: false
+    };
+    assert_true(|closure_recovery|::check_external_requirement_application(zero_digests) == |closure_recovery|::EXTERNAL_APP_PLAN_DIGEST_MISMATCH);
+
+    let unsorted_bounds: [u64; 8] = [2u64, 9u64, 5u64, 14u64, 0u64, 0u64, 0u64, 0u64];
+    let valid_resolved: [u64; 8] = [2u64, 9u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let dup_list: [u64; 8] = [2u64, 2u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let zero_id: [u64; 8] = [0u64, 2u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    assert_true(!|closure_recovery|::resolved_services_within_upper_bound(@valid_resolved[..2u64], @unsorted_bounds[..4u64]));
+    assert_true(!|closure_recovery|::resolved_services_within_upper_bound(@valid_resolved[..0u64], @unsorted_bounds[..4u64]));
+    assert_true(!|closure_recovery|::resolved_services_within_upper_bound(@dup_list[..2u64], @dup_list[..2u64]));
+    assert_true(!|closure_recovery|::resolved_services_within_upper_bound(@zero_id[..2u64], @zero_id[..2u64]));
+}
+
+machine fill_unbounded_external_apps(
+    rows: @mutable [|closure_recovery|::ExternalApplicationCheck],
+    index: u64
+)
+    requires index <= rows.length && rows.length <= 1024u64
+    terminates by rows.length - index
+{
+    match index < rows.length {
+        true -> {
+            rows[index] = |closure_recovery|::ExternalApplicationCheck {
+                requirement_identity: 100u64 + index,
+                selected_requirement_identity: 500u64 + index,
+                provider_plan_fingerprint: 1001u64,
+                expected_plan_digest: test_plan_digest(233, 3),
+                actual_plan_digest: test_plan_digest(233, 3),
+                plan_is_selected: true,
+                matching_row_count: 1u64,
+                matched_binding_kind: |closure_recovery|::BINDING_KIND_IMPORT,
+                conflicts_with_specialization_or_plan_row: false
+            };
+            fill_unbounded_external_apps(rows, index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine check_filter(
+    count: u64,
+    stride: u64,
+    expected: u64
+)
+    requires count <= 24 && stride > 0
+    crashes? Trap
+{
+    let plans: [|selections|::SelectedPlanSummary; 1] = [|support|::make_selected_plan(11u8, 1, 10, 1, 7)];
+    mutable rows: [|selections|::SelectedProviderRow; 24];
+    mutable specs: [|selections|::SpecializedRequirementRow; 24];
+    fill(@mutable rows[..count], @mutable specs[..count], stride, 0);
+    let result_filter: |selections|::SpecializationFilterResult = |selections|::without_checked_specializations(
+        @plans[..],
+        @rows[..count],
+        @mutable specs[..count]
+    );
+    assert_true(result_filter.status == |selections|::SEL_OK && result_filter.retained == expected);
+    assert_true(expected == 0 || specs[0].requirement_id == 2);
+    match count > 0 {
+        true -> {
+            specs[0].plan_fingerprint = 99;
+            assert_true(|selections|::without_checked_specializations(@plans[..], @rows[..count], @mutable specs[..1]).status == |selections|::SEL_ERR_UNSELECTED_PLAN);
+        },
+        false -> {}
+    };
+
+    machine fill(
+        rows: @mutable [|selections|::SelectedProviderRow],
+        specs: @mutable [|selections|::SpecializedRequirementRow],
+        stride: u64,
+        index: u64
+    )
+        requires index <= rows.length && rows.length == specs.length && rows.length <= 24 && stride > 0
+        terminates by rows.length - index
+    {
+        match index < rows.length {
+            true -> {
+                let kind: u8 = match index % stride == 0 {
+                    true -> |selections|::BINDING_CHECKED_ADAPTER,
+                    false -> |selections|::BINDING_IMPORT
+                };
+                rows[index] = |selections|::SelectedProviderRow {
+                    plan_index: 0,
+                    requirement_id: 100 + index,
+                    binding_kind: kind,
+                    machine_id: 100 + index
+                };
+                specs[index] = |selections|::SpecializedRequirementRow {
+                    requirement_id: 1 + index,
+                    selected_requirement_id: 100 + index,
+                    plan_fingerprint: 11,
+                    machine_id: 100 + index,
+                    selected_machine_id: 100 + index
+                };
+                fill(rows, specs, stride, index + 1)
+            },
+            false -> {}
+        };
+    }
+}
+
+machine fill_u64_stride(
+    destination: @mutable [u64],
+    base: u64,
+    step: u64,
+    index: u64
+)
+    requires index <= destination.length && destination.length <= 1024u64 && base <= 1000000u64 && step <= 1000u64
+    terminates by destination.length - index
+{
+    match index < destination.length {
+        true -> {
+            destination[index] = base + index * step;
+            fill_u64_stride(destination, base, step, index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+public machine test_unbounded_closure_recovery_slices()
+    satisfies BuildProviderClosureRecoveryTests::run
+    crashes? Trap
+{
+    mutable apps24: [|closure_recovery|::ExternalApplicationCheck; 24];
+    fill_unbounded_external_apps(@mutable apps24[..], 0u64);
+    assert_true(|closure_recovery|::validate_external_requirement_applications(@apps24[..]) == |closure_recovery|::EXTERNAL_APP_OK);
+
+    // Negative twin 1: duplicate requirement at index 23 (past fixed-8 cap).
+    apps24[23u64].requirement_identity = apps24[0u64].requirement_identity;
+    assert_true(|closure_recovery|::validate_external_requirement_applications(@apps24[..]) == |closure_recovery|::EXTERNAL_APP_DUPLICATE_REQUIREMENT);
+    apps24[23u64].requirement_identity = 123u64;
+    // Negative twin 2: non-import binding at index 23.
+    apps24[23u64].matched_binding_kind = |closure_recovery|::BINDING_KIND_SYSCALL;
+    assert_true(|closure_recovery|::validate_external_requirement_applications(@apps24[..]) == |closure_recovery|::EXTERNAL_APP_REQUIRES_UNIQUE_IMPORT);
+
+    check_filter(24, 3, 16);
+    check_filter(24, 4, 18);
+
+    mutable upper24: [u64; 24];
+    mutable resolved16: [u64; 16];
+    fill_u64_stride(@mutable upper24[..], 10u64, 2u64, 0u64);
+    fill_u64_stride(@mutable resolved16[..], 10u64, 2u64, 0u64);
+    assert_true(|closure_recovery|::resolved_services_within_upper_bound(@resolved16[..], @upper24[..]));
+
+    // Negative twin 3: resolved service at index 15 not in upper_bound.
+    resolved16[15u64] = 41u64;
+    assert_true(!|closure_recovery|::resolved_services_within_upper_bound(@resolved16[..], @upper24[..]));
+}
+
+machine test_plan_digest(
+    low: u8,
+    high: u8
+) -> [u8; 32] {
+    mutable digest: [u8; 32];
+    digest[0] = low;
+    digest[1] = high;
+    digest
+}

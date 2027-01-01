@@ -1,0 +1,216 @@
+use validation/settled_roster.omg;
+
+public trait SettledRosterTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool8
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_selected_plan_roster_and_toolchain_settled_membership()
+    satisfies SettledRosterTests::run
+    crashes? Trap
+{
+    mutable ids: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable slots: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable settled: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+
+    // Zero identity rejected.
+    let r_zero: |settled_roster|::InsertRosterResult = |settled_roster|::admit_selected_plan(
+        @mutable ids[..],
+        @mutable slots[..],
+        0u64,
+        @mutable settled[..],
+        0u64,
+        |settled_roster|::PlanDescriptor {
+            identity: 0u64,
+            boundary_slot: 10u64,
+            toolchain_settled: false
+        }
+    );
+    require_true(r_zero.status == |settled_roster|::ROSTER_ERR_ZERO_IDENTITY && r_zero.new_plans == 0u64);
+
+    // Admit ordinary plan (id=300, slot=20), settled plan (id=100, slot=5), settled plan (id=200, slot=15).
+    let admit_selected_plan_result: |settled_roster|::InsertRosterResult = |settled_roster|::admit_selected_plan(
+        @mutable ids[..],
+        @mutable slots[..],
+        0u64,
+        @mutable settled[..],
+        0u64,
+        |settled_roster|::PlanDescriptor {
+            identity: 300u64,
+            boundary_slot: 20u64,
+            toolchain_settled: false
+        }
+    );
+    require_true(admit_selected_plan_result.status == |settled_roster|::ROSTER_OK && admit_selected_plan_result.new_plans == 1u64 && admit_selected_plan_result.new_settled == 0u64);
+
+    let insert_roster_result: |settled_roster|::InsertRosterResult = |settled_roster|::admit_selected_plan(
+        @mutable ids[..],
+        @mutable slots[..],
+        1u64,
+        @mutable settled[..],
+        0u64,
+        |settled_roster|::PlanDescriptor {
+            identity: 100u64,
+            boundary_slot: 5u64,
+            toolchain_settled: true
+        }
+    );
+    require_true(insert_roster_result.status == |settled_roster|::ROSTER_OK && insert_roster_result.new_plans == 2u64 && insert_roster_result.new_settled == 1u64);
+
+    let insert_roster_result_2: |settled_roster|::InsertRosterResult = |settled_roster|::admit_selected_plan(
+        @mutable ids[..],
+        @mutable slots[..],
+        2u64,
+        @mutable settled[..],
+        1u64,
+        |settled_roster|::PlanDescriptor {
+            identity: 200u64,
+            boundary_slot: 15u64,
+            toolchain_settled: true
+        }
+    );
+    require_true(insert_roster_result_2.status == |settled_roster|::ROSTER_OK && insert_roster_result_2.new_plans == 3u64 && insert_roster_result_2.new_settled == 2u64);
+
+    // Tables remain strictly sorted: ids=[100, 200, 300], slots=[5, 15, 20], settled=[100, 200].
+    require_true(ids[0u64] == 100u64 && ids[1u64] == 200u64 && ids[2u64] == 300u64);
+    require_true(slots[0u64] == 5u64 && slots[1u64] == 15u64 && slots[2u64] == 20u64);
+    require_true(settled[0u64] == 100u64 && settled[1u64] == 200u64);
+
+    // Identity collision and duplicate boundary slot both rejected.
+    let r_id_dup: |settled_roster|::InsertRosterResult = |settled_roster|::admit_selected_plan(
+        @mutable ids[..],
+        @mutable slots[..],
+        3u64,
+        @mutable settled[..],
+        2u64,
+        |settled_roster|::PlanDescriptor {
+            identity: 200u64,
+            boundary_slot: 99u64,
+            toolchain_settled: false
+        }
+    );
+    require_true(r_id_dup.status == |settled_roster|::ROSTER_ERR_IDENTITY_COLLISION);
+
+    let r_slot_dup: |settled_roster|::InsertRosterResult = |settled_roster|::admit_selected_plan(
+        @mutable ids[..],
+        @mutable slots[..],
+        3u64,
+        @mutable settled[..],
+        2u64,
+        |settled_roster|::PlanDescriptor {
+            identity: 400u64,
+            boundary_slot: 15u64,
+            toolchain_settled: false
+        }
+    );
+    require_true(r_slot_dup.status == |settled_roster|::ROSTER_ERR_DUPLICATE_BOUNDARY_SLOT);
+
+    // Settled membership binary search & recovery agreement.
+    require_true(|settled_roster|::contains_u64(@settled[..], 2u64, 100u64));
+    require_true(|settled_roster|::contains_u64(@settled[..], 2u64, 200u64));
+    require_true(!|settled_roster|::contains_u64(@settled[..], 2u64, 300u64));
+
+    let expected_settled: [u64; 2] = [100u64, 200u64];
+    let wrong_settled: [u64; 2] = [100u64, 300u64];
+    require_true(|settled_roster|::settled_rosters_agree(@settled[..], 2u64, @expected_settled[..], 2u64));
+    require_true(!|settled_roster|::settled_rosters_agree(@settled[..], 2u64, @wrong_settled[..], 2u64));
+
+    // Full settled_identities slice fails atomically without mutating ids, slots, or plan_count.
+    mutable full_settled: [u64; 2] = [100u64, 200u64];
+    let r_cap: |settled_roster|::InsertRosterResult = |settled_roster|::admit_selected_plan(
+        @mutable ids[..],
+        @mutable slots[..],
+        3u64,
+        @mutable full_settled[..],
+        2u64,
+        |settled_roster|::PlanDescriptor {
+            identity: 150u64,
+            boundary_slot: 10u64,
+            toolchain_settled: true
+        }
+    );
+    require_true(r_cap.status == |settled_roster|::ROSTER_ERR_CAPACITY && r_cap.new_plans == 3u64 && r_cap.new_settled == 2u64);
+    require_true(!|settled_roster|::contains_u64(@ids[..], 3u64, 150u64));
+    require_true(ids[0u64] == 100u64 && ids[1u64] == 200u64 && ids[2u64] == 300u64);
+    require_true(slots[0u64] == 5u64 && slots[1u64] == 15u64 && slots[2u64] == 20u64);
+}
+
+public machine test_fail_closed_unsorted_and_zero_rosters()
+    satisfies SettledRosterTests::run
+    crashes? Trap
+{
+    let unsorted: [u64; 2] = [200u64, 100u64];
+    let with_zero: [u64; 2] = [0u64, 100u64];
+    require_true(!|settled_roster|::contains_u64(@unsorted[..], 2u64, 100u64));
+    require_true(!|settled_roster|::settled_rosters_agree(@unsorted[..], 2u64, @unsorted[..], 2u64));
+    require_true(!|settled_roster|::settled_rosters_agree(@with_zero[..], 2u64, @with_zero[..], 2u64));
+
+    mutable bad_ids: [u64; 4] = [200u64, 100u64, 0u64, 0u64];
+    mutable ok_slots: [u64; 4] = [5u64, 10u64, 0u64, 0u64];
+    mutable ok_settled: [u64; 4] = [100u64, 0u64, 0u64, 0u64];
+    let r_unsorted_ids: |settled_roster|::InsertRosterResult = |settled_roster|::admit_selected_plan(
+        @mutable bad_ids[..],
+        @mutable ok_slots[..],
+        2u64,
+        @mutable ok_settled[..],
+        1u64,
+        |settled_roster|::PlanDescriptor {
+            identity: 300u64,
+            boundary_slot: 15u64,
+            toolchain_settled: false
+        }
+    );
+    require_true(r_unsorted_ids.status == |settled_roster|::ROSTER_ERR_IDENTITY_COLLISION && r_unsorted_ids.new_plans == 2u64);
+
+    mutable ok_ids: [u64; 4] = [100u64, 200u64, 0u64, 0u64];
+    mutable bad_slots: [u64; 4] = [10u64, 5u64, 0u64, 0u64];
+    let r_unsorted_slots: |settled_roster|::InsertRosterResult = |settled_roster|::admit_selected_plan(
+        @mutable ok_ids[..],
+        @mutable bad_slots[..],
+        2u64,
+        @mutable ok_settled[..],
+        1u64,
+        |settled_roster|::PlanDescriptor {
+            identity: 300u64,
+            boundary_slot: 15u64,
+            toolchain_settled: false
+        }
+    );
+    require_true(r_unsorted_slots.status == |settled_roster|::ROSTER_ERR_DUPLICATE_BOUNDARY_SLOT && r_unsorted_slots.new_plans == 2u64);
+
+    // settled_count > plan_count fails closed.
+    mutable two_settled: [u64; 4] = [100u64, 200u64, 0u64, 0u64];
+    let r_count_bad: |settled_roster|::InsertRosterResult = |settled_roster|::admit_selected_plan(
+        @mutable ok_ids[..],
+        @mutable ok_slots[..],
+        1u64,
+        @mutable two_settled[..],
+        2u64,
+        |settled_roster|::PlanDescriptor {
+            identity: 300u64,
+            boundary_slot: 15u64,
+            toolchain_settled: false
+        }
+    );
+    require_true(r_count_bad.status == |settled_roster|::ROSTER_ERR_CAPACITY && r_count_bad.new_plans == 1u64);
+}

@@ -1,0 +1,165 @@
+// Hash the validated selection in canonical plan and row order. The plan
+// digest excludes declaration custody, which belongs to the closure alone.
+// Text views borrow the selection's identity table. Empty optional names
+// denote absence, since an admitted declaration always has a name.
+use {wire}/hashes/digest_encoder.omg as digest;
+
+public data Text<'storage> [copy] {
+    bytes: @'storage [u8];
+}
+
+machine names<'storage>(
+    encoder: @mutable |digest|::DomainDigestEncoder,
+    entries: @[Text<'storage>],
+    optional: bool8,
+    index: u64
+)
+    requires index <= entries.length
+    terminates by entries.length - index
+{
+    match index < entries.length {
+        true -> {
+            let name: @[u8] = entries[index].bytes;
+            match optional {
+                true -> |digest|::dde_optional_bytes(encoder, name.length != 0, name),
+                false -> |digest|::dde_bytes(encoder, name)
+            };
+            names(encoder, entries, optional, index + 1)
+        },
+        false -> {}
+    };
+}
+
+public data Plan<'storage> [copy] {
+    digest: [u8; 32];
+    declaration: Text<'storage>;
+    realizations: @'storage [Text<'storage>];
+}
+
+machine encode_plans<'storage>(
+    encoder: @mutable |digest|::DomainDigestEncoder,
+    entries: @[Plan<'storage>],
+    index: u64
+)
+    requires index <= entries.length
+    terminates by entries.length - index
+{
+    match index < entries.length {
+        true -> {
+            let row: Plan<'storage> = entries[index];
+            |digest|::dde_bytes(encoder, @row.digest[..]);
+            |digest|::dde_optional_bytes(encoder, row.declaration.bytes.length != 0, row.declaration.bytes);
+            |digest|::dde_len(encoder, row.realizations.length);
+            names(encoder, row.realizations, true, 0);
+            encode_plans(encoder, entries, index + 1)
+        },
+        false -> {}
+    };
+}
+
+public data Reach<'storage> [copy] {
+    requirement: Text<'storage>;
+    plan: u64;
+    upper_bound: @'storage [Text<'storage>];
+    resolved: @'storage [Text<'storage>];
+}
+
+machine encode_reach_rows<'storage>(
+    encoder: @mutable |digest|::DomainDigestEncoder,
+    entries: @[Reach<'storage>],
+    index: u64
+)
+    requires index <= entries.length
+    terminates by entries.length - index
+{
+    match index < entries.length {
+        true -> {
+            let row: Reach<'storage> = entries[index];
+            |digest|::dde_bytes(encoder, row.requirement.bytes);
+            |digest|::dde_u64(encoder, row.plan);
+            |digest|::dde_len(encoder, row.upper_bound.length);
+            names(encoder, row.upper_bound, false, 0);
+            |digest|::dde_len(encoder, row.resolved.length);
+            names(encoder, row.resolved, false, 0);
+            encode_reach_rows(encoder, entries, index + 1)
+        },
+        false -> {}
+    };
+}
+
+public data Specialization<'storage> [copy] {
+    plan: u64;
+    selected_requirement: Text<'storage>;
+    selected_machine: Text<'storage>;
+    requirement: Text<'storage>;
+    machine_identity: Text<'storage>;
+}
+
+machine encode_specializations<'storage>(
+    encoder: @mutable |digest|::DomainDigestEncoder,
+    entries: @[Specialization<'storage>],
+    index: u64
+)
+    requires index <= entries.length
+    terminates by entries.length - index
+{
+    match index < entries.length {
+        true -> {
+            let row: Specialization<'storage> = entries[index];
+            |digest|::dde_u64(encoder, row.plan);
+            |digest|::dde_bytes(encoder, row.selected_requirement.bytes);
+            |digest|::dde_bytes(encoder, row.selected_machine.bytes);
+            |digest|::dde_bytes(encoder, row.requirement.bytes);
+            |digest|::dde_bytes(encoder, row.machine_identity.bytes);
+            encode_specializations(encoder, entries, index + 1)
+        },
+        false -> {}
+    };
+}
+
+public data External<'storage> [copy] {
+    plan: u64;
+    digest: [u8; 32];
+    selected_requirement: Text<'storage>;
+    requirement: Text<'storage>;
+}
+
+machine encode_externals<'storage>(
+    encoder: @mutable |digest|::DomainDigestEncoder,
+    entries: @[External<'storage>],
+    index: u64
+)
+    requires index <= entries.length
+    terminates by entries.length - index
+{
+    match index < entries.length {
+        true -> {
+            let row: External<'storage> = entries[index];
+            |digest|::dde_u64(encoder, row.plan);
+            |digest|::dde_bytes(encoder, @row.digest[..]);
+            |digest|::dde_bytes(encoder, row.selected_requirement.bytes);
+            |digest|::dde_bytes(encoder, row.requirement.bytes);
+            encode_externals(encoder, entries, index + 1)
+        },
+        false -> {}
+    };
+}
+
+public machine selected_closure_identity_digest<'storage>(
+    encoder: @mutable |digest|::DomainDigestEncoder,
+    plans: @[Plan<'storage>],
+    reach_rows: @[Reach<'storage>],
+    specializations: @[Specialization<'storage>],
+    externals: @[External<'storage>]
+) -> [u8; 32] {
+    |digest|::dde_init(encoder, "omega.selected-provider-closure.blake3.v6\0");
+    |digest|::dde_len(encoder, plans.length);
+    encode_plans(encoder, plans, 0);
+    |digest|::dde_len(encoder, reach_rows.length);
+    encode_reach_rows(encoder, reach_rows, 0);
+    |digest|::dde_len(encoder, specializations.length);
+    encode_specializations(encoder, specializations, 0);
+    |digest|::dde_len(encoder, externals.length);
+    encode_externals(encoder, externals, 0);
+    |digest|::dde_finish(encoder)
+}

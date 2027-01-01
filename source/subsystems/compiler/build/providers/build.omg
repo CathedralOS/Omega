@@ -1,0 +1,20 @@
+use validation/settled_roster_test.omg;
+use validation/schema_method_validation_test.omg;
+use validation/closure_recovery_test.omg;
+use {omega}/build/dependency.omg;
+use build_providers_test.omg as bptest;
+use settlement_test.omg as settlement;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_build_providers" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation/source-text" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation/wire" }));
+    _ = builder.tests.group::<|bptest|::BuildProvidersTests::run, |bptest|::with_build_providers_bufs>();
+    _ = builder.tests.group::<|settlement|::ProviderSettlementTests::run>();
+    _ = builder.tests.group::<|closure_recovery_test|::BuildProviderClosureRecoveryTests::run>();
+    _ = builder.tests.group::<|schema_method_validation_test|::BuildProviderSchemaMethodValidationTests::run>();
+    _ = builder.tests.group::<|settled_roster_test|::SettledRosterTests::run>();
+}

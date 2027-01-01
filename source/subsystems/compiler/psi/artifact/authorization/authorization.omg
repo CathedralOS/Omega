@@ -1,0 +1,324 @@
+// Entry point for `psi/artifact/authorization` (mirrors
+// `source-rust/subsystems/compiler/psi/artifact/authorization/authorization.rs`).
+// Directory map:
+// - `authorization.omg`: host producer-trust decisions and artifact admission wrappers
+// - `selection_questions.omg`: product schema custody and selection-question validation
+
+public const TRUST_OK: u8 = 0u8;
+public const TRUST_ERR_PRODUCER_REQUIRED: u8 = 1u8;
+public const TRUST_ERR_EXEC_PREP: u8 = 2u8;
+public const TRUST_ERR_LOAD_WORK_EXHAUSTED: u8 = 3u8;
+public const TRUST_ERR_ARTIFACT_MISMATCH: u8 = 4u8;
+
+public const PREP_OK: u8 = 0u8;
+public const PREP_ERR_VALIDATION: u8 = 1u8;
+public const PREP_ERR_LOAD_WORK_EXHAUSTED: u8 = 2u8;
+
+// The manifest digest already commits to the entire publication, including
+// the vocabulary and program. All admission paths retain those exact bytes.
+public data TerminalArtifactIdentity = [u8; 32];
+
+// Each live decision borrows a distinct host buffer. Its first byte provides
+// storage even for empty descriptions. Every grant retains the loan.
+// Private cases keep a copied grant tied to its original artifact. No
+// public field of an authorized artifact carries a reusable trust decision.
+data ProducerDecision [copy] {
+    case Missing;
+    case Accepted(token: u64);
+}
+
+data ArtifactGrant [copy] {
+    case Refused;
+    case Bound(identity: TerminalArtifactIdentity, token: u64);
+}
+
+public data HostProducerTrust<'host> [copy] {
+    decision: ProducerDecision;
+    anchor: @'host [u8];
+    description: @'host [u8];
+}
+
+// Canonical received artifact descriptor: holds immutable artifact identity and
+// preparation outcome, without carrying any ambient producer trust.
+public data ReceivedArtifactHandle [copy] {
+    identity: TerminalArtifactIdentity;
+    prep_status: u8;
+}
+
+public data AuthorizedTerminalArtifact<'host> [copy] {
+    grant: ArtifactGrant;
+    anchor: @'host [u8];
+    description: @'host [u8];
+}
+
+public data ContainedTerminalArtifact [copy] {
+    identity: TerminalArtifactIdentity;
+}
+
+public data AdmittedTerminalArtifact<'host> [copy] {
+    case Authorized(artifact: AuthorizedTerminalArtifact<'host>);
+    case Contained(artifact: ContainedTerminalArtifact);
+}
+
+public data AuthorizeResult<'host> [copy] {
+    status: u8;
+    artifact: AuthorizedTerminalArtifact<'host>;
+}
+
+public data ContainedResult [copy] {
+    status: u8;
+    artifact: ContainedTerminalArtifact;
+}
+
+public machine artifact_identity_eq(
+    left: @TerminalArtifactIdentity,
+    right: @TerminalArtifactIdentity
+) -> bool8 {
+    scan(left, right, 0u64)
+
+    machine scan(
+        left: @[u8; 32],
+        right: @[u8; 32],
+        byte_index: u64
+    ) -> bool8
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
+    {
+        transition {
+            byte_index == 32 -> true,
+            left[byte_index] != right[byte_index] -> false,
+            _ -> scan(left, right, byte_index + 1)
+        }
+    }
+}
+
+public machine artifact_identity_is_zero(
+    identity: @TerminalArtifactIdentity
+) -> bool8 {
+    let zero: [u8; 32];
+    artifact_identity_eq(identity, @zero)
+}
+
+// Tokens are meaningful only during the storage loan.
+machine decision_token(
+    decision: ProducerDecision
+) -> u64 {
+    transition decision {
+        ProducerDecision::Missing -> 0,
+        ProducerDecision::Accepted { token } -> token
+    }
+}
+
+machine grant_token(
+    grant: ArtifactGrant
+) -> u64 {
+    transition grant {
+        ArtifactGrant::Refused -> 0,
+        ArtifactGrant::Bound { identity, token } -> token
+    }
+}
+
+public machine authorized_identity<'host>(
+    auth: @AuthorizedTerminalArtifact<'host>
+) -> TerminalArtifactIdentity {
+    let zero: TerminalArtifactIdentity;
+    transition auth.grant {
+        ArtifactGrant::Refused -> zero,
+        ArtifactGrant::Bound { identity, token } -> identity
+    }
+}
+
+public machine host_trust_is_valid<'host>(
+    trust: @HostProducerTrust<'host>
+) -> bool8 {
+    decision_token(trust.decision) != 0
+}
+
+// Set byte zero to HOST_ACCEPTED only after the host has independently
+// accepted the producer. Artifact bytes are never an input to this decision.
+public const HOST_ACCEPTED: u8 = 1u8;
+
+public machine host_trust_accept<'host>(
+    storage: @'host mutable [u8; 1],
+    description: @'host [u8]
+) -> HostProducerTrust<'host> {
+    let issued: ProducerDecision = match storage[0] == HOST_ACCEPTED {
+        true -> ProducerDecision::Accepted { token: address_of(storage) as u64 },
+        false -> ProducerDecision::Missing
+    };
+    HostProducerTrust {
+        decision: issued,
+        anchor: @storage[..],
+        description: description
+    }
+}
+
+public machine host_trust_eq<'host>(
+    left: @HostProducerTrust<'host>,
+    right: @HostProducerTrust<'host>
+) -> bool8 {
+    host_trust_is_valid(left) && host_trust_is_valid(right) && decision_token(left.decision) == decision_token(right.decision)
+}
+
+machine empty_authorized<'host>(
+) -> AuthorizedTerminalArtifact<'host> {
+    AuthorizedTerminalArtifact { grant: ArtifactGrant::Refused, anchor: "", description: "" }
+}
+
+machine empty_contained(
+) -> ContainedTerminalArtifact {
+    mutable empty_container: ContainedTerminalArtifact;
+    empty_container
+}
+
+// Validates a prepared artifact handle's identity and preparation status without
+// relying on caller assertions. Decoding bytes alone grants no trust; execution
+// preparation runs in the codec/interpreter layer before authorization.
+public machine authorize_terminal_artifact<'host>(
+    artifact: ReceivedArtifactHandle,
+    has_producer: bool8,
+    producer: @HostProducerTrust<'host>
+) -> AuthorizeResult<'host> {
+    let outcome: AuthorizeResult<'host> = match !has_producer || !host_trust_is_valid(producer) {
+        true -> AuthorizeResult {
+                status: TRUST_ERR_PRODUCER_REQUIRED,
+                artifact: empty_authorized()
+            },
+        false -> {
+            match {
+                artifact.prep_status == PREP_OK ->
+                    match artifact_identity_is_zero(@artifact.identity) {
+                        true -> AuthorizeResult { status: TRUST_ERR_EXEC_PREP, artifact: empty_authorized() },
+                        false ->
+                            AuthorizeResult {
+                                status: TRUST_OK,
+                                artifact: AuthorizedTerminalArtifact {
+                                    grant: ArtifactGrant::Bound {
+                                        identity: artifact.identity,
+                                        token: decision_token(producer.decision)
+                                    },
+                                    anchor: producer.anchor,
+                                    description: producer.description
+                                }
+                            }
+                    },
+                artifact.prep_status == PREP_ERR_LOAD_WORK_EXHAUSTED -> AuthorizeResult {
+                        status: TRUST_ERR_LOAD_WORK_EXHAUSTED,
+                        artifact: empty_authorized()
+                    },
+                artifact.prep_status == PREP_ERR_VALIDATION -> AuthorizeResult { status: TRUST_ERR_EXEC_PREP, artifact: empty_authorized() },
+                _ -> AuthorizeResult { status: TRUST_ERR_EXEC_PREP, artifact: empty_authorized() }
+            }
+        }
+    };
+    outcome
+}
+
+public machine admit_contained_interpretation(
+    artifact: ReceivedArtifactHandle
+) -> ContainedResult {
+    let outcome: ContainedResult = match {
+        artifact.prep_status == PREP_OK ->
+            match artifact_identity_is_zero(@artifact.identity) {
+                true -> ContainedResult { status: TRUST_ERR_EXEC_PREP, artifact: empty_contained() },
+                false -> ContainedResult {
+                        status: TRUST_OK,
+                        artifact: ContainedTerminalArtifact { identity: artifact.identity }
+                    }
+            },
+        artifact.prep_status == PREP_ERR_LOAD_WORK_EXHAUSTED -> ContainedResult {
+                status: TRUST_ERR_LOAD_WORK_EXHAUSTED,
+                artifact: empty_contained()
+            },
+        artifact.prep_status == PREP_ERR_VALIDATION -> ContainedResult { status: TRUST_ERR_EXEC_PREP, artifact: empty_contained() },
+        _ -> ContainedResult { status: TRUST_ERR_EXEC_PREP, artifact: empty_contained() }
+    };
+    outcome
+}
+
+public machine authorized_by<'host>(
+    auth: @AuthorizedTerminalArtifact<'host>,
+    producer: @HostProducerTrust<'host>
+) -> bool8 {
+    host_trust_is_valid(producer) && grant_token(auth.grant) == decision_token(producer.decision)
+}
+
+public machine authorized_eq<'host>(
+    left: @AuthorizedTerminalArtifact<'host>,
+    right: @AuthorizedTerminalArtifact<'host>
+) -> bool8 {
+    let identity: TerminalArtifactIdentity = authorized_identity(right);
+    grant_token(left.grant) == grant_token(right.grant) && authorized_require_artifact(left, @identity) == TRUST_OK
+}
+
+public machine authorized_require_artifact<'host>(
+    auth: @AuthorizedTerminalArtifact<'host>,
+    requested: @TerminalArtifactIdentity
+) -> u8 {
+    let identity: TerminalArtifactIdentity = authorized_identity(auth);
+    let outcome: u8 = match grant_token(auth.grant) != 0 && artifact_identity_eq(@identity, requested) {
+        true -> TRUST_OK,
+        false -> TRUST_ERR_ARTIFACT_MISMATCH
+    };
+    outcome
+}
+
+public machine contained_require_artifact(
+    cont: @ContainedTerminalArtifact,
+    requested: @TerminalArtifactIdentity
+) -> u8 {
+    let outcome: u8 = match !artifact_identity_is_zero(@cont.identity) && artifact_identity_eq(@cont.identity, requested) {
+        true -> TRUST_OK,
+        false -> TRUST_ERR_ARTIFACT_MISMATCH
+    };
+    outcome
+}
+
+public machine admitted_identity<'host>(
+    admitted: AdmittedTerminalArtifact<'host>
+) -> TerminalArtifactIdentity {
+    transition admitted {
+        AdmittedTerminalArtifact::Authorized { artifact } -> authorized_identity(@artifact),
+        AdmittedTerminalArtifact::Contained { artifact } -> artifact.identity
+    }
+}
+
+public machine admitted_is_contained<'host>(
+    admitted: AdmittedTerminalArtifact<'host>
+) -> bool8 {
+    transition admitted {
+        AdmittedTerminalArtifact::Authorized { artifact } -> false,
+        AdmittedTerminalArtifact::Contained { artifact } -> true
+    }
+}
+
+public machine admitted_require_artifact<'host>(
+    admitted: AdmittedTerminalArtifact<'host>,
+    requested: @TerminalArtifactIdentity
+) -> u8 {
+    transition admitted {
+        AdmittedTerminalArtifact::Authorized { artifact } -> authorized_require_artifact(@artifact, requested),
+        AdmittedTerminalArtifact::Contained { artifact } -> contained_require_artifact(@artifact, requested)
+    }
+}
+
+// Only the authorized branch carries a host decision for native lowering.
+public machine admitted_authorized<'host>(
+    admitted: AdmittedTerminalArtifact<'host>
+) -> AuthorizeResult<'host> {
+    let outcome: AuthorizeResult<'host> = match admitted {
+        AdmittedTerminalArtifact::Authorized { artifact } ->
+            match grant_token(artifact.grant) != 0 {
+                true -> AuthorizeResult { status: TRUST_OK, artifact: artifact },
+                false -> AuthorizeResult {
+                        status: TRUST_ERR_PRODUCER_REQUIRED,
+                        artifact: empty_authorized()
+                    }
+            },
+        AdmittedTerminalArtifact::Contained { artifact } -> AuthorizeResult {
+                status: TRUST_ERR_PRODUCER_REQUIRED,
+                artifact: empty_authorized()
+            }
+    };
+    outcome
+}

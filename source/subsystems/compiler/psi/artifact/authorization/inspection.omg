@@ -1,0 +1,88 @@
+// Consume the codec's read_for_execution result. The host owns the frozen
+// bytes and catalog. Neither an artifact label nor a successful inspection
+// provides producer trust.
+use authorization.omg as auth;
+use {wire}/hashes/digest_encoder.omg as digest;
+use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
+use {psi_artifact_codec}/inspection/inspection_records.omg as records;
+use {psi_artifact_codec}/inspection/module_observation_profile.omg as profile;
+use {psi_artifact_wire}/loading_and_sections.omg as loading;
+use {psi_artifact_wire}/observation_profile.omg as observation;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
+use {psi_declaration_encoding}/error.omg as codec;
+
+machine refused(
+    resource_limit: bool8
+) -> |auth|::ReceivedArtifactHandle {
+    let status: u8 = match resource_limit {
+        true -> |auth|::PREP_ERR_LOAD_WORK_EXHAUSTED,
+        false -> |auth|::PREP_ERR_VALIDATION
+    };
+    |auth|::ReceivedArtifactHandle { prep_status: status, .. }
+}
+
+public machine received_artifact(
+    bytes: @[u8],
+    inspected: @|inspection|::ModuleInspection,
+    encoder: @mutable |digest|::DomainDigestEncoder
+) -> |auth|::ReceivedArtifactHandle {
+    let result_handle: |auth|::ReceivedArtifactHandle = match inspected {
+        |inspection|::ModuleInspection::Module { summary } -> {
+            mutable manifest: |loading|::TerminalArtifactManifest;
+            match |inspection|::derive_manifest(bytes, @summary, encoder, @mutable manifest) {
+                true -> |auth|::ReceivedArtifactHandle { identity: manifest.identity, prep_status: |auth|::PREP_OK },
+                false -> refused(false)
+            }
+        },
+        |inspection|::ModuleInspection::RecordRefusal { reason } ->
+            match reason {
+                |records|::InspectionRecords::ResourceLimit -> refused(true),
+                _ -> refused(false)
+            },
+        |inspection|::ModuleInspection::InvalidCatalog { status,.. } -> refused(|codec|::codec_error_is_resource_refusal(status)),
+        |inspection|::ModuleInspection::UnsupportedDebugSection -> refused(false)
+    };
+    result_handle
+}
+
+// Observation is available for either admission. Rejoin the exact manifest
+// before asking the codec to independently derive the seven profile groups.
+public machine verify_observation_profile(
+    admitted: |auth|::AdmittedTerminalArtifact,
+    bytes: @[u8],
+    summary: @|inspection|::ModuleSummary,
+    identities: @[|prefix|::IdentitySlot],
+    tables: @|catalog|::ModuleCatalogTables,
+    boundaries: @[|calling|::BoundaryMachineRow],
+    machines: @[|catalog|::MachineEntryRow],
+    has_invocation_scope: bool8,
+    supplied: @[u8],
+    has_expected: bool8,
+    expected: [u8; 32],
+    encoder: @mutable |digest|::DomainDigestEncoder,
+    workspace: @mutable |profile|::ObservationProfileWorkspace,
+    scratch: @mutable [u8]
+) -> u8 {
+    mutable manifest: |loading|::TerminalArtifactManifest;
+    let status: u8 = match {
+        !|inspection|::derive_manifest(bytes, summary, encoder, @mutable manifest) -> |profile|::PROFILE_ERR_MISMATCH,
+        |auth|::admitted_require_artifact(admitted, @manifest.identity) != |auth|::TRUST_OK -> |profile|::PROFILE_ERR_MISMATCH,
+        |observation|::obs_check_expected_commitment(summary.identity, has_expected, expected) != |observation|::OBS_OK -> |profile|::PROFILE_ERR_MISMATCH,
+        _ ->
+            |profile|::verify_module_observation_profile(
+                |catalog|::semantic(tables),
+                identities,
+                summary,
+                tables,
+                boundaries,
+                machines,
+                has_invocation_scope,
+                supplied,
+                workspace,
+                scratch
+            )
+    };
+    status
+}
