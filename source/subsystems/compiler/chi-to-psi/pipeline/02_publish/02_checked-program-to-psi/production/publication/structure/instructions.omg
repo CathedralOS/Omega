@@ -1,3 +1,4 @@
+use cleanup.omg;
 use publish_canonical_psiart.omg as publisher;
 use production/publication/translation_arenas.omg as arenas_mod;
 use production/publication/structure/block_state.omg;
@@ -2268,6 +2269,38 @@ machine emit_process_exit_call(
     };
 }
 
+// A reference stored into a local that survives the block is an affine
+// machine place. On normal edges cleanup follows the carrier, while a crash
+// abandons the live frontier. Never discharge this loan at the first call.
+machine binds_inherited_reference(
+    typed: @|typed_table|::LoweredTypes,
+    program: @|lowered_ir|::LoweredProgram,
+    reference: u32,
+    value: u64,
+    block_start: u64,
+    block_end: u64
+) -> bool8 {
+    let bound: bool8 = match {
+        value >= block_end || value >= program.insts.length || value >= program.inst_count as u64 -> false,
+        |typed_table|::type_kind(@typed.pool, reference) != |typed_table|::TY_KIND_REFERENCE || |storage|::scalar_referent(typed, |typed_table|::type_data_a(@typed.pool, reference)) ->
+            false,
+        _ -> {
+            let binding: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, value);
+            let local_id: u32 = binding.arg_a;
+            match {
+                binding.op != |lowered_ir|::OP_STORE_LOCAL || binding.type_id != reference || binding.arg_b as u64 != value || binding.imm_u64 != 0 || binding.selection != 0 ->
+                    false,
+                local_id == 0 || local_id > program.local_count || local_id as u64 > program.locals.length -> false,
+                _ -> {
+                    let local: |lowered_ir|::LoweredLocal = |lowered_ir|::locals_at(program, (local_id - 1) as u64);
+                    !local.is_param && !local.is_mutable && local.type_id == reference && local_loaded_outside_block(program, local_id, block_start, block_end)
+                }
+            }
+        }
+    };
+    bound
+}
+
 machine emit_machine_call(
     resolved: @|resolved_table|::Publication,
     typed: @|typed_table|::LoweredTypes,
@@ -2308,19 +2341,21 @@ machine emit_machine_call(
     // serve several consumers before this block releases it.
     let registration: bool8 = result_shape.referent != 0u64 && opcode == |lowered_ir|::OP_BOUNDARY_CALL && !forwarded;
     let borrowed: bool8 = result_shape.referent != 0u64 && !registration && !forwarded;
-    let immediate_borrowed: bool8 = borrowed && opcode == |lowered_ir|::OP_CALL && |crash_routes|::has_loan_consumer(
+    let inherited: bool8 = borrowed && opcode == |lowered_ir|::OP_CALL && |cleanup|::is_affine_discardable_type(@workspace.input, result_shape.storage)
+        && binds_inherited_reference(typed, program, instruction.type_id as u32, inst_slot + 1u64, inst_slot -| offset, (inst_slot -| offset) +| inst_count);
+    let immediate_borrowed: bool8 = borrowed && !inherited && opcode == |lowered_ir|::OP_CALL && |crash_routes|::has_loan_consumer(
         typed,
         program,
         inst_slot,
         inst_count - offset
     );
-    let scoped_borrowed: bool8 = borrowed && !immediate_borrowed && opcode == |lowered_ir|::OP_CALL && |crash_routes|::block_tail_crash_free(
+    let scoped_borrowed: bool8 = borrowed && !inherited && !immediate_borrowed && opcode == |lowered_ir|::OP_CALL && |crash_routes|::block_tail_crash_free(
         program,
         inst_slot + 1u64,
         (inst_count - offset) - 1u64
     );
     let affine_view_return: bool8 = result_shape.referent == 0u64 && result_shape.access != 0u8 && !forwarded && result_shape.multiplicity == |declaration|::MULTIPLICITY_AFFINE;
-    let unsupported: bool8 = (!unit && !|storage|::value_scalar(carrier)) || (borrowed && !immediate_borrowed && !scoped_borrowed);
+    let unsupported: bool8 = (!unit && !|storage|::value_scalar(carrier)) || (borrowed && !inherited && !immediate_borrowed && !scoped_borrowed);
     let call_slot: u64 = workspace.input.op_count;
     let emitted: |call_arguments|::Emitted = match {
         unsupported -> |call_arguments|::Emitted { .. },
@@ -2401,6 +2436,16 @@ machine emit_machine_call(
                         arenas,
                         inst_slot,
                         match {
+                            inherited -> {
+                                mutable projection_place: |projection|::Place = |returned_borrow|::project(
+                                    @mutable workspace.input,
+                                    emitted.place,
+                                    result_shape.referent,
+                                    result_shape.access
+                                );
+                                projection_place.inherited_reference = true;
+                                projection_place
+                            },
                             registration || borrowed ->
                                 |returned_borrow|::project(@mutable workspace.input, emitted.place, result_shape.referent, result_shape.access),
                             _ ->
@@ -2464,7 +2509,7 @@ machine emit_machine_call(
                         },
                         false -> {}
                     };
-                    state.pending_views = match borrowed || registration || affine_view_return {
+                    state.pending_views = match (borrowed && !inherited) || registration || affine_view_return {
                         true -> state.pending_views +| 1u64,
                         false -> state.pending_views -| released
                     };

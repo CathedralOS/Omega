@@ -243,6 +243,9 @@ public data Place [copy] {
     // One-based instruction that issued this block-local host loan.
     // Local aliases carry the origin but never own its release.
     resident_source: u32;
+    // The affine carrier belongs to the machine's edge cleanup roster.
+    // Its projected loads borrow the carrier and cannot retire it.
+    inherited_reference: bool8;
     // One-based resident_source of the block-local parent view from which this
     // view was derived, so cross-block promotion and NLL keep parent >= child.
     owner_view: u32;

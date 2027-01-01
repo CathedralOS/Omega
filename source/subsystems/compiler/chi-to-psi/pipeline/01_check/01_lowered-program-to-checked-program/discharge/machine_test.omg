@@ -8087,6 +8087,11 @@ public machine test_p2_effects_wiring_and_posix_kind21_twins()
     run_operational_twin(4u8, true, 0u8);
     run_operational_twin(5u8, false, |op_chk|::PUBLICATION);
 
+    // Both owners tail-call themselves under blocks?. Only the second
+    // calls a helper that may suspend, outside the owner's ceiling.
+    run_operational_twin(6u8, true, 0u8);
+    run_operational_twin(7u8, false, |op_chk|::PUBLICATION);
+
     // --- 3. PosixFilesystem kind=21 parameter DataInvariant preservation twins ---
     // Mode 0 (positive): mutates unrelated field (`rda_depth`), invariant on `open_writable` preserved -> ADMITTED
     // Mode 1 (positive): mutates `open_writable`, then dominating boundary call restores `PosixFilesystem` -> ADMITTED
@@ -8124,14 +8129,18 @@ public machine test_p2_effects_wiring_and_posix_kind21_twins()
         {
             let owner_sym: u32 = 10u32;
             let callee_sym: u32 = 11u32;
+            let recursive: bool8 = mode == 6u8 || mode == 7u8;
             let own_w: |lp_ty|::WaitingContract = match mode {
                 0u8 -> |lp_ty|::WaitingContract { suspend_modality: 1u8, block_modality: 0u8 },
                 1u8 -> |lp_ty|::WaitingContract { suspend_modality: 2u8, block_modality: 0u8 },
                 2u8 -> |lp_ty|::WaitingContract { suspend_modality: 0u8, block_modality: 2u8 },
+                6u8 -> |lp_ty|::WaitingContract { block_modality: 1u8, .. },
+                7u8 -> |lp_ty|::WaitingContract { block_modality: 1u8, .. },
                 _ -> |lp_ty|::WaitingContract { suspend_modality: 0u8, block_modality: 0u8 }
             };
             let cal_w: |lp_ty|::WaitingContract = match mode {
                 0u8 -> |lp_ty|::WaitingContract { suspend_modality: 1u8, block_modality: 0u8 },
+                7u8 -> |lp_ty|::WaitingContract { suspend_modality: 1u8, .. },
                 3u8 -> |lp_ty|::WaitingContract { suspend_modality: 1u8, block_modality: 0u8 },
                 _ -> |lp_ty|::WaitingContract { suspend_modality: 0u8, block_modality: 0u8 }
             };
@@ -8164,7 +8173,7 @@ public machine test_p2_effects_wiring_and_posix_kind21_twins()
             let w1: bool8 = b_app_ok && w_decoy && w_bsym && |lp_ty|::set_waiting(@mutable program.types, (owner_sym - 1u32) as u64, own_w);
             let w2: bool8 = |lp_ty|::set_waiting(@mutable program.types, (callee_sym - 1u32) as u64, cal_w);
             let call_ok: bool8 = match {
-                mode == 0u8 || mode == 3u8 ->
+                recursive || mode == 0u8 || mode == 3u8 ->
                     |dynamic_buffer|::push_in_place::<|lp_ir|::LoweredInst>(
                         @mutable program.insts,
                         |lp_ir|::LoweredInst {
@@ -8192,7 +8201,7 @@ public machine test_p2_effects_wiring_and_posix_kind21_twins()
                     ),
                 _ -> true
             };
-            let inst_cnt: u32 = match mode == 0u8 || mode == 3u8 || mode == 4u8 || mode == 5u8 {
+            let inst_cnt: u32 = match recursive || mode == 0u8 || mode == 3u8 || mode == 4u8 || mode == 5u8 {
                 true -> 1u32,
                 false -> 0u32
             };
@@ -8206,8 +8215,14 @@ public machine test_p2_effects_wiring_and_posix_kind21_twins()
                     exit_origin: zero_value::<|lp_ir|::ExitOrigin>(),
                     inst_start: 0u32,
                     inst_count: inst_cnt,
-                    terminator_kind: |lp_ir|::TERM_RETURN,
-                    term_val_a: 0u32,
+                    terminator_kind: match recursive {
+                        true -> |lp_ir|::TERM_TAIL_CALL,
+                        false -> |lp_ir|::TERM_RETURN
+                    },
+                    term_val_a: match recursive {
+                        true -> owner_sym,
+                        false -> 0u32
+                    },
                     term_val_b: 0u32,
                     term_target_true: 0u32,
                     term_target_false: 0u32

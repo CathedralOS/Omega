@@ -1139,3 +1139,24 @@ public machine s07_5a_target_dependent_layout_observation_twins()
     |checked|::verdict_release(move verdict);
     |lowered|::lowered_program_release(move program);
 }
+
+public machine inherited_reference_requires_the_matching_local_binding()
+    satisfies |fixture|::ExtendedOpcodeTests::checked_values
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable typed: |types|::LoweredTypes = |fixture|::make_types();
+    mutable program: |lowered|::LoweredProgram = |fixture|::make_program();
+    |fixture|::seed_pool_type(@mutable typed, 20u32, |types|::TY_KIND_DATA, 1u32, 0u32);
+    |fixture|::seed_pool_type(@mutable typed, 21u32, |types|::TY_KIND_REFERENCE, 20u32, |types|::REF_ACCESS_MUTABLE);
+    let alias: u32 = |lowered|::append_local(@mutable program, 1u32, 21u32, false, false);
+    let entry: u32 = |lowered|::append_block(@mutable program);
+    let result: u32 = |lowered|::append_inst(@mutable program, entry, |lowered|::OP_CALL, 21u32, 1u32, 0u32, 0u64);
+    |fixture|::check(|lowered|::append_inst(@mutable program, entry, |lowered|::OP_STORE_LOCAL, 21u32, alias, result, 0u64) == 2u32);
+    |fixture|::check(!|instructions|::binds_inherited_reference(@typed, @program, 21u32, result as u64, 0, 2));
+    let successor: u32 = |lowered|::append_block(@mutable program);
+    |fixture|::check(|lowered|::append_inst(@mutable program, successor, |lowered|::OP_LOAD_LOCAL, 21u32, alias, 0u32, 0u64) == 3u32);
+    |fixture|::check(|instructions|::binds_inherited_reference(@typed, @program, 21u32, result as u64, 0, 2));
+    |lowered|::lowered_program_release(move program);
+    |types|::lowered_types_release(move typed);
+}
