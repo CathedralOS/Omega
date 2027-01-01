@@ -73,8 +73,14 @@ pub(crate) fn capture(
         {
             continue;
         }
-        let projection = storage_projection(function, live, types, &binding.argument)
-            .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
+        let projection = storage_projection_expected(
+            function,
+            live,
+            types,
+            &binding.argument,
+            Some(parameter.structural_type),
+        )
+        .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
         if binding.parameter != parameter.place
             || binding.argument.access != parameter.access
             || !projection.matches(

@@ -3,6 +3,9 @@
 mod paths;
 mod storage_projection;
 
-pub use storage_projection::{StructuralStorageProjection, structural_borrowed_storage_projection};
+pub use storage_projection::{
+    StructuralStorageProjection, structural_borrowed_storage_projection,
+    structural_borrowed_storage_projection_expected,
+};
 
 pub(crate) use paths::resolve_structural_path;

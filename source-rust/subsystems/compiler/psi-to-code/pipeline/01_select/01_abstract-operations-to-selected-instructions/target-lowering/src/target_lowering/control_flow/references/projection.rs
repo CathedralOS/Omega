@@ -513,6 +513,16 @@ pub(super) fn storage_projection(
     types: &StructuralTypeLookup<'_>,
     source: &StructuralArgument,
 ) -> Option<optimization_unit_semantics::StructuralStorageProjection> {
+    storage_projection_expected(function, live, types, source, None)
+}
+
+pub(super) fn storage_projection_expected(
+    function: &optimization_unit::PsiOptimizationFunction,
+    live: &LiveDefinitions<'_>,
+    types: &StructuralTypeLookup<'_>,
+    source: &StructuralArgument,
+    expected: Option<StructuralTypeId>,
+) -> Option<optimization_unit_semantics::StructuralStorageProjection> {
     let (carrier, path) = if let Some(crossing) = source
         .path
         .iter()
@@ -540,7 +550,13 @@ pub(super) fn storage_projection(
             source.path.as_slice(),
         )
     };
-    structural_borrowed_storage_projection(types.declarations(), carrier, path, source.access)
+    structural_borrowed_storage_projection_expected(
+        types.declarations(),
+        carrier,
+        path,
+        source.access,
+        expected,
+    )
 }
 
 pub(super) fn reference_leaf<'live>(
