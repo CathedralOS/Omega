@@ -4,15 +4,15 @@
 use support.omg;
 use {xtask_shared}/byte_buffer.omg;
 
-public const RULE_COUNT: u64 = 20u64;
-public const TOTAL_SUBSYSTEM_RULES: u64 = 30u64;
+public const RULE_COUNT: u64 = 21u64;
+public const TOTAL_SUBSYSTEM_RULES: u64 = 31u64;
 
 public machine subsystem_rule_owner(
     rule_index: u64
 ) -> @[u8]
     reaches none
 {
-    let owners: [@[u8]; 30] = [
+    let owners: [@[u8]; 31] = [
         "source/subsystems/compiler/facade",
         "source/subsystems/compiler/build",
         "source/subsystems/source",
@@ -33,6 +33,7 @@ public machine subsystem_rule_owner(
         "source/subsystems/compiler/psi/artifact/callable-encoding",
         "source/subsystems/compiler/psi/artifact/declaration-encoding",
         "source/subsystems/compiler/psi/identities/applications",
+        "source/subsystems/compiler/psi/artifact/authorization",
         "source/subsystems/compiler/psi",
         "source/subsystems/compiler/source-to-chi/driver/parse_source_batch",
         "source/subsystems/compiler/source-to-chi",
@@ -66,7 +67,7 @@ public machine subsystem_rule_reason(
 ) -> @[u8]
     reaches none
 {
-    let reasons: [@[u8]; 30] = [
+    let reasons: [@[u8]; 31] = [
         "the compiler facade orchestrates build planning, Psi inspection, and native compilation without depending on the interpreter or package manager",
         "Build may depend on Build packages, foundation data and declared input contracts",
         "omega_source must not depend on compiler, interpreter, or package-manager subsystems",
@@ -87,6 +88,7 @@ public machine subsystem_rule_reason(
         "callable-encoding may only depend on omega, wire, and its own child subpackages",
         "declaration-encoding may only depend on omega, wire and access policies",
         "application identities may only depend on omega, wire, and its own child subpackages",
+        "artifact authorization consumes portable inspection results and host trust without depending on execution engines",
         "portable Psi packages must not depend on omega_source, source-to-chi, chi-to-psi, psi-to-code, or interpreter",
         "the parse batch driver requires its declared source inputs, syntax trees, store, wire, advisories or diagnostics",
         "compiler_source_to_chi must not depend on psi-to-code or interpreter",
@@ -110,7 +112,7 @@ public machine subsystem_rule_allows(
 ) -> bool8
     reaches none
 {
-    let allowed_tables: [@[u8]; 30] = [
+    let allowed_tables: [@[u8]; 31] = [
         "|omega|system|wire|omega_arena|compiler_build_manifest_planner|build_inputs|psi_artifact_codec|psi_artifact_wire|psi_publication_records|backend_target|native_driver_saved_psi_to_native|",
         "|omega|system|wire|omega_arena|omega_record_storage|omega_source_text|compiler_foundation|bounded_process_capture_and_syscalls|",
         "|omega|omega_source_text|wire|",
@@ -131,6 +133,7 @@ public machine subsystem_rule_allows(
         "|omega|wire|psi_callable_encoding_catalogs|psi_callable_encoding_evidence_signatures|psi_callable_encoding_reach_and_proof_declarations|",
         "|omega|wire|psi_access_policies|",
         "|omega|wire|psi_application_identity_const_and_framing|psi_application_identity_display_and_package_apps|psi_application_identity_type_identity_grammar|psi_application_identity_type_identity_index|",
+        "|omega|system|wire|compiler_foundation|psi_artifact_codec|psi_artifact_wire|psi_declaration_encoding|",
         "|omega|wire|omega_arena|omega_bignum|omega_source_text|omega_record_storage|omega_diagnostics|compiler_foundation|psi_default_integer_layouts|psi_semantics_module_analyses|",
         "|omega|compiler_driver_advisories|compiler_driver_parsed_files|omega_diagnostics|syntax_trees_text|wire|",
         "|omega|system|hardware|wire|omega_arena|omega_source_text|omega_source|compiler_foundation|compiler_math_kernel|compiler_chi_internal|compiler_chi_to_psi|chi_to_lowered_program|lowered_program_names|checked_program|lowered_program_to_checked_program|checked_program_to_psi|stage07_build_custody|provider_choice_inputs|compiler_compile_time_fixed_layouts_reflection|compiler_compile_time_fixed_layouts_schema|compiler_psi|sync_model|stage06_proof_arithmetic|omega_bignum|source_admission|source_declarations|psi_tokens|syntax_trees_text|",

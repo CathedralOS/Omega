@@ -1,0 +1,17 @@
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {omega}/build/dependency.omg;
+use authorization_test.omg as atest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_artifact_authorization" };
+    let vm_reach: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @vm_reach[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../codec" }), @vm_reach[..]);
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../declaration-encoding" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
+    _ = builder.tests.group::<|atest|::AuthorizationTests::run, |atest|::with_authorization_bufs>();
+}
