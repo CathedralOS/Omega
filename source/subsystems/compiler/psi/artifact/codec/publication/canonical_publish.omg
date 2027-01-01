@@ -623,6 +623,279 @@ public data PublishedMachineSpec [copy] {
     abort_guard: PublishedCrashGuard;
     assembly_target: u8;
     assembly_verbatim: bool8;
+    // Complete `MachineContract` header fields (`contracts.rs:41-96`, all ZII-defaulted).
+    first_result_lifetime: u32;
+    result_lifetime_count: u32;
+    has_declared_suspension: bool8;
+    declared_suspension: bool8;
+    has_declared_blocking: bool8;
+    declared_blocking: bool8;
+    declared_must_suspend: bool8;
+    declared_must_block: bool8;
+    has_published_writes: bool8;
+    first_published_write: u32;
+    published_write_count: u32;
+    first_content_entry_claim: u32;
+    content_entry_claim_count: u32;
+    first_erased_scalar_formal: u32;
+    erased_scalar_formal_count: u32;
+    first_erased_proof_formal: u32;
+    erased_proof_formal_count: u32;
+    first_membership_require: u32;
+    membership_require_count: u32;
+    first_membership_ensure: u32;
+    membership_ensure_count: u32;
+    first_termination_premise: u32;
+    termination_premise_count: u32;
+    first_outcome_specific_ensure: u32;
+    outcome_specific_ensure_count: u32;
+    has_selected_application: bool8;
+    selected_application_id: u64;
+    has_closed_reach_application: bool8;
+    closed_reach_application_id: u64;
+}
+
+public const CONTRACT_HEADER_META_LEN: u64 = 128u64;
+public const CONTRACT_HEADER_META_VERSION: u8 = 1u8;
+
+// Validates fail-closed consistency invariants across `PublishedMachineSpec`'s
+// `MachineContract` header fields (`contracts.rs:41-96`).
+public machine published_machine_spec_contract_header_valid(
+    spec: PublishedMachineSpec
+) -> bool8
+    reaches none
+{
+    let suspend_ok: bool8 = !spec.declared_must_suspend || !spec.has_declared_suspension || spec.declared_suspension;
+    let block_ok: bool8 = !spec.declared_must_block || !spec.has_declared_blocking || spec.declared_blocking;
+    let writes_ok: bool8 = spec.has_published_writes || (spec.first_published_write == 0u32 && spec.published_write_count == 0u32);
+    let sel_ok: bool8 = !spec.has_selected_application || spec.selected_application_id != 0u64;
+    let closed_ok: bool8 = !spec.has_closed_reach_application || spec.closed_reach_application_id != 0u64;
+    suspend_ok && block_ok && writes_ok && sel_ok && closed_ok
+}
+
+machine store_u32_le_meta(
+    buf: @mutable [u8; 128],
+    offset: u64,
+    value: u32
+)
+    requires offset <= 124u64
+    reaches none
+{
+    buf[offset] = (value & 255u32) as u8;
+    buf[offset + 1u64] = ((value >> 8u32) & 255u32) as u8;
+    buf[offset + 2u64] = ((value >> 16u32) & 255u32) as u8;
+    buf[offset + 3u64] = ((value >> 24u32) & 255u32) as u8;
+}
+
+machine load_u32_le_meta(
+    bytes: @[u8],
+    offset: u64
+) -> u32
+    requires bytes.length >= 128u64 && offset <= 124u64
+    reaches none
+{
+    (bytes[offset] as u32) | ((bytes[offset + 1u64] as u32) << 8u32) | ((bytes[offset + 2u64] as u32) << 16u32) | ((bytes[offset + 3u64] as u32) << 24u32)
+}
+
+machine store_u64_le_meta(
+    buf: @mutable [u8; 128],
+    offset: u64,
+    value: u64
+)
+    requires offset <= 120u64
+    reaches none
+{
+    store_u32_le_meta(buf, offset, (value & 4294967295u64) as u32);
+    store_u32_le_meta(buf, offset + 4u64, ((value >> 32u64) & 4294967295u64) as u32);
+}
+
+machine load_u64_le_meta(
+    bytes: @[u8],
+    offset: u64
+) -> u64
+    requires bytes.length >= 128u64 && offset <= 120u64
+    reaches none
+{
+    let lo: u64 = load_u32_le_meta(bytes, offset) as u64;
+    let hi: u64 = load_u32_le_meta(bytes, offset + 4u64) as u64;
+    lo | (hi << 32u64)
+}
+
+// Encodes all 15 `MachineContract` extension fields of `PublishedMachineSpec`
+// into a canonical 128-byte wire record (`PMCH` + version 1).
+public machine encode_published_contract_header_meta(
+    spec: PublishedMachineSpec
+) -> [u8; 128]
+    reaches none
+{
+    mutable buf: [u8; 128];
+    // Magic "PMCH" + version 1 + flags (2 bytes) + reserved byte
+    buf[0u64] = 80u8;
+    buf[1u64] = 77u8;
+    buf[2u64] = 67u8;
+    buf[3u64] = 72u8;
+    buf[4u64] = CONTRACT_HEADER_META_VERSION;
+    let f0: u8 = (
+        match spec.has_declared_suspension {
+            true -> 1u8,
+            false -> 0u8
+        }
+    ) | (
+        match spec.declared_suspension {
+            true -> 2u8,
+            false -> 0u8
+        }
+    ) | (
+        match spec.has_declared_blocking {
+            true -> 4u8,
+            false -> 0u8
+        }
+    ) | (
+        match spec.declared_blocking {
+            true -> 8u8,
+            false -> 0u8
+        }
+    ) | (
+        match spec.declared_must_suspend {
+            true -> 16u8,
+            false -> 0u8
+        }
+    ) | (
+        match spec.declared_must_block {
+            true -> 32u8,
+            false -> 0u8
+        }
+    ) | (
+        match spec.has_published_writes {
+            true -> 64u8,
+            false -> 0u8
+        }
+    ) | (
+        match spec.has_selected_application {
+            true -> 128u8,
+            false -> 0u8
+        }
+    );
+    let f1: u8 = match spec.has_closed_reach_application {
+        true -> 1u8,
+        false -> 0u8
+    };
+    buf[5u64] = f0;
+    buf[6u64] = f1;
+    buf[7u64] = 0u8;
+    store_u32_le_meta(@mutable buf, 8u64, spec.first_result_lifetime);
+    store_u32_le_meta(@mutable buf, 12u64, spec.result_lifetime_count);
+    store_u32_le_meta(@mutable buf, 16u64, spec.first_published_write);
+    store_u32_le_meta(@mutable buf, 20u64, spec.published_write_count);
+    store_u32_le_meta(@mutable buf, 24u64, spec.first_content_entry_claim);
+    store_u32_le_meta(@mutable buf, 28u64, spec.content_entry_claim_count);
+    store_u32_le_meta(@mutable buf, 32u64, spec.first_erased_scalar_formal);
+    store_u32_le_meta(@mutable buf, 36u64, spec.erased_scalar_formal_count);
+    store_u32_le_meta(@mutable buf, 40u64, spec.first_erased_proof_formal);
+    store_u32_le_meta(@mutable buf, 44u64, spec.erased_proof_formal_count);
+    store_u32_le_meta(@mutable buf, 48u64, spec.first_membership_require);
+    store_u32_le_meta(@mutable buf, 52u64, spec.membership_require_count);
+    store_u32_le_meta(@mutable buf, 56u64, spec.first_membership_ensure);
+    store_u32_le_meta(@mutable buf, 60u64, spec.membership_ensure_count);
+    store_u32_le_meta(@mutable buf, 64u64, spec.first_termination_premise);
+    store_u32_le_meta(@mutable buf, 68u64, spec.termination_premise_count);
+    store_u32_le_meta(@mutable buf, 72u64, spec.first_outcome_specific_ensure);
+    store_u32_le_meta(@mutable buf, 76u64, spec.outcome_specific_ensure_count);
+    store_u64_le_meta(@mutable buf, 80u64, spec.selected_application_id);
+    store_u64_le_meta(@mutable buf, 88u64, spec.closed_reach_application_id);
+    buf
+}
+
+// Decodes a 128-byte `PMCH` v1 record into `spec`, failing closed on length/magic/version
+// mismatch, non-zero reserved bits, or inconsistent `MachineContract` header flags.
+public machine decode_published_contract_header_meta(
+    bytes: @[u8],
+    spec: @mutable PublishedMachineSpec
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match bytes.length != CONTRACT_HEADER_META_LEN {
+        true -> false,
+        false -> {
+            let hdr_ok: bool8 = bytes[0u64] == 80u8 && bytes[1u64] == 77u8 && bytes[2u64] == 67u8 && bytes[3u64] == 72u8 && bytes[4u64] == CONTRACT_HEADER_META_VERSION
+                && (bytes[6u64] & 254u8) == 0u8 && bytes[7u64] == 0u8;
+            match !hdr_ok {
+                true -> false,
+                false -> {
+                    let f0: u8 = bytes[5u64];
+                    let f1: u8 = bytes[6u64];
+                    let candidate: PublishedMachineSpec = PublishedMachineSpec {
+                        first_result_lifetime: load_u32_le_meta(bytes, 8u64),
+                        result_lifetime_count: load_u32_le_meta(bytes, 12u64),
+                        has_declared_suspension: (f0 & 1u8) != 0u8,
+                        declared_suspension: (f0 & 2u8) != 0u8,
+                        has_declared_blocking: (f0 & 4u8) != 0u8,
+                        declared_blocking: (f0 & 8u8) != 0u8,
+                        declared_must_suspend: (f0 & 16u8) != 0u8,
+                        declared_must_block: (f0 & 32u8) != 0u8,
+                        has_published_writes: (f0 & 64u8) != 0u8,
+                        first_published_write: load_u32_le_meta(bytes, 16u64),
+                        published_write_count: load_u32_le_meta(bytes, 20u64),
+                        first_content_entry_claim: load_u32_le_meta(bytes, 24u64),
+                        content_entry_claim_count: load_u32_le_meta(bytes, 28u64),
+                        first_erased_scalar_formal: load_u32_le_meta(bytes, 32u64),
+                        erased_scalar_formal_count: load_u32_le_meta(bytes, 36u64),
+                        first_erased_proof_formal: load_u32_le_meta(bytes, 40u64),
+                        erased_proof_formal_count: load_u32_le_meta(bytes, 44u64),
+                        first_membership_require: load_u32_le_meta(bytes, 48u64),
+                        membership_require_count: load_u32_le_meta(bytes, 52u64),
+                        first_membership_ensure: load_u32_le_meta(bytes, 56u64),
+                        membership_ensure_count: load_u32_le_meta(bytes, 60u64),
+                        first_termination_premise: load_u32_le_meta(bytes, 64u64),
+                        termination_premise_count: load_u32_le_meta(bytes, 68u64),
+                        first_outcome_specific_ensure: load_u32_le_meta(bytes, 72u64),
+                        outcome_specific_ensure_count: load_u32_le_meta(bytes, 76u64),
+                        has_selected_application: (f0 & 128u8) != 0u8,
+                        selected_application_id: load_u64_le_meta(bytes, 80u64),
+                        has_closed_reach_application: (f1 & 1u8) != 0u8,
+                        closed_reach_application_id: load_u64_le_meta(bytes, 88u64),
+                        ..
+                    };
+                    match !published_machine_spec_contract_header_valid(candidate) {
+                        true -> false,
+                        false -> {
+                            spec.first_result_lifetime = candidate.first_result_lifetime;
+                            spec.result_lifetime_count = candidate.result_lifetime_count;
+                            spec.has_declared_suspension = candidate.has_declared_suspension;
+                            spec.declared_suspension = candidate.declared_suspension;
+                            spec.has_declared_blocking = candidate.has_declared_blocking;
+                            spec.declared_blocking = candidate.declared_blocking;
+                            spec.declared_must_suspend = candidate.declared_must_suspend;
+                            spec.declared_must_block = candidate.declared_must_block;
+                            spec.has_published_writes = candidate.has_published_writes;
+                            spec.first_published_write = candidate.first_published_write;
+                            spec.published_write_count = candidate.published_write_count;
+                            spec.first_content_entry_claim = candidate.first_content_entry_claim;
+                            spec.content_entry_claim_count = candidate.content_entry_claim_count;
+                            spec.first_erased_scalar_formal = candidate.first_erased_scalar_formal;
+                            spec.erased_scalar_formal_count = candidate.erased_scalar_formal_count;
+                            spec.first_erased_proof_formal = candidate.first_erased_proof_formal;
+                            spec.erased_proof_formal_count = candidate.erased_proof_formal_count;
+                            spec.first_membership_require = candidate.first_membership_require;
+                            spec.membership_require_count = candidate.membership_require_count;
+                            spec.first_membership_ensure = candidate.first_membership_ensure;
+                            spec.membership_ensure_count = candidate.membership_ensure_count;
+                            spec.first_termination_premise = candidate.first_termination_premise;
+                            spec.termination_premise_count = candidate.termination_premise_count;
+                            spec.first_outcome_specific_ensure = candidate.first_outcome_specific_ensure;
+                            spec.outcome_specific_ensure_count = candidate.outcome_specific_ensure_count;
+                            spec.has_selected_application = candidate.has_selected_application;
+                            spec.selected_application_id = candidate.selected_application_id;
+                            spec.has_closed_reach_application = candidate.has_closed_reach_application;
+                            spec.closed_reach_application_id = candidate.closed_reach_application_id;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
 }
 
 const BLOCK_SECTION_SUMMARY: u8 = 0u8;
