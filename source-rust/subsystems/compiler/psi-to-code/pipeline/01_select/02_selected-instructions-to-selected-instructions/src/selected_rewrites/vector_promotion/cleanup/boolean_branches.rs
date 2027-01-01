@@ -756,11 +756,17 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_boolean_branches_with
                 let intervening = &block.instructions[initial_cursor..cmp_idx];
                 let clobbers_cmp_input = intervening.iter().any(|mid| {
                     mid.operands.iter().any(|mid_op| {
-                        mid_op.access.writes()
-                            && cmp_base.operands.iter().any(|cmp_op| {
-                                cmp_op.access.reads()
-                                    && cmp_op.virtual_register == mid_op.virtual_register
-                            })
+                        let written_reg = mid_op.access.writes().then_some(mid_op.virtual_register);
+                        let tied_consumed_reg = mid_op
+                            .tied_to
+                            .and_then(|tied_idx| mid.operands.get(usize::from(tied_idx)))
+                            .filter(|tied_op| tied_op.virtual_register != mid_op.virtual_register)
+                            .map(|tied_op| tied_op.virtual_register);
+                        cmp_base.operands.iter().any(|cmp_op| {
+                            cmp_op.access.reads()
+                                && (written_reg == Some(cmp_op.virtual_register)
+                                    || tied_consumed_reg == Some(cmp_op.virtual_register))
+                        })
                     })
                 });
                 let work_blocked = !cmp_base.provenance.work_slice().is_empty()
@@ -1403,10 +1409,19 @@ mod boolean_branch_facts_tests {
             } if nz.block == SelectedBlockId(1) && z.block == SelectedBlockId(2)
         ));
 
-        // Negative twin: intervening flag-clobbering instruction that overwrites CompareI64Zero's
+        // Negative twin 1: intervening flag-clobbering instruction that overwrites CompareI64Zero's
         // input register (`v_mask`) blocks compare sinking.
         let mut negative = make_fn(true, true, true);
         assert!(!fold_boolean_branches(&mut negative, &env, |_| false));
         assert_eq!(negative.blocks[0].instructions.len(), 4);
+
+        // Negative twin 2: intervening 2-address tied instruction (`v_next = add v_mask, 128`,
+        // where `v_next` is tied to `v_mask`) consumes `v_mask` without redefining it in SSA;
+        // sinking `CompareI64Zero(v_mask)` past it would cause `TiedRegistersInterfere`.
+        let mut tied_negative = make_fn(true, false, true);
+        tied_negative.blocks[0].instructions[2].operands[0].virtual_register = VirtualRegisterId(0);
+        tied_negative.blocks[0].instructions[2].operands[1].tied_to = Some(0);
+        assert!(!fold_boolean_branches(&mut tied_negative, &env, |_| false));
+        assert_eq!(tied_negative.blocks[0].instructions.len(), 4);
     }
 }
