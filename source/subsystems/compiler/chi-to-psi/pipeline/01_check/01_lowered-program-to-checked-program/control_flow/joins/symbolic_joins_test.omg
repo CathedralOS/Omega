@@ -203,12 +203,54 @@ public machine test_joins_residual_project_recurrence_and_fit_twins()
                 |sj|::ParamSubstitutionRow { formal_value_id: 1u32, actual_term_id: v2 },
                 |sj|::ParamSubstitutionRow { formal_value_id: 2u32, actual_term_id: v1 }
             ];
-            let swapped: u32 = |sj|::arrival_goal(@mutable arena, v1_lt_v2, @swap_substs[..]);
-            require_ok(swapped == v2_lt_v1);
+            match |sj|::join_rewrite_scratch_create() {
+                |sj|::JoinRewriteScratchOutcome::Failed -> {
+                    crash Trap;
+                },
+                |sj|::JoinRewriteScratchOutcome::Ok { scratch as initial_scratch } -> {
+                    mutable rewrite: |sj|::JoinRewriteScratch = move initial_scratch;
+                    let swapped: u32 = |sj|::arrival_goal(@mutable rewrite, @mutable arena, v1_lt_v2, @swap_substs[..]);
+                    require_ok(swapped == v2_lt_v1);
+                    |sj|::join_rewrite_scratch_release(move rewrite);
+                }
+            };
+            // Reverse-ordered edges require a second sweep. Cross a reach stamp
+            // wrap, then ask the opposite question in the same workspace.
+            let last_edge: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, v2, v_out);
+            let chain: [u32; 2] = [last_edge, expected_lower];
+            let forward: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, v1, v_out);
+            let backward: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, v_out, v1);
+            mutable queries: [u32; 67];
+            fill_queries(@mutable queries, forward, 0u64);
+            queries[66u64] = backward;
+            let expected_chain: u32 = |sj|::join_intern_conjunction(@mutable arena, @queries[0u64..66u64]);
+            let checked_chain: u32 = |sj|::weaken_recurrence_trial(@mutable arena, truth_id, @queries[..], @no_substs[..], @chain[..], no_hint);
+            require_ok(checked_chain == expected_chain && checked_chain != |sa|::SYMBOLIC_NONE);
 
             |sa|::symbolic_arena_release(move arena);
         }
     };
+
+    machine fill_queries(
+        queries: @mutable [u32; 67],
+        goal: u32,
+        cursor: u64
+    )
+        requires cursor <= 66u64
+        terminates by 66u64 - cursor
+        reaches none
+    {
+        match cursor < 66u64 {
+            true -> {
+                queries[cursor] = goal;
+            },
+            false -> {}
+        };
+        transition cursor == 66u64 {
+            true -> {},
+            false -> fill_queries(queries, goal, cursor + 1u64)
+        }
+    }
 
     machine fill_wide_atoms(
         arena: @mutable |sa|::SymbolicPropArena,
@@ -536,7 +578,16 @@ public machine test_joins_unary_math_negated_guards_disj_and_block_param_twins()
             let goal_math_x: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_THAN, m_wide_x, m_lit16);
             let goal_math_y: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_THAN, m_wide_y, m_lit16);
             let subst_xy: [|sj|::ParamSubstitutionRow; 1] = [|sj|::ParamSubstitutionRow { formal_value_id: 1u32, actual_term_id: v_y32 }];
-            require_ok(|sj|::arrival_goal(@mutable arena, goal_math_x, @subst_xy[..]) == goal_math_y);
+            match |sj|::join_rewrite_scratch_create() {
+                |sj|::JoinRewriteScratchOutcome::Failed -> {
+                    crash Trap;
+                },
+                |sj|::JoinRewriteScratchOutcome::Ok { scratch as initial_scratch } -> {
+                    mutable rewrite: |sj|::JoinRewriteScratch = move initial_scratch;
+                    require_ok(|sj|::arrival_goal(@mutable rewrite, @mutable arena, goal_math_x, @subst_xy[..]) == goal_math_y);
+                    |sj|::join_rewrite_scratch_release(move rewrite);
+                }
+            };
 
             // 2. Negated boolean guard decoding (`!(16 <= slot)` => `slot <= 15`, `!(len == 0)` => `0 < len`),
             //    non-loop `||` merge (`slot < 16 || slot == 31` => `slot < 32`), and fail-closed negative twins!
@@ -828,34 +879,43 @@ public machine test_nested_join_inference_orders_blocks_by_rpo_twins()
                     let d_outer_pair: [u32; 2] = [p_v0_0, c_mid];
                     let d_outer: u32 = |sj|::join_intern_disjunction(@mutable arena, @d_outer_pair[..]);
                     let subst_deep: [|sj|::ParamSubstitutionRow; 1] = [|sj|::ParamSubstitutionRow { formal_value_id: 20u32, actual_term_id: t_outer }];
-                    let d_renamed: u32 = |sj|::arrival_goal(@mutable arena, d_outer, @subst_deep[..]);
-                    let allowed_deep: [u32; 2] = [10u32, 30u32];
-                    require_ok(d_renamed != |sa|::SYMBOLIC_NONE && d_renamed != d_outer);
-                    require_ok(!|sj|::join_prop_values_in_scope(@arena, d_outer, @allowed_deep[..]));
-                    require_ok(|sj|::join_prop_values_in_scope(@arena, d_renamed, @allowed_deep[..]));
+                    match |sj|::join_rewrite_scratch_create() {
+                        |sj|::JoinRewriteScratchOutcome::Failed -> {
+                            crash Trap;
+                        },
+                        |sj|::JoinRewriteScratchOutcome::Ok { scratch as initial_scratch } -> {
+                            mutable rewrite: |sj|::JoinRewriteScratch = move initial_scratch;
+                            let d_renamed: u32 = |sj|::arrival_goal(@mutable rewrite, @mutable arena, d_outer, @subst_deep[..]);
+                            let allowed_deep: [u32; 2] = [10u32, 30u32];
+                            require_ok(d_renamed != |sa|::SYMBOLIC_NONE && d_renamed != d_outer);
+                            require_ok(!|sj|::join_prop_values_in_scope(@mutable rewrite.scope, @arena, d_outer, @allowed_deep[..]));
+                            require_ok(|sj|::join_prop_values_in_scope(@mutable rewrite.scope, @arena, d_renamed, @allowed_deep[..]));
 
-                    // Positive + fail-closed negative twins for disjunctive `join_project` (1:1 Rust `joins/scope.rs::project`):
-                    // `((t_v0 == 0 && t_outer == 1) || (t_v0 == 1 && t_outer == 2))` projected onto `[t_outer]` (dropping out-of-scope `t_v0`)
-                    // MUST yield `(t_outer == 1) || (t_outer == 2)` (NOT `Truth`), while `((t_v0 == 0) || (t_outer == 2))`
-                    // MUST weaken fail-closed to `Truth` because the first arm has no in-scope facts!
-                    let p_out_1: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_outer, c1);
-                    let p_out_2: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_outer, c2);
-                    let arm1_pair: [u32; 2] = [p_v0_0, p_out_1];
-                    let arm2_pair: [u32; 2] = [p_v0_1, p_out_2];
-                    let c_arm1: u32 = |sj|::join_intern_conjunction(@mutable arena, @arm1_pair[..]);
-                    let c_arm2: u32 = |sj|::join_intern_conjunction(@mutable arena, @arm2_pair[..]);
-                    let disj_arms: [u32; 2] = [c_arm1, c_arm2];
-                    let disj_with_oos: u32 = |sj|::join_intern_disjunction(@mutable arena, @disj_arms[..]);
-                    let proj_ok: u32 = |sj|::join_project(@mutable arena, disj_with_oos, @allowed_outer[..]);
-                    let proj_lk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@arena, proj_ok);
-                    require_ok(proj_ok != |sa|::SYMBOLIC_NONE && proj_ok != truth_id && proj_lk.found && proj_lk.node.kind == |sa|::PROP_NODE_DISJUNCTION
-                        && proj_lk.node.b == 2u32);
-                    require_ok(|sj|::join_prop_values_in_scope(@arena, proj_ok, @allowed_outer[..]));
+                            // Positive + fail-closed negative twins for disjunctive `join_project` (1:1 Rust `joins/scope.rs::project`):
+                            // `((t_v0 == 0 && t_outer == 1) || (t_v0 == 1 && t_outer == 2))` projected onto `[t_outer]` (dropping out-of-scope `t_v0`)
+                            // MUST yield `(t_outer == 1) || (t_outer == 2)` (NOT `Truth`), while `((t_v0 == 0) || (t_outer == 2))`
+                            // MUST weaken fail-closed to `Truth` because the first arm has no in-scope facts!
+                            let p_out_1: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_outer, c1);
+                            let p_out_2: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_outer, c2);
+                            let arm1_pair: [u32; 2] = [p_v0_0, p_out_1];
+                            let arm2_pair: [u32; 2] = [p_v0_1, p_out_2];
+                            let c_arm1: u32 = |sj|::join_intern_conjunction(@mutable arena, @arm1_pair[..]);
+                            let c_arm2: u32 = |sj|::join_intern_conjunction(@mutable arena, @arm2_pair[..]);
+                            let disj_arms: [u32; 2] = [c_arm1, c_arm2];
+                            let disj_with_oos: u32 = |sj|::join_intern_disjunction(@mutable arena, @disj_arms[..]);
+                            let proj_ok: u32 = |sj|::join_project(@mutable arena, disj_with_oos, @allowed_outer[..]);
+                            let proj_lk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@arena, proj_ok);
+                            require_ok(proj_ok != |sa|::SYMBOLIC_NONE && proj_ok != truth_id && proj_lk.found && proj_lk.node.kind == |sa|::PROP_NODE_DISJUNCTION
+                                && proj_lk.node.b == 2u32);
+                            require_ok(|sj|::join_prop_values_in_scope(@mutable rewrite.scope, @arena, proj_ok, @allowed_outer[..]));
 
-                    let weak_arms: [u32; 2] = [p_v0_0, p_out_2];
-                    let disj_weak: u32 = |sj|::join_intern_disjunction(@mutable arena, @weak_arms[..]);
-                    let proj_weak: u32 = |sj|::join_project(@mutable arena, disj_weak, @allowed_outer[..]);
-                    require_ok(proj_weak == truth_id);
+                            let weak_arms: [u32; 2] = [p_v0_0, p_out_2];
+                            let disj_weak: u32 = |sj|::join_intern_disjunction(@mutable arena, @weak_arms[..]);
+                            let proj_weak: u32 = |sj|::join_project(@mutable arena, disj_weak, @allowed_outer[..]);
+                            require_ok(proj_weak == truth_id);
+                            |sj|::join_rewrite_scratch_release(move rewrite);
+                        }
+                    };
 
                     |sj|::dominance_row_index_release(move dom_index);
                 }
@@ -3032,8 +3092,17 @@ public machine test_p1_description_lca_prune_and_structural_read_twins()
             let p_rd_formal: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, rd_formal, c1);
             let p_rd_actual: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, rd_actual, c1);
             let substs: [|sj|::ParamSubstitutionRow; 1] = [|sj|::ParamSubstitutionRow { formal_value_id: 20u32, actual_term_id: s_idx_actual }];
-            let renamed: u32 = |sj|::arrival_goal(@mutable arena, p_rd_formal, @substs[..]);
-            require_ok(renamed == p_rd_actual);
+            match |sj|::join_rewrite_scratch_create() {
+                |sj|::JoinRewriteScratchOutcome::Failed -> {
+                    crash Trap;
+                },
+                |sj|::JoinRewriteScratchOutcome::Ok { scratch as initial_scratch } -> {
+                    mutable rewrite: |sj|::JoinRewriteScratch = move initial_scratch;
+                    let renamed: u32 = |sj|::arrival_goal(@mutable rewrite, @mutable arena, p_rd_formal, @substs[..]);
+                    require_ok(renamed == p_rd_actual);
+                    |sj|::join_rewrite_scratch_release(move rewrite);
+                }
+            };
 
             // 4. contains_structural_proposition & available_place_in_table / join_prop_in_scope_with_places:
             require_ok(|dhelp|::contains_structural_proposition(@arena, p_rd_formal));
@@ -4636,5 +4705,96 @@ public machine test_indexed_short_circuit_arrivals()
                 require_ok(!checked.ok && checked.status == |sj|::JOIN_ERR_UNPROVED_AUTHORED);
             }
         };
+    }
+}
+
+public trait JoinStressTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+// A batch of simultaneous substitutions with alternating scope verdicts.
+public machine test_join_query_batch()
+    satisfies JoinStressTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    run_join_batch(3u64);
+}
+
+public machine benchmark_join_queries()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    run_join_batch(20000u64);
+}
+
+machine run_join_batch(
+    iterations: u64
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
+            mutable arena: |sa|::SymbolicPropArena = move arena_init;
+            let scalar_u64: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                @mutable arena,
+                |sa|::ScalarTypeRow {
+                    kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                    int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                    int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    float_format: |lp_val|::IEEE_FMT_NONE,
+                    int_bits: 64u16,
+                    callable_contract_id: 0u64
+                }
+            );
+            let v1: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 1u32, scalar_u64);
+            let v2: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 2u32, scalar_u64);
+            let v1_lt_v2: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, v1, v2);
+            let v2_lt_v1: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, v2, v1);
+            let swap_substs: [|sj|::ParamSubstitutionRow; 2] = [
+                |sj|::ParamSubstitutionRow { formal_value_id: 1u32, actual_term_id: v2 },
+                |sj|::ParamSubstitutionRow { formal_value_id: 2u32, actual_term_id: v1 }
+            ];
+
+            match |sj|::join_rewrite_scratch_create() {
+                |sj|::JoinRewriteScratchOutcome::Failed -> {
+                    crash Trap;
+                },
+                |sj|::JoinRewriteScratchOutcome::Ok { scratch as initial_scratch } -> {
+                    mutable rewrite: |sj|::JoinRewriteScratch = move initial_scratch;
+                    repeat_queries(@mutable rewrite, @mutable arena, v1_lt_v2, v2_lt_v1, @swap_substs[..], iterations);
+                    |sj|::join_rewrite_scratch_release(move rewrite);
+                }
+            };
+            |sa|::symbolic_arena_release(move arena);
+        }
+    };
+
+    machine repeat_queries(
+        rewrite: @mutable |sj|::JoinRewriteScratch,
+        arena: @mutable |sa|::SymbolicPropArena,
+        original: u32,
+        expected: u32,
+        substitutions: @[|sj|::ParamSubstitutionRow],
+        remaining: u64
+    )
+        terminates by remaining
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let allowed: [u32; 2] = [1u32, 2u32];
+        require_ok(|sj|::arrival_goal(rewrite, arena, original, substitutions) == expected);
+        require_ok(|sj|::join_prop_values_in_scope(@mutable rewrite.scope, @$arena, original, @allowed[..]));
+        require_ok(!|sj|::join_prop_values_in_scope(@mutable rewrite.scope, @$arena, original, @allowed[0u64..1u64]));
+        transition remaining == 0u64 {
+            true -> {},
+            false -> repeat_queries(rewrite, arena, original, expected, substitutions, remaining - 1u64)
+        }
     }
 }
