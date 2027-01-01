@@ -7590,6 +7590,9 @@ machine join_ingest_structural_node_edges(
 data JoinEdgeHeads [copy] {
     order: u64;
     different: u64;
+    literal: u32;
+    // One-based so that a zeroed head has no literal.
+    rank: u32;
 }
 data JoinEdgeLink [copy] {
     row: u64;
@@ -7779,6 +7782,132 @@ machine index_join_edges(
     result
 }
 
+// Preserve literal collection order for equality lookup. Sort a permutation
+// by mathematical value, then give each node its inverse rank. The spare
+// head stores the least unsigned literal for shared unsigned promotions.
+machine literal_after(
+    literals: @[|ridx|::JoinConstNodeRow],
+    left: u32,
+    right: u32
+) -> bool8
+    requires (left as u64) < literals.length && (right as u64) < literals.length
+    reaches none
+{
+    let first: |ridx|::JoinConstNodeRow = literals[left as u64];
+    let second: |ridx|::JoinConstNodeRow = literals[right as u64];
+    join_compare_signed_int(first.is_neg, first.mag, second.is_neg, second.mag) == JOIN_CMP_GT
+}
+
+machine sift_literals(
+    heads: @mutable [JoinEdgeHeads],
+    literals: @[|ridx|::JoinConstNodeRow],
+    root: u64,
+    count: u64,
+    fuel: u64
+) -> bool8
+    requires count <= heads.length
+    terminates by fuel
+    reaches none
+{
+    let left: u64 = (root *| 2u64) +| 1u64;
+    let right: u64 = left +| 1u64;
+    let result: bool8 = match {
+        left >= count -> true,
+        fuel == 0u64 || root >= count || (heads[left].literal as u64) >= literals.length || (heads[root].literal as u64) >= literals.length -> false,
+        right < count && (heads[right].literal as u64) >= literals.length -> false,
+        _ -> {
+            let child: u64 = match right < count && (heads[right].literal as u64) < literals.length && literal_after(
+                    literals,
+                    heads[right].literal,
+                    heads[left].literal
+                ) {
+                true -> right,
+                false -> left
+            };
+            let parent: u32 = heads[root].literal;
+            match child < count && (heads[child].literal as u64) < literals.length && literal_after(literals, heads[child].literal, parent) {
+                false -> true,
+                true -> {
+                    heads[root].literal = heads[child].literal;
+                    heads[child].literal = parent;
+                    sift_literals(heads, literals, child, count, fuel - 1u64)
+                }
+            }
+        }
+    };
+    result
+}
+
+machine index_literals(
+    heads: @mutable [JoinEdgeHeads],
+    literals: @[|ridx|::JoinConstNodeRow],
+    unsigned_nodes: @[u32],
+    remaining: u64
+) -> bool8
+    requires remaining <= literals.length
+    terminates by remaining
+    reaches none
+{
+    let result: bool8 = match {
+        literals.length >= heads.length || literals.length >(NO_ROW_U32 as u64) -> false,
+        remaining == 0u64 -> drain_literals(heads, literals, unsigned_nodes, literals.length),
+        _ -> {
+            let root: u64 = remaining - 1u64;
+            heads[root].literal = clamp_u64_to_u32(root);
+            match sift_literals(heads, literals, root, literals.length, literals.length) {
+                true -> index_literals(heads, literals, unsigned_nodes, root),
+                false -> false
+            }
+        }
+    };
+    result
+}
+
+machine drain_literals(
+    heads: @mutable [JoinEdgeHeads],
+    literals: @[|ridx|::JoinConstNodeRow],
+    unsigned_nodes: @[u32],
+    count: u64
+) -> bool8
+    requires count <= literals.length && literals.length < heads.length
+    terminates by count
+    reaches none
+{
+    let result: bool8 = match count == 0u64 {
+        true -> true,
+        false -> {
+            let last: u64 = count - 1u64;
+            let largest: u32 = heads[0u64].literal;
+            heads[0u64].literal = heads[last].literal;
+            heads[last].literal = largest;
+            match (largest as u64) < literals.length {
+                false -> false,
+                true -> {
+                    let node: u64 = literals[largest as u64].node_idx as u64;
+                    let shared: u64 = heads.length - 1u64;
+                    match node < shared {
+                        false -> false,
+                        true -> {
+                            heads[node].rank = clamp_u64_to_u32(count);
+                            match join_unsigned_member(unsigned_nodes, node) {
+                                true -> {
+                                    heads[shared].rank = clamp_u64_to_u32(count);
+                                },
+                                false -> {}
+                            };
+                            match sift_literals(heads, literals, 0u64, last, last) {
+                                true -> drain_literals(heads, literals, unsigned_nodes, last),
+                                false -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    result
+}
+
 machine build_join_edges(
     state: @mutable JoinRelState
 ) -> bool8
@@ -7787,10 +7916,11 @@ machine build_join_edges(
     |dynamic_buffer|::clear::<JoinEdgeHeads>(@mutable state.edges.heads);
     |dynamic_buffer|::clear::<JoinEdgeLink>(@mutable state.edges.links);
     // The last head groups the outgoing masks for a shared unsigned promotion.
-    |dynamic_buffer|::resize_fill_in_place::<JoinEdgeHeads>(
-        @mutable state.edges.heads,
-        state.nodes.length +| 1u64,
-        JoinEdgeHeads { order: 0u64, different: 0u64 }
+    |dynamic_buffer|::resize_zeroed_in_place::<JoinEdgeHeads>(@mutable state.edges.heads, state.nodes.length +| 1u64) && index_literals(
+        |dynamic_buffer|::as_mut_slice::<JoinEdgeHeads>(@mutable state.edges.heads),
+        |dynamic_buffer|::as_slice::<|ridx|::JoinConstNodeRow>(@state.const_lits),
+        |dynamic_buffer|::as_slice::<u32>(@state.unsigned_nodes),
+        state.const_lits.length
     ) && index_join_edges(
         @mutable state.edges,
         |dynamic_buffer|::as_slice::<u32>(@state.eq_comp),
@@ -7800,10 +7930,185 @@ machine build_join_edges(
     )
 }
 
-// The first two words bound the dirty rows. Each subsequent word covers
-// 64 relations. A promotion schedules only the source's outgoing rows.
-// Rows already passed stay set for the next sweep, preserving the original
-// relation order, constant phase, early stops and sweep budget.
+// Pending scratch holds the leaf offset, the least reached and strict
+// literal ranks, then a 64-way bitmap tree rooted at word 3. Each set
+// internal bit denotes a nonempty child. Only transitions to/from empty
+// propagate to the parent. No query-wide fill, even after an early stop.
+machine join_leaf_offset(
+    words: u64,
+    offset: u64,
+    width: u64
+) -> u64
+    terminates by words
+    reaches none
+{
+    let groups: u64 = ((words -| 1u64) >> 6u64) + 1u64;
+    transition groups < words {
+        true -> join_leaf_offset(groups, offset +| width, width *| 64u64),
+        false -> offset
+    }
+}
+
+machine update_join_word(
+    pending: @mutable [u64],
+    word: u64,
+    mask: u64,
+    add: bool8
+)
+    terminates by word
+    reaches none
+{
+    let propagate: bool8 = match word < pending.length {
+        false -> false,
+        true -> {
+            let old: u64 = pending[word];
+            let next: u64 = match add {
+                true -> old | mask,
+                false -> old ^ (old & mask)
+            };
+            pending[word] = next;
+            (old == 0u64) != (next == 0u64)
+        }
+    };
+    let parent: u64 = 3u64 + ((word -| 4u64) >> 6u64);
+    transition propagate && word >= 4u64 && parent < word {
+        true -> update_join_word(pending, parent, 1u64 << ((word - 4u64) & 63u64), add),
+        false -> {}
+    }
+}
+
+// Find the next nonempty sibling, climbing only when this group is spent.
+// Bits behind the cursor belong to the next ordered sweep.
+machine next_join_word(
+    pending: @[u64],
+    word: u64,
+    depth: u64
+) -> u64
+    terminates by word
+    reaches none
+{
+    let result: u64 = match word < 4u64 || word >= pending.length {
+        true -> pending.length,
+        false -> {
+            let parent: u64 = 3u64 + ((word - 4u64) >> 6u64);
+            let offset: u64 = ((word - 4u64) & 63u64) + 1u64;
+            let later: u64 = match offset < 64u64 && parent < pending.length {
+                true -> pending[parent] >> offset,
+                false -> 0u64
+            };
+            match {
+                later != 0u64 -> first_join_leaf(pending, word +| 1u64 +| |integer|::trailing_zeros_u64(later), depth),
+                parent < word -> next_join_word(pending, parent, depth +| 1u64),
+                _ -> pending.length
+            }
+        }
+    };
+    result
+}
+
+machine first_join_leaf(
+    pending: @[u64],
+    word: u64,
+    depth: u64
+) -> u64
+    terminates by depth
+    reaches none
+{
+    let child: u64 = match depth > 0u64 && word >= 3u64 && word < pending.length && pending[word] != 0u64 {
+        true -> 4u64 +| ((word - 3u64) *| 64u64) +| |integer|::trailing_zeros_u64(pending[word]),
+        false -> pending.length
+    };
+    transition {
+        depth == 0u64 -> word,
+        child < pending.length -> first_join_leaf(pending, child, depth - 1u64),
+        _ -> pending.length
+    }
+}
+
+machine next_join_row(
+    pending: @[u64],
+    cursor: u64,
+    limit: u64
+) -> u64
+    reaches none
+{
+    let result: u64 = match pending.length <= 3u64 || pending[3u64] == 0u64 {
+        true -> limit,
+        false -> {
+            let base: u64 = pending[0u64];
+            let word: u64 = base +| (cursor >> 6u64);
+            let later: u64 = match word < pending.length {
+                true -> pending[word] >>(cursor & 63u64),
+                false -> 0u64
+            };
+            match later != 0u64 {
+                true -> cursor +| |integer|::trailing_zeros_u64(later),
+                false -> {
+                    let next: u64 = next_join_word(pending, word, 0u64);
+                    match next >= base && next < pending.length && pending[next] != 0u64 {
+                        true -> ((next - base) *| 64u64) +| |integer|::trailing_zeros_u64(pending[next]),
+                        false -> limit
+                    }
+                }
+            }
+        }
+    };
+    result
+}
+
+machine discard_join_rows(
+    pending: @mutable [u64],
+    remaining: u64
+)
+    terminates by remaining
+    reaches none
+{
+    let row: u64 = next_join_row(@$pending, 0u64, remaining);
+    let active: bool8 = pending.length > 3u64 && pending[3u64] != 0u64 && remaining > 0u64;
+    match active {
+        true -> {
+            let word: u64 = pending[0u64] +| (row >> 6u64);
+            match word < pending.length {
+                true -> {
+                    update_join_word(pending, word, pending[word], false);
+                },
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+    transition active {
+        true -> discard_join_rows(pending, remaining - 1u64),
+        false -> {}
+    }
+}
+
+machine record_join_rank(
+    pending: @mutable [u64],
+    rank: u32,
+    level: u8
+)
+    reaches none
+{
+    match rank > 0u32 && pending.length > 2u64 {
+        true -> {
+            match (rank as u64) <= pending[1u64] {
+                true -> {
+                    pending[1u64] = (rank as u64) - 1u64;
+                },
+                false -> {}
+            };
+            match level == 2u8 && (rank as u64) <= pending[2u64] {
+                true -> {
+                    pending[2u64] = (rank as u64) - 1u64;
+                },
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+}
+
 machine schedule_join_edges(
     links: @[JoinEdgeLink],
     link: u64,
@@ -7818,21 +8123,16 @@ machine schedule_join_edges(
         true -> 0u64,
         false -> {
             let edge: JoinEdgeLink = links[link - 1u64];
-            let word: u64 = (edge.row >> 6u64) + 2u64;
-            match word < pending.length {
+            match pending.length > 3u64 {
                 true -> {
-                    pending[word] = pending[word] | edge.mask;
-                    match edge.row < pending[0u64] {
+                    let word: u64 = pending[0u64] +| (edge.row >> 6u64);
+                    match word < pending.length && (word == 3u64 || pending[word] != 0u64) {
                         true -> {
-                            pending[0u64] = edge.row;
+                            pending[word] = pending[word] | edge.mask;
                         },
-                        false -> {}
-                    };
-                    match edge.row >= pending[1u64] {
-                        true -> {
-                            pending[1u64] = (edge.row | 63u64) +| 1u64;
-                        },
-                        false -> {}
+                        false -> {
+                            update_join_word(pending, word, edge.mask, true);
+                        }
                     };
                 },
                 false -> {}
@@ -7840,7 +8140,7 @@ machine schedule_join_edges(
             edge.previous
         }
     };
-    transition done {
+    transition done || next == 0u64 {
         true -> {},
         false -> schedule_join_edges(links, next, pending, remaining - 1u64)
     }
@@ -7849,6 +8149,7 @@ machine schedule_join_edges(
 machine schedule_join_node(
     edges: @JoinEdgeIndex,
     node: u64,
+    level: u8,
     pending: @mutable [u64]
 )
     reaches none
@@ -7857,7 +8158,18 @@ machine schedule_join_node(
     // Query-only literal nodes participate in constant relaxation only.
     match node < heads.length && node +| 1u64 < heads.length {
         true -> {
-            schedule_join_edges(|dynamic_buffer|::as_slice::<JoinEdgeLink>(@edges.links), heads[node].order, pending, edges.links.length);
+            match heads[node].rank > 0u32 {
+                true -> {
+                    record_join_rank(pending, heads[node].rank, level);
+                },
+                false -> {}
+            };
+            match heads[node].order != 0u64 {
+                true -> {
+                    schedule_join_edges(|dynamic_buffer|::as_slice::<JoinEdgeLink>(@edges.links), heads[node].order, pending, edges.links.length);
+                },
+                false -> {}
+            };
         },
         false -> {}
     };
@@ -7905,99 +8217,75 @@ machine join_relax_rel_edges_step(
     pending: @mutable [u64],
     rels: @[JoinRelRow],
     cursor: u64,
-    reach: @mutable [u8],
-    changed: bool8
-) -> bool8
+    reach: @mutable [u8]
+)
     requires cursor <= rels.length
     terminates by rels.length - cursor
     reaches none
 {
-    let outcome: bool8 = match cursor >= rels.length || pending.length < 2u64 || cursor >= pending[1u64] {
-        true -> changed,
-        false -> {
-            let word: u64 = (cursor >> 6u64) + 2u64;
-            let bit: u64 = 1u64 << (cursor & 63u64);
-            match {
-                word >= pending.length -> changed,
-                (pending[word] & bit) == 0u64 -> {
-                    // Earlier bits were rescheduled for the next sweep.
-                    let offset: u64 = cursor & 63u64;
-                    let later: u64 = pending[word] >> offset;
-                    let advance: u64 = match later == 0u64 {
-                        true -> 64u64 - offset,
-                        false -> |integer|::trailing_zeros_u64(later)
-                    };
-                    match advance == 0u64 || advance >= rels.length - cursor {
-                        true -> changed,
-                        false -> join_relax_rel_edges_step(stamp, unsigned_nodes, unsigned_level, edges, pending, rels, cursor + advance, reach, changed)
-                    }
-                },
-                _ -> {
+    let index: u64 = next_join_row(@$pending, cursor, rels.length);
+    let active: bool8 = index >= cursor && index < rels.length && pending.length > 3u64;
+    match active {
+        true -> {
+            let word: u64 = pending[0u64] +| (index >> 6u64);
+            let bit: u64 = 1u64 << (index & 63u64);
+            match word < pending.length && (word == 3u64 || pending[word] != bit) {
+                true -> {
                     pending[word] = pending[word] ^ bit;
-                    let row: JoinRelRow = rels[cursor];
-                    let l_idx: u64 = row.left_idx as u64;
-                    let r_idx: u64 = row.right_idx as u64;
-                    let next_changed: bool8 = match row.left_idx != NO_ROW_U32 && row.right_idx != NO_ROW_U32 && l_idx < reach.length && r_idx < reach.length {
-                        false -> changed,
-                        true -> {
-                            let l_r: u8 = join_reached_level(reach[l_idx], stamp, unsigned_nodes, l_idx, unsigned_level);
-                            let r_r: u8 = join_reached_level(reach[r_idx], stamp, unsigned_nodes, r_idx, unsigned_level);
-                            match {
-                                row.kind == JOIN_REL_EQ -> {
-                                    let c1: bool8 = match l_r > r_r {
-                                        true -> {
-                                            reach[r_idx] = stamp | l_r;
-                                            schedule_join_node(edges, r_idx, pending);
-                                            true
-                                        },
-                                        false -> changed
-                                    };
-                                    match r_r > l_r {
-                                        true -> {
-                                            reach[l_idx] = stamp | r_r;
-                                            schedule_join_node(edges, l_idx, pending);
-                                            true
-                                        },
-                                        false -> c1
-                                    }
-                                },
-                                row.kind == JOIN_REL_LE ->
-                                    match l_r > r_r {
-                                        true -> {
-                                            reach[r_idx] = stamp | l_r;
-                                            schedule_join_node(edges, r_idx, pending);
-                                            true
-                                        },
-                                        false -> changed
-                                    },
-                                row.kind == JOIN_REL_LT ->
-                                    match l_r > 0u8 && r_r < 2u8 {
-                                        true -> {
-                                            reach[r_idx] = stamp | 2u8;
-                                            schedule_join_node(edges, r_idx, pending);
-                                            true
-                                        },
-                                        false -> changed
-                                    },
-                                _ -> changed
-                            }
-                        }
-                    };
-                    join_relax_rel_edges_step(stamp, unsigned_nodes, unsigned_level, edges, pending, rels, cursor + 1u64, reach, next_changed)
+                },
+                false -> {
+                    update_join_word(pending, word, bit, false);
                 }
-            }
-        }
+            };
+            let row: JoinRelRow = rels[index];
+            let left: u64 = row.left_idx as u64;
+            let right: u64 = row.right_idx as u64;
+            // Only validated EQ, LE and LT rows enter the order index.
+            match left < reach.length && right < reach.length {
+                true -> {
+                    let source: u8 = join_reached_level(reach[left], stamp, unsigned_nodes, left, unsigned_level);
+                    let destination: u8 = join_reached_level(reach[right], stamp, unsigned_nodes, right, unsigned_level);
+                    let forward: u8 = match {
+                        row.kind == JOIN_REL_LT && source > 0u8 -> 2u8,
+                        row.kind == JOIN_REL_LE || row.kind == JOIN_REL_EQ -> source,
+                        _ -> 0u8
+                    };
+                    match forward > destination {
+                        true -> {
+                            reach[right] = stamp | forward;
+                            schedule_join_node(edges, right, forward, pending);
+                        },
+                        false ->
+                            match row.kind == JOIN_REL_EQ && destination > source {
+                                true -> {
+                                    reach[left] = stamp | destination;
+                                    schedule_join_node(edges, left, destination, pending);
+                                },
+                                false -> {}
+                            }
+                    };
+                },
+                false -> {}
+            };
+        },
+        false -> {}
     };
-    outcome
+    transition active {
+        true -> join_relax_rel_edges_step(stamp, unsigned_nodes, unsigned_level, edges, pending, rels, index + 1u64, reach),
+        false -> {}
+    }
 }
 
 data JoinConstRelaxResult [copy] {
     changed: bool8;
+    weak_end: u64;
+    strict_end: u64;
     unsigned_level: u8;
 }
 
 machine schedule_join_unsigned(
     edges: @JoinEdgeIndex,
+    level: u8,
     pending: @mutable [u64]
 )
     reaches none
@@ -8005,6 +8293,7 @@ machine schedule_join_unsigned(
     let heads: @[JoinEdgeHeads] = |dynamic_buffer|::as_slice::<JoinEdgeHeads>(@edges.heads);
     match heads.length > 0u64 {
         true -> {
+            record_join_rank(pending, heads[heads.length - 1u64].rank, level);
             schedule_join_edges(|dynamic_buffer|::as_slice::<JoinEdgeLink>(@edges.links), heads[heads.length - 1u64].order, pending, edges.links.length);
         },
         false -> {}
@@ -8020,7 +8309,7 @@ data JoinConstMinSummary [copy] {
     r2_mag: u64;
 }
 
-machine join_find_min_reached_consts_step(
+machine include_join_literals(
     stamp: u8,
     unsigned_nodes: @[u32],
     unsigned_level: u8,
@@ -8069,18 +8358,104 @@ machine join_find_min_reached_consts_step(
                     }
                 }
             };
-            join_find_min_reached_consts_step(stamp, unsigned_nodes, unsigned_level, const_lits, reach, cursor + 1u64, next_acc)
+            include_join_literals(stamp, unsigned_nodes, unsigned_level, const_lits, reach, cursor + 1u64, next_acc)
         }
     };
     outcome
 }
 
-machine join_apply_min_consts_step(
+// Only the least literal at each reach level can improve a bound.
+machine include_join_rank(
+    stamp: u8,
+    unsigned_nodes: @[u32],
+    unsigned_level: u8,
+    heads: @[JoinEdgeHeads],
+    literals: @[|ridx|::JoinConstNodeRow],
+    reach: @[u8],
+    rank: u64,
+    acc: JoinConstMinSummary
+) -> JoinConstMinSummary
+    reaches none
+{
+    let result: JoinConstMinSummary = match rank < literals.length && rank < heads.length {
+        false -> acc,
+        true -> {
+            let index: u64 = heads[rank].literal as u64;
+            match index < literals.length {
+                true -> include_join_literals(stamp, unsigned_nodes, unsigned_level, literals[index..index + 1u64], reach, 0u64, acc),
+                false -> acc
+            }
+        }
+    };
+    result
+}
+
+machine join_literal_level(
+    mins: JoinConstMinSummary,
+    dst_lit: |ridx|::JoinConstNodeRow
+) -> u8
+    reaches none
+{
+    let cmp1: u8 = join_compare_signed_int(mins.r1_neg, mins.r1_mag, dst_lit.is_neg, dst_lit.mag);
+    let target_level: u8 = match {
+        cmp1 == JOIN_CMP_LT -> 2u8,
+        mins.has_r2 && join_compare_signed_int(mins.r2_neg, mins.r2_mag, dst_lit.is_neg, dst_lit.mag) != JOIN_CMP_GT -> 2u8,
+        cmp1 == JOIN_CMP_EQ -> 1u8,
+        mins.has_r2 && join_int_minus_one_le(mins.r2_neg, mins.r2_mag, dst_lit.is_neg, dst_lit.mag) -> 1u8,
+        _ -> 0u8
+    };
+    target_level
+}
+
+// Both predicates (level >= 1 and level >= 2) are suffixes in signed
+// order. Their boundaries only move left. Visit each rank at most once
+// per level, plus the first excluded rank when the minimum changes.
+machine promote_join_suffix(
     stamp: u8,
     unsigned_nodes: @[u32],
     unsigned_level: u8,
     edges: @JoinEdgeIndex,
     pending: @mutable [u64],
+    literals: @[|ridx|::JoinConstNodeRow],
+    mins: JoinConstMinSummary,
+    end: u64,
+    level: u8,
+    reach: @mutable [u8]
+) -> u64
+    terminates by end
+    reaches none
+{
+    let heads: @[JoinEdgeHeads] = |dynamic_buffer|::as_slice::<JoinEdgeHeads>(@edges.heads);
+    let advance: bool8 = match end > 0u64 && end <= heads.length {
+        false -> false,
+        true -> {
+            let index: u64 = heads[end - 1u64].literal as u64;
+            match index < literals.length && join_literal_level(mins, literals[index]) >= level {
+                false -> false,
+                true -> {
+                    let node: u64 = literals[index].node_idx as u64;
+                    match node < reach.length && level > join_reached_level(reach[node], stamp, unsigned_nodes, node, unsigned_level) {
+                        true -> {
+                            reach[node] = stamp | level;
+                            schedule_join_node(edges, node, level, pending);
+                        },
+                        false -> {}
+                    };
+                    true
+                }
+            }
+        }
+    };
+    transition advance && end > 0u64 {
+        true -> promote_join_suffix(stamp, unsigned_nodes, unsigned_level, edges, pending, literals, mins, end - 1u64, level, reach),
+        false -> end
+    }
+}
+
+machine promote_join_extras(
+    stamp: u8,
+    unsigned_nodes: @[u32],
+    unsigned_level: u8,
     const_lits: @[|ridx|::JoinConstNodeRow],
     mins: JoinConstMinSummary,
     dst_pos: u64,
@@ -8099,32 +8474,23 @@ machine join_apply_min_consts_step(
             let next_changed: bool8 = match dst_idx >= reach.length {
                 true -> changed,
                 false -> {
-                    let cmp1: u8 = join_compare_signed_int(mins.r1_neg, mins.r1_mag, dst_lit.is_neg, dst_lit.mag);
-                    let target_level: u8 = match {
-                        cmp1 == JOIN_CMP_LT -> 2u8,
-                        mins.has_r2 && join_compare_signed_int(mins.r2_neg, mins.r2_mag, dst_lit.is_neg, dst_lit.mag) != JOIN_CMP_GT -> 2u8,
-                        cmp1 == JOIN_CMP_EQ -> 1u8,
-                        mins.has_r2 && join_int_minus_one_le(mins.r2_neg, mins.r2_mag, dst_lit.is_neg, dst_lit.mag) -> 1u8,
-                        _ -> 0u8
-                    };
+                    let target_level: u8 = join_literal_level(mins, dst_lit);
                     match target_level > join_reached_level(reach[dst_idx], stamp, unsigned_nodes, dst_idx, unsigned_level) {
                         true -> {
                             reach[dst_idx] = stamp | target_level;
-                            schedule_join_node(edges, dst_idx, pending);
+
                             true
                         },
                         false -> changed
                     }
                 }
             };
-            join_apply_min_consts_step(stamp, unsigned_nodes, unsigned_level, edges, pending, const_lits, mins, dst_pos + 1u64, reach, next_changed)
+            promote_join_extras(stamp, unsigned_nodes, unsigned_level, const_lits, mins, dst_pos + 1u64, reach, next_changed)
         }
     };
     outcome
 }
 
-// Exact O(|const_lits|) relaxation over all constant-to-constant and non-positive
-// constant-to-unsigned edges using the minimum reachable level-1 and level-2 constants.
 // At most two endpoints are absent from the graph. They have no incident
 // relation rows, so materialize unsigned levels in their own reach bytes.
 machine raise_query_unsigned(
@@ -8153,15 +8519,25 @@ machine join_relax_const_edges_step(
     unsigned_left: u64,
     unsigned_right: u64,
     reach: @mutable [u8],
-    changed: bool8,
+    weak_end: u64,
+    strict_end: u64,
     unsigned_level: u8
 ) -> JoinConstRelaxResult
     reaches none
 {
-    let outcome: JoinConstRelaxResult = match const_lits.length == 0u64 && extra_consts.length == 0u64 {
-        true -> JoinConstRelaxResult { changed: changed, unsigned_level: unsigned_level },
+    let stable: JoinConstRelaxResult = JoinConstRelaxResult {
+        changed: false,
+        weak_end: weak_end,
+        strict_end: strict_end,
+        unsigned_level: unsigned_level
+    };
+    let outcome: JoinConstRelaxResult = match pending.length < 4u64 || (pending[1u64] >= const_lits.length && extra_consts.length == 0u64) {
+        true -> stable,
         false -> {
-            let empty_mins: JoinConstMinSummary = JoinConstMinSummary {
+            let heads: @[JoinEdgeHeads] = |dynamic_buffer|::as_slice::<JoinEdgeHeads>(@edges.heads);
+            let weak_rank: u64 = pending[1u64];
+            let strict_rank: u64 = pending[2u64];
+            let empty: JoinConstMinSummary = JoinConstMinSummary {
                 has_r1: false,
                 r1_neg: false,
                 r1_mag: 0u64,
@@ -8169,49 +8545,40 @@ machine join_relax_const_edges_step(
                 r2_neg: false,
                 r2_mag: 0u64
             };
-            let base_mins: JoinConstMinSummary = join_find_min_reached_consts_step(stamp, unsigned_nodes, unsigned_level, const_lits, @$reach, 0u64, empty_mins);
-            let mins: JoinConstMinSummary = join_find_min_reached_consts_step(stamp, unsigned_nodes, unsigned_level, extra_consts, @$reach, 0u64, base_mins);
+            let weak: JoinConstMinSummary = include_join_rank(stamp, unsigned_nodes, unsigned_level, heads, const_lits, @$reach, weak_rank, empty);
+            let both: JoinConstMinSummary = include_join_rank(stamp, unsigned_nodes, unsigned_level, heads, const_lits, @$reach, strict_rank, weak);
+            let mins: JoinConstMinSummary = include_join_literals(stamp, unsigned_nodes, unsigned_level, extra_consts, @$reach, 0u64, both);
             match !mins.has_r1 {
-                true -> JoinConstRelaxResult { changed: changed, unsigned_level: unsigned_level },
+                true -> stable,
                 false -> {
-                    let base_changed: bool8 = join_apply_min_consts_step(
-                        stamp,
-                        unsigned_nodes,
-                        unsigned_level,
-                        edges,
-                        pending,
-                        const_lits,
-                        mins,
-                        0u64,
-                        reach,
-                        changed
-                    );
-                    let c_lit: bool8 = join_apply_min_consts_step(
-                        stamp,
-                        unsigned_nodes,
-                        unsigned_level,
-                        edges,
-                        pending,
-                        extra_consts,
-                        mins,
-                        0u64,
-                        reach,
-                        base_changed
-                    );
+                    let strict: u64 = promote_join_suffix(stamp, unsigned_nodes, unsigned_level, edges, pending, const_lits, mins, strict_end, 2u8, reach);
+                    let start: u64 = match strict < weak_end {
+                        true -> strict,
+                        false -> weak_end
+                    };
+                    let inclusive: u64 = promote_join_suffix(stamp, unsigned_nodes, unsigned_level, edges, pending, const_lits, mins, start, 1u8, reach);
+                    let extra_changed: bool8 = promote_join_extras(stamp, unsigned_nodes, unsigned_level, extra_consts, mins, 0u64, reach, false);
                     let target_u: u8 = match {
                         mins.r1_neg && mins.r1_mag != 0u64 -> 2u8,
                         mins.has_r2 && (mins.r2_neg || mins.r2_mag == 0u64) -> 2u8,
                         mins.r1_neg || mins.r1_mag == 0u64 -> 1u8,
                         _ -> 0u8
                     };
-                    match (unsigned_nodes.length > 0u64 || unsigned_left < reach.length || unsigned_right < reach.length) && target_u > unsigned_level {
+                    let next_unsigned: u8 = match (unsigned_nodes.length > 0u64 || unsigned_left < reach.length || unsigned_right < reach.length)
+                            && target_u > unsigned_level {
                         true -> {
                             raise_query_unsigned(reach, stamp, unsigned_left, target_u);
                             raise_query_unsigned(reach, stamp, unsigned_right, target_u);
-                            schedule_join_unsigned(edges, pending);
-                            JoinConstRelaxResult { changed: true, unsigned_level: target_u }
+                            schedule_join_unsigned(edges, target_u, pending);
+                            target_u
                         },
-                        false -> JoinConstRelaxResult { changed: c_lit, unsigned_level: unsigned_level }
+                        false -> unsigned_level
+                    };
+                    JoinConstRelaxResult {
+                        changed: extra_changed || next_unsigned != unsigned_level || weak_rank != pending[1u64] || strict_rank != pending[2u64],
+                        weak_end: inclusive,
+                        strict_end: strict,
+                        unsigned_level: next_unsigned
                     }
                 }
             }
@@ -8233,7 +8600,10 @@ machine join_relax_loop(
     target_idx: u64,
     stop_level: u8,
     reach: @mutable [u8],
+    weak_end: u64,
+    strict_end: u64,
     unsigned_level: u8,
+    revisit_literals: bool8,
     remaining: u64
 ) -> u8
     terminates by remaining
@@ -8248,34 +8618,47 @@ machine join_relax_loop(
         ) >= stop_level) {
         true -> unsigned_level,
         false -> {
-            let first: u64 = match pending.length >= 2u64 {
-                true -> pending[0u64],
-                false -> rels.length
+            // Relation rows cannot target query-only literals. If neither
+            // rank changed, only the previous constant phase can require work.
+            let prior_weak: u64 = match pending.length > 2u64 {
+                true -> pending[1u64],
+                false -> const_lits.length
             };
-            match pending.length >= 2u64 {
-                true -> {
-                    pending[0u64] = rels.length;
-                },
-                false -> {}
+            let prior_strict: u64 = match pending.length > 2u64 {
+                true -> pending[2u64],
+                false -> const_lits.length
             };
-            let c1: bool8 = match first < rels.length {
-                true -> join_relax_rel_edges_step(stamp, unsigned_nodes, unsigned_level, edges, pending, rels, first, reach, false),
-                false -> false
+            join_relax_rel_edges_step(stamp, unsigned_nodes, unsigned_level, edges, pending, rels, 0u64, reach);
+            let cr: JoinConstRelaxResult = match !revisit_literals && pending.length > 2u64 && pending[1u64] == prior_weak && pending[2u64] == prior_strict {
+                true -> JoinConstRelaxResult {
+                        changed: false,
+                        weak_end: weak_end,
+                        strict_end: strict_end,
+                        unsigned_level: unsigned_level
+                    },
+                false ->
+                    join_relax_const_edges_step(
+                        stamp,
+                        edges,
+                        pending,
+                        const_lits,
+                        unsigned_nodes,
+                        extra_consts,
+                        unsigned_left,
+                        unsigned_right,
+                        reach,
+                        weak_end,
+                        strict_end,
+                        unsigned_level
+                    )
             };
-            let cr: JoinConstRelaxResult = join_relax_const_edges_step(
-                stamp,
-                edges,
-                pending,
-                const_lits,
-                unsigned_nodes,
-                extra_consts,
-                unsigned_left,
-                unsigned_right,
-                reach,
-                c1,
-                unsigned_level
-            );
-            match !cr.changed || (target_idx < reach.length && join_reached_level(reach[target_idx], stamp, unsigned_nodes, target_idx, cr.unsigned_level) >= stop_level) {
+            match (!cr.changed && pending.length > 3u64 && pending[3u64] == 0u64) || (target_idx < reach.length && join_reached_level(
+                    reach[target_idx],
+                    stamp,
+                    unsigned_nodes,
+                    target_idx,
+                    cr.unsigned_level
+                ) >= stop_level) {
                 true -> cr.unsigned_level,
                 false ->
                     join_relax_loop(
@@ -8291,7 +8674,10 @@ machine join_relax_loop(
                         target_idx,
                         stop_level,
                         reach,
+                        cr.weak_end,
+                        cr.strict_end,
                         cr.unsigned_level,
+                        cr.changed,
                         remaining - 1u64
                     )
             }
@@ -10773,17 +11159,21 @@ machine join_state_reach_level_in_nodes_stop(
                 }
             };
             let stamp: u8 = $reach_epoch;
-            |dynamic_buffer|::truncate::<u64>(pending_buf, 0u64);
-            let ready: bool8 = |dynamic_buffer|::resize_fill_in_place::<u64>(pending_buf, (rels_ro.length >> 6u64) + 3u64, 0u64);
-            let ok_r: bool8 = |dynamic_buffer|::resize_fill_in_place::<u8>(reach_buf, node_count, 0u8);
-            match !ready || pending_buf.length < 2u64 || !ok_r || reach_buf.length < node_count {
+            let words: u64 = (rels_ro.length +| 63u64) >> 6u64;
+            let base: u64 = join_leaf_offset(words, 3u64, 1u64);
+            let ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(pending_buf, base +| words +| 1u64);
+            let ok_r: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(reach_buf, node_count);
+            match !ready || pending_buf.length < 4u64 || !ok_r || reach_buf.length < node_count {
                 true -> direct_level,
                 false -> {
-                    let reach_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(reach_buf);
+                    let storage: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(reach_buf);
+                    let reach_mut: @mutable [u8] = @mutable storage[0u64..node_count];
                     reach_mut[l_idx] = stamp | 1u8;
                     let pending: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(pending_buf);
-                    pending[0u64] = rels_ro.length;
-                    schedule_join_node(edges, l_idx, pending);
+                    pending[0u64] = base;
+                    pending[1u64] = const_lits.length;
+                    pending[2u64] = const_lits.length;
+                    schedule_join_node(edges, l_idx, 1u8, pending);
                     let unsigned_level: u8 = join_relax_loop(
                         stamp,
                         edges,
@@ -10797,9 +11187,18 @@ machine join_state_reach_level_in_nodes_stop(
                         r_idx,
                         stop_level,
                         reach_mut,
+                        const_lits.length,
+                        const_lits.length,
                         0u8,
+                        true,
                         sat_add_u64(node_count, 2u64)
                     );
+                    match pending[3u64] != 0u64 {
+                        true -> {
+                            discard_join_rows(pending, words);
+                        },
+                        false -> {}
+                    };
                     let got: u8 = join_reached_level(reach_mut[r_idx], stamp, unsigned_nodes, r_idx, unsigned_level);
                     match got > direct_level {
                         true -> got,
@@ -11050,79 +11449,6 @@ machine join_state_check_lt_contradiction(
     outcome
 }
 
-machine join_mark_node_out_edges_step(
-    rels: @[JoinRelRow],
-    has_out: @mutable [u8],
-    cursor: u64
-)
-    requires cursor <= rels.length
-    terminates by rels.length - cursor
-    reaches none
-{
-    let done: bool8 = cursor == rels.length;
-    match done {
-        true -> {},
-        false -> {
-            let row: JoinRelRow = rels[cursor];
-            match row.kind != JOIN_REL_NE {
-                true -> {
-                    let l_idx: u64 = row.left_idx as u64;
-                    match l_idx < has_out.length {
-                        true -> {
-                            has_out[l_idx] = 1u8;
-                        },
-                        false -> {}
-                    };
-                    match row.kind == JOIN_REL_EQ {
-                        true -> {
-                            let r_idx: u64 = row.right_idx as u64;
-                            match r_idx < has_out.length {
-                                true -> {
-                                    has_out[r_idx] = 1u8;
-                                },
-                                false -> {}
-                            };
-                        },
-                        false -> {}
-                    };
-                },
-                false -> {}
-            };
-        }
-    };
-    transition done {
-        true -> {},
-        false -> join_mark_node_out_edges_step(rels, has_out, cursor + 1u64)
-    }
-}
-
-machine join_build_node_out_flags(
-    state: @mutable JoinRelState
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    |dynamic_buffer|::clear::<u8>(@mutable state.am_idx.node_has_out);
-    let nlen: u64 = state.nodes.length;
-    let outcome: bool8 = match nlen == 0u64 || state.const_lits.length == 0u64 || state.rels.length == 0u64 {
-        true -> true,
-        false -> {
-            let resized: bool8 = |dynamic_buffer|::resize_fill_in_place::<u8>(@mutable state.am_idx.node_has_out, nlen, 0u8);
-            match !resized {
-                true -> false,
-                false -> {
-                    join_mark_node_out_edges_step(
-                        |dynamic_buffer|::as_slice::<JoinRelRow>(@state.rels),
-                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable state.am_idx.node_has_out),
-                        0u64
-                    );
-                    true
-                }
-            }
-        }
-    };
-    outcome
-}
-
 machine join_state_check_const_contradiction(
     state: @JoinRelState,
     qscratch: @mutable JoinWorkspace,
@@ -11135,14 +11461,14 @@ machine join_state_check_const_contradiction(
 {
     let consts: @[|ridx|::JoinConstNodeRow] = |dynamic_buffer|::as_slice::<|ridx|::JoinConstNodeRow>(@state.const_lits);
     let rels: @[JoinRelRow] = |dynamic_buffer|::as_slice::<JoinRelRow>(@state.rels);
-    let has_out: @[u8] = |dynamic_buffer|::as_slice::<u8>(@state.am_idx.node_has_out);
+    let heads: @[JoinEdgeHeads] = |dynamic_buffer|::as_slice::<JoinEdgeHeads>(@state.edges.heads);
     let has_unsigned: bool8 = state.unsigned_nodes.length > 0u64;
     let outcome: bool8 = match rels.length == 0u64 || cursor >= limit || cursor >= consts.length {
         true -> false,
         false -> {
             let c: |ridx|::JoinConstNodeRow = consts[cursor];
             let nidx: u64 = c.node_idx as u64;
-            let is_exit: bool8 = (nidx < has_out.length && has_out[nidx] != 0u8) || (has_unsigned && (c.is_neg || c.mag == 0u64));
+            let is_exit: bool8 = (nidx < heads.length && heads[nidx].order != 0u64) || (has_unsigned && (c.is_neg || c.mag == 0u64));
             let hit: bool8 = is_exit && nidx < state.nodes.length && join_state_reach_level_in_nodes(
                 @mutable qscratch.reach_epoch,
                 @state.edges,
@@ -11575,7 +11901,7 @@ machine populate_join_rel_ranges(
                 false -> true
             }
     };
-    let math_idx_ok: bool8 = ing_ok && build_join_edges(state) && join_build_atom_index(state) && join_build_math_rel_index(arena, state) && join_build_node_out_flags(state);
+    let math_idx_ok: bool8 = ing_ok && build_join_edges(state) && join_build_atom_index(state) && join_build_math_rel_index(arena, state);
     match math_idx_ok && !state.has_contradiction {
         true -> {
             let c_node: bool8 = join_state_check_node_contradiction(@$state, qscratch);

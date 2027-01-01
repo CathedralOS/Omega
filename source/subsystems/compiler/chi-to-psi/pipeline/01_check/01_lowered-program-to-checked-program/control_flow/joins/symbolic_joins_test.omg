@@ -4863,6 +4863,114 @@ machine run_join_batch(
     }
 }
 
+public machine test_join_signed_literal_frontiers()
+    satisfies SymbolicJoinsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> require_ok(false),
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } ->
+            match |sj|::dominance_row_index_create() {
+                |sj|::DominanceRowIndexCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move arena_init);
+                    require_ok(false);
+                },
+                |sj|::DominanceRowIndexCreateOutcome::Ok { index as idx_init } ->
+                    match |sj|::join_plan_create() {
+                        |sj|::JoinPlanCreateOutcome::Failed -> {
+                            |sj|::dominance_row_index_release(move idx_init);
+                            |sa|::symbolic_arena_release(move arena_init);
+                            require_ok(false);
+                        },
+                        |sj|::JoinPlanCreateOutcome::Ok { plan as plan_init } -> {
+                            mutable arena: |sa|::SymbolicPropArena = move arena_init;
+                            mutable dom_index: |sj|::DominanceRowIndex = move idx_init;
+                            mutable plan: |sj|::JoinPlan = move plan_init;
+                            check_signed_bounds(@mutable arena, @mutable dom_index, @mutable plan);
+                            |sj|::join_plan_release(move plan);
+                            |sj|::dominance_row_index_release(move dom_index);
+                            |sa|::symbolic_arena_release(move arena);
+                        }
+                    }
+            }
+    };
+
+    machine check_signed_bounds(
+        arena: @mutable |sa|::SymbolicPropArena,
+        facts: @mutable |sj|::DominanceRowIndex,
+        plan: @mutable |sj|::JoinPlan
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let integer: u32 = |sa|::symbolic_arena_intern_int_type(
+            arena,
+            |sa|::IntTypeRow {
+                carrier: |lp_val|::INT_CARRIER_FIXED,
+                sign: |lp_val|::SYMBOLIC_INT_SIGN_SIGNED,
+                bits: 64u16
+            }
+        );
+        let scalar: u32 = |sa|::symbolic_arena_intern_scalar_type(
+            arena,
+            |sa|::ScalarTypeRow {
+                kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                int_sign: |lp_val|::SYMBOLIC_INT_SIGN_SIGNED,
+                float_format: |lp_val|::IEEE_FMT_NONE,
+                int_bits: 64u16,
+                callable_contract_id: 0u64
+            }
+        );
+        let source: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 1u32, scalar);
+        let destination: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 2u32, scalar);
+        let zero: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, integer, 0u64, false);
+        let predecessor: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, integer, 1u64, true);
+        require_ok(|sj|::dominance_row_index_init(facts, 4u64));
+        let negative: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_THAN, source, zero);
+        let lower: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, predecessor, destination);
+        require_ok(|sj|::dominance_row_index_push_block_fact(facts, 0u64, negative));
+        // Put outgoing rows for the source in more than one bitmap word.
+        require_ok(add_upper_bounds(arena, facts, source, integer, 65u64));
+        require_ok(|sj|::dominance_row_index_push_block_fact(facts, 0u64, lower));
+        let inclusive: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, source, destination);
+        let strict: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_THAN, source, destination);
+        let allowed: [u32; 2] = [1u32, 2u32];
+        let idom: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+        let empty: [|sj|::ParamSubstitutionRow; 0] = [];
+        require_ok(|sj|::join_plan_add_block(plan, 4u32, true, inclusive, @allowed[..]));
+        require_ok(|sj|::join_plan_add_arrival(plan, 1u32, 2u32, 4u32, 1u32, @empty[..]));
+        require_ok(|sj|::join_plan_add_arrival(plan, 2u32, 3u32, 4u32, 2u32, @empty[..]));
+        require_ok(|sj|::join_plan_prepare_and_infer(arena, plan, @$facts, @idom[..], |sj|::DEFAULT_INFERRED_ATOM_BUDGET) == |sj|::JOIN_OK);
+        let proved: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point(arena, plan, @$facts, @idom[..]);
+        require_ok(proved.ok && proved.status == |sj|::JOIN_OK);
+        // Both values may equal -1. The predecessor step cannot prove strict order.
+        require_ok(|sj|::block_predicates_record_authored(@mutable plan.predicates, 4u32, strict, 0u32));
+        let refused: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point(arena, plan, @$facts, @idom[..]);
+        require_ok(!refused.ok && refused.status == |sj|::JOIN_ERR_UNPROVED_AUTHORED);
+    }
+
+    machine add_upper_bounds(
+        arena: @mutable |sa|::SymbolicPropArena,
+        facts: @mutable |sj|::DominanceRowIndex,
+        source: u32,
+        integer: u32,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let bound: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, integer, remaining, false);
+        let relation: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, source, bound);
+        let added: bool8 = |sj|::dominance_row_index_push_block_fact(facts, 0u64, relation);
+        transition remaining <= 1u64 || !added {
+            true -> added,
+            false -> add_upper_bounds(arena, facts, source, integer, remaining - 1u64)
+        }
+    }
+}
+
 public machine benchmark_join_relaxation()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap

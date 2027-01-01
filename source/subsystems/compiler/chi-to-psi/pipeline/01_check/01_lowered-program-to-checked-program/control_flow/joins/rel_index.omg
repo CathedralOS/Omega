@@ -982,7 +982,6 @@ public data JoinAtomMathIndex [linear] {
     math_canon_ht: JoinCompoundHashTable;
     math_complex_idxs: |dynamic_buffer|::DynamicBuffer<u32>;
     comp_has_special: |dynamic_buffer|::DynamicBuffer<u8>;
-    node_has_out: |dynamic_buffer|::DynamicBuffer<u8>;
     atom_ht_built: bool8;
     math_ht_built: bool8;
 }
@@ -1050,28 +1049,16 @@ public machine atom_math_index_create(
                                             JoinAtomMathIndexCreateOutcome::Failed
                                         },
                                         |dynamic_buffer|::CreateOutcome::Ok { buffer as comp_has_special } ->
-                                            match |dynamic_buffer|::allocate::<u8>(0u64) {
-                                                |dynamic_buffer|::CreateOutcome::Failed -> {
-                                                    |dynamic_buffer|::release::<u8>(move comp_has_special);
-                                                    |dynamic_buffer|::release::<u32>(move math_complex_idxs);
-                                                    |dynamic_buffer|::release::<JoinMathRelRow>(move math_rel_rows);
-                                                    comp_ht_release(move math_canon_ht);
-                                                    node_ht_release(move atom_ht);
-                                                    JoinAtomMathIndexCreateOutcome::Failed
-                                                },
-                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as node_has_out } ->
-                                                    JoinAtomMathIndexCreateOutcome::Ok {
-                                                        index: JoinAtomMathIndex {
-                                                            atom_ht: move atom_ht,
-                                                            math_rel_rows: move math_rel_rows,
-                                                            math_canon_ht: move math_canon_ht,
-                                                            math_complex_idxs: move math_complex_idxs,
-                                                            comp_has_special: move comp_has_special,
-                                                            node_has_out: move node_has_out,
-                                                            atom_ht_built: false,
-                                                            math_ht_built: false
-                                                        }
-                                                    }
+                                            JoinAtomMathIndexCreateOutcome::Ok {
+                                                index: JoinAtomMathIndex {
+                                                    atom_ht: move atom_ht,
+                                                    math_rel_rows: move math_rel_rows,
+                                                    math_canon_ht: move math_canon_ht,
+                                                    math_complex_idxs: move math_complex_idxs,
+                                                    comp_has_special: move comp_has_special,
+                                                    atom_ht_built: false,
+                                                    math_ht_built: false
+                                                }
                                             }
                                     }
                             }
@@ -1092,11 +1079,9 @@ public machine atom_math_index_release(
         math_canon_ht,
         math_complex_idxs,
         comp_has_special,
-        node_has_out,
         atom_ht_built as _,
         math_ht_built as _
     } = move owned;
-    |dynamic_buffer|::release::<u8>(move node_has_out);
     |dynamic_buffer|::release::<u8>(move comp_has_special);
     |dynamic_buffer|::release::<u32>(move math_complex_idxs);
     |dynamic_buffer|::release::<JoinMathRelRow>(move math_rel_rows);
@@ -1113,7 +1098,6 @@ public machine atom_math_index_clear(
     |dynamic_buffer|::clear::<JoinMathRelRow>(@mutable idx.math_rel_rows);
     |dynamic_buffer|::clear::<u32>(@mutable idx.math_complex_idxs);
     |dynamic_buffer|::clear::<u8>(@mutable idx.comp_has_special);
-    |dynamic_buffer|::clear::<u8>(@mutable idx.node_has_out);
     idx.atom_ht_built = false;
     idx.math_ht_built = false;
 }
