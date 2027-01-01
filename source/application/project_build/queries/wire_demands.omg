@@ -270,9 +270,6 @@ machine check_page(
                 scratch,
                 @slabs.additional,
                 |page_slabs|::slice_resolved(@slabs.additional_bindings),
-                @slabs.typed_pages,
-                @slabs.prepared_pages,
-                @mutable slabs.scratch,
                 pool,
                 product,
                 |frontend|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS

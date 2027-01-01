@@ -490,9 +490,6 @@ public machine check_product_verdict(
     pages: @|build_sources|::Workspace,
     additional: @|packed|::Block,
     bindings: @[|resolver|::ResolvedPage],
-    typed_pages: @|typing|::TypedBatch,
-    prepared_pages: @|preparation|::PreparedBatch,
-    scratch: @mutable |slab_views|::Scratch,
     product_pool: @[u8],
     workspace: @mutable |frontend|::Stage06Workspace,
     terms: u64
@@ -513,24 +510,8 @@ public machine check_product_verdict(
                 |frontend|::Stage06ScratchCreateOutcome::Failed -> SourceCheck::PageAllocationFailed { pages: 0u64 },
                 |frontend|::Stage06ScratchCreateOutcome::Ready { scratch as created } -> {
                     mutable checker: |frontend|::Stage06Scratch = move created;
-                    let admitted: bool8 = |frontend|::stage_product_waves(
-                        @product_pool[..length],
-                        @pages.entry_binding,
-                        @product_pool[..used],
-                        view,
-                        @bindings[..count],
-                        typed_pages,
-                        prepared_pages,
-                        @mutable scratch.saved_types,
-                        @mutable scratch.saved_facts,
-                        @mutable scratch.parsed,
-                        workspace,
-                        @mutable checker,
-                        terms
-                    );
+                    let admitted: bool8 = |frontend|::stage_product_waves(workspace, @mutable checker, terms);
                     |frontend|::stage06_scratch_release(move checker);
-                    // The wave lowerer restores the active entry. Reloading the
-                    // same binding here would revoke the completed verdict.
                     match |ir|::is_ok(@workspace.lowered) {
                         true -> stage06_verdict(source, workspace, admitted),
                         false -> lowering_verdict(source, workspace)
@@ -1621,7 +1602,9 @@ machine lower_pages<'children, 'pkgs>(
                             || child_plan_status != |child_selections|::BIND_OK {
                         true -> BatchStep::Failed { reason: BuildInputResult::InvalidSelection },
                         false -> {
-                            let lowered: |lowering|::ModuleResult = |lowering|::summarize_with_scratch(
+                            // Provider binding needs the catalog first. Retain the bodies too so
+                            // the first caller can inspect a later callee before publication.
+                            let lowered: |lowering|::ModuleResult = |lowering|::extract_with_scratch(
                                 @inputs_pool[..length],
                                 @frontend_workspace.parsed,
                                 @inputs.entry_binding,
@@ -2563,19 +2546,7 @@ machine check_bound_member(
                         checked
                     );
                     let terms: u64 = product_proof_terms(product);
-                    let result: SourceCheck = check_product_verdict(
-                        loaded,
-                        source,
-                        pages,
-                        additional,
-                        additional_bindings,
-                        typed_pages,
-                        prepared_pages,
-                        scratch,
-                        product_pool,
-                        checked,
-                        terms
-                    );
+                    let result: SourceCheck = check_product_verdict(loaded, source, pages, additional, additional_bindings, product_pool, checked, terms);
                     checked_bound_member(result, product, @checked.verdict)
                 }
             }

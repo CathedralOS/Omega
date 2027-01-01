@@ -2235,9 +2235,6 @@ machine check_product_verdict_in_scratch(
         pages,
         @slabs.additional,
         |page_slabs|::slice_resolved(@slabs.additional_bindings),
-        @slabs.typed_pages,
-        @slabs.prepared_pages,
-        @mutable slabs.scratch,
         |page_slabs|::slice_bytes(@slabs.product_pool),
         workspace,
         index_expansion_terms
@@ -8985,9 +8982,6 @@ machine prepare_adapters_with_requests<'children>(
                 pages,
                 @slabs.additional,
                 |page_slabs|::slice_resolved(@slabs.additional_bindings),
-                @slabs.typed_pages,
-                @slabs.prepared_pages,
-                @mutable slabs.scratch,
                 |page_slabs|::slice_bytes(@slabs.product_pool),
                 product_checked,
                 |plan_core|::product_proof_terms(product)

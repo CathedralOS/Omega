@@ -3081,16 +3081,6 @@ public machine stage06_release_product(
 }
 
 public machine stage_product_waves(
-    source: @[u8],
-    entry: @|resolve_batch|::ResolvedPage,
-    bytes: @[u8],
-    additional: |packed|::View,
-    bindings: @[|resolve_batch|::ResolvedPage],
-    typed_pages: @|type_batch|::TypedBatch,
-    prepared_pages: @|prepare_batch|::PreparedBatch,
-    prior: @mutable |type_batch|::TypedBatch,
-    prior_facts: @mutable |prepare_batch|::PreparedBatch,
-    parsed_scratch: @mutable |syntax|::ParsedText,
     workspace: @mutable Stage06Workspace,
     scratch: @mutable Stage06Scratch,
     terms: u64
@@ -3113,7 +3103,7 @@ public machine stage_product_waves(
             |stage06_check|::is_admitted(@workspace.verdict)
         },
         false ->
-            match !ensure_product_workspace(workspace) {
+            match !workspace.lowered.extracted_waves.sealed || !ensure_product_workspace(workspace) {
                 true -> false,
                 false ->
                     match @mutable workspace.product {
@@ -3134,50 +3124,19 @@ public machine stage_product_waves(
                                         |build_requests|::CompanionNamePoolsOutcome::Failed -> false,
                                         |build_requests|::CompanionNamePoolsOutcome::Ok { pools } -> {
                                             mutable names: CompanionNamePools = move pools;
-                                            let submitted: |program_waves|::Submission = match workspace.lowered.extracted_waves.sealed {
-                                                true ->
-                                                    |program_waves|::submit_extracted_waves(
-                                                        @mutable workspace.lowered,
-                                                        @mutable scratch.checker,
-                                                        @mutable workspace.verdict,
-                                                        @ownership,
-                                                        @mutable product_arena,
-                                                        @mutable names,
-                                                        @mutable active,
-                                                        @mutable workspace.analysis,
-                                                        terms,
-                                                        0u64,
-                                                        |lowered_program|::extracted_wave_count(@workspace.lowered)
-                                                    ),
-                                                false ->
-                                                    |program_waves|::submit_waves(
-                                                        source,
-                                                        @workspace.parsed,
-                                                        entry,
-                                                        bytes,
-                                                        additional,
-                                                        bindings,
-                                                        typed_pages,
-                                                        prepared_pages,
-                                                        @mutable workspace.resolved,
-                                                        @mutable workspace.typed,
-                                                        @mutable workspace.prepared,
-                                                        @mutable workspace.lowered,
-                                                        prior,
-                                                        prior_facts,
-                                                        parsed_scratch,
-                                                        @mutable scratch.checker,
-                                                        @mutable workspace.verdict,
-                                                        @ownership,
-                                                        @mutable product_arena,
-                                                        @mutable names,
-                                                        @mutable active,
-                                                        @mutable workspace.analysis,
-                                                        terms,
-                                                        0,
-                                                        total
-                                                    )
-                                            };
+                                            let submitted: |program_waves|::Submission = |program_waves|::submit_extracted_waves(
+                                                @mutable workspace.lowered,
+                                                @mutable scratch.checker,
+                                                @mutable workspace.verdict,
+                                                @ownership,
+                                                @mutable product_arena,
+                                                @mutable names,
+                                                @mutable active,
+                                                @mutable workspace.analysis,
+                                                terms,
+                                                0u64,
+                                                |lowered_program|::extracted_wave_count(@workspace.lowered)
+                                            );
                                             |build_requests|::companion_name_pools_release(move names);
                                             submitted in |program_waves|::Submission::Complete
                                         }
