@@ -1,6 +1,7 @@
 use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as terms;
 use {lowered_program_names}/proofs/symbolic_arena.omg as symbolic;
 use {lowered_program_names}/values/values.omg;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
 use {system}/virtual_memory/virtual_memory.omg;
 use guided.omg;
 
@@ -732,6 +733,144 @@ public machine test_guided_shifted_fields()
             check_model(@arena, @premises[..], @empty[..], wrong, true, 1u64, 16u128);
             check_model(@arena, @premises[..], @empty[..], required, false, 0u64, 0u128);
             |symbolic|::symbolic_arena_release(move arena);
+        }
+    };
+}
+
+machine intern_noise_props(
+    arena: @mutable |symbolic|::SymbolicPropArena,
+    u64_sc: u32,
+    u64_int: u32,
+    cursor: u32,
+    limit: u32
+)
+    requires cursor <= limit
+    terminates by limit - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let done: bool8 = cursor == limit;
+    match done {
+        true -> {},
+        false -> {
+            let v: u32 = |symbolic|::symbolic_arena_intern_scalar_value(arena, cursor +| 10u32, u64_sc);
+            let k: u32 = |symbolic|::symbolic_arena_intern_scalar_int(arena, u64_int, (cursor as u64) + 1u64, false);
+            let sum: u32 = |symbolic|::symbolic_arena_intern_scalar_binary(arena, |terms|::SCALAR_KIND_EXACT_ADD, v, k, u64_int);
+            _ = |symbolic|::symbolic_arena_intern_scalar_relation(arena, |symbolic|::PROP_NODE_LESS_OR_EQUAL, v, sum);
+        }
+    };
+    transition done {
+        true -> {},
+        false -> intern_noise_props(arena, u64_sc, u64_int, cursor + 1u32, limit)
+    }
+}
+
+machine run_repeated_guided_queries(
+    arena: @|symbolic|::SymbolicPropArena,
+    premises: @[u32],
+    empty: @[u32],
+    wrong: u32,
+    proved: u32,
+    model: @mutable [|guided|::Assignment],
+    clauses: @mutable [|guided|::Clause],
+    read_base: u64,
+    remaining: u64
+)
+    terminates by remaining
+    reaches none
+    crashes? Trap
+{
+    let done: bool8 = remaining == 0u64;
+    match done {
+        true -> {},
+        false -> {
+            let pos: |guided|::SearchResult = |guided|::find_guided_scalar_counterexample(arena, premises, empty, wrong, false, model, read_base, clauses);
+            expect(pos.found);
+            let neg: |guided|::SearchResult = |guided|::find_guided_scalar_counterexample(arena, premises, empty, proved, false, model, read_base, clauses);
+            expect(!neg.found);
+            expect(|guided|::has_fast_scalar_counterexample(arena, premises, empty, wrong, model, read_base, clauses));
+            expect(!|guided|::has_fast_scalar_counterexample(arena, premises, empty, proved, model, read_base, clauses));
+        }
+    };
+    transition done {
+        true -> {},
+        false -> run_repeated_guided_queries(arena, premises, empty, wrong, proved, model, clauses, read_base, remaining - 1u64)
+    }
+}
+
+public machine test_guided_large_arena_sparse_active_and_reuse_twins()
+    satisfies GuidedTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let empty: [u32; 0] = [];
+    match |symbolic|::symbolic_arena_create() {
+        |symbolic|::SymbolicPropArenaCreateOutcome::Failed -> expect(false),
+        |symbolic|::SymbolicPropArenaCreateOutcome::Ok { arena as raw_arena } -> {
+            mutable arena: |symbolic|::SymbolicPropArena = move raw_arena;
+            let u64_int: u32 = |symbolic|::symbolic_arena_intern_int_type(
+                @mutable arena,
+                |symbolic|::IntTypeRow {
+                    carrier: |values|::INT_CARRIER_FIXED,
+                    sign: |values|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    bits: 64u16
+                }
+            );
+            let u64_sc: u32 = |symbolic|::symbolic_arena_intern_scalar_type(
+                @mutable arena,
+                |symbolic|::ScalarTypeRow {
+                    kind: |values|::SCALAR_TYPE_INTEGER,
+                    int_carrier: |values|::INT_CARRIER_FIXED,
+                    int_sign: |values|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    float_format: |values|::IEEE_FMT_NONE,
+                    int_bits: 64u16,
+                    callable_contract_id: 0u64
+                }
+            );
+            // Populate 600 unrelated background propositions & 1,800 unrelated scalars.
+            intern_noise_props(@mutable arena, u64_sc, u64_int, 0u32, 600u32);
+            let x: u32 = |symbolic|::symbolic_arena_intern_scalar_value(@mutable arena, 1u32, u64_sc);
+            let ten: u32 = |symbolic|::symbolic_arena_intern_scalar_int(@mutable arena, u64_int, 10u64, false);
+            let five: u32 = |symbolic|::symbolic_arena_intern_scalar_int(@mutable arena, u64_int, 5u64, false);
+            let x_le_10: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_LESS_OR_EQUAL, x, ten);
+            let x_le_5: u32 = |symbolic|::symbolic_arena_intern_scalar_relation(@mutable arena, |symbolic|::PROP_NODE_LESS_OR_EQUAL, x, five);
+            let premises: [u32; 1] = [x_le_10];
+            let read_base: u64 = 700u64;
+            let prop_len: u64 = |symbolic|::symbolic_arena_prop_len(@arena) +| 2u64;
+            let model_len: u64 = read_base +| arena.scalars.scalar_nodes.length +| 2u64;
+            match |db|::allocate::<|guided|::Assignment>(model_len) {
+                |db|::CreateOutcome::<|guided|::Assignment>::Failed -> {
+                    |symbolic|::symbolic_arena_release(move arena);
+                    expect(false);
+                },
+                |db|::CreateOutcome::<|guided|::Assignment>::Ok { buffer as raw_model } ->
+                    match |db|::allocate::<|guided|::Clause>(prop_len) {
+                        |db|::CreateOutcome::<|guided|::Clause>::Failed -> {
+                            |db|::release::<|guided|::Assignment>(move raw_model);
+                            |symbolic|::symbolic_arena_release(move arena);
+                            expect(false);
+                        },
+                        |db|::CreateOutcome::<|guided|::Clause>::Ok { buffer as raw_clauses } -> {
+                            mutable model_buf: |db|::DynamicBuffer<|guided|::Assignment> = move raw_model;
+                            mutable clause_buf: |db|::DynamicBuffer<|guided|::Clause> = move raw_clauses;
+                            expect(|db|::ensure_len_zeroed_in_place::<|guided|::Assignment>(@mutable model_buf, model_len));
+                            expect(|db|::ensure_len_zeroed_in_place::<|guided|::Clause>(@mutable clause_buf, prop_len));
+                            run_repeated_guided_queries(
+                                @arena,
+                                @premises[..],
+                                @empty[..],
+                                x_le_5,
+                                x_le_10,
+                                |db|::as_mut_slice::<|guided|::Assignment>(@mutable model_buf),
+                                |db|::as_mut_slice::<|guided|::Clause>(@mutable clause_buf),
+                                read_base,
+                                12u64
+                            );
+                            |db|::release::<|guided|::Clause>(move clause_buf);
+                            |db|::release::<|guided|::Assignment>(move model_buf);
+                            |symbolic|::symbolic_arena_release(move arena);
+                        }
+                    }
+            };
         }
     };
 }
