@@ -1,0 +1,2432 @@
+// Stage 06 mathematical signature carrier prefixes, failure classification,
+// site resolution, and law judgment verdict partitioning.
+//
+// 1:1 Omega port of:
+// - source-rust/.../06_lowered-program-to-checked-program/src/proofs/laws/judgment.rs
+// - source-rust/.../06_lowered-program-to-checked-program/src/proofs/laws/laws.rs
+
+use arena.omg;
+
+public const SEARCH_STEPS: u64 = 65536u64;
+public const SEARCH_COMPUTING: u64 = 1048576u64;
+
+public const CAUSE_NO_DERIVATION: u8 = 0u8;
+public const CAUSE_BUDGET_EXHAUSTED: u8 = 1u8;
+public const CAUSE_INDEX_EXPANSION_EXHAUSTED: u8 = 2u8;
+public const CAUSE_KERNEL_REFUSED: u8 = 3u8;
+
+public const BUDGET_NONE: u8 = 0u8;
+public const BUDGET_SEARCH_STEPS: u8 = 1u8;
+public const BUDGET_KERNEL_STEPS: u8 = 2u8;
+public const BUDGET_INDEX_EXPANSION: u8 = 3u8;
+
+public const SEARCH_ERR_NO_PROOF: u8 = 0u8;
+public const SEARCH_ERR_BUDGET: u8 = 1u8;
+public const SEARCH_ERR_KERNEL: u8 = 2u8;
+
+public const UNCITED_SEARCH: u8 = 0u8;
+public const UNCITED_PREMISE: u8 = 1u8;
+public const UNCITED_DESCENT: u8 = 2u8;
+
+public const REFUSAL_UNPROVED_LAW: u8 = 0u8;
+public const REFUSAL_INCOMPLETE_LAW_PROOF: u8 = 1u8;
+
+public const ENTRY_OTHER: u8 = 0u8;
+public const ENTRY_DATA: u8 = 1u8;
+public const ENTRY_RECORD: u8 = 2u8;
+public const ENTRY_QUOTIENT: u8 = 3u8;
+public const ENTRY_FUNCTION: u8 = 5u8;
+public const ENTRY_ASSUMPTION: u8 = 6u8;
+public const ENTRY_SCHEME: u8 = 7u8;
+
+public const DECL_OTHER: u8 = 0u8;
+public const DECL_INDUCTIVE: u8 = 1u8;
+public const DECL_CONSTRUCTOR: u8 = 2u8;
+public const DECL_RECURSOR: u8 = 3u8;
+
+public const LAW_PROOF_DIRECT: u8 = 0u8;
+public const LAW_PROOF_CASES: u8 = 1u8;
+public const LAW_PROOF_APPLIED_CASES: u8 = 2u8;
+public const LAW_PROOF_FAMILY: u8 = 3u8;
+public const LAW_PROOF_INTEGERS: u8 = 4u8;
+public const LAW_PROOF_ASSUMED: u8 = 5u8;
+public const LAW_PROOF_QUOTIENT_INDUCTION: u8 = 9u8;
+
+// QuotientScheme contiguous declaration count (`mathematical_kernel::QuotientScheme::COUNT`).
+public const QUOTIENT_SCHEME_COUNT: u64 = 16u64;
+
+// Quotient scheme assumption member tags (`QuotientSchemeAssumption`).
+public const QUOTIENT_ASSUMP_NONE: u8 = 0u8;
+public const QUOTIENT_ASSUMP_QUOTIENT: u8 = 1u8;
+public const QUOTIENT_ASSUMP_PROJECT: u8 = 2u8;
+public const QUOTIENT_ASSUMP_SET: u8 = 3u8;
+public const QUOTIENT_ASSUMP_SOUND: u8 = 4u8;
+public const QUOTIENT_ASSUMP_EFFECTIVE: u8 = 5u8;
+public const QUOTIENT_ASSUMP_ELIM: u8 = 6u8;
+public const QUOTIENT_ASSUMP_BETA: u8 = 7u8;
+
+// Exported assumption identity kinds (`AssumptionIdentity`).
+public const EXPORT_ASSUMP_DECLARED: u8 = 1u8;
+public const EXPORT_ASSUMP_QUOTIENT_SCHEME: u8 = 2u8;
+
+// Named mathematical export status codes (`judgment.rs::build_named_exports`).
+public const EXPORT_STATUS_OK: u8 = 0u8;
+public const EXPORT_STATUS_OUT_OF_RANGE: u8 = 1u8;
+public const EXPORT_STATUS_NO_BODY: u8 = 2u8;
+public const EXPORT_STATUS_ENTRY_MISMATCH: u8 = 3u8;
+public const EXPORT_STATUS_BAD_INDUCTIVE: u8 = 4u8;
+public const EXPORT_STATUS_BAD_QUOTIENT_SCHEME: u8 = 5u8;
+public const EXPORT_STATUS_BAD_TERM: u8 = 6u8;
+public const EXPORT_STATUS_UNATTRIBUTED_ASSUMPTION: u8 = 7u8;
+public const EXPORT_STATUS_DUPLICATE_ROOT: u8 = 8u8;
+public const EXPORT_STATUS_CAPACITY_EXHAUSTED: u8 = 9u8;
+
+public const OUTCOME_PROVED: u8 = 0u8;
+public const OUTCOME_FAILED: u8 = 1u8;
+
+public const NO_SPAN: u64 = 18446744073709551615u64;
+public const NO_CASE: u64 = 18446744073709551615u64;
+public const NO_THEOREM: u64 = 18446744073709551615u64;
+
+public data SignatureEntrySpec [copy] {
+    entry_kind: u8;
+    type_identity_id: u64;
+}
+
+public data DeclarationSpec [copy] {
+    decl_kind: u8;
+    num_mutual: u64;
+    mutual_index: u64;
+    num_constructors: u64;
+    is_pi: bool8;
+}
+
+public data DataCarrierPrefix [copy] {
+    entry_position: u64;
+    type_identity_id: u64;
+    prefix_end: u64;
+}
+
+public data CarrierPrefixResult [copy] {
+    ok: bool8;
+    count: u64;
+}
+
+public data LawFailure [copy] {
+    has_case: bool8;
+    case_index: u64;
+    cause: u8;
+    has_call: bool8;
+    call_span: u64;
+}
+
+public data LawCaseSite [copy] {
+    has_source: bool8;
+    source_span: u64;
+}
+
+public data LawOutcomeInput [copy] {
+    statement_row: u64;
+    proof_kind: u8;
+    has_source: bool8;
+    source_span: u64;
+    case_site_start: u64;
+    case_site_len: u64;
+    outcome: u8;
+    has_theorem: bool8;
+    theorem_symbol: u64;
+    failure: LawFailure;
+}
+
+public data UnprovedLawRecord [copy] {
+    statement_row: u64;
+    has_site: bool8;
+    site_span: u64;
+    cause: u8;
+    refusal_kind: u8;
+    is_descent_refusal: bool8;
+}
+
+public data LawVerdictSummary [copy] {
+    ok: bool8;
+    proved_count: u64;
+    theorem_count: u64;
+    unproved_count: u64;
+}
+
+public machine cause_is_incomplete(
+    cause: u8
+) -> bool8 {
+    transition cause == CAUSE_BUDGET_EXHAUSTED {
+        true -> true,
+        false -> cause == CAUSE_INDEX_EXPANSION_EXHAUSTED
+    }
+}
+
+public machine refusal_kind_for_cause(
+    cause: u8
+) -> u8 {
+    let outcome: u8 = match cause_is_incomplete(cause) {
+        true -> REFUSAL_INCOMPLETE_LAW_PROOF,
+        false -> REFUSAL_UNPROVED_LAW
+    };
+    outcome
+}
+
+public machine budget_limit_to_cause(
+    budget_kind: u8
+) -> u8 {
+    transition budget_kind == BUDGET_INDEX_EXPANSION {
+        true -> CAUSE_INDEX_EXPANSION_EXHAUSTED,
+        false -> CAUSE_BUDGET_EXHAUSTED
+    }
+}
+
+public machine failure_from_search_error(
+    has_case: bool8,
+    case_index: u64,
+    err_kind: u8,
+    budget_kind: u8
+) -> LawFailure {
+    let cause: u8 = match err_kind == SEARCH_ERR_BUDGET {
+        true -> budget_limit_to_cause(budget_kind),
+        false ->
+            match err_kind == SEARCH_ERR_NO_PROOF {
+                true -> CAUSE_NO_DERIVATION,
+                false -> CAUSE_KERNEL_REFUSED
+            }
+    };
+    LawFailure {
+        has_case: has_case,
+        case_index: case_index,
+        cause: cause,
+        has_call: false,
+        call_span: NO_SPAN
+    }
+}
+
+public machine uncited_to_failure(
+    uncited_kind: u8,
+    has_case: bool8,
+    case_index: u64,
+    search_err_kind: u8,
+    budget_kind: u8,
+    descent_call_span: u64,
+    descent_has_budget: bool8
+) -> LawFailure {
+    let outcome: LawFailure = match uncited_kind == UNCITED_SEARCH {
+        true -> failure_from_search_error(has_case, case_index, search_err_kind, budget_kind),
+        false ->
+            match uncited_kind == UNCITED_PREMISE {
+                true -> LawFailure {
+                        has_case: has_case,
+                        case_index: case_index,
+                        cause: CAUSE_NO_DERIVATION,
+                        has_call: false,
+                        call_span: NO_SPAN
+                    },
+                false ->
+                    LawFailure {
+                        has_case: has_case,
+                        case_index: case_index,
+                        cause: match descent_has_budget {
+                            true -> budget_limit_to_cause(budget_kind),
+                            false -> CAUSE_NO_DERIVATION
+                        },
+                        has_call: true,
+                        call_span: descent_call_span
+                    }
+            }
+    };
+    outcome
+}
+
+public machine entry_is_carrier(
+    entry_kind: u8
+) -> bool8 {
+    let outcome: bool8 = match entry_kind == ENTRY_DATA {
+        true -> true,
+        false ->
+            match entry_kind == ENTRY_RECORD {
+                true -> true,
+                false -> entry_kind == ENTRY_QUOTIENT
+            }
+    };
+    outcome
+}
+
+public machine signature_step_budget(
+    decl_count: u64,
+    default_steps: u64
+) -> u64 {
+    default_steps *| (decl_count +| 1u64)
+}
+
+data CarrierPrefixEnd {
+    ok: bool8;
+    prefix_end: u64;
+}
+
+machine compute_carrier_prefix_end(
+    decl: DeclarationSpec,
+    position: u64,
+    decl_count: u64
+) -> CarrierPrefixEnd
+    requires position < decl_count
+    requires decl_count <= 4611686018427387903u64
+{
+    let outcome: CarrierPrefixEnd = match decl.decl_kind == DECL_INDUCTIVE {
+        false -> CarrierPrefixEnd { ok: true, prefix_end: position + 1u64 },
+        true ->
+            match decl.mutual_index <= position && decl.num_mutual <= decl_count && decl.num_constructors <= decl_count {
+                false -> CarrierPrefixEnd { ok: false, prefix_end: 0u64 },
+                true -> {
+                    let base: u64 = position - decl.mutual_index;
+                    let span: u64 = 2u64 * decl.num_mutual + decl.num_constructors;
+                    match base <= decl_count && span <= decl_count - base {
+                        false -> CarrierPrefixEnd { ok: false, prefix_end: 0u64 },
+                        true -> CarrierPrefixEnd { ok: true, prefix_end: base + span }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+// Computes the exact declaration prefix `[0..prefix_end)` for every data,
+// record, and quotient entry in signature order (mirrors `judgment.rs::carriers`).
+machine compute_carrier_prefixes_step(
+    entries: @[SignatureEntrySpec],
+    decls: @[DeclarationSpec],
+    position: u64,
+    out: @mutable [DataCarrierPrefix],
+    out_len: u64
+) -> CarrierPrefixResult
+    requires position <= entries.length
+    requires out_len <= out.length
+    requires decls.length <= 4611686018427387903u64
+    terminates by entries.length - position
+{
+    let outcome: CarrierPrefixResult = match position < entries.length {
+        false -> CarrierPrefixResult { ok: true, count: out_len },
+        true -> {
+            let entry: SignatureEntrySpec = entries[position];
+            match entry_is_carrier(entry.entry_kind) {
+                false -> compute_carrier_prefixes_step(entries, decls, position + 1u64, out, out_len),
+                true ->
+                    match out_len < out.length && position < decls.length {
+                        false -> CarrierPrefixResult { ok: false, count: out_len },
+                        true -> {
+                            let resolved: CarrierPrefixEnd = compute_carrier_prefix_end(decls[position], position, decls.length);
+                            match resolved.ok {
+                                false -> CarrierPrefixResult { ok: false, count: out_len },
+                                true -> {
+                                    out[out_len] = DataCarrierPrefix {
+                                        entry_position: position,
+                                        type_identity_id: entry.type_identity_id,
+                                        prefix_end: resolved.prefix_end
+                                    };
+                                    compute_carrier_prefixes_step(entries, decls, position + 1u64, out, out_len + 1u64)
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine compute_carrier_prefixes(
+    entries: @[SignatureEntrySpec],
+    decls: @[DeclarationSpec],
+    out: @mutable [DataCarrierPrefix]
+) -> CarrierPrefixResult
+    requires decls.length <= 4611686018427387903u64
+{
+    compute_carrier_prefixes_step(entries, decls, 0u64, out, 0u64)
+}
+
+public machine law_has_case_scripts(
+    proof_kind: u8
+) -> bool8 {
+    let outcome: bool8 = match proof_kind == LAW_PROOF_CASES {
+        true -> true,
+        false ->
+            match proof_kind == LAW_PROOF_APPLIED_CASES {
+                true -> true,
+                false -> proof_kind == LAW_PROOF_FAMILY
+            }
+    };
+    outcome
+}
+
+// Resolves diagnostic site for a failed law following `laws.rs` precedence:
+// 1. recursive descent call span (`failure.has_call`)
+// 2. failing case arm span (for Cases, AppliedCases, Family)
+// 3. law source span fallback
+public machine resolve_failure_site(
+    law: LawOutcomeInput,
+    case_sites: @[LawCaseSite]
+) -> LawCaseSite {
+    let outcome: LawCaseSite = match law.failure.has_call {
+        true -> LawCaseSite { has_source: true, source_span: law.failure.call_span },
+        false ->
+            match law.failure.has_case && law_has_case_scripts(law.proof_kind) {
+                true ->
+                    match law.failure.case_index < law.case_site_len && law.case_site_start <= case_sites.length && law.failure.case_index < case_sites.length - law.case_site_start {
+                        true -> {
+                            let site: LawCaseSite = case_sites[law.case_site_start + law.failure.case_index];
+                            match site.has_source {
+                                true -> site,
+                                false -> LawCaseSite { has_source: law.has_source, source_span: law.source_span }
+                            }
+                        },
+                        false -> LawCaseSite { has_source: law.has_source, source_span: law.source_span }
+                    },
+                false -> LawCaseSite { has_source: law.has_source, source_span: law.source_span }
+            }
+    };
+    outcome
+}
+
+// Partitions checked law outcomes into proved laws, retained indexed-data
+// theorems (kept even when another law fails), and unproved refusal records.
+machine partition_law_judgments_step(
+    laws: @[LawOutcomeInput],
+    case_sites: @[LawCaseSite],
+    position: u64,
+    theorems_out: @mutable [u64],
+    theorem_len: u64,
+    unproved_out: @mutable [UnprovedLawRecord],
+    unproved_len: u64,
+    proved_count: u64,
+    any_failed: bool8
+) -> LawVerdictSummary
+    requires position <= laws.length
+    requires theorem_len <= theorems_out.length
+    requires unproved_len <= unproved_out.length
+    requires proved_count <= laws.length
+    terminates by laws.length - position
+{
+    let selected_outcome: LawVerdictSummary = match position < laws.length {
+        false -> LawVerdictSummary {
+                ok: !any_failed,
+                proved_count: proved_count,
+                theorem_count: theorem_len,
+                unproved_count: unproved_len
+            },
+        true -> {
+            let law: LawOutcomeInput = laws[position];
+            match law.proof_kind == LAW_PROOF_ASSUMED {
+                true ->
+                    partition_law_judgments_step(
+                        laws,
+                        case_sites,
+                        position + 1u64,
+                        theorems_out,
+                        theorem_len,
+                        unproved_out,
+                        unproved_len,
+                        proved_count,
+                        any_failed
+                    ),
+                false ->
+                    match law.outcome == OUTCOME_PROVED {
+                        true -> {
+                            let next_proved: u64 = match proved_count < laws.length {
+                                true -> proved_count + 1u64,
+                                false -> proved_count
+                            };
+                            match law.has_theorem && theorem_len < theorems_out.length {
+                                true -> {
+                                    theorems_out[theorem_len] = law.theorem_symbol;
+                                    partition_law_judgments_step(
+                                        laws,
+                                        case_sites,
+                                        position + 1u64,
+                                        theorems_out,
+                                        theorem_len + 1u64,
+                                        unproved_out,
+                                        unproved_len,
+                                        next_proved,
+                                        any_failed
+                                    )
+                                },
+                                false ->
+                                    partition_law_judgments_step(
+                                        laws,
+                                        case_sites,
+                                        position + 1u64,
+                                        theorems_out,
+                                        theorem_len,
+                                        unproved_out,
+                                        unproved_len,
+                                        next_proved,
+                                        any_failed
+                                    )
+                            }
+                        },
+                        false -> {
+                            let resolved: LawCaseSite = resolve_failure_site(law, case_sites);
+                            match unproved_len < unproved_out.length {
+                                true -> {
+                                    unproved_out[unproved_len] = UnprovedLawRecord {
+                                        statement_row: law.statement_row,
+                                        has_site: resolved.has_source,
+                                        site_span: resolved.source_span,
+                                        cause: law.failure.cause,
+                                        refusal_kind: refusal_kind_for_cause(law.failure.cause),
+                                        is_descent_refusal: law.failure.has_call
+                                    };
+                                    partition_law_judgments_step(
+                                        laws,
+                                        case_sites,
+                                        position + 1u64,
+                                        theorems_out,
+                                        theorem_len,
+                                        unproved_out,
+                                        unproved_len + 1u64,
+                                        proved_count,
+                                        true
+                                    )
+                                },
+                                false ->
+                                    partition_law_judgments_step(
+                                        laws,
+                                        case_sites,
+                                        position + 1u64,
+                                        theorems_out,
+                                        theorem_len,
+                                        unproved_out,
+                                        unproved_len,
+                                        proved_count,
+                                        true
+                                    )
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    selected_outcome
+}
+
+public machine partition_law_judgments(
+    laws: @[LawOutcomeInput],
+    case_sites: @[LawCaseSite],
+    theorems_out: @mutable [u64],
+    unproved_out: @mutable [UnprovedLawRecord]
+) -> LawVerdictSummary {
+    partition_law_judgments_step(laws, case_sites, 0u64, theorems_out, 0u64, unproved_out, 0u64, 0u64, false)
+}
+
+// ============================================================================
+// Dynamic QuotientScheme & Named Mathematical Exports Compaction
+// (1:1 port of `judgment.rs:292-858` & `laws.rs:98-177`, `#30768`, `#30807`, `#30858`).
+// ============================================================================
+
+public data QuotientSchemeSpec [copy] {
+    is_set: u64;
+    quotient: u64;
+    project: u64;
+    set: u64;
+    sound: u64;
+    effective: u64;
+    elim: u64;
+    beta: u64;
+    ind_prop: u64;
+    lift: u64;
+    lift_beta: u64;
+    box_prop: u64;
+    prop_is_set: u64;
+    transport: u64;
+    id_sym: u64;
+    id_trans: u64;
+    valid: bool8;
+}
+
+public data ExportDeclRow [copy] {
+    ty_handle: u64;
+    body_handle: u64;
+    inductive_owner: u64;
+    num_mutual: u64;
+    mutual_index: u64;
+    num_constructors: u64;
+    symbol_id: u64;
+    decl_kind: u8;
+    entry_kind: u8;
+    has_body: bool8;
+    is_assumption: bool8;
+}
+
+public data SelectedExportSpec [copy] {
+    declaration_index: u64;
+    symbol_id: u64;
+    package_identity: u64;
+    module_path_hash: u64;
+    canonical_name_hash: u64;
+    source_content_digest: u64;
+}
+
+public data AssumptionIdentityRow [copy] {
+    old_declaration_index: u64;
+    identity_digest: u64;
+}
+
+public data ExportedAssumptionRow [copy] {
+    new_declaration_index: u64;
+    identity_kind: u8;
+    quotient_member: u8;
+    identity_digest: u64;
+}
+
+public data ExportedRootRow [copy] {
+    package_identity: u64;
+    module_path_hash: u64;
+    canonical_name_hash: u64;
+    source_content_digest: u64;
+    new_declaration_index: u64;
+    assumption_start: u64;
+    assumption_count: u64;
+}
+
+public data InductiveBlockRangeResult [copy] {
+    ok: bool8;
+    has_range: bool8;
+    start: u64;
+    end: u64;
+}
+
+public data NamedExportsBuildResult [copy] {
+    ok: bool8;
+    has_exports: bool8;
+    status: u8;
+    compacted_node_count: u64;
+    compacted_decl_count: u64;
+    assumption_count: u64;
+    root_count: u64;
+    root_assumption_entry_count: u64;
+    relocated_quotient_base: u64;
+    has_relocated_quotient_scheme: bool8;
+}
+
+public machine quotient_scheme_at(
+    base_slot: u64
+) -> QuotientSchemeSpec {
+    let limit: u64 = 18446744073709551615u64 - QUOTIENT_SCHEME_COUNT;
+    let outcome: QuotientSchemeSpec = match base_slot <= limit {
+        false -> QuotientSchemeSpec { valid: false, .. },
+        true ->
+            QuotientSchemeSpec {
+                is_set: base_slot,
+                quotient: base_slot + 1u64,
+                project: base_slot + 2u64,
+                set: base_slot + 3u64,
+                sound: base_slot + 4u64,
+                effective: base_slot + 5u64,
+                elim: base_slot + 6u64,
+                beta: base_slot + 7u64,
+                ind_prop: base_slot + 8u64,
+                lift: base_slot + 9u64,
+                lift_beta: base_slot + 10u64,
+                box_prop: base_slot + 11u64,
+                prop_is_set: base_slot + 12u64,
+                transport: base_slot + 13u64,
+                id_sym: base_slot + 14u64,
+                id_trans: base_slot + 15u64,
+                valid: true
+            }
+    };
+    outcome
+}
+
+public machine quotient_scheme_contains(
+    scheme: QuotientSchemeSpec,
+    declaration_slot: u64
+) -> bool8 {
+    let limit: u64 = 18446744073709551615u64 - QUOTIENT_SCHEME_COUNT;
+    let outcome: bool8 = match scheme.valid && scheme.is_set <= limit {
+        false -> false,
+        true -> declaration_slot >= scheme.is_set && declaration_slot < scheme.is_set + QUOTIENT_SCHEME_COUNT
+    };
+    outcome
+}
+
+// Fail-closed quotient scheme handle integrity check (`laws.rs:98`, `#30807`):
+// validates contiguous `QUOTIENT_SCHEME_COUNT` range, exact handle offsets,
+// ordinary declaration kinds, and axiom/definition split across all 16 slots.
+machine verify_quotient_scheme_slots_step(
+    declarations: @[ExportDeclRow],
+    base_slot: u64,
+    offset: u64
+) -> bool8
+    requires offset <= QUOTIENT_SCHEME_COUNT
+    requires base_slot <= declarations.length
+    requires QUOTIENT_SCHEME_COUNT <= declarations.length - base_slot
+    terminates by QUOTIENT_SCHEME_COUNT - offset
+{
+    let outcome: bool8 = match offset < QUOTIENT_SCHEME_COUNT {
+        false -> true,
+        true -> {
+            let row: ExportDeclRow = declarations[base_slot + offset];
+            let expected_assumption: bool8 = offset >= 1u64 && offset <= 7u64;
+            let expected_body: bool8 = !expected_assumption;
+            let slot_ok: bool8 = row.decl_kind == DECL_OTHER && row.entry_kind == ENTRY_SCHEME && row.is_assumption == expected_assumption && row.has_body == expected_body;
+            match slot_ok {
+                false -> false,
+                true -> verify_quotient_scheme_slots_step(declarations, base_slot, offset + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+public machine verify_quotient_scheme(
+    scheme: QuotientSchemeSpec,
+    declarations: @[ExportDeclRow]
+) -> bool8 {
+    let limit: u64 = 18446744073709551615u64 - QUOTIENT_SCHEME_COUNT;
+    let handles_match: bool8 = match scheme.valid && scheme.is_set <= limit {
+        false -> false,
+        true -> {
+            let canonical: QuotientSchemeSpec = quotient_scheme_at(scheme.is_set);
+            scheme.quotient == canonical.quotient && scheme.project == canonical.project && scheme.set == canonical.set && scheme.sound == canonical.sound
+                && scheme.effective == canonical.effective && scheme.elim == canonical.elim && scheme.beta == canonical.beta && scheme.ind_prop == canonical.ind_prop
+                && scheme.lift == canonical.lift && scheme.lift_beta == canonical.lift_beta && scheme.box_prop == canonical.box_prop && scheme.prop_is_set == canonical.prop_is_set
+                && scheme.transport == canonical.transport && scheme.id_sym == canonical.id_sym && scheme.id_trans == canonical.id_trans
+        }
+    };
+    let outcome: bool8 = match handles_match && scheme.is_set <= declarations.length && QUOTIENT_SCHEME_COUNT <= declarations.length - scheme.is_set {
+        false -> false,
+        true -> verify_quotient_scheme_slots_step(declarations, scheme.is_set, 0u64)
+    };
+    outcome
+}
+
+// Mirrors `judgment.rs::quotient_scheme_assumption` (lines 305-327).
+public machine quotient_scheme_assumption(
+    has_quotients: bool8,
+    scheme: QuotientSchemeSpec,
+    declaration_index: u64
+) -> u8 {
+    let outcome: u8 = match has_quotients && scheme.valid {
+        false -> QUOTIENT_ASSUMP_NONE,
+        true ->
+            match {
+                declaration_index == scheme.quotient -> QUOTIENT_ASSUMP_QUOTIENT,
+                declaration_index == scheme.project -> QUOTIENT_ASSUMP_PROJECT,
+                declaration_index == scheme.set -> QUOTIENT_ASSUMP_SET,
+                declaration_index == scheme.sound -> QUOTIENT_ASSUMP_SOUND,
+                declaration_index == scheme.effective -> QUOTIENT_ASSUMP_EFFECTIVE,
+                declaration_index == scheme.elim -> QUOTIENT_ASSUMP_ELIM,
+                declaration_index == scheme.beta -> QUOTIENT_ASSUMP_BETA,
+                true -> QUOTIENT_ASSUMP_NONE
+            }
+    };
+    outcome
+}
+
+// Mirrors `judgment.rs::inductive_block_range` (lines 329-371).
+public machine inductive_block_range(
+    declarations: @[ExportDeclRow],
+    declaration_index: u64
+) -> InductiveBlockRangeResult {
+    let fail: InductiveBlockRangeResult = InductiveBlockRangeResult { ok: false, has_range: false, start: 0u64, end: 0u64 };
+    let none: InductiveBlockRangeResult = InductiveBlockRangeResult { ok: true, has_range: false, start: 0u64, end: 0u64 };
+    let outcome: InductiveBlockRangeResult = match declaration_index < declarations.length {
+        false -> fail,
+        true -> {
+            let row: ExportDeclRow = declarations[declaration_index];
+            match {
+                row.decl_kind == DECL_OTHER -> none,
+                row.decl_kind == DECL_INDUCTIVE -> compute_inductive_block_bounds(declarations, declaration_index, declaration_index),
+                row.decl_kind == DECL_CONSTRUCTOR -> compute_inductive_block_bounds(declarations, declaration_index, row.inductive_owner),
+                row.decl_kind == DECL_RECURSOR -> compute_inductive_block_bounds(declarations, declaration_index, row.inductive_owner),
+                true -> fail
+            }
+        }
+    };
+    outcome
+}
+
+machine compute_inductive_block_bounds(
+    declarations: @[ExportDeclRow],
+    declaration_index: u64,
+    inductive_index: u64
+) -> InductiveBlockRangeResult {
+    let fail: InductiveBlockRangeResult = InductiveBlockRangeResult { ok: false, has_range: false, start: 0u64, end: 0u64 };
+    let outcome: InductiveBlockRangeResult = match inductive_index < declarations.length {
+        false -> fail,
+        true -> {
+            let ind_row: ExportDeclRow = declarations[inductive_index];
+            match ind_row.decl_kind == DECL_INDUCTIVE && ind_row.num_mutual > 0u64 && ind_row.mutual_index < ind_row.num_mutual && ind_row.mutual_index <= inductive_index
+                    && ind_row.num_mutual <= 4611686018427387903u64 {
+                false -> fail,
+                true -> {
+                    let base: u64 = inductive_index - ind_row.mutual_index;
+                    let doubled: u64 = ind_row.num_mutual * 2u64;
+                    let max_rem: u64 = 18446744073709551615u64 - doubled;
+                    match ind_row.num_constructors <= max_rem {
+                        false -> fail,
+                        true -> {
+                            let block_length: u64 = doubled + ind_row.num_constructors;
+                            match block_length <= declarations.length - base {
+                                false -> fail,
+                                true -> {
+                                    let end_pos: u64 = base + block_length;
+                                    match declaration_index >= base && declaration_index < end_pos {
+                                        false -> fail,
+                                        true -> InductiveBlockRangeResult { ok: true, has_range: true, start: base, end: end_pos }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+data ExportDfsResult [copy] {
+    ok: bool8;
+    status: u8;
+    decl_sp: u64;
+}
+
+machine mark_decl_range_included_step(
+    start: u64,
+    end_pos: u64,
+    included: @mutable [bool8],
+    decl_stack: @mutable [u64],
+    decl_sp: u64
+) -> ExportDfsResult
+    requires start <= end_pos
+    requires end_pos <= included.length
+    requires decl_sp <= decl_stack.length
+    terminates by end_pos - start
+{
+    let outcome: ExportDfsResult = match start < end_pos {
+        false -> ExportDfsResult { ok: true, status: EXPORT_STATUS_OK, decl_sp: decl_sp },
+        true ->
+            match included[start] {
+                true -> mark_decl_range_included_step(start + 1u64, end_pos, included, decl_stack, decl_sp),
+                false ->
+                    match decl_sp < decl_stack.length {
+                        false -> ExportDfsResult {
+                                ok: false,
+                                status: EXPORT_STATUS_CAPACITY_EXHAUSTED,
+                                decl_sp: decl_sp
+                            },
+                        true -> {
+                            included[start] = true;
+                            decl_stack[decl_sp] = start;
+                            mark_decl_range_included_step(start + 1u64, end_pos, included, decl_stack, decl_sp + 1u64)
+                        }
+                    }
+            }
+    };
+    outcome
+}
+
+machine push_term_if_valid(
+    term_handle: u64,
+    source_node_count: u64,
+    term_stack: @mutable [u64],
+    term_sp: u64
+) -> ExportDfsResult {
+    let outcome: ExportDfsResult = match term_handle < source_node_count {
+        false -> ExportDfsResult { ok: false, status: EXPORT_STATUS_BAD_TERM, decl_sp: term_sp },
+        true ->
+            match term_sp < term_stack.length {
+                false -> ExportDfsResult {
+                        ok: false,
+                        status: EXPORT_STATUS_CAPACITY_EXHAUSTED,
+                        decl_sp: term_sp
+                    },
+                true -> {
+                    term_stack[term_sp] = term_handle;
+                    ExportDfsResult { ok: true, status: EXPORT_STATUS_OK, decl_sp: term_sp + 1u64 }
+                }
+            }
+    };
+    outcome
+}
+
+machine walk_export_term_stack_step(
+    source_nodes: @[|arena|::LawTermNode],
+    source_node_count: u64,
+    decl_count: u64,
+    seen_terms: @mutable [bool8],
+    term_stack: @mutable [u64],
+    term_sp: u64,
+    included: @mutable [bool8],
+    decl_stack: @mutable [u64],
+    decl_sp: u64,
+    steps_remaining: u64
+) -> ExportDfsResult
+    requires source_node_count <= source_nodes.length
+    requires source_node_count <= seen_terms.length
+    requires decl_count <= included.length
+    requires term_sp <= term_stack.length
+    requires decl_sp <= decl_stack.length
+    terminates by steps_remaining
+{
+    let outcome: ExportDfsResult = match term_sp == 0u64 {
+        true -> ExportDfsResult { ok: true, status: EXPORT_STATUS_OK, decl_sp: decl_sp },
+        false ->
+            match steps_remaining == 0u64 {
+                true -> ExportDfsResult {
+                        ok: false,
+                        status: EXPORT_STATUS_CAPACITY_EXHAUSTED,
+                        decl_sp: decl_sp
+                    },
+                false -> {
+                    let next_term_sp: u64 = term_sp - 1u64;
+                    let handle: u64 = term_stack[next_term_sp];
+                    match handle < source_node_count {
+                        false -> ExportDfsResult { ok: false, status: EXPORT_STATUS_BAD_TERM, decl_sp: decl_sp },
+                        true ->
+                            match seen_terms[handle] {
+                                true ->
+                                    walk_export_term_stack_step(
+                                        source_nodes,
+                                        source_node_count,
+                                        decl_count,
+                                        seen_terms,
+                                        term_stack,
+                                        next_term_sp,
+                                        included,
+                                        decl_stack,
+                                        decl_sp,
+                                        steps_remaining - 1u64
+                                    ),
+                                false -> {
+                                    seen_terms[handle] = true;
+                                    let node: |arena|::LawTermNode = source_nodes[handle];
+                                    match {
+                                        node.kind == |arena|::TERM_DUMMY -> ExportDfsResult { ok: false, status: EXPORT_STATUS_BAD_TERM, decl_sp: decl_sp },
+                                        node.kind == |arena|::TERM_CONST ->
+                                            match node.left < decl_count {
+                                                false -> ExportDfsResult {
+                                                        ok: false,
+                                                        status: EXPORT_STATUS_OUT_OF_RANGE,
+                                                        decl_sp: decl_sp
+                                                    },
+                                                true ->
+                                                    match included[node.left] {
+                                                        true ->
+                                                            walk_export_term_stack_step(
+                                                                source_nodes,
+                                                                source_node_count,
+                                                                decl_count,
+                                                                seen_terms,
+                                                                term_stack,
+                                                                next_term_sp,
+                                                                included,
+                                                                decl_stack,
+                                                                decl_sp,
+                                                                steps_remaining - 1u64
+                                                            ),
+                                                        false ->
+                                                            match decl_sp < decl_stack.length {
+                                                                false ->
+                                                                    ExportDfsResult {
+                                                                        ok: false,
+                                                                        status: EXPORT_STATUS_CAPACITY_EXHAUSTED,
+                                                                        decl_sp: decl_sp
+                                                                    },
+                                                                true -> {
+                                                                    included[node.left] = true;
+                                                                    decl_stack[decl_sp] = node.left;
+                                                                    walk_export_term_stack_step(
+                                                                        source_nodes,
+                                                                        source_node_count,
+                                                                        decl_count,
+                                                                        seen_terms,
+                                                                        term_stack,
+                                                                        next_term_sp,
+                                                                        included,
+                                                                        decl_stack,
+                                                                        decl_sp + 1u64,
+                                                                        steps_remaining - 1u64
+                                                                    )
+                                                                }
+                                                            }
+                                                    }
+                                            },
+                                        true -> {
+                                            let arity: u8 = |arena|::node_child_arity(node.kind);
+                                            match arity {
+                                                0u8 ->
+                                                    walk_export_term_stack_step(
+                                                        source_nodes,
+                                                        source_node_count,
+                                                        decl_count,
+                                                        seen_terms,
+                                                        term_stack,
+                                                        next_term_sp,
+                                                        included,
+                                                        decl_stack,
+                                                        decl_sp,
+                                                        steps_remaining - 1u64
+                                                    ),
+                                                1u8 -> {
+                                                    let p1: ExportDfsResult = push_term_if_valid(node.left, source_node_count, term_stack, next_term_sp);
+                                                    match p1.ok && p1.decl_sp <= term_stack.length {
+                                                        false -> ExportDfsResult { ok: false, status: p1.status, decl_sp: decl_sp },
+                                                        true ->
+                                                            walk_export_term_stack_step(
+                                                                source_nodes,
+                                                                source_node_count,
+                                                                decl_count,
+                                                                seen_terms,
+                                                                term_stack,
+                                                                p1.decl_sp,
+                                                                included,
+                                                                decl_stack,
+                                                                decl_sp,
+                                                                steps_remaining - 1u64
+                                                            )
+                                                    }
+                                                },
+                                                2u8 -> {
+                                                    let p1: ExportDfsResult = push_term_if_valid(node.left, source_node_count, term_stack, next_term_sp);
+                                                    match p1.ok && p1.decl_sp <= term_stack.length {
+                                                        false -> ExportDfsResult { ok: false, status: p1.status, decl_sp: decl_sp },
+                                                        true -> {
+                                                            let p2: ExportDfsResult = push_term_if_valid(node.right, source_node_count, term_stack, p1.decl_sp);
+                                                            match p2.ok && p2.decl_sp <= term_stack.length {
+                                                                false -> ExportDfsResult { ok: false, status: p2.status, decl_sp: decl_sp },
+                                                                true ->
+                                                                    walk_export_term_stack_step(
+                                                                        source_nodes,
+                                                                        source_node_count,
+                                                                        decl_count,
+                                                                        seen_terms,
+                                                                        term_stack,
+                                                                        p2.decl_sp,
+                                                                        included,
+                                                                        decl_stack,
+                                                                        decl_sp,
+                                                                        steps_remaining - 1u64
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                3u8 -> {
+                                                    let p1: ExportDfsResult = push_term_if_valid(node.aux, source_node_count, term_stack, next_term_sp);
+                                                    match p1.ok && p1.decl_sp <= term_stack.length {
+                                                        false -> ExportDfsResult { ok: false, status: p1.status, decl_sp: decl_sp },
+                                                        true -> {
+                                                            let p2: ExportDfsResult = push_term_if_valid(node.left, source_node_count, term_stack, p1.decl_sp);
+                                                            match p2.ok && p2.decl_sp <= term_stack.length {
+                                                                false -> ExportDfsResult { ok: false, status: p2.status, decl_sp: decl_sp },
+                                                                true -> {
+                                                                    let p3: ExportDfsResult = push_term_if_valid(
+                                                                        node.right,
+                                                                        source_node_count,
+                                                                        term_stack,
+                                                                        p2.decl_sp
+                                                                    );
+                                                                    match p3.ok && p3.decl_sp <= term_stack.length {
+                                                                        false -> ExportDfsResult { ok: false, status: p3.status, decl_sp: decl_sp },
+                                                                        true ->
+                                                                            walk_export_term_stack_step(
+                                                                                source_nodes,
+                                                                                source_node_count,
+                                                                                decl_count,
+                                                                                seen_terms,
+                                                                                term_stack,
+                                                                                p3.decl_sp,
+                                                                                included,
+                                                                                decl_stack,
+                                                                                decl_sp,
+                                                                                steps_remaining - 1u64
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                _ -> ExportDfsResult { ok: false, status: EXPORT_STATUS_BAD_TERM, decl_sp: decl_sp }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine seed_selected_exports_step(
+    selected_exports: @[SelectedExportSpec],
+    declarations: @[ExportDeclRow],
+    index: u64,
+    included: @mutable [bool8],
+    decl_stack: @mutable [u64],
+    decl_sp: u64
+) -> ExportDfsResult
+    requires index <= selected_exports.length
+    requires declarations.length <= included.length
+    requires decl_sp <= decl_stack.length
+    terminates by selected_exports.length - index
+{
+    let outcome: ExportDfsResult = match index < selected_exports.length {
+        false -> ExportDfsResult { ok: true, status: EXPORT_STATUS_OK, decl_sp: decl_sp },
+        true -> {
+            let sel: SelectedExportSpec = selected_exports[index];
+            match sel.declaration_index < declarations.length {
+                false -> ExportDfsResult {
+                        ok: false,
+                        status: EXPORT_STATUS_OUT_OF_RANGE,
+                        decl_sp: decl_sp
+                    },
+                true -> {
+                    let row: ExportDeclRow = declarations[sel.declaration_index];
+                    match row.has_body && row.decl_kind == DECL_OTHER {
+                        false -> ExportDfsResult { ok: false, status: EXPORT_STATUS_NO_BODY, decl_sp: decl_sp },
+                        true ->
+                            match row.entry_kind == ENTRY_FUNCTION && row.symbol_id == sel.symbol_id {
+                                false -> ExportDfsResult {
+                                        ok: false,
+                                        status: EXPORT_STATUS_ENTRY_MISMATCH,
+                                        decl_sp: decl_sp
+                                    },
+                                true ->
+                                    match included[sel.declaration_index] {
+                                        true -> seed_selected_exports_step(selected_exports, declarations, index + 1u64, included, decl_stack, decl_sp),
+                                        false ->
+                                            match decl_sp < decl_stack.length {
+                                                false -> ExportDfsResult {
+                                                        ok: false,
+                                                        status: EXPORT_STATUS_CAPACITY_EXHAUSTED,
+                                                        decl_sp: decl_sp
+                                                    },
+                                                true -> {
+                                                    included[sel.declaration_index] = true;
+                                                    decl_stack[decl_sp] = sel.declaration_index;
+                                                    seed_selected_exports_step(
+                                                        selected_exports,
+                                                        declarations,
+                                                        index + 1u64,
+                                                        included,
+                                                        decl_stack,
+                                                        decl_sp + 1u64
+                                                    )
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine close_export_dependencies_step(
+    source_nodes: @[|arena|::LawTermNode],
+    source_node_count: u64,
+    declarations: @[ExportDeclRow],
+    has_quotients: bool8,
+    quotients: QuotientSchemeSpec,
+    seen_terms: @mutable [bool8],
+    term_stack: @mutable [u64],
+    included: @mutable [bool8],
+    decl_stack: @mutable [u64],
+    decl_sp: u64,
+    steps_remaining: u64
+) -> ExportDfsResult
+    requires source_node_count <= source_nodes.length
+    requires source_node_count <= seen_terms.length
+    requires declarations.length <= included.length
+    requires decl_sp <= decl_stack.length
+    terminates by steps_remaining
+{
+    let outcome: ExportDfsResult = match decl_sp == 0u64 {
+        true -> ExportDfsResult { ok: true, status: EXPORT_STATUS_OK, decl_sp: 0u64 },
+        false ->
+            match steps_remaining == 0u64 {
+                true -> ExportDfsResult {
+                        ok: false,
+                        status: EXPORT_STATUS_CAPACITY_EXHAUSTED,
+                        decl_sp: decl_sp
+                    },
+                false -> {
+                    let next_decl_sp: u64 = decl_sp - 1u64;
+                    let decl_index: u64 = decl_stack[next_decl_sp];
+                    match decl_index < declarations.length {
+                        false -> ExportDfsResult {
+                                ok: false,
+                                status: EXPORT_STATUS_OUT_OF_RANGE,
+                                decl_sp: next_decl_sp
+                            },
+                        true -> {
+                            let ind_res: InductiveBlockRangeResult = inductive_block_range(declarations, decl_index);
+                            match ind_res.ok {
+                                false -> ExportDfsResult {
+                                        ok: false,
+                                        status: EXPORT_STATUS_BAD_INDUCTIVE,
+                                        decl_sp: next_decl_sp
+                                    },
+                                true -> {
+                                    let after_ind: ExportDfsResult = match ind_res.has_range && ind_res.start <= ind_res.end && ind_res.end <= included.length {
+                                        true -> mark_decl_range_included_step(ind_res.start, ind_res.end, included, decl_stack, next_decl_sp),
+                                        false -> ExportDfsResult { ok: true, status: EXPORT_STATUS_OK, decl_sp: next_decl_sp }
+                                    };
+                                    match after_ind.ok && after_ind.decl_sp <= decl_stack.length {
+                                        false -> after_ind,
+                                        true -> {
+                                            let after_quot: ExportDfsResult = match has_quotients && quotient_scheme_contains(quotients, decl_index) {
+                                                false -> after_ind,
+                                                true ->
+                                                    match quotients.is_set <= declarations.length && QUOTIENT_SCHEME_COUNT <= declarations.length - quotients.is_set
+                                                            && quotients.is_set + QUOTIENT_SCHEME_COUNT <= included.length {
+                                                        false ->
+                                                            ExportDfsResult {
+                                                                ok: false,
+                                                                status: EXPORT_STATUS_BAD_QUOTIENT_SCHEME,
+                                                                decl_sp: after_ind.decl_sp
+                                                            },
+                                                        true ->
+                                                            mark_decl_range_included_step(
+                                                                quotients.is_set,
+                                                                quotients.is_set + QUOTIENT_SCHEME_COUNT,
+                                                                included,
+                                                                decl_stack,
+                                                                after_ind.decl_sp
+                                                            )
+                                                    }
+                                            };
+                                            match after_quot.ok && after_quot.decl_sp <= decl_stack.length {
+                                                false -> after_quot,
+                                                true -> {
+                                                    let row: ExportDeclRow = declarations[decl_index];
+                                                    let p_ty: ExportDfsResult = push_term_if_valid(row.ty_handle, source_node_count, term_stack, 0u64);
+                                                    match p_ty.ok && p_ty.decl_sp <= term_stack.length {
+                                                        false -> ExportDfsResult { ok: false, status: p_ty.status, decl_sp: after_quot.decl_sp },
+                                                        true -> {
+                                                            let p_body: ExportDfsResult = match row.has_body {
+                                                                false -> p_ty,
+                                                                true -> push_term_if_valid(row.body_handle, source_node_count, term_stack, p_ty.decl_sp)
+                                                            };
+                                                            match p_body.ok && p_body.decl_sp <= term_stack.length {
+                                                                false -> ExportDfsResult {
+                                                                        ok: false,
+                                                                        status: p_body.status,
+                                                                        decl_sp: after_quot.decl_sp
+                                                                    },
+                                                                true -> {
+                                                                    let walked: ExportDfsResult = walk_export_term_stack_step(
+                                                                        source_nodes,
+                                                                        source_node_count,
+                                                                        declarations.length,
+                                                                        seen_terms,
+                                                                        term_stack,
+                                                                        p_body.decl_sp,
+                                                                        included,
+                                                                        decl_stack,
+                                                                        after_quot.decl_sp,
+                                                                        source_node_count *| 4u64 +| 16u64
+                                                                    );
+                                                                    match walked.ok && walked.decl_sp <= decl_stack.length {
+                                                                        false -> walked,
+                                                                        true ->
+                                                                            close_export_dependencies_step(
+                                                                                source_nodes,
+                                                                                source_node_count,
+                                                                                declarations,
+                                                                                has_quotients,
+                                                                                quotients,
+                                                                                seen_terms,
+                                                                                term_stack,
+                                                                                included,
+                                                                                decl_stack,
+                                                                                walked.decl_sp,
+                                                                                steps_remaining - 1u64
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+data RemapTermResult [copy] {
+    ok: bool8;
+    status: u8;
+    mapped_handle: u64;
+    next_target_len: u64;
+}
+
+machine remap_term_postorder_step(
+    source_nodes: @[|arena|::LawTermNode],
+    source_node_count: u64,
+    old_to_new: @[u64],
+    target_nodes: @mutable [|arena|::LawTermNode],
+    target_len: u64,
+    memo: @mutable [u64],
+    stack_handles: @mutable [u64],
+    stack_expanded: @mutable [bool8],
+    sp: u64,
+    steps_remaining: u64
+) -> RemapTermResult
+    requires source_node_count <= source_nodes.length
+    requires source_node_count <= memo.length
+    requires target_len <= target_nodes.length
+    requires sp <= stack_handles.length
+    requires sp <= stack_expanded.length
+    terminates by steps_remaining
+{
+    let outcome: RemapTermResult = match sp == 0u64 {
+        true -> RemapTermResult {
+                ok: true,
+                status: EXPORT_STATUS_OK,
+                mapped_handle: 0u64,
+                next_target_len: target_len
+            },
+        false ->
+            match steps_remaining == 0u64 {
+                true -> RemapTermResult {
+                        ok: false,
+                        status: EXPORT_STATUS_CAPACITY_EXHAUSTED,
+                        mapped_handle: |arena|::NO_TERM,
+                        next_target_len: target_len
+                    },
+                false -> {
+                    let top: u64 = sp - 1u64;
+                    let handle: u64 = stack_handles[top];
+                    let expanded: bool8 = stack_expanded[top];
+                    match handle < source_node_count {
+                        false -> RemapTermResult {
+                                ok: false,
+                                status: EXPORT_STATUS_BAD_TERM,
+                                mapped_handle: |arena|::NO_TERM,
+                                next_target_len: target_len
+                            },
+                        true ->
+                            match memo[handle] != |arena|::NO_TERM {
+                                true ->
+                                    remap_term_postorder_step(
+                                        source_nodes,
+                                        source_node_count,
+                                        old_to_new,
+                                        target_nodes,
+                                        target_len,
+                                        memo,
+                                        stack_handles,
+                                        stack_expanded,
+                                        top,
+                                        steps_remaining - 1u64
+                                    ),
+                                false -> {
+                                    let node: |arena|::LawTermNode = source_nodes[handle];
+                                    match node.kind == |arena|::TERM_DUMMY {
+                                        true ->
+                                            RemapTermResult {
+                                                ok: false,
+                                                status: EXPORT_STATUS_BAD_TERM,
+                                                mapped_handle: |arena|::NO_TERM,
+                                                next_target_len: target_len
+                                            },
+                                        false ->
+                                            match !expanded {
+                                                true -> {
+                                                    let arity: u8 = |arena|::node_child_arity(node.kind);
+                                                    match arity {
+                                                        0u8 -> {
+                                                            let rebuilt: |arena|::LawTermNode = match node.kind == |arena|::TERM_CONST {
+                                                                false -> node,
+                                                                true ->
+                                                                    match node.left < old_to_new.length && old_to_new[node.left] != |arena|::NO_TERM {
+                                                                        false ->
+                                                                            |arena|::LawTermNode {
+                                                                                aux: 0u64,
+                                                                                left: 0u64,
+                                                                                right: 0u64,
+                                                                                kind: |arena|::TERM_DUMMY
+                                                                            },
+                                                                        true -> |arena|::make_constant_node(old_to_new[node.left], node.right)
+                                                                    }
+                                                            };
+                                                            match rebuilt.kind == |arena|::TERM_DUMMY {
+                                                                true ->
+                                                                    RemapTermResult {
+                                                                        ok: false,
+                                                                        status: EXPORT_STATUS_OUT_OF_RANGE,
+                                                                        mapped_handle: |arena|::NO_TERM,
+                                                                        next_target_len: target_len
+                                                                    },
+                                                                false -> {
+                                                                    let pushed: |arena|::TermWriteResult = |arena|::arena_push_node(
+                                                                        target_nodes,
+                                                                        target_len,
+                                                                        rebuilt
+                                                                    );
+                                                                    match pushed.ok {
+                                                                        false ->
+                                                                            RemapTermResult {
+                                                                                ok: false,
+                                                                                status: EXPORT_STATUS_CAPACITY_EXHAUSTED,
+                                                                                mapped_handle: |arena|::NO_TERM,
+                                                                                next_target_len: target_len
+                                                                            },
+                                                                        true -> {
+                                                                            memo[handle] = pushed.handle;
+                                                                            remap_term_postorder_step(
+                                                                                source_nodes,
+                                                                                source_node_count,
+                                                                                old_to_new,
+                                                                                target_nodes,
+                                                                                pushed.next_length,
+                                                                                memo,
+                                                                                stack_handles,
+                                                                                stack_expanded,
+                                                                                top,
+                                                                                steps_remaining - 1u64
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                        1u8 ->
+                                                            match 2u64 <= stack_handles.length - top && 2u64 <= stack_expanded.length - top {
+                                                                false ->
+                                                                    RemapTermResult {
+                                                                        ok: false,
+                                                                        status: EXPORT_STATUS_CAPACITY_EXHAUSTED,
+                                                                        mapped_handle: |arena|::NO_TERM,
+                                                                        next_target_len: target_len
+                                                                    },
+                                                                true -> {
+                                                                    stack_handles[top] = handle;
+                                                                    stack_expanded[top] = true;
+                                                                    stack_handles[top + 1u64] = node.left;
+                                                                    stack_expanded[top + 1u64] = false;
+                                                                    remap_term_postorder_step(
+                                                                        source_nodes,
+                                                                        source_node_count,
+                                                                        old_to_new,
+                                                                        target_nodes,
+                                                                        target_len,
+                                                                        memo,
+                                                                        stack_handles,
+                                                                        stack_expanded,
+                                                                        top + 2u64,
+                                                                        steps_remaining - 1u64
+                                                                    )
+                                                                }
+                                                            },
+                                                        2u8 ->
+                                                            match 3u64 <= stack_handles.length - top && 3u64 <= stack_expanded.length - top {
+                                                                false ->
+                                                                    RemapTermResult {
+                                                                        ok: false,
+                                                                        status: EXPORT_STATUS_CAPACITY_EXHAUSTED,
+                                                                        mapped_handle: |arena|::NO_TERM,
+                                                                        next_target_len: target_len
+                                                                    },
+                                                                true -> {
+                                                                    stack_handles[top] = handle;
+                                                                    stack_expanded[top] = true;
+                                                                    stack_handles[top + 1u64] = node.right;
+                                                                    stack_expanded[top + 1u64] = false;
+                                                                    stack_handles[top + 2u64] = node.left;
+                                                                    stack_expanded[top + 2u64] = false;
+                                                                    remap_term_postorder_step(
+                                                                        source_nodes,
+                                                                        source_node_count,
+                                                                        old_to_new,
+                                                                        target_nodes,
+                                                                        target_len,
+                                                                        memo,
+                                                                        stack_handles,
+                                                                        stack_expanded,
+                                                                        top + 3u64,
+                                                                        steps_remaining - 1u64
+                                                                    )
+                                                                }
+                                                            },
+                                                        3u8 ->
+                                                            match 4u64 <= stack_handles.length - top && 4u64 <= stack_expanded.length - top {
+                                                                false ->
+                                                                    RemapTermResult {
+                                                                        ok: false,
+                                                                        status: EXPORT_STATUS_CAPACITY_EXHAUSTED,
+                                                                        mapped_handle: |arena|::NO_TERM,
+                                                                        next_target_len: target_len
+                                                                    },
+                                                                true -> {
+                                                                    stack_handles[top] = handle;
+                                                                    stack_expanded[top] = true;
+                                                                    stack_handles[top + 1u64] = node.right;
+                                                                    stack_expanded[top + 1u64] = false;
+                                                                    stack_handles[top + 2u64] = node.left;
+                                                                    stack_expanded[top + 2u64] = false;
+                                                                    stack_handles[top + 3u64] = node.aux;
+                                                                    stack_expanded[top + 3u64] = false;
+                                                                    remap_term_postorder_step(
+                                                                        source_nodes,
+                                                                        source_node_count,
+                                                                        old_to_new,
+                                                                        target_nodes,
+                                                                        target_len,
+                                                                        memo,
+                                                                        stack_handles,
+                                                                        stack_expanded,
+                                                                        top + 4u64,
+                                                                        steps_remaining - 1u64
+                                                                    )
+                                                                }
+                                                            },
+                                                        _ ->
+                                                            RemapTermResult {
+                                                                ok: false,
+                                                                status: EXPORT_STATUS_BAD_TERM,
+                                                                mapped_handle: |arena|::NO_TERM,
+                                                                next_target_len: target_len
+                                                            }
+                                                    }
+                                                },
+                                                false -> {
+                                                    let arity: u8 = |arena|::node_child_arity(node.kind);
+                                                    let rebuilt: |arena|::LawTermNode = match arity {
+                                                        1u8 ->
+                                                            match node.left < source_node_count && memo[node.left] != |arena|::NO_TERM {
+                                                                false -> |arena|::LawTermNode {
+                                                                        aux: 0u64,
+                                                                        left: 0u64,
+                                                                        right: 0u64,
+                                                                        kind: |arena|::TERM_DUMMY
+                                                                    },
+                                                                true -> |arena|::make_unary_node(node.kind, memo[node.left])
+                                                            },
+                                                        2u8 ->
+                                                            match node.left < source_node_count && node.right < source_node_count && memo[node.left] != |arena|::NO_TERM
+                                                                    && memo[node.right] != |arena|::NO_TERM {
+                                                                false -> |arena|::LawTermNode {
+                                                                        aux: 0u64,
+                                                                        left: 0u64,
+                                                                        right: 0u64,
+                                                                        kind: |arena|::TERM_DUMMY
+                                                                    },
+                                                                true ->
+                                                                    |arena|::LawTermNode {
+                                                                        aux: node.aux,
+                                                                        left: memo[node.left],
+                                                                        right: memo[node.right],
+                                                                        kind: node.kind
+                                                                    }
+                                                            },
+                                                        3u8 ->
+                                                            match node.aux < source_node_count && node.left < source_node_count && node.right < source_node_count
+                                                                    && memo[node.aux] != |arena|::NO_TERM && memo[node.left] != |arena|::NO_TERM
+                                                                    && memo[node.right] != |arena|::NO_TERM {
+                                                                false -> |arena|::LawTermNode {
+                                                                        aux: 0u64,
+                                                                        left: 0u64,
+                                                                        right: 0u64,
+                                                                        kind: |arena|::TERM_DUMMY
+                                                                    },
+                                                                true -> |arena|::make_ternary_node(node.kind, memo[node.aux], memo[node.left], memo[node.right])
+                                                            },
+                                                        _ -> |arena|::LawTermNode {
+                                                                aux: 0u64,
+                                                                left: 0u64,
+                                                                right: 0u64,
+                                                                kind: |arena|::TERM_DUMMY
+                                                            }
+                                                    };
+                                                    match rebuilt.kind == |arena|::TERM_DUMMY {
+                                                        true ->
+                                                            RemapTermResult {
+                                                                ok: false,
+                                                                status: EXPORT_STATUS_BAD_TERM,
+                                                                mapped_handle: |arena|::NO_TERM,
+                                                                next_target_len: target_len
+                                                            },
+                                                        false -> {
+                                                            let pushed: |arena|::TermWriteResult = |arena|::arena_push_node(target_nodes, target_len, rebuilt);
+                                                            match pushed.ok {
+                                                                false ->
+                                                                    RemapTermResult {
+                                                                        ok: false,
+                                                                        status: EXPORT_STATUS_CAPACITY_EXHAUSTED,
+                                                                        mapped_handle: |arena|::NO_TERM,
+                                                                        next_target_len: target_len
+                                                                    },
+                                                                true -> {
+                                                                    memo[handle] = pushed.handle;
+                                                                    remap_term_postorder_step(
+                                                                        source_nodes,
+                                                                        source_node_count,
+                                                                        old_to_new,
+                                                                        target_nodes,
+                                                                        pushed.next_length,
+                                                                        memo,
+                                                                        stack_handles,
+                                                                        stack_expanded,
+                                                                        top,
+                                                                        steps_remaining - 1u64
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine remap_single_term(
+    source_nodes: @[|arena|::LawTermNode],
+    source_node_count: u64,
+    root: u64,
+    old_to_new: @[u64],
+    target_nodes: @mutable [|arena|::LawTermNode],
+    target_len: u64,
+    memo: @mutable [u64],
+    stack_handles: @mutable [u64],
+    stack_expanded: @mutable [bool8]
+) -> RemapTermResult
+    requires source_node_count <= source_nodes.length
+    requires source_node_count <= memo.length
+    requires target_len <= target_nodes.length
+{
+    let outcome: RemapTermResult = match root < source_node_count {
+        false -> RemapTermResult {
+                ok: false,
+                status: EXPORT_STATUS_BAD_TERM,
+                mapped_handle: |arena|::NO_TERM,
+                next_target_len: target_len
+            },
+        true ->
+            match memo[root] != |arena|::NO_TERM {
+                true -> RemapTermResult {
+                        ok: true,
+                        status: EXPORT_STATUS_OK,
+                        mapped_handle: memo[root],
+                        next_target_len: target_len
+                    },
+                false ->
+                    match 0u64 < stack_handles.length && 0u64 < stack_expanded.length {
+                        false ->
+                            RemapTermResult {
+                                ok: false,
+                                status: EXPORT_STATUS_CAPACITY_EXHAUSTED,
+                                mapped_handle: |arena|::NO_TERM,
+                                next_target_len: target_len
+                            },
+                        true -> {
+                            stack_handles[0u64] = root;
+                            stack_expanded[0u64] = false;
+                            let res: RemapTermResult = remap_term_postorder_step(
+                                source_nodes,
+                                source_node_count,
+                                old_to_new,
+                                target_nodes,
+                                target_len,
+                                memo,
+                                stack_handles,
+                                stack_expanded,
+                                1u64,
+                                source_node_count *| 4u64 +| 16u64
+                            );
+                            match res.ok && memo[root] != |arena|::NO_TERM {
+                                false ->
+                                    RemapTermResult {
+                                        ok: false,
+                                        status: res.status,
+                                        mapped_handle: |arena|::NO_TERM,
+                                        next_target_len: res.next_target_len
+                                    },
+                                true -> RemapTermResult {
+                                        ok: true,
+                                        status: EXPORT_STATUS_OK,
+                                        mapped_handle: memo[root],
+                                        next_target_len: res.next_target_len
+                                    }
+                            }
+                        }
+                    }
+            }
+    };
+    outcome
+}
+
+machine find_assumption_identity_step(
+    identities: @[AssumptionIdentityRow],
+    old_slot: u64,
+    index: u64
+) -> u64
+    requires index <= identities.length
+    terminates by identities.length - index
+{
+    let outcome: u64 = match index < identities.length {
+        false -> |arena|::NO_TERM,
+        true ->
+            match identities[index].old_declaration_index == old_slot {
+                true -> index,
+                false -> find_assumption_identity_step(identities, old_slot, index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine init_bool_slice_step(
+    slice: @mutable [bool8],
+    count: u64,
+    index: u64
+) -> bool8
+    requires index <= count
+    requires count <= slice.length
+    terminates by count - index
+{
+    let done: bool8 = match index < count {
+        false -> true,
+        true -> {
+            slice[index] = false;
+            init_bool_slice_step(slice, count, index + 1u64)
+        }
+    };
+    done
+}
+
+machine init_no_term_slice_step(
+    slice: @mutable [u64],
+    count: u64,
+    index: u64
+) -> bool8
+    requires index <= count
+    requires count <= slice.length
+    terminates by count - index
+{
+    let done: bool8 = match index < count {
+        false -> true,
+        true -> {
+            slice[index] = |arena|::NO_TERM;
+            init_no_term_slice_step(slice, count, index + 1u64)
+        }
+    };
+    done
+}
+
+machine assign_old_to_new_step(
+    included: @[bool8],
+    decl_count: u64,
+    index: u64,
+    old_to_new: @mutable [u64],
+    kept_old_indices: @mutable [u64],
+    kept_count: u64
+) -> u64
+    requires index <= decl_count
+    requires decl_count <= included.length
+    requires decl_count <= old_to_new.length
+    requires kept_count <= kept_old_indices.length
+    terminates by decl_count - index
+{
+    let outcome: u64 = match index < decl_count {
+        false -> kept_count,
+        true ->
+            match included[index] {
+                false -> assign_old_to_new_step(included, decl_count, index + 1u64, old_to_new, kept_old_indices, kept_count),
+                true ->
+                    match kept_count < kept_old_indices.length {
+                        false -> |arena|::NO_TERM,
+                        true -> {
+                            old_to_new[index] = kept_count;
+                            kept_old_indices[kept_count] = index;
+                            assign_old_to_new_step(included, decl_count, index + 1u64, old_to_new, kept_old_indices, kept_count + 1u64)
+                        }
+                    }
+            }
+    };
+    outcome
+}
+
+data CompactDeclsResult [copy] {
+    ok: bool8;
+    status: u8;
+    target_node_count: u64;
+    assumption_count: u64;
+}
+
+machine compact_declarations_step(
+    source_nodes: @[|arena|::LawTermNode],
+    source_node_count: u64,
+    declarations: @[ExportDeclRow],
+    kept_old_indices: @[u64],
+    kept_count: u64,
+    new_index: u64,
+    old_to_new: @[u64],
+    has_quotients: bool8,
+    quotients: QuotientSchemeSpec,
+    assumption_identities: @[AssumptionIdentityRow],
+    target_nodes: @mutable [|arena|::LawTermNode],
+    target_node_len: u64,
+    memo: @mutable [u64],
+    stack_handles: @mutable [u64],
+    stack_expanded: @mutable [bool8],
+    compacted_decls_out: @mutable [ExportDeclRow],
+    assumptions_out: @mutable [ExportedAssumptionRow],
+    assumption_len: u64
+) -> CompactDeclsResult
+    requires source_node_count <= source_nodes.length
+    requires source_node_count <= memo.length
+    requires new_index <= kept_count
+    requires kept_count <= kept_old_indices.length
+    requires kept_count <= compacted_decls_out.length
+    requires target_node_len <= target_nodes.length
+    requires assumption_len <= assumptions_out.length
+    terminates by kept_count - new_index
+{
+    let outcome: CompactDeclsResult = match new_index < kept_count {
+        false -> CompactDeclsResult {
+                ok: true,
+                status: EXPORT_STATUS_OK,
+                target_node_count: target_node_len,
+                assumption_count: assumption_len
+            },
+        true -> {
+            let old_index: u64 = kept_old_indices[new_index];
+            match old_index < declarations.length {
+                false ->
+                    CompactDeclsResult {
+                        ok: false,
+                        status: EXPORT_STATUS_OUT_OF_RANGE,
+                        target_node_count: target_node_len,
+                        assumption_count: assumption_len
+                    },
+                true -> {
+                    let row: ExportDeclRow = declarations[old_index];
+                    let ty_res: RemapTermResult = remap_single_term(
+                        source_nodes,
+                        source_node_count,
+                        row.ty_handle,
+                        old_to_new,
+                        target_nodes,
+                        target_node_len,
+                        memo,
+                        stack_handles,
+                        stack_expanded
+                    );
+                    match ty_res.ok && ty_res.next_target_len <= target_nodes.length {
+                        false ->
+                            CompactDeclsResult {
+                                ok: false,
+                                status: ty_res.status,
+                                target_node_count: ty_res.next_target_len,
+                                assumption_count: assumption_len
+                            },
+                        true -> {
+                            let body_res: RemapTermResult = match row.has_body {
+                                false ->
+                                    RemapTermResult {
+                                        ok: true,
+                                        status: EXPORT_STATUS_OK,
+                                        mapped_handle: |arena|::NO_TERM,
+                                        next_target_len: ty_res.next_target_len
+                                    },
+                                true ->
+                                    remap_single_term(
+                                        source_nodes,
+                                        source_node_count,
+                                        row.body_handle,
+                                        old_to_new,
+                                        target_nodes,
+                                        ty_res.next_target_len,
+                                        memo,
+                                        stack_handles,
+                                        stack_expanded
+                                    )
+                            };
+                            match body_res.ok && body_res.next_target_len <= target_nodes.length {
+                                false ->
+                                    CompactDeclsResult {
+                                        ok: false,
+                                        status: body_res.status,
+                                        target_node_count: body_res.next_target_len,
+                                        assumption_count: assumption_len
+                                    },
+                                true -> {
+                                    let needs_owner_remap: bool8 = row.decl_kind == DECL_CONSTRUCTOR || row.decl_kind == DECL_RECURSOR;
+                                    let remapped_owner_ok: bool8 = match needs_owner_remap {
+                                        false -> true,
+                                        true -> row.inductive_owner < old_to_new.length && old_to_new[row.inductive_owner] != |arena|::NO_TERM
+                                    };
+                                    match remapped_owner_ok {
+                                        false ->
+                                            CompactDeclsResult {
+                                                ok: false,
+                                                status: EXPORT_STATUS_BAD_INDUCTIVE,
+                                                target_node_count: body_res.next_target_len,
+                                                assumption_count: assumption_len
+                                            },
+                                        true -> {
+                                            let remapped_owner: u64 = match needs_owner_remap && row.inductive_owner < old_to_new.length {
+                                                true -> old_to_new[row.inductive_owner],
+                                                false -> row.inductive_owner
+                                            };
+                                            compacted_decls_out[new_index] = ExportDeclRow {
+                                                ty_handle: ty_res.mapped_handle,
+                                                body_handle: body_res.mapped_handle,
+                                                inductive_owner: remapped_owner,
+                                                num_mutual: row.num_mutual,
+                                                mutual_index: row.mutual_index,
+                                                num_constructors: row.num_constructors,
+                                                symbol_id: row.symbol_id,
+                                                decl_kind: row.decl_kind,
+                                                entry_kind: row.entry_kind,
+                                                has_body: row.has_body,
+                                                is_assumption: row.is_assumption
+                                            };
+                                            match !row.is_assumption {
+                                                true ->
+                                                    compact_declarations_step(
+                                                        source_nodes,
+                                                        source_node_count,
+                                                        declarations,
+                                                        kept_old_indices,
+                                                        kept_count,
+                                                        new_index + 1u64,
+                                                        old_to_new,
+                                                        has_quotients,
+                                                        quotients,
+                                                        assumption_identities,
+                                                        target_nodes,
+                                                        body_res.next_target_len,
+                                                        memo,
+                                                        stack_handles,
+                                                        stack_expanded,
+                                                        compacted_decls_out,
+                                                        assumptions_out,
+                                                        assumption_len
+                                                    ),
+                                                false -> {
+                                                    let found_id: u64 = find_assumption_identity_step(assumption_identities, old_index, 0u64);
+                                                    let q_member: u8 = quotient_scheme_assumption(has_quotients, quotients, old_index);
+                                                    match found_id < assumption_identities.length || q_member != QUOTIENT_ASSUMP_NONE {
+                                                        false ->
+                                                            CompactDeclsResult {
+                                                                ok: false,
+                                                                status: EXPORT_STATUS_UNATTRIBUTED_ASSUMPTION,
+                                                                target_node_count: body_res.next_target_len,
+                                                                assumption_count: assumption_len
+                                                            },
+                                                        true ->
+                                                            match assumption_len < assumptions_out.length {
+                                                                false ->
+                                                                    CompactDeclsResult {
+                                                                        ok: false,
+                                                                        status: EXPORT_STATUS_CAPACITY_EXHAUSTED,
+                                                                        target_node_count: body_res.next_target_len,
+                                                                        assumption_count: assumption_len
+                                                                    },
+                                                                true -> {
+                                                                    let assump_row: ExportedAssumptionRow = match found_id < assumption_identities.length {
+                                                                        true ->
+                                                                            ExportedAssumptionRow {
+                                                                                new_declaration_index: new_index,
+                                                                                identity_kind: EXPORT_ASSUMP_DECLARED,
+                                                                                quotient_member: QUOTIENT_ASSUMP_NONE,
+                                                                                identity_digest: assumption_identities[found_id].identity_digest
+                                                                            },
+                                                                        false ->
+                                                                            ExportedAssumptionRow {
+                                                                                new_declaration_index: new_index,
+                                                                                identity_kind: EXPORT_ASSUMP_QUOTIENT_SCHEME,
+                                                                                quotient_member: q_member,
+                                                                                identity_digest: 0u64
+                                                                            }
+                                                                    };
+                                                                    assumptions_out[assumption_len] = assump_row;
+                                                                    compact_declarations_step(
+                                                                        source_nodes,
+                                                                        source_node_count,
+                                                                        declarations,
+                                                                        kept_old_indices,
+                                                                        kept_count,
+                                                                        new_index + 1u64,
+                                                                        old_to_new,
+                                                                        has_quotients,
+                                                                        quotients,
+                                                                        assumption_identities,
+                                                                        target_nodes,
+                                                                        body_res.next_target_len,
+                                                                        memo,
+                                                                        stack_handles,
+                                                                        stack_expanded,
+                                                                        compacted_decls_out,
+                                                                        assumptions_out,
+                                                                        assumption_len + 1u64
+                                                                    )
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine collect_root_assumptions_step(
+    compacted_decls: @[ExportDeclRow],
+    compacted_decl_count: u64,
+    included_for_root: @[bool8],
+    assumptions: @[ExportedAssumptionRow],
+    assumption_count: u64,
+    index: u64,
+    root_assumptions_out: @mutable [ExportedAssumptionRow],
+    out_len: u64
+) -> u64
+    requires index <= assumption_count
+    requires assumption_count <= assumptions.length
+    requires compacted_decl_count <= compacted_decls.length
+    requires compacted_decl_count <= included_for_root.length
+    requires out_len <= root_assumptions_out.length
+    terminates by assumption_count - index
+{
+    let outcome: u64 = match index < assumption_count {
+        false -> out_len,
+        true -> {
+            let row: ExportedAssumptionRow = assumptions[index];
+            match row.new_declaration_index < compacted_decl_count && included_for_root[row.new_declaration_index] {
+                false ->
+                    collect_root_assumptions_step(
+                        compacted_decls,
+                        compacted_decl_count,
+                        included_for_root,
+                        assumptions,
+                        assumption_count,
+                        index + 1u64,
+                        root_assumptions_out,
+                        out_len
+                    ),
+                true ->
+                    match out_len < root_assumptions_out.length {
+                        false -> |arena|::NO_TERM,
+                        true -> {
+                            root_assumptions_out[out_len] = row;
+                            collect_root_assumptions_step(
+                                compacted_decls,
+                                compacted_decl_count,
+                                included_for_root,
+                                assumptions,
+                                assumption_count,
+                                index + 1u64,
+                                root_assumptions_out,
+                                out_len + 1u64
+                            )
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine root_identity_conflicts_step(
+    roots: @[ExportedRootRow],
+    count: u64,
+    probe: ExportedRootRow,
+    index: u64
+) -> bool8
+    requires index <= count
+    requires count <= roots.length
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
+        false -> false,
+        true -> {
+            let existing: ExportedRootRow = roots[index];
+            match existing.package_identity == probe.package_identity && existing.module_path_hash == probe.module_path_hash && existing.canonical_name_hash == probe.canonical_name_hash {
+                true -> true,
+                false -> root_identity_conflicts_step(roots, count, probe, index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+data BuildRootsResult [copy] {
+    ok: bool8;
+    status: u8;
+    root_count: u64;
+    root_assump_len: u64;
+}
+
+machine build_exported_roots_step(
+    selected_exports: @[SelectedExportSpec],
+    index: u64,
+    old_to_new: @[u64],
+    compacted_nodes: @[|arena|::LawTermNode],
+    compacted_node_count: u64,
+    compacted_decls: @[ExportDeclRow],
+    compacted_decl_count: u64,
+    has_relocated_quotients: bool8,
+    relocated_quotients: QuotientSchemeSpec,
+    assumptions: @[ExportedAssumptionRow],
+    assumption_count: u64,
+    seen_terms: @mutable [bool8],
+    term_stack: @mutable [u64],
+    root_included: @mutable [bool8],
+    decl_stack: @mutable [u64],
+    roots_out: @mutable [ExportedRootRow],
+    root_assumptions_out: @mutable [ExportedAssumptionRow],
+    root_assump_len: u64
+) -> BuildRootsResult
+    requires index <= selected_exports.length
+    requires selected_exports.length <= roots_out.length
+    requires compacted_node_count <= compacted_nodes.length
+    requires compacted_node_count <= seen_terms.length
+    requires compacted_decl_count <= compacted_decls.length
+    requires compacted_decl_count <= root_included.length
+    requires assumption_count <= assumptions.length
+    requires root_assump_len <= root_assumptions_out.length
+    terminates by selected_exports.length - index
+{
+    let outcome: BuildRootsResult = match index < selected_exports.length {
+        false -> BuildRootsResult {
+                ok: true,
+                status: EXPORT_STATUS_OK,
+                root_count: index,
+                root_assump_len: root_assump_len
+            },
+        true -> {
+            let sel: SelectedExportSpec = selected_exports[index];
+            match sel.declaration_index < old_to_new.length && old_to_new[sel.declaration_index] < compacted_decl_count && 0u64 < decl_stack.length {
+                false -> BuildRootsResult {
+                        ok: false,
+                        status: EXPORT_STATUS_OUT_OF_RANGE,
+                        root_count: index,
+                        root_assump_len: root_assump_len
+                    },
+                true -> {
+                    let remapped_decl: u64 = old_to_new[sel.declaration_index];
+                    let _i1: bool8 = init_bool_slice_step(seen_terms, compacted_node_count, 0u64);
+                    let _i2: bool8 = init_bool_slice_step(root_included, compacted_decl_count, 0u64);
+                    root_included[remapped_decl] = true;
+                    decl_stack[0u64] = remapped_decl;
+                    let closed: ExportDfsResult = close_export_dependencies_step(
+                        compacted_nodes,
+                        compacted_node_count,
+                        @compacted_decls[0u64..compacted_decl_count],
+                        has_relocated_quotients,
+                        relocated_quotients,
+                        seen_terms,
+                        term_stack,
+                        root_included,
+                        decl_stack,
+                        1u64,
+                        compacted_decl_count *| 4u64 +| 16u64
+                    );
+                    match closed.ok {
+                        false -> BuildRootsResult {
+                                ok: false,
+                                status: closed.status,
+                                root_count: index,
+                                root_assump_len: root_assump_len
+                            },
+                        true -> {
+                            let next_assump_len: u64 = collect_root_assumptions_step(
+                                compacted_decls,
+                                compacted_decl_count,
+                                @root_included[..],
+                                assumptions,
+                                assumption_count,
+                                0u64,
+                                root_assumptions_out,
+                                root_assump_len
+                            );
+                            match next_assump_len == |arena|::NO_TERM || next_assump_len < root_assump_len || next_assump_len > root_assumptions_out.length {
+                                true ->
+                                    BuildRootsResult {
+                                        ok: false,
+                                        status: EXPORT_STATUS_CAPACITY_EXHAUSTED,
+                                        root_count: index,
+                                        root_assump_len: root_assump_len
+                                    },
+                                false -> {
+                                    let candidate: ExportedRootRow = ExportedRootRow {
+                                        package_identity: sel.package_identity,
+                                        module_path_hash: sel.module_path_hash,
+                                        canonical_name_hash: sel.canonical_name_hash,
+                                        source_content_digest: sel.source_content_digest,
+                                        new_declaration_index: remapped_decl,
+                                        assumption_start: root_assump_len,
+                                        assumption_count: next_assump_len - root_assump_len
+                                    };
+                                    match root_identity_conflicts_step(@roots_out[..], index, candidate, 0u64) {
+                                        true ->
+                                            BuildRootsResult {
+                                                ok: false,
+                                                status: EXPORT_STATUS_DUPLICATE_ROOT,
+                                                root_count: index,
+                                                root_assump_len: root_assump_len
+                                            },
+                                        false -> {
+                                            roots_out[index] = candidate;
+                                            build_exported_roots_step(
+                                                selected_exports,
+                                                index + 1u64,
+                                                old_to_new,
+                                                compacted_nodes,
+                                                compacted_node_count,
+                                                compacted_decls,
+                                                compacted_decl_count,
+                                                has_relocated_quotients,
+                                                relocated_quotients,
+                                                assumptions,
+                                                assumption_count,
+                                                seen_terms,
+                                                term_stack,
+                                                root_included,
+                                                decl_stack,
+                                                roots_out,
+                                                root_assumptions_out,
+                                                next_assump_len
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine make_named_exports_failure(
+    status: u8
+) -> NamedExportsBuildResult {
+    NamedExportsBuildResult {
+        ok: false,
+        has_exports: false,
+        status: status,
+        compacted_node_count: 0u64,
+        compacted_decl_count: 0u64,
+        assumption_count: 0u64,
+        root_count: 0u64,
+        root_assumption_entry_count: 0u64,
+        relocated_quotient_base: 0u64,
+        has_relocated_quotient_scheme: false
+    }
+}
+
+// Mirrors `judgment.rs::build_named_exports` (`#30858`): zero-overhead fast path
+// on empty `selected_exports`, fail-closed transitive compaction into a shared
+// arena, quotient scheme relocation/verification, assumption attribution,
+// per-root assumption closures, and duplicate canonical root rejection.
+public machine build_named_exports_slice(
+    source_nodes: @[|arena|::LawTermNode],
+    source_node_count: u64,
+    declarations: @[ExportDeclRow],
+    has_quotients: bool8,
+    quotients: QuotientSchemeSpec,
+    selected_exports: @[SelectedExportSpec],
+    assumption_identities: @[AssumptionIdentityRow],
+    included_scratch: @mutable [bool8],
+    decl_stack_scratch: @mutable [u64],
+    seen_terms_scratch: @mutable [bool8],
+    term_stack_scratch: @mutable [u64],
+    old_to_new_scratch: @mutable [u64],
+    kept_old_scratch: @mutable [u64],
+    memo_scratch: @mutable [u64],
+    remap_handles_scratch: @mutable [u64],
+    remap_expanded_scratch: @mutable [bool8],
+    compacted_nodes_out: @mutable [|arena|::LawTermNode],
+    compacted_decls_out: @mutable [ExportDeclRow],
+    assumptions_out: @mutable [ExportedAssumptionRow],
+    roots_out: @mutable [ExportedRootRow],
+    root_assumptions_out: @mutable [ExportedAssumptionRow]
+) -> NamedExportsBuildResult {
+    let fail_empty: NamedExportsBuildResult = make_named_exports_failure(EXPORT_STATUS_CAPACITY_EXHAUSTED);
+    let outcome: NamedExportsBuildResult = match selected_exports.length == 0u64 {
+        true ->
+            NamedExportsBuildResult {
+                ok: true,
+                has_exports: false,
+                status: EXPORT_STATUS_OK,
+                compacted_node_count: 0u64,
+                compacted_decl_count: 0u64,
+                assumption_count: 0u64,
+                root_count: 0u64,
+                root_assumption_entry_count: 0u64,
+                relocated_quotient_base: 0u64,
+                has_relocated_quotient_scheme: false
+            },
+        false ->
+            match source_node_count <= source_nodes.length && source_node_count <= seen_terms_scratch.length && source_node_count <= memo_scratch.length
+                    && declarations.length <= included_scratch.length && declarations.length <= old_to_new_scratch.length && declarations.length <= kept_old_scratch.length
+                    && selected_exports.length <= roots_out.length {
+                false -> fail_empty,
+                true -> {
+                    let _z1: bool8 = init_bool_slice_step(included_scratch, declarations.length, 0u64);
+                    let _z2: bool8 = init_bool_slice_step(seen_terms_scratch, source_node_count, 0u64);
+                    let _z3: bool8 = init_no_term_slice_step(old_to_new_scratch, declarations.length, 0u64);
+                    let _z4: bool8 = init_no_term_slice_step(memo_scratch, source_node_count, 0u64);
+                    let seeded: ExportDfsResult = seed_selected_exports_step(selected_exports, declarations, 0u64, included_scratch, decl_stack_scratch, 0u64);
+                    match seeded.ok && seeded.decl_sp <= decl_stack_scratch.length {
+                        false -> make_named_exports_failure(seeded.status),
+                        true -> {
+                            let closed: ExportDfsResult = close_export_dependencies_step(
+                                source_nodes,
+                                source_node_count,
+                                declarations,
+                                has_quotients,
+                                quotients,
+                                seen_terms_scratch,
+                                term_stack_scratch,
+                                included_scratch,
+                                decl_stack_scratch,
+                                seeded.decl_sp,
+                                declarations.length *| 4u64 +| 16u64
+                            );
+                            match closed.ok {
+                                false -> make_named_exports_failure(closed.status),
+                                true -> {
+                                    let kept_count: u64 = assign_old_to_new_step(
+                                        @included_scratch[..],
+                                        declarations.length,
+                                        0u64,
+                                        old_to_new_scratch,
+                                        kept_old_scratch,
+                                        0u64
+                                    );
+                                    match kept_count == |arena|::NO_TERM || kept_count > compacted_decls_out.length || kept_count > kept_old_scratch.length
+                                            || kept_count > included_scratch.length {
+                                        true -> fail_empty,
+                                        false -> {
+                                            let compacted: CompactDeclsResult = compact_declarations_step(
+                                                source_nodes,
+                                                source_node_count,
+                                                declarations,
+                                                @kept_old_scratch[..],
+                                                kept_count,
+                                                0u64,
+                                                @old_to_new_scratch[..],
+                                                has_quotients,
+                                                quotients,
+                                                assumption_identities,
+                                                compacted_nodes_out,
+                                                0u64,
+                                                memo_scratch,
+                                                remap_handles_scratch,
+                                                remap_expanded_scratch,
+                                                compacted_decls_out,
+                                                assumptions_out,
+                                                0u64
+                                            );
+                                            match compacted.ok && compacted.target_node_count <= compacted_nodes_out.length && compacted.target_node_count <= seen_terms_scratch.length
+                                                    && compacted.assumption_count <= assumptions_out.length {
+                                                false -> make_named_exports_failure(compacted.status),
+                                                true -> {
+                                                    let scheme_included: bool8 = has_quotients && quotients.valid && quotients.is_set < declarations.length
+                                                        && included_scratch[quotients.is_set];
+                                                    let relocated_base: u64 = match scheme_included && quotients.is_set < old_to_new_scratch.length {
+                                                        true -> old_to_new_scratch[quotients.is_set],
+                                                        false -> 0u64
+                                                    };
+                                                    let relocated_scheme: QuotientSchemeSpec = match scheme_included {
+                                                        true -> quotient_scheme_at(relocated_base),
+                                                        false -> QuotientSchemeSpec { valid: false, .. }
+                                                    };
+                                                    let scheme_ok: bool8 = match scheme_included {
+                                                        false -> true,
+                                                        true -> verify_quotient_scheme(relocated_scheme, @compacted_decls_out[0u64..kept_count])
+                                                    };
+                                                    match scheme_ok {
+                                                        false -> make_named_exports_failure(EXPORT_STATUS_BAD_QUOTIENT_SCHEME),
+                                                        true -> {
+                                                            let built_roots: BuildRootsResult = build_exported_roots_step(
+                                                                selected_exports,
+                                                                0u64,
+                                                                @old_to_new_scratch[..],
+                                                                @compacted_nodes_out[..],
+                                                                compacted.target_node_count,
+                                                                @compacted_decls_out[..],
+                                                                kept_count,
+                                                                scheme_included,
+                                                                relocated_scheme,
+                                                                @assumptions_out[..],
+                                                                compacted.assumption_count,
+                                                                seen_terms_scratch,
+                                                                term_stack_scratch,
+                                                                included_scratch,
+                                                                decl_stack_scratch,
+                                                                roots_out,
+                                                                root_assumptions_out,
+                                                                0u64
+                                                            );
+                                                            match built_roots.ok {
+                                                                false -> make_named_exports_failure(built_roots.status),
+                                                                true ->
+                                                                    NamedExportsBuildResult {
+                                                                        ok: true,
+                                                                        has_exports: true,
+                                                                        status: EXPORT_STATUS_OK,
+                                                                        compacted_node_count: compacted.target_node_count,
+                                                                        compacted_decl_count: kept_count,
+                                                                        assumption_count: compacted.assumption_count,
+                                                                        root_count: built_roots.root_count,
+                                                                        root_assumption_entry_count: built_roots.root_assump_len,
+                                                                        relocated_quotient_base: relocated_base,
+                                                                        has_relocated_quotient_scheme: scheme_included
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}

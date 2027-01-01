@@ -1,0 +1,18 @@
+use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use proof_reuse_and_oracle_test.omg;
+use specialization_and_transport_test.omg as specialization_test_mod;
+use symbolic_reuse_test.omg as symbolic_test_mod;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage06_proof_reuse" };
+    let services: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @services[..]);
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/lowered-program" }), @services[..]);
+    _ = builder.tests.group::<|proof_reuse_and_oracle_test|::ProofReuseAndOracleTests::run, |proof_reuse_and_oracle_test|::with_proof_reuse_oracle_workspace>();
+    _ = builder.tests.group::<|specialization_test_mod|::SpecializationAndTransportTests::run>();
+    _ = builder.tests.group::<|symbolic_test_mod|::SymbolicReuseTests::run>();
+}
