@@ -1970,8 +1970,16 @@ public machine test_wire_records_only_the_executed_pair()
             match sites.length == 2 {
                 false -> expect(false),
                 true -> {
-                    expect(|product_wire|::admit(sites[0], @rows[..], @mutable snapshot.demands));
-                    expect(|product_wire|::admit(sites[0], @rows[..], @mutable snapshot.demands));
+                    let demand: |product_wire|::Demand = |product_wire|::Demand {
+                        edge_symbol_id: rows[0].canonical,
+                        lineage_symbol_id: rows[1].canonical,
+                        local_symbol_id: rows[2].canonical,
+                        peer_symbol_id: rows[3].canonical,
+                        demanded_facts_mask: sites[0].facts,
+                        event_ordinal: 0
+                    };
+                    expect(|product_wire|::retain_demand(@mutable snapshot.demands, demand));
+                    expect(|product_wire|::retain_demand(@mutable snapshot.demands, demand));
                     expect(snapshot.demands.length == 1);
                     let verdict: |product_wire|::Verdict = |product_wire|::evaluate(@mutable snapshot, "EdgeLineageLocalPeer");
                     expect(
