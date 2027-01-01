@@ -42,7 +42,7 @@ terminates?
 terminates by remaining
 terminates by remaining -> |nat|::Nat::Descending
 terminates by items -> Slice::Length
-terminates by index -> |nat|::Nat::IncreasingTo(limit) in 0..=limit
+terminates by index -> |nat|::Nat::IncreasingTo(limit)
 ```
 
 These are header clauses, not statements. Like every machine header clause,
@@ -93,8 +93,8 @@ progress dependencies prevent proving termination.
 Published identity keeps the guarantee, explicit premises (including binder
 premises), and the terminal/failure contract. Adding or removing a binder
 premise in a body changes the published contract even when the header still
-publishes the default termination guarantee. Ranking subjects, views, rank
-ranges, cyclic-component mappings, and proof evidence records stay private. Editing
+publishes the default termination guarantee. Ranking subjects, views,
+cyclic-component mappings and proof evidence records stay private. Editing
 a valid witness revalidates the provider and its proof cache without changing
 caller or requirement identity or forcing contract-driven recompilation. Public
 complexity or resource promises belong in their own explicit contracts, not in
@@ -125,11 +125,40 @@ preserve its bound's value; an unbounded increasing view is not well-founded.
 The view handles normalization so authors do not have to write manual
 subtraction for a bounded increasing cursor.
 
-An optional `in lower..=upper` bounds the rank produced by the view, not
-storage capacity, with its lower bound setting the floor. The short form
-without `-> View` requires a carrier-declared canonical default and elaborates
+The clause ends after the subject or its optional view and arguments.
+A trailing interval on either form is invalid. The short form without
+`-> View` requires a carrier-declared canonical default and elaborates
 immediately to an explicit view. A uniquely visible user measure never acts as
 a default, so adding another declaration cannot change existing code's meaning.
+
+The view supplies the well-founded order. Fixed-width signed and unsigned
+integer carriers are finite, so a signed rank may descend through zero.
+For example, `terminates by remaining` can rank a signed countdown that
+stops at `-2`. Each recursive edge still owes its comparison, and every
+complete cycle must descend. A custom relation still requires independent
+evidence of well-foundedness.
+
+Use a parameter domain or `requires` for an actual restriction on callers.
+To prove a private bound on a computed rank, put the guarantee on the
+helper that computes it. For example, the following measure maps inputs
+from 0 through 7 to ranks from 5 down to `-2`.
+
+```omega
+machine rank(value: u64) -> i8
+    requires value <= 7
+    ensures result >= -2i8 && result <= 5i8
+    ensures (result as i64) == 5i64 - (value as i64)
+{
+    (5i64 - (value as i64)) as i8
+}
+
+measure Remaining::Complement(value: u64) -> i8 { rank(value) }
+```
+
+A machine using `terminates by value -> Remaining::Complement` must
+establish the helper's premises from its entry facts. The helper proves
+the result bounds. Those bounds stay private to the ranking proof and
+do not become additional premises of the ranked machine.
 
 Computed subjects use the ordinary proof-term meaning of each operation, and
 every intermediate must be defined under the entry requirements. With `OFFSET = 3`,
@@ -191,9 +220,9 @@ edge under [proof citation](../proofs/contracts.md#citation-and-induction),
 regardless of call syntax or runtime erasure.
 
 Computed next subjects use ordinary decrease obligations and cited lemmas;
-syntactic subterms are only an automation tier, not the semantic limit. Rank
-ranges, view-argument bounds, subject substitutions, and comparisons keep exact
-normalized witness identity.
+syntactic subterms are only an automation tier, not the semantic limit.
+View arguments, their fixed-bound obligations, subject substitutions and
+comparisons keep exact normalized witness identity.
 
 ### Computed recursive arguments in proofs
 
@@ -378,7 +407,7 @@ may be different occurrences.
 governs transactional installation and retained runnable custody.
 
 Termination is not WCET. Fixed logical work additionally bounds transitive
-calls under exact provider summaries; a rank range alone is not enough. Target
-timing, memory latency, suspension, deadlines, starvation freedom, general
+calls under exact provider summaries. Target timing, memory latency,
+suspension, deadlines, starvation freedom, general
 trace logic, and entailment between opaque profiles require separate specified
 analyses and are not implied by a termination guarantee.

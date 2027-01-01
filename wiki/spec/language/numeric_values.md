@@ -655,7 +655,7 @@ recorded in the [observation profile](../terminal-psi/observations.md)'s
 operation-crash group with the exact primitive denotation rather than a
 fabricated edge. Trap predicates cover: result outside the
 carrier, zero divisor, signed `MIN / -1` (including `MIN % -1`), shift count
-outside `0..width`, or unrepresentable conversion. Checking, verification,
+below zero or at least the operand width, or unrepresentable conversion. Checking, verification,
 interpretation, and lowering preserve exact denotation, cause, and
 path-conditioned site.
 
@@ -672,7 +672,7 @@ operator stays Exact:
 ```omega
 let next: u64 = cursor +! width;   // traps when the sum leaves u64
 let mixed: u32 = hash *% 31;       // reduces modulo 2^32
-let raised: u8 = level +| step;    // clamps to 0..=255
+let raised: u8 = level +| step;    // clamps to the inclusive bounds 0 and 255
 ```
 
 Each suffixed operator applies its policy's overflow,

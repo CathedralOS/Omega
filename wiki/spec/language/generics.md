@@ -295,7 +295,7 @@ creating a runtime-sized inline `[Element; COUNT]`. Their custody and cell
 transformations supply the initialized-prefix contract a library vector needs;
 a bare count or byte slice does not.
 
-A range like `0..=65536` or a full `u32` carrier never instructs the compiler
+A bound of 65536 or a full `u32` carrier never instructs the compiler
 to reserve its maximum on the stack. Fixed placement must fit the proved stack
 plan; value binders grant no dynamic stack layout. Insufficient static
 placement rejects, explicit runtime allocation handles its own failure, and the
@@ -412,7 +412,7 @@ Passing a value declared `u64::AtMost<256>` without explicit `BOUND` infers `256
 from its domain argument, not a tighter fact known about that value.
 `AtMost<256>` and `AtMost<512>` stay distinct because predicate containment
 grants no implicit variance; qualify a value for `AtMost<512>` explicitly after
-proving its predicate, then call `upper_bound<512>`. The `TinyBytes` equation
+proving its predicate, then call `upper_bound::<512>`. The `TinyBytes` equation
 requires exact qualified type equality.
 
 Branch facts, literal values, and stronger private contracts never alter
@@ -482,8 +482,8 @@ from explicit constants via admitted [semantic evaluation](evaluation.md);
 matching an argument already in type structure needs neither computation nor
 predicate reflection.
 
-Capacity counts elements, not inhabitants—a length in `0..=256` needs up to 256
-elements—and byte size also includes element size, alignment, and metadata.
+A length between 0 and 256 inclusive needs capacity for at most 256 elements.
+Byte size also includes element size, alignment, and metadata.
 Placement and total stack supply must fit independently before optimization.
 Runtime live length never changes fixed backing extent; growth and spilling
 need the container's explicit contract, and logical qualification grants
@@ -882,6 +882,11 @@ Expressions pass explicit generic arguments with `::<…>`, as in
 Type applications use `Buffer<8>`, and declarations introduce parameters with
 `machine identity<Value>(value: Value)`. Reference syntax lives under
 [borrows and aliases](ownership.md#borrows-and-aliases).
+
+For [domain membership](domains.md#membership-syntax), the enclosing
+construct determines the spelling. A qualified type such as
+`u64 in AtMost<8>` uses type arguments. A predicate such as
+`count in AtMost::<8>` uses expression arguments, including in proof facts.
 
 ## Inferring operand types from a generic result
 
