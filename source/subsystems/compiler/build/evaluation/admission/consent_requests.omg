@@ -1,95 +1,75 @@
-// Portable consent broker for restricted Build operations (`RestrictedProgramLaunch`,
-// `SendDatagram`, `ReceiveDatagram`, real-fs read/write).
-// Mirrors `source-rust/subsystems/compiler/build/evaluation/authority/consent/requests.rs`.
+// A review proposal carries evidence, never permission. The host supplies
+// the decision and the remaining sponsor budget for this particular effect.
+use {build_consent}/consent.omg;
 
-public const OP_RESTRICTED_PROGRAM_LAUNCH: u8 = 1u8;
-public const OP_SEND_DATAGRAM: u8 = 2u8;
-public const OP_RECEIVE_DATAGRAM: u8 = 3u8;
-public const OP_REAL_FS_READ: u8 = 4u8;
-public const OP_REAL_FS_WRITE: u8 = 5u8;
-
-public const GRANT_ROOT_SOURCE: u8 = 1u8;
-public const GRANT_ROOT_BUILD_DIR: u8 = 2u8;
-public const GRANT_ROOT_EXPLICIT_DIR: u8 = 3u8;
-
-public const CONSENT_OK: u8 = 0u8;
-public const CONSENT_ERR_UNKNOWN_OP: u8 = 1u8;
-public const CONSENT_ERR_UNGRANTED: u8 = 2u8;
-public const CONSENT_ERR_ARTIFACT_ONLY_WRITE: u8 = 3u8;
-public const CONSENT_ERR_INVALID_ROOT: u8 = 4u8;
-public const CONSENT_ERR_SPONSOR_LIMIT: u8 = 5u8;
-
-public data RestrictedBuildRequest [copy] {
-    operation_kind: u8;
-    grant_root: u8;
-    narrowed: bool8;
-    artifact_only: bool8;
-    has_explicit_grant: bool8;
-    read_grant_count: u64;
-    write_grant_count: u64;
-    sponsor_byte_limit: u64;
-    requested_bytes: u64;
+public data Decision [copy] {
+    case Ungranted;
+    case InvalidRoot;
+    case ArtifactOnlyWrite;
+    case SponsorLimit;
+    case Admitted;
+}
+public data Access [copy] {
+    case Program;
+    case Send;
+    case Receive;
+    case Read;
+    case Write;
 }
 
-public data ConsentBrokerOutcome [copy] {
-    admitted: bool8;
-    status: u8;
-    operation_kind: u8;
-}
-
-machine valid_op_kind(
-    kind: u8
-) -> bool8 {
-    kind == OP_RESTRICTED_PROGRAM_LAUNCH || kind == OP_SEND_DATAGRAM || kind == OP_RECEIVE_DATAGRAM || kind == OP_REAL_FS_READ || kind == OP_REAL_FS_WRITE
-}
-
-machine valid_grant_root(
-    root_kind: u8
-) -> bool8 {
-    root_kind == GRANT_ROOT_SOURCE || root_kind == GRANT_ROOT_BUILD_DIR || root_kind == GRANT_ROOT_EXPLICIT_DIR
-}
-
-public machine admit_restricted_build_request(
-    request: RestrictedBuildRequest
-) -> ConsentBrokerOutcome {
-    let outcome: ConsentBrokerOutcome = match {
-        !valid_op_kind(request.operation_kind) -> ConsentBrokerOutcome {
-                admitted: false,
-                status: CONSENT_ERR_UNKNOWN_OP,
-                operation_kind: 0u8
-            },
-        !valid_grant_root(request.grant_root) -> ConsentBrokerOutcome {
-                admitted: false,
-                status: CONSENT_ERR_INVALID_ROOT,
-                operation_kind: 0u8
-            },
-        !request.has_explicit_grant -> ConsentBrokerOutcome {
-                admitted: false,
-                status: CONSENT_ERR_UNGRANTED,
-                operation_kind: 0u8
-            },
-        request.operation_kind == OP_REAL_FS_WRITE && (request.artifact_only || request.write_grant_count == 0u64) ->
-            ConsentBrokerOutcome {
-                admitted: false,
-                status: CONSENT_ERR_ARTIFACT_ONLY_WRITE,
-                operation_kind: 0u8
-            },
-        request.operation_kind == OP_REAL_FS_READ && request.read_grant_count == 0u64 ->
-            ConsentBrokerOutcome {
-                admitted: false,
-                status: CONSENT_ERR_UNGRANTED,
-                operation_kind: 0u8
-            },
-        request.requested_bytes > request.sponsor_byte_limit -> ConsentBrokerOutcome {
-                admitted: false,
-                status: CONSENT_ERR_SPONSOR_LIMIT,
-                operation_kind: 0u8
-            },
-        _ -> ConsentBrokerOutcome {
-                admitted: true,
-                status: CONSENT_OK,
-                operation_kind: request.operation_kind
-            }
+public machine admit(
+    request: @|consent|::Request,
+    access: Access,
+    granted: bool8,
+    bytes: u64,
+    remaining: u64,
+    grants: @[|consent|::Grant]
+) -> Decision {
+    let scoped: bool8 = request.operation in |consent|::Operation::ScopedFilesystemExecution;
+    let filesystem: bool8 = scoped || request.operation in |consent|::Operation::UnscopedFilesystemExecution;
+    let matches: bool8 = match access {
+        Access::Program -> request.operation in |consent|::Operation::ProgramLaunch,
+        Access::Send -> request.operation in |consent|::Operation::SendDatagram,
+        Access::Receive -> request.operation in |consent|::Operation::ReceiveDatagram,
+        Access::Read -> filesystem,
+        Access::Write -> filesystem
     };
-    outcome
+    let roots: |consent|::Span = match access in Access::Write {
+        true -> request.write_grants,
+        false -> request.read_grants
+    };
+    let decision: Decision = match {
+        !granted || !matches -> Decision::Ungranted,
+        access in Access::Write && request.bounds.artifact_only -> Decision::ArtifactOnlyWrite,
+        scoped && roots.count == 0 -> Decision::Ungranted,
+        scoped && (roots.start > grants.length || roots.count > grants.length - roots.start) -> Decision::InvalidRoot,
+        scoped && !valid_roots(@grants[roots.start..roots.start + roots.count], 0) -> Decision::InvalidRoot,
+        bytes > remaining -> Decision::SponsorLimit,
+        _ -> Decision::Admitted
+    };
+    decision
+}
+
+machine valid_roots(
+    grants: @[|consent|::Grant],
+    index: u64
+) -> bool8
+    requires index <= grants.length
+    terminates by grants.length - index
+{
+    let valid: bool8 = match index == grants.length {
+        true -> true,
+        false -> {
+            let root: bool8 = match grants[index].root {
+                |consent|::GrantRoot::SourceInventory -> true,
+                |consent|::GrantRoot::StagedOutput -> true,
+                |consent|::GrantRoot::Other { identity } -> identity != 0
+            };
+            match root {
+                true -> valid_roots(grants, index + 1),
+                false -> false
+            }
+        }
+    };
+    valid
 }

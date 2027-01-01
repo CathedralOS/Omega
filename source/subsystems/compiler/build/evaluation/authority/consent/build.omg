@@ -1,0 +1,14 @@
+use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use consent_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "build_consent" };
+    let memory: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @memory[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../filesystem" }), @memory[..]);
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../model" }));
+    _ = builder.tests.group::<|test|::ConsentTests::run>();
+}

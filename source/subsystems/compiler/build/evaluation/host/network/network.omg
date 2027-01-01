@@ -1,3 +1,4 @@
+use {build_consent}/consent.omg;
 // Per-activation UDP datagram channel admission for Build code granted `--allow Network`.
 // Mirrors `source-rust/subsystems/compiler/build/evaluation/host/network.rs`.
 
@@ -40,17 +41,137 @@ public machine admit_datagram_operation(
     policy: DatagramChannelPolicy,
     op_kind: u8,
     port: u16,
-    payload_bytes: u32
+    payload_bytes: u64
 ) -> u8 {
     let outcome: u8 = match {
         !policy.network_grant_enabled -> NET_ERR_UNGRANTED,
         op_kind != DATAGRAM_OP_SEND && op_kind != DATAGRAM_OP_RECEIVE -> NET_ERR_INVALID_OP,
         op_kind == DATAGRAM_OP_SEND && !policy.allow_send -> NET_ERR_UNGRANTED,
         op_kind == DATAGRAM_OP_RECEIVE && !policy.allow_receive -> NET_ERR_UNGRANTED,
-        port == 0u16 -> NET_ERR_PORT_ZERO,
-        payload_bytes >(MAX_DATAGRAM_BYTES as u32) -> NET_ERR_PAYLOAD_TOO_LARGE,
+        op_kind == DATAGRAM_OP_SEND && port == 0u16 -> NET_ERR_PORT_ZERO,
+        op_kind == DATAGRAM_OP_SEND && payload_bytes >(MAX_DATAGRAM_BYTES as u64) -> NET_ERR_PAYLOAD_TOO_LARGE,
         policy.datagrams_used >= policy.max_datagrams -> NET_ERR_BUDGET_EXHAUSTED,
         _ -> NET_OK
     };
     outcome
+}
+
+public data ReplyShape [copy] {
+    type_id: u64;
+    received: u64;
+    count_field: u64;
+    unavailable: u64;
+    too_large: u64;
+}
+public data Installation [copy] {
+    send: bool8;
+    reply: ReplyShape;
+}
+
+// IDs come from the checked Received(count: u64), Unavailable, TooLarge sum.
+public machine install(
+    channel: @mutable Installation,
+    request: @|consent|::Request,
+    shape: ReplyShape,
+    policy: DatagramChannelPolicy
+) -> bool8 {
+    let previous: ReplyShape = channel.reply;
+    let accepted: bool8 = match {
+        admit_datagram_install(policy) != NET_OK -> false,
+        request.operation in |consent|::Operation::SendDatagram && policy.allow_send -> {
+            channel.send = true;
+            true
+        },
+        !policy.allow_receive || !(request.operation in |consent|::Operation::ReceiveDatagram) -> false,
+        shape.type_id == 0 || shape.received == 0 || shape.unavailable == 0 || shape.too_large == 0 || shape.count_field == 0 -> false,
+        shape.received == shape.unavailable || shape.received == shape.too_large || shape.unavailable == shape.too_large -> false,
+        previous.type_id != 0 && (shape.type_id != previous.type_id || shape.received != previous.received || shape.count_field != previous.count_field || shape.unavailable != previous.unavailable || shape.too_large != previous.too_large) ->
+            false,
+        _ -> {
+            channel.reply = shape;
+            true
+        }
+    };
+    accepted
+}
+
+public data Reply [copy] {
+    case Rejected;
+    case Unavailable;
+    case TooLarge;
+    case Received(count: u64);
+}
+
+public machine packet_window(
+    length: u64
+) -> u64 {
+    transition {
+        length >= (MAX_DATAGRAM_BYTES as u64) -> (MAX_DATAGRAM_BYTES as u64) + 1,
+        _ -> length + 1
+    }
+}
+
+public machine finish_reply(
+    packet: @[u8],
+    destination: @mutable [u8]
+) -> Reply {
+    let result: Reply = match {
+        packet.length >= packet_window(destination.length) -> Reply::TooLarge,
+        packet.length > destination.length -> Reply::TooLarge,
+        _ -> {
+            copy_packet(packet, destination, 0);
+            Reply::Received { count: packet.length }
+        }
+    };
+    result
+
+    machine copy_packet(
+        packet: @[u8],
+        destination: @mutable [u8],
+        index: u64
+    )
+        requires index <= packet.length && packet.length <= destination.length
+        terminates by packet.length - index
+    {
+        match index < packet.length {
+            true -> {
+                destination[index] = packet[index];
+                copy_packet(packet, destination, index + 1)
+            },
+            false -> {}
+        };
+    }
+}
+
+public data Effect [copy] {
+    case Refused(status: u8);
+    case Sent(accepted: bool8);
+    case ReplyVariant(type_id: u64, case_id: u64, field_id: u64, count: u64);
+}
+
+public machine reply_effect(
+    shape: ReplyShape,
+    reply: Reply
+) -> Effect {
+    transition reply {
+        Reply::Rejected -> Effect::Refused { status: NET_ERR_INVALID_OP },
+        Reply::Unavailable -> Effect::ReplyVariant {
+                type_id: shape.type_id,
+                case_id: shape.unavailable,
+                field_id: 0,
+                count: 0
+            },
+        Reply::TooLarge -> Effect::ReplyVariant {
+                type_id: shape.type_id,
+                case_id: shape.too_large,
+                field_id: 0,
+                count: 0
+            },
+        Reply::Received { count } -> Effect::ReplyVariant {
+                type_id: shape.type_id,
+                case_id: shape.received,
+                field_id: shape.count_field,
+                count: count
+            }
+    }
 }

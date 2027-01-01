@@ -1,0 +1,50 @@
+use consent.omg;
+
+public trait ConsentTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_target_preserves_grants_and_bounds()
+    satisfies ConsentTests::run
+    crashes? Trap
+{
+    let execution: |consent|::Profile = |consent|::Profile { present: true, identity: 1 };
+    let target: |consent|::Profile = |consent|::Profile { present: true, identity: 2 };
+    let reads: |consent|::Span = |consent|::Span { start: 0, count: 1 };
+    let writes: |consent|::Span = |consent|::Span { start: 1, count: 1 };
+    let bounds: |consent|::Bounds = |consent|::Bounds { required_outputs: writes, artifact_only: true, .. };
+    let retained: |consent|::Request = |consent|::from_retained(
+        |consent|::Operation::ScopedFilesystemExecution,
+        reads,
+        writes,
+        bounds,
+        execution,
+        |consent|::Profile { .. }
+    );
+    let scoped: |consent|::Request = |consent|::for_target(retained, target);
+    require_ok(!retained.target.present && scoped.target.present && scoped.target.identity == 2 && scoped.execution.identity == 1);
+    require_ok(scoped.read_grants.count == 1 && scoped.write_grants.start == 1 && scoped.bounds.artifact_only && scoped.bounds.required_outputs.count == 1);
+    require_ok(!scoped.has_call_path && |consent|::datagram_physical_authority(scoped.operation) in |consent|::PhysicalAuthority::NoDatagram);
+    let send: |consent|::Request = |consent|::for_udp(|consent|::DatagramAccess::Send, reads, bounds, execution);
+    let receive: |consent|::Request = |consent|::for_udp(|consent|::DatagramAccess::ReceiveReply, writes, bounds, execution);
+    require_ok(send.has_call_path && send.read_grants.count == 0 && receive.call_path.start == 1 && !receive.target.present);
+    require_ok(|consent|::datagram_physical_authority(send.operation) in |consent|::PhysicalAuthority::HostNetworkStackAndOffMachineNetworkTransmit);
+    require_ok(|consent|::datagram_physical_authority(receive.operation) in |consent|::PhysicalAuthority::HostNetworkStackAndOffMachineNetworkTransmit);
+    let program: |consent|::Request = |consent|::for_program(|consent|::ProgramLaunch { timeout_ms: 50,.. }, bounds, execution);
+    require_ok(!program.has_call_path && program.write_grants.count == 0 && program.execution.present && program.operation in |consent|::Operation::ProgramLaunch);
+}

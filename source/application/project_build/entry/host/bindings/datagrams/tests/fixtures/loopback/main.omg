@@ -1,0 +1,147 @@
+use {build_datagram_host}/datagrams.omg;
+use {omega}/language/core/authority/network_authority.omg as authority;
+use {omega}/language/core/process/process_exit.omg;
+use {build_consent}/consent.omg;
+use {build_host_network}/network.omg as net;
+use {system}/network/network.omg as sockets;
+
+machine require_ok(
+    condition: bool8
+)
+    reaches |process_exit|::ProcessExit
+    terminates?
+{
+    match condition {
+        true -> {},
+        false -> |process_exit|::ProcessExit::exit_process(1)
+    };
+}
+
+machine main()
+    blocks?
+    reaches |process_exit|::ProcessExit + |authority|::Network + |authority|::NetworkInitiateContact + |authority|::NetworkSend + |authority|::NetworkReceive
+    terminates?
+{
+    mutable channel: |datagrams|::Channel;
+    mutable policy: |net|::DatagramChannelPolicy = |net|::DatagramChannelPolicy {
+        network_grant_enabled: true,
+        allow_send: true,
+        allow_receive: true,
+        max_channels: 1,
+        max_datagrams: 6,
+        ..
+    };
+    let shape: |net|::ReplyShape = |net|::ReplyShape {
+        type_id: 5,
+        received: 1,
+        count_field: 2,
+        unavailable: 3,
+        too_large: 4
+    };
+    let send: |consent|::Request = |consent|::for_udp(
+        |consent|::DatagramAccess::Send,
+        |consent|::Span { .. },
+        |consent|::Bounds { .. },
+        |consent|::Profile { .. }
+    );
+    let receive: |consent|::Request = |consent|::for_udp(
+        |consent|::DatagramAccess::ReceiveReply,
+        |consent|::Span { .. },
+        |consent|::Bounds { .. },
+        |consent|::Profile { .. }
+    );
+    require_ok(|net|::install(@mutable channel.installed, @send, shape, policy));
+    require_ok(|net|::install(@mutable channel.installed, @receive, shape, policy));
+    mutable scratch: [u8; 3];
+    mutable output: [u8; 2] = [9u8, 9u8];
+    let first: |datagrams|::DispatchResult = blocks? |datagrams|::dispatch(
+        channel,
+        @mutable policy,
+        |consent|::DatagramAccess::ReceiveReply,
+        "",
+        "",
+        @mutable scratch[..],
+        @mutable output[..]
+    );
+    match first.outcome {
+        |net|::Effect::ReplyVariant { type_id, case_id, field_id, count } -> require_ok(type_id == 5 && case_id == 3 && field_id == 0 && count == 0),
+        _ -> require_ok(false)
+    };
+    require_ok(output[0] == 9 && output[1] == 9 && policy.datagrams_used == 1);
+    let refused: |datagrams|::DispatchResult = blocks? |datagrams|::dispatch(
+        first.channel,
+        @mutable policy,
+        |consent|::DatagramAccess::Send,
+        "example.org:8080",
+        "x",
+        @mutable scratch[..],
+        @mutable output[..]
+    );
+    require_ok(refused.outcome in |net|::Effect::Refused && policy.datagrams_used == 1);
+    let bound: |sockets|::DatagramSocketOutcome = blocks? |sockets|::NetworkService::bind_datagram(|sockets|::ipv4_endpoint(127, 0, 0, 1, 0));
+    match bound {
+        |sockets|::DatagramSocketOutcome::Error { .. } -> |process_exit|::ProcessExit::exit_process(2),
+        |sockets|::DatagramSocketOutcome::Ok { socket } -> {
+            mutable remote: [u8; 15] = "127.0.0.1:00000";
+            let port: u16 = socket.local.port;
+            require_ok(port != 0);
+            remote[10] = (48u16 + port / 10000u16) as u8;
+            remote[11] = (48u16 + (port / 1000u16) % 10u16) as u8;
+            remote[12] = (48u16 + (port / 100u16) % 10u16) as u8;
+            remote[13] = (48u16 + (port / 10u16) % 10u16) as u8;
+            remote[14] = (48u16 + port % 10u16) as u8;
+            let sent: |datagrams|::DispatchResult = blocks? |datagrams|::dispatch(
+                refused.channel,
+                @mutable policy,
+                |consent|::DatagramAccess::Send,
+                @remote[..],
+                "",
+                @mutable scratch[..],
+                @mutable output[..]
+            );
+            match sent.outcome {
+                |net|::Effect::Sent { accepted } -> require_ok(accepted),
+                _ -> require_ok(false)
+            };
+            let packet: |sockets|::DatagramReceiveOutcome = blocks? |sockets|::NetworkService::receive_datagram(@socket, @mutable scratch[..], 3);
+            match packet {
+                |sockets|::DatagramReceiveOutcome::Error { .. } -> |process_exit|::ProcessExit::exit_process(3),
+                |sockets|::DatagramReceiveOutcome::Ok { count, peer } -> {
+                    require_ok(count == 0);
+                    _ = blocks? |sockets|::NetworkService::send_datagram_to(@socket, peer, "abc");
+                    _ = blocks? |sockets|::NetworkService::send_datagram_to(@socket, peer, "ok");
+                }
+            };
+            _ = blocks? |sockets|::NetworkService::close_datagram(socket);
+            let large: |datagrams|::DispatchResult = blocks? |datagrams|::dispatch(
+                sent.channel,
+                @mutable policy,
+                |consent|::DatagramAccess::ReceiveReply,
+                "",
+                "",
+                @mutable scratch[..],
+                @mutable output[..]
+            );
+            match large.outcome {
+                |net|::Effect::ReplyVariant { case_id,.. } -> require_ok(case_id == 4 && output[0] == 9 && output[1] == 9),
+                _ -> require_ok(false)
+            };
+            let received: |datagrams|::DispatchResult = blocks? |datagrams|::dispatch(
+                large.channel,
+                @mutable policy,
+                |consent|::DatagramAccess::ReceiveReply,
+                "",
+                "",
+                @mutable scratch[..],
+                @mutable output[..]
+            );
+            match received.outcome {
+                |net|::Effect::ReplyVariant { case_id, count, field_id,.. } ->
+                    require_ok(case_id == 1 && count == 2 && field_id == 2 && output[0] == 111 && output[1] == 107),
+                _ -> require_ok(false)
+            };
+            blocks? |datagrams|::close(received.channel);
+        }
+    };
+    |process_exit|::ProcessExit::exit_process(0)
+}

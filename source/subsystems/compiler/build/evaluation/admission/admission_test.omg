@@ -1,6 +1,7 @@
 // Positive and fail-closed negative twins for `build_evaluation_admission` (Matrix T.7).
 
 use consent_requests.omg as consent;
+use {build_consent}/consent.omg as review;
 use admission.omg as adm;
 
 public trait BuildEvaluationAdmissionTests {
@@ -20,55 +21,6 @@ machine require_ok(
             crash Trap;
         }
     };
-}
-
-public machine test_consent_broker_restricted_request_twins()
-    satisfies BuildEvaluationAdmissionTests::run
-    crashes? Trap
-{
-    let ok_req: |consent|::RestrictedBuildRequest = |consent|::RestrictedBuildRequest {
-        operation_kind: |consent|::OP_RESTRICTED_PROGRAM_LAUNCH,
-        grant_root: |consent|::GRANT_ROOT_BUILD_DIR,
-        narrowed: true,
-        artifact_only: false,
-        has_explicit_grant: true,
-        read_grant_count: 1u64,
-        write_grant_count: 1u64,
-        sponsor_byte_limit: 4096u64,
-        requested_bytes: 1024u64
-    };
-    let ok_res: |consent|::ConsentBrokerOutcome = |consent|::admit_restricted_build_request(ok_req);
-    require_ok(ok_res.admitted && ok_res.status == |consent|::CONSENT_OK);
-
-    // Negative twin 1: artifact-only real-fs write fails closed.
-    let art_write: |consent|::RestrictedBuildRequest = |consent|::RestrictedBuildRequest {
-        operation_kind: |consent|::OP_REAL_FS_WRITE,
-        grant_root: |consent|::GRANT_ROOT_BUILD_DIR,
-        narrowed: false,
-        artifact_only: true,
-        has_explicit_grant: true,
-        read_grant_count: 1u64,
-        write_grant_count: 1u64,
-        sponsor_byte_limit: 4096u64,
-        requested_bytes: 512u64
-    };
-    let refused_write: |consent|::ConsentBrokerOutcome = |consent|::admit_restricted_build_request(art_write);
-    require_ok(!refused_write.admitted && refused_write.status == |consent|::CONSENT_ERR_ARTIFACT_ONLY_WRITE);
-
-    // Negative twin 2: sponsor byte limit overflow fails closed.
-    let over_limit: |consent|::RestrictedBuildRequest = |consent|::RestrictedBuildRequest {
-        operation_kind: |consent|::OP_SEND_DATAGRAM,
-        grant_root: |consent|::GRANT_ROOT_EXPLICIT_DIR,
-        narrowed: false,
-        artifact_only: false,
-        has_explicit_grant: true,
-        read_grant_count: 0u64,
-        write_grant_count: 0u64,
-        sponsor_byte_limit: 512u64,
-        requested_bytes: 1024u64
-    };
-    let refused_limit: |consent|::ConsentBrokerOutcome = |consent|::admit_restricted_build_request(over_limit);
-    require_ok(!refused_limit.admitted && refused_limit.status == |consent|::CONSENT_ERR_SPONSOR_LIMIT);
 }
 
 public machine test_pre_effect_build_provider_admission_twins()
@@ -124,4 +76,27 @@ public machine test_pre_effect_build_provider_admission_twins()
     };
     let refused_net: |adm|::BuildAdmissionOutcome = |adm|::admit_build_provider_execution(ungranted_net);
     require_ok(!refused_net.admitted && refused_net.status == |adm|::BUILD_ADMIT_ERR_UNGRANTED_NETWORK);
+}
+
+public machine test_consent_broker_restricted_request_twins()
+    satisfies BuildEvaluationAdmissionTests::run
+    crashes? Trap
+{
+    mutable roots: [|review|::Grant; 1];
+    let program: |review|::Request = |review|::for_program(|review|::ProgramLaunch { .. }, |review|::Bounds { .. }, |review|::Profile { .. });
+    require_ok(|consent|::admit(@program, |consent|::Access::Program, true, 1024, 4096, @roots[..]) in |consent|::Decision::Admitted);
+    require_ok(|consent|::admit(@program, |consent|::Access::Program, false, 0, 0, @roots[..]) in |consent|::Decision::Ungranted);
+    mutable request: |review|::Request = |review|::Request { operation: |review|::Operation::ScopedFilesystemExecution, .. };
+    request.write_grants.count = 1;
+    request.bounds.artifact_only = true;
+    require_ok(|consent|::admit(@request, |consent|::Access::Write, true, 512, 4096, @roots[..]) in |consent|::Decision::ArtifactOnlyWrite);
+    request.bounds.artifact_only = false;
+    roots[0].root = |review|::GrantRoot::Other { identity: 0 };
+    require_ok(|consent|::admit(@request, |consent|::Access::Write, true, 1, 1, @roots[..]) in |consent|::Decision::InvalidRoot);
+    roots[0].root = |review|::GrantRoot::StagedOutput;
+    require_ok(|consent|::admit(@request, |consent|::Access::Write, true, 1, 1, @roots[..]) in |consent|::Decision::Admitted);
+    require_ok(|consent|::admit(@request, |consent|::Access::Read, true, 1, 1, @roots[..]) in |consent|::Decision::Ungranted);
+    let send: |review|::Request = |review|::for_udp(|review|::DatagramAccess::Send, |review|::Span { .. }, |review|::Bounds { .. }, |review|::Profile { .. });
+    require_ok(|consent|::admit(@send, |consent|::Access::Send, true, 1024, 512, @roots[..]) in |consent|::Decision::SponsorLimit);
+    require_ok(|consent|::admit(@send, |consent|::Access::Receive, true, 0, 0, @roots[..]) in |consent|::Decision::Ungranted);
 }

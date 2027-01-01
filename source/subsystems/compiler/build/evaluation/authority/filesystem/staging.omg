@@ -98,7 +98,7 @@ public data BindPathResult [copy] {
 public machine default_sponsor_limits(
 ) -> FilesystemSponsorLimits {
     FilesystemSponsorLimits {
-        maximum_entries: U64_MAX,
+        maximum_entries: 4096u64,
         maximum_total_logical_bytes: COMPILER_DEFAULT_STAGING_TOTAL_LOGICAL_BYTES,
         maximum_object_extent: COMPILER_DEFAULT_STAGING_MAX_OBJECT_EXTENT
     }
@@ -174,8 +174,7 @@ public machine admit_growth(
     add_bytes: u64,
     extent: u64
 ) -> u8 {
-    let outcome: u8 = match
-    state.entries <= U64_MAX - add_entries {
+    let outcome: u8 = match state.entries <= U64_MAX - add_entries {
         true -> {
             let next_entries: u64 = state.entries + add_entries;
             match next_entries > state.limits.maximum_entries {
@@ -196,9 +195,9 @@ public machine admit_growth(
                         false -> STAGING_ARITHMETIC_OVERFLOW
                     }
             }
-        }, false -> STAGING_ARITHMETIC_OVERFLOW
-    }
-    ;
+        },
+        false -> STAGING_ARITHMETIC_OVERFLOW
+    };
     outcome
 }
 
@@ -895,11 +894,14 @@ public machine commit_written(
             },
         false ->
             match actual_bytes > account.prepared.prepared_bytes {
-                true -> StagingCommitResult {
+                true -> {
+                    account.prepared = empty_prepared_transaction();
+                    StagingCommitResult {
                         status: STAGING_PARTIAL_WRITE_EXCEEDS_PREPARED,
                         has_descriptor: false,
                         descriptor: empty_descriptor()
-                    },
+                    }
+                },
                 false -> {
                     let wid: u64 = account.prepared.writer_id;
                     match wid >= account.writer_count || wid >= writers.length {
