@@ -2859,3 +2859,23 @@ public machine test_domain_settlement_requires_a_policy_and_valid_issuance()
     |types|::typed_syntax_side_table_release(move typed);
     |resolved_table|::resolved_syntax_side_table_release(move resolved);
 }
+
+public machine test_boundary_type_and_const_implementation_arity()
+    satisfies Stage04PrepBucketTests::run
+    crashes? Trap
+{
+    let valid: @[u8] = "data Context {} trait SharedStart<Value> { machine run(context: @Value) -> u64 reaches none; } Start satisfies SharedStart<Context> { machine run(context: @Context) -> u64 reaches none { 0 } } boundary trait ThreadStart { machine spawn_shared<Value, const Entry: SharedStart<Value>>(context: @Value) -> u64 reaches none; } machine launch(pool: @Context) -> u64 reaches ThreadStart { ThreadStart::spawn_shared::<Context, Start>(pool) } machine main() reaches none {}";
+    let extra: @[u8] = "data Context {} trait SharedStart<Value> { machine run(context: @Value) -> u64 reaches none; } Start satisfies SharedStart<Context> { machine run(context: @Context) -> u64 reaches none { 0 } } boundary trait ThreadStart { machine spawn_shared<Value, const Entry: SharedStart<Value>>(context: @Value) -> u64 reaches none; } machine launch(pool: @Context) -> u64 reaches ThreadStart { ThreadStart::spawn_shared::<Context, Start, Start>(pool) } machine main() reaches none {}";
+    mutable parsed: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    |test_helpers|::parse_through_prepare_single(valid, @mutable parsed, @mutable resolved, @mutable typed, @mutable prepared);
+    |test_helpers|::parse_and_resolve_single(extra, @mutable parsed, @mutable resolved);
+    |type_batch|::type_resolved_file(extra, @parsed.roots, @resolved, @mutable typed);
+    |test_helpers|::require_true(typed.refusal.kind == |types|::TYPE_REFUSAL_ARITY_MISMATCH);
+    |syntax|::parsed_text_release(move parsed);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+    |types|::typed_syntax_side_table_release(move typed);
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+}
