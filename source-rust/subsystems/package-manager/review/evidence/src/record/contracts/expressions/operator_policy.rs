@@ -6,8 +6,7 @@ use crate::record::PackageReviewNominalOwner;
 use std::fmt::Write;
 
 impl PackageReviewOperatorCoordinate {
-    #[cfg(test)]
-    pub(crate) fn policy_requirement_identity(&self) -> PackageReviewNominalIdentity {
+    pub fn policy_requirement_identity(&self) -> PackageReviewNominalIdentity {
         let mut path = String::new();
         let _ = self.write_policy_requirement(&mut path);
         PackageReviewNominalIdentity {

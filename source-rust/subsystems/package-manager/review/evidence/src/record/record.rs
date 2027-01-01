@@ -76,33 +76,30 @@ pub(crate) use contracts::{
     PackageReviewPropositionParameterApplication, PackageReviewPropositionShape,
     PackageReviewPublicPropositionBody,
 };
-pub(crate) use package::{
-    PackagePolicyBoundaryApplicationDemand, PackagePolicyProviderFamily,
-    PackagePolicyProviderFamilyCoordinate, PackagePolicyServiceProgressPremise,
-    PackagePolicyServiceProgressRoute, PackageReviewBoundaryApplicationArgument,
-    PackageReviewProviderFamilyCoverage, PackageReviewProviderSelectionAuthority,
-    PackageReviewSymbolicBoundaryApplicationArgument,
-};
 pub use package::{
-    PackagePolicyBoundaryApplicationRealization, PackagePolicyBoundaryApplications,
-    PackagePolicyBoundaryGrant, PackagePolicyBoundaryGrantKind, PackagePolicyBoundaryRealization,
-    PackagePolicyCallable, PackagePolicyCallableConformance, PackagePolicyCallableRole,
-    PackagePolicyCallables, PackagePolicyProviderBinding, PackagePolicyProviderEvaluatedSyscall,
-    PackagePolicyProviderExport, PackagePolicyProviderPlan, PackagePolicyProviderRow,
-    PackagePolicyReachMember, PackagePolicySelectedProviders, PackagePolicyServiceAuthority,
-    PackagePolicyServiceMethod, PackagePolicyServiceReach, PackagePolicyServiceReachDependency,
-    PackagePolicyServiceSignature, PackagePolicyTerminalPermission,
-    PackagePolicyTerminalPermissions, PackagePolicyTerminalService,
-    PackageReviewBoundaryApplication, PackageReviewCheckedServiceReach,
-    PackageReviewCompilerIntrinsicExecution, PackageReviewProviderGrantSelectorKind,
-    PackageReviewSelectedInstallationReach,
+    PackagePolicyBoundaryApplicationDemand, PackagePolicyBoundaryApplicationRealization,
+    PackagePolicyBoundaryApplications, PackagePolicyBoundaryGrant, PackagePolicyBoundaryGrantKind,
+    PackagePolicyBoundaryRealization, PackagePolicyCallable, PackagePolicyCallableConformance,
+    PackagePolicyCallableRole, PackagePolicyCallables, PackagePolicyProviderBinding,
+    PackagePolicyProviderEvaluatedSyscall, PackagePolicyProviderExport,
+    PackagePolicyProviderFamily, PackagePolicyProviderFamilyCoordinate, PackagePolicyProviderPlan,
+    PackagePolicyProviderRow, PackagePolicyReachMember, PackagePolicySelectedProviders,
+    PackagePolicyServiceAuthority, PackagePolicyServiceMethod, PackagePolicyServiceReach,
+    PackagePolicyServiceReachDependency, PackagePolicyServiceSignature,
+    PackagePolicyTerminalPermission, PackagePolicyTerminalPermissions,
+    PackagePolicyTerminalService, PackageReviewBoundaryApplication,
+    PackageReviewBoundaryApplicationArgument, PackageReviewCheckedServiceReach,
+    PackageReviewCompilerIntrinsicExecution, PackageReviewProviderFamilyCoverage,
+    PackageReviewProviderGrantSelectorKind, PackageReviewProviderSelectionAuthority,
+    PackageReviewSelectedInstallationReach, PackageReviewSymbolicBoundaryApplicationArgument,
 };
+pub(crate) use package::{PackagePolicyServiceProgressPremise, PackagePolicyServiceProgressRoute};
 pub use policy_rows::{
     PACKAGE_POLICY_ROW_VERSION, PackagePolicyRow, PackagePolicyRowKind, PackagePolicyRowLimits,
     PackagePolicyRowUsage,
 };
 pub use public_policy::PackagePolicyMachineParameterSignature;
-pub(crate) use public_policy::PackagePolicyOperatorShape;
+pub use public_policy::PackagePolicyOperatorShape;
 pub(in crate::record) use public_policy::validation;
 pub use public_policy::{
     PackagePolicyConformanceShape, PackagePolicyDataShape, PackagePolicyDomainShape,

@@ -103,15 +103,15 @@ impl PackagePolicyDomainShape {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackagePolicyOperatorShape {
-    pub(crate) coordinate: PackageReviewOperatorCoordinate,
-    pub(crate) is_boundary: bool,
-    pub(crate) spelling: Option<language_core::OperatorSpelling>,
-    pub(crate) lifetime_parameter_count: usize,
-    pub(crate) type_parameters: Vec<PackagePolicyTypeParameter>,
-    pub(crate) parameters: Vec<PackageReviewSignatureParameter>,
-    pub(crate) return_type: Option<PackageReviewTypeIdentity>,
-    pub(crate) contracts: Vec<PackageReviewCallableContract>,
-    pub(crate) published_crash: Vec<PackagePolicyCrashRoute>,
+    pub coordinate: PackageReviewOperatorCoordinate,
+    pub is_boundary: bool,
+    pub spelling: Option<language_core::OperatorSpelling>,
+    pub lifetime_parameter_count: usize,
+    pub type_parameters: Vec<PackagePolicyTypeParameter>,
+    pub parameters: Vec<PackageReviewSignatureParameter>,
+    pub return_type: Option<PackageReviewTypeIdentity>,
+    pub contracts: Vec<PackageReviewCallableContract>,
+    pub published_crash: Vec<PackagePolicyCrashRoute>,
 }
 
 /// The alias owns a public name and binders. Its expansion is the existing carrier's checked type.

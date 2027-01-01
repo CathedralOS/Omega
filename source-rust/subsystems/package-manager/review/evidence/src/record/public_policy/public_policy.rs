@@ -19,11 +19,10 @@ use crate::record::{
     PackageReviewPropositionParameterSignature, PackageReviewServiceIdentity,
     PackageReviewSignatureParameter, PackageReviewSynchronousInvocation, PackageReviewTypeIdentity,
 };
-pub(crate) use declarations::PackagePolicyOperatorShape;
 pub use declarations::{
     PackagePolicyConformanceShape, PackagePolicyDataShape, PackagePolicyDomainShape,
-    PackagePolicyMathematicalDefinition, PackagePolicyTraitRequirement, PackagePolicyTraitShape,
-    PackagePolicyTypeAlias,
+    PackagePolicyMathematicalDefinition, PackagePolicyOperatorShape, PackagePolicyTraitRequirement,
+    PackagePolicyTraitShape, PackagePolicyTypeAlias,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]

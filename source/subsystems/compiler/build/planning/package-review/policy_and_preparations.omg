@@ -143,16 +143,16 @@ public machine is_retained_native_callback_application(
 }
 
 public machine validate_module_authority_inventory(
-    has_provider_instance_requirements: bool8,
-    has_boundary_application_candidates: bool8,
-    has_boundary_application_demands: bool8,
+    has_unmatched_provider_instance_requirements: bool8,
+    has_unprojected_boundary_application_candidates: bool8,
+    has_unprojected_boundary_application_demands: bool8,
     has_interrupt_registrations: bool8,
     has_unretained_external_providers: bool8,
     has_unretained_callback_applications: bool8,
     has_service_register_access: bool8
 ) -> u8 {
-    let outcome: u8 = match has_provider_instance_requirements || has_boundary_application_candidates || has_boundary_application_demands || has_interrupt_registrations
-            || has_unretained_external_providers || has_unretained_callback_applications {
+    let outcome: u8 = match has_unmatched_provider_instance_requirements || has_unprojected_boundary_application_candidates || has_unprojected_boundary_application_demands
+            || has_interrupt_registrations || has_unretained_external_providers || has_unretained_callback_applications {
         true -> MODULE_INVENTORY_REFUSED_BOUNDARY_AUTHORITY,
         false ->
             match has_service_register_access {
@@ -1848,4 +1848,248 @@ public machine validate_semantic_bindings_terminal_permissions(
         };
         outcome
     }
+}
+
+// Mirrors `provider_review/boundary_applications.rs` Arms 12, 13, 14, 16, 17 (v82).
+public const BOUNDARY_REALIZATION_NONGENERIC_CHECKED_BODY: u8 = 0u8;
+public const BOUNDARY_REALIZATION_SPECIALIZED_CHECKED_BODY: u8 = 1u8;
+public const BOUNDARY_REALIZATION_EXACT_COMPILER_INTRINSIC: u8 = 2u8;
+
+public data ProviderInstanceRequirementEntry [copy] {
+    has_matching_admitted_plan_row: bool8;
+    declaration_application_matches: bool8;
+    receiving_application_matches: bool8;
+    receiving_regions_match: bool8;
+}
+
+public data BoundaryApplicationCandidateEntry [copy] {
+    applies_to_target: bool8;
+    realization_kind: u8;
+    has_exact_application: bool8;
+    selected_plan_in_bounds: bool8;
+    requirement_matches_coordinate: bool8;
+    provider_family_complete: bool8;
+}
+
+public data BoundaryApplicationDemandEntry [copy] {
+    has_unique_operation_owner: bool8;
+    is_symbolic: bool8;
+    producer_is_public_checked_body: bool8;
+    all_binders_in_scope: bool8;
+    owner_operator_declared_in_public_api: bool8;
+    closed_demand_satisfied: bool8;
+}
+
+public data CallbackApplicationRetentionEntry [copy] {
+    entry_admitted: bool8;
+    registrar_reviewed: bool8;
+    body_reviewed: bool8;
+    covered_by_native_slot: bool8;
+    covered_by_checked_provider_slot: bool8;
+}
+
+public data IndirectCallReachEntry [copy] {
+    caller_reviewed: bool8;
+    targets_resolved: bool8;
+    all_selected_targets_reviewed: bool8;
+    bounded_by_declared_static_callback_parameter: bool8;
+}
+
+public machine is_admitted_provider_instance_requirement(
+    entry: ProviderInstanceRequirementEntry
+) -> bool8
+    reaches none
+{
+    entry.has_matching_admitted_plan_row && entry.declaration_application_matches && entry.receiving_application_matches && entry.receiving_regions_match
+}
+
+public machine has_unmatched_provider_instance_requirements(
+    entries: @[ProviderInstanceRequirementEntry]
+) -> bool8
+    reaches none
+{
+    scan(entries, 0u64)
+
+    machine scan(
+        rows: @[ProviderInstanceRequirementEntry],
+        index: u64
+    ) -> bool8
+        reaches none
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match index < rows.length {
+            false -> false,
+            true ->
+                match is_admitted_provider_instance_requirement(rows[index]) {
+                    true -> scan(rows, index + 1u64),
+                    false -> true
+                }
+        };
+        outcome
+    }
+}
+
+public machine is_projected_boundary_application_candidate(
+    entry: BoundaryApplicationCandidateEntry
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match !entry.applies_to_target {
+        true -> true,
+        false ->
+            match !entry.selected_plan_in_bounds || !entry.requirement_matches_coordinate || !entry.provider_family_complete {
+                true -> false,
+                false ->
+                    match entry.realization_kind {
+                        0u8 -> !entry.has_exact_application,
+                        1u8 -> entry.has_exact_application,
+                        2u8 -> !entry.has_exact_application,
+                        _ -> false
+                    }
+            }
+    };
+    outcome
+}
+
+public machine has_unprojected_boundary_application_candidates(
+    entries: @[BoundaryApplicationCandidateEntry]
+) -> bool8
+    reaches none
+{
+    scan(entries, 0u64)
+
+    machine scan(
+        rows: @[BoundaryApplicationCandidateEntry],
+        index: u64
+    ) -> bool8
+        reaches none
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match index < rows.length {
+            false -> false,
+            true ->
+                match is_projected_boundary_application_candidate(rows[index]) {
+                    true -> scan(rows, index + 1u64),
+                    false -> true
+                }
+        };
+        outcome
+    }
+}
+
+public machine is_projected_boundary_application_demand(
+    entry: BoundaryApplicationDemandEntry
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match !entry.has_unique_operation_owner {
+        true -> false,
+        false ->
+            match entry.is_symbolic {
+                true -> entry.producer_is_public_checked_body && entry.all_binders_in_scope && entry.owner_operator_declared_in_public_api,
+                false -> entry.closed_demand_satisfied
+            }
+    };
+    outcome
+}
+
+public machine has_unprojected_boundary_application_demands(
+    entries: @[BoundaryApplicationDemandEntry]
+) -> bool8
+    reaches none
+{
+    scan(entries, 0u64)
+
+    machine scan(
+        rows: @[BoundaryApplicationDemandEntry],
+        index: u64
+    ) -> bool8
+        reaches none
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match index < rows.length {
+            false -> false,
+            true ->
+                match is_projected_boundary_application_demand(rows[index]) {
+                    true -> scan(rows, index + 1u64),
+                    false -> true
+                }
+        };
+        outcome
+    }
+}
+
+public machine is_retained_callback_application_entry(
+    entry: CallbackApplicationRetentionEntry
+) -> bool8
+    reaches none
+{
+    entry.entry_admitted && entry.registrar_reviewed && entry.body_reviewed && (entry.covered_by_native_slot || entry.covered_by_checked_provider_slot)
+}
+
+public machine has_unretained_callback_application_entries(
+    entries: @[CallbackApplicationRetentionEntry]
+) -> bool8
+    reaches none
+{
+    scan(entries, 0u64)
+
+    machine scan(
+        rows: @[CallbackApplicationRetentionEntry],
+        index: u64
+    ) -> bool8
+        reaches none
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match index < rows.length {
+            false -> false,
+            true ->
+                match is_retained_callback_application_entry(rows[index]) {
+                    true -> scan(rows, index + 1u64),
+                    false -> true
+                }
+        };
+        outcome
+    }
+}
+
+public machine is_admitted_indirect_call(
+    entry: IndirectCallReachEntry
+) -> bool8
+    reaches none
+{
+    entry.caller_reviewed && entry.all_selected_targets_reviewed && (entry.targets_resolved || entry.bounded_by_declared_static_callback_parameter)
+}
+
+public machine validate_module_authority_inventory_v82(
+    provider_instance_requirements: @[ProviderInstanceRequirementEntry],
+    boundary_application_candidates: @[BoundaryApplicationCandidateEntry],
+    boundary_application_demands: @[BoundaryApplicationDemandEntry],
+    has_interrupt_registrations: bool8,
+    external_providers: @[ExternalProviderRetentionEntry],
+    target_is_wasm: bool8,
+    target_is_fixed_image: bool8,
+    callback_applications: @[CallbackApplicationRetentionEntry],
+    has_service_register_access: bool8
+) -> u8
+    reaches none
+{
+    let unmatched_instances: bool8 = has_unmatched_provider_instance_requirements(provider_instance_requirements);
+    let unprojected_candidates: bool8 = has_unprojected_boundary_application_candidates(boundary_application_candidates);
+    let unprojected_demands: bool8 = has_unprojected_boundary_application_demands(boundary_application_demands);
+    let unretained_external: bool8 = has_unretained_external_provider_entries(external_providers, target_is_wasm, target_is_fixed_image);
+    let unretained_callbacks: bool8 = has_unretained_callback_application_entries(callback_applications);
+    validate_module_authority_inventory(
+        unmatched_instances,
+        unprojected_candidates,
+        unprojected_demands,
+        has_interrupt_registrations,
+        unretained_external,
+        unretained_callbacks,
+        has_service_register_access
+    )
 }
