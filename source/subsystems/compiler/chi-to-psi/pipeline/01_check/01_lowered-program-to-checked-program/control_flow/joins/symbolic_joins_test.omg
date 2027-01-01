@@ -4004,3 +4004,183 @@ public machine test_after_operation_available_pos_preserves_post_write_fact_twin
         require_ok(described != pre_write_fact);
     }
 }
+
+// ---------------------------------------------------------------------------
+// P2 O(1) `atom_ht` + canonical `math_canon_ht` + compound-alias fallback twin.
+// ---------------------------------------------------------------------------
+
+machine push_noise_join_facts(
+    arena: @mutable |sa|::SymbolicPropArena,
+    dom_index: @mutable |sj|::DominanceRowIndex,
+    scalar_u64: u32,
+    int_u64: u32,
+    cursor: u32,
+    limit: u32
+)
+    requires cursor <= limit
+    terminates by limit - cursor
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let done: bool8 = cursor == limit;
+    match done {
+        true -> {},
+        false -> {
+            let v: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, cursor +| 100u32, scalar_u64);
+            let k: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, int_u64, (cursor as u64) + 1u64, false);
+            let p_le: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v, k);
+            require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 0u64, p_le));
+            match cursor < 10u32 {
+                true -> {
+                    let mv: u32 = |sa|::symbolic_arena_intern_math_embed(arena, v);
+                    let mk: u32 = |sa|::symbolic_arena_intern_math_literal_inline(arena, (cursor as u64) + 500u64, false);
+                    let p_mle: u32 = |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, mv, mk);
+                    require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 0u64, p_mle));
+                },
+                false -> {}
+            };
+        }
+    };
+    transition done {
+        true -> {},
+        false -> push_noise_join_facts(arena, dom_index, scalar_u64, int_u64, cursor + 1u32, limit)
+    }
+}
+
+public machine test_p2_atom_ht_and_math_rel_canon_index_twins()
+    satisfies SymbolicJoinsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
+            mutable arena: |sa|::SymbolicPropArena = move arena_init;
+            match |sj|::join_plan_create() {
+                |sj|::JoinPlanCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move arena);
+                    crash Trap;
+                },
+                |sj|::JoinPlanCreateOutcome::Ok { plan as plan_init } -> {
+                    mutable plan: |sj|::JoinPlan = move plan_init;
+                    match |sj|::dominance_row_index_create() {
+                        |sj|::DominanceRowIndexCreateOutcome::Failed -> {
+                            |sj|::join_plan_release(move plan);
+                            |sa|::symbolic_arena_release(move arena);
+                            crash Trap;
+                        },
+                        |sj|::DominanceRowIndexCreateOutcome::Ok { index as dom_init } -> {
+                            mutable dom_index: |sj|::DominanceRowIndex = move dom_init;
+                            run_atom_math_index_twins(@mutable arena, @mutable plan, @mutable dom_index);
+                            |sj|::dominance_row_index_release(move dom_index);
+                            |sj|::join_plan_release(move plan);
+                            |sa|::symbolic_arena_release(move arena);
+                        }
+                    }
+                }
+            }
+        }
+    };
+
+    machine run_atom_math_index_twins(
+        arena: @mutable |sa|::SymbolicPropArena,
+        plan: @mutable |sj|::JoinPlan,
+        dom_index: @mutable |sj|::DominanceRowIndex
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let int_u64: u32 = |sa|::symbolic_arena_intern_int_type(
+            arena,
+            |sa|::IntTypeRow {
+                carrier: |lp_val|::INT_CARRIER_FIXED,
+                sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                bits: 64u16
+            }
+        );
+        let scalar_u64: u32 = |sa|::symbolic_arena_intern_scalar_type(
+            arena,
+            |sa|::ScalarTypeRow {
+                kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                float_format: |lp_val|::IEEE_FMT_NONE,
+                int_bits: 64u16,
+                callable_contract_id: 0u64
+            }
+        );
+        require_ok(|sj|::dominance_row_index_init(dom_index, 4u64));
+        // Seed 160 unrelated non-math atoms + 40 unrelated math-rel atoms in block 0.
+        push_noise_join_facts(arena, dom_index, scalar_u64, int_u64, 0u32, 20u32);
+
+        let s_base: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 1u32, scalar_u64);
+        let s_total: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 2u32, scalar_u64);
+        let s_live: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 3u32, scalar_u64);
+        let s_other: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 4u32, scalar_u64);
+        let s_comp_alias: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 5u32, scalar_u64);
+        let s_one: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, int_u64, 1u64, false);
+        let s_base_plus_1: u32 = |sa|::symbolic_arena_intern_scalar_binary(arena, |st|::SCALAR_KIND_EXACT_ADD, s_base, s_one, int_u64);
+
+        let m_base: u32 = |sa|::symbolic_arena_intern_math_embed(arena, s_base);
+        let m_total: u32 = |sa|::symbolic_arena_intern_math_embed(arena, s_total);
+        let m_live: u32 = |sa|::symbolic_arena_intern_math_embed(arena, s_live);
+        let m_other: u32 = |sa|::symbolic_arena_intern_math_embed(arena, s_other);
+        let m_comp_alias: u32 = |sa|::symbolic_arena_intern_math_embed(arena, s_comp_alias);
+        let m_base_plus_1: u32 = |sa|::symbolic_arena_intern_math_embed(arena, s_base_plus_1);
+        let m_99: u32 = |sa|::symbolic_arena_intern_math_literal_inline(arena, 99u64, false);
+        let m_200: u32 = |sa|::symbolic_arena_intern_math_literal_inline(arena, 200u64, false);
+        let m_sum_live: u32 = |sa|::symbolic_arena_intern_math_binary(arena, |st|::MATH_KIND_ADD, m_base, m_live);
+        let m_sum_total: u32 = |sa|::symbolic_arena_intern_math_binary(arena, |st|::MATH_KIND_ADD, m_base, m_total);
+        let m_sum_other: u32 = |sa|::symbolic_arena_intern_math_binary(arena, |st|::MATH_KIND_ADD, m_base, m_other);
+
+        // `s_live == s_total` (clean canonical equivalence class -> hits `math_canon_ht` in O(1))
+        // `s_comp_alias == s_base + 1` (compound-aliased class -> marks `comp_has_special` -> hits `math_complex_idxs`)
+        let p_alias: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, s_live, s_total);
+        let p_comp_alias: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, s_comp_alias, s_base_plus_1);
+        let p_sum_eq_99: u32 = |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_EQUAL, m_sum_live, m_99);
+        let p_comp_lt_200: u32 = |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_LESS_THAN, m_comp_alias, m_200);
+
+        let goal_sym_eq_99: u32 = |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_EQUAL, m_99, m_sum_total);
+        let goal_comp_lt_200: u32 = |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_LESS_THAN, m_base_plus_1, m_200);
+        let goal_bad_other: u32 = |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_EQUAL, m_sum_other, m_99);
+
+        require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 0u64, p_alias));
+        require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 0u64, p_comp_alias));
+        require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 1u64, p_sum_eq_99));
+        require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 1u64, p_comp_lt_200));
+        require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 2u64, p_sum_eq_99));
+        require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 2u64, p_comp_lt_200));
+
+        let idom: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+        let allowed_vals: [u32; 5] = [1u32, 2u32, 3u32, 4u32, 5u32];
+        let empty_substs: [|sj|::ParamSubstitutionRow; 0] = [];
+        require_ok(|sj|::join_plan_add_block(plan, 4u32, false, |sa|::SYMBOLIC_NONE, @allowed_vals[..]));
+        require_ok(|sj|::join_plan_add_arrival(plan, 1u32, 2u32, 4u32, 1u32, @empty_substs[..]));
+        require_ok(|sj|::join_plan_add_arrival(plan, 2u32, 3u32, 4u32, 2u32, @empty_substs[..]));
+
+        // Positive 1: symmetric math eq proved in O(1) via `math_canon_ht` despite 20 noise atoms.
+        require_ok(|sj|::block_predicates_record_authored(@mutable plan.predicates, 4u32, goal_sym_eq_99, 0u32));
+        require_ok(|sj|::check_joins_fixed_point(arena, plan, @$dom_index, @idom[..]).ok);
+
+        // Positive 2: compound-aliased `embed(s_base + 1) < 200` proved via `math_complex_idxs` fallback.
+        require_ok(|sj|::block_predicates_record_authored(@mutable plan.predicates, 4u32, goal_comp_lt_200, 0u32));
+        require_ok(|sj|::check_joins_fixed_point(arena, plan, @$dom_index, @idom[..]).ok);
+
+        // Fail-closed negative: unaliased `other` must be refused on satisfiable arrivals.
+        require_ok(|sj|::block_predicates_record_authored(@mutable plan.predicates, 4u32, goal_bad_other, 0u32));
+        let neg: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point(arena, plan, @$dom_index, @idom[..]);
+        require_ok(!neg.ok && neg.status == |sj|::JOIN_ERR_UNPROVED_AUTHORED);
+
+        // Positive 3 (const-exit + O(C) const relaxation): adding `6 <= s_other && s_other <= 5` in block 0
+        // makes both arrivals contradictory, so `check_joins_fixed_point` detects the contradiction and succeeds.
+        let s_5: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, int_u64, 5u64, false);
+        let s_6: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, int_u64, 6u64, false);
+        let p_6_le_other: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, s_6, s_other);
+        let p_other_le_5: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, s_other, s_5);
+        require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 0u64, p_6_le_other));
+        require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 0u64, p_other_le_5));
+        require_ok(|sj|::check_joins_fixed_point(arena, plan, @$dom_index, @idom[..]).ok);
+    }
+}
