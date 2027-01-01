@@ -1935,3 +1935,105 @@ public machine test_dirty_payload_twins()
     check_dirty_observation(Observation::Payload, true);
     check_dirty_observation(Observation::Payload, false);
 }
+
+public trait FrameLoanTests {
+    machine run()
+        reaches |vm|::OsPageMemory
+        crashes? Trap;
+}
+
+// frame_set_scalar saves frames[index].scalar_count before borrowing vm.frames
+// exclusively. The count survives the write. The original view must not.
+machine check_frame_update(
+    program: @mutable |lpir|::LoweredProgram,
+    reuse_view: bool8
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    |lpir|::init_lowered_program(program);
+    |fixture_types|::seed(@mutable program.types);
+    let state: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 1, 0, 0);
+    let frame: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 2, 0, 0);
+    let frames: u32 = |fixture_types|::intern_array(@mutable program.types.pool, frame, |types|::FixedArrayLength::Literal { value: 2 });
+    let slice: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, frame, 0, 0);
+    let mutable_view: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, slice);
+    let receiver: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, state);
+    let shared: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, frames);
+    let exclusive: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, frames);
+    let view: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice);
+    |lpir|::set_record_at(program, 0, |lpir|::SourceRecord::Fields { first: 0, count: 1 });
+    |lpir|::set_record_at(program, 1, |lpir|::SourceRecord::Fields { first: 1, count: 1 });
+    _ = |lpir|::set_fields_at(program, 0, |lpir|::SourceField { symbol: 3, type_id: frames,.. });
+    _ = |lpir|::set_fields_at(program, 1, |lpir|::SourceField { symbol: 4, type_id: |types|::TYPE_U64,.. });
+    program.field_count = 2;
+    let input: u32 = |lpir|::append_local(program, 5, receiver, true, false);
+    let saved: u32 = |lpir|::append_local(program, 6, view, false, false);
+    let count: u32 = |lpir|::append_local(program, 7, |types|::TYPE_U64, false, false);
+    let body: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, body);
+    let base: u32 = |lpir|::append_inst(program, body, |lpir|::OP_PARAM, receiver, input, 0, 0);
+    let field: u32 = |lpir|::append_inst(program, body, |lpir|::OP_FIELD_READ, frames, base, 0, 0);
+    let argument: u32 = |lpir|::append_inst(program, body, |lpir|::OP_BORROW, shared, field, |types|::REF_ACCESS_SHARED, 0);
+    require_ok(|lpir|::append_arg(program, argument));
+    let result: u32 = |lpir|::append_inst(program, body, |lpir|::OP_CALL, view, 10, 0, 1);
+    _ = |lpir|::append_inst(program, body, |lpir|::OP_STORE_LOCAL, view, saved, result, 0);
+    let loaded: u32 = |lpir|::append_inst(program, body, |lpir|::OP_LOAD_LOCAL, view, saved, 0, 0);
+    let index: u32 = |lpir|::append_inst(program, body, |lpir|::OP_CONST_UINT, |types|::TYPE_U64, 0, 0, 0);
+    let entry: u32 = |lpir|::append_inst(program, body, |lpir|::OP_INDEX_READ, frame, loaded, index, 0);
+    let scalar: u32 = |lpir|::append_inst(program, body, |lpir|::OP_FIELD_READ, |types|::TYPE_U64, entry, 0, 0);
+    _ = |lpir|::append_inst(program, body, |lpir|::OP_STORE_LOCAL, |types|::TYPE_U64, count, scalar, 0);
+    let writable: u32 = |lpir|::append_inst(program, body, |lpir|::OP_BORROW, exclusive, field, |types|::REF_ACCESS_MUTABLE, 0);
+    require_ok(|lpir|::append_arg(program, writable));
+    let updated: u32 = |lpir|::append_inst(program, body, |lpir|::OP_CALL, mutable_view, 12, 1, 1);
+    let target: u32 = |lpir|::append_inst(program, body, |lpir|::OP_INDEX_READ, frame, updated, index, 0);
+    let copied: u32 = |lpir|::append_inst(program, body, |lpir|::OP_LOAD_LOCAL, |types|::TYPE_U64, count, 0, 0);
+    _ = |lpir|::append_inst(program, body, |lpir|::OP_FIELD_WRITE, |types|::TYPE_U64, target, copied, 0);
+    let output: u32 = match reuse_view {
+        false -> copied,
+        true -> {
+            let original: u32 = |lpir|::append_inst(program, body, |lpir|::OP_LOAD_LOCAL, view, saved, 0, 0);
+            |lpir|::append_inst(program, body, |lpir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, original, 0, 0)
+        }
+    };
+    |lpir|::set_block_terminator(program, body, |lpir|::TERM_RETURN, output, 0, 0, 0);
+    require_ok(|lpir|::append_machine(program, |fixture|::row(9, |types|::TYPE_U64, |fixture|::frame(0, 1, 3), |fixture|::block_range(0, body, 1))) != 0);
+    let parameter: u32 = |lpir|::append_local(program, 8, shared, true, false);
+    let helper: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, helper);
+    let source: u32 = |lpir|::append_inst(program, helper, |lpir|::OP_PARAM, shared, parameter, 0, 0);
+    let window: u32 = |lpir|::append_inst(program, helper, |lpir|::OP_COLLECTION_WINDOW, view, source, 0, 0);
+    |lpir|::set_block_terminator(program, helper, |lpir|::TERM_RETURN, window, 0, 0, 0);
+    require_ok(|lpir|::append_machine(program, |fixture|::row(10, view, |fixture|::parameters(3, 1), |fixture|::block_range(1, helper, 1))) != 0);
+    require_ok(|lpir|::set_machine_result_lifetime(program, 1, true, 1));
+    let destination: u32 = |lpir|::append_local(program, 11, exclusive, true, false);
+    let writer: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, writer);
+    let storage: u32 = |lpir|::append_inst(program, writer, |lpir|::OP_PARAM, exclusive, destination, 0, 0);
+    let writable_window: u32 = |lpir|::append_inst(program, writer, |lpir|::OP_COLLECTION_WINDOW, mutable_view, storage, 0, 0);
+    |lpir|::set_block_terminator(program, writer, |lpir|::TERM_RETURN, writable_window, 0, 0, 0);
+    require_ok(|lpir|::append_machine(program, |fixture|::row(12, mutable_view, |fixture|::parameters(4, 1), |fixture|::block_range(2, writer, 1))) != 0);
+    require_ok(|lpir|::set_machine_result_lifetime(program, 2, true, 1));
+    run_loan_phase_expect(program, !reuse_view, |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
+}
+
+public machine test_frame_update()
+    satisfies FrameLoanTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory
+{
+    mutable program: |lpir|::LoweredProgram = make_program();
+    check_frame_update(@mutable program, false);
+    check_frame_update(@mutable program, true);
+    |lpir|::lowered_program_release(move program);
+}
+
+public machine test_arena_window()
+    satisfies FrameLoanTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory
+{
+    // committed_arena returns a window of a saved call result.
+    check_borrowed_call_window(false);
+    check_borrowed_call_window(true);
+}
