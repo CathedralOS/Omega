@@ -498,6 +498,9 @@ impl<'input> SideTableTyper<'input> {
         application: TypeId,
         span: SourceSpan,
     ) {
+        if self.in_contract || self.in_mathematical_definition {
+            return;
+        }
         if !self.type_mentions_unsized_boolean(application, 0) {
             return;
         }

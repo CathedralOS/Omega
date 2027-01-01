@@ -51,6 +51,7 @@ const TYPE_WORK_INLINE_CAPACITY: u64 = 64u64;
 
 data TypeWorkStack [linear] {
     spilled: bool8;
+    in_mathematical_context: bool8;
     inline_items: [TypeWorkItem; TYPE_WORK_INLINE_CAPACITY];
     items: |dynamic_buffer|::DynamicBuffer<TypeWorkItem>;
     len: u64;
@@ -59,13 +60,25 @@ data TypeWorkStack [linear] {
 machine create_type_work_stack(
     buffer: |dynamic_buffer|::DynamicBuffer<TypeWorkItem>
 ) -> TypeWorkStack {
-    TypeWorkStack { spilled: false, items: move buffer, len: 0u64, .. }
+    TypeWorkStack {
+        spilled: false,
+        in_mathematical_context: false,
+        items: move buffer,
+        len: 0u64,
+        ..
+    }
 }
 
 machine release_type_work_stack(
     stack: TypeWorkStack
 ) {
-    let { spilled as _, inline_items as _, items, len as _ } = move stack;
+    let {
+        spilled as _,
+        in_mathematical_context as _,
+        inline_items as _,
+        items,
+        len as _
+    } = move stack;
     |dynamic_buffer|::release::<TypeWorkItem>(move items);
 }
 
@@ -1080,6 +1093,19 @@ public machine reject_unsized_boolean_storage(
     rejected
 }
 
+public machine check_unsized_boolean_storage_application_in_context(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    application: u32,
+    in_mathematical_context: bool8,
+    fuel: u64,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+) {
+    match in_mathematical_context {
+        true -> {},
+        false -> check_unsized_boolean_storage_application(resolved, application, fuel, typed)
+    };
+}
+
 machine check_unsized_boolean_storage_application(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     application: u32,
@@ -1819,7 +1845,7 @@ machine instance_type(
         }
     };
     match outcome != |typed_syntax_side_table|::TYPE_NONE && |typed_syntax_side_table|::is_ok(typed) {
-        true -> check_unsized_boolean_storage_application(resolved, outcome, 128u64, typed),
+        true -> check_unsized_boolean_storage_application_in_context(resolved, outcome, stack.in_mathematical_context, 128u64, typed),
         false -> {}
     };
     let typed_ok: bool8 = |typed_syntax_side_table|::is_ok(typed);
@@ -2686,6 +2712,27 @@ public machine lower_type_or_application(
     arguments: |relocation|::PageHandleSpan,
     typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
 ) -> u32 {
+    lower_type_or_application_in_context(tables, resolved, handle, owner, arguments, false, typed)
+}
+
+machine lower_mathematical_type_reference(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    handle: |relocation|::PageHandle,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+) -> u32 {
+    lower_type_or_application_in_context(tables, resolved, handle, 0, |relocation|::PageHandleSpan { .. }, true, typed)
+}
+
+machine lower_type_or_application_in_context(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    handle: |relocation|::PageHandle,
+    owner: u32,
+    arguments: |relocation|::PageHandleSpan,
+    in_mathematical_context: bool8,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+) -> u32 {
     let fast: u32 = try_lower_reference(tables, resolved, handle, owner, typed);
     let outcome: u32 = match fast != |typed_syntax_side_table|::TYPE_NONE {
         true -> fast,
@@ -2697,6 +2744,7 @@ public machine lower_type_or_application(
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
                     mutable stack: TypeWorkStack = create_type_work_stack(move buffer);
+                    stack.in_mathematical_context = in_mathematical_context;
                     let empty: [SiblingValueField; 0] = [];
                     let result: u32 = lower_type_worklist(tables, resolved, handle, owner, arguments, @empty[..], @mutable stack, typed);
                     release_type_work_stack(move stack);
@@ -3158,7 +3206,7 @@ machine lower_type_worklist(
                                                     },
                                                     |types|::TypeReferenceNode::Slice { element_type } -> {
                                                         let elem_ty: u32 = get_type_ref_type(typed, element_type);
-                                                        match reject_unsized_boolean_storage(elem_ty, 0u64, 0u64, typed) {
+                                                        match !stack.in_mathematical_context && reject_unsized_boolean_storage(elem_ty, 0u64, 0u64, typed) {
                                                             true -> |typed_syntax_side_table|::TYPE_NONE,
                                                             false -> {
                                                                 let slice_type: u32 = |typed_syntax_side_table|::intern_type(
@@ -3187,7 +3235,7 @@ machine lower_type_worklist(
                                                     },
                                                     |types|::TypeReferenceNode::FixedArray { element_type, length } -> {
                                                         let elem_ty: u32 = get_type_ref_type(typed, element_type);
-                                                        match reject_unsized_boolean_storage(elem_ty, 0u64, 0u64, typed) {
+                                                        match !stack.in_mathematical_context && reject_unsized_boolean_storage(elem_ty, 0u64, 0u64, typed) {
                                                             true -> |typed_syntax_side_table|::TYPE_NONE,
                                                             false -> {
                                                                 let extent: |typed_syntax_side_table|::FixedArrayLength = lower_extent(
@@ -5715,7 +5763,7 @@ public machine type_mathematical_definition(
                         ) == 0 && |resolved_syntax_side_table|::type_parameters_get(resolved, target_slot - 1).count == 0;
                         match kind == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE || plain_data || (kind == |resolved_syntax_side_table|::KIND_GENERIC_PARAM
                                 && |typed_syntax_side_table|::type_kind(@typed.pool, get_sym_type(typed, target_symbol)) == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM) {
-                            true -> lower_type_reference(tables, resolved, reference, typed),
+                            true -> lower_mathematical_type_reference(tables, resolved, reference, typed),
                             false -> |typed_syntax_side_table|::TYPE_NONE
                         }
                     },
@@ -5729,7 +5777,7 @@ public machine type_mathematical_definition(
                                 arguments,
                                 arguments.count
                             ) {
-                            true -> lower_type_reference(tables, resolved, reference, typed),
+                            true -> lower_mathematical_type_reference(tables, resolved, reference, typed),
                             false -> |typed_syntax_side_table|::TYPE_NONE
                         },
                     _ -> |typed_syntax_side_table|::TYPE_NONE

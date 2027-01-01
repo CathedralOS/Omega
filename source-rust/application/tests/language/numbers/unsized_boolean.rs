@@ -1090,3 +1090,97 @@ machine main() {}
         );
     }
 }
+
+#[test]
+fn mathematical_generic_proof_constructors_and_computational_refusal() {
+    // Positive: generic constructors storing `|proof|::box(...)` or `bool` inside
+    // mathematical `let` definitions are erased and must not trigger computational
+    // unsized-Boolean field storage refusals.
+    let math_pass = r"
+use {omega}/language/core/proof/foundation.omg as proof;
+
+public data Both<Left, Right> {
+    case Pair(left: Left, right: Right);
+}
+
+public let And<v: |proof|::Level>(
+    Left: |proof|::Strict<v>,
+    Right: |proof|::Strict<v>
+): |proof|::Strict<v> = |proof|::Squash::<Both<|proof|::Box<Left>, |proof|::Box<Right>>>;
+
+public let and_intro<
+    v: |proof|::Level,
+    Left: |proof|::Strict<v>,
+    Right: |proof|::Strict<v>
+>(
+    left: Left,
+    right: Right
+): And<v>(Left, Right) =
+    |proof|::squash(Both::Pair {
+        left: |proof|::box(left),
+        right: |proof|::box(right)
+    });
+
+public let math_bool_pair(flag: bool): Both<bool, bool> =
+    Both::Pair { left: flag, right: !flag };
+
+public data PointedCarrier<carrier_level: |proof|::Level> {
+    Carrier: |proof|::Type<carrier_level>;
+    basepoint: Carrier;
+}
+
+public let pointed_carrier_pack<carrier_level: |proof|::Level>(
+    Carrier: |proof|::Type<carrier_level>,
+    basepoint: Carrier
+): PointedCarrier<carrier_level> =
+    PointedCarrier { Carrier: Carrier, basepoint: basepoint };
+
+public let pointed_carrier_basepoint<carrier_level: |proof|::Level>(
+    bundle: PointedCarrier<carrier_level>
+): bundle.Carrier = bundle.basepoint;
+
+public let pointed_carrier_basepoint_beta<carrier_level: |proof|::Level>(
+    Carrier: |proof|::Type<carrier_level>,
+    basepoint: Carrier
+): |proof|::Identity::<Carrier>(
+    pointed_carrier_basepoint::<carrier_level>(
+        pointed_carrier_pack::<carrier_level>(Carrier, basepoint)
+    ),
+    basepoint
+) = |proof|::reflexivity(basepoint);
+
+machine main() {}
+";
+    let (output, report) = program::invoke(math_pass, &["--check", "--verify"]);
+    assert!(
+        output.status.success(),
+        "mathematical generic proof/bool constructors must pass --check --verify:\n{report}"
+    );
+
+    // Negative twin: constructing the same generic `Both::Pair` with computational
+    // unsized `bool` inside a computational `machine` must still be refused.
+    let comp_fail = r"
+public data Both<Left, Right> {
+    case Pair(left: Left, right: Right);
+}
+
+machine consume<T>(value: T) {}
+
+machine bad(flag: bool) {
+    consume(Both::Pair { left: flag, right: 1u64 });
+}
+
+machine main() {
+    bad(true);
+}
+";
+    let (bad_output, bad_report) = program::invoke(comp_fail, &["--check"]);
+    assert!(
+        !bad_output.status.success(),
+        "computational generic field storage of unsized bool must still be refused:\n{bad_report}"
+    );
+    assert!(
+        bad_report.contains("generic field storage"),
+        "expected generic field storage diagnostic:\n{bad_report}"
+    );
+}
