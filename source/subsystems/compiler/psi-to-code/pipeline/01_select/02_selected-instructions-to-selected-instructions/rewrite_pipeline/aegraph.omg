@@ -1,0 +1,449 @@
+// Acyclic E-Graph (AEGraph) known-bits/range analysis and byte-cost DP extraction.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/aegraph/`.
+
+use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+
+const AEGRAPH_MAX_VREGS: u64 = 1024u64;
+const ALL_ONES_U64: u64 = 18446744073709551615u64;
+
+public data KnownBits [copy] {
+    zeros: u64;
+    ones: u64;
+}
+
+public data UnsignedRange [copy] {
+    min_value: u64;
+    max_value: u64;
+}
+
+public data AegraphBlockSummary [copy] {
+    rewritten_count: u64;
+    bytes_saved: u64;
+}
+
+public machine known_bits_unknown(
+) -> KnownBits {
+    KnownBits { zeros: 0u64, ones: 0u64 }
+}
+
+public machine known_bits_constant(
+    value: u64
+) -> KnownBits {
+    KnownBits { zeros: value ^ ALL_ONES_U64, ones: value }
+}
+
+public machine known_bits_consistent(
+    bits: KnownBits
+) -> bool8 {
+    (bits.zeros & bits.ones) == 0u64
+}
+
+public machine known_bits_is_constant(
+    bits: KnownBits
+) -> bool8 {
+    (bits.zeros & bits.ones) == 0u64 && (bits.zeros | bits.ones) == ALL_ONES_U64
+}
+
+public machine known_bits_constant_value(
+    bits: KnownBits
+) -> u64 {
+    bits.ones
+}
+
+public machine known_bits_and(
+    left: KnownBits,
+    right: KnownBits
+) -> KnownBits {
+    KnownBits {
+        zeros: left.zeros | right.zeros,
+        ones: left.ones & right.ones
+    }
+}
+
+public machine known_bits_or(
+    left: KnownBits,
+    right: KnownBits
+) -> KnownBits {
+    KnownBits {
+        zeros: left.zeros & right.zeros,
+        ones: left.ones | right.ones
+    }
+}
+
+public machine known_bits_xor(
+    left: KnownBits,
+    right: KnownBits
+) -> KnownBits {
+    KnownBits {
+        zeros: (left.zeros & right.zeros) | (left.ones & right.ones),
+        ones: (left.zeros & right.ones) | (left.ones & right.zeros)
+    }
+}
+
+public machine known_bits_shl(
+    input: KnownBits,
+    shift_amount: u8
+) -> KnownBits {
+    let outcome: KnownBits = match shift_amount >= 64u8 {
+        true -> known_bits_constant(0u64),
+        false ->
+            match shift_amount == 0u8 {
+                true -> input,
+                false -> {
+                    let shift: u64 = (shift_amount as u64) & 63u64;
+                    let low_zeros: u64 = (1u64 <<% shift) -| 1u64;
+                    KnownBits {
+                        zeros: (input.zeros <<% shift) | low_zeros,
+                        ones: input.ones <<% shift
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+public machine known_bits_shr_u(
+    input: KnownBits,
+    shift_amount: u8
+) -> KnownBits {
+    let outcome: KnownBits = match shift_amount >= 64u8 {
+        true -> known_bits_constant(0u64),
+        false ->
+            match shift_amount == 0u8 {
+                true -> input,
+                false -> {
+                    let shift: u64 = (shift_amount as u64) & 63u64;
+                    let keep_mask: u64 = ALL_ONES_U64 >> shift;
+                    let high_zeros: u64 = keep_mask ^ ALL_ONES_U64;
+                    KnownBits {
+                        zeros: (input.zeros >> shift) | high_zeros,
+                        ones: input.ones >> shift
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+public machine known_bits_zext(
+    input: KnownBits,
+    width_bits: u8
+) -> KnownBits {
+    let outcome: KnownBits = match {
+        width_bits == 0u8 -> known_bits_constant(0u64),
+        width_bits >= 64u8 -> input,
+        _ -> {
+            let low_mask: u64 = (1u64 << (width_bits as u64)) -| 1u64;
+            let high_zeros: u64 = low_mask ^ ALL_ONES_U64;
+            KnownBits {
+                zeros: (input.zeros & low_mask) | high_zeros,
+                ones: input.ones & low_mask
+            }
+        }
+    };
+    outcome
+}
+
+public machine range_from_known_bits(
+    bits: KnownBits
+) -> UnsignedRange {
+    UnsignedRange { min_value: bits.ones, max_value: bits.zeros ^ ALL_ONES_U64 }
+}
+
+public machine range_implies_non_zero(
+    bounds: UnsignedRange
+) -> bool8 {
+    bounds.min_value > 0u64
+}
+
+public machine range_fits_unsigned_width(
+    bounds: UnsignedRange,
+    width_bits: u8
+) -> bool8 {
+    let outcome: bool8 = match {
+        width_bits >= 64u8 -> true,
+        width_bits == 0u8 -> bounds.max_value == 0u64,
+        _ -> bounds.max_value <= ((1u64 << (width_bits as u64)) -| 1u64)
+    };
+    outcome
+}
+
+// Encoded byte-cost model for x86_64 and AArch64 instructions (mirrors `aegraph/cost.rs`).
+public machine encoded_instruction_byte_cost(
+    target_arch: u8,
+    opcode: u8,
+    immediate_value: u64
+) -> u32 {
+    let outcome: u32 = match target_arch == |selected_ir|::SEL_ARCH_AARCH64 {
+        true ->
+            match opcode == |selected_ir|::SEL_OP_MOV_IMM64 && immediate_value > 65535u64 {
+                true -> 8u32,
+                false -> 4u32
+            },
+        false ->
+            match {
+                opcode == |selected_ir|::SEL_OP_COPY_I64 -> 3u32,
+                opcode == |selected_ir|::SEL_OP_MOV_IMM64 ->
+                    match immediate_value <= 4294967295u64 {
+                        true -> 5u32,
+                        false -> 10u32
+                    },
+                opcode == |selected_ir|::SEL_OP_ADD_RR || opcode == |selected_ir|::SEL_OP_SUB_RR || opcode == |selected_ir|::SEL_OP_AND_RR || opcode == |selected_ir|::SEL_OP_OR_RR || opcode == |selected_ir|::SEL_OP_XOR_RR ->
+                    3u32,
+                opcode == |selected_ir|::SEL_OP_ADD_RI || opcode == |selected_ir|::SEL_OP_SUB_RI || opcode == |selected_ir|::SEL_OP_AND_RI || opcode == |selected_ir|::SEL_OP_OR_RI || opcode == |selected_ir|::SEL_OP_XOR_RI ->
+                    match immediate_value <= 127u64 {
+                        true -> 4u32,
+                        false -> 7u32
+                    },
+                opcode == |selected_ir|::SEL_OP_SHL_RI || opcode == |selected_ir|::SEL_OP_SHR_U_RI || opcode == |selected_ir|::SEL_OP_SHR_S_RI || opcode == |selected_ir|::SEL_OP_ZEXT_U8 || opcode == |selected_ir|::SEL_OP_ZEXT_U16 || opcode == |selected_ir|::SEL_OP_ZEXT_U32 ->
+                    4u32,
+                opcode == |selected_ir|::SEL_OP_MUL_RR -> 4u32,
+                opcode == |selected_ir|::SEL_OP_MUL_RI ->
+                    match immediate_value <= 127u64 {
+                        true -> 4u32,
+                        false -> 7u32
+                    },
+                opcode == |selected_ir|::SEL_OP_DIV_RR || opcode == |selected_ir|::SEL_OP_REM_RR -> 12u32,
+                _ -> 4u32
+            }
+    };
+    outcome
+}
+
+machine exact_log2_power_of_two(
+    value: u64,
+    bit: u64
+) -> u8
+    requires bit <= 64u64
+    terminates by 64u64 - bit
+{
+    transition {
+        bit >= 64u64 -> 64u8,
+        (1u64 << bit) == value -> bit as u8,
+        _ -> exact_log2_power_of_two(value, bit + 1u64)
+    }
+}
+
+machine read_vreg_known_bits(
+    zeros: @[u64],
+    ones: @[u64],
+    vreg: u16
+) -> KnownBits
+    requires zeros.length == AEGRAPH_MAX_VREGS && ones.length == AEGRAPH_MAX_VREGS
+{
+    let index: u64 = vreg as u64;
+    let outcome: KnownBits = match index > 0u64 && index < AEGRAPH_MAX_VREGS {
+        true -> KnownBits { zeros: zeros[index], ones: ones[index] },
+        false -> known_bits_unknown()
+    };
+    outcome
+}
+
+machine write_vreg_known_bits(
+    zeros: @mutable [u64],
+    ones: @mutable [u64],
+    vreg: u16,
+    bits: KnownBits
+)
+    requires zeros.length == AEGRAPH_MAX_VREGS && ones.length == AEGRAPH_MAX_VREGS
+{
+    let index: u64 = vreg as u64;
+    let _: u8 = match index > 0u64 && index < AEGRAPH_MAX_VREGS {
+        true -> {
+            zeros[index] = bits.zeros;
+            ones[index] = bits.ones;
+            0u8
+        },
+        false -> 0u8
+    };
+}
+
+machine aegraph_extract_block_loop(
+    target_arch: u8,
+    instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    cursor: u64,
+    end: u64,
+    kb_zeros: @mutable [u64],
+    kb_ones: @mutable [u64],
+    rewritten: u64,
+    bytes_saved: u64
+) -> AegraphBlockSummary
+    requires cursor <= end && end <= instructions.length && kb_zeros.length == AEGRAPH_MAX_VREGS && kb_ones.length == AEGRAPH_MAX_VREGS
+    terminates by end - cursor
+{
+    let outcome: AegraphBlockSummary = match cursor >= end {
+        true -> AegraphBlockSummary { rewritten_count: rewritten, bytes_saved: bytes_saved },
+        false -> {
+            mutable inst: |selected_ir|::SelectedInstructionEntry = instructions[cursor];
+            let opc: u8 = inst.opcode;
+            let dst: u16 = inst.destination_vreg;
+            let left_kb: KnownBits = read_vreg_known_bits(@kb_zeros[..], @kb_ones[..], inst.source_left_vreg);
+            let right_kb: KnownBits = read_vreg_known_bits(@kb_zeros[..], @kb_ones[..], inst.source_right_vreg);
+            let orig_cost: u32 = encoded_instruction_byte_cost(target_arch, opc, inst.immediate_value);
+            let is_pure_rewritable: bool8 = !inst.writes_flags && inst.trapping_index == 0u16 && dst != 0u16;
+
+            mutable out_kb: KnownBits = known_bits_unknown();
+            mutable next_rewritten: u64 = rewritten;
+            mutable next_saved: u64 = bytes_saved;
+
+            let _: u8 = match {
+                opc == |selected_ir|::SEL_OP_MOV_IMM64 -> {
+                    out_kb = known_bits_constant(inst.immediate_value);
+                    0u8
+                },
+                opc == |selected_ir|::SEL_OP_COPY_I64 -> {
+                    out_kb = left_kb;
+                    0u8
+                },
+                opc == |selected_ir|::SEL_OP_AND_RR -> {
+                    out_kb = known_bits_and(left_kb, right_kb);
+                    0u8
+                },
+                opc == |selected_ir|::SEL_OP_AND_RI -> {
+                    out_kb = known_bits_and(left_kb, known_bits_constant(inst.immediate_value));
+                    0u8
+                },
+                opc == |selected_ir|::SEL_OP_OR_RR -> {
+                    out_kb = known_bits_or(left_kb, right_kb);
+                    0u8
+                },
+                opc == |selected_ir|::SEL_OP_OR_RI -> {
+                    out_kb = known_bits_or(left_kb, known_bits_constant(inst.immediate_value));
+                    0u8
+                },
+                opc == |selected_ir|::SEL_OP_XOR_RR -> {
+                    out_kb = match inst.source_left_vreg != 0u16 && inst.source_left_vreg == inst.source_right_vreg {
+                        true -> known_bits_constant(0u64),
+                        false -> known_bits_xor(left_kb, right_kb)
+                    };
+                    0u8
+                },
+                opc == |selected_ir|::SEL_OP_XOR_RI -> {
+                    out_kb = known_bits_xor(left_kb, known_bits_constant(inst.immediate_value));
+                    0u8
+                },
+                opc == |selected_ir|::SEL_OP_SUB_RR -> {
+                    out_kb = match inst.source_left_vreg != 0u16 && inst.source_left_vreg == inst.source_right_vreg {
+                        true -> known_bits_constant(0u64),
+                        false -> known_bits_unknown()
+                    };
+                    0u8
+                },
+                opc == |selected_ir|::SEL_OP_SHL_RI -> {
+                    out_kb = known_bits_shl(left_kb, inst.shift_amount);
+                    0u8
+                },
+                opc == |selected_ir|::SEL_OP_SHR_U_RI -> {
+                    out_kb = known_bits_shr_u(left_kb, inst.shift_amount);
+                    0u8
+                },
+                opc == |selected_ir|::SEL_OP_ZEXT_U8 -> {
+                    out_kb = known_bits_zext(left_kb, 8u8);
+                    0u8
+                },
+                opc == |selected_ir|::SEL_OP_ZEXT_U16 -> {
+                    out_kb = known_bits_zext(left_kb, 16u8);
+                    0u8
+                },
+                opc == |selected_ir|::SEL_OP_ZEXT_U32 -> {
+                    out_kb = known_bits_zext(left_kb, 32u8);
+                    0u8
+                },
+                opc == |selected_ir|::SEL_OP_MUL_RI && inst.immediate_value == 0u64 -> {
+                    out_kb = known_bits_constant(0u64);
+                    0u8
+                },
+                opc == |selected_ir|::SEL_OP_MUL_RI && inst.immediate_value == 1u64 -> {
+                    out_kb = left_kb;
+                    0u8
+                },
+                _ -> 0u8
+            };
+
+            // Cost-optimal e-graph extraction for pure rewritable ops.
+            let _: u8 = match is_pure_rewritable {
+                false -> 0u8,
+                true -> {
+                    // 1. Constant folding when known_bits proves an exact constant (and not already MOV_IMM64).
+                    let folded_const: bool8 = opc != |selected_ir|::SEL_OP_MOV_IMM64 && known_bits_is_constant(out_kb);
+                    let const_val: u64 = known_bits_constant_value(out_kb);
+                    let const_cost: u32 = encoded_instruction_byte_cost(target_arch, |selected_ir|::SEL_OP_MOV_IMM64, const_val);
+                    // 2. Redundant zero-extension elimination via known-bits upper-zero proof.
+                    let redundant_zext: bool8 = (opc == |selected_ir|::SEL_OP_ZEXT_U8 && range_fits_unsigned_width(range_from_known_bits(left_kb), 8u8))
+                        || (opc == |selected_ir|::SEL_OP_ZEXT_U16 && range_fits_unsigned_width(range_from_known_bits(left_kb), 16u8)) || (opc == |selected_ir|::SEL_OP_ZEXT_U32
+                        && range_fits_unsigned_width(range_from_known_bits(left_kb), 32u8));
+                    // 3. Bitwise AND_RI / OR_RI / MUL_RI(1) identity elimination.
+                    let redundant_and_ri: bool8 = opc == |selected_ir|::SEL_OP_AND_RI && (left_kb.zeros | inst.immediate_value) == ALL_ONES_U64;
+                    let redundant_or_ri: bool8 = opc == |selected_ir|::SEL_OP_OR_RI && inst.immediate_value == 0u64;
+                    let redundant_mul_one: bool8 = opc == |selected_ir|::SEL_OP_MUL_RI && inst.immediate_value == 1u64;
+                    let copy_cost: u32 = encoded_instruction_byte_cost(target_arch, |selected_ir|::SEL_OP_COPY_I64, 0u64);
+                    // 4. Power-of-two MUL_RI -> SHL_RI strength reduction.
+                    let is_pow2_mul: bool8 = opc == |selected_ir|::SEL_OP_MUL_RI && inst.immediate_value > 1u64 && (inst.immediate_value & (inst.immediate_value -| 1u64)) == 0u64;
+                    let shl_cost: u32 = encoded_instruction_byte_cost(target_arch, |selected_ir|::SEL_OP_SHL_RI, 0u64);
+
+                    match {
+                        folded_const && const_cost <= orig_cost -> {
+                            inst.opcode = |selected_ir|::SEL_OP_MOV_IMM64;
+                            inst.source_left_vreg = 0u16;
+                            inst.source_right_vreg = 0u16;
+                            inst.source_third_vreg = 0u16;
+                            inst.immediate_value = const_val;
+                            instructions[cursor] = inst;
+                            next_rewritten = next_rewritten +| 1u64;
+                            next_saved = next_saved +| ((orig_cost -| const_cost) as u64);
+                            0u8
+                        },
+                        (redundant_zext || redundant_and_ri || redundant_or_ri || redundant_mul_one) && copy_cost <= orig_cost -> {
+                            inst.opcode = |selected_ir|::SEL_OP_COPY_I64;
+                            inst.source_right_vreg = 0u16;
+                            inst.source_third_vreg = 0u16;
+                            inst.immediate_value = 0u64;
+                            instructions[cursor] = inst;
+                            next_rewritten = next_rewritten +| 1u64;
+                            next_saved = next_saved +| ((orig_cost -| copy_cost) as u64);
+                            0u8
+                        },
+                        is_pow2_mul && shl_cost <= orig_cost -> {
+                            let shift_amt: u8 = exact_log2_power_of_two(inst.immediate_value, 0u64);
+                            match shift_amt < 64u8 {
+                                true -> {
+                                    inst.opcode = |selected_ir|::SEL_OP_SHL_RI;
+                                    inst.shift_amount = shift_amt;
+                                    inst.immediate_value = 0u64;
+                                    instructions[cursor] = inst;
+                                    out_kb = known_bits_shl(left_kb, shift_amt);
+                                    next_rewritten = next_rewritten +| 1u64;
+                                    next_saved = next_saved +| ((orig_cost -| shl_cost) as u64);
+                                    0u8
+                                },
+                                false -> 0u8
+                            }
+                        },
+                        _ -> 0u8
+                    }
+                }
+            };
+
+            write_vreg_known_bits(kb_zeros, kb_ones, dst, out_kb);
+            aegraph_extract_block_loop(target_arch, instructions, cursor + 1u64, end, kb_zeros, kb_ones, next_rewritten, next_saved)
+        }
+    };
+    outcome
+}
+
+public machine aegraph_optimize_block(
+    target_arch: u8,
+    instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    start: u64,
+    length: u64
+) -> AegraphBlockSummary {
+    let outcome: AegraphBlockSummary = match start <= instructions.length && length <= instructions.length - start {
+        false -> AegraphBlockSummary { rewritten_count: 0u64, bytes_saved: 0u64 },
+        true -> {
+            mutable kb_zeros: [u64; 1024];
+            mutable kb_ones: [u64; 1024];
+            aegraph_extract_block_loop(target_arch, instructions, start, start + length, @mutable kb_zeros[..], @mutable kb_ones[..], 0u64, 0u64)
+        }
+    };
+    outcome
+}
