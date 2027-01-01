@@ -2229,6 +2229,7 @@ public machine test_reindex()
 // assemble_*_growing keeps two nested output windows live in one call.
 machine check_assembly(
     program: @mutable |lpir|::LoweredProgram,
+    shared_first: bool8,
     same_field: bool8,
     read_parent: bool8
 )
@@ -2244,6 +2245,19 @@ machine check_assembly(
     let mutable_view: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, slice);
     let receiver: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, state);
     let exclusive: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, buffers);
+
+    let first_reference: u32 = match shared_first {
+        true -> |fixture_types|::intern_shared_reference(@mutable program.types.pool, buffers),
+        false -> exclusive
+    };
+    let first_view: u32 = match shared_first {
+        true -> |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice),
+        false -> mutable_view
+    };
+    let first_access: u32 = match shared_first {
+        true -> |types|::REF_ACCESS_SHARED,
+        false -> |types|::REF_ACCESS_MUTABLE
+    };
 
     |lpir|::set_record_at(program, 0, |lpir|::SourceRecord::Fields { first: 0, count: 1 });
     |lpir|::set_record_at(program, 1, |lpir|::SourceRecord::Fields { first: 1, count: 2 });
@@ -2263,9 +2277,9 @@ machine check_assembly(
     let report_base: u32 = |lpir|::append_inst(program, body, |lpir|::OP_LOAD_LOCAL, receiver, input, 0, 0);
     let report_outputs: u32 = |lpir|::append_inst(program, body, |lpir|::OP_FIELD_READ, outputs, report_base, 0, 0);
     let report_buffer: u32 = |lpir|::append_inst(program, body, |lpir|::OP_FIELD_READ, buffers, report_outputs, 0, 0);
-    let report_borrow: u32 = |lpir|::append_inst(program, body, |lpir|::OP_BORROW, exclusive, report_buffer, |types|::REF_ACCESS_MUTABLE, 0);
+    let report_borrow: u32 = |lpir|::append_inst(program, body, |lpir|::OP_BORROW, first_reference, report_buffer, first_access, 0);
     require_ok(|lpir|::append_arg(program, report_borrow));
-    let report: u32 = |lpir|::append_inst(program, body, |lpir|::OP_CALL, mutable_view, 12, 0, 1);
+    let report: u32 = |lpir|::append_inst(program, body, |lpir|::OP_CALL, first_view, 12, 0, 1);
 
     let error_base: u32 = |lpir|::append_inst(program, body, |lpir|::OP_LOAD_LOCAL, receiver, input, 0, 0);
     let error_outputs: u32 = |lpir|::append_inst(program, body, |lpir|::OP_FIELD_READ, outputs, error_base, 0, 0);
@@ -2277,25 +2291,38 @@ machine check_assembly(
     };
     let error_buffer: u32 = |lpir|::append_inst(program, body, |lpir|::OP_FIELD_READ, buffers, error_outputs, second_field, 0);
     let error_borrow: u32 = |lpir|::append_inst(program, body, |lpir|::OP_BORROW, exclusive, error_buffer, |types|::REF_ACCESS_MUTABLE, 0);
-    require_ok(|lpir|::append_arg(program, error_borrow));
-    let error: u32 = |lpir|::append_inst(program, body, |lpir|::OP_CALL, mutable_view, 12, 1, 1);
+    let error: u32 = match shared_first {
+        true -> error_borrow,
+        false -> {
+            require_ok(|lpir|::append_arg(program, error_borrow));
+            |lpir|::append_inst(program, body, |lpir|::OP_CALL, mutable_view, 12, 1, 1)
+        }
+    };
+    let render_start: u32 = match shared_first {
+        true -> 1,
+        false -> 2
+    };
+    let second_reference: u32 = match shared_first {
+        true -> exclusive,
+        false -> mutable_view
+    };
 
     require_ok(|lpir|::append_arg(program, report));
     require_ok(|lpir|::append_arg(program, error));
-    let assembled: u32 = |lpir|::append_inst(program, body, |lpir|::OP_CALL, |types|::TYPE_U64, 14, 2, 2);
+    let assembled: u32 = |lpir|::append_inst(program, body, |lpir|::OP_CALL, |types|::TYPE_U64, 14, render_start, 2);
     |lpir|::set_block_terminator(program, body, |lpir|::TERM_RETURN, assembled, 0, 0, 0);
     require_ok(|lpir|::append_machine(program, |fixture|::row(9, |types|::TYPE_U64, |fixture|::frame(0, 1, 2), |fixture|::block_range(0, body, 1))) != 0);
-    let destination: u32 = |lpir|::append_local(program, 11, exclusive, true, false);
+    let destination: u32 = |lpir|::append_local(program, 11, first_reference, true, false);
     let writer: u32 = |lpir|::append_block(program);
     |lpir|::begin_block_insts(program, writer);
-    let storage: u32 = |lpir|::append_inst(program, writer, |lpir|::OP_PARAM, exclusive, destination, 0, 0);
-    let writable_window: u32 = |lpir|::append_inst(program, writer, |lpir|::OP_COLLECTION_WINDOW, mutable_view, storage, 0, 0);
+    let storage: u32 = |lpir|::append_inst(program, writer, |lpir|::OP_PARAM, first_reference, destination, 0, 0);
+    let writable_window: u32 = |lpir|::append_inst(program, writer, |lpir|::OP_COLLECTION_WINDOW, first_view, storage, 0, 0);
     |lpir|::set_block_terminator(program, writer, |lpir|::TERM_RETURN, writable_window, 0, 0, 0);
-    require_ok(|lpir|::append_machine(program, |fixture|::row(12, mutable_view, |fixture|::parameters(2, 1), |fixture|::block_range(1, writer, 1))) != 0);
+    require_ok(|lpir|::append_machine(program, |fixture|::row(12, first_view, |fixture|::parameters(2, 1), |fixture|::block_range(1, writer, 1))) != 0);
     require_ok(|lpir|::set_machine_result_lifetime(program, 1, true, 1));
 
-    _ = |lpir|::append_local(program, 15, mutable_view, true, false);
-    _ = |lpir|::append_local(program, 16, mutable_view, true, false);
+    _ = |lpir|::append_local(program, 15, first_view, true, false);
+    _ = |lpir|::append_local(program, 16, second_reference, true, false);
     let render: u32 = |lpir|::append_block(program);
     |lpir|::begin_block_insts(program, render);
     let status: u32 = |lpir|::append_inst(program, render, |lpir|::OP_CONST_UINT, |types|::TYPE_U64, 0, 0, 0);
@@ -2310,8 +2337,10 @@ public machine test_assembly()
     reaches |vm|::OsPageMemory
 {
     mutable program: |lpir|::LoweredProgram = make_program();
-    check_assembly(@mutable program, false, false);
-    check_assembly(@mutable program, true, false);
-    check_assembly(@mutable program, false, true);
+    check_assembly(@mutable program, false, false, false);
+    check_assembly(@mutable program, false, true, false);
+    check_assembly(@mutable program, false, false, true);
+    check_assembly(@mutable program, true, false, false);
+    check_assembly(@mutable program, true, true, false);
     |lpir|::lowered_program_release(move program);
 }

@@ -4696,7 +4696,16 @@ machine build_provenance_and_loans(
                                 let roots: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.val_root_local);
                                 match arg_idx < roots.length && dst_idx < roots.length && roots[arg_idx] == arg_ol {
                                     true -> {
+                                        // The lender can be a field. A root alone would make a
+                                        // shared result overlap every sibling at its next call.
                                         roots[dst_idx] = arg_ol;
+                                        let paths: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.val_path_id);
+                                        match arg_idx < paths.length && dst_idx < paths.length {
+                                            true -> {
+                                                paths[dst_idx] = paths[arg_idx];
+                                            },
+                                            false -> {}
+                                        };
                                     },
                                     false -> {}
                                 };
