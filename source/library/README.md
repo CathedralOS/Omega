@@ -77,7 +77,7 @@ common definitions, then follow the operation or target you need.
 | Vector operation | [Lane and row types](hardware/simd/simd.omg) | Select a [lane type and width](hardware/simd/README.md), then follow [masks](hardware/simd/mask.omg) or [transposition](hardware/simd/transpose.omg) |
 | Windows filesystem | [Filesystem API](system/filesystem/filesystem.omg) and [host interface](system/filesystem/filesystem_host.omg) | [Windows adapter](system/filesystem/platforms/windows/adapter) and [raw calls](system/filesystem/platforms/windows/raw/README.md) |
 
-See [opt-in packages](../../packages/README.md) for collections, Base64, measurement units and scientific computing.
+See [opt-in packages](../../packages/README.md) for collections, Base64, measurement units, scientific computing and task scheduling.
 
 ## Core organization
 
@@ -85,7 +85,7 @@ See [opt-in packages](../../packages/README.md) for collections, Base64, measure
 
 - `authority/` — host capability tokens (`filesystem_authority`, `native_execution_authority`, `network_authority`, `presentation_authority`, `process_authority`, `time_authority`)
 - `collections/` — contiguous views, indexing and byte observations
-- `concurrency/` — atomics, fences, wait/wake, tasks, scheduler, activations, replies, and generators
+- `concurrency/` — atomics, fences, wait/wake, tasks, activations, replies, and generators
 - `cryptography/` — BLAKE3, SHA-256, SHA-512, SHA-3/SHAKE (FIPS 202), ML-KEM-768 (FIPS 203), ML-DSA-65 (FIPS 204), and legacy Ed25519 signing/field arithmetic
 - `defaults/build.omg` — fixed fallback Build entry; `main.omg` — validation-subject root
 - `float/` — binary float carrier, formats, semantics, operations, total order, and accuracy tolerances

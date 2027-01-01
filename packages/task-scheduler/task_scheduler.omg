@@ -1,8 +1,8 @@
-use concurrency/activation.omg;
-use types/never.omg;
-use types/option.omg;
-use concurrency/reply.omg;
-use concurrency/task.omg;
+use {omega}/language/core/concurrency/activation.omg;
+use {omega}/language/core/types/never.omg;
+use {omega}/language/core/types/option.omg;
+use {omega}/language/core/concurrency/reply.omg;
+use {omega}/language/core/concurrency/task.omg;
 
 // Cooperative task scheduling built on owned activations and typed reply
 // slots. The scheduler keeps execution control; workers check cancellation at

@@ -60,6 +60,15 @@ pub fn omega_path_literal(path: &Path) -> String {
         .replace('\\', "/")
 }
 
+/// Reference a repository package from a Build staged outside the checkout.
+/// The Build imports `{omega}/build/dependency.omg` and supplies its plan name.
+pub fn package_dependency(plan: &str, directory: &str) -> String {
+    let location = omega_path_literal(&repository_root().join("packages").join(directory));
+    format!(
+        r#"    _ = Build::dependency({plan}, |dependency|::from_source(Source::Path {{ location: "{location}" }}));"#
+    )
+}
+
 /// Writes each `(relative path, contents)` pair, creating parent directories,
 /// into a scratch directory named after `directory_prefix`. The project is
 /// removed when the returned directory is dropped.
