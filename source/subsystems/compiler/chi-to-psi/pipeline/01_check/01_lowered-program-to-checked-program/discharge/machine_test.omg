@@ -9805,3 +9805,469 @@ public machine test_unrelated_view_capacity()
     check_view_capacity(true, false);
     check_view_capacity(false, false);
 }
+
+machine column_type(
+    pool: @mutable |lp_ty|::TypePool,
+    kind: u8,
+    data_a: u32,
+    data_b: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let base_count: u64 = match (pool.count as u64) < 20u64 {
+        true -> 20u64,
+        false -> pool.count as u64
+    };
+    let next_count: u64 = base_count +| 1u64;
+    assert_coord(|lp_ty|::ensure_type_pool_capacity(pool, next_count));
+    let ks: @mutable [u8] = |lp_ty|::pool_kind_mut_slice(pool);
+    assert_coord(base_count < ks.length);
+    ks[base_count] = kind;
+    let das: @mutable [u32] = |lp_ty|::pool_data_a_mut_slice(pool);
+    assert_coord(base_count < das.length);
+    das[base_count] = data_a;
+    let dbs: @mutable [u32] = |lp_ty|::pool_data_b_mut_slice(pool);
+    assert_coord(base_count < dbs.length);
+    dbs[base_count] = data_b;
+    assert_coord(next_count <= 4294967295u64);
+    pool.count = next_count as u32;
+    next_count as u32
+}
+
+// Each wave reuses instruction ids. A returned window into field zero
+// must keep field one stable through the setter and its caller.
+public machine test_column_setter_preserves_length()
+    satisfies SnapshotReturnTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    column_case(false, false, false);
+}
+
+public machine test_column_setter_changes_length()
+    satisfies SnapshotReturnTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    column_case(false, false, true);
+}
+
+public machine test_column_wrapper_preserves_length()
+    satisfies SnapshotReturnTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    column_case(false, true, false);
+}
+
+public machine test_column_wrapper_changes_length()
+    satisfies SnapshotReturnTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    column_case(false, true, true);
+}
+
+public machine test_column_write_in_bounds_preserves_length()
+    satisfies SnapshotReturnTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    column_case(true, false, false);
+}
+
+public machine test_column_write_in_bounds_changes_length()
+    satisfies SnapshotReturnTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    column_case(true, false, true);
+}
+
+machine column_case(
+    returns_bool: bool8,
+    wrapper: bool8,
+    overwrite_length: bool8
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lp_ir|::lowered_program_create() {
+        |lp_ir|::LoweredProgramCreateOutcome::Failed -> assert_coord(false),
+        |lp_ir|::LoweredProgramCreateOutcome::Ok { program as created } -> {
+            mutable program: |lp_ir|::LoweredProgram = move created;
+            |lp_ir|::init_lowered_program(@mutable program);
+            match |disc|::symbolic_discharge_session_create() {
+                |disc|::SymbolicDischargeSessionCreateOutcome::Failed -> assert_coord(false),
+                |disc|::SymbolicDischargeSessionCreateOutcome::Ok { session as initial } -> {
+                    mutable session: |disc|::SymbolicDischargeSession = move initial;
+                    match |cverdict|::verdict_create() {
+                        |cverdict|::VerdictCreateOutcome::Failed -> assert_coord(false),
+                        |cverdict|::VerdictCreateOutcome::Ok { verdict as empty } -> {
+                            mutable verdict: |cverdict|::CheckedProgramVerdict = move empty;
+                            check_columns(@mutable program, @mutable session, @mutable verdict, returns_bool, wrapper, overwrite_length);
+                            |cverdict|::verdict_release(move verdict);
+                        }
+                    };
+                    |disc|::symbolic_discharge_session_release(move session);
+                }
+            };
+            |lp_ir|::lowered_program_release(move program);
+        }
+    };
+}
+
+machine column_decl(
+    program: @mutable |lp_ir|::LoweredProgram,
+    machine_id: u32,
+    parameter_type: u32,
+    result_type: u32,
+    checked: bool8
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    assert_coord(|lp_ir|::append_local(program, machine_id, parameter_type, true, false) == machine_id);
+    assert_coord(|lp_ir|::append_block(program) == machine_id);
+    assert_coord(|lp_ir|::append_machine(
+        program,
+        |lp_ir|::LoweredMachine {
+            sym_id: machine_id,
+            spec_id: machine_id,
+            param_start: machine_id -| 1u32,
+            param_count: 1u32,
+            return_type: result_type,
+            entry_block: machine_id,
+            block_start: machine_id -| 1u32,
+            block_count: 1u32,
+            local_start: machine_id -| 1u32,
+            local_count: 1u32,
+            assembly_verbatim: false
+        }
+    ) == machine_id);
+    assert_coord(
+        |dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+            @mutable program.symbolic_catalog.machine_spans,
+            |sym_tables|::MachineContractSpan {
+                machine_id: machine_id,
+                ensures_len: match checked {
+                    true -> 1u32,
+                    false -> 0u32
+                },
+                ..
+            }
+        )
+    );
+}
+
+machine length_stable(
+    arena: @mutable |sa|::SymbolicPropArena,
+    wrapper: bool8
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let integer: u32 = intern_u64_ity(arena);
+    let fields: [|sa|::PathSegmentRow; 2] = [
+        |sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 0u64 },
+        |sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 1u64 }
+    ];
+    let start: u64 = match wrapper {
+        true -> 0u64,
+        false -> 1u64
+    };
+    let current: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+        arena,
+        |st|::SCALAR_KIND_INTEGER_FIELD,
+        |st|::PLACE_VERSION_CURRENT,
+        0u8,
+        1u64,
+        integer,
+        @fields[start..]
+    );
+    let entry: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+        arena,
+        |st|::SCALAR_KIND_INTEGER_FIELD,
+        |st|::PLACE_VERSION_ENTRY,
+        0u8,
+        1u64,
+        integer,
+        @fields[start..]
+    );
+    |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, current, entry)
+}
+
+machine column_wave(
+    program: @mutable |lp_ir|::LoweredProgram,
+    session: @mutable |disc|::SymbolicDischargeSession,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict,
+    machine_id: u32,
+    checked: bool8,
+    refuse: bool8
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    program.wave_start = machine_id -| 1u32;
+    program.wave_end = machine_id;
+    assert_coord(|lp_bind|::place_table_intern_root(@mutable program.wave_tables.places, machine_id) == 1u32);
+    assert_coord(push_return_edge(@mutable program.wave_tables, machine_id) == 1u32);
+    let actual: u32 = match machine_id == 3u32 {
+        true ->
+            |lp_bind|::place_table_intern_projection(
+                @mutable program.wave_tables.places,
+                1u32,
+                |lp_bind|::PlaceSegment { kind: |lp_bind|::SEG_FIELD, value: 0u64 }
+            ),
+        false -> 1u32
+    };
+    assert_coord(actual != 0u32);
+    let calls: u32 = match machine_id == 1u32 {
+        true -> 0u32,
+        false -> {
+            let actuals: [|lp_edges|::Actual; 1] = [|lp_edges|::Actual { kind: |lp_edges|::ACTUAL_PLACE, id: actual as u64 }];
+            let empty: [u32; 0] = [];
+            assert_coord(|lp_edges|::invocation_table_push(
+                @mutable program.wave_tables.invocations,
+                machine_id,
+                machine_id,
+                |lp_edges|::Callee {
+                    kind: |lp_edges|::CALLEE_DECLARED,
+                    id: (machine_id -| 1u32) as u64
+                },
+                @actuals[..],
+                @empty[..],
+                0u32,
+                0u32,
+                false,
+                false
+            ) == 1u32);
+            1u32
+        }
+    };
+    // The window and the indexed store are both operation five in
+    // their respective waves. Register their sites independently.
+    let collections: u32 = match machine_id == 3u32 {
+        true -> 0u32,
+        false -> {
+            let empty: [u32; 0] = [];
+            let before: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint { kind: |lp_obl|::PT_AFTER_OPERATION, primary_id: 4u64, .. };
+            let window: bool8 = machine_id == 1u32;
+            let operation: u8 = match window {
+                true -> |lp_ir|::OP_COLLECTION_WINDOW,
+                false -> |lp_ir|::OP_INDEX_WRITE
+            };
+            let primitive: u8 = match window {
+                true -> 4u8,
+                false -> 2u8
+            };
+            let index: u64 = match window {
+                true -> 4u64,
+                false -> 3u64
+            };
+            // Model the active buffer invariant and the in-bounds branch
+            // separately from the guarantee about the entry length.
+            let arena: @mutable |sa|::SymbolicPropArena = @mutable program.wave_tables.body_props;
+            let integer: u32 = intern_u64_ity(arena);
+            let zero: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, integer, 0u64, false);
+            let length: u32 = snapshot_field(1u64, arena, 1u64, integer);
+            let bound: u32 = match window {
+                true -> {
+                    let capacity: u32 = snapshot_extent(arena, 1u64, integer);
+                    |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, length, capacity)
+                },
+                false -> |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_THAN, zero, length)
+            };
+            assert_coord(push_entry_knowledge(@mutable program.wave_tables, bound, machine_id as u64) == 1u32);
+            let safety: u32 = |lp_obl|::obligation_table_push(
+                @mutable program.wave_tables.obligations,
+                |lp_obl|::ObligationRow {
+                    kind: |lp_obl|::OBL_OPERATION_SAFETY,
+                    primary_id: 5u64,
+                    secondary_id: bound as u64,
+                    aux_tag: operation,
+                    aux_id: index,
+                    created_at: before,
+                    ..
+                }
+            );
+            assert_coord(safety == 1u32);
+            assert_coord(|sym_tables|::wave_tables_push_collection_contract(
+                @mutable program.wave_tables,
+                machine_id,
+                5u32,
+                primitive,
+                true,
+                safety,
+                before,
+                1u32,
+                false,
+                0u32,
+                false,
+                0u32,
+                false,
+                0u32,
+                @empty[..],
+                @empty[..],
+                @empty[..],
+                @empty[..]
+            ) == 1u32);
+            1u32
+        }
+    };
+    let span: |sym_tables|::MachineWaveSpan = match checked {
+        false ->
+            |sym_tables|::MachineWaveSpan {
+                machine_id: machine_id,
+                edge_len: 1u32,
+                place_len: actual,
+                invocation_len: calls,
+                collection_len: collections,
+                knowledge_len: collections,
+                obligation_len: collections,
+                ..
+            },
+        true -> {
+            let goal: u32 = length_stable(@mutable program.wave_tables.body_props, machine_id == 3u32);
+            let contract: u32 = length_stable(@mutable program.symbolic_catalog.contract_props, machine_id == 3u32);
+            assert_coord(|sym_tables|::symbolic_catalog_push_machine_ensures(
+                @mutable program.symbolic_catalog,
+                |sym_tables|::ContractClauseRow { machine_id: machine_id, prop_id: contract, .. }
+            ) == 1u32);
+            let published: u32 = |lp_obl|::obligation_table_push(
+                @mutable program.wave_tables.obligations,
+                |lp_obl|::ObligationRow {
+                    kind: |lp_obl|::OBL_PUBLISHED_GUARANTEE,
+                    primary_id: 0u64,
+                    secondary_id: 0u64,
+                    aux_tag: 0u8,
+                    aux_id: goal as u64,
+                    created_at: |lp_obl|::ProgramPoint {
+                        kind: |lp_obl|::PT_BLOCK_ENTRY,
+                        primary_id: machine_id as u64,
+                        action_ordinal: 0u32
+                    }
+                }
+            );
+            assert_coord(|lp_obl|::obligation_table_push(
+                @mutable program.wave_tables.obligations,
+                |lp_obl|::ObligationRow {
+                    kind: |lp_obl|::OBL_NORMAL_GUARANTEE,
+                    primary_id: 1u64,
+                    secondary_id: 0u64,
+                    aux_tag: 0u8,
+                    aux_id: published as u64,
+                    created_at: |lp_obl|::ProgramPoint {
+                        kind: |lp_obl|::PT_EDGE,
+                        primary_id: 1u64,
+                        action_ordinal: 0u32
+                    }
+                }
+            ) == 2u32 +| collections);
+            |sym_tables|::MachineWaveSpan {
+                machine_id: machine_id,
+                place_len: actual,
+                invocation_len: calls,
+                collection_len: collections,
+                knowledge_len: collections,
+                edge_len: 1u32,
+                obligation_len: 2u32 +| collections,
+                ..
+            }
+        }
+    };
+    assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(@mutable program.wave_tables.machine_spans, span));
+    let outcome: |disc|::WaveCheckOutcome = |disc|::check_wave_symbolic(
+        @$program,
+        session,
+        64u64,
+        program.wave_start as u64,
+        machine_id as u64,
+        |mach|::machine_check_policy_default(),
+        verdict
+    );
+    match refuse {
+        true ->
+            assert_coord(!outcome.ok && outcome.status == |disc|::WAVE_CHECK_ERR_MACHINE_REFUSED && outcome.refusal_kind == |cverdict|::CHECK_REFUSAL_POSTCONDITION
+                && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_POSTCONDITION),
+        false -> assert_coord(outcome.ok && outcome.status == |disc|::WAVE_CHECK_OK)
+    };
+}
+
+machine check_columns(
+    program: @mutable |lp_ir|::LoweredProgram,
+    session: @mutable |disc|::SymbolicDischargeSession,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict,
+    returns_bool: bool8,
+    wrapper: bool8,
+    overwrite_length: bool8
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let record: u32 = column_type(@mutable program.types.pool, |lp_ty|::TY_KIND_DATA, 10u32, 0u32);
+    let buffer: u32 = column_type(@mutable program.types.pool, |lp_ty|::TY_KIND_REFERENCE, record, |lp_ty|::REF_ACCESS_MUTABLE);
+    let slice: u32 = column_type(@mutable program.types.pool, |lp_ty|::TY_KIND_SLICE, |lp_ty|::TYPE_U32, 0u32);
+    let rows: u32 = column_type(@mutable program.types.pool, |lp_ty|::TY_KIND_REFERENCE, slice, |lp_ty|::REF_ACCESS_MUTABLE);
+    column_decl(program, 1u32, buffer, rows, false);
+    column_decl(
+        program,
+        2u32,
+        buffer,
+        match returns_bool {
+            true -> |lp_ty|::TYPE_BOOL,
+            false -> |lp_ty|::TYPE_UNIT
+        },
+        !wrapper
+    );
+    match wrapper {
+        true -> {
+            let selection: u32 = column_type(@mutable program.types.pool, |lp_ty|::TY_KIND_DATA, 11u32, 0u32);
+            let reference: u32 = column_type(@mutable program.types.pool, |lp_ty|::TY_KIND_REFERENCE, selection, |lp_ty|::REF_ACCESS_MUTABLE);
+            column_decl(program, 3u32, reference, |lp_ty|::TYPE_UNIT, true);
+        },
+        false -> {}
+    };
+    |lp_ir|::begin_block_insts(program, 1u32);
+    let source: u32 = |lp_ir|::append_inst(program, 1u32, |lp_ir|::OP_PARAM, buffer, 1u32, 0u32, 0u64);
+    let items: u32 = |lp_ir|::append_inst(program, 1u32, |lp_ir|::OP_FIELD_READ, slice, source, 0u32, 0u64);
+    let length: u32 = |lp_ir|::append_inst(program, 1u32, |lp_ir|::OP_FIELD_READ, |lp_ty|::TYPE_U64, source, 1u32, 0u64);
+    let zero: u32 = |lp_ir|::append_inst(program, 1u32, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, 0u64);
+    let window: u32 = |lp_ir|::append_inst(program, 1u32, |lp_ir|::OP_COLLECTION_WINDOW, rows, items, zero, length as u64);
+    |lp_ir|::set_block_terminator(program, 1u32, |lp_ir|::TERM_RETURN, window, 0u32, 0u32, 0u32);
+    column_wave(program, session, verdict, 1u32, false, false);
+    |lp_ir|::clear_wave(program);
+    |lp_ir|::begin_block_insts(program, 2u32);
+    let column: u32 = |lp_ir|::append_inst(program, 2u32, |lp_ir|::OP_PARAM, buffer, 2u32, 0u32, 0u64);
+    assert_coord(|lp_ir|::append_arg(program, column));
+    let view: u32 = |lp_ir|::append_inst(program, 2u32, |lp_ir|::OP_CALL, rows, 1u32, 0u32, 1u64);
+    let slot: u32 = |lp_ir|::append_inst(program, 2u32, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, 0u64);
+    let value: u32 = |lp_ir|::append_inst(program, 2u32, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U32, 0u32, 0u32, 42u64);
+    _ = |lp_ir|::append_inst(program, 2u32, |lp_ir|::OP_INDEX_WRITE, |lp_ty|::TYPE_U32, view, slot, value as u64);
+    match overwrite_length {
+        true -> {
+            _ = |lp_ir|::append_inst(program, 2u32, |lp_ir|::OP_FIELD_WRITE, |lp_ty|::TYPE_U64, column, slot, 1u64);
+        },
+        false -> {}
+    };
+    let written: u32 = match returns_bool {
+        true -> |lp_ir|::append_inst(program, 2u32, |lp_ir|::OP_CONST_BOOL, |lp_ty|::TYPE_BOOL, 0u32, 0u32, 1u64),
+        false -> 0u32
+    };
+    |lp_ir|::set_block_terminator(program, 2u32, |lp_ir|::TERM_RETURN, written, 0u32, 0u32, 0u32);
+    column_wave(program, session, verdict, 2u32, !wrapper, !wrapper && overwrite_length);
+    match wrapper {
+        true -> {
+            |lp_ir|::clear_wave(program);
+            |lp_ir|::begin_block_insts(program, 3u32);
+            let owner: u32 = |lp_ir|::append_inst(program, 3u32, |lp_ir|::OP_PARAM, |lp_ir|::locals_at(@$program, 2u64).type_id, 3u32, 0u32, 0u64);
+            let epochs: u32 = |lp_ir|::append_inst(program, 3u32, |lp_ir|::OP_FIELD_READ, buffer, owner, 0u32, 0u64);
+            assert_coord(|lp_ir|::append_arg(program, epochs));
+            _ = |lp_ir|::append_inst(program, 3u32, |lp_ir|::OP_CALL, |lp_ty|::TYPE_UNIT, 2u32, 0u32, 1u64);
+            |lp_ir|::set_block_terminator(program, 3u32, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+            column_wave(program, session, verdict, 3u32, true, overwrite_length);
+        },
+        false -> {}
+    };
+}

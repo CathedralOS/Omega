@@ -1263,18 +1263,37 @@ machine callee_param_effect(
     let effect: CalleeParamEffect = match {
         machine_id == |lp_ir|::MACHINE_NONE || slot >= program.machines.length -> fail_closed_callee_effect(),
         program.wave_end == 0u32 || (slot >= (program.wave_start as u64) && slot < (program.wave_end as u64)) ->
-            analyze_callee_param_effect(program, machine_id, arg_index),
-        slot >= (program.wave_start as u64) -> fail_closed_callee_effect(),
-        _ -> {
-            let callee: |lp_ir|::LoweredMachine = |lp_ir|::machines_at(program, slot);
-            let rows: @[CachedParamEffect] = |db|::as_slice::<CachedParamEffect>(@cache.rows);
-            match arg_index < (callee.param_count as u64) {
-                true -> lookup_effect(rows, (((machine_id -| 1u32) as u64) << 32u64) | arg_index, callee_spec, 0u64, rows.length),
-                false -> fail_closed_callee_effect()
-            }
-        }
+            analyze_callee_param_effect(program, cache, machine_id, arg_index),
+        _ -> prior_effect(program, cache, callee_spec, arg_index)
     };
     effect
+
+    // Only finished waves have stable summaries. Never follow a recursive
+    // call into the active wave or read recycled instructions from an old one.
+    machine prior_effect(
+        program: @|lp_ir|::LoweredProgram,
+        cache: @CalleeParamEffectCache,
+        callee_spec: u32,
+        arg_index: u64
+    ) -> CalleeParamEffect
+        reaches none
+    {
+        let machine_id: u32 = |lp_ir|::find_machine_by_spec(program, callee_spec);
+        let slot: u64 = (machine_id as u64) -| 1u64;
+        let effect: CalleeParamEffect = match {
+            machine_id == |lp_ir|::MACHINE_NONE || slot >= program.machines.length || slot >= (program.wave_start as u64) || program.wave_end == 0u32 ->
+                fail_closed_callee_effect(),
+            _ -> {
+                let callee: |lp_ir|::LoweredMachine = |lp_ir|::machines_at(program, slot);
+                let rows: @[CachedParamEffect] = |db|::as_slice::<CachedParamEffect>(@cache.rows);
+                match arg_index < (callee.param_count as u64) {
+                    true -> lookup_effect(rows, (((machine_id -| 1u32) as u64) << 32u64) | arg_index, callee_spec, 0u64, rows.length),
+                    false -> fail_closed_callee_effect()
+                }
+            }
+        };
+        effect
+    }
 
     machine lookup_effect(
         rows: @[CachedParamEffect],
@@ -1319,6 +1338,8 @@ machine callee_param_effect(
         }
     }
 
+    // Zero is unrelated, one is the exact parameter, 2..65 identify its
+    // top-level fields. Mixed origins (66) cannot be projected again.
     machine merge_origin_tag(
         first_tag: u8,
         second_tag: u8
@@ -1329,7 +1350,7 @@ machine callee_param_effect(
             first_tag == 0u8 -> second_tag,
             second_tag == 0u8 -> first_tag,
             first_tag == second_tag -> first_tag,
-            _ -> 1u8
+            _ -> 66u8
         };
         merged
     }
@@ -1352,6 +1373,8 @@ machine callee_param_effect(
 
     machine merge_call_arg_origin_tags(
         program: @|lp_ir|::LoweredProgram,
+        cache: @CalleeParamEffectCache,
+        sub_spec: u32,
         inst_origins: @[u8],
         arg_start: u64,
         arg_count: u64,
@@ -1373,10 +1396,20 @@ machine callee_param_effect(
                     true -> {
                         let arg_inst: u32 = |lp_ir|::args_at(program, arg_pos);
                         let arg_tag: u8 = read_origin_tag(inst_origins, arg_inst, m_inst_start, m_inst_count);
-                        merge_origin_tag(acc_tag, arg_tag)
+                        let projected: u8 = match arg_tag == 1u8 && sub_spec != 0u32 {
+                            false -> arg_tag,
+                            true -> {
+                                let effect: CalleeParamEffect = prior_effect(program, cache, sub_spec, cursor);
+                                match effect.ret_kind == 2u8 && effect.ret_field < 64u64 {
+                                    true -> (effect.ret_field as u8) + 2u8,
+                                    false -> 66u8
+                                }
+                            }
+                        };
+                        merge_origin_tag(acc_tag, projected)
                     }
                 };
-                merge_call_arg_origin_tags(program, inst_origins, arg_start, arg_count, cursor + 1u64, m_inst_start, m_inst_count, next_tag)
+                merge_call_arg_origin_tags(program, cache, sub_spec, inst_origins, arg_start, arg_count, cursor + 1u64, m_inst_start, m_inst_count, next_tag)
             }
         };
         merged
@@ -1384,6 +1417,7 @@ machine callee_param_effect(
 
     machine analyze_callee_param_effect(
         program: @|lp_ir|::LoweredProgram,
+        cache: @CalleeParamEffectCache,
         mid: u32,
         arg_index: u64
     ) -> CalleeParamEffect
@@ -1420,6 +1454,7 @@ machine callee_param_effect(
                                             |db|::CreateOutcome::<u8>::Ok { buffer as loc_orig_init } ->
                                                 run_callee_effect_analysis(
                                                     program,
+                                                    cache,
                                                     b_start,
                                                     b_count,
                                                     m_start,
@@ -1441,6 +1476,7 @@ machine callee_param_effect(
 
         machine run_callee_effect_analysis(
             prog: @|lp_ir|::LoweredProgram,
+            cache: @CalleeParamEffectCache,
             b_start: u64,
             b_count: u64,
             m_start: u64,
@@ -1465,9 +1501,22 @@ machine callee_param_effect(
                 },
                 false -> {}
             };
-            let pass1_ok: bool8 = propagate_blocks(prog, b_start, b_count, m_start, m_count, l_start, l_count, 0u64, @mutable inst_orig, @mutable loc_orig);
+            let pass1_ok: bool8 = propagate_blocks(
+                prog,
+                cache,
+                b_start,
+                b_count,
+                m_start,
+                m_count,
+                l_start,
+                l_count,
+                0u64,
+                @mutable inst_orig,
+                @mutable loc_orig
+            );
             let pass2_ok: bool8 = pass1_ok && propagate_blocks(
                 prog,
+                cache,
                 b_start,
                 b_count,
                 m_start,
@@ -1489,6 +1538,7 @@ machine callee_param_effect(
                 false ->
                     collect_blocks(
                         prog,
+                        cache,
                         b_start,
                         b_count,
                         m_start,
@@ -1528,6 +1578,7 @@ machine callee_param_effect(
 
         machine propagate_blocks(
             prog: @|lp_ir|::LoweredProgram,
+            cache: @CalleeParamEffectCache,
             b_start: u64,
             b_count: u64,
             m_start: u64,
@@ -1552,11 +1603,11 @@ machine callee_param_effect(
                     let i_count: u64 = blk.inst_count as u64;
                     let step_ok: bool8 = match i_start <= prog.insts.length && i_count <= prog.insts.length - i_start {
                         false -> false,
-                        true -> propagate_insts(prog, i_start, i_count, m_start, m_count, l_start, l_count, 0u64, inst_orig, loc_orig)
+                        true -> propagate_insts(prog, cache, i_start, i_count, m_start, m_count, l_start, l_count, 0u64, inst_orig, loc_orig)
                     };
                     match !step_ok {
                         true -> false,
-                        false -> propagate_blocks(prog, b_start, b_count, m_start, m_count, l_start, l_count, b_off + 1u64, inst_orig, loc_orig)
+                        false -> propagate_blocks(prog, cache, b_start, b_count, m_start, m_count, l_start, l_count, b_off + 1u64, inst_orig, loc_orig)
                     }
                 }
             };
@@ -1565,6 +1616,7 @@ machine callee_param_effect(
 
         machine propagate_insts(
             prog: @|lp_ir|::LoweredProgram,
+            cache: @CalleeParamEffectCache,
             i_start: u64,
             i_count: u64,
             m_start: u64,
@@ -1625,7 +1677,7 @@ machine callee_param_effect(
                                 base_tag == 1u8 ->
                                     match field_idx < 64u64 {
                                         true -> (field_idx as u8) + 2u8,
-                                        false -> 1u8
+                                        false -> 66u8
                                     },
                                 _ -> base_tag
                             };
@@ -1664,6 +1716,11 @@ machine callee_param_effect(
                         (op == |lp_ir|::OP_CALL || op == |lp_ir|::OP_BOUNDARY_CALL || op == |lp_ir|::OP_INDIRECT_CALL) && (is_mutable_ref_type(prog, inst.type_id) || is_shared_ref_type(prog, inst.type_id)) -> {
                             let merged: u8 = merge_call_arg_origin_tags(
                                 prog,
+                                cache,
+                                match inst.op == |lp_ir|::OP_CALL {
+                                    true -> inst.arg_a,
+                                    false -> 0u32
+                                },
                                 |db|::as_slice::<u8>(@$inst_orig),
                                 inst.arg_b as u64,
                                 inst.imm_u64,
@@ -1685,7 +1742,7 @@ machine callee_param_effect(
                     };
                     match !step_ok {
                         true -> false,
-                        false -> propagate_insts(prog, i_start, i_count, m_start, m_count, l_start, l_count, offset + 1u64, inst_orig, loc_orig)
+                        false -> propagate_insts(prog, cache, i_start, i_count, m_start, m_count, l_start, l_count, offset + 1u64, inst_orig, loc_orig)
                     }
                 }
             };
@@ -1746,6 +1803,7 @@ machine callee_param_effect(
 
         machine collect_subcall_args(
             prog: @|lp_ir|::LoweredProgram,
+            cache: @CalleeParamEffectCache,
             is_direct_call: bool8,
             sub_spec: u32,
             arg_start: u64,
@@ -1785,16 +1843,30 @@ machine callee_param_effect(
                                         },
                                         true -> {
                                             let sub_pcls: u8 = callee_param_is_mutable_or_shared(prog, sub_spec, cursor);
-                                            match sub_pcls == 1u8 || sub_pcls == 3u8 {
-                                                true -> acc,
-                                                false -> record_write_tag(acc, arg_tag)
+                                            match {
+                                                sub_pcls == 1u8 || sub_pcls == 3u8 -> acc,
+                                                sub_pcls == 2u8 -> {
+                                                    let effect: CalleeParamEffect = prior_effect(prog, cache, sub_spec, cursor);
+                                                    match {
+                                                        effect.write_kind == 1u8 -> acc,
+                                                        effect.write_kind == 2u8 && arg_tag == 1u8 ->
+                                                            CalleeEffectAccum {
+                                                                whole_write: acc.whole_write,
+                                                                field_mask: acc.field_mask | effect.write_field_mask,
+                                                                saw_ret: acc.saw_ret,
+                                                                ret_tag: acc.ret_tag
+                                                            },
+                                                        _ -> record_write_tag(acc, arg_tag)
+                                                    }
+                                                },
+                                                _ -> record_write_tag(acc, arg_tag)
                                             }
                                         }
                                     }
                             }
                         }
                     };
-                    collect_subcall_args(prog, is_direct_call, sub_spec, arg_start, arg_count, cursor + 1u64, m_start, m_count, inst_orig, next_acc)
+                    collect_subcall_args(prog, cache, is_direct_call, sub_spec, arg_start, arg_count, cursor + 1u64, m_start, m_count, inst_orig, next_acc)
                 }
             };
             out
@@ -1802,6 +1874,7 @@ machine callee_param_effect(
 
         machine collect_insts(
             prog: @|lp_ir|::LoweredProgram,
+            cache: @CalleeParamEffectCache,
             i_start: u64,
             i_count: u64,
             m_start: u64,
@@ -1869,12 +1942,12 @@ machine callee_param_effect(
                             record_write_tag(acc, read_origin_tag(inst_orig, a_id, m_start, m_count))
                         },
                         op == |lp_ir|::OP_CALL ->
-                            collect_subcall_args(prog, true, inst.arg_a, inst.arg_b as u64, inst.imm_u64, 0u64, m_start, m_count, inst_orig, acc),
+                            collect_subcall_args(prog, cache, true, inst.arg_a, inst.arg_b as u64, inst.imm_u64, 0u64, m_start, m_count, inst_orig, acc),
                         op == |lp_ir|::OP_BOUNDARY_CALL || op == |lp_ir|::OP_INDIRECT_CALL ->
-                            collect_subcall_args(prog, false, 0u32, inst.arg_b as u64, inst.imm_u64, 0u64, m_start, m_count, inst_orig, acc),
+                            collect_subcall_args(prog, cache, false, 0u32, inst.arg_b as u64, inst.imm_u64, 0u64, m_start, m_count, inst_orig, acc),
                         _ -> acc
                     };
-                    collect_insts(prog, i_start, i_count, m_start, m_count, l_start, l_count, inst_orig, loc_orig, offset + 1u64, next_acc)
+                    collect_insts(prog, cache, i_start, i_count, m_start, m_count, l_start, l_count, inst_orig, loc_orig, offset + 1u64, next_acc)
                 }
             };
             out
@@ -1882,6 +1955,7 @@ machine callee_param_effect(
 
         machine collect_blocks(
             prog: @|lp_ir|::LoweredProgram,
+            cache: @CalleeParamEffectCache,
             b_start: u64,
             b_count: u64,
             m_start: u64,
@@ -1912,13 +1986,14 @@ machine callee_param_effect(
                                 saw_ret: true,
                                 ret_tag: 1u8
                             },
-                        true -> collect_insts(prog, i_start, i_count, m_start, m_count, l_start, l_count, inst_orig, loc_orig, 0u64, acc)
+                        true -> collect_insts(prog, cache, i_start, i_count, m_start, m_count, l_start, l_count, inst_orig, loc_orig, 0u64, acc)
                     };
                     let after_term: CalleeEffectAccum = match {
                         blk.terminator_kind == |lp_ir|::TERM_RETURN -> record_ret_tag(after_insts, read_origin_tag(inst_orig, blk.term_val_a, m_start, m_count)),
                         blk.terminator_kind == |lp_ir|::TERM_TAIL_CALL -> {
                             let tc_acc: CalleeEffectAccum = collect_subcall_args(
                                 prog,
+                                cache,
                                 true,
                                 blk.term_val_a,
                                 blk.term_val_b as u64,
@@ -1931,6 +2006,8 @@ machine callee_param_effect(
                             );
                             let merged_tc: u8 = merge_call_arg_origin_tags(
                                 prog,
+                                cache,
+                                blk.term_val_a,
                                 inst_orig,
                                 blk.term_val_b as u64,
                                 blk.term_target_true as u64,
@@ -1943,7 +2020,7 @@ machine callee_param_effect(
                         },
                         _ -> after_insts
                     };
-                    collect_blocks(prog, b_start, b_count, m_start, m_count, l_start, l_count, inst_orig, loc_orig, b_off + 1u64, after_term)
+                    collect_blocks(prog, cache, b_start, b_count, m_start, m_count, l_start, l_count, inst_orig, loc_orig, b_off + 1u64, after_term)
                 }
             };
             out
@@ -3512,9 +3589,15 @@ machine seed_entry_snapshots_from_arena(
         let empty_writes: [|se_entry|::WriteDominanceRow; 0] = [];
         let l_start: u64 = lowered_machine.local_start as u64;
         let l_count: u64 = lowered_machine.local_count as u64;
-        let in_locals: bool8 = root_place > 0u64 && (root_place - 1u64) >= l_start && ((root_place - 1u64) - l_start) < l_count;
-        let in_places: bool8 = |sb_loc|::root(@program.wave_tables.places, root_place) != 0u32;
-        (in_locals || in_places || l_count == 0u64) && |se_entry|::unwritten_entry_observation_allowed(
+        // The scalar names an exact wave place. Resolve it in the same
+        // direction as the store log before checking the owning local.
+        let places: @|lp_bind|::PlaceTable = @program.wave_tables.places;
+        let local_id: u64 = match places.nodes.length == 0u64 {
+            true -> root_place,
+            false -> |sb_loc|::describe(places, |sb_terms|::handle(root_place)).root
+        };
+        let in_locals: bool8 = local_id > l_start && local_id - l_start <= l_count;
+        (in_locals || (l_count == 0u64 && local_id != 0u64)) && |se_entry|::unwritten_entry_observation_allowed(
             true,
             true,
             false,
